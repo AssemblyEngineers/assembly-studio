@@ -5,11 +5,15 @@ import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.Rectangle;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -112,91 +116,53 @@ public final class PlanPane extends StudioPanel {
   private Consumer<String> rollBackRequested;
   private String renderReason;
   private String applyReason;
-  private java.util.function.Function<String, List<EngineFinding>> planFindings = id -> List.of();
-  private java.util.function.Predicate<String> inPlace = id -> false;
-  private java.util.function.Function<String, PlanList.World> world = id -> PlanList.World.UNKNOWN;
-  private java.util.function.Function<String, String> appliedBy = id -> null;
-  private java.util.function.Function<String, String> partway = id -> null;
+  private Function<String, List<EngineFinding>> planFindings = id -> List.of();
+  private Predicate<String> inPlace = id -> false;
+  private Function<String, PlanHistory.World> world = id -> PlanHistory.World.UNKNOWN;
+  private Function<String, String> appliedBy = id -> null;
+  private Function<String, String> partway = id -> null;
 
-  /// What the saved files of a plan the pane has read say of whether it can be applied.
-  ///
-  /// @param readProblem why the plan couldn't be read, or null
-  /// @param cells what its cells come to
-  /// @param releases whether it releases an element, which Apply does even with no cells to write
-  /// @param renamed whether it releases an element whose cells were all in place, as a rename does
-  private record Content(
-      String readProblem,
-      boolean blocking,
-      PlanList.CellState cells,
-      boolean releases,
-      boolean renamed) {}
-
-  // By plan id, which names a plan's content, so what was read of it stays true.
-  private final java.util.Map<String, Content> contents = new java.util.HashMap<>();
+  // Only facts derived from plan bytes belong here. The site's current world and receipts can
+  // change without changing the plan id.
+  private final Map<String, PlanEvidence> contents = new HashMap<>();
 
   /// Where the pane finds the findings of the run that made a plan, which the plan directory does
   /// not keep: empty for a plan Studio did not make in this session.
-  void planFindings(java.util.function.Function<String, List<EngineFinding>> findings) {
-    planFindings = java.util.Objects.requireNonNull(findings);
+  void planFindings(Function<String, List<EngineFinding>> findings) {
+    planFindings = Objects.requireNonNull(findings);
   }
 
   /// Where the pane learns whether the run that made a plan found every cell of its elements in
   /// place, which Studio keeps with the plan's date, and whether the world still holds them.
-  void world(
-      java.util.function.Predicate<String> inPlace,
-      java.util.function.Function<String, PlanList.World> world) {
-    this.inPlace = java.util.Objects.requireNonNull(inPlace);
-    this.world = java.util.Objects.requireNonNull(world);
+  void world(Predicate<String> inPlace, Function<String, PlanHistory.World> world) {
+    this.inPlace = Objects.requireNonNull(inPlace);
+    this.world = Objects.requireNonNull(world);
     records.world(world);
   }
 
-  static final String NO_CELLS = "This plan has no cells to apply.";
-
-  /// An empty plan of a design with no element, which is not one whose cells are already placed.
-  static final String NO_ELEMENTS =
-      "This plan has no cells because the design has no elements yet. Add a design file or the"
-          + " example, then plan again.";
-
-  private java.util.function.BooleanSupplier designEmpty = () -> false;
+  private BooleanSupplier designEmpty = () -> false;
 
   /// @param empty whether the checked design declares no element
-  void designEmpty(java.util.function.BooleanSupplier empty) {
-    designEmpty = java.util.Objects.requireNonNull(empty);
+  void designEmpty(BooleanSupplier empty) {
+    designEmpty = Objects.requireNonNull(empty);
   }
 
   /// Where the pane learns which finished Apply holds a plan in the world now: the id of its
   /// receipt, or null for a plan no Apply holds, as one rolled back. The toolbar takes its Apply
   /// away by the same receipts ([CommandFlow.Facts#applied]).
-  void applied(java.util.function.Function<String, String> receipt) {
-    appliedBy = java.util.Objects.requireNonNull(receipt);
+  void applied(Function<String, String> receipt) {
+    appliedBy = Objects.requireNonNull(receipt);
     updateActions();
   }
 
   /// Where the pane learns what to say of a staged plan an earlier Apply stopped partway through,
   /// which Apply can finish: null for any other plan.
-  void stoppedPartway(java.util.function.Function<String, String> note) {
-    partway = java.util.Objects.requireNonNull(note);
+  void stoppedPartway(Function<String, String> note) {
+    partway = Objects.requireNonNull(note);
     updateActions();
   }
 
-  /// What the summary says of a plan a finished Apply holds, where Apply is off. Applying it again
-  /// is not refused up front: the server would fail the transaction, since its cells no longer hold
-  /// what the plan expects, and leave a failed receipt.
-  static String applied(String receipt) {
-    return "Apply "
-        + CommandDefaults.shortId(receipt)
-        + " wrote this plan to the world. Roll back to undo it, or create a new plan for the next"
-        + " change.";
-  }
-
-  /// What the summary says of a plan whose design is already in the world, where Apply is off.
-  static final String IN_WORLD =
-      "This design is already in the world. The world snapshot holds every cell it sets, so there"
-          + " is nothing to apply.";
-
   private String nextAction;
-  private boolean retryRead;
-  private boolean blocking;
   private String selectedPlan;
   private ReceiptSummary receipt;
   private boolean receiptShowing;
@@ -247,6 +213,12 @@ public final class PlanPane extends StudioPanel {
 
     var detailFacts = Ui.column(gap, header, design, facts, details, inspectionRecord);
     disclosure = new Disclosure("Details", "planDetailsDisclosure", detailFacts);
+    installSummary(actionsRow);
+    installEmptyState();
+    clearPlan();
+  }
+
+  private void installSummary(JPanel actionsRow) {
     var summaryBody =
         new SummaryBody(
             summary,
@@ -276,7 +248,9 @@ public final class PlanPane extends StudioPanel {
     plan.setOpaque(false);
     plan.add(information, BorderLayout.CENTER);
     detailCards.add(plan, "plan");
+  }
 
+  private void installEmptyState() {
     create.setName("selectedPlanCreate");
     create.addActionListener(
         e -> MenuBars.dispatch(actions, actions.demo() ? "file.open-site" : "plan.again"));
@@ -288,7 +262,6 @@ public final class PlanPane extends StudioPanel {
                 Ui.small("Plans you create appear here.", "text-secondary"),
                 create)),
         "empty");
-    clearPlan();
   }
 
   static JPanel artifactHeader(JLabel id, JLabel date, JPanel badge) {
@@ -413,40 +386,14 @@ public final class PlanPane extends StudioPanel {
     cards.show(detailCards, "plan");
     getAccessibleContext().setAccessibleName("Plan");
     exactText(title, CommandDefaults.shortId(id), id);
-    var counts = CellCounts.of(result.cells());
-    var cells = counts == null ? PlanList.CellState.UNKNOWN : counts.state();
-    // The engine says an element's cells are all in place with a warning on it, which read as six
-    // problems after an Apply and a fetch. A plan that writes and clears nothing, releases nothing,
-    // and has that warning from the run that made it is said to be in the world. An empty plan
-    // alone is not: it may be one of a design with no element, or one Studio didn't make.
-    var findings = planFindings.apply(id);
-    boolean renamed =
-        findings.stream().anyMatch(EngineFinding::alreadyInPlace)
-            && result.manifest() != null
-            && result.manifest().releases();
-    if (cells == PlanList.CellState.EMPTY
-        && inPlace.test(id)
-        && result.manifest() != null
-        && !result.manifest().blocking()
-        && !result.manifest().releases()) cells = PlanList.CellState.IN_WORLD;
-    records.recordCells(id, cells, modified);
-    blocking = result.manifest() != null && result.manifest().blocking();
-    contents.put(
-        id,
-        new Content(
-            result.manifest() == null ? planReadProblem(result) : null,
-            blocking,
-            cells,
-            result.manifest() != null && result.manifest().releases(),
-            renamed));
-    retryRead = result.readFailed();
-    summary.setText(
-        result.manifest() == null
-            ? ""
-            : (counts == null ? "Change counts not available" : counts.text())
-                + (cells == PlanList.CellState.NO_BLOCK_CHANGES
-                    ? "\nThis plan contains no block writes or clears."
-                    : ""));
+    var evidence =
+        PlanEvidence.inspect(
+            result,
+            inPlace.test(id),
+            planFindings.apply(id).stream().anyMatch(EngineFinding::alreadyInPlace));
+    contents.put(id, evidence);
+    records.recordCells(id, evidence.cells(), modified);
+    summary.setText(evidence.summary());
     summary.setVisible(result.manifest() != null);
     updateMetadata(metadata);
     updateManifestFacts(result);
@@ -455,41 +402,26 @@ public final class PlanPane extends StudioPanel {
     return CompletableFuture.allOf(material.showPlan(result.cells()), renders.showPlan(id));
   }
 
-  /// Why Apply can't open for a plan, from the Apply that holds it or what its saved files say, or
-  /// null when they say nothing against it or the pane hasn't read the plan. The Plan pane's Apply
-  /// and the toolbar's both ask this, so the two are on and off together and give the same reason.
-  /// Whether the plan's files say it has no cells at all, so a render of it would draw nothing. An
-  /// applied plan, or one whose cells are already in the world, still has cells to draw.
+  private PlanEvidence evidence(String id) {
+    return contents.getOrDefault(id, PlanEvidence.UNREAD);
+  }
+
   boolean drawsNothing(String id) {
-    var content = id == null ? null : contents.get(id);
-    return content != null
-        && content.readProblem() == null
-        && !content.releases()
-        && content.cells() == PlanList.CellState.EMPTY;
+    return evidence(id).drawsNothing();
   }
 
   String contentReason(String id) {
+    return decision(id).reason();
+  }
+
+  private PlanEvidence.Decision decision(String id) {
+    var evidence = evidence(id);
     var receipt = id == null ? null : appliedBy.apply(id);
-    if (receipt != null) return applied(receipt);
-    var content = id == null ? null : contents.get(id);
-    if (content == null) return null;
-    if (content.readProblem() != null) return content.readProblem();
-    if (content.blocking()) return "This plan records findings that prevent Apply.";
-    // Apply refuses only a plan with no cells that releases nothing. One that releases
-    // an element has that to apply.
-    if (content.releases()) return null;
-    return switch (content.cells()) {
-      case EMPTY -> designEmpty.getAsBoolean() ? NO_ELEMENTS : NO_CELLS;
-      case IN_WORLD -> {
-        var known = world.apply(id);
-        yield switch (known.kind()) {
-          case CURRENT -> IN_WORLD;
-          case CHANGED -> NO_CELLS + " " + known.changed();
-          case OTHER_SNAPSHOT, UNKNOWN, NO_SNAPSHOT -> NO_CELLS;
-        };
-      }
-      default -> null;
-    };
+    var snapshot =
+        evidence.cells() == PlanEvidence.CellState.IN_WORLD
+            ? world.apply(id)
+            : PlanHistory.World.UNKNOWN;
+    return evidence.apply(receipt, snapshot, evidence.drawsNothing() && designEmpty.getAsBoolean());
   }
 
   /// What is worth knowing before applying a plan that can be applied, or null: that an earlier
@@ -497,10 +429,7 @@ public final class PlanPane extends StudioPanel {
   private String contentNote(String id) {
     var stopped = id == null ? null : partway.apply(id);
     if (stopped != null) return stopped;
-    var content = id == null ? null : contents.get(id);
-    return content != null && content.renamed()
-        ? org.assemblyengine.studio.cli.PlanEvents.RENAMED
-        : null;
+    return evidence(id).renamed() ? org.assemblyengine.studio.cli.PlanEvents.RENAMED : null;
   }
 
   /// Whether the pane has read the plan's files and they could be read. A failed read is not kept
@@ -508,36 +437,6 @@ public final class PlanPane extends StudioPanel {
   boolean readWhole(String id) {
     var content = id == null ? null : contents.get(id);
     return content != null && content.readProblem() == null;
-  }
-
-  /// Whether the plan is of a design the world holds now, which needs no next step.
-  private boolean inWorld(String id) {
-    var content = id == null ? null : contents.get(id);
-    return content != null
-        && content.readProblem() == null
-        && content.cells() == PlanList.CellState.IN_WORLD
-        && world.apply(id).kind() == PlanList.World.Kind.CURRENT;
-  }
-
-  /// Whether the world has changed since the snapshot of a plan whose cells were all in place, so
-  /// the next step is to fetch it again.
-  private boolean worldChanged(String id) {
-    var content = id == null ? null : contents.get(id);
-    return content != null
-        && content.readProblem() == null
-        && content.cells() == PlanList.CellState.IN_WORLD
-        && world.apply(id).kind() == PlanList.World.Kind.CHANGED;
-  }
-
-  private static String planReadProblem(PlanInspection.Result result) {
-    if (result.usesOlderFormat()) return "This plan uses an older format. Create a new plan.";
-    return switch (result.status()) {
-      case ABSENT -> "The plan file is missing.";
-      case MALFORMED -> "The saved plan is not valid.";
-      case UNSUPPORTED -> "This plan uses a format Studio cannot read.";
-      case REFUSED -> "Studio did not open this plan.";
-      default -> "Studio couldn’t read this plan.";
-    };
   }
 
   void snapshot(String text) {
@@ -623,7 +522,7 @@ public final class PlanPane extends StudioPanel {
   }
 
   boolean retryReadAvailable() {
-    return !closed && !receiptShowing && selectedPlan != null && retryRead;
+    return !closed && !receiptShowing && selectedPlan != null && evidence(selectedPlan).retryRead();
   }
 
   PlanRenders renders() {
@@ -667,40 +566,43 @@ public final class PlanPane extends StudioPanel {
   }
 
   private void updateActions() {
-    var content = selectedPlan == null ? null : contents.get(selectedPlan);
-    String renderProblem = content == null ? null : content.readProblem();
-    if (renderProblem == null && drawsNothing(selectedPlan))
-      renderProblem = "This plan has no cells to render.";
-    availability(render, renderRequested, renderProblem == null ? renderReason : renderProblem);
+    availability(render, renderRequested, evidence(selectedPlan).renderReason(renderReason));
     renders.setRetryUnavailable(render.isEnabled() ? null : render.getToolTipText());
-    String reason = applyReason(selectedPlan, applyReason);
+    var decision = decision(selectedPlan).withCommandReason(applyReason);
+    String reason = decision.reason();
     availability(apply, applyRequested, reason);
     var said = reason != null ? reason : contentNote(selectedPlan);
     applyBlock.setText(said == null ? "" : said);
     applyBlock.setVisible(said != null);
-    nextAction =
-        actions == null || closed || selectedPlan == null || reason == null || inWorld(selectedPlan)
-            ? null
-            : appliedBy.apply(selectedPlan) != null
-                ? rollBackRequested != null && actions.unavailableReason("server.rollback") == null
-                    ? "server.rollback"
-                    : null
-                : retryReadAvailable()
-                    ? "plan.retry-read"
-                    : blocking && actions.unavailableReason("view.findings") == null
-                        ? "view.findings"
-                        // A new plan from the same snapshot would say the same: the world comes
-                        // first.
-                        : worldChanged(selectedPlan)
-                            ? actions.unavailableReason("server.fetch-world") == null
-                                ? "server.fetch-world"
-                                : null
-                            // One Create plan… is enough: the one under the snapshot sentence
-                            // stands.
-                            : !"plan.again".equals(snapshotAction)
-                                    && actions.primaryCommand("plan.again")
-                                ? "plan.again"
-                                : null;
+    showRecovery(decision.recovery());
+    showPlanCreation();
+  }
+
+  private String recoveryAction(PlanEvidence.Recovery recovery) {
+    if (actions == null || closed || receiptShowing || selectedPlan == null) return null;
+    return switch (recovery) {
+      case NONE -> null;
+      case ROLL_BACK -> rollBackRequested == null ? null : available("server.rollback");
+      case RETRY_READ -> "plan.retry-read";
+      case FINDINGS -> available("view.findings") != null ? "view.findings" : createPlanAction();
+      case FETCH_WORLD -> available("server.fetch-world");
+      case CREATE_PLAN -> createPlanAction();
+    };
+  }
+
+  private String available(String action) {
+    return actions.unavailableReason(action) == null ? action : null;
+  }
+
+  private String createPlanAction() {
+    // A second Create plan button would duplicate the one under the snapshot warning.
+    return !"plan.again".equals(snapshotAction) && actions.primaryCommand("plan.again")
+        ? "plan.again"
+        : null;
+  }
+
+  private void showRecovery(PlanEvidence.Recovery recovery) {
+    nextAction = recoveryAction(recovery);
     nextRow.setVisible(nextAction != null);
     next.setActionCommand(nextAction);
     if (nextAction != null) {
@@ -713,6 +615,9 @@ public final class PlanPane extends StudioPanel {
             default -> "Create plan…";
           });
     }
+  }
+
+  private void showPlanCreation() {
     boolean offerAgain = snapshotAction != null && actions != null && !closed && !actions.demo();
     if (offerAgain) {
       again.setText(
@@ -733,8 +638,7 @@ public final class PlanPane extends StudioPanel {
   /// Why Apply can't open for a plan: what the plan's files say first, then `commandReason`, why
   /// the command can't run at all. One rule for the Plan pane's Apply and the toolbar's.
   String applyReason(String id, String commandReason) {
-    var content = contentReason(id);
-    return content != null ? content : commandReason;
+    return decision(id).withCommandReason(commandReason).reason();
   }
 
   private void availability(JButton button, Consumer<String> callback, String reason) {
@@ -761,37 +665,6 @@ public final class PlanPane extends StudioPanel {
     button.addActionListener(e -> {
       if (!closed && selectedPlan != null) callback.run();
     });
-  }
-
-  private record CellCounts(long writes, long clears, long confirms, long conflicts) {
-    static CellCounts of(PlanCells.Result cells) {
-      if (cells.status() != PlanCells.Status.AVAILABLE) return null;
-      long writes = 0;
-      long clears = 0;
-      long confirms = 0;
-      long conflicts = 0;
-      for (var cell : cells.cells()) {
-        switch (cell.kind()) {
-          case WRITE -> writes++;
-          case CLEAR -> clears++;
-          case CONFIRM -> confirms++;
-          case CONFLICT -> conflicts++;
-        }
-      }
-      return new CellCounts(writes, clears, confirms, conflicts);
-    }
-
-    PlanList.CellState state() {
-      if (writes > 0 || clears > 0) return PlanList.CellState.CHANGES;
-      if (confirms > 0 || conflicts > 0) return PlanList.CellState.NO_BLOCK_CHANGES;
-      return PlanList.CellState.EMPTY;
-    }
-
-    String text() {
-      return String.format(Locale.ROOT, "%,d writes, %,d clears", writes, clears)
-          + (confirms == 0 ? "" : String.format(Locale.ROOT, ", %,d confirmations", confirms))
-          + (conflicts == 0 ? "" : String.format(Locale.ROOT, ", %,d conflicts", conflicts));
-    }
   }
 
   /// The entire summary scrolls as one piece; the render has no fixed-height slot to letterbox it.

@@ -190,6 +190,10 @@ final class PreviewData {
     return lsp.state() == LanguageServer.State.RELOADING || lsp.checkingDesign();
   }
 
+  String displayedPlan() {
+    return planShowing ? planId : null;
+  }
+
   boolean isPlan(String id) {
     return planShowing && planId.equals(id);
   }

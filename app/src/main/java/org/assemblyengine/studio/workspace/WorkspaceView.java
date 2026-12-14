@@ -753,7 +753,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     planPane.attachActions(this);
     planPane.planFindings(this::planFindings);
     planPane.world(this::planInPlace, this::planWorld);
-    planPane.records.outOfDate(this::planLate);
+    planPane.records.outOfDate(this::planOutOfDate);
     planPane.records.applicable(this::planApplicable);
     planPane.records.onSelection(this::selectStoredPlan, this::openReceipt);
     planPane
@@ -764,10 +764,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               view3d.renders().selectRender(view, image);
             }));
     planPane.onApply(id -> planCommand(id, "server.apply"));
-    planPane.applied(id -> PlanList.applyOf(siteArtifacts, id));
-    planPane.stoppedPartway(id -> PlanList.stoppedPartway(siteArtifacts, id));
+    planPane.applied(id -> PlanHistory.applyOf(siteArtifacts, id));
+    planPane.stoppedPartway(id -> PlanHistory.stoppedPartway(siteArtifacts, id));
     planPane.onRollBack(id -> {
-      var receipt = PlanList.applyOf(siteArtifacts, id);
+      var receipt = PlanHistory.applyOf(siteArtifacts, id);
       if (receipt != null) receiptCommand(receipt, "server.rollback");
     });
     planPane.material().onStateChanged(() -> stateChanged.run());
@@ -2801,17 +2801,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (!hasDesignError()) return null;
     var missing = designCheckMissing();
     if (missing != null) return missing;
-    return CommandFlow.next(
-                commandFacts,
-                usedInputs(),
-                editor.hasUnsavedDesignFiles(),
-                hasPendingSolve(),
-                agent != null && agent.turnRunning(),
-                proposals != null && proposals.isOpen(),
-                !siteFilesLoaded || editor.restoring() || editor.opening())
-            .contains(id)
-        ? FIX_DESIGN_ERRORS
-        : null;
+    return commandFlow().planWaitsForCorrections() ? FIX_DESIGN_ERRORS : null;
   }
 
   /// Why the toolbar's Apply waits while the newest plan's files are read.
@@ -2878,18 +2868,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         + " so the engine can check your last change.";
   }
 
-  /// The site's next steps, whether or not the engine is there to check the design for a plan.
+  private CommandFlow commandFlow() {
+    var design =
+        editor.hasUnsavedDesignFiles()
+            ? CommandFlow.Design.EDITED
+            : noAuthoredElements() ? CommandFlow.Design.EMPTY : CommandFlow.Design.SAVED;
+    return new CommandFlow(commandFacts, usedInputs(), activity(), design);
+  }
+
+  private CommandFlow.Activity activity() {
+    if (!siteFilesLoaded || editor.restoring() || editor.opening())
+      return CommandFlow.Activity.OPENING;
+    if (agent != null && agent.turnRunning()) return CommandFlow.Activity.AGENT_TURN;
+    if (proposals != null && proposals.isOpen()) return CommandFlow.Activity.REVIEW;
+    if (hasPendingSolve()) return CommandFlow.Activity.PENDING_SOLVE;
+    return hasDesignError() ? CommandFlow.Activity.DESIGN_ERRORS : CommandFlow.Activity.READY;
+  }
+
   private List<String> nextCommands() {
-    var next =
-        CommandFlow.next(
-            commandFacts,
-            usedInputs(),
-            editor.hasUnsavedDesignFiles(),
-            hasDesignError() || hasPendingSolve(),
-            agent != null && agent.turnRunning(),
-            proposals != null && proposals.isOpen(),
-            !siteFilesLoaded || editor.restoring() || editor.opening(),
-            noAuthoredElements());
+    var next = commandFlow().next();
     // A plan with nothing to write or clear has nothing for Render to draw.
     var newest = commandFacts.newestPlan();
     if (next.contains(CommandFlow.RENDER) && !readingPlan(newest) && planPane.drawsNothing(newest))
@@ -3324,23 +3321,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         ServerStatus.selector(context.snapshot()), ServerStatus.selector(context.registry()));
   }
 
-  /// What the Apply review says beside a plan's recorded snapshot when Create plan has since given
-  /// the same plan for the snapshot the site uses as the review is made, or an empty text. A
-  /// receipt's date as the Plan pane gives it: when Studio saw it recorded, or its file date.
+  /// Use the same date and source label in review as in the receipt list.
   String receiptDate(String receipt, Instant modified) {
     return ArtifactDate.label(artifactDates, receipt, modified);
   }
 
   String planConfirmation(String plan) {
-    for (var saved : siteArtifacts.plans())
-      if (saved.id().equals(plan))
-        return SnapshotAge.reviewConfirmation(saved, confirmedPlan, usedInputs());
-    return "";
+    var saved = planFreshness().plan(plan);
+    return saved == null ? "" : SnapshotAge.reviewConfirmation(saved, confirmedPlan, usedInputs());
   }
 
   /// Why the plan `plan` is out of date, as its row, summary and render say it, or an empty text.
   String planOutOfDateSentence(String plan) {
-    var outOfDate = planOutOfDate(plan, editor.hasUnsavedDesignFiles());
+    var outOfDate = planOutOfDate(plan);
     return outOfDate == null ? "" : outOfDate.sentence();
   }
 
@@ -3357,7 +3350,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // says what was so then.
     if (mutationForm != null) mutationForm.siteInputsMayHaveChanged();
     // What the site uses decides which plans are out of date, and the rows say so.
-    planLates.clear();
     planPane.records.refreshStatus();
     var recorded = planSnapshot;
     if (recorded == null
@@ -3384,10 +3376,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     boolean changed = made.differFrom(used);
     String blocked = covered || !changed ? null : unavailableReason("plan.again");
     boolean stopped = PLAN_NEEDS_ENGINE.equals(blocked);
-    // The newest plan's line says first what the row, the render and the 3D view say first: that
-    // the design changed, when it did.
-    var outOfDate =
-        recorded.plan().equals(newest) ? planOutOfDate(editor.hasUnsavedDesignFiles()) : null;
+    var outOfDate = planOutOfDate(recorded.plan());
     planPane.snapshot(
         PlanOutOfDate.summary(outOfDate, made.differFrom(used))
             + SnapshotAge.planLine(
@@ -3429,53 +3418,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return usedInputs();
   }
 
-  /// Why the newest plan is out of date, or null when it is current.
-  private PlanOutOfDate planOutOfDate(boolean dirty) {
-    boolean design = !CommandFlow.designCurrent(commandFacts, dirty);
-    var made = commandFacts.planInputs();
-    var used = usedInputs();
-    if (!made.differFrom(used)) return design ? PlanOutOfDate.DESIGN : null;
-    return PlanOutOfDate.of(
-        design,
-        made.otherSnapshot(used) ? "World snapshot changed" : "Block list changed",
-        SnapshotAge.outOfDate(
-            made, toolbarSnapshot(made.snapshot()), used, toolbarSnapshot(used.snapshot())));
+  private PlanFreshness planFreshness() {
+    return new PlanFreshness(commandFacts, siteArtifacts, confirmedPlan, usedInputs());
   }
 
-  /// Why the plan `id` is out of date, or null when it is current. An older plan can still be
-  /// applied, so it says what the newest plan would: once a newer plan was made, a plan from an
-  /// older world snapshot lost its warning while its Apply stayed on offer.
-  private PlanOutOfDate planOutOfDate(String id, boolean dirty) {
-    if (id.equals(commandFacts.newestPlan())) return planOutOfDate(dirty);
-    boolean design =
-        dirty
-            || CommandFlow.olderPlanDesignChanged(
-                siteArtifacts.plans(),
-                id,
-                commandFacts.newestPlan(),
-                CommandFlow.designCurrent(commandFacts, false),
-                commandFacts.designTime());
-    SiteArtifacts.Plan plan = null;
-    for (var saved : siteArtifacts.plans()) if (saved.id().equals(id)) plan = saved;
-    var made = CommandFlowFacts.lastMadeFrom(plan, confirmedPlan);
-    var used = usedInputs();
-    if (plan == null || !made.differFrom(used)) return design ? PlanOutOfDate.DESIGN : null;
-    return PlanOutOfDate.of(
-        design,
-        made.otherSnapshot(used) ? "World snapshot changed" : "Block list changed",
-        SnapshotAge.outOfDate(
-            made, toolbarSnapshot(made.snapshot()), used, toolbarSnapshot(used.snapshot())));
+  private PlanOutOfDate planOutOfDate(String id) {
+    return planFreshness().compare(id, editor.hasUnsavedDesignFiles());
   }
-
-  /// Why the plan `id` is out of date as its row says it, or null when it is current: the words of
-  /// [#planOutOfDate(String, boolean)], with the snapshot's note when the inputs differ.
-  private PlanList.Late planLate(String id) {
-    return planLates.computeIfAbsent(id, key -> Optional.ofNullable(late(key))).orElse(null);
-  }
-
-  // What [#planLate] said of each plan since the last refresh of the Plan pane: a row asks on
-  // every repaint, and each answer reads the site's plans and snapshots.
-  private final Map<String, Optional<PlanList.Late>> planLates = new HashMap<>();
 
   /// Whether Apply would open for the plan `id` now, by the rule of the Plan pane's Apply.
   private boolean planApplicable(String id) {
@@ -3504,28 +3453,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return engines.current().isEmpty()
         ? "Choose an engine first."
         : unavailableReason("server.apply");
-  }
-
-  private PlanList.Late late(String id) {
-    var outOfDate = planOutOfDate(id, editor.hasUnsavedDesignFiles());
-    if (outOfDate == null) return null;
-    String note = "";
-    if (outOfDate.inputs()) {
-      CommandFlow.Inputs made;
-      if (id.equals(commandFacts.newestPlan())) made = commandFacts.planInputs();
-      else {
-        SiteArtifacts.Plan plan = null;
-        for (var saved : siteArtifacts.plans()) if (saved.id().equals(id)) plan = saved;
-        made = CommandFlowFacts.lastMadeFrom(plan, confirmedPlan);
-      }
-      var used = usedInputs();
-      note =
-          SnapshotAge.rowNote(
-              made, toolbarSnapshot(made.snapshot()), used, toolbarSnapshot(used.snapshot()));
-    }
-    // A note Studio has no words for says what the sentence gives in full.
-    return new PlanList.Late(
-        outOfDate.row(note.isEmpty() ? PlanList.OUT_OF_DATE : note), outOfDate.sentence());
   }
 
   /// Whether the newest plan is the plan of the design, world snapshot and block list in use.
@@ -3604,12 +3531,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private PlanPane.Metadata planMetadata(String id) {
-    var plan =
-        siteArtifacts.plans().stream()
-            .filter(candidate -> candidate.id().equals(id))
-            .findFirst()
-            .orElse(null);
-    var rollback = plan == null ? null : PlanList.rollbackOf(siteArtifacts, id);
+    var freshness = planFreshness();
+    var plan = freshness.plan(id);
+    var rollback = plan == null ? null : PlanHistory.rollbackOf(siteArtifacts, id);
     var applied =
         plan == null
             ? PlanPane.ApplyReceipt.NOT_CHECKED
@@ -3618,16 +3542,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 : rollback != null
                     ? PlanPane.ApplyReceipt.ROLLED_BACK
                     : PlanPane.ApplyReceipt.NOT_FOUND;
-    String design =
-        !id.equals(commandFacts.newestPlan())
-            ? "Studio hasn’t checked this plan against the current design."
-            : editor.hasUnsavedDesignFiles()
-                ? "The design has unsaved changes."
-                : Boolean.TRUE.equals(commandFacts.confirmedCurrent())
-                    ? "Matches the design from the last Create plan."
-                    : CommandFlow.designCurrent(commandFacts, false)
-                        ? "No newer design file found."
-                        : "This plan may not match the current design.";
+    String design = freshness.designNote(id, editor.hasUnsavedDesignFiles());
     return new PlanPane.Metadata(
         ArtifactDate.label(artifactDates, id, plan == null ? null : plan.modified()),
         applied,
@@ -3635,9 +3550,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         rollback == null
             ? ""
             : PlanList.rolledBack(
-                rollback,
-                artifactDates,
-                planOutOfDate(id, editor.hasUnsavedDesignFiles()) == null && planApplicable(id)));
+                rollback, artifactDates, planOutOfDate(id) == null && planApplicable(id)));
   }
 
   private void refreshSliceNotice() {
@@ -3645,15 +3558,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       view3d.showPlanState("", "", View3dPane.SliceNotice.DETAILS);
       return;
     }
-    var outOfDate =
-        commandFacts != null && preview.isPlan(commandFacts.newestPlan())
-            ? planOutOfDate(editor.dirty())
-            : null;
+    var displayed = preview.displayedPlan();
+    var outOfDate = planOutOfDate(displayed);
     boolean changedPlan = outOfDate != null;
     var summary = preview.summary();
     var detail = preview.details();
-    if (changedPlan && preview.planReason().isEmpty()) {
-      summary = CommandDefaults.shortId(commandFacts.newestPlan()) + " · " + outOfDate.brief();
+    if (changedPlan) {
+      // A missing or empty cell set is the first thing to explain. Keep freshness in the details.
+      if (preview.planReason().isEmpty())
+        summary = CommandDefaults.shortId(displayed) + " · " + outOfDate.brief();
       detail += "\n" + outOfDate.sentence();
     }
     boolean offerPlan = changedPlan && !site.isDemo() && primaryCommand("plan.again");
@@ -3664,24 +3577,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void refreshPlanMetadata() {
-    planLates.clear();
     // Whether the summary's button would work follows what Create plan can do now.
     showPlanSnapshot();
     refreshSliceNotice();
     refreshRenderNotice();
     view3d.renders().savedPlanAvailable(!siteArtifacts.plans().isEmpty());
-    var outOfDate = planOutOfDate(editor.hasUnsavedDesignFiles());
-    boolean otherInputs = outOfDate != null && outOfDate.inputs();
-    var made = commandFacts.planInputs();
-    var used = usedInputs();
-    planPane.records.otherInputs(
-        otherInputs ? commandFacts.newestPlan() : null,
-        otherInputs
-            ? outOfDate.row(
-                SnapshotAge.rowNote(
-                    made, toolbarSnapshot(made.snapshot()), used, toolbarSnapshot(used.snapshot())))
-            : "",
-        otherInputs ? outOfDate.sentence() : "");
     planPane.records.showRecords(
         siteArtifacts,
         artifactDates,
@@ -3703,7 +3603,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var id = renders.selectedPlanId();
     String changed = null;
     if (id != null && !site.isDemo()) {
-      var outOfDate = planOutOfDate(id, editor.hasUnsavedDesignFiles());
+      var outOfDate = planOutOfDate(id);
       changed = outOfDate == null ? null : outOfDate.sentence();
     }
     renders.planOutOfDate(changed, changed == null ? null : unavailableReason("plan.again"));
@@ -3935,15 +3835,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Whether the world still holds a plan whose cells were all in place in its world snapshot.
-  private PlanList.World planWorld(String id) {
-    var plan =
-        siteArtifacts.plans().stream()
-            .filter(candidate -> candidate.id().equals(id))
-            .findFirst()
-            .orElse(null);
-    if (plan == null) return PlanList.World.UNKNOWN;
+  private PlanHistory.World planWorld(String id) {
+    var plan = planFreshness().plan(id);
+    if (plan == null) return PlanHistory.World.UNKNOWN;
     var made = CommandFlowFacts.lastMadeFrom(plan, confirmedPlan);
-    return PlanList.World.of(
+    return PlanHistory.World.of(
         siteArtifacts,
         made,
         usedInputs(),
@@ -3953,13 +3849,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// What became of the world after the site's own world snapshot was fetched, by the rule the Plan
   /// pane uses for a plan made from it, or null while its tick is still being read.
-  private PlanList.World siteSnapshotWorld() {
+  private PlanHistory.World siteSnapshotWorld() {
     if (siteSnapshotWorldForTest != null) return siteSnapshotWorldForTest.get();
     var used = usedInputs();
-    if (used.snapshot() == null) return PlanList.World.NO_SNAPSHOT;
+    if (used.snapshot() == null) return PlanHistory.World.NO_SNAPSHOT;
     if (!snapshotTicks.containsKey(used.snapshot()) && !used.snapshot().equals(ticksReadFor))
       return null;
-    return PlanList.World.of(
+    return PlanHistory.World.of(
         siteArtifacts,
         used,
         used,
@@ -4002,11 +3898,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         });
   }
 
-  private Supplier<PlanList.World> siteSnapshotWorldForTest;
+  private Supplier<PlanHistory.World> siteSnapshotWorldForTest;
   private BooleanSupplier canFetchForTest;
 
   /// Stands in for receipts and a world snapshot on disk, and for a server to fetch from.
-  void siteSnapshotWorldForTest(Supplier<PlanList.World> world, BooleanSupplier fetch) {
+  void siteSnapshotWorldForTest(Supplier<PlanHistory.World> world, BooleanSupplier fetch) {
     siteSnapshotWorldForTest = world;
     canFetchForTest = fetch;
     messages.refresh();

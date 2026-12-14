@@ -44,12 +44,9 @@ class OlderPlanDesignTest {
       throws Exception {
     var artifacts = SiteArtifacts.read(site);
     var facts = CommandFlowFacts.read(site, designs, artifacts, confirmed);
-    return CommandFlow.olderPlanDesignChanged(
-        artifacts.plans(),
-        OLDER,
-        facts.newestPlan(),
-        CommandFlow.designCurrent(facts, false),
-        facts.designTime());
+    var freshness = new PlanFreshness(facts, artifacts, confirmed, CommandFlow.Inputs.UNKNOWN);
+    var change = freshness.compare(OLDER, false);
+    return change != null && change.design();
   }
 
   @Test

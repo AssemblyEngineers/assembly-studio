@@ -42,135 +42,145 @@ class ReceiptSummaryTest {
     var mismatched = read("result-of-another-request", APPLIED);
     assertEquals(ReceiptInspection.Status.MALFORMED, mismatched.result().status());
 
-    var rollbackRequests = new ArrayList<String>();
-    var retries = new ArrayList<String>();
-    var checkRequests = new ArrayList<String>();
+    var requests = new Requests();
     var pane = new AtomicReference<ReceiptSummary>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      var summary = new ReceiptSummary(rollbackRequests::add, checkRequests::add, retries::add);
+      var summary =
+          new ReceiptSummary(
+              requests.rollbacks()::add, requests.checks()::add, requests.retries()::add);
       pane.set(summary);
-      var rollback = named(summary, "receiptRollback", JButton.class);
-      var check = named(summary, "receiptCheck", JButton.class);
-
-      summary.loading(applied.metadata());
-      assertThrows(AssertionError.class, () -> label(summary, "receiptState"));
-      assertFalse(rollback.isEnabled());
-      assertFalse(check.isEnabled());
-      summary.showReceipt(applied.metadata(), applied.result());
-
-      assertId(label(summary, "receiptId"), "r-1", APPLIED);
-      assertId(label(summary, "receiptPlan"), "p-49bcd844", "p-49bcd844612d72ac");
-      assertEquals(
-          "File modified " + Dates.format(applied.metadata().modified()),
-          label(summary, "receiptDate").getText());
-      assertEquals("Apply recorded", label(summary, "receiptState").getText());
-      assertEquals("sandbox", label(summary, "receiptServer").getText());
-      assertEquals("Apply", label(summary, "receiptKind").getText());
-      assertEquals("Kind in the receipt: apply", label(summary, "receiptKind").getToolTipText());
-      assertEquals("256 writes, 0 clears", label(summary, "receiptCells").getText());
-      assertEquals(
-          "This receipt does not show what is in the world now.",
-          named(summary, "receiptNote", JTextArea.class).getText());
-      var details = named(summary, "receiptDetailsDisclosure", JToggleButton.class);
-      var caveat = named(summary, "receiptNote", JTextArea.class);
-      assertTrue(caveat.isVisible(), "The world-state caveat is visible before any disclosure");
-      // A completed Apply can be rolled back, so there is no reason to give.
-      assertFalse(named(summary, "receiptActionReason", JTextArea.class).isVisible());
-      details.doClick(0);
-      assertTrue(caveat.isVisible());
-      details.doClick(0);
-
-      summary.availability("An Apply is running.", "Fetch a world snapshot first.");
-      assertFalse(rollback.isEnabled());
-      assertEquals("An Apply is running.", rollback.getToolTipText());
-      assertFalse(check.isEnabled());
-      assertEquals("Fetch a world snapshot first.", check.getToolTipText());
-      rollback.doClick(0);
-      check.doClick(0);
-      assertTrue(rollbackRequests.isEmpty());
-      assertTrue(checkRequests.isEmpty());
-      summary.availability(null, null);
-      assertTrue(rollback.isEnabled());
-      assertTrue(check.isEnabled());
-      rollback.doClick(0);
-      check.doClick(0);
+      assertCompletedApply(summary, applied, requests);
     });
     ReviewScreenshotTest.shoot("receipt-summary", theme, pane.get(), new Dimension(320, 250));
 
-    SwingUtilities.invokeAndWait(() -> {
-      var summary = pane.get();
-      var rollback = named(summary, "receiptRollback", JButton.class);
-      var check = named(summary, "receiptCheck", JButton.class);
-      summary.loading(rolledBack.metadata());
-      assertFalse(rollback.isEnabled());
-      assertFalse(check.isEnabled());
-      summary.showReceipt(rolledBack.metadata(), rolledBack.result());
-      assertEquals("Roll back recorded", label(summary, "receiptState").getText());
-      // Why Roll back is off is said under it, not only in its tooltip.
-      assertEquals(
-          "A roll back cannot itself be rolled back.",
-          named(summary, "receiptActionReason", JTextArea.class).getText());
-      assertTrue(named(summary, "receiptActionReason", JTextArea.class).isVisible());
-      // On show, not under the collapsed Details, where the journey never found it.
-      for (Component c = label(summary, "receiptState"); c != summary; c = c.getParent())
-        assertTrue(c.isVisible(), "the state is hidden by " + c);
-      assertId(label(summary, "receiptRollbackTarget"), "r-1", APPLIED);
-      assertEquals("Roll back", label(summary, "receiptKind").getText());
-      assertEquals("Kind in the receipt: rollback", label(summary, "receiptKind").getToolTipText());
-      assertFalse(rollback.isEnabled());
-      // The engine's Check refuses a rollback receipt, so it is off with the way to compare.
-      assertFalse(check.isEnabled());
-      assertEquals(ReceiptSummary.NOT_CHECKABLE, check.getToolTipText());
-      rollback.doClick(0);
-      check.doClick(0);
-
-      // Only the apply receipt that a roll back undid reads "Rolled back".
-      summary.showReceipt(undone.metadata(), undone.result());
-      assertEquals("Rolled back", label(summary, "receiptState").getText());
-      assertEquals(
-          "This Apply has been rolled back already.",
-          named(summary, "receiptActionReason", JTextArea.class).getText());
-      assertEquals("Apply", label(summary, "receiptKind").getText());
-    });
+    SwingUtilities.invokeAndWait(
+        () -> assertRollbackAndReversedApply(pane.get(), rolledBack, undone));
     ReviewScreenshotTest.shoot(
         "receipt-summary-rolled-back", theme, pane.get(), new Dimension(320, 290));
 
-    SwingUtilities.invokeAndWait(() -> {
-      var summary = pane.get();
-      var rollback = named(summary, "receiptRollback", JButton.class);
-      var check = named(summary, "receiptCheck", JButton.class);
-      summary.showReceipt(indexOnly.metadata(), indexOnly.result());
-      assertEquals("Cell counts not recorded", label(summary, "receiptCells").getText());
-      assertTrue(check.isEnabled());
+    SwingUtilities.invokeAndWait(
+        () -> assertReadFailures(pane.get(), indexOnly, mismatched, requests));
+  }
 
-      summary.showReceipt(mismatched.metadata(), mismatched.result());
-      assertEquals(
-          "The receipt file is not valid. It does not record a verified result.",
-          named(summary, "receiptNote", JTextArea.class).getText());
-      assertFalse(rollback.isEnabled());
-      assertFalse(check.isEnabled());
-      var details = named(summary, "receiptProblemDetails", JToggleButton.class);
-      assertFalse(details.isSelected());
-      details.doClick(0);
-      assertEquals(
-          mismatched.result().reason(),
-          named(summary, "receiptProblemDetailsOutput", JTextArea.class).getText());
-      var retry = named(summary, "receiptRetry", JButton.class);
-      assertFalse(retry.isVisible());
-      summary.showReceipt(
-          mismatched.metadata(),
-          new ReceiptInspection.Result(ReceiptInspection.Status.UNREADABLE, "I/O error", null));
-      assertTrue(retry.isVisible());
-      assertEquals("receipt.retry-read", retry.getActionCommand());
-      retry.doClick(0);
-      assertEquals(List.of(APPLIED), retries);
-      rollback.doClick(0);
-      check.doClick(0);
-      assertEquals(List.of(APPLIED), rollbackRequests);
-      // The rollback receipt's Check was off, so its click asked for nothing.
-      assertEquals(List.of(APPLIED), checkRequests);
-    });
+  private static void assertCompletedApply(
+      ReceiptSummary summary, SelectedReceipt applied, Requests requests) {
+    var rollback = named(summary, "receiptRollback", JButton.class);
+    var check = named(summary, "receiptCheck", JButton.class);
+    summary.loading(applied.metadata());
+    assertThrows(AssertionError.class, () -> label(summary, "receiptState"));
+    assertFalse(rollback.isEnabled());
+    assertFalse(check.isEnabled());
+    summary.showReceipt(applied.metadata(), applied.result());
+
+    assertId(label(summary, "receiptId"), "r-1", APPLIED);
+    assertId(label(summary, "receiptPlan"), "p-49bcd844", "p-49bcd844612d72ac");
+    assertEquals(
+        "File modified " + Dates.format(applied.metadata().modified()),
+        label(summary, "receiptDate").getText());
+    assertEquals("Apply recorded", label(summary, "receiptState").getText());
+    assertEquals("sandbox", label(summary, "receiptServer").getText());
+    assertEquals("Apply", label(summary, "receiptKind").getText());
+    assertEquals("Kind in the receipt: apply", label(summary, "receiptKind").getToolTipText());
+    assertEquals("256 writes, 0 clears", label(summary, "receiptCells").getText());
+    var details = named(summary, "receiptDetailsDisclosure", JToggleButton.class);
+    var caveat = named(summary, "receiptNote", JTextArea.class);
+    assertEquals("This receipt does not show what is in the world now.", caveat.getText());
+    assertTrue(caveat.isVisible(), "The world-state caveat is visible before any disclosure");
+    assertFalse(named(summary, "receiptActionReason", JTextArea.class).isVisible());
+    details.doClick(0);
+    assertTrue(caveat.isVisible());
+    details.doClick(0);
+
+    summary.availability("An Apply is running.", "Fetch a world snapshot first.");
+    assertFalse(rollback.isEnabled());
+    assertEquals("An Apply is running.", rollback.getToolTipText());
+    assertFalse(check.isEnabled());
+    assertEquals("Fetch a world snapshot first.", check.getToolTipText());
+    rollback.doClick(0);
+    check.doClick(0);
+    assertTrue(requests.rollbacks().isEmpty());
+    assertTrue(requests.checks().isEmpty());
+    summary.availability(null, null);
+    assertTrue(rollback.isEnabled());
+    assertTrue(check.isEnabled());
+    rollback.doClick(0);
+    check.doClick(0);
+  }
+
+  private static void assertRollbackAndReversedApply(
+      ReceiptSummary summary, SelectedReceipt rolledBack, SelectedReceipt undone) {
+    var rollback = named(summary, "receiptRollback", JButton.class);
+    var check = named(summary, "receiptCheck", JButton.class);
+    summary.loading(rolledBack.metadata());
+    assertFalse(rollback.isEnabled());
+    assertFalse(check.isEnabled());
+    rollback.doClick(0);
+    check.doClick(0);
+    summary.showReceipt(rolledBack.metadata(), rolledBack.result());
+    assertEquals("Roll back recorded", label(summary, "receiptState").getText());
+    var actionReason = named(summary, "receiptActionReason", JTextArea.class);
+    assertEquals("A roll back cannot itself be rolled back.", actionReason.getText());
+    assertTrue(actionReason.isVisible());
+    for (Component c = label(summary, "receiptState"); c != summary; c = c.getParent())
+      assertTrue(c.isVisible(), "the state is hidden by " + c);
+    assertId(label(summary, "receiptRollbackTarget"), "r-1", APPLIED);
+    assertEquals("Roll back", label(summary, "receiptKind").getText());
+    assertEquals("Kind in the receipt: rollback", label(summary, "receiptKind").getToolTipText());
+    assertFalse(rollback.isEnabled());
+    assertFalse(check.isEnabled());
+    assertEquals(ReceiptSummary.NOT_CHECKABLE, check.getToolTipText());
+    rollback.doClick(0);
+    check.doClick(0);
+
+    summary.showReceipt(undone.metadata(), undone.result());
+    assertEquals("Rolled back", label(summary, "receiptState").getText());
+    assertEquals("This Apply has been rolled back already.", actionReason.getText());
+    assertEquals("Apply", label(summary, "receiptKind").getText());
+  }
+
+  private static void assertReadFailures(
+      ReceiptSummary summary,
+      SelectedReceipt indexOnly,
+      SelectedReceipt mismatched,
+      Requests requests) {
+    var rollback = named(summary, "receiptRollback", JButton.class);
+    var check = named(summary, "receiptCheck", JButton.class);
+    summary.showReceipt(indexOnly.metadata(), indexOnly.result());
+    assertEquals("Cell counts not recorded", label(summary, "receiptCells").getText());
+    assertTrue(check.isEnabled());
+
+    summary.showReceipt(mismatched.metadata(), mismatched.result());
+    assertEquals(
+        "The receipt file is not valid. It does not record a verified result.",
+        named(summary, "receiptNote", JTextArea.class).getText());
+    assertFalse(rollback.isEnabled());
+    assertFalse(check.isEnabled());
+    var details = named(summary, "receiptProblemDetails", JToggleButton.class);
+    assertFalse(details.isSelected());
+    details.doClick(0);
+    assertEquals(
+        mismatched.result().reason(),
+        named(summary, "receiptProblemDetailsOutput", JTextArea.class).getText());
+    var retry = named(summary, "receiptRetry", JButton.class);
+    assertFalse(retry.isVisible());
+    summary.showReceipt(
+        mismatched.metadata(),
+        new ReceiptInspection.Result(ReceiptInspection.Status.UNREADABLE, "I/O error", null));
+    assertTrue(retry.isVisible());
+    assertEquals("receipt.retry-read", retry.getActionCommand());
+    retry.doClick(0);
+    assertEquals(List.of(APPLIED), requests.retries());
+    rollback.doClick(0);
+    check.doClick(0);
+    assertEquals(List.of(APPLIED), requests.rollbacks());
+    assertEquals(List.of(APPLIED), requests.checks());
+  }
+
+  private record Requests(List<String> rollbacks, List<String> checks, List<String> retries) {
+    Requests() {
+      this(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+    }
   }
 
   private static SelectedReceipt read(String fixture, String id) {

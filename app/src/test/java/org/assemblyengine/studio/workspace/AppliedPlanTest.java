@@ -52,21 +52,21 @@ class AppliedPlanTest {
     var failed = apply("r-000000000002", "failed", "sandbox", 1L);
     var partly = catalog(2, "sandbox", first, failed);
     assertFalse(partly.plans().getFirst().applied());
-    assertNull(PlanList.applyOf(partly, PLAN));
+    assertNull(PlanHistory.applyOf(partly, PLAN));
     assertEquals(
         "An earlier Apply stopped partway: 1 of 2 stages are applied on sandbox. Apply sends the"
             + " rest.",
-        PlanList.stoppedPartway(partly, PLAN));
+        PlanHistory.stoppedPartway(partly, PLAN));
 
     var finished = apply("r-000000000003", "done", "sandbox", 1L);
     var whole = catalog(2, "sandbox", first, failed, finished);
     assertTrue(whole.plans().getFirst().applied());
-    assertEquals("r-000000000003", PlanList.applyOf(whole, PLAN));
-    assertNull(PlanList.stoppedPartway(whole, PLAN));
+    assertEquals("r-000000000003", PlanHistory.applyOf(whole, PLAN));
+    assertNull(PlanHistory.stoppedPartway(whole, PLAN));
 
     // The latest receipt of a stage decides it: a later failed one undoes an earlier done one.
     var again = apply("r-000000000004", "failed", "sandbox", 1L);
-    assertNull(PlanList.applyOf(catalog(2, "sandbox", first, failed, finished, again), PLAN));
+    assertNull(PlanHistory.applyOf(catalog(2, "sandbox", first, failed, finished, again), PLAN));
   }
 
   /// An Apply rehearsed on a sandbox says nothing of the live server, and Roll back opens the
@@ -74,21 +74,22 @@ class AppliedPlanTest {
   @Test
   void onlyTheReceiptsOfTheServerAppliedToCount() {
     var rehearsal = apply("r-000000000001", "done", "rehearsal", null);
-    assertNull(PlanList.applyOf(catalog(null, "live", rehearsal), PLAN));
+    assertNull(PlanHistory.applyOf(catalog(null, "live", rehearsal), PLAN));
     assertFalse(catalog(null, "live", rehearsal).plans().getFirst().applied());
-    assertEquals("r-000000000001", PlanList.applyOf(catalog(null, "rehearsal", rehearsal), PLAN));
+    assertEquals(
+        "r-000000000001", PlanHistory.applyOf(catalog(null, "rehearsal", rehearsal), PLAN));
     var live = apply("r-000000000002", "done", "live", null);
     var rehearsedAgain = apply("r-000000000003", "done", "rehearsal", null);
     assertEquals(
         "r-000000000002",
-        PlanList.applyOf(catalog(null, "live", rehearsal, live, rehearsedAgain), PLAN));
+        PlanHistory.applyOf(catalog(null, "live", rehearsal, live, rehearsedAgain), PLAN));
     // A staged plan's stages count on the server applied to alone.
     var stage0 = apply("r-000000000004", "done", "rehearsal", 0L);
     var stage1 = apply("r-000000000005", "done", "live", 1L);
-    assertNull(PlanList.applyOf(catalog(2, "live", stage0, stage1), PLAN));
+    assertNull(PlanHistory.applyOf(catalog(2, "live", stage0, stage1), PLAN));
     // A rolled back receipt no longer holds the plan.
     assertNull(
-        PlanList.applyOf(
+        PlanHistory.applyOf(
             catalog(null, "live", apply("r-000000000006", "rolled_back", "live", null)), PLAN));
   }
 

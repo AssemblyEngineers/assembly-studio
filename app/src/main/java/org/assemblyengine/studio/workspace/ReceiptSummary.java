@@ -63,15 +63,10 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
 
   private String selectedReceiptId;
   private boolean retryAvailable;
-  private String actionReceiptId;
+  private ReceiptActions receiptActions;
   private String receiptReason = READING;
   private String rollbackReason;
   private String checkReason;
-  private boolean completedApply;
-  // The engine's Check refuses a rollback receipt with `not_apply`, so it is not offered.
-  private String notCheckable;
-  // Why this receipt cannot be rolled back, said under the buttons, where a tooltip alone hid it.
-  private String notRollable = "Only a completed Apply can be rolled back.";
   private final Prose actionReason =
       named("receiptActionReason", Prose.small("", "text-secondary"));
   private int viewportWidth;
@@ -95,8 +90,12 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
         PaneContent.top(
             Ui.column(gap, stateRow, facts, changes, note, actions, retry, diagnostic, details)));
 
-    rollback.addActionListener(event -> rollbackRequested.accept(actionReceiptId));
-    check.addActionListener(event -> checkRequested.accept(actionReceiptId));
+    rollback.addActionListener(event -> {
+      if (receiptActions != null) rollbackRequested.accept(receiptActions.receiptId());
+    });
+    check.addActionListener(event -> {
+      if (receiptActions != null) checkRequested.accept(receiptActions.receiptId());
+    });
     retry.setActionCommand("receipt.retry-read");
     retry.getAccessibleContext().setAccessibleName("Retry reading receipt");
     retry.addActionListener(event -> retryRequested.accept(selectedReceiptId));
@@ -165,63 +164,62 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
 
   private void present(SiteArtifacts.Receipt metadata, ReceiptInspection.Result result) {
     var receipt = result == null ? null : result.receipt();
-    actionReceiptId = receipt == null ? null : receipt.receiptId();
-    var fullId = receipt == null ? metadata.id() : actionReceiptId;
-    selectedReceiptId = fullId;
+    receiptActions = receipt == null ? null : ReceiptActions.of(receipt);
+    receiptReason = receipt == null ? unavailableReason(result) : null;
+    selectedReceiptId = receipt == null ? metadata.id() : receipt.receiptId();
     retryAvailable =
         receipt == null && result != null && result.status() == ReceiptInspection.Status.UNREADABLE;
     retry.setVisible(retryAvailable);
     diagnostic.removeAll();
     diagnostic.setVisible(false);
-    exactText(id, shortReceiptId(fullId), fullId);
-    recordDate(ArtifactDate.fileTime(metadata.modified()));
-    var kindWord = receipt == null ? metadata.kind() : receipt.kind();
-    kind.setText(PlanList.kindName(kindWord));
-    kind.setToolTipText(PlanList.kindRecorded(kindWord));
-    kindRow.setVisible(!kindWord.isBlank());
-    showFacts(receipt == null ? metadata.planId() : receipt.planId(), receipt);
-    if (receipt != null) {
-      receiptReason = null;
-      completedApply = receipt.kind().equals("apply") && receipt.state().equals("done");
-      notCheckable = receipt.kind().equals("apply") ? null : NOT_CHECKABLE;
-      notRollable =
-          receipt.kind().equals("rollback")
-              ? "A roll back cannot itself be rolled back."
-              : receipt.state().equals("rolled_back")
-                  ? "This Apply has been rolled back already."
-                  : "Only a completed Apply can be rolled back.";
-      showSavedState(receipt);
-      note.setText(
-          notCheckable == null
-              ? "This receipt does not show what is in the world now."
-              : notCheckable);
-    } else {
-      boolean reading = result == null;
-      receiptReason =
-          reading
-              ? READING
-              : switch (result.status()) {
-                case ABSENT -> "The receipt file is missing.";
-                case MALFORMED ->
-                    "The receipt file is not valid. It does not record a verified result.";
-                case UNSUPPORTED -> "This receipt uses a format Studio cannot read.";
-                case REFUSED -> "Studio did not open this receipt.";
-                default -> "Studio couldn’t read this receipt.";
-              };
-      completedApply = false;
-      state.removeAll();
-      note.setText(receiptReason);
-      if (!reading && !result.reason().isBlank()) {
-        diagnostic.add(ProblemDetails.disclosure("receiptProblemDetails", result.reason()));
-        diagnostic.setVisible(true);
-      }
-    }
+    showIdentity(metadata, receipt);
+    if (receipt == null) showUnavailable(result);
+    else showRecorded(receipt);
     updateActions();
     note.getAccessibleContext().setAccessibleName(note.getText());
     details.setVisible(receipt != null);
     details.setExpanded(false);
     revalidate();
     repaint();
+  }
+
+  private void showIdentity(SiteArtifacts.Receipt metadata, ReceiptInspection.Receipt receipt) {
+    exactText(id, shortReceiptId(selectedReceiptId), selectedReceiptId);
+    recordDate(ArtifactDate.fileTime(metadata.modified()));
+    var kindWord = receipt == null ? metadata.kind() : receipt.kind();
+    kind.setText(PlanHistory.kindName(kindWord));
+    kind.setToolTipText(PlanList.kindRecorded(kindWord));
+    kindRow.setVisible(!kindWord.isBlank());
+    showFacts(receipt == null ? metadata.planId() : receipt.planId(), receipt);
+  }
+
+  private void showRecorded(ReceiptInspection.Receipt receipt) {
+    showSavedState(receipt);
+    var checkRefusal = receiptActions.checkRefusal();
+    note.setText(
+        checkRefusal == null
+            ? "This receipt does not show what is in the world now."
+            : checkRefusal);
+  }
+
+  private void showUnavailable(ReceiptInspection.Result result) {
+    state.removeAll();
+    note.setText(receiptReason);
+    if (result != null && !result.reason().isBlank()) {
+      diagnostic.add(ProblemDetails.disclosure("receiptProblemDetails", result.reason()));
+      diagnostic.setVisible(true);
+    }
+  }
+
+  private static String unavailableReason(ReceiptInspection.Result result) {
+    if (result == null) return READING;
+    return switch (result.status()) {
+      case ABSENT -> "The receipt file is missing.";
+      case MALFORMED -> "The receipt file is not valid. It does not record a verified result.";
+      case UNSUPPORTED -> "This receipt uses a format Studio cannot read.";
+      case REFUSED -> "Studio did not open this receipt.";
+      default -> "Studio couldn’t read this receipt.";
+    };
   }
 
   private void showFacts(String planId, ReceiptInspection.Receipt receipt) {
@@ -257,7 +255,8 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
   private void showSavedState(ReceiptInspection.Receipt receipt) {
     switch (receipt.state()) {
       case "done" -> {
-        if (completedApply) showState(CommandDefaults.APPLY_RECORDED, Chip.Kind.PLAIN);
+        if (receipt.kind().equals("apply"))
+          showState(CommandDefaults.APPLY_RECORDED, Chip.Kind.PLAIN);
         // A finished roll back is a command on record, as a finished Apply is. "Rolled back"
         // is kept for the apply receipt a roll back undid.
         else showState(ROLL_BACK_RECORDED, Chip.Kind.PLAIN);
@@ -288,19 +287,40 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
   }
 
   private void updateActions() {
-    if (receiptReason != null) {
+    String rollbackExplanation = null;
+    if (receiptActions == null) {
       setAvailable(rollback, receiptReason);
       setAvailable(check, receiptReason);
     } else {
-      setAvailable(rollback, completedApply ? rollbackReason : notRollable);
-      setAvailable(check, notCheckable != null ? notCheckable : checkReason);
+      rollbackExplanation = receiptActions.rollbackRefusal();
+      var checkRefusal = receiptActions.checkRefusal();
+      setAvailable(rollback, rollbackExplanation == null ? rollbackReason : rollbackExplanation);
+      setAvailable(check, checkRefusal == null ? checkReason : checkRefusal);
     }
-    // The note under the buttons gives the reason Roll back is off for this receipt. A reason that
-    // passes, such as a command running, stays in the tooltip.
-    var said = receiptReason == null && !completedApply ? notRollable : "";
-    actionReason.setText(said);
-    actionReason.getAccessibleContext().setAccessibleName(said);
-    actionReason.setVisible(!said.isEmpty());
+    // Keep the receipt's own Roll back restriction visible. Transient blockers use the tooltip.
+    String explanation = rollbackExplanation == null ? "" : rollbackExplanation;
+    actionReason.setText(explanation);
+    actionReason.getAccessibleContext().setAccessibleName(explanation);
+    actionReason.setVisible(rollbackExplanation != null);
+  }
+
+  /// Selection metadata can name a receipt for retry. Only inspected data can name a command
+  /// target.
+  private record ReceiptActions(String receiptId, String rollbackRefusal, String checkRefusal) {
+    static ReceiptActions of(ReceiptInspection.Receipt receipt) {
+      var checkRefusal = receipt.kind().equals("apply") ? null : NOT_CHECKABLE;
+      return new ReceiptActions(receipt.receiptId(), rollbackRefusal(receipt), checkRefusal);
+    }
+
+    private static String rollbackRefusal(ReceiptInspection.Receipt receipt) {
+      if (receipt.kind().equals("rollback")) return "A roll back cannot itself be rolled back.";
+      return switch (receipt.state()) {
+        case "done" ->
+            receipt.kind().equals("apply") ? null : "Only a completed Apply can be rolled back.";
+        case "rolled_back" -> "This Apply has been rolled back already.";
+        default -> "Only a completed Apply can be rolled back.";
+      };
+    }
   }
 
   private static void setAvailable(JButton button, String reason) {

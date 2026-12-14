@@ -1,0 +1,173 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.Locale;
+import org.assemblyengine.studio.artifacts.PlanCells;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+
+/// Immutable observations about one saved plan. Receipt and snapshot evidence can change after
+/// inspection, so callers supply them anew each time they ask whether to open Apply.
+record PlanEvidence(
+    String readProblem,
+    boolean retryRead,
+    boolean blocking,
+    CellState cells,
+    boolean releases,
+    boolean renamed,
+    String summary) {
+  enum CellState {
+    EMPTY,
+    /// A plan with no cells of a design that has elements and leaves none: every cell the design
+    /// sets already holds its block in the world snapshot.
+    IN_WORLD,
+    NO_BLOCK_CHANGES,
+    UNKNOWN,
+    CHANGES
+  }
+
+  enum Recovery {
+    NONE,
+    ROLL_BACK,
+    RETRY_READ,
+    FINDINGS,
+    FETCH_WORLD,
+    CREATE_PLAN
+  }
+
+  record Decision(String reason, Recovery recovery) {
+    private static final Decision AVAILABLE = new Decision(null, Recovery.NONE);
+
+    Decision withCommandReason(String reason) {
+      if (this.reason != null || reason == null) return this;
+      return new Decision(reason, Recovery.CREATE_PLAN);
+    }
+  }
+
+  static final PlanEvidence UNREAD =
+      new PlanEvidence(null, false, false, CellState.UNKNOWN, false, false, "");
+
+  static final String NO_CELLS = "This plan has no cells to apply.";
+
+  /// An empty plan of a design with no element, which is not one whose cells are already placed.
+  static final String NO_ELEMENTS =
+      "This plan has no cells because the design has no elements yet. Add a design file or the"
+          + " example, then plan again.";
+
+  /// What the summary says of a plan a finished Apply holds, where Apply is off. Applying it again
+  /// is not refused up front: the server would fail the transaction, since its cells no longer hold
+  /// what the plan expects, and leave a failed receipt.
+  static String applied(String receipt) {
+    return "Apply "
+        + CommandDefaults.shortId(receipt)
+        + " wrote this plan to the world. Roll back to undo it, or create a new plan for the next"
+        + " change.";
+  }
+
+  /// What the summary says of a plan whose design is already in the world, where Apply is off.
+  static final String IN_WORLD =
+      "This design is already in the world. The world snapshot holds every cell it sets, so there"
+          + " is nothing to apply.";
+
+  static PlanEvidence inspect(
+      PlanInspection.Result result, boolean allInPlace, boolean anyInPlace) {
+    var manifest = result.manifest();
+    if (manifest == null) {
+      return new PlanEvidence(
+          planReadProblem(result), result.readFailed(), false, CellState.UNKNOWN, false, false, "");
+    }
+
+    var counts = CellCounts.of(result.cells());
+    var cells = counts == null ? CellState.UNKNOWN : counts.state();
+    // An empty design has no cells either. Only the run that made a plan can establish that
+    // everything it declared was already present in its snapshot.
+    if (cells == CellState.EMPTY && allInPlace && !manifest.blocking() && !manifest.releases()) {
+      cells = CellState.IN_WORLD;
+    }
+    String summary = counts == null ? "Change counts not available" : counts.text();
+    if (cells == CellState.NO_BLOCK_CHANGES)
+      summary += "\nThis plan contains no block writes or clears.";
+    return new PlanEvidence(
+        null,
+        false,
+        manifest.blocking(),
+        cells,
+        manifest.releases(),
+        manifest.releases() && anyInPlace,
+        summary);
+  }
+
+  boolean drawsNothing() {
+    return readProblem == null && !releases && cells == CellState.EMPTY;
+  }
+
+  String renderReason(String commandReason) {
+    if (readProblem != null) return readProblem;
+    return drawsNothing() ? "This plan has no cells to render." : commandReason;
+  }
+
+  Decision apply(String receipt, PlanHistory.World world, boolean designEmpty) {
+    if (receipt != null) {
+      return new Decision(applied(receipt), Recovery.ROLL_BACK);
+    }
+    if (readProblem != null) {
+      return new Decision(readProblem, retryRead ? Recovery.RETRY_READ : Recovery.CREATE_PLAN);
+    }
+    if (blocking) {
+      return new Decision("This plan records findings that prevent Apply.", Recovery.FINDINGS);
+    }
+    // Releasing an element changes ownership even when there are no block writes.
+    if (releases) return Decision.AVAILABLE;
+    return switch (cells) {
+      case EMPTY -> new Decision(designEmpty ? NO_ELEMENTS : NO_CELLS, Recovery.CREATE_PLAN);
+      case IN_WORLD ->
+          switch (world.kind()) {
+            case CURRENT -> new Decision(IN_WORLD, Recovery.NONE);
+            case CHANGED -> new Decision(NO_CELLS + " " + world.changed(), Recovery.FETCH_WORLD);
+            case OTHER_SNAPSHOT, UNKNOWN, NO_SNAPSHOT ->
+                new Decision(NO_CELLS, Recovery.CREATE_PLAN);
+          };
+      default -> Decision.AVAILABLE;
+    };
+  }
+
+  private static String planReadProblem(PlanInspection.Result result) {
+    if (result.usesOlderFormat()) return "This plan uses an older format. Create a new plan.";
+    return switch (result.status()) {
+      case ABSENT -> "The plan file is missing.";
+      case MALFORMED -> "The saved plan is not valid.";
+      case UNSUPPORTED -> "This plan uses a format Studio cannot read.";
+      case REFUSED -> "Studio did not open this plan.";
+      default -> "Studio couldn’t read this plan.";
+    };
+  }
+
+  private record CellCounts(long writes, long clears, long confirms, long conflicts) {
+    static CellCounts of(PlanCells.Result cells) {
+      if (cells.status() != PlanCells.Status.AVAILABLE) return null;
+      long writes = 0;
+      long clears = 0;
+      long confirms = 0;
+      long conflicts = 0;
+      for (var cell : cells.cells()) {
+        switch (cell.kind()) {
+          case WRITE -> writes++;
+          case CLEAR -> clears++;
+          case CONFIRM -> confirms++;
+          case CONFLICT -> conflicts++;
+        }
+      }
+      return new CellCounts(writes, clears, confirms, conflicts);
+    }
+
+    CellState state() {
+      if (writes > 0 || clears > 0) return CellState.CHANGES;
+      if (confirms > 0 || conflicts > 0) return CellState.NO_BLOCK_CHANGES;
+      return CellState.EMPTY;
+    }
+
+    String text() {
+      return String.format(Locale.ROOT, "%,d writes, %,d clears", writes, clears)
+          + (confirms == 0 ? "" : String.format(Locale.ROOT, ", %,d confirmations", confirms))
+          + (conflicts == 0 ? "" : String.format(Locale.ROOT, ", %,d conflicts", conflicts));
+    }
+  }
+}

@@ -20,6 +20,8 @@ import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
+import org.assemblyengine.studio.workspace.CommandFlow.Activity;
+import org.assemblyengine.studio.workspace.CommandFlow.Design;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -118,30 +120,29 @@ class PlanConfirmationTest {
     assertEquals(Boolean.TRUE, facts.confirmedCurrent());
     assertEquals(
         List.of(CommandFlow.RENDER, CommandFlow.APPLY),
-        CommandFlow.next(facts, false, false, false, false, false));
+        new CommandFlow(facts, CommandFlow.Inputs.UNKNOWN, Activity.READY, Design.SAVED).next());
     var planned = new CommandFlow.Inputs("a".repeat(64), "b".repeat(64));
     assertEquals(planned, facts.planInputs());
     assertEquals(
         List.of(CommandFlow.RENDER, CommandFlow.APPLY),
-        CommandFlow.next(facts, planned, false, false, false, false, false));
+        new CommandFlow(facts, planned, Activity.READY, Design.SAVED).next());
     // After a fetch the site uses another snapshot, and the same plan is no longer its plan.
     assertEquals(
         List.of(CommandFlow.PLAN),
-        CommandFlow.next(
-            facts,
-            new CommandFlow.Inputs("c".repeat(64), "b".repeat(64)),
-            false,
-            false,
-            false,
-            false,
-            false));
+        new CommandFlow(
+                facts,
+                new CommandFlow.Inputs("c".repeat(64), "b".repeat(64)),
+                Activity.READY,
+                Design.SAVED)
+            .next());
     Files.writeString(site.resolve("site.ae"), "site changed {}\n");
     facts =
         CommandFlowFacts.read(
             site, List.of(Path.of("site.ae")), SiteArtifacts.read(site), remembered);
     assertEquals(Boolean.FALSE, facts.confirmedCurrent());
     assertEquals(
-        List.of(CommandFlow.PLAN), CommandFlow.next(facts, false, false, false, false, false));
+        List.of(CommandFlow.PLAN),
+        new CommandFlow(facts, CommandFlow.Inputs.UNKNOWN, Activity.READY, Design.SAVED).next());
   }
 
   @Test
@@ -165,7 +166,8 @@ class PlanConfirmationTest {
     assertEquals(Boolean.TRUE, facts.confirmedCurrent());
     assertTrue(facts.applied());
     assertEquals(
-        List.of(CommandFlow.RENDER), CommandFlow.next(facts, false, false, false, false, false));
+        List.of(CommandFlow.RENDER),
+        new CommandFlow(facts, CommandFlow.Inputs.UNKNOWN, Activity.READY, Design.SAVED).next());
   }
 
   @Test

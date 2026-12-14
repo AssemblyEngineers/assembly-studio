@@ -517,7 +517,7 @@ class FindingSurfacesTest {
               2_579_397L);
       var world =
           new java.util.concurrent.atomic.AtomicReference<>(
-              new PlanList.World(PlanList.World.Kind.CHANGED, rollback));
+              new PlanHistory.World(PlanHistory.World.Kind.CHANGED, rollback));
       edt(() -> {
         surface.view.siteSnapshotWorldForTest(world::get, () -> true);
         return null;
@@ -561,7 +561,7 @@ class FindingSurfacesTest {
           "inspector-snapshot-older-than-rollback", theme, surface.view, WINDOW);
 
       // Once the site uses a snapshot fetched after the Roll back, the engine's word stands.
-      world.set(new PlanList.World(PlanList.World.Kind.CURRENT, null));
+      world.set(new PlanHistory.World(PlanHistory.World.Kind.CURRENT, null));
       edt(() -> {
         surface.view.siteSnapshotWorldForTest(world::get, () -> true);
         return null;
@@ -583,7 +583,7 @@ class FindingSurfacesTest {
     try (var surface = new Surface(theme, "", true)) {
       edt(() -> {
         surface.view.siteSnapshotWorldForTest(
-            () -> new PlanList.World(PlanList.World.Kind.CURRENT, null), () -> true);
+            () -> new PlanHistory.World(PlanHistory.World.Kind.CURRENT, null), () -> true);
         return null;
       });
       surface.language.current = true;
@@ -662,7 +662,8 @@ class FindingSurfacesTest {
   void cellsInPlaceInASnapshotWhoseTickCantBeReadAreNotSaidToBeInPlace() throws Exception {
     try (var surface = new Surface(Theme.DARK, "", true)) {
       var world =
-          new java.util.concurrent.atomic.AtomicReference<PlanList.World>(PlanList.World.UNKNOWN);
+          new java.util.concurrent.atomic.AtomicReference<PlanHistory.World>(
+              PlanHistory.World.UNKNOWN);
       edt(() -> {
         surface.view.siteSnapshotWorldForTest(world::get, () -> true);
         return null;
@@ -685,7 +686,7 @@ class FindingSurfacesTest {
       surface.language.fire();
       surface.await(() ->
           named(surface.problems(), "designMessageText") instanceof Component text
-              && PlanList.World.UNREAD_SNAPSHOT.equals(
+              && PlanHistory.World.UNREAD_SNAPSHOT.equals(
                   text.getAccessibleContext().getAccessibleName()));
       edt(() -> {
         assertFalse(
@@ -755,7 +756,7 @@ class FindingSurfacesTest {
       // one was fetched.
       surface.await(() ->
           named(surface.problems(), "designMessageText") instanceof Component text
-              && PlanList.World.NO_SNAPSHOT_CHOSEN.equals(
+              && PlanHistory.World.NO_SNAPSHOT_CHOSEN.equals(
                   text.getAccessibleContext().getAccessibleName()));
 
       surface.language.context =

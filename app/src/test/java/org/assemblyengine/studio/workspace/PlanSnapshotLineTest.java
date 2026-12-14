@@ -31,6 +31,8 @@ import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Dates;
+import org.assemblyengine.studio.workspace.CommandFlow.Activity;
+import org.assemblyengine.studio.workspace.CommandFlow.Design;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -177,26 +179,25 @@ class PlanSnapshotLineTest {
             stored, true, "p-49bcd844612d72ac", Instant.now(), Instant.MIN, false, true, planned);
     var apply = List.of(CommandFlow.RENDER, CommandFlow.APPLY);
     var plan = List.of(CommandFlow.PLAN);
-    assertEquals(apply, CommandFlow.next(facts, planned, false, false, false, false, false));
+    assertEquals(apply, new CommandFlow(facts, planned, Activity.READY, Design.SAVED).next());
     assertEquals(
         apply,
-        CommandFlow.next(facts, CommandFlow.Inputs.UNKNOWN, false, false, false, false, false),
+        new CommandFlow(facts, CommandFlow.Inputs.UNKNOWN, Activity.READY, Design.SAVED).next(),
         "nothing is known of what the site uses, so nothing is called out of date");
     assertEquals(
         plan,
-        CommandFlow.next(
-            facts, new CommandFlow.Inputs(FETCHED_LATER, LIST), false, false, false, false, false));
+        new CommandFlow(
+                facts, new CommandFlow.Inputs(FETCHED_LATER, LIST), Activity.READY, Design.SAVED)
+            .next());
     assertEquals(
         plan,
-        CommandFlow.next(
-            facts,
-            new CommandFlow.Inputs(MADE_FROM, "e".repeat(64)),
-            false,
-            false,
-            false,
-            false,
-            false));
-    assertEquals(plan, CommandFlow.next(facts, planned, true, false, false, false, false));
+        new CommandFlow(
+                facts,
+                new CommandFlow.Inputs(MADE_FROM, "e".repeat(64)),
+                Activity.READY,
+                Design.SAVED)
+            .next());
+    assertEquals(plan, new CommandFlow(facts, planned, Activity.READY, Design.EDITED).next());
     assertTrue(CommandFlow.designCurrent(facts, false));
 
     // Create plan says that nothing changed only when both sides are known. Otherwise it says
@@ -529,15 +530,18 @@ class PlanSnapshotLineTest {
   /// Each case modifies an independent copy of the plan and its stored inputs.
   private Path copyOneBoxSite() throws IOException {
     Path site = Files.createDirectory(temporary.toRealPath().resolve("site"));
-    Path source = Path.of("src/test/resources/contracts/plan-directory/one-box");
+    copyTree(Path.of("src/test/resources/contracts/plan-directory/one-box"), site);
+    return site;
+  }
+
+  private static void copyTree(Path source, Path destination) throws IOException {
     try (var paths = Files.walk(source)) {
       for (Path path : paths.toList()) {
-        Path target = site.resolve(source.relativize(path).toString());
+        Path target = destination.resolve(source.relativize(path));
         if (Files.isDirectory(path)) Files.createDirectories(target);
         else Files.copy(path, target);
       }
     }
-    return site;
   }
 
   /// All surfaces agree that the snapshot changed, while Apply can still check the server.
@@ -594,15 +598,7 @@ class PlanSnapshotLineTest {
   @Test
   void anApplyReviewEndsWhenTheSiteComesToUseAnotherSnapshot() throws Exception {
     Path root = temporary.toRealPath();
-    Path site = Files.createDirectory(root.resolve("site"));
-    Path source = Path.of("src/test/resources/contracts/plan-directory/one-box");
-    try (var paths = Files.walk(source)) {
-      for (Path path : paths.toList()) {
-        Path target = site.resolve(source.relativize(path).toString());
-        if (Files.isDirectory(path)) Files.createDirectories(target);
-        else Files.copy(path, target);
-      }
-    }
+    Path site = copyOneBoxSite();
     Files.writeString(site.resolve(".ae/snapshots").resolve(FETCHED_LATER + ".json"), "{}");
     var config = Files.createDirectories(root.resolve("config"));
     var preferences =
@@ -684,27 +680,12 @@ class PlanSnapshotLineTest {
 
   @Test
   void anOlderPlanPointsToTheNewestWhenThatOneIsCurrent() throws Exception {
-    Path site = Files.createDirectory(temporary.toRealPath().resolve("site"));
-    Path source = Path.of("src/test/resources/contracts/plan-directory/one-box");
-    try (var paths = Files.walk(source)) {
-      for (Path path : paths.toList()) {
-        Path target = site.resolve(source.relativize(path).toString());
-        if (Files.isDirectory(path)) Files.createDirectories(target);
-        else Files.copy(path, target);
-      }
-    }
+    Path site = copyOneBoxSite();
     // An older plan of the same site, made from a snapshot the site has moved on from.
     String older = "p-4013f2f5601069e5";
     Path from =
         Path.of("src/test/resources/contracts/plan-directory/adopt-all-in-place/.ae/plans", older);
-    try (var paths = Files.walk(from)) {
-      for (Path path : paths.toList()) {
-        Path target =
-            site.resolve(".ae/plans").resolve(older).resolve(from.relativize(path).toString());
-        if (Files.isDirectory(path)) Files.createDirectories(target);
-        else Files.copy(path, target);
-      }
-    }
+    copyTree(from, site.resolve(".ae/plans").resolve(older));
     Path olderManifest = site.resolve(".ae/plans").resolve(older).resolve("manifest.json");
     Files.writeString(
         olderManifest, Files.readString(olderManifest).replace(MADE_FROM, "d".repeat(64)));
@@ -734,9 +715,17 @@ class PlanSnapshotLineTest {
       });
       awaitLine(
           view,
-          "The site now uses another world snapshot, file modified "
+          "The design changed since this plan was made. The site now uses another world snapshot, file modified "
               + Dates.format(when)
               + ". The newest plan, p-49bcd844, was made from it.");
+      SwingUtilities.invokeAndWait(() -> {
+        var note = find(view.view3dPane(), "previewSourceState").getAccessibleContext();
+        var description = note.getAccessibleDescription();
+        assertTrue(description.contains(older), description);
+        assertTrue(
+            description.contains("The design changed since this plan was made"), description);
+        assertTrue(description.contains("different world snapshot"), description);
+      });
       // The older plan's render keeps the same warning as its summary when a newer plan exists.
       SwingUtilities.invokeAndWait(() -> view.view3dPane().renders().showPlan(older));
       // The design files were saved after this plan was made, so the design is named first.
@@ -767,15 +756,7 @@ class PlanSnapshotLineTest {
   /// The row and render both give a newer design precedence over the recorded rollback.
   @Test
   void aPlanRowSaysOutOfDateWhenTheDesignChanged() throws Exception {
-    Path site = Files.createDirectory(temporary.toRealPath().resolve("site"));
-    Path source = Path.of("src/test/resources/contracts/plan-directory/one-box");
-    try (var paths = Files.walk(source)) {
-      for (Path path : paths.toList()) {
-        Path target = site.resolve(source.relativize(path).toString());
-        if (Files.isDirectory(path)) Files.createDirectories(target);
-        else Files.copy(path, target);
-      }
-    }
+    Path site = copyOneBoxSite();
     Files.setLastModifiedTime(
         site.resolve(".ae/plans").resolve(PLAN).resolve("manifest.json"),
         FileTime.from(Instant.now().minus(1, ChronoUnit.HOURS)));
@@ -804,19 +785,8 @@ class PlanSnapshotLineTest {
   /// older world snapshot: in both the row says so and the summary has no "can be applied again".
   @Test
   void aRolledBackPlanSaysItCanBeAppliedAgainOnlyWhenItCan() throws Exception {
-    Path site = Files.createDirectory(temporary.toRealPath().resolve("site"));
-    for (var source :
-        List.of(
-            Path.of("src/test/resources/contracts/plan-directory/one-box"),
-            Path.of("src/test/resources/contracts/receipt-store/rolled-back"))) {
-      try (var paths = Files.walk(source)) {
-        for (Path path : paths.toList()) {
-          Path target = site.resolve(source.relativize(path).toString());
-          if (Files.isDirectory(path)) Files.createDirectories(target);
-          else Files.copy(path, target);
-        }
-      }
-    }
+    Path site = copyOneBoxSite();
+    copyTree(Path.of("src/test/resources/contracts/receipt-store/rolled-back"), site);
     Files.setLastModifiedTime(
         site.resolve(".ae/plans").resolve(PLAN).resolve("manifest.json"),
         FileTime.from(Instant.now().plus(1, ChronoUnit.MINUTES)));

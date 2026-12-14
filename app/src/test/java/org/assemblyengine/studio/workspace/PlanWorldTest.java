@@ -46,9 +46,10 @@ class PlanWorldTest {
     var receipts = List.of(sandbox, other);
     var plans = List.of(new SiteArtifacts.Plan(PLAN, AT, false, true));
     assertEquals(
-        sandbox, PlanList.rollbackOf(new SiteArtifacts.Snapshot(plans, receipts, "sandbox"), PLAN));
-    assertNull(PlanList.rollbackOf(new SiteArtifacts.Snapshot(plans, receipts, "third"), PLAN));
-    assertEquals(other, PlanList.rollbackOf(new SiteArtifacts.Snapshot(plans, receipts), PLAN));
+        sandbox,
+        PlanHistory.rollbackOf(new SiteArtifacts.Snapshot(plans, receipts, "sandbox"), PLAN));
+    assertNull(PlanHistory.rollbackOf(new SiteArtifacts.Snapshot(plans, receipts, "third"), PLAN));
+    assertEquals(other, PlanHistory.rollbackOf(new SiteArtifacts.Snapshot(plans, receipts), PLAN));
   }
 
   @Test
@@ -57,12 +58,12 @@ class PlanWorldTest {
     var apply = receipt("r-000000000001", "apply", 2_575_000L);
     // The Apply came before the fetch the plan was made from: the snapshot shows what it wrote.
     assertEquals(
-        PlanList.World.Kind.CURRENT,
-        PlanList.World.of(receipts(apply), made, made, at(2_577_096L), "sandbox").kind());
+        PlanHistory.World.Kind.CURRENT,
+        PlanHistory.World.of(receipts(apply), made, made, at(2_577_096L), "sandbox").kind());
     var rollback = receipt("r-000000000002", "rollback", 2_579_397L);
     var changed =
-        PlanList.World.of(receipts(apply, rollback), made, made, at(2_577_096L), "sandbox");
-    assertEquals(PlanList.World.Kind.CHANGED, changed.kind());
+        PlanHistory.World.of(receipts(apply, rollback), made, made, at(2_577_096L), "sandbox");
+    assertEquals(PlanHistory.World.Kind.CHANGED, changed.kind());
     assertEquals(rollback, changed.receipt());
     assertEquals(
         "Roll back r-2 changed the world after this plan's world snapshot was fetched. Fetch the"
@@ -70,16 +71,16 @@ class PlanWorldTest {
         changed.changed());
     // A run still under way may be writing to the world now.
     var running = receipt("r-000000000003", "apply", Long.MAX_VALUE);
-    var unfinished = PlanList.World.of(receipts(running), made, made, at(2_577_096L), "sandbox");
-    assertEquals(PlanList.World.Kind.CHANGED, unfinished.kind());
+    var unfinished = PlanHistory.World.of(receipts(running), made, made, at(2_577_096L), "sandbox");
+    assertEquals(PlanHistory.World.Kind.CHANGED, unfinished.kind());
     assertEquals(
         "Apply r-3 hasn't finished, so the world may have changed after this plan's world"
             + " snapshot was fetched. Fetch the world again to see what it holds now.",
         unfinished.changed());
     // A receipt that records no run wrote nothing.
     assertEquals(
-        PlanList.World.Kind.CURRENT,
-        PlanList.World.of(
+        PlanHistory.World.Kind.CURRENT,
+        PlanHistory.World.of(
                 receipts(receipt("r-000000000004", "apply", null)), made, made, at(1L), "sandbox")
             .kind());
   }
@@ -99,23 +100,23 @@ class PlanWorldTest {
             "r-000000000006", plan.id(), "apply", "done", "sandbox", AT, 9_000_000L);
     var catalog = new SiteArtifacts.Snapshot(List.of(plan), List.of(elsewhere, nether));
     assertEquals(
-        PlanList.World.Kind.CURRENT,
-        PlanList.World.of(catalog, made, made, at(2_577_096L), "sandbox").kind());
+        PlanHistory.World.Kind.CURRENT,
+        PlanHistory.World.of(catalog, made, made, at(2_577_096L), "sandbox").kind());
     // Studio names no server: every run might have written to this world.
     assertEquals(
-        PlanList.World.Kind.CHANGED,
-        PlanList.World.of(catalog, made, made, at(2_577_096L), null).kind());
+        PlanHistory.World.Kind.CHANGED,
+        PlanHistory.World.of(catalog, made, made, at(2_577_096L), null).kind());
     // A plan of the overworld, or one Studio can't read, is of the snapshot's world.
     var overworld =
         new SiteArtifacts.Snapshot(
             List.of(new SiteArtifacts.Plan(plan.id(), AT, false, true, null, null, OVERWORLD)),
             List.of(nether));
     assertEquals(
-        PlanList.World.Kind.CHANGED,
-        PlanList.World.of(overworld, made, made, at(2_577_096L), "sandbox").kind());
+        PlanHistory.World.Kind.CHANGED,
+        PlanHistory.World.of(overworld, made, made, at(2_577_096L), "sandbox").kind());
     assertEquals(
-        PlanList.World.Kind.CHANGED,
-        PlanList.World.of(receipts(nether), made, made, at(2_577_096L), "sandbox").kind());
+        PlanHistory.World.Kind.CHANGED,
+        PlanHistory.World.of(receipts(nether), made, made, at(2_577_096L), "sandbox").kind());
   }
 
   @Test
@@ -124,16 +125,17 @@ class PlanWorldTest {
     var rollback = receipt("r-000000000002", "rollback", 2_579_397L);
     // After a fetch the site uses a newer snapshot, which comes first.
     assertEquals(
-        PlanList.World.Kind.OTHER_SNAPSHOT,
-        PlanList.World.of(
+        PlanHistory.World.Kind.OTHER_SNAPSHOT,
+        PlanHistory.World.of(
                 receipts(rollback), made, new CommandFlow.Inputs(NEWER, null), at(1L), "sandbox")
             .kind());
     assertEquals(
-        PlanList.World.Kind.UNKNOWN,
-        PlanList.World.of(receipts(), made, made, null, "sandbox").kind());
+        PlanHistory.World.Kind.UNKNOWN,
+        PlanHistory.World.of(receipts(), made, made, null, "sandbox").kind());
     assertEquals(
-        PlanList.World.Kind.UNKNOWN,
-        PlanList.World.of(receipts(), CommandFlow.Inputs.UNKNOWN, made, at(5L), "sandbox").kind());
+        PlanHistory.World.Kind.UNKNOWN,
+        PlanHistory.World.of(receipts(), CommandFlow.Inputs.UNKNOWN, made, at(5L), "sandbox")
+            .kind());
   }
 
   /// The ticks come from the engine's own files: a manifest of tiles gives its own, and a stored
@@ -228,8 +230,8 @@ class PlanWorldTest {
 
     var used = new CommandFlow.Inputs(MADE, null);
     var rollback = receipt("r-000000000002", "rollback", 2_579_397L);
-    var world = PlanList.World.of(receipts(rollback), used, used, ticks.get(MADE), "sandbox");
-    assertEquals(PlanList.World.Kind.CHANGED, world.kind());
+    var world = PlanHistory.World.of(receipts(rollback), used, used, ticks.get(MADE), "sandbox");
+    assertEquals(PlanHistory.World.Kind.CHANGED, world.kind());
     assertEquals(
         "The world snapshot is older than Roll back r-2, so Studio can't tell whether these cells"
             + " are in place now.",
@@ -238,7 +240,7 @@ class PlanWorldTest {
     assertEquals(
         "Apply r-3 hasn't finished, so the world snapshot may be older than what it wrote. Studio"
             + " can't tell whether these cells are in place now.",
-        PlanList.World.of(receipts(running), used, used, ticks.get(MADE), "sandbox")
+        PlanHistory.World.of(receipts(running), used, used, ticks.get(MADE), "sandbox")
             .olderSnapshot());
   }
 }

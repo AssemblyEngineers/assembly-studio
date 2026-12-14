@@ -132,7 +132,7 @@ class WorkspaceFlowTest {
   private static void assertAppliedPlanOffersRollback(WorkspaceView view) throws Exception {
     // The Plan pane learns of the Apply from the same read as the toolbar, so in the turn the
     // toolbar's Apply goes, the pane's is off for that plan too.
-    var applied = PlanPane.applied("r-000000000001");
+    var applied = PlanEvidence.applied("r-000000000001");
     await(() -> {
       if (primaryCount(view) != 0) return false;
       var pane = view.planPane();

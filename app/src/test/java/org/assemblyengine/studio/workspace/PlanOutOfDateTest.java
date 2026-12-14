@@ -13,9 +13,7 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.RenderPanel;
 import org.junit.jupiter.api.Test;
 
-/// Journey run 6: a plan out of date with the design and made from an older world snapshot read
-/// "Out of date" in its row, "The design changed" in its render, and only the snapshot in its
-/// summary. Every place now gives both, the design first.
+/// The list, render and summary share one explanation when both inputs and design changed.
 class PlanOutOfDateTest {
   private static final String PLAN = "p-2946c3aafc6437e4";
   private static final String OLDER =
@@ -23,19 +21,19 @@ class PlanOutOfDateTest {
 
   @Test
   void aPlanOfAnotherDesignAndAnOlderSnapshotSaysBothTheDesignFirst() {
-    var both = PlanOutOfDate.of(true, "World snapshot changed", OLDER);
+    var both = PlanOutOfDate.of(true, "World snapshot changed", OLDER, "Older snapshot");
     assertEquals(
         "The design changed since this plan was made, and it was made from an older world"
             + " snapshot than the site uses now.",
         both.sentence());
     assertEquals("Design and world snapshot changed", both.brief());
-    assertEquals(PlanList.OUT_OF_DATE, both.row("Older snapshot"));
+    assertEquals(PlanList.OUT_OF_DATE, both.row());
     assertEquals(RenderPanel.DESIGN_CHANGED + " ", PlanOutOfDate.summary(both, true));
 
     // One reason alone is said alone.
-    var snapshot = PlanOutOfDate.of(false, "World snapshot changed", OLDER);
+    var snapshot = PlanOutOfDate.of(false, "World snapshot changed", OLDER, "Older snapshot");
     assertEquals(OLDER, snapshot.sentence());
-    assertEquals("Older snapshot", snapshot.row("Older snapshot"));
+    assertEquals("Older snapshot", snapshot.row());
     assertEquals("", PlanOutOfDate.summary(snapshot, true));
     assertEquals(RenderPanel.DESIGN_CHANGED, PlanOutOfDate.DESIGN.sentence());
     // The summary says nothing of inputs that did not change, so nothing goes before it.
@@ -47,11 +45,11 @@ class PlanOutOfDateTest {
   /// as the render, where before it said only that the snapshot differed.
   @Test
   void theRowGivesTheSameSentenceAsTheRender() throws Exception {
-    var both = PlanOutOfDate.of(true, "World snapshot changed", OLDER);
+    var both = PlanOutOfDate.of(true, "World snapshot changed", OLDER, "Older snapshot");
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var list = new PlanList();
-      list.otherInputs(PLAN, both.row("Older snapshot"), both.sentence());
+      list.outOfDate(id -> PLAN.equals(id) ? both : null);
       list.showRecords(
           new SiteArtifacts.Snapshot(
               List.of(

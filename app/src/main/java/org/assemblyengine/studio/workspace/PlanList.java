@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import javax.swing.DefaultListModel;
 import javax.swing.JLabel;
@@ -23,21 +24,13 @@ import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.PlanEvidence.CellState;
+import org.assemblyengine.studio.workspace.PlanHistory.World;
 
 /** Selection belongs to the Plan tab; refreshing the catalog must not navigate the preview. */
 final class PlanList extends StudioPanel {
   /// The row of a plan whose design is already in the world, short enough for a narrow pane.
   static final String IN_WORLD = "In the world";
-
-  enum CellState {
-    EMPTY,
-    /// A plan with no cells of a design that has elements and leaves none: every cell the design
-    /// sets already holds its block in the world snapshot.
-    IN_WORLD,
-    NO_BLOCK_CHANGES,
-    UNKNOWN,
-    CHANGES
-  }
 
   record Row(
       String id,
@@ -52,7 +45,7 @@ final class PlanList extends StudioPanel {
     String description() {
       return (receipt ? "Receipt " : "Plan ")
           + id
-          + (kind.isEmpty() ? "" : ", " + kindName(kind))
+          + (kind.isEmpty() ? "" : ", " + PlanHistory.kindName(kind))
           + ", "
           + date;
     }
@@ -60,19 +53,9 @@ final class PlanList extends StudioPanel {
     /// What follows a receipt's id in its row: its kind, then the server. The kind comes first so a
     /// narrow row cuts the server short.
     String receiptDetail() {
-      String name = kindName(kind);
+      String name = PlanHistory.kindName(kind);
       return name.isEmpty() || server.isEmpty() ? name + server : name + " · " + server;
     }
-  }
-
-  /// A receipt's kind in the name its command has in Studio. A kind Studio has no name for is shown
-  /// as the engine wrote it.
-  static String kindName(String kind) {
-    return switch (kind) {
-      case "apply" -> "Apply";
-      case "rollback" -> "Roll back";
-      default -> kind;
-    };
   }
 
   /// What a tooltip says of the kind as the receipt file records it, or null when it records none.
@@ -94,163 +77,9 @@ final class PlanList extends StudioPanel {
   /// What the sentence of a rolled back plan that is not out of date ends with.
   static final String APPLY_AGAIN = "It can be applied again.";
 
-  /// Why a plan is out of date, as its row says it: a few words and the sentence they stand for.
-  ///
-  /// @param row the row's words, such as "Older snapshot" or "Out of date"
-  /// @param sentence the same in full, as the render and the summary give it
-  record Late(String row, String sentence) {}
-
   /// The row of a plan whose design was in the world snapshot it was made from, when an Apply or a
   /// Roll back has changed the world since that snapshot was fetched.
   static final String WORLD_CHANGED = "World changed";
-
-  /// What is known of whether the world still holds a plan whose cells were all in place in the
-  /// world snapshot it was made from. Each part comes from files that stay as they are, so the same
-  /// site says the same after a restart: the snapshot the plan was made from, the one the site
-  /// uses, the tick in that snapshot and the tick by which each receipt's run finished.
-  ///
-  /// @param receipt for [Kind#CHANGED], the receipt whose run changed the world after the snapshot
-  record World(Kind kind, SiteArtifacts.Receipt receipt) {
-    enum Kind {
-      /// The site uses the snapshot, and no run has written to the world since it was fetched.
-      CURRENT,
-      /// The site uses another world snapshot than the one the plan was made from.
-      OTHER_SNAPSHOT,
-      /// An Apply or a Roll back wrote to the world after the snapshot was fetched.
-      CHANGED,
-      /// Studio can't tell, as when the snapshot's file is gone.
-      UNKNOWN,
-      /// The site uses no world snapshot, as when the saved one was refused and none is chosen.
-      NO_SNAPSHOT
-    }
-
-    static final World UNKNOWN = new World(Kind.UNKNOWN, null);
-
-    static final World NO_SNAPSHOT = new World(Kind.NO_SNAPSHOT, null);
-
-    /// A refused selection leaves no chosen snapshot for the Inspector to assess.
-    static final String NO_SNAPSHOT_CHOSEN =
-        "No world snapshot is chosen, so Studio can't tell whether these cells are in place.";
-
-    /// What the Inspector says, for [Kind#UNKNOWN], in place of the engine's word that an element's
-    /// cells are already in place, as the Plan pane withholds "in world" then.
-    static final String UNREAD_SNAPSHOT =
-        "Studio can't read when the site's world snapshot was fetched, so it can't tell whether"
-            + " these cells are in place now.";
-
-    /// @param made what the plan was made from
-    /// @param used what the site uses now
-    /// @param snapshot the tick and dimension of the snapshot the plan was made from, or null when
-    ///   they aren't known
-    /// @param server the server Studio fetches the world from, or null when it names none
-    static World of(
-        SiteArtifacts.Snapshot catalog,
-        CommandFlow.Inputs made,
-        CommandFlow.Inputs used,
-        SiteArtifacts.SnapshotFacts snapshot,
-        String server) {
-      if (made.snapshot() == null) return UNKNOWN;
-      if (made.otherSnapshot(used)) return new World(Kind.OTHER_SNAPSHOT, null);
-      if (snapshot == null) return UNKNOWN;
-      long tick = snapshot.tick();
-      SiteArtifacts.Receipt latest = null;
-      for (var receipt : catalog.receipts())
-        if (receipt.changedTick() != null
-            && sameWorld(catalog, receipt, snapshot.dimension(), server)
-            && receipt.changedTick() > tick
-            && (latest == null || receipt.changedTick() > latest.changedTick())) latest = receipt;
-      return latest == null ? new World(Kind.CURRENT, null) : new World(Kind.CHANGED, latest);
-    }
-
-    /// Whether the receipt's run wrote to the world the snapshot was read from: the same server and
-    /// dimension. Ticks of other servers or dimensions can't be compared. What isn't known is
-    /// counted, since a run wrongly counted only asks for a fetch, while one wrongly left out lets
-    /// the plan say the world holds what it may not.
-    ///
-    /// @param server the server Studio fetches the world from, or null when it names none
-    private static boolean sameWorld(
-        SiteArtifacts.Snapshot catalog,
-        SiteArtifacts.Receipt receipt,
-        String dimension,
-        String server) {
-      if (server != null && !receipt.server().isEmpty() && !receipt.server().equals(server))
-        return false;
-      // A receipt names its dimension only when it records no run; a run's is its plan's.
-      var written = receipt.dimension();
-      if (written == null)
-        for (var plan : catalog.plans())
-          if (plan.id().equals(receipt.planId())) written = plan.dimension();
-      return written == null || dimension == null || written.equals(dimension);
-    }
-
-    /// Why the plan can no longer say its design is in the world, for [Kind#CHANGED].
-    String changed() {
-      var name = kindName(receipt.kind()) + " " + CommandDefaults.shortId(receipt.id());
-      return (receipt.changedTick() == Long.MAX_VALUE
-              ? name + " hasn't finished, so the world may have changed"
-              : name + " changed the world")
-          + " after this plan's world snapshot was fetched. Fetch the world again to see what it"
-          + " holds now.";
-    }
-
-    /// What the Inspector says, for [Kind#CHANGED], in place of the engine's word that an element's
-    /// cells are already in place: that word was read from the site's world snapshot, which is
-    /// older than the run.
-    String olderSnapshot() {
-      var name = kindName(receipt.kind()) + " " + CommandDefaults.shortId(receipt.id());
-      return receipt.changedTick() == Long.MAX_VALUE
-          ? name
-              + " hasn't finished, so the world snapshot may be older than what it wrote. Studio"
-              + " can't tell whether these cells are in place now."
-          : "The world snapshot is older than "
-              + name
-              + ", so Studio can't tell whether these cells are in place now.";
-    }
-  }
-
-  /// The id of the receipt of the Apply that holds a plan in the world on the server the catalog
-  /// was read for, or null. It is the rule that makes [SiteArtifacts.Plan#applied] true, so the
-  /// Plan pane and the toolbar, which reads that, agree.
-  static String applyOf(SiteArtifacts.Snapshot catalog, String plan) {
-    for (var saved : catalog.plans())
-      if (saved.id().equals(plan))
-        return SiteArtifacts.holdingApply(
-            catalog.receipts(), plan, saved.stages(), catalog.server());
-    return null;
-  }
-
-  /// What to know before applying a staged plan an earlier Apply stopped partway through on the
-  /// server the catalog was read for, or null. Apply sends the stages that are not applied.
-  static String stoppedPartway(SiteArtifacts.Snapshot catalog, String plan) {
-    for (var saved : catalog.plans()) {
-      if (!saved.id().equals(plan) || saved.applied() || saved.stages() == null) continue;
-      int stages = saved.stages();
-      int applied = SiteArtifacts.stagesApplied(catalog.receipts(), plan, stages, catalog.server());
-      if (applied == 0 || stages == 0) return null;
-      return "An earlier Apply stopped partway: "
-          + applied
-          + " of "
-          + stages
-          + " stages are applied"
-          + (catalog.server() == null ? "" : " on " + catalog.server())
-          + ". Apply sends the rest.";
-    }
-    return null;
-  }
-
-  /// The newest finished roll back of a plan that no finished Apply holds now, or null. Without it
-  /// a plan whose Apply was undone would read as one never applied, and say nothing of the undo.
-  static SiteArtifacts.Receipt rollbackOf(SiteArtifacts.Snapshot catalog, String plan) {
-    for (var saved : catalog.plans()) if (saved.id().equals(plan) && saved.applied()) return null;
-    SiteArtifacts.Receipt newest = null;
-    for (var receipt : catalog.receipts())
-      if (receipt.planId().equals(plan)
-          && (catalog.server() == null || catalog.server().equals(receipt.server()))
-          && receipt.kind().equals("rollback")
-          && receipt.state().equals("done")
-          && (newest == null || receipt.id().compareTo(newest.id()) > 0)) newest = receipt;
-    return newest;
-  }
 
   /// Says which receipt rolled the plan back and when, as a sentence.
   static String rolledBack(SiteArtifacts.Receipt rollback, Map<String, ArtifactDate> dates) {
@@ -295,17 +124,17 @@ final class PlanList extends StudioPanel {
         }
       };
   private java.util.function.Function<String, World> world = id -> World.UNKNOWN;
-  private java.util.function.Function<String, Late> outOfDate = id -> null;
+  private java.util.function.Function<String, PlanOutOfDate> outOfDate = id -> null;
   private java.util.function.Predicate<String> applicable = id -> false;
   private Consumer<String> selectPlan;
   private Consumer<String> selectReceipt;
   private boolean refreshing;
   private SiteArtifacts.Snapshot shown;
   private String shownCurrent;
-  private String otherInputsPlan;
-  private String otherInputsStatus = "";
-  private String otherInputsSentence = "";
-  static final String OUT_OF_DATE = "Out of date";
+  static final String OUT_OF_DATE = PlanOutOfDate.OUT_OF_DATE;
+
+  // A row can be measured, painted and read by accessibility many times within one refresh.
+  private final Map<String, Optional<PlanOutOfDate>> comparisons = new HashMap<>();
   static final String APPLIED = "Applied";
 
   // The word each status chip shortens to in a pane too narrow for it whole, in place of a chip
@@ -384,9 +213,9 @@ final class PlanList extends StudioPanel {
   /// Where the list learns why each plan is out of date, or null when it is not: the same rule the
   /// summary and the render follow ([PlanOutOfDate]). It takes priority over every other word of a
   /// plan not applied, as a plan rolled back and made again said "Rolled back" after an edit.
-  void outOfDate(java.util.function.Function<String, Late> outOfDate) {
+  void outOfDate(java.util.function.Function<String, PlanOutOfDate> outOfDate) {
     this.outOfDate = java.util.Objects.requireNonNull(outOfDate);
-    list.repaint();
+    refreshStatus();
   }
 
   /// Where the list learns whether Apply would open for a plan now, by the rule the Plan pane's
@@ -409,6 +238,7 @@ final class PlanList extends StudioPanel {
       String selected) {
     if (shown == catalog && dates == shownDates && java.util.Objects.equals(current, shownCurrent))
       return;
+    comparisons.clear();
     shownDates = dates;
     shown = catalog;
     shownCurrent = current;
@@ -417,7 +247,7 @@ final class PlanList extends StudioPanel {
       model.clear();
       rollbacks.clear();
       for (var plan : catalog.plans()) {
-        var rollback = rollbackOf(catalog, plan.id());
+        var rollback = PlanHistory.rollbackOf(catalog, plan.id());
         if (rollback != null) rollbacks.put(plan.id(), rollback);
       }
       var nested = new HashMap<String, List<SiteArtifacts.Receipt>>();
@@ -497,23 +327,6 @@ final class PlanList extends StudioPanel {
     }
   }
 
-  /// Names the plan whose design still matches but whose world snapshot or block list is not the
-  /// one the site uses, with the words its row shows for that. Without them the row would say only
-  /// that the design match is not checked, which is not what is wrong with the plan.
-  ///
-  /// @param id the plan, or null when no plan is in that state
-  /// @param status what its row says, such as "Older snapshot", short enough for a narrow pane
-  /// @param sentence the same in full, for the row's tooltip and its accessible name
-  void otherInputs(String id, String status, String sentence) {
-    if (java.util.Objects.equals(id, otherInputsPlan)
-        && status.equals(otherInputsStatus)
-        && sentence.equals(otherInputsSentence)) return;
-    otherInputsPlan = id;
-    otherInputsStatus = status;
-    otherInputsSentence = sentence;
-    list.repaint();
-  }
-
   /// A plan's status as its tooltip and its accessible name give it: the chip's words, or the
   /// sentence a short chip stands for.
   private String statusInFull(Row row) {
@@ -538,11 +351,10 @@ final class PlanList extends StudioPanel {
     return ", " + status;
   }
 
-  /// Why the plan is out of date, or null. What the site says of its newest plan comes first: it
-  /// names the design as well when that changed too, as the summary and the render do.
-  private Late late(String id) {
-    if (id.equals(otherInputsPlan)) return new Late(otherInputsStatus, otherInputsSentence);
-    return outOfDate.apply(id);
+  private PlanOutOfDate late(String id) {
+    return comparisons
+        .computeIfAbsent(id, key -> Optional.ofNullable(outOfDate.apply(key)))
+        .orElse(null);
   }
 
   /// Recorded actions and stale inputs take precedence over the plan's cell evidence.
@@ -584,6 +396,7 @@ final class PlanList extends StudioPanel {
 
   /// Repaints the rows' words, which follow what the world holds as well as what the list holds.
   void refreshStatus() {
+    comparisons.clear();
     list.repaint();
   }
 

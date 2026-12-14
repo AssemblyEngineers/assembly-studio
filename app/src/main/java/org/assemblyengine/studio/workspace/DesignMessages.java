@@ -63,7 +63,8 @@ final class DesignMessages {
   private DesignAddress markedElement;
   private JobClient.Stop markedStop;
   private Refusal refusal;
-  private java.util.function.Supplier<PlanList.World> snapshotWorld = () -> PlanList.World.UNKNOWN;
+  private java.util.function.Supplier<PlanHistory.World> snapshotWorld =
+      () -> PlanHistory.World.UNKNOWN;
   private java.util.function.BooleanSupplier canFetch = () -> false;
   private Runnable fetch = () -> {};
 
@@ -95,7 +96,7 @@ final class DesignMessages {
   /// @param canFetch whether Fetch world… can open now
   /// @param fetch opens Fetch world…, which shows its command before it runs
   void onSnapshotWorld(
-      java.util.function.Supplier<PlanList.World> world,
+      java.util.function.Supplier<PlanHistory.World> world,
       java.util.function.BooleanSupplier canFetch,
       Runnable fetch) {
     snapshotWorld = Objects.requireNonNull(world);
@@ -245,7 +246,7 @@ final class DesignMessages {
       if (!belongsTo(element, outcome)) continue;
       var world = snapshotWorld.get();
       if (world == null) break;
-      if (world.kind() != PlanList.World.Kind.CURRENT) {
+      if (world.kind() != PlanHistory.World.Kind.CURRENT) {
         inspector.stateNote(null);
         publish(olderSnapshot(world), null, world, false);
         return true;
@@ -327,7 +328,7 @@ final class DesignMessages {
     return element.name().equals(diagnostic.namedPart());
   }
 
-  private DesignMessage olderSnapshot(PlanList.World world) {
+  private DesignMessage olderSnapshot(PlanHistory.World world) {
     var action =
         canFetch.getAsBoolean()
             ? new DesignMessage.Action(FETCH_WORLD, "Fetch world…", fetch)
@@ -335,8 +336,8 @@ final class DesignMessages {
     var text =
         switch (world.kind()) {
           case CHANGED -> world.olderSnapshot();
-          case NO_SNAPSHOT -> PlanList.World.NO_SNAPSHOT_CHOSEN;
-          default -> PlanList.World.UNREAD_SNAPSHOT;
+          case NO_SNAPSHOT -> PlanHistory.World.NO_SNAPSHOT_CHOSEN;
+          default -> PlanHistory.World.UNREAD_SNAPSHOT;
         };
     return new DesignMessage(DesignMessage.Kind.STATE, text, "", action);
   }
