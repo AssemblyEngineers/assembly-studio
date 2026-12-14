@@ -2,35 +2,20 @@ package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import org.assemblyengine.studio.contracts.EngineFinding;
-import org.assemblyengine.studio.json.Json;
 
 /// Inspects a selected plan's render index, without verifying the plan or images.
 public final class RenderInspection {
-  private static final int MAX_ENTRIES = 10_000;
-  private static final Set<String> ROOT = Set.of("images", "plan_id");
-  private static final Set<String> RENDERED =
-      Set.of(
-          "assets",
-          "dhash",
-          "fallbacks",
-          "frame",
-          "image",
-          "plan_fallbacks",
-          "sha256",
-          "unknown",
-          "unknown_margin",
-          "view");
-  private static final Set<String> FAILED = Set.of("failed", "image", "view");
+  static final int MAX_ENTRIES = 10_000;
+  private static final LinkOption NOFOLLOW = LinkOption.NOFOLLOW_LINKS;
 
   public enum Status {
     ABSENT,
@@ -111,173 +96,117 @@ public final class RenderInspection {
     try {
       for (String part : List.of(".ae", "plans", planId, "renders")) {
         current = current.resolve(part);
-        if (Files.isSymbolicLink(current))
-          return result(Status.REFUSED, "Symbolic link in renders path");
-        if (Files.notExists(current, LinkOption.NOFOLLOW_LINKS))
-          return result(Status.ABSENT, "Renders directory is absent");
-        if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS))
-          return result(Status.UNREADABLE, "Renders path is not a directory");
+        checkRenderDirectory(current);
       }
-      Path pending = current.resolve(".pending");
-      if (Files.isSymbolicLink(pending))
-        return result(Status.REFUSED, "Symbolic link in renders directory");
-      if (Files.exists(pending, LinkOption.NOFOLLOW_LINKS))
-        return result(Status.PENDING, "A .pending marker is present in the renders folder");
+      checkPendingMarker(current);
       Path index = current.resolve("renders.json");
       if (Files.isSymbolicLink(index))
         return result(Status.REFUSED, "Symbolic link in render index");
-      if (Files.notExists(index, LinkOption.NOFOLLOW_LINKS)) {
-        try (var entries = Files.newDirectoryStream(current)) {
-          int count = 0;
-          boolean other = false;
-          for (Path entry : entries) {
-            if (++count > MAX_ENTRIES)
-              return result(Status.REFUSED, "Renders directory exceeds entry limit");
-            if (Files.isSymbolicLink(entry))
-              return result(Status.REFUSED, "Symbolic link in renders directory");
-            if (!entry.getFileName().toString().equals(".lock")
-                || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) other = true;
-          }
-          if (other) return result(Status.PARTIAL, "Render index is absent but other files exist");
-        }
-        return result(Status.ABSENT, "Render index is absent");
-      }
-      if (!Files.isRegularFile(index, LinkOption.NOFOLLOW_LINKS))
+      if (Files.notExists(index, NOFOLLOW)) return inspectWithoutIndex(current);
+      if (!Files.isRegularFile(index, NOFOLLOW))
         return result(Status.UNREADABLE, "Render index is not a regular file");
-      Result parsed = parse(ArtifactJson.read(index), planId);
-      if (parsed.status() != Status.UNVERIFIED) return parsed;
-      Set<String> allowed = new HashSet<>(Set.of("renders.json", ".lock"));
-      for (Entry entry : parsed.entries()) {
-        if (entry instanceof Rendered) allowed.add(entry.filename());
-      }
-      try (var files = Files.newDirectoryStream(current)) {
-        int count = 0;
-        for (Path file : files) {
-          if (++count > MAX_ENTRIES)
-            return result(Status.REFUSED, "Renders directory exceeds entry limit");
-          if (Files.isSymbolicLink(file))
-            return result(Status.REFUSED, "Symbolic link in renders directory");
-          if (!allowed.contains(file.getFileName().toString()))
-            return result(
-                Status.MALFORMED, "Unexpected file in renders directory: " + file.getFileName());
-          if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
-            return result(
-                Status.UNREADABLE, "Renders entry is not a regular file: " + file.getFileName());
-        }
-      }
-      for (Entry entry : parsed.entries()) {
-        if (!(entry instanceof Rendered)) continue;
-        Path image = current.resolve(entry.filename());
-        if (Files.isSymbolicLink(image))
-          return result(Status.REFUSED, "Symbolic link in render image");
-        if (Files.notExists(image, LinkOption.NOFOLLOW_LINKS))
-          return result(Status.PARTIAL, "Render image is absent: " + entry.filename());
-        if (!Files.isRegularFile(image, LinkOption.NOFOLLOW_LINKS))
-          return result(
-              Status.UNREADABLE, "Render image is not a regular file: " + entry.filename());
-      }
-      return parsed;
-    } catch (ArtifactJson.LimitException e) {
-      return result(Status.REFUSED, e.getMessage());
-    } catch (CharacterCodingException e) {
-      return result(Status.MALFORMED, "Render index is not UTF-8");
-    } catch (IOException | SecurityException | java.nio.file.DirectoryIteratorException e) {
-      return result(Status.UNREADABLE, "Cannot inspect " + current + ": " + e);
-    }
-  }
 
-  private static Result parse(String text, String planId) {
-    try {
-      Object value = ArtifactJson.parse(text);
-      if (!(value instanceof Map<?, ?> map) || ArtifactJson.hasNull(value))
-        return result(Status.MALFORMED, "Invalid render index object");
-      if (!ROOT.containsAll(map.keySet()))
-        return result(Status.UNSUPPORTED, "Unknown render index member");
-      if (!planId.equals(map.get("plan_id"))
-          || !(map.get("images") instanceof List<?> images)
-          || images.isEmpty()) return result(Status.MALFORMED, "Invalid plan ID or images");
-      if (images.size() > MAX_ENTRIES)
-        return result(Status.REFUSED, "Render index exceeds entry limit");
-      var entries = new ArrayList<Entry>();
-      Entry previous = null;
-      var order = java.util.Comparator.comparing(Entry::view).thenComparing(Entry::image);
-      for (Object item : images) {
-        if (!(item instanceof Map<?, ?> image))
-          return result(Status.MALFORMED, "Invalid image entry");
-        boolean failed = image.containsKey("failed");
-        Set<String> allowed = failed ? FAILED : RENDERED;
-        if (!allowed.containsAll(image.keySet()))
-          return result(Status.UNSUPPORTED, "Unknown image member");
-        if (!(image.get("view") instanceof String view)
-            || !view.matches("[a-z][a-z0-9_]*")
-            || !(image.get("image") instanceof String kind)
-            || !Set.of("after", "before", "change").contains(kind))
-          return result(Status.MALFORMED, "Invalid view or image");
-        if (failed) {
-          if (!(image.get("failed") instanceof Map<?, ?>))
-            return result(Status.MALFORMED, "Invalid finding");
-          entries.add(
-              new Failed(view, kind, EngineFinding.parse(Json.object(image.get("failed")))));
-        } else {
-          boolean sha256 = image.containsKey("sha256");
-          Object hash = image.get(sha256 ? "sha256" : "dhash");
-          if (!(image.get("assets") instanceof String assets)
-              || !assets.matches("sha256:[0-9a-f]{64}")
-              || (sha256 && image.containsKey("dhash"))
-              || !(hash instanceof String imageHash)
-              || !imageHash.matches(sha256 ? "sha256:[0-9a-f]{64}" : "[0-9a-f]{16}")
-              || !(image.get("frame") instanceof Map<?, ?> frame)
-              || !frame.keySet().equals(Set.of("min", "max"))
-              || !nonnegative(image.get("fallbacks"))
-              || !nonnegative(image.get("plan_fallbacks"))
-              || !nonnegative(image.get("unknown"))
-              || !nonnegative(image.get("unknown_margin")))
-            return result(Status.MALFORMED, "Invalid rendered fields");
-          Position min = position(frame.get("min"));
-          Position max = position(frame.get("max"));
-          if (min == null || max == null) return result(Status.MALFORMED, "Invalid frame");
-          entries.add(
-              new Rendered(
-                  view,
-                  kind,
-                  new Provenance(assets, imageHash),
-                  new Frame(min, max),
-                  new Counts(
-                      (Long) image.get("fallbacks"),
-                      (Long) image.get("plan_fallbacks"),
-                      (Long) image.get("unknown"),
-                      (Long) image.get("unknown_margin"))));
-        }
-        Entry current = entries.getLast();
-        if (previous != null && order.compare(previous, current) >= 0)
-          return result(Status.MALFORMED, "Images are duplicated or out of order");
-        previous = current;
-      }
+      List<Entry> entries = RenderIndex.decode(ArtifactJson.read(index), planId);
+      checkPublishedFiles(current, entries);
+      checkExpectedImages(current, entries);
       return new Result(
           Status.UNVERIFIED,
           "Render list read. Images have not been checked; the list does not prove who created them.",
           entries);
-    } catch (EngineFinding.Unsupported e) {
-      return result(Status.UNSUPPORTED, e.getMessage());
-    } catch (IllegalArgumentException e) {
-      return result(Status.MALFORMED, "Invalid JSON: " + e.getMessage());
+    } catch (Failure e) {
+      return result(e.status, e.getMessage());
+    } catch (ArtifactJson.LimitException e) {
+      return result(Status.REFUSED, e.getMessage());
+    } catch (CharacterCodingException e) {
+      return result(Status.MALFORMED, "Render index is not UTF-8");
+    } catch (IOException | SecurityException | DirectoryIteratorException e) {
+      return result(Status.UNREADABLE, "Cannot inspect " + current + ": " + e);
     }
   }
 
-  private static boolean nonnegative(Object value) {
-    return value instanceof Long n && n >= 0;
+  private static void checkRenderDirectory(Path path) throws Failure {
+    if (Files.isSymbolicLink(path))
+      throw new Failure(Status.REFUSED, "Symbolic link in renders path");
+    if (Files.notExists(path, NOFOLLOW))
+      throw new Failure(Status.ABSENT, "Renders directory is absent");
+    if (!Files.isDirectory(path, NOFOLLOW))
+      throw new Failure(Status.UNREADABLE, "Renders path is not a directory");
   }
 
-  private static Position position(Object value) {
-    if (!(value instanceof List<?> p)
-        || p.size() != 3
-        || !(p.get(0) instanceof Long x)
-        || !(p.get(1) instanceof Long y)
-        || !(p.get(2) instanceof Long z)) return null;
-    return new Position(x, y, z);
+  private static void checkPendingMarker(Path directory) throws Failure {
+    Path pending = directory.resolve(".pending");
+    if (Files.isSymbolicLink(pending))
+      throw new Failure(Status.REFUSED, "Symbolic link in renders directory");
+    if (Files.exists(pending, NOFOLLOW))
+      throw new Failure(Status.PENDING, "A .pending marker is present in the renders folder");
+  }
+
+  private static Result inspectWithoutIndex(Path directory) throws IOException, Failure {
+    try (var files = Files.newDirectoryStream(directory)) {
+      int count = 0;
+      boolean other = false;
+      for (Path file : files) {
+        checkListedEntry(file, ++count);
+        if (!file.getFileName().toString().equals(".lock") || !Files.isRegularFile(file, NOFOLLOW))
+          other = true;
+      }
+      // Check the whole bounded listing before reporting a partial publication.
+      if (other) return result(Status.PARTIAL, "Render index is absent but other files exist");
+    }
+    return result(Status.ABSENT, "Render index is absent");
+  }
+
+  private static void checkPublishedFiles(Path directory, List<Entry> entries)
+      throws IOException, Failure {
+    Set<String> allowed = new HashSet<>(Set.of("renders.json", ".lock"));
+    for (Entry entry : entries) {
+      if (entry instanceof Rendered) allowed.add(entry.filename());
+    }
+    try (var files = Files.newDirectoryStream(directory)) {
+      int count = 0;
+      for (Path file : files) {
+        checkListedEntry(file, ++count);
+        if (!allowed.contains(file.getFileName().toString()))
+          throw new Failure(
+              Status.MALFORMED, "Unexpected file in renders directory: " + file.getFileName());
+        if (!Files.isRegularFile(file, NOFOLLOW))
+          throw new Failure(
+              Status.UNREADABLE, "Renders entry is not a regular file: " + file.getFileName());
+      }
+    }
+  }
+
+  private static void checkListedEntry(Path file, int count) throws Failure {
+    if (count > MAX_ENTRIES)
+      throw new Failure(Status.REFUSED, "Renders directory exceeds entry limit");
+    if (Files.isSymbolicLink(file))
+      throw new Failure(Status.REFUSED, "Symbolic link in renders directory");
+  }
+
+  private static void checkExpectedImages(Path directory, List<Entry> entries) throws Failure {
+    for (Entry entry : entries) {
+      if (!(entry instanceof Rendered)) continue;
+      Path image = directory.resolve(entry.filename());
+      if (Files.isSymbolicLink(image))
+        throw new Failure(Status.REFUSED, "Symbolic link in render image");
+      if (Files.notExists(image, NOFOLLOW))
+        throw new Failure(Status.PARTIAL, "Render image is absent: " + entry.filename());
+      if (!Files.isRegularFile(image, NOFOLLOW))
+        throw new Failure(
+            Status.UNREADABLE, "Render image is not a regular file: " + entry.filename());
+    }
   }
 
   private static Result result(Status status, String reason) {
     return new Result(status, reason, List.of());
+  }
+
+  static final class Failure extends Exception {
+    private final Status status;
+
+    Failure(Status status, String reason) {
+      super(reason);
+      this.status = status;
+    }
   }
 }
