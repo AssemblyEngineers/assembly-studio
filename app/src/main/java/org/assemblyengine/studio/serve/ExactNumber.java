@@ -6,7 +6,9 @@ import java.util.regex.Pattern;
 /// Bounded exact endpoints for numeric member ranges. Form is preserved in canonical text.
 public final class ExactNumber implements Comparable<ExactNumber> {
   private static final Pattern SPELLING =
-      Pattern.compile("(-?)(0|[1-9][0-9]*)(?:([.])([0-9]+)|(/)(0|[1-9][0-9]*))?");
+      Pattern.compile(
+          "(?<sign>-?)(?<whole>0|[1-9][0-9]*)(?:[.](?<decimal>[0-9]+)|/(?<divisor>0|[1-9][0-9]*))?");
+  private static final int MAX_PART_DIGITS = 256;
   private static final BigInteger MIN = BigInteger.valueOf(Long.MIN_VALUE);
   private static final BigInteger MAX = BigInteger.valueOf(Long.MAX_VALUE);
 
@@ -23,45 +25,55 @@ public final class ExactNumber implements Comparable<ExactNumber> {
   /// Throws IllegalArgumentException for invalid spelling, digit limits, zero denominators or
   /// overflow.
   public static ExactNumber parse(String text) {
-    // The largest valid decimal or fraction has two 256-digit parts and two punctuation characters.
-    if (text == null || text.length() > 514) throw invalid();
-    var match = SPELLING.matcher(text);
-    if (!match.matches()) throw invalid();
-    boolean negative = !match.group(1).isEmpty();
-    String whole = match.group(2);
-    String decimal = match.group(4);
-    String fraction = match.group(6);
-    if (decimal == null && fraction == null && whole.length() > 19) throw invalid();
-    if (whole.length() > 256
-        || (decimal != null && decimal.length() > 256)
-        || (fraction != null && fraction.length() > 256)) throw invalid();
-    BigInteger numerator = new BigInteger(whole + (decimal == null ? "" : decimal));
-    if (negative) {
-      if (numerator.signum() == 0) throw invalid();
-      numerator = numerator.negate();
-    }
-    BigInteger denominator =
-        decimal != null
-            ? BigInteger.TEN.pow(decimal.length())
-            : fraction != null ? new BigInteger(fraction) : BigInteger.ONE;
+    var spelling = Spelling.read(text);
+    BigInteger numerator = spelling.numerator();
+    BigInteger denominator = spelling.denominator();
     if (denominator.signum() == 0) throw invalid();
+    // The signed bounds apply to the reduced ratio, even when its spelling has larger parts.
     BigInteger gcd = numerator.gcd(denominator);
     numerator = numerator.divide(gcd);
     denominator = denominator.divide(gcd);
     if (numerator.compareTo(MIN) < 0
         || numerator.compareTo(MAX) > 0
         || denominator.compareTo(MAX) > 0) throw invalid();
-    String canonical;
-    if (decimal != null) {
+    return new ExactNumber(numerator, denominator, spelling.canonical(numerator, denominator));
+  }
+
+  private record Spelling(String sign, String whole, String decimal, String divisor) {
+    static Spelling read(String text) {
+      // The longest spelling has two digit parts, a sign and a separator.
+      if (text == null || text.length() > 2 * MAX_PART_DIGITS + 2) throw invalid();
+      var match = SPELLING.matcher(text);
+      if (!match.matches()) throw invalid();
+      var whole = match.group("whole");
+      var decimal = match.group("decimal");
+      var divisor = match.group("divisor");
+      int wholeLimit = decimal == null && divisor == null ? 19 : MAX_PART_DIGITS;
+      if (whole.length() > wholeLimit
+          || (decimal != null && decimal.length() > MAX_PART_DIGITS)
+          || (divisor != null && divisor.length() > MAX_PART_DIGITS)) throw invalid();
+      return new Spelling(match.group("sign"), whole, decimal, divisor);
+    }
+
+    BigInteger numerator() {
+      var magnitude = new BigInteger(decimal == null ? whole : whole + decimal);
+      if (sign.isEmpty()) return magnitude;
+      if (magnitude.signum() == 0) throw invalid();
+      return magnitude.negate();
+    }
+
+    BigInteger denominator() {
+      if (decimal != null) return BigInteger.TEN.pow(decimal.length());
+      return divisor == null ? BigInteger.ONE : new BigInteger(divisor);
+    }
+
+    String canonical(BigInteger numerator, BigInteger denominator) {
+      if (divisor != null) return numerator + "/" + denominator;
+      if (decimal == null) return numerator.toString();
       int end = decimal.length();
       while (end > 1 && decimal.charAt(end - 1) == '0') end--;
-      canonical = match.group(1) + whole + "." + decimal.substring(0, end);
-    } else if (fraction != null) {
-      canonical = numerator + "/" + denominator;
-    } else {
-      canonical = numerator.toString();
+      return sign + whole + "." + decimal.substring(0, end);
     }
-    return new ExactNumber(numerator, denominator, canonical);
   }
 
   public String canonical() {

@@ -4,10 +4,13 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
+import javax.swing.JButton;
 import javax.swing.JDialog;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -81,6 +84,13 @@ final class WorkspaceTextures {
   }
 
   record Registry(String game, String digest) {}
+
+  private record BuildRequest(
+      Target target,
+      Engine engine,
+      Registry registry,
+      Optional<Path> previousArchive,
+      long ticket) {}
 
   static Registry registry(Target target) {
     try {
@@ -163,6 +173,10 @@ final class WorkspaceTextures {
         && target.equals(Target.of(owner.blockListFile()));
   }
 
+  private boolean current(long ticket, Target target, Engine engine) {
+    return current(ticket, target) && engine.equals(owner.engines().current().orElse(null));
+  }
+
   private void select(Path path) {
     scene.chooseWith(() -> Optional.of(path));
     try {
@@ -193,89 +207,115 @@ final class WorkspaceTextures {
     CompletableFuture.supplyAsync(() -> registry(target))
         .whenCompleteAsync(
             (state, failure) -> {
-              if (!current(ticket, target)
-                  || !engine.equals(owner.engines().current().orElse(null))) return;
+              if (!current(ticket, target, engine)) return;
               if (failure != null || state == null) {
                 owner.status(
                     "Studio couldn't read the game version from the block list. Choose a readable block list and try again.");
                 return;
               }
-              showBuild(target, engine, state, before, ticket);
+              var review = new BuildDialog(new BuildRequest(target, engine, state, before, ticket));
+              dialog = review.form.show(owner, "Build textures");
             },
             SwingUtilities::invokeLater);
   }
 
-  private void showBuild(
-      Target target, Engine engine, Registry state, Optional<Path> before, long ticket) {
-    var game = state.game();
-    var form = new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
-    form.cancelByDefault();
-    form.heading("Build textures for game version " + game);
-    form.intro(
-        "Choose the client jar from your own game. The build reads local files and does not contact the server.");
-    var client = new JTextField(32);
-    client.setName("texturesClient");
-    var mods = new JTextField(32);
-    mods.setName("texturesMods");
-    var pickClient = Buttons.secondary("Choose jar…");
-    var pickMods = Buttons.secondary("Choose folder…");
-    pickClient.addActionListener(e ->
-        FilePickers.file(owner, "Choose client jar", "Use client jar", null, "jar")
-            .ifPresent(p -> client.setText(p.toString())));
-    pickMods.addActionListener(e ->
-        FilePickers.folder(owner, "Choose mods folder", "Use mods folder", null)
-            .ifPresent(p -> mods.setText(p.toString())));
-    var info =
+  /// A review freezes the site inputs and destination. Only the shown command can be confirmed. The
+  /// build can outlive this dialog, so its completion rechecks those inputs on the EDT.
+  private final class BuildDialog {
+    private final BuildRequest request;
+    private final DialogScaffold form =
+        new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
+    private final JTextField client = new JTextField(32);
+    private final JTextField mods = new JTextField(32);
+    private final JButton pickClient = Buttons.secondary("Choose jar…");
+    private final JButton pickMods = Buttons.secondary("Choose folder…");
+    private final Prose info =
         Prose.small("Studio will create a new archive in its settings folder.", "text-secondary");
-    info.setName("texturesStatus");
-    var block = new CommandBlock("textures").whole();
-    form.body(
-        FormLayout.form()
-            .field("Client jar", FormLayout.inline(client, pickClient))
-            .field("Mods folder (optional)", FormLayout.inline(mods, pickMods))
-            .full(info));
-    form.command(block);
-    var run = form.primary("Build textures");
-    run.setName("texturesBuild");
-    run.setEnabled(false);
-    final Invocation[] shown = {null};
-    var root = owner.workspacePreferences().directory().resolve("asset-archives").toAbsolutePath();
-    var output = root.resolve("textures-" + java.util.UUID.randomUUID()).resolve("assets.zip");
-    Runnable refresh =
-        () -> {
-          shown[0] =
-              invocation(engine, target.site(), game, client.getText(), mods.getText(), output);
-          if (shown[0] == null) block.show("Choose the client jar to see the command.", "");
-          else {
-            var exact = CommandConfirmation.commands(java.util.List.of(shown[0]));
-            block.show(exact + "\n\nRuns in " + target.site(), exact);
-          }
-          run.setEnabled(shown[0] != null && running == null);
-        };
-    var listener =
-        new DocumentListener() {
-          public void insertUpdate(DocumentEvent e) {
-            refresh.run();
-          }
+    private final CommandBlock block = new CommandBlock("textures").whole();
+    private final JButton run;
+    private final Path archiveRoot;
+    private final Path output;
+    private Invocation shown;
 
-          public void removeUpdate(DocumentEvent e) {
-            refresh.run();
-          }
+    BuildDialog(BuildRequest request) {
+      this.request = request;
+      form.cancelByDefault();
+      form.heading("Build textures for game version " + request.registry().game());
+      form.intro(
+          "Choose the client jar from your own game. The build reads local files and does not contact the server.");
+      client.setName("texturesClient");
+      mods.setName("texturesMods");
+      pickClient.addActionListener(e ->
+          FilePickers.file(owner, "Choose client jar", "Use client jar", null, "jar")
+              .ifPresent(p -> client.setText(p.toString())));
+      pickMods.addActionListener(e ->
+          FilePickers.folder(owner, "Choose mods folder", "Use mods folder", null)
+              .ifPresent(p -> mods.setText(p.toString())));
+      info.setName("texturesStatus");
+      form.body(
+          FormLayout.form()
+              .field("Client jar", FormLayout.inline(client, pickClient))
+              .field("Mods folder (optional)", FormLayout.inline(mods, pickMods))
+              .full(info));
+      form.command(block);
+      run = form.primary("Build textures");
+      run.setName("texturesBuild");
+      run.setEnabled(false);
+      archiveRoot =
+          owner.workspacePreferences().directory().resolve("asset-archives").toAbsolutePath();
+      output = archiveRoot.resolve("textures-" + UUID.randomUUID()).resolve("assets.zip");
+      watchInputs();
+      form.onDismiss(() -> {
+        if (generation == request.ticket() && running == null) generation++;
+      });
+      run.addActionListener(e -> confirm());
+      refreshCommand();
+    }
 
-          public void changedUpdate(DocumentEvent e) {
-            refresh.run();
-          }
-        };
-    client.getDocument().addDocumentListener(listener);
-    mods.getDocument().addDocumentListener(listener);
-    form.onDismiss(() -> {
-      if (generation == ticket && running == null) generation++;
-    });
-    run.addActionListener(e -> {
-      var invocation = shown[0];
+    private void watchInputs() {
+      var listener =
+          new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+              refreshCommand();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+              refreshCommand();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+              refreshCommand();
+            }
+          };
+      client.getDocument().addDocumentListener(listener);
+      mods.getDocument().addDocumentListener(listener);
+    }
+
+    private void refreshCommand() {
+      var site = request.target().site();
+      shown =
+          invocation(
+              request.engine(),
+              site,
+              request.registry().game(),
+              client.getText(),
+              mods.getText(),
+              output);
+      if (shown == null) block.show("Choose the client jar to see the command.", "");
+      else {
+        var exact = CommandConfirmation.commands(List.of(shown));
+        block.show(exact + "\n\nRuns in " + site, exact);
+      }
+      run.setEnabled(shown != null && running == null);
+    }
+
+    private void confirm() {
+      var invocation = shown;
       if (invocation == null
-          || !current(ticket, target)
-          || !engine.equals(owner.engines().current().orElse(null))
+          || !current(request.ticket(), request.target(), request.engine())
           || running != null) {
         info.setText("The site inputs or engine changed. Close and review the command again.");
         return;
@@ -291,60 +331,63 @@ final class WorkspaceTextures {
       info.setText("Building textures. You can close this window and follow progress in Run.");
       Thread.ofVirtual()
           .name("studio-workspace-textures")
-          .start(() -> {
-            EngineOutcome<AssetsBuild.Built> outcome;
-            try {
-              if (!state.equals(registry(target)))
-                outcome =
-                    new EngineOutcome.NotRun<>("The block list changed. Review the command again.");
-              else {
-                Files.createDirectories(root);
-                Files.createDirectory(output.getParent());
-                outcome = build.run(invocation, entry);
-              }
-            } catch (IOException failure) {
-              outcome =
-                  new EngineOutcome.NotRun<>(
-                      "Studio couldn't create a folder for the archive.", failure.toString());
-            } catch (RuntimeException error) {
-              outcome =
-                  new EngineOutcome.NotRun<>("The command could not start.", error.toString());
-            }
-            var result = outcome;
-            String problem =
-                result instanceof EngineOutcome.Done<AssetsBuild.Built>
-                    ? (!state.equals(registry(target))
-                        ? "The block list changed. Choose textures again."
-                        : archiveProblem(output, game))
-                    : StartProblems.describe(result);
-            SwingUtilities.invokeLater(() -> {
-              entry.settle("The texture build did not start.");
-              running = null;
-              if (disposed) return;
-              boolean unchanged =
-                  current(ticket, target)
-                      && engine.equals(owner.engines().current().orElse(null))
-                      && before.equals(scene.selectedArchive());
-              String resultText = problem;
-              if (problem == null) {
-                if (unchanged) {
-                  select(output);
-                  resultText = "Textures are ready for the preview and renders.";
-                } else
-                  resultText =
-                      "Saved textures to "
-                          + output
-                          + ". The site inputs changed, so your current textures were kept.";
-              }
-              if (!form.dismissed()) {
-                info.setText(resultText);
-                info.getAccessibleContext().setAccessibleName(resultText);
-              } else if (unchanged) owner.status(resultText);
-            });
-          });
-    });
-    refresh.run();
-    dialog = form.show(owner, "Build textures");
+          .start(() -> runBuild(build, invocation, entry));
+    }
+
+    private void runBuild(AssetsBuild build, Invocation invocation, RunLog.Run entry) {
+      var result = buildArchive(build, invocation, entry);
+      String problem =
+          result instanceof EngineOutcome.Done<AssetsBuild.Built>
+              ? builtArchiveProblem()
+              : StartProblems.describe(result);
+      SwingUtilities.invokeLater(() -> finishBuild(entry, problem));
+    }
+
+    private EngineOutcome<AssetsBuild.Built> buildArchive(
+        AssetsBuild build, Invocation invocation, RunLog.Run entry) {
+      try {
+        if (!request.registry().equals(registry(request.target())))
+          return new EngineOutcome.NotRun<>("The block list changed. Review the command again.");
+        Files.createDirectories(archiveRoot);
+        Files.createDirectory(output.getParent());
+        return build.run(invocation, entry);
+      } catch (IOException failure) {
+        return new EngineOutcome.NotRun<>(
+            "Studio couldn't create a folder for the archive.", failure.toString());
+      } catch (RuntimeException error) {
+        return new EngineOutcome.NotRun<>("The command could not start.", error.toString());
+      }
+    }
+
+    private String builtArchiveProblem() {
+      if (!request.registry().equals(registry(request.target())))
+        return "The block list changed. Choose textures again.";
+      return archiveProblem(output, request.registry().game());
+    }
+
+    private void finishBuild(RunLog.Run entry, String problem) {
+      entry.settle("The texture build did not start.");
+      running = null;
+      if (disposed) return;
+      boolean unchanged =
+          current(request.ticket(), request.target(), request.engine())
+              && request.previousArchive().equals(scene.selectedArchive());
+      String resultText = problem;
+      if (problem == null) {
+        if (unchanged) {
+          select(output);
+          resultText = "Textures are ready for the preview and renders.";
+        } else
+          resultText =
+              "Saved textures to "
+                  + output
+                  + ". The site inputs changed, so your current textures were kept.";
+      }
+      if (!form.dismissed()) {
+        info.setText(resultText);
+        info.getAccessibleContext().setAccessibleName(resultText);
+      } else if (unchanged) owner.status(resultText);
+    }
   }
 
   static Invocation invocation(

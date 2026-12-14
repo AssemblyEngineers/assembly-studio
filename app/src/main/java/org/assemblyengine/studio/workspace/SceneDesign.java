@@ -6,6 +6,7 @@ import java.util.function.Consumer;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -182,7 +183,10 @@ final class SceneDesign {
     // Every sentence comes from the design's state, so this one agrees with the preview and the
     // Inspector; only the step that follows from it is chosen here.
     var sentence = state.preview().orElse(null);
-    if (sentence == null) return null;
+    return sentence == null ? null : recoveryFor(state, sentence);
+  }
+
+  private Recovery recoveryFor(DesignState state, String sentence) {
     if (state.standing() == DesignState.Standing.BROKEN_SOURCE) {
       boolean canOpen =
           actions != null && actions.unavailableReason("scene.open-blocking-finding") == null;
@@ -190,20 +194,25 @@ final class SceneDesign {
           ? new Recovery(sentence, "scene.open-blocking-finding", "Open finding")
           : new Recovery(sentence, "view.findings", "All findings");
     }
-    if (state.standing().wantsSolve()
-        && solveStatus != null
-        && actions != null
-        && solveStatus.solveAction().isPresent()) {
-      String id = solveStatus.solveAction().orElseThrow();
-      if (actions.unavailableReason(id) == null)
-        for (var action : actions.siteActions().actions())
-          if (action.id().equals(id)) return new Recovery(sentence, id, action.name());
+    if (state.standing().wantsSolve()) {
+      var action = availableSolveAction();
+      return action == null
+          ? new Recovery(sentence, "view.findings", "Elements to solve")
+          : new Recovery(sentence, action.id(), action.name());
     }
-    if (state.standing().wantsSolve())
-      return new Recovery(sentence, "view.findings", "Elements to solve");
     if (state.wantsFirstElement() && actions != null && !actions.demo())
       return new Recovery(sentence, "file.new-design", Actions.get("file.new-design").name());
     return new Recovery(sentence, null, null);
+  }
+
+  private StudioAction availableSolveAction() {
+    if (solveStatus == null || actions == null) return null;
+    String id = solveStatus.solveAction().orElse(null);
+    if (id == null || actions.unavailableReason(id) != null) return null;
+    for (var action : actions.siteActions().actions()) {
+      if (action.id().equals(id)) return action;
+    }
+    return null;
   }
 
   void close() {

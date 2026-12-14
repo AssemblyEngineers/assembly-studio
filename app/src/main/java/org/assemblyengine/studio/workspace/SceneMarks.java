@@ -334,39 +334,49 @@ final class SceneMarks {
     var failed = state != null && state.failure() != null && plan.isVisible() ? state : null;
     updatePlanFailure(failed);
     if (state != null) {
-      if (state.failure() == null) {
-        var text =
-            state.written() == 0 && state.cleared() == 0 && !state.truncated()
-                ? "This plan changes no cells."
-                : "Plan "
-                    + state.plan()
-                    + ": "
-                    + state.written()
-                    + " written, "
-                    + state.cleared()
-                    + " cleared.";
-        if (state.truncated())
-          text +=
-              " Showing the first "
-                  + String.format(Locale.ROOT, "%,d", PlanCellFiles.MAX_CELLS)
-                  + " changed cells; the plan has more.";
-        else if (!state.drawnInFull()) text += " Some changed cells are not drawn.";
-        parts.add(text);
-      }
+      if (state.failure() == null) parts.add(planCaption(state));
       if (!plan.isVisible()) parts.add("Hiding the plan.");
-      if (state != framed && state.extent() != null) {
-        framed = state;
-        frame(state.extent());
-      }
+      frameNewPlan(state);
     }
-    if (!markers.isVisible()) parts.add("Finding markers are hidden.");
-    else if (markers.count() > 0) {
-      var text = markers.count() + (markers.count() == 1 ? " finding" : " findings") + " marked.";
-      if (markers.omitted() > 0) text += " " + markers.omitted() + " cells have no marker.";
-      parts.add(text);
-    }
+    var findings = findingCaption();
+    if (findings != null) parts.add(findings);
     if (reviewText != null) parts.add(reviewText);
     pane.layerNote(parts.isEmpty() ? null : String.join(" ", parts));
+  }
+
+  private static String planCaption(PlanLayer.State state) {
+    var text =
+        state.written() == 0 && state.cleared() == 0 && !state.truncated()
+            ? "This plan changes no cells."
+            : "Plan "
+                + state.plan()
+                + ": "
+                + state.written()
+                + " written, "
+                + state.cleared()
+                + " cleared.";
+    if (state.truncated())
+      return text
+          + " Showing the first "
+          + String.format(Locale.ROOT, "%,d", PlanCellFiles.MAX_CELLS)
+          + " changed cells; the plan has more.";
+    return state.drawnInFull() ? text : text + " Some changed cells are not drawn.";
+  }
+
+  private String findingCaption() {
+    if (!markers.isVisible()) return "Finding markers are hidden.";
+    int count = markers.count();
+    if (count == 0) return null;
+    var text = count + (count == 1 ? " finding" : " findings") + " marked.";
+    int omitted = markers.omitted();
+    return omitted > 0 ? text + " " + omitted + " cells have no marker." : text;
+  }
+
+  private void frameNewPlan(PlanLayer.State state) {
+    if (state == framed || state.extent() == null) return;
+    // Record the frame before moving the camera, since listeners may refresh the readout.
+    framed = state;
+    frame(state.extent());
   }
 
   private void updatePlanFailure(PlanLayer.State failed) {

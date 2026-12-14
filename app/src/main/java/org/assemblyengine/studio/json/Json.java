@@ -267,49 +267,49 @@ public final class Json {
     if (peek('-')) {
       at++;
     }
+    integerPart();
 
+    boolean fractional = peek('.');
+    if (fractional) {
+      at++;
+      digits("a digit after the decimal point");
+    }
+    boolean exponential = peek('e') || peek('E');
+    if (exponential) {
+      exponentPart();
+    }
+
+    // Protocol integers are distinguished by their spelling, even for a whole decimal value.
+    var digits = text.substring(start, at);
+    return fractional || exponential ? new BigDecimal(digits) : Long.parseLong(digits);
+  }
+
+  private void integerPart() {
     if (peek('0')) {
       at++;
       if (at < text.length() && isDigit(text.charAt(at))) {
         throw error("a digit boundary after zero");
       }
     } else {
-      requireDigit("an integer part");
-      while (at < text.length() && isDigit(text.charAt(at))) {
-        at++;
-      }
+      digits("an integer part");
     }
-
-    boolean hasFractionOrExponent = false;
-    if (peek('.')) {
-      hasFractionOrExponent = true;
-      at++;
-      requireDigit("a digit after the decimal point");
-      while (at < text.length() && isDigit(text.charAt(at))) {
-        at++;
-      }
-    }
-    if (peek('e') || peek('E')) {
-      hasFractionOrExponent = true;
-      at++;
-      if (peek('+') || peek('-')) {
-        at++;
-      }
-      requireDigit("an exponent digit");
-      while (at < text.length() && isDigit(text.charAt(at))) {
-        at++;
-      }
-    }
-
-    var digits = text.substring(start, at);
-    return hasFractionOrExponent ? new BigDecimal(digits) : Long.parseLong(digits);
   }
 
-  private void requireDigit(String wanted) {
+  private void exponentPart() {
+    at++;
+    if (peek('+') || peek('-')) {
+      at++;
+    }
+    digits("an exponent digit");
+  }
+
+  private void digits(String wanted) {
     if (at >= text.length() || !isDigit(text.charAt(at))) {
       throw error(wanted);
     }
-    at++;
+    do {
+      at++;
+    } while (at < text.length() && isDigit(text.charAt(at)));
   }
 
   private static boolean isDigit(char c) {

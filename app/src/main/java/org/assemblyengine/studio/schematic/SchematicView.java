@@ -3,7 +3,6 @@ package org.assemblyengine.studio.schematic;
 import java.awt.AlphaComposite;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
-import java.awt.Point;
 import java.awt.event.ActionEvent;
 import java.awt.geom.AffineTransform;
 import java.util.ArrayList;
@@ -14,6 +13,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.accessibility.AccessibleContext;
@@ -28,6 +28,7 @@ import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.lsp.LanguageServer.Box;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.settings.SiteState;
 
 /// The schematic: the site's cells, one slice at a time.
@@ -85,43 +86,43 @@ public final class SchematicView extends JComponent {
     placementPaint = paint;
   }
 
-  public org.assemblyengine.studio.serve.Point placementCell(int px, int py) {
+  public Point placementCell(int px, int py) {
     if (Viewport.isOverLabels(px, py)) return null;
     var cell = viewport.cellAt(px, py);
-    return new org.assemblyengine.studio.serve.Point(cell.x(), cell.y(), cell.z());
+    return new Point(cell.x(), cell.y(), cell.z());
   }
 
   /// The visible height in Side. In Top, the surface under the pointer: a design cell shown at the
   /// cut, else loaded ground, or null when neither is available. The sampler returns the top solid
   /// cell's level.
-  public org.assemblyengine.studio.serve.Point levelCell(
-      int px,
-      int py,
-      java.util.function.BiFunction<Long, Long, org.assemblyengine.studio.serve.Point> ground) {
+  public Point levelCell(int px, int py, BiFunction<Long, Long, Point> ground) {
     var point = placementCell(px, py);
     if (point == null || mode() != Mode.PLAN) return point;
+    if (hasShownRunAt(point)) return point;
+    var loaded = loadedGroundLevel(point);
+    if (loaded != null) return loaded;
+    var sampled = ground == null ? null : ground.apply(point.x(), point.z());
+    return sampled == null ? null : new Point(point.x(), sampled.y(), point.z());
+  }
+
+  private boolean hasShownRunAt(Point point) {
     for (var entry : cells.values())
       for (var run : entry)
         if (run.y() == point.y()
             && run.z() == point.z()
             && run.x() <= point.x()
             && run.lastX() >= point.x()
-            && shown.get(Role.of(run.role()))) return point;
-    for (var patch : worldShown ? worldPatches : List.<WorldPatch>of()) {
-      long x = point.x() - patch.x(), z = point.z() - patch.top();
-      if (patch.heights() == null
-          || x < 0
-          || z < 0
-          || x >= patch.image().getWidth()
-          || z >= patch.image().getHeight()) continue;
-      int height = patch.heights()[(int) z * patch.image().getWidth() + (int) x];
-      // A patch height is the plane of the ground's top face; the level is the cell under it.
-      if (height != Integer.MIN_VALUE)
-        return new org.assemblyengine.studio.serve.Point(point.x(), height - 1, point.z());
+            && shown.get(Role.of(run.role()))) return true;
+    return false;
+  }
+
+  private Point loadedGroundLevel(Point point) {
+    if (!worldShown) return null;
+    for (var patch : worldPatches) {
+      int height = patch.topFaceAt(point.x(), point.z());
+      // A patch height is the plane of the ground's top face. The level is the cell underneath.
+      if (height != WorldPatch.UNKNOWN_TOP_FACE) return new Point(point.x(), height - 1, point.z());
     }
-    var sampled = ground == null ? null : ground.apply(point.x(), point.z());
-    if (sampled != null)
-      return new org.assemblyengine.studio.serve.Point(point.x(), sampled.y(), point.z());
     return null;
   }
 
@@ -260,8 +261,20 @@ public final class SchematicView extends JComponent {
   /// One loaded world tile projected onto the active plane, one pixel per block. Top rows increase
   /// in Z. Side rows decrease in Y. Transparent pixels carry no evidence.
   public record WorldPatch(int x, int top, java.awt.image.BufferedImage image, int[] heights) {
+    private static final int UNKNOWN_TOP_FACE = Integer.MIN_VALUE;
+
     public WorldPatch(int x, int top, java.awt.image.BufferedImage image) {
       this(x, top, image, null);
+    }
+
+    private int topFaceAt(long worldX, long worldZ) {
+      long column = worldX - x, row = worldZ - top;
+      if (heights == null
+          || column < 0
+          || row < 0
+          || column >= image.getWidth()
+          || row >= image.getHeight()) return UNKNOWN_TOP_FACE;
+      return heights[(int) row * image.getWidth() + (int) column];
     }
   }
 
@@ -323,7 +336,7 @@ public final class SchematicView extends JComponent {
   private Mark hover;
 
   // Where the pointer last was, which a pinch zooms around: gestures carry no position.
-  private Point lastPointer;
+  private java.awt.Point lastPointer;
 
   public SchematicView() {
     for (var role : Role.values()) {
@@ -1087,7 +1100,7 @@ public final class SchematicView extends JComponent {
   }
 
   void pointerAt(int px, int py) {
-    lastPointer = new Point(px, py);
+    lastPointer = new java.awt.Point(px, py);
     var mark = markAt(px, py);
     if (!Objects.equals(mark, hover)) {
       hover = mark;

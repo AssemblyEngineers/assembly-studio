@@ -2,27 +2,43 @@ package org.assemblyengine.studio.schematic;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.awt.Dimension;
+import java.awt.KeyboardFocusManager;
 import java.awt.event.ActionEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.artifacts.PlanCells.Cell;
+import org.assemblyengine.studio.artifacts.PlanCells.Kind;
+import org.assemblyengine.studio.artifacts.PlanCells.Owner;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageServer.Box;
 import org.assemblyengine.studio.lsp.LanguageServer.Run;
 import org.assemblyengine.studio.schematic.SchematicView.Role;
+import org.assemblyengine.studio.schematic.SchematicView.WorldPatch;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class SchematicViewTest {
   @Test
@@ -60,46 +76,49 @@ class SchematicViewTest {
   }
 
   @Test
-  void plannedMarksKeepTheirContractIdentityAndDoNotNavigate() {
+  void previewKeepsTabTraversalInBothDirections() {
     var view = new SchematicView();
     assertEquals("Preview", view.getAccessibleContext().getAccessibleName());
     assertTrue(
-        view.getFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS)
-            .contains(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_TAB, 0)));
+        view.getFocusTraversalKeys(KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS)
+            .contains(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, 0)));
     assertTrue(
-        view.getFocusTraversalKeys(java.awt.KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS)
-            .contains(
-                javax.swing.KeyStroke.getKeyStroke(
-                    java.awt.event.KeyEvent.VK_TAB, java.awt.event.InputEvent.SHIFT_DOWN_MASK)));
-    var owner = new org.assemblyengine.studio.artifacts.PlanCells.Owner("floor", "core:base");
+        view.getFocusTraversalKeys(KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS)
+            .contains(KeyStroke.getKeyStroke(KeyEvent.VK_TAB, InputEvent.SHIFT_DOWN_MASK)));
+  }
+
+  @Test
+  void plannedMarksKeepTheirContractIdentityAndDoNotNavigate() {
+    var view = new SchematicView();
+    var owner = new Owner("floor", "core:base");
     var write =
-        new org.assemblyengine.studio.artifacts.PlanCells.Cell(
+        new Cell(
             Integer.MAX_VALUE,
             5,
             Integer.MIN_VALUE,
-            org.assemblyengine.studio.artifacts.PlanCells.Kind.WRITE,
+            Kind.WRITE,
             owner,
             List.of("other"),
             List.of(),
             null,
             null);
     var conflict =
-        new org.assemblyengine.studio.artifacts.PlanCells.Cell(
+        new Cell(
             Integer.MAX_VALUE - 1,
             5,
             Integer.MIN_VALUE,
-            org.assemblyengine.studio.artifacts.PlanCells.Kind.CONFLICT,
+            Kind.CONFLICT,
             null,
             List.of(),
             List.of("floor", "other"),
             null,
             null);
     var clear =
-        new org.assemblyengine.studio.artifacts.PlanCells.Cell(
+        new Cell(
             Integer.MAX_VALUE - 2,
             5,
             Integer.MIN_VALUE,
-            org.assemblyengine.studio.artifacts.PlanCells.Kind.CLEAR,
+            Kind.CLEAR,
             null,
             List.of(),
             List.of(),
@@ -114,35 +133,68 @@ class SchematicViewTest {
     assertEquals(write, view.visible().getFirst().planCell());
     assertEquals(conflict, view.visible().getLast().planCell());
     assertEquals("", view.visible().getLast().element());
-    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    assertTrue(press(view, KeyEvent.VK_RIGHT));
     assertTrue(selected.isEmpty());
     assertEquals(write, view.selectedPlanCell());
     assertEquals("floor", view.selected());
-    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    assertTrue(press(view, KeyEvent.VK_RIGHT));
     assertEquals(clear, view.selectedPlanCell());
     assertNull(view.selected());
-    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    assertTrue(press(view, KeyEvent.VK_RIGHT));
     assertEquals(conflict, view.selectedPlanCell());
-    assertTrue(press(view, java.awt.event.KeyEvent.VK_LEFT));
+    assertTrue(press(view, KeyEvent.VK_LEFT));
     assertEquals(clear, view.selectedPlanCell());
-    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    assertTrue(press(view, KeyEvent.VK_RIGHT));
     assertEquals(conflict, view.selectedPlanCell());
     assertNull(view.selected());
     view.setShown(Role.CONFLICT, false);
     assertNull(view.selectedPlanCell());
     assertEquals(2, view.visible().size());
-    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    assertTrue(press(view, KeyEvent.VK_RIGHT));
     assertEquals(write, view.selectedPlanCell());
     view.setLayerY(6);
     assertNull(view.selectedPlanCell());
     view.setLayerY(5);
-    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    assertTrue(press(view, KeyEvent.VK_RIGHT));
     view.setSectionZ(0);
     view.setMode(SchematicView.Mode.ELEVATION);
     assertNull(view.selectedPlanCell());
     view.setPlanCells(List.of());
     assertTrue(view.visible().isEmpty());
     assertNull(view.selected());
+  }
+
+  @Test
+  void levelPickKeepsTheCellCoordinatesAsItFallsBackFromDesignToWorld() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = new SchematicView();
+      view.setSize(420, 320);
+      int x = Integer.MAX_VALUE, y = -35, z = Integer.MIN_VALUE;
+      view.setSlice(
+          new Box(x - 2, -40, z, x, -30, z + 2),
+          Map.of("edge", List.of(new Run(y, z, x - 1, 2, "write", "stone"))),
+          null);
+      view.setMode(SchematicView.Mode.PLAN);
+      view.setLayerY(y);
+      view.doLayout();
+      var image = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+      view.setWorld(
+          List.of(
+              new WorldPatch(Integer.MIN_VALUE, z, image, new int[] {90}),
+              new WorldPatch(x, z, image),
+              new WorldPatch(x, z, image, new int[] {Integer.MIN_VALUE}),
+              new WorldPatch(x, z, image, new int[] {Integer.MIN_VALUE + 1}),
+              new WorldPatch(x, z, image, new int[] {70})));
+      var pixel = view.placementPixel(x, y, z);
+      int px = (int) pixel[0], py = (int) pixel[1];
+      assertEquals(new Point(x, y, z), view.levelCell(px, py, null));
+      view.setShown(Role.WRITE, false);
+      assertEquals(
+          new Point(x, Integer.MIN_VALUE, z),
+          view.levelCell(px, py, (wx, wz) -> fail("A loaded height should take precedence")));
+      view.setWorldShown(false);
+      assertEquals(new Point(x, -20, z), view.levelCell(px, py, (wx, wz) -> new Point(0, -20, 0)));
+    });
   }
 
   private static boolean press(SchematicView view, int code) {
@@ -352,6 +404,33 @@ class SchematicViewTest {
     int c = (int) viewport.cell();
     assertTrue(image.getRGB(x + c, y + 5) != image.getRGB(x + c + 1, y + 5));
     assertTrue(image.getRGB(x + 5, y + c + 5) != image.getRGB(x + 6, y + c + 5));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void wideRunOutlinesDrawRealEdgesWithoutClosingAtTheClip(Theme theme) {
+    StudioTheme.install(theme);
+    var viewport = new Viewport(() -> new Dimension(200, 120));
+    viewport.setExtent(new Viewport.Extent(0, 3, 0, 0, 0, 2));
+    var run = new Run(0, 1, 0, Integer.MAX_VALUE, "write", "stone");
+    var mark = new SchematicView.Mark("long run", Role.WRITE, run);
+    var scene = new SchematicPainter.Scene(List.of(mark), Map.of(), false, false, null, null);
+    var painter = new SchematicPainter(viewport);
+    var bounds = viewport.project(run, viewport.cell());
+    int top = (int) bounds.y(), middle = top + 5;
+    int ink = StudioTheme.color("cad-plan-write").getRGB();
+
+    var left = paintScene(painter, scene);
+    assertEquals(ink, left.getRGB((int) bounds.x(), middle));
+    assertEquals(ink, left.getRGB(left.getWidth() - 1, top));
+    assertNotEquals(ink, left.getRGB(left.getWidth() - 1, middle));
+
+    int rightEdge = 160;
+    viewport.panBy(rightEdge - (bounds.x() + bounds.width() - 1), 0);
+    var right = paintScene(painter, scene);
+    assertEquals(ink, right.getRGB(rightEdge, middle));
+    assertEquals(ink, right.getRGB(Viewport.LABEL_WIDTH, top));
+    assertNotEquals(ink, right.getRGB(Viewport.LABEL_WIDTH, middle));
   }
 
   @Test

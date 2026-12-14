@@ -138,22 +138,30 @@ final class ContractSchema {
   private String check(Object schema, Object value, String at) {
     if (schema instanceof Boolean allowed) return allowed ? null : at + " is not allowed";
     var rules = Json.object(schema);
-    String failure;
-    if (rules.get("$ref") instanceof String ref
-        && (failure = check(resolve(ref), value, at)) != null) return failure;
+    // A reference and its sibling assertions all apply. Report the first failure in that order.
+    String failure = checkValueRules(rules, value, at);
+    if (failure != null) return failure;
+    if ((failure = checkNumber(rules, value, at)) != null) return failure;
+    if ((failure = checkString(rules, value, at)) != null) return failure;
+    if (value instanceof Map<?, ?>
+        && (failure = checkObject(rules, Json.object(value), at)) != null) return failure;
+    if (value instanceof List<?> list && (failure = checkArray(rules, list, at)) != null)
+      return failure;
+    return checkCombinations(rules, value, at);
+  }
+
+  private String checkValueRules(Map<String, Object> rules, Object value, String at) {
+    if (rules.get("$ref") instanceof String ref) {
+      String failure = check(resolve(ref), value, at);
+      if (failure != null) return failure;
+    }
     if (rules.containsKey("type") && !typeMatches(rules.get("type"), value))
       return at + " is not of type " + rules.get("type");
     if (rules.containsKey("enum") && !Json.array(rules.get("enum")).contains(value))
       return at + " is not one of " + rules.get("enum");
     if (rules.containsKey("const") && !rules.get("const").equals(value))
       return at + " is not " + rules.get("const");
-    if ((failure = checkNumber(rules, value, at)) != null) return failure;
-    if ((failure = checkString(rules, value, at)) != null) return failure;
-    if (value instanceof Map<?, ?> && (failure = checkObject(rules, value, at)) != null)
-      return failure;
-    if (value instanceof List<?> list && (failure = checkArray(rules, list, at)) != null)
-      return failure;
-    return checkCombinations(rules, value, at);
+    return null;
   }
 
   private String checkNumber(Map<String, Object> rules, Object value, String at) {
@@ -199,22 +207,9 @@ final class ContractSchema {
     return Pattern.compile(translated.toString());
   }
 
-  private String checkObject(Map<String, Object> rules, Object value, String at) {
-    var object = Json.object(value);
-    if (rules.containsKey("minProperties") && object.size() < (Long) rules.get("minProperties"))
-      return at + " has fewer than " + rules.get("minProperties") + " members";
-    if (rules.containsKey("maxProperties") && object.size() > (Long) rules.get("maxProperties"))
-      return at + " has more than " + rules.get("maxProperties") + " members";
-    if (rules.get("required") instanceof List<?> required)
-      for (Object key : required) if (!object.containsKey(key)) return at + " lacks " + key;
-    if (rules.get("dependentRequired") instanceof Map<?, ?> dependencies) {
-      for (var dependency : dependencies.entrySet()) {
-        if (!object.containsKey(dependency.getKey())) continue;
-        for (var key : Json.array(dependency.getValue()))
-          if (!object.containsKey(key))
-            return at + " lacks " + key + " required by " + dependency.getKey();
-      }
-    }
+  private String checkObject(Map<String, Object> rules, Map<String, Object> object, String at) {
+    String shapeFailure = checkObjectShape(rules, object, at);
+    if (shapeFailure != null) return shapeFailure;
     var properties =
         rules.get("properties") instanceof Map<?, ?> ? Json.object(rules.get("properties")) : null;
     for (var member : object.entrySet()) {
@@ -231,6 +226,26 @@ final class ContractSchema {
       else continue;
       String failure = check(schema, member.getValue(), path);
       if (failure != null) return failure;
+    }
+    return null;
+  }
+
+  private static String checkObjectShape(
+      Map<String, Object> rules, Map<String, Object> object, String at) {
+    if (rules.containsKey("minProperties") && object.size() < (Long) rules.get("minProperties"))
+      return at + " has fewer than " + rules.get("minProperties") + " members";
+    if (rules.containsKey("maxProperties") && object.size() > (Long) rules.get("maxProperties"))
+      return at + " has more than " + rules.get("maxProperties") + " members";
+    // Explicit null satisfies presence; the member schema decides whether null is a valid value.
+    if (rules.get("required") instanceof List<?> required)
+      for (Object key : required) if (!object.containsKey(key)) return at + " lacks " + key;
+    if (rules.get("dependentRequired") instanceof Map<?, ?> dependencies) {
+      for (var dependency : dependencies.entrySet()) {
+        if (!object.containsKey(dependency.getKey())) continue;
+        for (var key : Json.array(dependency.getValue()))
+          if (!object.containsKey(key))
+            return at + " lacks " + key + " required by " + dependency.getKey();
+      }
     }
     return null;
   }

@@ -218,27 +218,7 @@ final class TileReader {
     if (c == '"') {
       captureString(out);
     } else if (c == '{' || c == '[') {
-      int depth = 0;
-      boolean inString = false;
-      boolean escaped = false;
-      do {
-        int b = next();
-        if (b < 0) throw error("the end of a value");
-        if (out.size() >= MAX_MEMBER_BYTES)
-          throw error("a member of at most " + MAX_MEMBER_BYTES + " bytes");
-        out.write(b);
-        if (inString) {
-          if (escaped) escaped = false;
-          else if (b == '\\') escaped = true;
-          else if (b == '"') inString = false;
-        } else if (b == '"') {
-          inString = true;
-        } else if (b == '{' || b == '[') {
-          if (++depth > MAX_NESTING) throw error("at most " + MAX_NESTING + " nested containers");
-        } else if (b == '}' || b == ']') {
-          depth--;
-        }
-      } while (depth > 0);
+      captureContainer(out);
     } else {
       while ((c = peek()) >= 0 && ",}] \t\r\n".indexOf(c) < 0) {
         if (out.size() >= MAX_MEMBER_BYTES) throw error("a short value");
@@ -248,19 +228,57 @@ final class TileReader {
     return out.toByteArray();
   }
 
+  private void captureContainer(ByteArrayOutputStream out) throws IOException {
+    // The depth only delimits this value. Json checks that the brackets match.
+    int depth = 0;
+    do {
+      int b = captureByte(out, CaptureScope.MEMBER);
+      if (b == '"') {
+        captureQuotedContent(out, CaptureScope.MEMBER);
+      } else if (b == '{' || b == '[') {
+        if (++depth > MAX_NESTING) throw error("at most " + MAX_NESTING + " nested containers");
+      } else if (b == '}' || b == ']') {
+        depth--;
+      }
+    } while (depth > 0);
+  }
+
   private void captureString(ByteArrayOutputStream out) throws IOException {
     if (peek() != '"') throw error("'\"'");
     out.write(next());
+    captureQuotedContent(out, CaptureScope.STRING);
+  }
+
+  private void captureQuotedContent(ByteArrayOutputStream out, CaptureScope scope)
+      throws IOException {
     boolean escaped = false;
     while (true) {
-      int b = next();
-      if (b < 0) throw error("a closing quote");
-      if (out.size() >= MAX_MEMBER_BYTES)
-        throw error("a string of at most " + MAX_MEMBER_BYTES + " bytes");
-      out.write(b);
+      int b = captureByte(out, scope);
       if (escaped) escaped = false;
       else if (b == '\\') escaped = true;
       else if (b == '"') return;
+    }
+  }
+
+  private int captureByte(ByteArrayOutputStream out, CaptureScope scope) throws IOException {
+    int b = next();
+    if (b < 0) throw error(scope.end);
+    if (out.size() >= MAX_MEMBER_BYTES) throw error(scope.limit);
+    out.write(b);
+    return b;
+  }
+
+  /// The same quote scanner may be reading a standalone string or part of a larger member.
+  private enum CaptureScope {
+    STRING("a closing quote", "a string"),
+    MEMBER("the end of a value", "a member");
+
+    final String end;
+    final String limit;
+
+    CaptureScope(String end, String kind) {
+      this.end = end;
+      limit = kind + " of at most " + MAX_MEMBER_BYTES + " bytes";
     }
   }
 

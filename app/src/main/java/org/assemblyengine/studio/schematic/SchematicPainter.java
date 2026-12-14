@@ -358,12 +358,7 @@ final class SchematicPainter {
   private void outline(Graphics2D g, Viewport.Projected r, int inset) {
     Rectangle clip = g.getClipBounds();
     if (clip == null || r.width() <= 2L * inset || r.height() <= 2L * inset) return;
-    if (r.x() >= Integer.MIN_VALUE
-        && r.y() >= Integer.MIN_VALUE
-        && r.x() + r.width() <= Integer.MAX_VALUE
-        && r.y() + r.height() <= Integer.MAX_VALUE
-        && r.width() <= Integer.MAX_VALUE
-        && r.height() <= Integer.MAX_VALUE) {
+    if (fitsDrawRect(r)) {
       g.drawRect(
           (int) r.x() + inset,
           (int) r.y() + inset,
@@ -371,23 +366,56 @@ final class SchematicPainter {
           (int) r.height() - 1 - inset);
       return;
     }
-    long left = r.x() + inset, right = r.x() + r.width() - 1;
-    long top = r.y() + inset, bottom = r.y() + r.height() - 1;
-    int x1 = Viewport.clamp(Math.max(left, clip.x));
-    int x2 = Viewport.clamp(Math.min(right, (long) clip.x + clip.width));
-    int y1 = Viewport.clamp(Math.max(top, clip.y));
-    int y2 = Viewport.clamp(Math.min(bottom, (long) clip.y + clip.height));
+    drawClippedOutline(
+        g,
+        new OutlineAxis(r.x() + inset, r.x() + r.width() - 1, clip.x, (long) clip.x + clip.width),
+        new OutlineAxis(
+            r.y() + inset, r.y() + r.height() - 1, clip.y, (long) clip.y + clip.height));
+  }
+
+  private static boolean fitsDrawRect(Viewport.Projected r) {
+    return r.x() >= Integer.MIN_VALUE
+        && r.y() >= Integer.MIN_VALUE
+        && r.x() + r.width() <= Integer.MAX_VALUE
+        && r.y() + r.height() <= Integer.MAX_VALUE
+        && r.width() <= Integer.MAX_VALUE
+        && r.height() <= Integer.MAX_VALUE;
+  }
+
+  private static void drawClippedOutline(Graphics2D g, OutlineAxis x, OutlineAxis y) {
+    int x1 = x.lineStart(), x2 = x.lineEnd();
+    int y1 = y.lineStart(), y2 = y.lineEnd();
     if (x1 <= x2) {
-      if (top >= clip.y && top < (long) clip.y + clip.height)
-        g.drawLine(x1, (int) top, x2, (int) top);
-      if (bottom != top && bottom >= clip.y && bottom < (long) clip.y + clip.height)
-        g.drawLine(x1, (int) bottom, x2, (int) bottom);
+      if (y.firstEdgeVisible()) g.drawLine(x1, (int) y.first(), x2, (int) y.first());
+      if (y.lastEdgeVisible()) g.drawLine(x1, (int) y.last(), x2, (int) y.last());
     }
     if (y1 <= y2) {
-      if (left >= clip.x && left < (long) clip.x + clip.width)
-        g.drawLine((int) left, y1, (int) left, y2);
-      if (right != left && right >= clip.x && right < (long) clip.x + clip.width)
-        g.drawLine((int) right, y1, (int) right, y2);
+      if (x.firstEdgeVisible()) g.drawLine((int) x.first(), y1, (int) x.first(), y2);
+      if (x.lastEdgeVisible()) g.drawLine((int) x.last(), y1, (int) x.last(), y2);
+    }
+  }
+
+  /// A projected axis keeps its real edges in long coordinates. A line along the axis may end on
+  /// the clip boundary (Graphics clips the stroke there), but an edge must lie inside it.
+  private record OutlineAxis(long first, long last, int clipStart, long clipEnd) {
+    int lineStart() {
+      return Viewport.clamp(Math.max(first, clipStart));
+    }
+
+    int lineEnd() {
+      return Viewport.clamp(Math.min(last, clipEnd));
+    }
+
+    boolean firstEdgeVisible() {
+      return containsEdge(first);
+    }
+
+    boolean lastEdgeVisible() {
+      return last != first && containsEdge(last);
+    }
+
+    private boolean containsEdge(long edge) {
+      return edge >= clipStart && edge < clipEnd;
     }
   }
 
