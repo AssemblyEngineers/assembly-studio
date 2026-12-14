@@ -2,36 +2,38 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JSplitPane;
 import javax.swing.JTextArea;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
-import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
-import org.assemblyengine.studio.lsp.LanguageContext;
-import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -39,17 +41,15 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.DescribedMenu;
 import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.assemblyengine.studio.view3d.ViewMode;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
-/// Round 10, the editor: what the builder sees belongs to its source. A change wider than the
-/// editor shows its start and offers soft wrap; the caret leaving every element keeps the layout; a
-/// level with no value says so; a setting's help is never cut. The real workspace against the real
-/// engine and the Earthworks fixture.
+/// Exercises source navigation, layout and Inspector help in Studio with the real engine and an
+/// Earthworks site.
 class R10EditorLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   private static final String WIDER =
       "The change is wider than the editor. Turn on soft wrap to see all of it.";
 
@@ -62,187 +62,174 @@ class R10EditorLiveTest {
   }
 
   private Live open(Theme theme, UnaryOperator<String> fixtureEdit) throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
     var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to drive the full workspace");
-    var site = temporary.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    var design = site.resolve("grade.ae");
+        EarthworksWorkspaceFixture.copyTo(temporary.resolve("site"), temporary.resolve("state"));
+    var design = fixture.site().resolve("grade.ae");
     Files.writeString(design, fixtureEdit.apply(Files.readString(design)));
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var model = DemoSite.openLocal(site);
-    var state = Files.createDirectories(temporary.resolve("state"));
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(model.root(), true);
-    preferences.setEnginePath(ae);
-    var view =
-        edt(() -> {
-          StudioTheme.install(theme);
-          return new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
-        });
-    var engine = (LanguageServerSession) model.lsp();
-    edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-    WorkspaceTestSupport.awaitLoaded(view);
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
-    await(
-        () ->
-            engine.state() == LanguageServer.State.READY
-                || engine.state() == LanguageServer.State.PAUSED,
-        () -> "The engine did not start: " + engine.state());
-    try (var snapshots = Files.list(site.resolve(".ae/snapshots"));
-        var registries = Files.list(site.resolve(".ae/registry"))) {
-      engine
-          .setContext(
-              LanguageContext.Change.select(selector(snapshots.toList())),
-              LanguageContext.Change.select(selector(registries.toList())))
-          .get(60, TimeUnit.SECONDS);
+    var model = DemoSite.openLocal(fixture.site());
+    var view = fixture.open(theme, model);
+    try {
+      var engine = (LanguageServerSession) model.lsp();
+      edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
+      WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
+      fixture.selectStoredInputs(engine);
+      EngineWaits.await(
+          engine,
+          () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+          "the engine to publish grade");
+      SwingUtilities.invokeAndWait(() -> {
+        view.reveal("grade");
+        view.view3dPane().setMode(ViewMode.PLAN);
+      });
+      awaitState(() -> view.elementInspector().currentAddress() != null, "grade in Inspector", 60);
+      SwingUtilities.invokeAndWait(() -> {
+        // At this width the task slot shows one pane, Site first. These checks work in Inspector.
+        view.dockHost().showPane("inspector");
+        view.setSize(WINDOW);
+        for (int pass = 0; pass < 6; pass++) layout(view);
+      });
+      return new Live(fixture.site(), view);
+    } catch (Exception | Error failure) {
+      SwingUtilities.invokeAndWait(view::dispose);
+      throw failure;
     }
-    await(
-        () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
-        () -> "The engine did not publish grade: " + engine.diagnostics());
-    SwingUtilities.invokeAndWait(() -> {
-      view.reveal("grade");
-      view.view3dPane().setMode(ViewMode.PLAN);
-    });
-    await(
-        () -> edt(() -> view.elementInspector().currentAddress() != null),
-        () -> "grade did not become current");
-    SwingUtilities.invokeAndWait(() -> {
-      // At this width the task slot shows one pane, Site first; these checks work in Inspector.
-      view.dockHost().showPane("inspector");
-      view.setSize(WINDOW);
-      for (int pass = 0; pass < 6; pass++) layout(view);
-    });
-    return new Live(site, view);
-  }
-
-  private static String selector(List<Path> entries) {
-    return entries.stream()
-        .map(path -> path.getFileName().toString())
-        .filter(name -> name.endsWith(".json"))
-        .findFirst()
-        .orElseThrow()
-        .substring(0, 12);
   }
 
   @ParameterizedTest
   @EnumSource(Theme.class)
   void aChangeWiderThanTheEditorShowsItsStartThenOffersSoftWrap(Theme theme) throws Exception {
-    // The tuned design is narrow: a long comment line gives the editor room to scroll sideways.
+    // A long comment gives the narrow editor room to scroll sideways.
     var live = open(theme, text -> text + "# " + "wide ".repeat(300) + "\n");
     var view = live.view();
     try {
-      var source = edt(() -> view.editorPanel().selectedEditor().area());
-      var viewport = edt(() -> view.editorPanel().selectedEditor().component().getViewport());
-      // The pad the engine writes is a fixed width, so the editor is narrowed to below it rather
-      // than relying on the width the layout gives the editor by default.
-      SwingUtilities.invokeAndWait(() -> {
-        for (var parent = viewport.getParent(); parent != null; parent = parent.getParent()) {
-          if (parent instanceof javax.swing.JSplitPane split
-              && split.getOrientation() == javax.swing.JSplitPane.HORIZONTAL_SPLIT
-              && SwingUtilities.isDescendingFrom(viewport, split.getLeftComponent())) {
-            split.setDividerLocation(360);
-            break;
-          }
-        }
-        for (int pass = 0; pass < 4; pass++) layout(view);
-      });
-      var before = edt(source::getText);
-      addPad(view, source, 8);
-      var after = edt(source::getText);
-      int start = 0;
-      while (before.charAt(start) == after.charAt(start)) start++;
-      int end = after.length();
-      for (int kept = before.length();
-          kept > start && end > start && before.charAt(kept - 1) == after.charAt(end - 1);
-          kept--) end--;
-      int first = start;
-      int last = end;
-      var marker =
-          (JButton)
-              edt(() ->
-                  named(
-                      SwingUtilities.getAncestorOfClass(SourceChangeMarks.class, source),
-                      "sourceChangeMarker"));
-      int margin = StudioTheme.px("space-16");
-      // Show source change goes to the change: focus in the editor with the caret at its start.
-      var focused = new java.util.concurrent.atomic.AtomicReference<Component>();
-      SwingUtilities.invokeAndWait(() ->
-          ((SourceChangeMarks) SwingUtilities.getAncestorOfClass(SourceChangeMarks.class, source))
-              .focusRequest(focused::set));
-      SwingUtilities.invokeAndWait(() -> {
-        layout(view);
-        viewport.setViewPosition(new java.awt.Point());
-        var span = span(source, first, last);
-        assertTrue(
-            span.width + margin > viewport.getWidth(),
-            "The new pad must be wider than the editor: " + span + " in " + viewport.getSize());
-        assertEquals(8, source.getCaretPosition());
-        assertTrue(marker.isVisible());
-        assertEquals("Changed →", marker.getText());
-        assertNull(view.unavailableReason("go.source-change"));
-      });
+      var change = addWidePad(view);
+      SwingUtilities.invokeAndWait(change::assertOffscreenMarker);
       ReviewScreenshotTest.shoot("r10-source-change-wide-offscreen", theme, view, WINDOW);
-      SwingUtilities.invokeAndWait(() -> click(view, marker));
-      SwingUtilities.invokeAndWait(() -> {
-        var visible = viewport.getViewRect();
-        var opening = rect(source, first);
-        assertTrue(visible.contains(opening), "The start is shown: " + opening + visible);
-        assertEquals(margin, opening.x - visible.x, "The start sits a margin from the edge");
-        assertEquals(first, source.getCaretPosition(), "The caret is at the change");
-        assertSame(source, focused.get(), "Focus is in the editor");
-        assertTrue(marker.isVisible());
-        assertEquals("Turn on soft wrap", marker.getText());
-        assertEquals("Turn on soft wrap", marker.getAccessibleContext().getAccessibleName());
-        assertEquals("view.soft-wrap-source", marker.getClientProperty("studio.actionId"));
-        assertEquals(WIDER, view.unavailableReason("go.source-change"));
-        assertFalse(source.getLineWrap());
-      });
+      SwingUtilities.invokeAndWait(() -> click(view, change.marker()));
+      SwingUtilities.invokeAndWait(change::assertStartAndWrapOffer);
       ReviewScreenshotTest.shoot("r10-source-change-wide-start", theme, view, WINDOW);
-      SwingUtilities.invokeAndWait(() -> click(view, marker));
-      // The reveal runs once the wrapped rows are laid out.
-      SwingUtilities.invokeAndWait(() -> {});
-      SwingUtilities.invokeAndWait(() -> {
-        assertTrue(source.getLineWrap());
-        assertTrue(view.isActionSelected("view.soft-wrap-source"));
-        var visible = viewport.getViewRect();
-        assertTrue(
-            visible.contains(span(source, first, last)),
-            "The whole change is shown: " + span(source, first, last) + visible);
-        assertFalse(marker.isVisible());
-        assertEquals(first, source.getCaretPosition());
-      });
+      SwingUtilities.invokeAndWait(() -> click(view, change.marker()));
+      awaitState(change::wholeChangeVisible, "the wrapped change to be fully visible");
+      SwingUtilities.invokeAndWait(change::assertWrappedChange);
+
       StudioPreferences.flushPendingWrites().get(5, TimeUnit.SECONDS);
       assertTrue(
           new StudioPreferences(temporary.resolve("state/preferences.properties"))
-              .sourceSoftWrap(live.root().toRealPath()));
+              .sourceSoftWrap(live.root()));
       ReviewScreenshotTest.shoot("r10-source-change-wide-wrapped", theme, view, WINDOW);
     } finally {
       live.close();
     }
   }
 
-  /// Round ten blind comparison, workflow 8: with soft wrap on, a change across wrapped rows that
-  /// runs past the bottom of the editor is offered and shown whole, as it is with soft wrap off.
+  private static WideChange addWidePad(WorkspaceView view) throws Exception {
+    var editor = edt(() -> view.editorPanel().selectedEditor());
+    var source = edt(editor::area);
+    var viewport = edt(() -> editor.component().getViewport());
+    SwingUtilities.invokeAndWait(() -> narrowSource(view, viewport));
+    var before = edt(source::getText);
+    addPad(view, source, 8);
+    return edt(() -> {
+      var changed = ChangedOffsets.between(before, source.getText());
+      var marks =
+          (SourceChangeMarks) SwingUtilities.getAncestorOfClass(SourceChangeMarks.class, source);
+      assertNotNull(marks);
+      var marker = (JButton) named(marks, "sourceChangeMarker");
+      assertNotNull(marker);
+      var focused = new AtomicReference<Component>();
+      marks.focusRequest(focused::set);
+      return new WideChange(view, source, viewport, marker, changed, focused);
+    });
+  }
+
+  private static void narrowSource(WorkspaceView view, JViewport viewport) {
+    // The engine prints a fixed-width pad. Narrow the editor below that width.
+    for (var parent = viewport.getParent(); parent != null; parent = parent.getParent()) {
+      if (parent instanceof JSplitPane split
+          && split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
+          && SwingUtilities.isDescendingFrom(viewport, split.getLeftComponent())) {
+        split.setDividerLocation(360);
+        break;
+      }
+    }
+    for (int pass = 0; pass < 4; pass++) layout(view);
+  }
+
+  private record ChangedOffsets(int first, int last) {
+    static ChangedOffsets between(String before, String after) {
+      assertFalse(before.equals(after), "the engine must write a source change");
+      int start = 0;
+      int shared = Math.min(before.length(), after.length());
+      while (start < shared && before.charAt(start) == after.charAt(start)) start++;
+      int end = after.length();
+      for (int kept = before.length();
+          kept > start && end > start && before.charAt(kept - 1) == after.charAt(end - 1);
+          kept--) end--;
+      return new ChangedOffsets(start, end);
+    }
+  }
+
+  private record WideChange(
+      WorkspaceView view,
+      RSyntaxTextArea source,
+      JViewport viewport,
+      JButton marker,
+      ChangedOffsets offsets,
+      AtomicReference<Component> focused) {
+
+    void assertOffscreenMarker() {
+      layout(view);
+      viewport.setViewPosition(new Point());
+      var span = changedSpan();
+      assertTrue(
+          span.width + StudioTheme.px("space-16") > viewport.getWidth(),
+          "The pad must be wider than the editor: " + span + " in " + viewport.getSize());
+      assertEquals(8, source.getCaretPosition());
+      assertTrue(marker.isVisible());
+      assertEquals("Changed →", marker.getText());
+      assertNull(view.unavailableReason("go.source-change"));
+    }
+
+    void assertStartAndWrapOffer() {
+      var visible = viewport.getViewRect();
+      var opening = rect(source, offsets.first());
+      assertTrue(visible.contains(opening), "The start is shown: " + opening + visible);
+      assertEquals(StudioTheme.px("space-16"), opening.x - visible.x, "The start has a margin");
+      assertEquals(offsets.first(), source.getCaretPosition(), "The caret is at the change");
+      assertSame(source, focused.get(), "Focus is in the editor");
+      assertTrue(marker.isVisible());
+      assertEquals("Turn on soft wrap", marker.getText());
+      assertEquals("Turn on soft wrap", marker.getAccessibleContext().getAccessibleName());
+      assertEquals("view.soft-wrap-source", marker.getClientProperty("studio.actionId"));
+      assertEquals(WIDER, view.unavailableReason("go.source-change"));
+      assertFalse(wrapped());
+    }
+
+    boolean wholeChangeVisible() {
+      return wrapped() && viewport.getViewRect().contains(changedSpan()) && !marker.isVisible();
+    }
+
+    void assertWrappedChange() {
+      assertTrue(wrapped());
+      assertTrue(view.isActionSelected("view.soft-wrap-source"));
+      var visible = viewport.getViewRect();
+      assertTrue(
+          visible.contains(changedSpan()), "The whole change is shown: " + changedSpan() + visible);
+      assertFalse(marker.isVisible());
+      assertEquals(offsets.first(), source.getCaretPosition());
+    }
+
+    private boolean wrapped() {
+      return source.getLineWrap();
+    }
+
+    private Rectangle changedSpan() {
+      return span(source, offsets.first(), offsets.last());
+    }
+  }
+
+  /// A change across wrapped rows is offered and revealed even when it starts below the viewport.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void aWrappedChangeRunningPastTheEditorIsShownWhole(Theme theme) throws Exception {
@@ -272,7 +259,7 @@ class R10EditorLiveTest {
                   named(
                       SwingUtilities.getAncestorOfClass(SourceChangeMarks.class, source),
                       "sourceChangeMarker"));
-      var focused = new java.util.concurrent.atomic.AtomicReference<Component>();
+      var focused = new AtomicReference<Component>();
       SwingUtilities.invokeAndWait(() ->
           ((SourceChangeMarks) SwingUtilities.getAncestorOfClass(SourceChangeMarks.class, source))
               .focusRequest(focused::set));
@@ -282,8 +269,7 @@ class R10EditorLiveTest {
         var span = span(source, first, last);
         assertTrue(span.height > opening.height, "The change wraps: " + span + opening);
         // Only the change's first row shows, at the bottom of the editor.
-        viewport.setViewPosition(
-            new java.awt.Point(0, opening.y + opening.height - viewport.getHeight()));
+        viewport.setViewPosition(new Point(0, opening.y + opening.height - viewport.getHeight()));
         var visible = viewport.getViewRect();
         assertTrue(visible.contains(opening), "The first row shows: " + opening + visible);
         assertFalse(visible.contains(span), "The rest runs past the editor");
@@ -320,9 +306,7 @@ class R10EditorLiveTest {
       source.setCaretPosition(caret);
       click(view, named(view.elementInspector(), "add-pads"));
     });
-    await(
-        () -> edt(() -> view.unavailableReason("tools.cancel") == null),
-        () -> "Add pad did not start a drawing");
+    awaitState(() -> view.unavailableReason("tools.cancel") == null, "Add pad drawing", 60);
     SwingUtilities.invokeAndWait(() -> {
       var slice = view.view3dPane().sliceView();
       slice.setLayerY(-56);
@@ -331,24 +315,23 @@ class R10EditorLiveTest {
         clickAt(slice, (int) pixel[0], (int) pixel[1]);
       }
     });
-    await(
-        () ->
-            edt(() -> {
-              var slice = view.view3dPane().sliceView();
-              var pixel = slice.placementPixel(9, -56, 9);
-              var surface = slice.levelCell((int) pixel[0], (int) pixel[1], null);
-              return surface != null && surface.y() == -61;
-            }),
-        () -> "Top did not load the fixture's ground surface");
+    awaitState(
+        () -> {
+          var slice = view.view3dPane().sliceView();
+          var pixel = slice.placementPixel(9, -56, 9);
+          var surface = slice.levelCell((int) pixel[0], (int) pixel[1], null);
+          return surface != null && surface.y() == -61;
+        },
+        "the fixture's ground surface in Top",
+        60);
     SwingUtilities.invokeAndWait(() -> {
       var slice = view.view3dPane().sliceView();
       var pixel = slice.placementPixel(9, -56, 9);
       clickAt(slice, (int) pixel[0], (int) pixel[1]);
       view.run("tools.commit");
     });
-    await(
-        () -> edt(() -> source.getText().contains("level = -61")),
-        () -> "The pad was not written: " + edt(source::getText));
+    awaitPublished(
+        () -> source.getText().contains("level = -61"), source::getText, "the written pad");
   }
 
   @ParameterizedTest
@@ -364,9 +347,10 @@ class R10EditorLiveTest {
     try {
       var source = edt(() -> view.editorPanel().selectedEditor().area());
       var solve = (JButton) edt(() -> named(view, "workspaceSolve"));
-      await(
-          () -> edt(() -> solve.isVisible() && solve.getText().equals("Solve grade")),
-          () -> "Solve grade did not appear: " + edt(solve::getText));
+      awaitPublished(
+          () -> solve.isVisible() && solve.getText().equals("Solve grade"),
+          solve::getText,
+          "Solve grade to appear");
       // Replant has no site value, so its Remove explains the effect of clearing the override.
       SwingUtilities.invokeAndWait(() -> {
         var remove = (JButton) named(view.elementInspector(), "remove-replant--1");
@@ -397,13 +381,12 @@ class R10EditorLiveTest {
       assertEquals(PaneLayout.minimumPreview(true), previewMinimum);
       SwingUtilities.invokeAndWait(() -> source.setCaretPosition(source.getDocument().getLength()));
       // The Inspector empties once the engine answers; the layout is checked after that.
-      await(
+      awaitPublished(
           () ->
-              edt(() ->
-                  view.elementInspector().currentAddress() == null
-                      && text(view.elementInspector()).contains("No element selected")),
-          () -> "The Inspector did not empty: " + edt(() -> text(view.elementInspector())));
-      Thread.sleep(500);
+              view.elementInspector().currentAddress() == null
+                  && text(view.elementInspector()).contains("No element selected"),
+          () -> text(view.elementInspector()),
+          "the Inspector to empty");
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
         // Solve keeps targeting grade, the element last selected, as a run configuration does.
@@ -418,9 +401,10 @@ class R10EditorLiveTest {
       });
       ReviewScreenshotTest.shoot("r10-caret-outside-elements", theme, view, WINDOW);
       SwingUtilities.invokeAndWait(() -> source.setCaretPosition(8));
-      await(
-          () -> edt(() -> "Solve grade".equals(solve.getText())),
-          () -> "Solve did not come back for grade: " + edt(solve::getText));
+      awaitPublished(
+          () -> "Solve grade".equals(solve.getText()),
+          solve::getText,
+          "Solve grade after the caret returns");
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
         assertEquals(placed[1], bounds(view.editorPanel(), view));
@@ -437,11 +421,10 @@ class R10EditorLiveTest {
     var view = live.view();
     try {
       SwingUtilities.invokeAndWait(() -> view.reveal("berm"));
-      await(
-          () -> edt(() -> text(view.elementInspector()).contains("Bowl floor not set")),
-          () ->
-              "The Inspector did not say the floor is not set: "
-                  + edt(() -> text(view.elementInspector())));
+      awaitPublished(
+          () -> text(view.elementInspector()).contains("Bowl floor not set"),
+          () -> text(view.elementInspector()),
+          "the bowl floor message");
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
         var row = named(view.elementInspector(), "shape-facts-points--1");
@@ -547,19 +530,12 @@ class R10EditorLiveTest {
     for (var child : root.getComponents()) if (child instanceof Container nested) layout(nested);
   }
 
-  private interface Condition {
-    boolean ready() throws Exception;
-  }
-
-  private interface Message {
-    String text() throws Exception;
-  }
-
-  private static void await(Condition condition, Message message) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-    while (!condition.ready()) {
-      if (System.nanoTime() >= deadline) fail(message.text());
-      Thread.sleep(20);
+  private static void awaitPublished(
+      BooleanSupplier matches, Supplier<String> current, String expected) throws Exception {
+    try {
+      awaitState(matches, expected, 60);
+    } catch (AssertionError timeout) {
+      throw new AssertionError("Expected " + expected + ". Found: " + edt(current::get), timeout);
     }
   }
 }

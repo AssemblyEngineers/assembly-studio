@@ -2,6 +2,8 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -10,7 +12,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -19,27 +20,40 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.AbstractButton;
+import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.JMenu;
+import javax.swing.JMenuItem;
+import javax.swing.JRootPane;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.TestEngine;
+import javax.swing.event.MenuEvent;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
-import org.assemblyengine.studio.json.Json;
-import org.assemblyengine.studio.lsp.LanguageContext;
-import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
-import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
@@ -53,7 +67,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// and the Inspector until the builder chooses, and Save asks before replacing the newer file. An
 /// agent's write is Review's to report, not the editor's.
 class ChangedOnDiskRealWorkspaceTest {
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+  private static final Path GRADE = Path.of("grade.ae");
   private static final String EXTERNAL = "\n# changed outside Studio\n";
   private static final String DRAG_CANCELLED =
       "Drag cancelled: grade.ae changed while you were dragging.";
@@ -62,15 +76,15 @@ class ChangedOnDiskRealWorkspaceTest {
 
   private Path site;
   private LanguageServerSession engine;
+  private SessionOperations operations;
 
-  /// R9-4: the outside change lands while the grip is held and the release comes before the watcher
-  /// reports it. The write checks the file first, so the drag is refused, the tab shows the file,
-  /// and the file keeps the outside line.
+  /// Releasing the grip before the watcher reports the change still checks the file before writing.
+  /// A refused drag leaves the outside change in the tab and on disk.
   @Test
   void aDragReleasedBeforeTheWatcherReportsAnOutsideChangeWritesNothing() throws Exception {
     var view = openEarthworks(Theme.DARK);
     try (var focus = new DesignEditUndoTest.Focus()) {
-      var grade = site.resolve("grade.ae");
+      var grade = site.resolve(GRADE);
       String original = Files.readString(grade);
       var drag = holdPadGrip(view, focus);
       SwingUtilities.invokeAndWait(() -> {
@@ -81,13 +95,10 @@ class ChangedOnDiskRealWorkspaceTest {
         }
         drag.release();
       });
-      waitUntil(
-          () -> (original + EXTERNAL).equals(edt(() -> source(view).getText())),
-          "the tab shows the file's new text");
+      awaitSource(view, original + EXTERNAL, "the tab showing the file's new text");
       var preview = edt(view::view3dPane);
       awaitShown(preview, DRAG_CANCELLED);
-      // Give a late write every chance to land before checking that none did.
-      Thread.sleep(1500);
+      awaitIdle();
       assertEquals(original + EXTERNAL, Files.readString(grade));
       assertEquals(original + EXTERNAL, edt(() -> source(view).getText()));
       assertFalse(edt(() -> view.editorPanel().dirty()), "Nothing was written into the tab");
@@ -96,26 +107,24 @@ class ChangedOnDiskRealWorkspaceTest {
     }
   }
 
-  /// R9-5: the watcher reports an outside change to the area while the grip is still held. The drag
-  /// ends at once and says why in the preview's notice row, ahead of the grip's own line.
+  /// A watcher report while the grip is held ends the drag and puts the reason first in the
+  /// preview's readout.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void aDragCancelledByAnOutsideChangeSaysSoAheadOfTheGripReadout(Theme theme) throws Exception {
     var view = openEarthworks(theme);
     try (var focus = new DesignEditUndoTest.Focus()) {
-      var grade = site.resolve("grade.ae");
+      var grade = site.resolve(GRADE);
       String outside =
           Files.readString(grade).replace("max = [10, -56, 10]", "max = [11, -56, 10]");
       var drag = holdPadGrip(view, focus);
       Files.writeString(grade, outside);
-      waitUntil(
-          () -> outside.equals(edt(() -> source(view).getText())),
-          "the watcher reloads the tab mid drag");
+      awaitSource(view, outside, "the watcher to reload the tab mid drag");
       var preview = edt(view::view3dPane);
       awaitShown(preview, DRAG_CANCELLED);
       ReviewScreenshotTest.shoot("r10-drag-cancelled-by-file", theme, view, SIZE);
       SwingUtilities.invokeAndWait(drag::release);
-      Thread.sleep(1500);
+      awaitIdle();
       assertEquals(outside, Files.readString(grade));
       assertEquals(outside, edt(() -> source(view).getText()));
       assertFalse(edt(() -> view.editorPanel().dirty()));
@@ -130,16 +139,14 @@ class ChangedOnDiskRealWorkspaceTest {
   void aDragOverAnOutsideCommentSaysWhyOnRelease() throws Exception {
     var view = openEarthworks(Theme.DARK);
     try (var focus = new DesignEditUndoTest.Focus()) {
-      var grade = site.resolve("grade.ae");
+      var grade = site.resolve(GRADE);
       String original = Files.readString(grade);
       var drag = holdPadGrip(view, focus);
       Files.writeString(grade, original + EXTERNAL);
-      waitUntil(
-          () -> (original + EXTERNAL).equals(edt(() -> source(view).getText())),
-          "the watcher reloads the tab mid drag");
+      awaitSource(view, original + EXTERNAL, "the watcher to reload the tab mid drag");
       SwingUtilities.invokeAndWait(drag::release);
       awaitShown(edt(view::view3dPane), DRAG_CANCELLED);
-      Thread.sleep(1500);
+      awaitIdle();
       assertEquals(original + EXTERNAL, Files.readString(grade));
       assertEquals(original + EXTERNAL, edt(() -> source(view).getText()));
       assertFalse(edt(() -> view.editorPanel().dirty()));
@@ -154,7 +161,7 @@ class ChangedOnDiskRealWorkspaceTest {
   void anEditCheckedAgainstAnUnmodifiedTabReloadsItFirst() throws Exception {
     var view = openEarthworks(Theme.DARK);
     try {
-      var grade = site.resolve("grade.ae");
+      var grade = site.resolve(GRADE);
       String original = Files.readString(grade);
       var outcome = new CompletableFuture<WorkspaceEditApplier.Outcome>();
       SwingUtilities.invokeAndWait(() -> {
@@ -185,14 +192,14 @@ class ChangedOnDiskRealWorkspaceTest {
   void editsOverAnOutsideChangeAreRefusedUntilTheBuilderChooses(Theme theme) throws Exception {
     var view = openEarthworks(theme);
     try {
-      var grade = site.resolve("grade.ae");
+      var grade = site.resolve(GRADE);
       String original = Files.readString(grade);
       String typed = original + "\n# typed in Studio\n";
       SwingUtilities.invokeAndWait(() -> source(view).setText(typed));
       String outside = original.replace("height = 1", "height = 2");
       assertNotEquals(original, outside, "The fixture has a berm of height 1.");
       Files.writeString(grade, outside);
-      var banner = waitFor(() -> diskBanner(view), "the changed on disk banner");
+      var banner = awaitBanner(view);
       assertEquals(
           List.of("Reload from disk", "Keep my version"),
           edt(() -> buttonLabels(banner)),
@@ -205,15 +212,7 @@ class ChangedOnDiskRealWorkspaceTest {
       assertEquals("grade.ae changed on disk. Reload it, then try again.", refusal);
       assertEquals(typed, edt(() -> source(view).getText()), "The refused move wrote nothing");
 
-      var asked = new AtomicInteger();
-      SwingUtilities.invokeAndWait(() ->
-          view.conflictTestHook(path -> {
-            asked.incrementAndGet();
-            return 2;
-          }));
-      SwingUtilities.invokeAndWait(() -> view.run("file.save"));
-      waitUntil(() -> asked.get() == 1, "Save asks before replacing the newer file");
-      Thread.sleep(300);
+      saveWithConflictAnswer(view, 2, "Save asks before replacing the newer file");
       assertEquals(outside, Files.readString(grade), "Cancel left the newer file alone");
 
       SwingUtilities.invokeAndWait(() -> view.run(EditorPanel.KEEP_MY_VERSION));
@@ -221,14 +220,8 @@ class ChangedOnDiskRealWorkspaceTest {
       assertEquals(
           "The open file has not changed on disk.",
           edt(() -> view.unavailableReason(EditorPanel.KEEP_MY_VERSION)));
-      SwingUtilities.invokeAndWait(() ->
-          view.conflictTestHook(path -> {
-            asked.incrementAndGet();
-            return 0;
-          }));
-      SwingUtilities.invokeAndWait(() -> view.run("file.save"));
-      waitUntil(() -> asked.get() == 2, "Save still asks after Keep my version");
-      waitUntil(() -> typed.equals(Files.readString(grade)), "Overwrite writes the builder's text");
+      saveWithConflictAnswer(view, 0, "Save still asks after Keep my version");
+      assertEquals(typed, Files.readString(grade), "Overwrite writes the builder's text");
       assertFalse(edt(() -> view.editorPanel().dirty()));
       assertNull(edt(() -> diskBanner(view)));
     } finally {
@@ -241,18 +234,19 @@ class ChangedOnDiskRealWorkspaceTest {
   void reloadFromDiskTakesTheNewTextAndClearsTheBanner() throws Exception {
     var view = openEarthworks(Theme.DARK);
     try {
-      var grade = site.resolve("grade.ae");
+      var grade = site.resolve(GRADE);
       String original = Files.readString(grade);
       SwingUtilities.invokeAndWait(() -> source(view).setText(original + "\n# typed\n"));
       Files.writeString(grade, original + EXTERNAL);
-      waitFor(() -> diskBanner(view), "the changed on disk banner");
+      awaitBanner(view);
       // Coming back to the window checks the files too; the banner stays one banner.
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().followDisk());
+      followDisk(view);
       assertNull(edt(() -> view.unavailableReason(EditorPanel.RELOAD_FROM_DISK)));
-      SwingUtilities.invokeAndWait(() -> view.run(EditorPanel.RELOAD_FROM_DISK));
-      waitUntil(
-          () -> (original + EXTERNAL).equals(edt(() -> source(view).getText())),
-          "the tab shows the file");
+      awaitText(
+          edt(() -> source(view)),
+          (original + EXTERNAL)::equals,
+          () -> view.run(EditorPanel.RELOAD_FROM_DISK),
+          "the tab showing the file");
       assertNull(edt(() -> diskBanner(view)));
       assertFalse(edt(() -> view.editorPanel().dirty()));
       assertEquals(original + EXTERNAL, Files.readString(grade));
@@ -261,105 +255,120 @@ class ChangedOnDiskRealWorkspaceTest {
     }
   }
 
-  /// Round ten: the Save conflict dialog follows the standard for a choice that destroys work. No
-  /// answer is drawn as the main action, Cancel is the default, and Return, even with focus on
-  /// Reload from disk, only cancels. Then Undo of Reload from disk says what it did in the status
-  /// line, from the source editor and from the menu, and Redo says so too.
+  /// In a Save conflict, Return cancels even with focus on Reload from disk. Reloading separately
+  /// can be undone from the source editor or the Edit menu, with status that names the result.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void saveConflictCancelsOnReturnAndUndoingAReloadSaysWhatItDid(Theme theme) throws Exception {
     var view = openEarthworks(theme);
     try (var focus = new DesignEditUndoTest.Focus()) {
-      var grade = site.resolve("grade.ae");
+      var grade = site.resolve(GRADE);
       String original = Files.readString(grade);
       String typed = original + "\n# typed in Studio\n";
       SwingUtilities.invokeAndWait(() -> source(view).setText(typed));
       String outside = original + EXTERNAL;
       Files.writeString(grade, outside);
-      waitFor(() -> diskBanner(view), "the changed on disk banner");
+      awaitBanner(view);
 
-      var asked = new java.util.concurrent.atomic.AtomicReference<DialogScaffold>();
-      var answered = new AtomicInteger(-1);
-      SwingUtilities.invokeAndWait(() ->
-          view.conflictTestHook(path -> {
-            var dialog = WorkspaceView.saveConflictChoice(path, answered::set);
-            asked.set(dialog);
-            // Return as the sheet's window delivers it, with focus on the last answer.
-            dialog.answerReturn(
-                new KeyEvent(
-                    dialog.primaryButton(), KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n'));
-            return answered.get() < 0 ? 2 : answered.get();
-          }));
-      SwingUtilities.invokeAndWait(() -> view.run("file.save"));
-      waitUntil(() -> asked.get() != null, "Save asks before replacing the newer file");
-      var dialog = asked.get();
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals("grade.ae changed on disk. Your edits are still open.", dialog.headingText());
-        assertEquals(
-            List.of("Overwrite disk file", "Cancel", "Reload from disk"), buttonLabels(dialog));
-        assertSame(dialog.closeButton(), dialog.defaultButton(), "Cancel is the default");
-        for (var label : List.of("Overwrite disk file", "Reload from disk"))
-          assertEquals(
-              Buttons.Role.SECONDARY,
-              Buttons.role(button(dialog, label)),
-              label + " is not drawn as the main action");
-        assertTrue(dialog.dismissed(), "Return cancelled");
-      });
-      assertEquals(-1, answered.get(), "Return chose neither answer");
-      Thread.sleep(300);
+      var dialog = cancelConflictWithReturn(view);
       assertEquals(outside, Files.readString(grade), "Cancel left the newer file alone");
       assertEquals(typed, edt(() -> source(view).getText()), "Cancel kept the edits");
-      SwingUtilities.invokeAndWait(() -> {
-        var root = new javax.swing.JRootPane();
-        root.setContentPane(dialog);
-        root.setDefaultButton(dialog.defaultButton());
-      });
-      ReviewScreenshotTest.shoot(
-          "r11-save-conflict", theme, dialog.getRootPane(), dialog.getPreferredSize());
-      // Beside it, the choice with a safe answer: Save stays filled and the default.
-      var unsaved =
-          edt(() -> {
-            var choice = WorkspaceView.unsavedChoice("Save changes to grade.ae?", "Save", _ -> {});
-            var root = new javax.swing.JRootPane();
-            root.setContentPane(choice);
-            root.setDefaultButton(choice.defaultButton());
-            assertSame(choice.primaryButton(), choice.defaultButton());
-            return choice;
-          });
-      ReviewScreenshotTest.shoot(
-          "r11-unsaved-choice", theme, unsaved.getRootPane(), unsaved.getPreferredSize());
+      captureSaveChoices(dialog, theme);
 
-      SwingUtilities.invokeAndWait(() -> view.run(EditorPanel.RELOAD_FROM_DISK));
-      waitUntil(() -> outside.equals(edt(() -> source(view).getText())), "the reload");
-      waitUntil(() -> statusIn(view).contains("Reloaded grade.ae."), "the reload's status");
-      SwingUtilities.invokeAndWait(() -> focus.press(source(view), "edit.undo"));
-      waitUntil(() -> typed.equals(edt(() -> source(view).getText())), "the builder's version");
-      waitUntil(
-          () -> statusIn(view).contains("Restored your version of grade.ae."),
-          "Undo in the source editor says what it did");
-      ReviewScreenshotTest.shoot("r11-undo-reload", theme, view, SIZE);
-      SwingUtilities.invokeAndWait(() -> focus.press(source(view), "edit.redo"));
-      waitUntil(() -> outside.equals(edt(() -> source(view).getText())), "the reload again");
-      waitUntil(() -> statusIn(view).contains("Reloaded grade.ae."), "Redo says what it did");
-      assertEquals("Undo Reload from disk", history(view, focus, "edit.undo", true));
-      waitUntil(() -> typed.equals(edt(() -> source(view).getText())), "the builder's version");
-      waitUntil(
-          () -> statusIn(view).contains("Restored your version of grade.ae."),
-          "Undo from the menu says the same");
-      assertFalse(statusIn(view).contains("Undid"), statusIn(view));
+      verifyReloadHistory(view, focus, typed, outside, theme);
       assertEquals(outside, Files.readString(grade), "Neither undo nor redo of a reload writes");
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
   }
 
+  private DialogScaffold cancelConflictWithReturn(WorkspaceView view) throws Exception {
+    var asked = new CompletableFuture<DialogScaffold>();
+    var answered = new AtomicInteger(-1);
+    SwingUtilities.invokeAndWait(() -> {
+      view.conflictTestHook(path -> {
+        var dialog = WorkspaceView.saveConflictChoice(path, answered::set);
+        // Return as the sheet's window delivers it, with focus on the last answer.
+        dialog.answerReturn(
+            new KeyEvent(
+                dialog.primaryButton(), KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n'));
+        asked.complete(dialog);
+        return answered.get() < 0 ? 2 : answered.get();
+      });
+      view.run("file.save");
+    });
+    var dialog = asked.get(30, TimeUnit.SECONDS);
+    awaitIdle();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("grade.ae changed on disk. Your edits are still open.", dialog.headingText());
+      assertEquals(
+          List.of("Overwrite disk file", "Cancel", "Reload from disk"), buttonLabels(dialog));
+      assertSame(dialog.closeButton(), dialog.defaultButton(), "Cancel is the default");
+      for (var label : List.of("Overwrite disk file", "Reload from disk"))
+        assertEquals(
+            Buttons.Role.SECONDARY,
+            Buttons.role(button(dialog, label)),
+            label + " is not drawn as the main action");
+      assertTrue(dialog.dismissed(), "Return cancelled");
+    });
+    assertEquals(-1, answered.get(), "Return chose neither answer");
+    return dialog;
+  }
+
+  private static void captureSaveChoices(DialogScaffold dialog, Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> mountChoice(dialog));
+    ReviewScreenshotTest.shoot(
+        "r11-save-conflict", theme, dialog.getRootPane(), dialog.getPreferredSize());
+    var unsaved =
+        edt(() -> {
+          var choice = WorkspaceView.unsavedChoice("Save changes to grade.ae?", "Save", _ -> {});
+          mountChoice(choice);
+          assertSame(choice.primaryButton(), choice.defaultButton());
+          return choice;
+        });
+    ReviewScreenshotTest.shoot(
+        "r11-unsaved-choice", theme, unsaved.getRootPane(), unsaved.getPreferredSize());
+  }
+
+  private static void mountChoice(DialogScaffold dialog) {
+    var root = new JRootPane();
+    root.setContentPane(dialog);
+    root.setDefaultButton(dialog.defaultButton());
+  }
+
+  private static void verifyReloadHistory(
+      WorkspaceView view, DesignEditUndoTest.Focus focus, String typed, String outside, Theme theme)
+      throws Exception {
+    var source = edt(() -> source(view));
+    awaitText(source, outside::equals, () -> view.run(EditorPanel.RELOAD_FROM_DISK), "the reload");
+    awaitStatus(view, "Reloaded grade.ae.", "the reload's status");
+    awaitText(
+        source, typed::equals, () -> focus.press(source, "edit.undo"), "the builder's version");
+    awaitStatus(view, "Restored your version of grade.ae.", "Undo in the source editor");
+    ReviewScreenshotTest.shoot("r11-undo-reload", theme, view, SIZE);
+    awaitText(source, outside::equals, () -> focus.press(source, "edit.redo"), "the reload again");
+    awaitStatus(view, "Reloaded grade.ae.", "Redo says what it did");
+    awaitText(
+        source,
+        typed::equals,
+        () -> assertEquals("Undo Reload from disk", historyNow(view, focus, "edit.undo", true)),
+        "the builder's version after menu undo");
+    awaitStatus(view, "Restored your version of grade.ae.", "Undo from the menu says the same");
+    assertFalse(statusIn(view).contains("Undid"), statusIn(view));
+  }
+
+  private static void awaitStatus(WorkspaceView view, String message, String expected)
+      throws Exception {
+    awaitState(() -> textIn(view.statusBar()).contains(message), expected + ": " + message, 30);
+  }
+
   private static String statusIn(WorkspaceView view) throws Exception {
     return edt(() -> textIn(view.statusBar()));
   }
 
-  private static javax.swing.AbstractButton button(Container root, String label) {
-    var found = new java.util.ArrayList<javax.swing.AbstractButton>();
-    collect(root, javax.swing.AbstractButton.class, found::add);
+  private static AbstractButton button(Container root, String label) {
+    var found = new ArrayList<AbstractButton>();
+    collect(root, AbstractButton.class, found::add);
     return found.stream().filter(b -> label.equals(b.getText())).findFirst().orElseThrow();
   }
 
@@ -370,38 +379,40 @@ class ChangedOnDiskRealWorkspaceTest {
   void undoAfterAnOutsideChangeIsRefusedLikeAnEdit() throws Exception {
     var view = openEarthworks(Theme.DARK);
     try (var focus = new DesignEditUndoTest.Focus()) {
-      var grade = site.resolve("grade.ae");
+      var grade = site.resolve(GRADE);
       SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
-      moveAreaUntilWritten(view);
+      assertNull(moveArea(view), "the move is written");
       String moved = edt(() -> source(view).getText());
       assertTrue(moved.contains("min = [5, -64, 4]"), moved);
       assertTrue(edt(() -> view.editorPanel().dirty()), "The move waits in the tab unsaved");
       String outside = Files.readString(grade) + EXTERNAL;
       Files.writeString(grade, outside);
-      waitFor(() -> diskBanner(view), "the changed on disk banner");
+      awaitBanner(view);
 
       String title = undoFromMenu(view, focus);
       assertEquals("Undo Move Area 1", title);
       String refusal = "grade.ae changed on disk. Reload it, then try again.";
-      waitUntil(() -> edt(() -> textIn(view).contains(refusal)), "the undo says why it stopped");
-      Thread.sleep(500);
+      awaitState(() -> textIn(view).contains(refusal), "the undo refusal: " + refusal, 30);
+      awaitIdle();
       assertEquals(moved, edt(() -> source(view).getText()), "The refused undo wrote nothing");
       assertEquals(outside, Files.readString(grade));
       assertNotNull(edt(() -> diskBanner(view)), "The banner still offers the way out");
 
-      // Reload from disk drops the unsaved move, and is itself a step, as in JetBrains: Undo
-      // brings the builder's version back (the move, without the outside line), and Redo reloads
-      // again. The move stays behind it in the history.
-      SwingUtilities.invokeAndWait(() -> view.run(EditorPanel.RELOAD_FROM_DISK));
-      waitUntil(() -> outside.equals(edt(() -> source(view).getText())), "the reload");
+      // Reload adds its own history step. Undo restores the builder's unsaved move, and Redo
+      // reloads the file again. The move stays behind the reload in the history.
+      awaitText(
+          edt(() -> source(view)),
+          outside::equals,
+          () -> view.run(EditorPanel.RELOAD_FROM_DISK),
+          "the reload");
       assertNull(edt(() -> diskBanner(view)));
       assertEquals("Undo Reload from disk", history(view, focus, "edit.undo", true));
-      waitUntil(() -> moved.equals(edt(() -> source(view).getText())), "the builder's version");
+      awaitSource(view, moved, "the builder's version");
       assertTrue(edt(() -> view.editorPanel().dirty()), "The move is unsaved again");
       assertEquals(outside, Files.readString(grade), "Undo of a reload writes no file");
       assertEquals("Undo Move Area 1", history(view, focus, "edit.undo", false));
       assertEquals("Redo Reload from disk", history(view, focus, "edit.redo", true));
-      waitUntil(() -> outside.equals(edt(() -> source(view).getText())), "the reload again");
+      awaitSource(view, outside, "the reload again");
       assertFalse(edt(() -> view.editorPanel().dirty()));
       assertNull(edt(() -> diskBanner(view)));
       assertEquals(outside, Files.readString(grade));
@@ -410,21 +421,12 @@ class ChangedOnDiskRealWorkspaceTest {
       // version: no banner, Inspector edits go through, and Save still asks before replacing the
       // newer file.
       assertEquals("Undo Reload from disk", history(view, focus, "edit.undo", true));
-      waitUntil(() -> moved.equals(edt(() -> source(view).getText())), "the builder's version");
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().followDisk());
-      Thread.sleep(500);
+      awaitSource(view, moved, "the builder's version");
+      followDisk(view);
       assertNull(edt(() -> diskBanner(view)), "No banner for a version the builder chose");
-      moveAreaUntilWritten(view);
+      assertNull(moveArea(view), "the move is written");
       assertTrue(edt(() -> source(view).getText()).contains("min = [6, -64, 4]"));
-      var asked = new AtomicInteger();
-      SwingUtilities.invokeAndWait(() ->
-          view.conflictTestHook(path -> {
-            asked.incrementAndGet();
-            return 2;
-          }));
-      SwingUtilities.invokeAndWait(() -> view.run("file.save"));
-      waitUntil(() -> asked.get() == 1, "Save asks before replacing the newer file");
-      Thread.sleep(300);
+      saveWithConflictAnswer(view, 2, "Save asks before replacing the newer file");
       assertEquals(outside, Files.readString(grade), "Cancel left the newer file alone");
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
@@ -437,12 +439,13 @@ class ChangedOnDiskRealWorkspaceTest {
   void undoRetriedAfterTheReloadReversesTheMoveAndKeepsTheOutsideLine() throws Exception {
     var view = openEarthworks(Theme.DARK);
     try (var focus = new DesignEditUndoTest.Focus()) {
-      var grade = site.resolve("grade.ae");
+      var grade = site.resolve(GRADE);
       String original = Files.readString(grade);
       SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
-      moveAreaUntilWritten(view);
+      assertNull(moveArea(view), "the move is written");
       SwingUtilities.invokeAndWait(() -> view.run("file.save"));
-      waitUntil(() -> !edt(() -> view.editorPanel().dirty()), "the move saved");
+      awaitIdle();
+      assertFalse(edt(() -> view.editorPanel().dirty()), "the move saved");
       String moved = Files.readString(grade);
       assertTrue(moved.contains("min = [5, -64, 4]"), moved);
       String outside = moved + EXTERNAL;
@@ -458,17 +461,16 @@ class ChangedOnDiskRealWorkspaceTest {
       assertEquals("Undo Move Area 1", first[0]);
       String expected = original + EXTERNAL;
       String reloaded = "grade.ae changed on disk, so Studio reloaded it. Try again.";
-      waitUntil(
-          () ->
-              edt(() -> textIn(view).contains(reloaded) || expected.equals(source(view).getText())),
-          "the undo reloads first, or the watcher reloaded and the undo went through");
+      awaitState(
+          () -> textIn(view).contains(reloaded) || expected.equals(source(view).getText()),
+          "the undo to reload the file or complete after the watcher reloads it",
+          30);
       if (edt(() -> textIn(view).contains(reloaded))) {
         // The sentence promised the retry works: it reverses the move in the reloaded text.
-        waitUntil(() -> outside.equals(edt(() -> source(view).getText())), "the reload");
+        awaitSource(view, outside, "the reload");
         assertEquals("Undo Move Area 1", undoFromMenu(view, focus), "The reload keeps the history");
-        waitUntil(
-            () -> expected.equals(edt(() -> source(view).getText())),
-            "the retried undo reverses the move and keeps the outside line");
+        awaitSource(
+            view, expected, "the retried undo to reverse the move and keep the outside line");
       }
       assertEquals(expected, edt(() -> source(view).getText()));
     } finally {
@@ -497,11 +499,10 @@ class ChangedOnDiskRealWorkspaceTest {
   /// returns the item's title, choosing it when asked and enabled. Call on the event thread.
   private static String historyNow(
       WorkspaceView view, DesignEditUndoTest.Focus focus, String id, boolean choose) {
-    var button = (javax.swing.JButton) named(view, "workspaceSolve");
-    var edit = org.assemblyengine.studio.actions.MenuBars.build(view).getMenu(1);
+    var button = (JButton) named(view, "workspaceSolve");
+    var edit = MenuBars.build(view).getMenu(1);
     focus.focus(button);
-    for (var listener : edit.getMenuListeners())
-      listener.menuSelected(new javax.swing.event.MenuEvent(edit));
+    for (var listener : edit.getMenuListeners()) listener.menuSelected(new MenuEvent(edit));
     var item = menuItem(edit, id);
     if (!item.isEnabled()) return item.getText() + " (disabled: " + item.getToolTipText() + ")";
     // A step that replays at once retitles the item, so read the title it was chosen by.
@@ -510,7 +511,7 @@ class ChangedOnDiskRealWorkspaceTest {
     return title;
   }
 
-  private static javax.swing.JMenuItem menuItem(javax.swing.JMenu menu, String id) {
+  private static JMenuItem menuItem(JMenu menu, String id) {
     for (int index = 0; index < menu.getItemCount(); index++) {
       var item = menu.getItem(index);
       if (item != null && id.equals(item.getClientProperty("studio.actionId"))) return item;
@@ -521,10 +522,10 @@ class ChangedOnDiskRealWorkspaceTest {
   /// Every label's and text field's text in the tree, where a status message may appear.
   private static String textIn(Component root) {
     var text = new StringBuilder();
-    collect(root, javax.swing.JLabel.class, label -> text.append(label.getText()).append('\n'));
+    collect(root, JLabel.class, label -> text.append(label.getText()).append('\n'));
     collect(
         root,
-        javax.swing.text.JTextComponent.class,
+        JTextComponent.class,
         area -> {
           if (!(area instanceof RSyntaxTextArea)) text.append(area.getText()).append('\n');
         });
@@ -537,25 +538,24 @@ class ChangedOnDiskRealWorkspaceTest {
   void anAgentsWriteOverEditsShowsOnlyReviewsConflict() throws Exception {
     var view = openEarthworks(Theme.DARK);
     try {
-      var grade = site.resolve("grade.ae");
+      var grade = site.resolve(GRADE);
       String text = Files.readString(grade);
-      waitUntil(
-          () -> edt(() -> view.proposals().agentTurnUnavailableReason()) == null,
-          "the workspace allows an agent turn");
+      awaitState(
+          () -> view.proposals().agentTurnUnavailableReason() == null,
+          "the workspace to allow an agent turn",
+          30);
       var turn = edt(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
       String ownEdits = text.replace("min = [4, -64, 4]", "min = [7, -64, 4]");
       SwingUtilities.invokeAndWait(() -> source(view).setText(ownEdits));
       String savedByAgent = text.replace("min = [4, -64, 4]", "min = [5, -64, 4]");
-      Files.writeString(grade, savedByAgent);
-      // Let the watcher report the agent's write while the turn holds the files.
-      Thread.sleep(1500);
+      writeDuringAgentTurn(grade, savedByAgent);
       assertNull(edt(() -> diskBanner(view)), "No banner while the agent works");
       edt(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
-      var note = (javax.swing.text.JTextComponent) waitFor(() -> conflictNote(view), "conflict");
+      var note =
+          (JTextComponent) awaitComponent(() -> conflictNote(view), "Review's agent edit conflict");
       assertTrue(
           edt(note::getText).startsWith("You changed grade.ae while the agent was working."));
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().followDisk());
-      Thread.sleep(1500);
+      followDisk(view);
       assertNull(edt(() -> diskBanner(view)), "Review alone reports the agent's write");
       assertEquals(ownEdits, edt(() -> source(view).getText()));
       assertEquals(savedByAgent, Files.readString(grade));
@@ -576,9 +576,10 @@ class ChangedOnDiskRealWorkspaceTest {
     var pad = new ShapeId("pads", 0, "box");
     var preview = edt(view::view3dPane);
     var canvas = edt(preview::sliceView);
-    waitUntil(
-        () -> edt(() -> view.elementInspector().currentMembers() != null && shapes.contains(pad)),
-        "grade members with the pad");
+    awaitState(
+        () -> view.elementInspector().currentMembers() != null && shapes.contains(pad),
+        "grade members with the pad",
+        30);
     var to = new double[2][];
     SwingUtilities.invokeAndWait(() -> {
       shapes.select(pad, view);
@@ -593,54 +594,70 @@ class ChangedOnDiskRealWorkspaceTest {
     return () -> mouse(canvas, MouseEvent.MOUSE_RELEASED, to[0], 0, 1);
   }
 
-  /// Moves the area one block east through the Inspector, as a grip does, and returns the refusal.
-  private static String moveArea(WorkspaceView view) throws Exception {
-    String refusal = "No element selected";
-    for (int attempt = 0; attempt < 100; attempt++) {
-      refusal = tryMoveArea(view);
-      assertNotNull(refusal, "The move must not land on text the file no longer holds");
-      if (refusal.contains("changed on disk")) return refusal;
-      // The Inspector answers for the typed text once the engine has checked it.
-      Thread.sleep(100);
-    }
-    return refusal;
-  }
-
-  /// Moves the area one block east, trying again while the Inspector is still settling.
-  private static void moveAreaUntilWritten(WorkspaceView view) throws Exception {
-    String refusal = "No element selected";
-    for (int attempt = 0; attempt < 100 && refusal != null; attempt++) {
-      if (attempt > 0) Thread.sleep(100);
-      refusal = tryMoveArea(view);
-    }
-    assertNull(refusal, "the move is written");
-  }
-
-  private static String tryMoveArea(WorkspaceView view) throws Exception {
+  /// Commit only after the Inspector has rebuilt its controls for the checked buffer.
+  private String moveArea(WorkspaceView view) throws Exception {
     var inspector = edt(view::elementInspector);
     var shapes = edt(view::shapesForTest);
     var area = new ShapeId("areas", 0, "box");
-    waitUntil(
-        () -> edt(() -> inspector.currentMembers() != null && shapes.contains(area)),
-        "grade members with the area");
+    try {
+      awaitState(
+          () -> currentGradeMembers(inspector) && shapes.contains(area),
+          "current grade members with the area",
+          30);
+    } catch (AssertionError timeout) {
+      var detail =
+          edt(() -> {
+            var selected = inspector.currentMembers();
+            var retained = selected == null ? null : selected.members().retained();
+            return "element="
+                + inspector.shownElement()
+                + ", address="
+                + inspector.currentAddress()
+                + ", area="
+                + shapes.contains(area)
+                + ", readOnly="
+                + (selected == null ? "no members" : selected.readOnly())
+                + ", retained="
+                + retained
+                + ", checking="
+                + engine.checkingDesign()
+                + ", snapshot="
+                + engine.elementsSnapshot()
+                + ", versions="
+                + engine.fileVersions()
+                + ", findings="
+                + engine.diagnostics();
+          });
+      throw new AssertionError("Inspector did not settle for the area move: " + detail, timeout);
+    }
     var failure = new CompletableFuture<String>();
     SwingUtilities.invokeAndWait(() -> {
       shapes.select(area, view);
       var shape = shapes.currentShape().orElseThrow();
-      var span = ((org.assemblyengine.studio.serve.MemberValue.BoxValue) shape.value()).span();
-      var moved =
-          new org.assemblyengine.studio.serve.MemberValue.BoxValue(
-              new org.assemblyengine.studio.serve.Span(
-                  new org.assemblyengine.studio.serve.Point(
-                      span.min().x() + 1, span.min().y(), span.min().z()),
-                  new org.assemblyengine.studio.serve.Point(
-                      span.max().x() + 1, span.max().y(), span.max().z())));
+      var span = ((MemberValue.BoxValue) shape.value()).span();
+      var moved = new MemberValue.BoxValue(new Span(eastOf(span.min()), eastOf(span.max())));
       inspector.commit(
           shape.id().member(),
-          (org.assemblyengine.studio.serve.MemberValue) shapes.withValue(shape.id(), moved),
+          (MemberValue) shapes.withValue(shape.id(), moved),
           failure::complete);
     });
     return failure.get(30, TimeUnit.SECONDS);
+  }
+
+  private boolean currentGradeMembers(ElementInspector inspector) {
+    var selection = inspector.currentMembers();
+    return selection != null
+        && !selection.readOnly()
+        && !engine.checkingDesign()
+        && selection.members().retained().versions().equals(engine.fileVersions())
+        && engine
+            .elementsSnapshot()
+            .filter(selection.members().retained().snapshot()::equals)
+            .isPresent();
+  }
+
+  private static Point eastOf(Point point) {
+    return new Point(point.x() + 1, point.y(), point.z());
   }
 
   /// A comment at the top of grade.ae, for the tab's current version.
@@ -676,64 +693,32 @@ class ChangedOnDiskRealWorkspaceTest {
   }
 
   private static List<String> buttonLabels(Container root) {
-    var labels = new java.util.ArrayList<String>();
-    collect(root, javax.swing.AbstractButton.class, button -> labels.add(button.getText()));
+    var labels = new ArrayList<String>();
+    collect(root, AbstractButton.class, button -> labels.add(button.getText()));
     return labels;
   }
 
   private static String labelText(Container root) {
     var text = new StringBuilder();
-    collect(root, javax.swing.JLabel.class, label -> text.append(label.getText()).append(' '));
+    collect(root, JLabel.class, label -> text.append(label.getText()).append(' '));
     return text.toString();
   }
 
-  private static <T> void collect(
-      Component root, Class<T> type, java.util.function.Consumer<T> found) {
+  private static <T> void collect(Component root, Class<T> type, Consumer<T> found) {
     if (type.isInstance(root)) found.accept(type.cast(root));
     if (root instanceof Container container)
       for (var child : container.getComponents()) collect(child, type, found);
   }
 
   private WorkspaceView openEarthworks(Theme theme) throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
     var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to drive a real workspace");
-    site = temporary.toRealPath().resolve("earthworks");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var state = Files.createDirectories(temporary.resolve("earthworks-state"));
-    Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        state
-            .resolve("extension-consent")
-            .resolve(((String) pins.get("earthworks")).substring(7) + ".decision"),
-        "allowed\n");
+        EarthworksWorkspaceFixture.copyTo(
+            temporary.resolve("earthworks"), temporary.resolve("earthworks-state"));
+    site = fixture.site();
     var model = DemoSite.openLocal(site);
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(model.root(), true);
-    preferences.setEnginePath(ae);
     engine = (LanguageServerSession) model.lsp();
-    var view =
-        edt(() -> {
-          StudioTheme.install(theme);
-          return new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
-        });
+    operations = new SessionOperations();
+    var view = fixture.open(theme, model, fixture.executable(), operations);
     try {
       SwingUtilities.invokeAndWait(() -> {
         view.setSize(SIZE);
@@ -741,29 +726,65 @@ class ChangedOnDiskRealWorkspaceTest {
       });
       WorkspaceTestSupport.awaitLoaded(view);
       edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-      while (engine.state() != LanguageServer.State.READY
-          && engine.state() != LanguageServer.State.PAUSED) {
-        assertTrue(System.nanoTime() < deadline, "The engine did not start: " + engine.state());
-        Thread.sleep(50);
-      }
-      engine
-          .setContext(
-              LanguageContext.Change.select(selector(site.resolve(".ae/snapshots"))),
-              LanguageContext.Change.select(selector(site.resolve(".ae/registry"))))
-          .get(60, TimeUnit.SECONDS);
-      while (engine.elements().stream().noneMatch(e -> e.name().equals("grade"))
-          || engine.checkingDesign()) {
-        assertTrue(System.nanoTime() < deadline, "The engine did not publish grade.");
-        Thread.sleep(50);
-      }
-      waitUntil(
-          () -> edt(() -> view.editorPanel().currentFile() != null), "grade.ae open in the editor");
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(GRADE, 1, 1));
+      fixture.selectStoredInputs(engine);
+      EngineWaits.await(
+          engine,
+          () ->
+              !engine.checkingDesign()
+                  && engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+          "the engine to publish a settled check of grade");
+      awaitState(
+          () -> GRADE.equals(view.editorPanel().currentFile()), "grade.ae in the editor", 30);
       return view;
     } catch (Exception | Error failure) {
       SwingUtilities.invokeAndWait(view::dispose);
       throw failure;
+    }
+  }
+
+  private void awaitIdle() throws Exception {
+    DesignEditUndoTest.awaitIdle(operations);
+  }
+
+  private void followDisk(WorkspaceView view) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().followDisk());
+    awaitIdle();
+  }
+
+  private void saveWithConflictAnswer(WorkspaceView view, int answer, String reason)
+      throws Exception {
+    var asked = new CompletableFuture<Path>();
+    var count = new AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      view.conflictTestHook(path -> {
+        count.incrementAndGet();
+        asked.complete(path);
+        return answer;
+      });
+      view.run("file.save");
+    });
+    assertEquals(GRADE, asked.get(30, TimeUnit.SECONDS), reason);
+    awaitIdle();
+    assertEquals(1, count.get(), reason);
+  }
+
+  private void writeDuringAgentTurn(Path file, String text) throws Exception {
+    awaitIdle();
+    var observed = new CompletableFuture<Void>();
+    var unsubscribe =
+        edt(() ->
+            operations.onAvailabilityChanged(() -> {
+              // The watcher's follow-disk read reserves an operation even when Review owns the
+              // change.
+              if (operations.pending() && !operations.writing() && !observed.isDone())
+                operations.whenIdle(() -> observed.complete(null));
+            }));
+    try {
+      Files.writeString(file, text);
+      observed.get(30, TimeUnit.SECONDS);
+    } finally {
+      SwingUtilities.invokeAndWait(unsubscribe);
     }
   }
 
@@ -792,53 +813,50 @@ class ChangedOnDiskRealWorkspaceTest {
     return view.editorPanel().selectedEditor().area();
   }
 
-  private static <T> T waitFor(java.util.concurrent.Callable<T> find, String what)
-      throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-    while (System.nanoTime() < deadline) {
-      var found = edt(find);
-      if (found != null) return found;
-      Thread.sleep(50);
-    }
-    throw new AssertionError("Never found " + what);
+  private static Banner awaitBanner(WorkspaceView view) throws Exception {
+    return awaitComponent(() -> diskBanner(view), "the changed on disk banner");
   }
 
-  private static void waitUntil(java.util.concurrent.Callable<Boolean> condition, String what)
+  private static <T extends Component> T awaitComponent(Supplier<T> component, String expected)
       throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-    while (System.nanoTime() < deadline) {
-      if (condition.call()) return;
-      Thread.sleep(50);
-    }
-    throw new AssertionError("Timed out waiting for " + what);
+    var found = new AtomicReference<T>();
+    awaitState(
+        () -> {
+          found.set(component.get());
+          return found.get() != null;
+        },
+        expected,
+        30);
+    return found.get();
   }
 
-  /// Waits until the preview's readout row shows `text` first, laid out as a window would.
-  private static void awaitShown(org.assemblyengine.studio.view3d.View3dPane preview, String text)
+  private static void awaitSource(WorkspaceView view, String text, String expected)
       throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-    var seen = new java.util.LinkedHashSet<String>();
-    while (System.nanoTime() < deadline) {
-      String[] now =
-          edt(() -> {
+    try {
+      awaitState(() -> text.equals(source(view).getText()), expected, 30);
+    } catch (AssertionError timeout) {
+      throw new AssertionError(
+          "Waiting for " + expected + ". Editor holds:\n" + edt(() -> source(view).getText()),
+          timeout);
+    }
+  }
+
+  /// Waits until the preview's readout leads with the notice, laid out as a window would.
+  private static void awaitShown(View3dPane preview, String text) throws Exception {
+    var seen = new LinkedHashSet<String>();
+    try {
+      awaitState(
+          () -> {
             layout(preview);
-            return new String[] {preview.shownReadoutForTest(), preview.readoutText()};
-          });
-      if (now[0].startsWith(text)) return;
-      seen.add("shown \"" + now[0] + "\" of \"" + now[1] + "\"");
-      Thread.sleep(50);
-    }
-    throw new AssertionError("The readout never led with the notice: " + seen);
-  }
-
-  private static String selector(Path directory) throws Exception {
-    try (var entries = Files.list(directory)) {
-      return entries
-          .map(path -> path.getFileName().toString())
-          .filter(name -> name.endsWith(".json"))
-          .findFirst()
-          .orElseThrow()
-          .substring(0, 12);
+            var shown = preview.shownReadoutForTest();
+            if (shown.startsWith(text)) return true;
+            seen.add("shown \"" + shown + "\" of \"" + preview.readoutText() + "\"");
+            return false;
+          },
+          "the readout to lead with " + text,
+          30);
+    } catch (AssertionError timeout) {
+      throw new AssertionError("The readout never led with the notice: " + seen, timeout);
     }
   }
 }

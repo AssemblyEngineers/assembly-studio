@@ -1,8 +1,11 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitCompletion;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -14,6 +17,11 @@ import java.awt.Container;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
@@ -23,12 +31,25 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.cli.PlanGeneration;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.RenderGeneration;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -37,7 +58,7 @@ class AllFindingsTest {
   /// already in place. That is a result, which the plan pane says, and listed as findings it read
   /// as six problems to the builder and to the agent, which is sent this list. A wrongly made
   /// element that sets no cell is still a finding.
-  @org.junit.jupiter.api.Test
+  @Test
   void cellsAlreadyInPlaceAreNotListedAsFindings() throws Exception {
     var finished = finished(false);
     var saved = shown(finished).stream().filter(f -> "AE5007".equals(f.code())).toList();
@@ -50,24 +71,29 @@ class AllFindingsTest {
   /// A plan that also releases an element, as a rename does, keeps the warning: the new name owns
   /// none of the cells in place, and the result says so in plain words. So does a plan whose
   /// manifest was not read.
-  @org.junit.jupiter.api.Test
+  @Test
   void cellsInPlaceStayFindingsWhenThePlanReleasesAnElement() throws Exception {
     var renamed = finished(true);
     var saved = shown(renamed).stream().filter(f -> "AE5007".equals(f.code())).toList();
     assertEquals(2, saved.size(), saved.toString());
     assertTrue(renamed.counted().startsWith("2 findings. "), renamed.counted());
-    assertTrue(renamed.counted().endsWith(org.assemblyengine.studio.cli.PlanEvents.RENAMED));
+    assertTrue(renamed.counted().endsWith(PlanEvents.RENAMED));
     var unread = finished(null);
     assertEquals(2, shown(unread).stream().filter(f -> "AE5007".equals(f.code())).count());
     assertEquals("2 findings.", unread.counted());
   }
 
-  private static org.assemblyengine.studio.cli.PlanEvents.Finished finished(Boolean releases) {
-    return new org.assemblyengine.studio.cli.PlanEvents.Finished(
+  private static DemoSite demoSite() {
+    return DemoSite.open(
+        Path.of(System.getProperty("studio.root")).resolve("demo/sites/neotrains-east"));
+  }
+
+  private static PlanEvents.Finished finished(Boolean releases) {
+    return new PlanEvents.Finished(
         "p-6ffcaa84719fc98c",
         ".ae/plans/p-6ffcaa84719fc98c",
-        java.util.List.of(
-            new org.assemblyengine.studio.contracts.EngineFinding(
+        List.of(
+            new EngineFinding(
                 "AE5007",
                 "nothing_written",
                 "platform wrote nothing: nothing_written.",
@@ -75,7 +101,7 @@ class AllFindingsTest {
                 null,
                 null,
                 "platform"),
-            new org.assemblyengine.studio.contracts.EngineFinding(
+            new EngineFinding(
                 "AE5007",
                 "sets_no_cells",
                 "marker wrote nothing: sets_no_cells.",
@@ -86,223 +112,234 @@ class AllFindingsTest {
         releases);
   }
 
-  private static java.util.List<org.assemblyengine.studio.findings.Findings.Finding> shown(
-      org.assemblyengine.studio.cli.PlanEvents.Finished finished) throws Exception {
-    var site =
-        DemoSite.open(
-            Path.of(System.getProperty("studio.root")).resolve("demo/sites/neotrains-east"));
+  private static List<Finding> shown(PlanEvents.Finished finished) throws Exception {
+    var site = demoSite();
     var runs = new LocalCommandRuns();
     var entry =
-        runs.submit(
+        reportRun(
+            runs,
             "planGeneration",
-            org.assemblyengine.studio.cli.PlanGeneration.invocation(
+            PlanGeneration.invocation(
                 Path.of("/ae"), site.root(), "a".repeat(64), "b".repeat(64), ""),
-            new LocalCommandPanel.Run() {
-              public org.assemblyengine.studio.cli.CommandReport run(
-                  org.assemblyengine.studio.cli.Invocation invocation) {
-                return new org.assemblyengine.studio.cli.CommandReport(
-                    "Plan created",
-                    "",
-                    "",
-                    org.assemblyengine.studio.cli.ProcessRunner.Lifecycle.notLaunched(),
-                    new org.assemblyengine.studio.cli.CommandReport.Plan(finished));
-              }
-
-              public void cancel() {}
-            },
-            10000);
-    var done = new java.util.concurrent.CountDownLatch(1);
-    entry.subscribe(() -> {
-      if (!entry.running()) done.countDown();
-    });
-    if (entry.running()) assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS));
-    var shown = new java.util.ArrayList<org.assemblyengine.studio.findings.Findings.Finding>();
-    SwingUtilities.invokeAndWait(() -> {
+            new CommandReport(
+                "Plan created",
+                "",
+                "",
+                ProcessRunner.Lifecycle.notLaunched(),
+                new CommandReport.Plan(finished)));
+    awaitCompletion(entry);
+    return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var all = new AllFindings(site, runs, f -> {}, run -> {});
-      all.onShown(list -> {
-        shown.clear();
-        shown.addAll(list);
-      });
+      var shown = new AtomicReference<List<Finding>>();
+      try {
+        all.onShown(list -> shown.set(List.copyOf(list)));
+        return shown.get();
+      } finally {
+        all.close();
+      }
     });
-    return shown;
   }
 
   @ParameterizedTest
   @EnumSource(Theme.class)
   void liveCardsOpenOnNavigationAndSavedResultsStayInThePopover(Theme theme) throws Exception {
-    var site =
-        DemoSite.open(
-            Path.of(System.getProperty("studio.root")).resolve("demo/sites/neotrains-east"));
-    var view = new WorkspaceView[1];
+    var site = demoSite();
     var runs = new LocalCommandRuns();
-    var recording = new java.util.concurrent.atomic.AtomicReference<LocalCommandRuns.Entry>();
-    var invocation =
-        org.assemblyengine.studio.cli.RenderGeneration.invocation(
-            Path.of("/ae"), site.root(), "p-5160af9d302b9546", "assets.zip", "iso", "change");
-    var earlier =
-        runs.submit(
-            "renderGeneration",
-            invocation,
-            new LocalCommandPanel.Run() {
-              public org.assemblyengine.studio.cli.CommandReport run(
-                  org.assemblyengine.studio.cli.Invocation invocation) {
-                return new org.assemblyengine.studio.cli.CommandReport(
-                    "Render unavailable",
-                    "",
-                    "",
-                    org.assemblyengine.studio.cli.ProcessRunner.Lifecycle.notLaunched(),
-                    new org.assemblyengine.studio.cli.CommandReport.Render(
-                        java.util.List.of(
-                            new org.assemblyengine.studio.contracts.EngineFinding(
-                                "AE7001",
-                                "no_cells",
-                                "The plan has no cells to render.",
-                                null,
-                                null,
-                                null,
-                                null))));
-              }
-
-              public void cancel() {}
-            },
-            10000);
-    var done = new java.util.concurrent.CountDownLatch(1);
-    earlier.subscribe(() -> {
-      if (!earlier.running()) done.countDown();
-    });
-    if (earlier.running()) assertTrue(done.await(5, java.util.concurrent.TimeUnit.SECONDS));
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(theme);
-      view[0] = new WorkspaceView(site);
-    });
+    var earlier = earlierRender(site, runs);
+    awaitCompletion(earlier);
+    var workspace =
+        onEdt(() -> {
+          StudioTheme.install(theme);
+          return new WorkspaceView(site);
+        });
     try {
-      WorkspaceTestSupport.awaitLoaded(view[0]);
-      SwingUtilities.invokeAndWait(() ->
-          assertDoesNotThrow(() -> {
-            var workspace = view[0];
-            workspace.setSize(1440, 900);
-            layout(workspace);
-            assertFalse(site.lsp().diagnostics().isEmpty());
-            assertNull(find(workspace, FindingCard.class), "Findings arrive without a card");
-            workspace.run("go.next-finding");
-            layout(workspace);
-            var card = find(workspace, FindingCard.class);
-            assertNotNull(card);
-            assertTrue(card.getWidth() > 0);
-            assertTrue(card.isFocusable());
-            screenshot(workspace, "inline-finding-" + theme.id());
-            var parent = (org.fife.ui.rsyntaxtextarea.RSyntaxTextArea) card.getParent();
-            workspace.setSize(580, 880);
-            layout(workspace);
-            assertFalse(parent.getLineWrap(), "Narrow source stays unwrapped by default");
-            var menus = org.assemblyengine.studio.actions.MenuBars.build(workspace);
-            var viewMenu =
-                java.util.stream.IntStream.range(0, menus.getMenuCount())
-                    .mapToObj(menus::getMenu)
-                    .filter(menu -> "View".equals(menu.getText()))
-                    .findFirst()
-                    .orElseThrow();
-            var toggle = find(viewMenu.getPopupMenu(), JCheckBoxMenuItem.class, "Soft wrap");
-            assertNotNull(toggle);
-            assertFalse(toggle.isSelected());
-            toggle.doClick();
-            layout(workspace);
-            screenshot(workspace, "inline-finding-wrapped-" + theme.id());
-            assertTrue(parent.getLineWrap());
-            toggle.doClick();
-            assertFalse(parent.getLineWrap());
-            toggle.doClick();
-            layout(workspace);
-            assertTrue(parent.getWrapStyleWord());
-            assertNotNull(card.getInputMap().get(KeyStroke.getKeyStroke("TAB")));
-            assertTrue(find(card, JButton.class, "Go to source").isFocusable());
-            var shortcut =
-                org.assemblyengine.studio.actions.Actions.get("go.next-finding").keyStroke();
-            var next = card.getInputMap().get(shortcut);
-            assertEquals("go.next-finding", next);
-            card.getActionMap().get(next).actionPerformed(null);
-            assertNotSame(card, find(workspace, FindingCard.class));
-            var all = new AllFindings(site, runs, f -> {}, recording::set);
-            var surface = all.surface();
-            @SuppressWarnings("unchecked")
-            JList<AllFindings.Row> list = (JList<AllFindings.Row>) find(surface, JList.class);
-            var filter = find(surface, JComboBox.class);
-            assertNotNull(list);
-            assertTrue(list.getModel().getSize() > site.lsp().diagnostics().size());
-            filter.setSelectedItem("Live");
-            assertEquals(site.lsp().diagnostics().size(), list.getModel().getSize());
-            filter.setSelectedItem("Live and saved");
-            all.showEarlier(earlier, workspace);
-            var row = list.getSelectedValue();
-            assertSame(earlier, row.run());
-            assertEquals("Earlier render", row.source());
-            surface.setSize(surface.getPreferredSize());
-            layout(surface);
-            var liveRow =
-                java.util.stream.IntStream.range(0, list.getModel().getSize())
-                    .mapToObj(i -> list.getModel().getElementAt(i))
-                    .filter(AllFindings.Row::live)
-                    .findFirst()
-                    .orElseThrow();
-            var rendered =
-                list.getCellRenderer().getListCellRendererComponent(list, liveRow, 0, false, false);
-            var location =
-                java.util.Arrays.stream(((Container) rendered).getComponents())
-                    .filter(JLabel.class::isInstance)
-                    .map(JLabel.class::cast)
-                    .filter(label -> label.getFont().equals(StudioTheme.font("code-small")))
-                    .findFirst()
-                    .orElse(null);
-            assertNotNull(location);
-            assertEquals(liveRow.place(), location.getText());
-            assertTrue(location.isVisible());
-            assertEquals(
-                FindingCopy.title(liveRow.finding()) + " · " + liveRow.place(),
-                ((JComponent) rendered).getToolTipText());
-            assertEquals(
-                FindingCopy.headline(liveRow.finding()) + ", " + liveRow.place(),
-                rendered.getAccessibleContext().getAccessibleName());
-            screenshot(surface, "all-findings-" + theme.id());
-            var copy = find(surface, JButton.class, "Copy");
-            assertNotNull(copy);
-            assertTrue(copy.isFocusable());
-            var expanded = copy.getParent().getParent();
-            assertTrue(expanded.isVisible());
-            var details = find(surface, javax.swing.JToggleButton.class, "Details");
-            assertNotNull(details);
-            assertTrue(details.isSelected());
-            details.doClick();
-            assertFalse(expanded.isVisible());
-            details.doClick();
-            assertTrue(expanded.isVisible());
-            var diagnostic = find(expanded, javax.swing.JTextArea.class);
-            assertTrue(diagnostic.getText().contains("AE7001"));
-            assertTrue(diagnostic.getText().contains("no_cells"));
-            copy.doClick();
-            assertEquals(diagnostic.getText(), diagnostic.getSelectedText());
-            surface.setSize(surface.getPreferredSize());
-            layout(surface);
-            screenshot(surface, "all-findings-details-" + theme.id());
-            var button = find(surface, JButton.class, "Open run");
-            assertNotNull(button);
-            button.doClick();
-            assertSame(earlier, recording.get());
-            var count = FindingCount.item(site.lsp(), null);
-            assertEquals("2 errors", count.getText());
-            workspace.run("finding.close");
-            assertNull(find(workspace, FindingCard.class));
-            workspace.run("go.prev-finding");
-            assertNotNull(find(workspace, FindingCard.class));
-          }));
+      WorkspaceTestSupport.awaitLoaded(workspace);
+      onEdt(() -> {
+        assertFalse(site.lsp().diagnostics().isEmpty());
+        verifyLiveCardNavigation(workspace, theme);
+        verifySavedRenderPopover(site, workspace, runs, earlier, theme);
+        assertEquals("2 errors", FindingCount.item(site.lsp(), null).getText());
+        workspace.run("finding.close");
+        assertNull(find(workspace, FindingCard.class));
+        workspace.run("go.prev-finding");
+        assertNotNull(find(workspace, FindingCard.class));
+        return null;
+      });
     } finally {
-      SwingUtilities.invokeAndWait(view[0]::dispose);
+      SwingUtilities.invokeAndWait(workspace::dispose);
     }
   }
 
-  @org.junit.jupiter.api.Test
+  private static LocalCommandRuns.Entry earlierRender(DemoSite site, LocalCommandRuns runs) {
+    var finding =
+        new EngineFinding(
+            "AE7001", "no_cells", "The plan has no cells to render.", null, null, null, null);
+    var invocation =
+        RenderGeneration.invocation(
+            Path.of("/ae"), site.root(), "p-5160af9d302b9546", "assets.zip", "iso", "change");
+    return reportRun(
+        runs,
+        "renderGeneration",
+        invocation,
+        new CommandReport(
+            "Render unavailable",
+            "",
+            "",
+            ProcessRunner.Lifecycle.notLaunched(),
+            new CommandReport.Render(List.of(finding))));
+  }
+
+  private static LocalCommandRuns.Entry reportRun(
+      LocalCommandRuns runs, String operation, Invocation invocation, CommandReport report) {
+    return runs.submit(
+        operation,
+        invocation,
+        new LocalCommandPanel.Run() {
+          public CommandReport run(Invocation ignored) {
+            return report;
+          }
+
+          public void cancel() {}
+        },
+        10000);
+  }
+
+  private static void verifyLiveCardNavigation(WorkspaceView workspace, Theme theme)
+      throws Exception {
+    workspace.setSize(1440, 900);
+    layout(workspace);
+    assertNull(find(workspace, FindingCard.class), "Findings arrive without a card");
+    workspace.run("go.next-finding");
+    layout(workspace);
+    var card = find(workspace, FindingCard.class);
+    assertNotNull(card);
+    assertTrue(card.getWidth() > 0);
+    assertTrue(card.isFocusable());
+    screenshot(workspace, "inline-finding-" + theme.id());
+    var parent = (RSyntaxTextArea) card.getParent();
+    workspace.setSize(580, 880);
+    layout(workspace);
+    assertFalse(parent.getLineWrap(), "Narrow source stays unwrapped by default");
+    var menus = MenuBars.build(workspace);
+    var viewMenu =
+        IntStream.range(0, menus.getMenuCount())
+            .mapToObj(menus::getMenu)
+            .filter(menu -> "View".equals(menu.getText()))
+            .findFirst()
+            .orElseThrow();
+    var toggle = find(viewMenu.getPopupMenu(), JCheckBoxMenuItem.class, "Soft wrap");
+    assertNotNull(toggle);
+    assertFalse(toggle.isSelected());
+    toggle.doClick();
+    layout(workspace);
+    screenshot(workspace, "inline-finding-wrapped-" + theme.id());
+    assertTrue(parent.getLineWrap());
+    toggle.doClick();
+    assertFalse(parent.getLineWrap());
+    toggle.doClick();
+    layout(workspace);
+    assertTrue(parent.getWrapStyleWord());
+    assertNotNull(card.getInputMap().get(KeyStroke.getKeyStroke("TAB")));
+    assertTrue(find(card, JButton.class, "Go to source").isFocusable());
+    var shortcut = Actions.get("go.next-finding").keyStroke();
+    var next = card.getInputMap().get(shortcut);
+    assertEquals("go.next-finding", next);
+    card.getActionMap().get(next).actionPerformed(null);
+    assertNotSame(card, find(workspace, FindingCard.class));
+  }
+
+  private static void verifySavedRenderPopover(
+      DemoSite site,
+      WorkspaceView workspace,
+      LocalCommandRuns runs,
+      LocalCommandRuns.Entry earlier,
+      Theme theme)
+      throws Exception {
+    var recording = new AtomicReference<LocalCommandRuns.Entry>();
+    var all = new AllFindings(site, runs, f -> {}, recording::set);
+    try {
+      var surface = all.surface();
+      JList<?> list = find(surface, JList.class);
+      assertNotNull(list);
+      var filter = find(surface, JComboBox.class);
+      assertNotNull(filter);
+      assertTrue(list.getModel().getSize() > site.lsp().diagnostics().size());
+      filter.setSelectedItem("Live");
+      assertEquals(site.lsp().diagnostics().size(), list.getModel().getSize());
+      filter.setSelectedItem("Live and saved");
+      all.showEarlier(earlier, workspace);
+      var row = assertInstanceOf(AllFindings.Row.class, list.getSelectedValue());
+      assertSame(earlier, row.run());
+      assertEquals("Earlier render", row.source());
+      surface.setSize(surface.getPreferredSize());
+      layout(surface);
+      verifyLiveRowDescription(list);
+      screenshot(surface, "all-findings-" + theme.id());
+      verifyRenderDetails(surface, theme);
+      var button = find(surface, JButton.class, "Open run");
+      assertNotNull(button);
+      button.doClick();
+      assertSame(earlier, recording.get());
+    } finally {
+      all.close();
+    }
+  }
+
+  private static <T> void verifyLiveRowDescription(JList<T> list) {
+    var liveRow =
+        IntStream.range(0, list.getModel().getSize())
+            .mapToObj(i -> list.getModel().getElementAt(i))
+            .filter(row -> row instanceof AllFindings.Row finding && finding.live())
+            .findFirst()
+            .orElseThrow();
+    var row = (AllFindings.Row) liveRow;
+    var rendered =
+        list.getCellRenderer().getListCellRendererComponent(list, liveRow, 0, false, false);
+    var location =
+        Arrays.stream(((Container) rendered).getComponents())
+            .filter(JLabel.class::isInstance)
+            .map(JLabel.class::cast)
+            .filter(label -> label.getFont().equals(StudioTheme.font("code-small")))
+            .findFirst()
+            .orElse(null);
+    assertNotNull(location);
+    assertEquals(row.place(), location.getText());
+    assertTrue(location.isVisible());
+    assertEquals(
+        FindingCopy.title(row.finding()) + " · " + row.place(),
+        ((JComponent) rendered).getToolTipText());
+    assertEquals(
+        FindingCopy.headline(row.finding()) + ", " + row.place(),
+        rendered.getAccessibleContext().getAccessibleName());
+  }
+
+  private static void verifyRenderDetails(JComponent surface, Theme theme) throws Exception {
+    var copy = find(surface, JButton.class, "Copy");
+    assertNotNull(copy);
+    assertTrue(copy.isFocusable());
+    var expanded = copy.getParent().getParent();
+    assertTrue(expanded.isVisible());
+    var details = find(surface, JToggleButton.class, "Details");
+    assertNotNull(details);
+    assertTrue(details.isSelected());
+    details.doClick();
+    assertFalse(expanded.isVisible());
+    details.doClick();
+    assertTrue(expanded.isVisible());
+    var diagnostic = find(expanded, JTextArea.class);
+    assertTrue(diagnostic.getText().contains("AE7001"));
+    assertTrue(diagnostic.getText().contains("no_cells"));
+    copy.doClick();
+    assertEquals(diagnostic.getText(), diagnostic.getSelectedText());
+    surface.setSize(surface.getPreferredSize());
+    layout(surface);
+    screenshot(surface, "all-findings-details-" + theme.id());
+  }
+
+  @Test
   void findingsCountToggleClosesOnlyAnOpenPopover() {
-    var dismissed = new java.util.concurrent.atomic.AtomicBoolean();
+    var dismissed = new AtomicBoolean();
     assertTrue(AllFindings.dismissIfOpen(true, () -> dismissed.set(true)));
     assertTrue(dismissed.get());
     dismissed.set(false);
@@ -313,9 +350,7 @@ class AllFindingsTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   void aReopenedFindingsPopupUsesTheCurrentTheme(Theme theme) throws Exception {
-    var site =
-        DemoSite.open(
-            Path.of(System.getProperty("studio.root")).resolve("demo/sites/neotrains-east"));
+    var site = demoSite();
     SwingUtilities.invokeAndWait(() -> {
       var other = theme == Theme.DARK ? Theme.LIGHT : Theme.DARK;
       StudioTheme.install(other);

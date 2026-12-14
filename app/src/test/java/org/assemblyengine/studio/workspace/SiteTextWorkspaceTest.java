@@ -1,11 +1,11 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -15,226 +15,214 @@ import java.awt.event.ActionEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JTree;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
-import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Popover;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class SiteTextWorkspaceTest {
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+  private static final Path SITE = Path.of("site.ae");
+  private static final Path README = Path.of("README");
+  private static final Path NOTES = Path.of("records/notes.json");
+  private static final String NOTES_TEXT = "{ \"walkway\": \"Check the east side\" }\n";
 
   @TempDir Path temporary;
 
   @ParameterizedTest
   @EnumSource(Theme.class)
   void pickerAndTreeOpenAndSavePlainSiteFiles(Theme theme) throws Exception {
-    var root = Files.createDirectory(temporary.resolve("site"));
-    var state = Files.createDirectories(root.resolve(".ae/studio"));
-    var nested = Files.createDirectories(root.resolve("records"));
-    Files.writeString(root.resolve("site.ae"), "site village {}\n");
-    Files.writeString(root.resolve("README"), "Site notes\n");
-    Files.writeString(state.resolve("annotations.json"), "[]");
-    Files.write(nested.resolve("picture.dat"), new byte[] {0, 1, 3});
+    var root = plainTextSite();
     var model = DemoSite.openLocal(root);
-    var readme = Path.of("README");
-    var notes = Path.of("records/notes.json");
     var view =
-        edt(() -> {
+        onEdt(() -> {
           StudioTheme.install(theme);
           return new WorkspaceView(model);
         });
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      assertEquals(java.util.List.of(Path.of("site.ae"), readme), model.editorFiles());
-      Files.writeString(root.resolve(notes), "{ \"walkway\": \"Check the east side\" }\n");
-      await(() -> model.editorFiles().contains(notes));
-      edt(() -> {
-        var picker = view.filePicker();
-        picker.search().setText("readme");
-        assertEquals(readme, picker.results().getSelectedValue());
-        var choose = picker.search().getInputMap().get(javax.swing.KeyStroke.getKeyStroke("ENTER"));
-        picker
-            .search()
-            .getActionMap()
-            .get(choose)
-            .actionPerformed(new ActionEvent(picker.search(), ActionEvent.ACTION_PERFORMED, ""));
-        return null;
-      });
-      await(() -> readme.equals(view.editorPanel().currentFile()));
-      edt(() -> {
-        var editor = view.editorPanel();
-        assertEquals("Site notes\n", editor.currentText());
-        assertFalse(editor.currentIsDesignFile());
-        assertEquals("Open a design file first.", view.unavailableReason("edit.complete"));
-        assertTrue(editor.canSearch());
-        assertFalse(editor.canToggleCommentCurrent());
-        assertFalse(model.lsp().fileVersions().containsKey(readme.toString()));
-        var area = editor.selectedEditor().area();
-        area.append("Check the gate.\n");
-        assertFalse(editor.hasUnsavedDesignFiles());
-        assertTrue(editor.currentDirty());
-        view.run("file.save");
-        return null;
-      });
-      await(() -> !view.editorPanel().currentDirty());
-      assertEquals("Site notes\nCheck the gate.\n", Files.readString(root.resolve(readme)));
-      edt(() -> {
-        var tree = find(view, JTree.class);
-        assertNotNull(tree);
-        var rootNode = (DefaultMutableTreeNode) tree.getModel().getRoot();
-        var rows = rootNode.breadthFirstEnumeration().asIterator();
-        while (rows.hasNext()) {
-          var node = (DefaultMutableTreeNode) rows.next();
-          if (node.getUserObject() instanceof SiteTree.Item item && notes.equals(item.file())) {
-            assertTrue(node.isLeaf());
-            tree.setSelectionPath(new TreePath(node.getPath()));
-            return null;
-          }
-        }
-        throw new AssertionError("The text file did not appear in Site");
-      });
-      await(() -> notes.equals(view.editorPanel().currentFile()));
-      edt(() -> {
-        assertEquals(
-            "{ \"walkway\": \"Check the east side\" }\n", view.editorPanel().currentText());
+      assertEquals(List.of(SITE, README), model.editorFiles());
+      Files.writeString(root.resolve(NOTES), NOTES_TEXT);
+      awaitState(() -> model.editorFiles().contains(NOTES), "the new notes file in the site", 15);
+
+      SwingUtilities.invokeAndWait(() -> selectReadmeInPicker(view));
+      awaitState(() -> README.equals(view.editorPanel().currentFile()), "the README tab", 15);
+      SwingUtilities.invokeAndWait(() -> editAndSaveReadme(view, model));
+      awaitState(() -> !view.editorPanel().currentDirty(), "the README save", 15);
+      assertEquals("Site notes\nCheck the gate.\n", Files.readString(root.resolve(README)));
+
+      SwingUtilities.invokeAndWait(() -> selectNotesInTree(view));
+      awaitState(() -> NOTES.equals(view.editorPanel().currentFile()), "the notes tab", 15);
+      onEdt(() -> {
+        assertEquals(NOTES_TEXT, view.editorPanel().currentText());
         assertFalse(view.editorPanel().currentIsDesignFile());
         screenshot(view, "site-text-workspace-" + theme.id());
         var picker = view.filePicker();
         picker.search().setText("records");
-        assertEquals(notes, picker.results().getSelectedValue());
-        screenshot(
-            new org.assemblyengine.studio.ui.Popover(picker), "site-text-picker-" + theme.id());
+        assertEquals(NOTES, picker.results().getSelectedValue());
+        screenshot(new Popover(picker), "site-text-picker-" + theme.id());
         return null;
       });
     } finally {
-      edt(() -> {
-        view.dispose();
-        return null;
-      });
+      SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private Path plainTextSite() throws Exception {
+    var root = Files.createDirectory(temporary.resolve("site"));
+    var state = Files.createDirectories(root.resolve(".ae/studio"));
+    var nested = Files.createDirectories(root.resolve("records"));
+    Files.writeString(root.resolve(SITE), "site village {}\n");
+    Files.writeString(root.resolve(README), "Site notes\n");
+    Files.writeString(state.resolve("annotations.json"), "[]");
+    Files.write(nested.resolve("picture.dat"), new byte[] {0, 1, 3});
+    return root;
+  }
+
+  private static void selectReadmeInPicker(WorkspaceView view) {
+    var picker = view.filePicker();
+    var search = picker.search();
+    search.setText("readme");
+    assertEquals(README, picker.results().getSelectedValue());
+    var choose = search.getInputMap().get(KeyStroke.getKeyStroke("ENTER"));
+    search
+        .getActionMap()
+        .get(choose)
+        .actionPerformed(new ActionEvent(search, ActionEvent.ACTION_PERFORMED, ""));
+  }
+
+  private static void editAndSaveReadme(WorkspaceView view, DemoSite model) {
+    var editor = view.editorPanel();
+    assertEquals("Site notes\n", editor.currentText());
+    assertFalse(editor.currentIsDesignFile());
+    assertEquals("Open a design file first.", view.unavailableReason("edit.complete"));
+    assertTrue(editor.canSearch());
+    assertFalse(editor.canToggleCommentCurrent());
+    assertFalse(model.lsp().fileVersions().containsKey(README.toString()));
+    editor.selectedEditor().area().append("Check the gate.\n");
+    assertFalse(editor.hasUnsavedDesignFiles());
+    assertTrue(editor.currentDirty());
+    view.run("file.save");
+  }
+
+  private static void selectNotesInTree(WorkspaceView view) {
+    var tree = find(view, JTree.class);
+    assertNotNull(tree);
+    var rootNode = (DefaultMutableTreeNode) tree.getModel().getRoot();
+    var rows = rootNode.breadthFirstEnumeration().asIterator();
+    while (rows.hasNext()) {
+      var node = (DefaultMutableTreeNode) rows.next();
+      if (node.getUserObject() instanceof SiteTree.Item item && NOTES.equals(item.file())) {
+        assertTrue(node.isLeaf());
+        tree.setSelectionPath(new TreePath(node.getPath()));
+        return;
+      }
+    }
+    throw new AssertionError("The text file did not appear in Site");
   }
 
   @ParameterizedTest
   @EnumSource(Theme.class)
   void undoReplaceAllAfterFollowingAnEngineFinding(Theme theme) throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var source =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(source.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to drive the full workspace");
-    var root = Files.createDirectory(temporary.resolve("site"));
-    try (var files = Files.walk(source)) {
-      for (var file : files.toList()) {
-        var relative = source.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = root.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    var model = DemoSite.openLocal(root);
-    var state = Files.createDirectory(temporary.resolve("state"));
-    var consent = Files.createDirectory(state.resolve("extension-consent"));
-    var pins = Json.object(Json.object(Json.read(root.resolve("ae.lock"))).get("components"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(model.root(), true);
-    preferences.setEnginePath(ae);
-    var view =
-        edt(() -> {
-          StudioTheme.install(theme);
-          return new WorkspaceView(model, ignored -> {}, ignored -> {}, null, preferences);
-        });
+    var fixture =
+        EarthworksWorkspaceFixture.copyTo(temporary.resolve("site"), temporary.resolve("state"));
+    var model = DemoSite.openLocal(fixture.site());
+    var view = fixture.open(theme, model);
     try {
-      edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
+      onEdt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
       WorkspaceTestSupport.awaitLoaded(view);
-      await(() -> model.lsp().state() == LanguageServer.State.READY);
-      var original = Files.readString(root.resolve("site.ae"));
-      edt(() -> {
-        var editor = view.editorPanel();
-        assertEquals(original, editor.currentText());
-        EditorCompositionTest.composeAt(editor.selectedEditor(), original.indexOf("bounds"));
-        var search = find(editor, EditorSearch.class);
-        assertNotNull(search);
-        editor.showReplace();
-        search.setQuery("bounds");
-        search.setReplacement("@");
-        findButton(search, "Replace all").doClick(0);
-        assertEquals(original.replace("bounds", "@"), editor.currentText());
-        findButton(search, "Close").doClick(0);
-        return null;
-      });
-      await(() -> view.allFindings().live().stream().anyMatch(SiteTextWorkspaceTest::unexpectedAt));
-      edt(() -> {
-        var findings = view.allFindings();
-        var problem =
-            findings.live().stream()
-                .filter(SiteTextWorkspaceTest::unexpectedAt)
-                .findFirst()
-                .orElseThrow();
-        assertTrue(findings.select(problem));
-        var goToSource = findButton(findings.surface(), "Go to source");
-        assertNotNull(goToSource);
-        goToSource.doClick(0);
+      EngineWaits.await(
+          model.lsp(),
+          () -> model.lsp().state() == LanguageServer.State.READY,
+          "the engine to check the original source");
+      var original = Files.readString(fixture.site().resolve(SITE));
+      SwingUtilities.invokeAndWait(() -> replaceBoundsWithUnexpectedToken(view, original));
+      awaitState(
+          () -> view.allFindings().live().stream().anyMatch(SiteTextWorkspaceTest::unexpectedAt),
+          "the engine finding Unexpected @ on site.ae",
+          15);
+      SwingUtilities.invokeAndWait(() -> {
+        openUnexpectedTokenFinding(view);
         var editor = view.editorPanel();
         assertEquals(5, editor.caretLine());
-        var area = editor.selectedEditor().area();
-        var focus =
-            new DefaultKeyboardFocusManager() {
-              @Override
-              public Component getFocusOwner() {
-                return area;
-              }
-            };
-        var priorFocus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
-        KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
-        try {
-          var undo = area.getInputMap().get(Actions.get("edit.undo").keyStroke());
-          assertEquals("edit.undo", undo);
-          area.getActionMap()
-              .get(undo)
-              .actionPerformed(new ActionEvent(area, ActionEvent.ACTION_PERFORMED, "edit.undo"));
-        } finally {
-          KeyboardFocusManager.setCurrentKeyboardFocusManager(priorFocus);
-        }
+        undoFromSourceShortcut(editor);
         assertEquals(original, editor.currentText());
         assertFalse(editor.currentDirty());
         assertFalse(editor.canUndoCurrent());
         assertTrue(editor.redoCurrent());
         assertEquals(original.replace("bounds", "@"), editor.currentText());
-        return null;
       });
     } finally {
-      edt(() -> {
-        view.dispose();
-        return null;
-      });
+      SwingUtilities.invokeAndWait(view::dispose);
     }
   }
 
-  private static boolean unexpectedAt(org.assemblyengine.studio.findings.Findings.Finding finding) {
+  private static void replaceBoundsWithUnexpectedToken(WorkspaceView view, String original) {
+    var editor = view.editorPanel();
+    assertEquals(original, editor.currentText());
+    EditorCompositionTest.composeAt(editor.selectedEditor(), original.indexOf("bounds"));
+    var search = find(editor, EditorSearch.class);
+    assertNotNull(search);
+    editor.showReplace();
+    search.setQuery("bounds");
+    search.setReplacement("@");
+    findButton(search, "Replace all").doClick(0);
+    assertEquals(original.replace("bounds", "@"), editor.currentText());
+    findButton(search, "Close").doClick(0);
+  }
+
+  private static void openUnexpectedTokenFinding(WorkspaceView view) {
+    var findings = view.allFindings();
+    var problem =
+        findings.live().stream()
+            .filter(SiteTextWorkspaceTest::unexpectedAt)
+            .findFirst()
+            .orElseThrow();
+    assertTrue(findings.select(problem));
+    var goToSource = findButton(findings.surface(), "Go to source");
+    assertNotNull(goToSource);
+    goToSource.doClick(0);
+  }
+
+  private static void undoFromSourceShortcut(EditorPanel editor) {
+    var area = editor.selectedEditor().area();
+    var focus =
+        new DefaultKeyboardFocusManager() {
+          @Override
+          public Component getFocusOwner() {
+            return area;
+          }
+        };
+    var prior = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+    try {
+      var undo = area.getInputMap().get(Actions.get("edit.undo").keyStroke());
+      assertEquals("edit.undo", undo);
+      area.getActionMap()
+          .get(undo)
+          .actionPerformed(new ActionEvent(area, ActionEvent.ACTION_PERFORMED, "edit.undo"));
+    } finally {
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(prior);
+    }
+  }
+
+  private static boolean unexpectedAt(Finding finding) {
     return finding.diagnostic() != null
         && finding.diagnostic().file().equals("site.ae")
         && "Unexpected @".equals(FindingCopy.title(finding));
@@ -256,12 +244,6 @@ class SiteTextWorkspaceTest {
   private static void layout(Container root) {
     root.doLayout();
     for (var child : root.getComponents()) if (child instanceof Container nested) layout(nested);
-  }
-
-  private static void await(BooleanSupplier condition) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-    while (!edt(condition::getAsBoolean) && System.nanoTime() < deadline) Thread.sleep(20);
-    assertTrue(edt(condition::getAsBoolean));
   }
 
   private static JButton findButton(Component root, String name) {

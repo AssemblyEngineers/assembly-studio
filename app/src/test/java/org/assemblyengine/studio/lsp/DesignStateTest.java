@@ -106,115 +106,125 @@ class DesignStateTest {
 
   @Test
   void everyCombinationOfFactsIsToldTheSameWayEverywhere() {
-    int checked = 0;
-    for (var facts : everyCombination()) {
+    var cases = everyCombination();
+    for (var facts : cases) {
       var state = new DesignState(facts);
       var about = facts + " -> " + state.standing();
-      var words = surfaces(state);
-      boolean findings = facts.errors() + facts.warnings() > 0;
-
-      for (var line : words) {
-        assertFalse(line.toLowerCase().contains("design cell"), "builders say cells: " + about);
-        if (facts.shapes() > 0)
-          assertFalse(line.contains("Draw with the tools"), "shapes are drawn: " + line + about);
-        if (!facts.drawingTools())
-          assertFalse(line.contains("tools"), "the site has no tools: " + line + about);
-        if (!findings) {
-          var rest = line.replace("no findings", "").replace("No findings", "");
-          // The tree and the older caption speak of a finding only when one is there.
-          assertFalse(rest.contains("finding"), "no finding exists: " + line + " " + about);
-        }
-        if (facts.errors() == 0) assertFalse(line.contains("error"), line + " " + about);
-        if (facts.warnings() == 0) assertFalse(line.contains("warning"), line + " " + about);
-        if (state.standing() == Standing.SOLVED)
-          assertFalse(SOLVE_STEP.matcher(line).find(), "nothing to solve: " + line + " " + about);
-      }
-
-      assertEquals(
-          state.standing() == Standing.BROKEN_SOURCE, state.runReason().isPresent(), about);
-      state
-          .runReason()
-          .ifPresent(
-              reason -> assertTrue(reason.startsWith("Fix the error"), reason + " " + about));
-
-      // The preview.
-      var preview = state.preview();
-      if (facts.reviewOpen())
-        assertTrue(preview.isEmpty(), "inside a Review the preview says nothing: " + about);
-      if (facts.engine() == Engine.OFF && !facts.reviewOpen())
-        assertEquals(Optional.of("Start the engine to preview the design."), preview, about);
-      if (facts.engine() == Engine.CHECKING) assertTrue(preview.isEmpty(), about);
-      if (preview.isPresent() && !state.hasCells())
-        assertFalse(preview.get().contains("Cells are from"), "no cells to be from: " + about);
-      if (preview.isPresent() && facts.engine() == Engine.READY && !facts.reviewOpen()) {
-        var text = preview.get();
-        if (state.hasCells() && state.standing().wantsSolve())
-          assertTrue(text.contains("solve to update"), text + " " + about);
-        if (!state.hasCells() && facts.shapes() > 0 && state.standing() == Standing.NEVER_SOLVED)
-          assertEquals("Solve to make cells.", text, about);
-        if (!state.hasCells() && facts.shapes() == 0 && state.standing() != Standing.BROKEN_SOURCE)
-          assertEquals(
-              facts.drawingTools()
-                  ? "Draw with the tools on the left."
-                  : "Add an element to a design file to see its cells.",
-              text,
-              about);
-        assertEquals(
-            text.equals("Add an element to a design file to see its cells."),
-            state.wantsFirstElement(),
-            "New design file is offered with its sentence and never without: " + about);
-        if (facts.cells() == Cells.ELSEWHERE && state.standing() != Standing.BROKEN_SOURCE)
-          assertTrue(text.startsWith("No cells on this layer"), text + " " + about);
-        if (state.standing() == Standing.BROKEN_SOURCE)
-          assertTrue(text.contains("blocks the preview"), text + " " + about);
-      }
-      if (state.standing() == Standing.NEVER_SOLVED) {
-        assertFalse(state.hasCells(), "never solved means no cells anywhere: " + about);
-        for (var line : words)
-          assertFalse(line.contains("from the last solve"), line + " " + about);
-      }
-
-      // The standing, which one place decides.
-      if (facts.errors() > 0) assertEquals(Standing.BROKEN_SOURCE, state.standing(), about);
-      else if (facts.solving()) assertEquals(Standing.SOLVING, state.standing(), about);
-      else if (facts.stop().isPresent() && facts.stop().get() == StopAge.CURRENT)
-        assertEquals(Standing.STOPPED, state.standing(), about);
-      else if (facts.stop().isPresent())
-        assertEquals(Standing.STOPPED_THEN_EDITED, state.standing(), about);
-      else if (facts.needSolve() > 0) assertTrue(state.standing().wantsSolve(), about);
-      else assertEquals(Standing.SOLVED, state.standing(), about);
-
-      // The state line, the run widget and the status bar name the same standing.
-      var line = state.stateLine();
-      if (facts.engine() == Engine.OFF) assertTrue(line.isEmpty(), about);
-      else assertTrue(line.orElseThrow().startsWith(state.runStanding().label()), about);
-      if (state.standing().wantsSolve()) {
-        assertTrue(line.isEmpty() || line.get().startsWith("Needs solve"), about);
-        assertEquals("Needs solve", state.runStanding().label(), about);
-      }
-      if (state.standing() == Standing.STOPPED_THEN_EDITED && line.isPresent())
-        assertTrue(line.get().contains("The last attempt stopped."), about);
-      if (state.standing() == Standing.STOPPED)
-        assertEquals("Solve stopped", state.runStanding().label(), about);
-      if (state.standing() == Standing.BROKEN_SOURCE)
-        assertEquals("Solve unavailable", state.runStanding().label(), about);
-
-      // What is waiting for a solve is counted the same way in the bar, the list, the tree and
-      // the server status.
-      boolean waiting = facts.needSolve() > 0;
-      assertEquals(waiting, state.status().orElse("").contains("to solve"), about);
-      assertEquals(waiting, state.summary().orElse("").contains("to solve"), about);
-      assertEquals(waiting, state.treeMark().contains("needs solve"), about);
-      assertEquals(waiting, state.lastCheck(2, false).contains("to solve"), about);
-      assertEquals(waiting, state.lastCheck(2, true).contains("to solve"), about);
-      if (facts.errors() > 0) {
-        assertTrue(state.status().orElseThrow().contains("error"), about);
-        assertTrue(state.summary().orElseThrow().contains("finding"), about);
-        assertTrue(state.treeMark().contains("finding"), about);
-      }
-      checked++;
+      assertSurfaceVocabulary(facts, state, about);
+      assertPreview(facts, state, about);
+      assertStanding(facts, state, about);
+      assertRunControls(facts, state, about);
+      assertCounts(facts, state, about);
     }
-    assertTrue(checked > 4000, "every combination was walked: " + checked);
+    assertTrue(cases.size() > 4000, "every combination was walked: " + cases.size());
+  }
+
+  private static void assertSurfaceVocabulary(Facts facts, DesignState state, String about) {
+    for (var line : surfaces(state)) {
+      var context = line + " " + about;
+      assertFalse(line.toLowerCase().contains("design cell"), "builders say cells: " + context);
+      if (facts.shapes() > 0)
+        assertFalse(line.contains("Draw with the tools"), "shapes are drawn: " + context);
+      if (!facts.drawingTools())
+        assertFalse(line.contains("tools"), "the site has no tools: " + context);
+      if (facts.errors() + facts.warnings() == 0) {
+        var rest = line.replace("no findings", "").replace("No findings", "");
+        assertFalse(rest.contains("finding"), "no finding exists: " + context);
+      }
+      if (facts.errors() == 0) assertFalse(line.contains("error"), context);
+      if (facts.warnings() == 0) assertFalse(line.contains("warning"), context);
+      if (state.standing() == Standing.SOLVED)
+        assertFalse(SOLVE_STEP.matcher(line).find(), "nothing to solve: " + context);
+      if (state.standing() == Standing.NEVER_SOLVED)
+        assertFalse(line.contains("from the last solve"), context);
+    }
+    if (state.standing() == Standing.NEVER_SOLVED)
+      assertFalse(state.hasCells(), "never solved means no cells anywhere: " + about);
+  }
+
+  private static void assertPreview(Facts facts, DesignState state, String about) {
+    var preview = state.preview();
+    if (facts.reviewOpen() || facts.engine() == Engine.CHECKING) {
+      assertTrue(preview.isEmpty(), "the preview says nothing during Review or checking: " + about);
+      return;
+    }
+    if (facts.engine() == Engine.OFF)
+      assertEquals(Optional.of("Start the engine to preview the design."), preview, about);
+    preview.ifPresent(text -> {
+      if (!state.hasCells())
+        assertFalse(text.contains("Cells are from"), "no cells to be from: " + about);
+      if (facts.engine() == Engine.READY) assertReadyPreview(facts, state, text, about);
+    });
+  }
+
+  private static void assertReadyPreview(
+      Facts facts, DesignState state, String text, String about) {
+    var context = text + " " + about;
+    if (state.hasCells() && state.standing().wantsSolve())
+      assertTrue(text.contains("solve to update"), context);
+    if (!state.hasCells() && facts.shapes() > 0 && state.standing() == Standing.NEVER_SOLVED)
+      assertEquals("Solve to make cells.", text, about);
+    if (!state.hasCells() && facts.shapes() == 0 && state.standing() != Standing.BROKEN_SOURCE)
+      assertEquals(
+          facts.drawingTools()
+              ? "Draw with the tools on the left."
+              : "Add an element to a design file to see its cells.",
+          text,
+          about);
+    assertEquals(
+        text.equals("Add an element to a design file to see its cells."),
+        state.wantsFirstElement(),
+        "New design file is offered with its sentence and never without: " + about);
+    if (facts.cells() == Cells.ELSEWHERE && state.standing() != Standing.BROKEN_SOURCE)
+      assertTrue(text.startsWith("No cells on this layer"), context);
+    if (state.standing() == Standing.BROKEN_SOURCE)
+      assertTrue(text.contains("blocks the preview"), context);
+  }
+
+  private static void assertStanding(Facts facts, DesignState state, String about) {
+    // A source error takes precedence over work in progress, then the last stop takes precedence
+    // over the outstanding solve count.
+    if (facts.errors() > 0) assertEquals(Standing.BROKEN_SOURCE, state.standing(), about);
+    else if (facts.solving()) assertEquals(Standing.SOLVING, state.standing(), about);
+    else if (facts.stop().equals(Optional.of(StopAge.CURRENT)))
+      assertEquals(Standing.STOPPED, state.standing(), about);
+    else if (facts.stop().isPresent())
+      assertEquals(Standing.STOPPED_THEN_EDITED, state.standing(), about);
+    else if (facts.needSolve() > 0) assertTrue(state.standing().wantsSolve(), about);
+    else assertEquals(Standing.SOLVED, state.standing(), about);
+  }
+
+  private static void assertRunControls(Facts facts, DesignState state, String about) {
+    var line = state.stateLine();
+    var label = state.runStanding().label();
+    if (facts.engine() == Engine.OFF) assertTrue(line.isEmpty(), about);
+    else assertTrue(line.orElseThrow().startsWith(label), about);
+    if (state.standing().wantsSolve()) {
+      assertTrue(line.isEmpty() || line.get().startsWith("Needs solve"), about);
+      assertEquals("Needs solve", label, about);
+    }
+    if (state.standing() == Standing.STOPPED_THEN_EDITED && line.isPresent())
+      assertTrue(line.get().contains("The last attempt stopped."), about);
+    if (state.standing() == Standing.STOPPED) assertEquals("Solve stopped", label, about);
+    if (state.standing() == Standing.BROKEN_SOURCE) assertEquals("Solve unavailable", label, about);
+    assertEquals(state.standing() == Standing.BROKEN_SOURCE, state.runReason().isPresent(), about);
+    state
+        .runReason()
+        .ifPresent(reason -> assertTrue(reason.startsWith("Fix the error"), reason + " " + about));
+  }
+
+  private static void assertCounts(Facts facts, DesignState state, String about) {
+    boolean waiting = facts.needSolve() > 0;
+    assertEquals(waiting, state.status().orElse("").contains("to solve"), about);
+    assertEquals(waiting, state.summary().orElse("").contains("to solve"), about);
+    assertEquals(waiting, state.treeMark().contains("needs solve"), about);
+    assertEquals(waiting, state.lastCheck(2, false).contains("to solve"), about);
+    assertEquals(waiting, state.lastCheck(2, true).contains("to solve"), about);
+    if (facts.errors() > 0) {
+      assertTrue(state.status().orElseThrow().contains("error"), about);
+      assertTrue(state.summary().orElseThrow().contains("finding"), about);
+      assertTrue(state.treeMark().contains("finding"), about);
+    }
   }
 
   @Test

@@ -1,13 +1,14 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -16,8 +17,15 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.StandardWatchEventKinds;
 import java.time.Duration;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
 import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JMenu;
@@ -27,17 +35,16 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.event.MenuEvent;
 import org.assemblyengine.studio.ManualEngineTimer;
-import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
-import org.assemblyengine.studio.lsp.LanguageContext;
-import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
-import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
@@ -49,7 +56,8 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// The real workspace against the real engine: an Inspector edit says how to undo it, and the Edit
 /// menu and the Undo link beside the message both undo it from a toolbar button.
 class UndoRealWorkspaceTest {
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+  private static final Path GRADE = Path.of("grade.ae");
+  private static final String CUT_SLOPE = "field-cut_slope";
   @TempDir Path temporary;
 
   @Test
@@ -81,9 +89,10 @@ class UndoRealWorkspaceTest {
       assertTrue(resetName.startsWith("Reset to site value "), resetName);
       assertEquals("inspector.resetToSite", edt(reset::getActionCommand));
       SwingUtilities.invokeAndWait(() -> reset.doClick(0));
-      waitUntil(
-          () -> edt(() -> messageText(view).startsWith("Cut slope uses the site value again.")),
-          "outcome names the restored site value");
+      awaitState(
+          () -> messageText(view).startsWith("Cut slope uses the site value again."),
+          "outcome naming the restored site value",
+          30);
       assertFalse(edt(() -> source(view).getText().contains("cut_slope =")));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
@@ -103,9 +112,10 @@ class UndoRealWorkspaceTest {
       var pad = new ShapeId("pads", 0, "box");
       var preview = edt(view::view3dPane);
       var canvas = edt(preview::sliceView);
-      waitUntil(
-          () -> edt(() -> view.elementInspector().currentMembers() != null && shapes.contains(pad)),
-          "grade members with the pad");
+      awaitState(
+          () -> view.elementInspector().currentMembers() != null && shapes.contains(pad),
+          "grade members with the pad",
+          30);
       String original = edt(() -> source(view).getText());
       String typed = original.replace("level = -60", " level = -60");
       String typedAndResized = typed.replace("max = [7, -56, 7]", "max = [8, -56, 7]");
@@ -145,19 +155,17 @@ class UndoRealWorkspaceTest {
       });
       // The engine answers for the typed design; the refused drag is never written late, and a
       // fresh drag on the grips that come back resizes the pad beside the typing.
-      waitUntil(
-          () ->
-              edt(() -> {
-                String text = source(view).getText();
-                if (typedAndResized.equals(text)) return true;
-                assertEquals(typed, text, "Only the typing changed the design");
-                if (preview.selectedGripUnavailable() != null) return false;
-                shapes.select(pad, view);
-                layout(view);
-                focus.focus(canvas);
-                drag(canvas, canvas.shapePixel(8, -60, 8), canvas.shapePixel(9, -60, 8));
-                return false;
-              }),
+      awaitState(() -> preview.selectedGripUnavailable() == null, "grips for the typed design", 30);
+      awaitText(
+          edt(() -> source(view)),
+          typedAndResized::equals,
+          () -> {
+            assertEquals(typed, source(view).getText(), "Only the typing changed the design");
+            shapes.select(pad, view);
+            layout(view);
+            focus.focus(canvas);
+            drag(canvas, canvas.shapePixel(8, -60, 8), canvas.shapePixel(9, -60, 8));
+          },
           "a fresh drag after the engine answered");
       assertEquals(typedAndResized, edt(() -> source(view).getText()));
     } finally {
@@ -167,105 +175,114 @@ class UndoRealWorkspaceTest {
 
   @Test
   void anInspectorEditIsUndoneFromTheEditMenuAndFromTheLinkBesideItsMessage() throws Exception {
-    var view = openEarthworks("");
+    var opened = openEarthworks("", Theme.DARK, null, null);
+    var view = opened.view();
     try {
       SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
-      var inspector = edt(view::elementInspector);
-      waitFor(() -> find(inspector, "field-cut_slope"), "cut slope field");
-      String before = edt(() -> source(view).getText());
+      var first = waitFor(() -> currentSlopeField(opened), "cut slope field of the current design");
+      var source = edt(() -> source(view));
+      String before = edt(source::getText);
       assertFalse(before.contains("cut_slope = 3/4"));
+      awaitText(
+          source,
+          text -> text.contains("cut_slope = 3/4"),
+          () -> enterSlope(first, "3/4"),
+          "the first slope edit");
+      var link = assertUndoOffer(view);
+      awaitText(source, before::equals, () -> undoFromEditMenu(view), "menu undo");
 
-      // First undo: the Edit menu, with focus on a toolbar button.
-      var firstField = new java.util.concurrent.atomic.AtomicReference<JTextField>();
-      waitUntil(
-          () ->
-              edt(() -> {
-                var current = (JTextField) find(inspector, "field-cut_slope");
-                if (current == null || !current.isEnabled()) return false;
-                firstField.set(current);
-                current.setText("3/4");
-                current.postActionEvent();
-                return true;
-              }),
-          "the current cut slope field");
-      waitUntil(
-          () -> edt(() -> source(view).getText()).contains("cut_slope = 3/4"), "edit written");
-      var message = edt(() -> messageText(view));
-      assertTrue(
-          message.endsWith("Undo with Command Z.") || message.endsWith("Undo with Ctrl Z."),
-          message);
-      var link = edt(() -> statusUndo(view));
-      assertTrue(edt(link::isVisible), "The message offers an Undo link: " + message);
-      assertEquals("Undo", edt(link::getText));
+      // Undo replaces the Inspector form while the engine checks the restored buffer.
+      var second =
+          waitFor(
+              () -> {
+                var field = currentSlopeField(opened);
+                return field == first ? null : field;
+              },
+              "the cut slope field for the restored design");
+      awaitText(
+          source,
+          text -> text.contains("cut_slope = 2/3"),
+          () -> enterSlope(second, "2/3"),
+          "the second slope edit");
+      awaitState(link::isVisible, "the link for the second edit", 30);
+      undoFromStatusLink(opened, source, link, before, "link undo");
 
-      try (var focus = new DesignEditUndoTest.Focus()) {
-        var button = edt(() -> (JButton) ExtensionUiFixture.named(view, "workspaceSolve"));
-        var bar = edt(() -> MenuBars.build(view));
-        var edit = edt(() -> bar.getMenu(1));
-        var undo = edt(() -> item(edit, "edit.undo"));
-        SwingUtilities.invokeAndWait(() -> {
-          focus.focus(button);
-          for (var listener : edit.getMenuListeners()) listener.menuSelected(new MenuEvent(edit));
-          assertTrue(undo.isEnabled(), undo.getToolTipText());
-          assertTrue(undo.getText().startsWith("Undo Set "), undo.getText());
-          assertTrue(undo.getText().toLowerCase().contains("cut slope"), undo.getText());
-          undo.doClick(0);
-        });
-      }
-      waitUntil(() -> before.equals(edt(() -> source(view).getText())), "menu undo");
-
-      // Second undo: the link beside the message of a new edit. Undo rebuilds the form more than
-      // once while the engine answers, and an edit typed into a field that is then replaced is
-      // lost, so the edit is made on each new field until one of them takes.
-      var tried = new java.util.IdentityHashMap<Component, Boolean>();
-      waitUntil(
-          () ->
-              edt(() -> {
-                if (source(view).getText().contains("cut_slope = 2/3")) return true;
-                var current = (JTextField) find(inspector, "field-cut_slope");
-                if (current != null
-                    && current != firstField.get()
-                    && tried.put(current, true) == null) {
-                  current.setText("2/3");
-                  current.postActionEvent();
-                }
-                return false;
-              }),
-          "second edit");
-      waitUntil(() -> edt(link::isVisible), "the link for the second edit");
-      SwingUtilities.invokeAndWait(() -> link.doClick(0));
-      waitUntil(() -> before.equals(edt(() -> source(view).getText())), "link undo");
-      assertFalse(edt(link::isVisible), "The link goes with the message it undid.");
-
-      // A move of a shape names the act and the address: Undo Move Area 1.
-      var shapes = edt(view::shapesForTest);
-      var shape =
-          waitFor(() -> shapes.currentShape().orElse(null), "the current shape of the Inspector");
-      var span = ((org.assemblyengine.studio.serve.MemberValue.BoxValue) shape.value()).span();
-      var moved =
-          new org.assemblyengine.studio.serve.MemberValue.BoxValue(
-              new org.assemblyengine.studio.serve.Span(
-                  new org.assemblyengine.studio.serve.Point(
-                      span.min().x() + 1, span.min().y(), span.min().z()),
-                  new org.assemblyengine.studio.serve.Point(
-                      span.max().x() + 1, span.max().y(), span.max().z())));
-      var whole = (org.assemblyengine.studio.serve.MemberValue) shapes.withValue(shape.id(), moved);
-      // The Inspector is rebuilding after the undo and answers "No element selected" until its
-      // members arrive, so the move is made again until it is taken.
-      String refusal = "No element selected";
-      for (int attempt = 0; attempt < 100 && "No element selected".equals(refusal); attempt++) {
-        var failure = new java.util.concurrent.CompletableFuture<String>();
-        SwingUtilities.invokeAndWait(
-            () -> inspector.commit(shape.id().member(), whole, failure::complete));
-        refusal = failure.get(30, TimeUnit.SECONDS);
-        if ("No element selected".equals(refusal)) Thread.sleep(100);
-      }
-      assertNull(refusal);
-      assertEquals("Undo Move Area 1", edt(() -> view.historyActionName(false, inspector)));
+      moveAreaAndCheckHistory(opened);
       dragPadAndUndoAroundTyping(view);
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private static AbstractButton assertUndoOffer(WorkspaceView view) throws Exception {
+    var link = edt(() -> statusUndo(view));
+    awaitState(link::isVisible, "the status Undo link", 30);
+    var message = edt(() -> messageText(view));
+    assertTrue(
+        message.endsWith("Undo with Command Z.") || message.endsWith("Undo with Ctrl Z."), message);
+    assertEquals("Undo", edt(link::getText));
+    return link;
+  }
+
+  private static void undoFromEditMenu(WorkspaceView view) {
+    try (var focus = new DesignEditUndoTest.Focus()) {
+      var button = (JButton) ExtensionUiFixture.named(view, "workspaceSolve");
+      var edit = MenuBars.build(view).getMenu(1);
+      var undo = item(edit, "edit.undo");
+      focus.focus(button);
+      for (var listener : edit.getMenuListeners()) listener.menuSelected(new MenuEvent(edit));
+      assertTrue(undo.isEnabled(), undo.getToolTipText());
+      assertTrue(undo.getText().startsWith("Undo Set "), undo.getText());
+      assertTrue(undo.getText().toLowerCase().contains("cut slope"), undo.getText());
+      undo.doClick(0);
+    }
+  }
+
+  private static void moveAreaAndCheckHistory(Opened opened) throws Exception {
+    var view = opened.view();
+    var inspector = edt(view::elementInspector);
+    var shapes = edt(view::shapesForTest);
+    var shape =
+        waitFor(
+            () -> currentGradeMembers(opened) ? shapes.currentShape().orElse(null) : null,
+            "the current shape of the rebuilt Inspector");
+    var span = ((MemberValue.BoxValue) shape.value()).span();
+    var moved = new MemberValue.BoxValue(new Span(eastOf(span.min()), eastOf(span.max())));
+    var done = new CompletableFuture<String>();
+    SwingUtilities.invokeAndWait(() ->
+        inspector.commit(
+            shape.id().member(),
+            (MemberValue) shapes.withValue(shape.id(), moved),
+            done::complete));
+    assertNull(done.get(30, TimeUnit.SECONDS));
+    assertEquals("Undo Move Area 1", edt(() -> view.historyActionName(false, inspector)));
+  }
+
+  private static Point eastOf(Point point) {
+    return new Point(point.x() + 1, point.y(), point.z());
+  }
+
+  private static void enterSlope(JTextField field, String value) {
+    field.setText(value);
+    field.postActionEvent();
+  }
+
+  private static JTextField currentSlopeField(Opened opened) {
+    if (!currentGradeMembers(opened)) return null;
+    return find(opened.view().elementInspector(), CUT_SLOPE) instanceof JTextField field
+            && field.isEnabled()
+        ? field
+        : null;
+  }
+
+  private static boolean currentGradeMembers(Opened opened) {
+    var engine = opened.engine();
+    var selected = opened.view().elementInspector().currentMembers();
+    if (selected == null || selected.readOnly() || engine.checkingDesign()) return false;
+    var members = selected.members();
+    return "grade".equals(members.element().name())
+        && engine.elementsSnapshot().filter(members.retained().snapshot()::equals).isPresent()
+        && members.retained().versions().equals(engine.fileVersions());
   }
 
   @Test
@@ -280,29 +297,31 @@ class UndoRealWorkspaceTest {
           floor  =   -60 # Keep the bowl floor aligned.
         }
         """;
-    var view = openEarthworks(bowl);
+    var opened = openEarthworks(bowl, Theme.DARK, null, null);
+    var view = opened.view();
     try (var focus = new DesignEditUndoTest.Focus()) {
       SwingUtilities.invokeAndWait(() -> view.reveal("basin"));
       var initial = awaitFloor(view, "-60");
       String original = edt(() -> source(view).getText());
       assertTrue(original.endsWith(bowl));
       String changed = original.replace("floor  =   -60", "floor  =   -61");
-      SwingUtilities.invokeAndWait(() -> {
-        initial.setText("-61");
-        initial.postActionEvent();
-      });
-      waitUntil(() -> changed.equals(edt(() -> source(view).getText())), "new bowl floor source");
+      var source = edt(() -> source(view));
+      awaitText(
+          source,
+          changed::equals,
+          () -> {
+            initial.setText("-61");
+            initial.postActionEvent();
+          },
+          "new bowl floor source");
       var committed = awaitFloor(view, "-61");
-      SwingUtilities.invokeAndWait(() -> focus.press(committed, "edit.undo"));
-      waitUntil(() -> original.equals(edt(() -> source(view).getText())), "bowl floor undo");
+      awaitText(
+          source, original::equals, () -> focus.press(committed, "edit.undo"), "bowl floor undo");
       var undone = awaitFloor(view, "-60");
       DesignEditUndoTest.awaitAction(view, "edit.redo-workspace-edit");
-      SwingUtilities.invokeAndWait(() -> focus.press(undone, "edit.redo"));
-      waitUntil(() -> changed.equals(edt(() -> source(view).getText())), "bowl floor redo");
+      awaitText(source, changed::equals, () -> focus.press(undone, "edit.redo"), "bowl floor redo");
       awaitFloor(view, "-61");
-      SwingUtilities.invokeAndWait(() -> view.run("file.save"));
-      var file = temporary.resolve("earthworks/grade.ae");
-      waitUntil(() -> changed.equals(Files.readString(file)), "saved bowl floor");
+      assertEquals(changed, save(opened), "saved bowl floor");
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -311,194 +330,264 @@ class UndoRealWorkspaceTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   void delayedPrintExplainsTheWaitAndRetryWritesOnce(Theme theme) throws Exception {
-    var engineGate = new DelayedWorkspacePrint(temporary);
+    var gate = new DelayedWorkspacePrint(temporary);
     var clock = new ManualEngineTimer();
-    var opened = openEarthworks("", theme, engineGate, clock);
+    var opened = openEarthworks("", theme, gate, clock);
     var view = opened.view();
     try (var focus = new DesignEditUndoTest.Focus()) {
       SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
       var inspector = edt(view::elementInspector);
       var saving = new ManualSaveClock();
       SwingUtilities.invokeAndWait(() -> inspector.useSaveClock(saving));
-      var file = temporary.resolve("earthworks/grade.ae");
-      String original = Files.readString(file);
-      String originalSource = edt(() -> source(view).getText());
-      waitFor(
-          () -> {
-            var selected = inspector.currentMembers();
-            if (selected == null
-                || selected.readOnly()
-                || opened.engine().checkingDesign()
-                || opened
-                    .engine()
-                    .elementsSnapshot()
-                    .filter(selected.members().retained().snapshot()::equals)
-                    .isEmpty()
-                || !(find(inspector, "field-cut_slope") instanceof JTextField field)) return null;
-            field.setText("3/4");
-            focus.focus(field);
-            long started = System.nanoTime();
-            field.postActionEvent();
-            assertNull(find(inspector, "inspectorSavingEdit"), "Do not flash on fast edits");
-            return started;
-          },
-          "editable cut slope field of the current design");
-      waitUntil(() -> engineGate.ready(1), "first print held after the real engine replied");
-      captureSaving(
-          saving,
-          inspector,
-          "inspectorSavingEdit",
-          "inspector-edit",
-          theme,
-          new Dimension(480, 660));
-      if (theme == Theme.HIGH_CONTRAST) {
-        // Past the engine client's request timeout, which outlives the engine's compile limit.
-        clock.advance(Duration.ofSeconds(151));
-        waitUntil(() -> engineGate.cancelled(1), "Studio to cancel the timed-out print");
-      } else if (theme == Theme.DARK) {
-        waitUntil(
-            () -> edt(() -> view.unavailableReason("inspector.redraw") == null),
-            "the selected area's redraw action");
-        SwingUtilities.invokeAndWait(() -> {
-          var preview = view.view3dPane();
-          preview.setMode(ViewMode.PLAN);
-          var canvas = preview.sliceView();
-          view.run("inspector.redraw");
-          assertNull(view.unavailableReason("tools.cancel"));
-          pressEscape(focus, canvas);
-          assertNotNull(
-              view.unavailableReason("tools.cancel"), "Escape in the preview cancels the drawing");
-          assertTrue(cancelButton(inspector).isVisible(), "The slope is still saving");
-          view.run("inspector.redraw");
-          assertNull(view.unavailableReason("tools.cancel"));
-          var savingField = (JTextField) find(inspector, "field-cut_slope");
-          savingField.setText("4/5");
-          pressEscape(focus, savingField);
-          assertEquals("3/4", savingField.getText());
-          assertTrue(cancelButton(inspector).isVisible(), "Reverting typing does not cancel");
-          pressEscape(focus, savingField);
-          assertNull(
-              view.unavailableReason("tools.cancel"),
-              "Escape in the field leaves the drawing active");
-          pressEscape(focus, canvas);
-          assertNotNull(view.unavailableReason("tools.cancel"));
-        });
-        waitUntil(() -> engineGate.cancelled(1), "Escape cancels the Inspector print");
-      } else {
-        SwingUtilities.invokeAndWait(() -> {
-          assertEquals("3/4", ((JTextField) find(inspector, "field-cut_slope")).getText());
-        });
-        engineGate.fail(1);
-      }
-      var retry =
-          waitFor(
-              () ->
-                  (JButton)
-                      find(
-                          inspector,
-                          component ->
-                              component instanceof JButton button
-                                  && "inspector.retry-edit".equals(button.getActionCommand())),
-              "Inspector retry after print failure");
-      assertEquals("Retry", edt(retry::getText));
-      assertEquals("3/4", edt(() -> ((JTextField) find(inspector, "field-cut_slope")).getText()));
-      var problem =
-          edt(() ->
-              (JTextArea)
-                  find(
-                      SwingUtilities.getAncestorOfClass(DesignMessagePanel.class, retry),
-                      "designMessageText"));
-      assertTrue(edt(problem::getText).contains("wasn’t saved."));
-      if (theme == Theme.HIGH_CONTRAST)
-        assertTrue(edt(problem::getText).contains("The engine didn’t answer in time."));
-      if (theme == Theme.DARK)
-        assertTrue(edt(problem::getText).contains("You cancelled the edit."));
-      ReviewScreenshotTest.shoot("inspector-save-retry", theme, inspector, new Dimension(480, 660));
-      engineGate.release(1);
-      waitUntil(() -> engineGate.published(1), "late print reply released");
-      opened.engine().request("ae/elements", null).get(15, TimeUnit.SECONDS);
-      assertEquals(original, Files.readString(file));
-      assertEquals(originalSource, edt(() -> source(view).getText()));
-      SwingUtilities.invokeAndWait(() -> {
-        retry.doClick(0);
-        retry.doClick(0);
-      });
-      waitUntil(
-          () -> edt(() -> source(view).getText()).contains("cut_slope = 3/4"), "retried slope");
-      waitUntil(
-          () -> edt(() -> messageText(view)).startsWith("Cut slope updated."), "slope saved once");
-      assertEquals(2, engineGate.requests());
-      SwingUtilities.invokeAndWait(() -> view.run("file.save"));
-      waitUntil(() -> Files.readString(file).contains("cut_slope = 3/4"), "slope saved to disk");
-      var link = edt(() -> statusUndo(view));
-      SwingUtilities.invokeAndWait(() -> link.doClick(0));
-      waitUntil(
-          () -> originalSource.equals(edt(() -> source(view).getText())), "one undo of retry");
-      assertFalse(edt(link::isVisible));
-
-      String beforeGrip = Files.readString(file);
-      var pad = new ShapeId("pads", 0, "box");
-      var shapes = edt(view::shapesForTest);
-      var preview = edt(view::view3dPane);
-      var canvas = edt(preview::sliceView);
-      waitUntil(
-          () ->
-              edt(() -> {
-                var loaded = inspector.currentMembers();
-                return loaded != null
-                    && shapes.contains(pad)
-                    && loaded.members().members().stream()
-                        .filter(member -> member.name().equals("cut_slope"))
-                        .allMatch(member ->
-                            member.written().stream()
-                                .noneMatch(value -> "3/4".equals(value.value().toJson())));
-              }),
-          "the undone settings and pad grips");
-      SwingUtilities.invokeAndWait(() -> {
-        shapes.select(pad, view);
-        preview.setMode(ViewMode.PLAN);
-        layout(view);
-        focus.focus(canvas);
-        drag(canvas, canvas.shapePixel(8, -60, 8), canvas.shapePixel(9, -60, 8));
-      });
-      waitUntil(() -> engineGate.ready(3), "grip print held after the real engine replied");
-      captureSaving(
-          saving, preview, "previewSavingEdit", "preview-edit", theme, new Dimension(740, 400));
-      SwingUtilities.invokeAndWait(() -> cancelButton(preview).doClick(0));
-      waitUntil(() -> engineGate.cancelled(3), "Cancel sends a preview print cancellation");
-      var gripRetry =
-          waitFor(
-              () ->
-                  find(preview, "previewRetryEdit") instanceof JButton button && button.isVisible()
-                      ? button
-                      : null,
-              "preview retry after print failure");
-      assertTrue(edt(() -> progress(preview, "previewSavingEdit")).contains("wasn’t saved."));
-      assertTrue(
-          edt(() -> progress(preview, "previewSavingEdit")).contains("You cancelled the edit."));
-      assertEquals(originalSource, edt(() -> source(view).getText()));
-      ReviewScreenshotTest.shoot("preview-save-retry", theme, preview, new Dimension(740, 400));
-      engineGate.release(3);
-      waitUntil(() -> engineGate.published(3), "late grip print reply released");
-      opened.engine().request("ae/elements", null).get(15, TimeUnit.SECONDS);
-      assertEquals(beforeGrip, Files.readString(file));
-      assertEquals(originalSource, edt(() -> source(view).getText()));
-      SwingUtilities.invokeAndWait(() -> {
-        gripRetry.doClick(0);
-        gripRetry.doClick(0);
-      });
-      String resized = originalSource.replace("max = [7, -56, 7]", "max = [8, -56, 7]");
-      assertNotEquals(originalSource, resized);
-      waitUntil(() -> resized.equals(edt(() -> source(view).getText())), "retried grip");
-      waitUntil(() -> edt(link::isVisible), "grip is saved once");
-      assertEquals(4, engineGate.requests());
-      SwingUtilities.invokeAndWait(() -> view.run("file.save"));
-      waitUntil(() -> resized.equals(Files.readString(file)), "grip saved to disk");
-      SwingUtilities.invokeAndWait(() -> link.doClick(0));
-      waitUntil(
-          () -> originalSource.equals(edt(() -> source(view).getText())), "one undo of grip retry");
+      var original =
+          new OriginalDesign(Files.readString(opened.file()), edt(() -> source(view).getText()));
+      var scenario = new DelayedEdits(opened, gate, theme, focus, saving);
+      retryInspectorEdit(scenario, clock, original);
+      retryGripEdit(scenario, original.buffer());
     } finally {
-      SwingUtilities.invokeAndWait(view::dispose);
+      closeEarthworks(view, clock);
+    }
+  }
+
+  private record OriginalDesign(String disk, String buffer) {}
+
+  private record DelayedEdits(
+      Opened opened,
+      DelayedWorkspacePrint gate,
+      Theme theme,
+      DesignEditUndoTest.Focus focus,
+      ManualSaveClock saving) {
+    WorkspaceView view() {
+      return opened.view();
+    }
+  }
+
+  private void retryInspectorEdit(
+      DelayedEdits scenario, ManualEngineTimer clock, OriginalDesign original) throws Exception {
+    var opened = scenario.opened();
+    var view = opened.view();
+    var inspector = edt(view::elementInspector);
+    var source = edt(() -> source(view));
+    var field =
+        waitFor(() -> currentSlopeField(opened), "editable cut slope field of the current design");
+    SwingUtilities.invokeAndWait(() -> {
+      field.setText("3/4");
+      scenario.focus().focus(field);
+      field.postActionEvent();
+      assertNull(find(inspector, "inspectorSavingEdit"), "Do not flash on fast edits");
+    });
+    awaitPrint(() -> scenario.gate().ready(1), "first print held after the real engine replied");
+    var size = new Dimension(480, 660);
+    captureSaving(
+        scenario.saving(),
+        inspector,
+        "inspectorSavingEdit",
+        "inspector-edit",
+        scenario.theme(),
+        size);
+    interruptInspectorPrint(scenario, inspector, clock);
+
+    var retry =
+        waitFor(
+            () ->
+                (JButton)
+                    find(
+                        inspector,
+                        component ->
+                            component instanceof JButton button
+                                && "inspector.retry-edit".equals(button.getActionCommand())),
+            "Inspector retry after print failure");
+    assertEquals("Retry", edt(retry::getText));
+    assertEquals("3/4", edt(() -> ((JTextField) find(inspector, CUT_SLOPE)).getText()));
+    var problem =
+        edt(() ->
+            (JTextArea)
+                find(
+                    SwingUtilities.getAncestorOfClass(DesignMessagePanel.class, retry),
+                    "designMessageText"));
+    var message = edt(problem::getText);
+    assertTrue(message.contains("wasn’t saved."), message);
+    if (scenario.theme() == Theme.HIGH_CONTRAST)
+      assertTrue(message.contains("The engine didn’t answer in time."), message);
+    if (scenario.theme() == Theme.DARK)
+      assertTrue(message.contains("You cancelled the edit."), message);
+    ReviewScreenshotTest.shoot("inspector-save-retry", scenario.theme(), inspector, size);
+    releaseLateReply(scenario, 1, original);
+
+    awaitText(
+        source,
+        text -> text.contains("cut_slope = 3/4"),
+        () -> clickRetryTwice(retry),
+        "the retried slope");
+    awaitState(() -> messageText(view).startsWith("Cut slope updated."), "slope saved once", 30);
+    assertEquals(2, scenario.gate().requests());
+    assertTrue(save(opened).contains("cut_slope = 3/4"), "slope saved to disk");
+    var link = edt(() -> statusUndo(view));
+    undoFromStatusLink(opened, source, link, original.buffer(), "one undo of retry");
+  }
+
+  private void interruptInspectorPrint(
+      DelayedEdits scenario, ElementInspector inspector, ManualEngineTimer clock) throws Exception {
+    var view = scenario.view();
+    switch (scenario.theme()) {
+      case HIGH_CONTRAST -> {
+        // The client deadline outlives the engine's compile limit.
+        clock.advance(Duration.ofSeconds(151));
+        awaitPrint(() -> scenario.gate().cancelled(1), "Studio to cancel the timed-out print");
+      }
+      case DARK -> {
+        awaitState(
+            () -> view.unavailableReason("inspector.redraw") == null,
+            "the selected area's redraw action",
+            30);
+        SwingUtilities.invokeAndWait(
+            () -> escapeWhileSlopeIsSaving(view, inspector, scenario.focus()));
+        awaitPrint(() -> scenario.gate().cancelled(1), "Escape to cancel the Inspector print");
+      }
+      default -> {
+        assertEquals("3/4", edt(() -> ((JTextField) find(inspector, CUT_SLOPE)).getText()));
+        scenario.gate().fail(1);
+      }
+    }
+  }
+
+  private static void escapeWhileSlopeIsSaving(
+      WorkspaceView view, ElementInspector inspector, DesignEditUndoTest.Focus focus) {
+    var preview = view.view3dPane();
+    preview.setMode(ViewMode.PLAN);
+    var canvas = preview.sliceView();
+    view.run("inspector.redraw");
+    assertNull(view.unavailableReason("tools.cancel"));
+    pressEscape(focus, canvas);
+    assertNotNull(
+        view.unavailableReason("tools.cancel"), "Escape in the preview cancels the drawing");
+    assertTrue(cancelButton(inspector).isVisible(), "The slope is still saving");
+    view.run("inspector.redraw");
+    assertNull(view.unavailableReason("tools.cancel"));
+    var field = (JTextField) find(inspector, CUT_SLOPE);
+    field.setText("4/5");
+    pressEscape(focus, field);
+    assertEquals("3/4", field.getText());
+    assertTrue(cancelButton(inspector).isVisible(), "Reverting typing does not cancel");
+    pressEscape(focus, field);
+    assertNull(
+        view.unavailableReason("tools.cancel"), "Escape in the field leaves the drawing active");
+    pressEscape(focus, canvas);
+    assertNotNull(view.unavailableReason("tools.cancel"));
+  }
+
+  private void retryGripEdit(DelayedEdits scenario, String original) throws Exception {
+    var opened = scenario.opened();
+    var view = opened.view();
+    var source = edt(() -> source(view));
+    var preview = edt(view::view3dPane);
+    var beforeGrip = new OriginalDesign(Files.readString(opened.file()), original);
+    startGripEdit(scenario);
+    awaitPrint(() -> scenario.gate().ready(3), "grip print held after the real engine replied");
+    var size = new Dimension(740, 400);
+    captureSaving(
+        scenario.saving(), preview, "previewSavingEdit", "preview-edit", scenario.theme(), size);
+    SwingUtilities.invokeAndWait(() -> cancelButton(preview).doClick(0));
+    awaitPrint(() -> scenario.gate().cancelled(3), "Cancel to send a preview print cancellation");
+    var retry =
+        waitFor(
+            () ->
+                find(preview, "previewRetryEdit") instanceof JButton button && button.isVisible()
+                    ? button
+                    : null,
+            "preview retry after print failure");
+    var message = edt(() -> progress(preview, "previewSavingEdit"));
+    assertTrue(message.contains("wasn’t saved."), message);
+    assertTrue(message.contains("You cancelled the edit."), message);
+    assertEquals(original, edt(source::getText));
+    ReviewScreenshotTest.shoot("preview-save-retry", scenario.theme(), preview, size);
+    releaseLateReply(scenario, 3, beforeGrip);
+
+    String resized = original.replace("max = [7, -56, 7]", "max = [8, -56, 7]");
+    assertNotEquals(original, resized);
+    awaitText(source, resized::equals, () -> clickRetryTwice(retry), "the retried grip");
+    var link = edt(() -> statusUndo(view));
+    awaitState(link::isVisible, "grip is saved once", 30);
+    assertEquals(4, scenario.gate().requests());
+    assertEquals(resized, save(opened), "grip saved to disk");
+    awaitText(source, original::equals, () -> link.doClick(0), "one undo of grip retry");
+  }
+
+  private static void startGripEdit(DelayedEdits scenario) throws Exception {
+    var view = scenario.view();
+    var inspector = edt(view::elementInspector);
+    var pad = new ShapeId("pads", 0, "box");
+    var shapes = edt(view::shapesForTest);
+    var preview = edt(view::view3dPane);
+    var canvas = edt(preview::sliceView);
+    awaitState(
+        () -> {
+          var loaded = inspector.currentMembers();
+          return currentGradeMembers(scenario.opened())
+              && shapes.contains(pad)
+              && loaded.members().members().stream()
+                  .filter(member -> member.name().equals("cut_slope"))
+                  .allMatch(member ->
+                      member.written().stream()
+                          .noneMatch(value -> "3/4".equals(value.value().toJson())));
+        },
+        "the undone settings and pad grips",
+        30);
+    SwingUtilities.invokeAndWait(() -> {
+      shapes.select(pad, view);
+      preview.setMode(ViewMode.PLAN);
+      layout(view);
+      scenario.focus().focus(canvas);
+      drag(canvas, canvas.shapePixel(8, -60, 8), canvas.shapePixel(9, -60, 8));
+    });
+  }
+
+  private void releaseLateReply(DelayedEdits scenario, int request, OriginalDesign original)
+      throws Exception {
+    scenario.gate().release(request);
+    awaitPrint(() -> scenario.gate().published(request), "late print reply " + request);
+    // A later RPC proves the client read the released reply before the no-write assertions.
+    scenario.opened().engine().request("ae/elements", null).get(15, TimeUnit.SECONDS);
+    DesignEditUndoTest.awaitIdle(scenario.opened().operations());
+    assertEquals(original.disk(), Files.readString(scenario.opened().file()), "late reply on disk");
+    assertEquals(
+        original.buffer(), edt(() -> source(scenario.view()).getText()), "late reply in the tab");
+  }
+
+  private static void undoFromStatusLink(
+      Opened opened, RSyntaxTextArea source, AbstractButton link, String restored, String expected)
+      throws Exception {
+    awaitText(source, restored::equals, () -> link.doClick(0), expected);
+    // The document publishes inside the replay. The status link clears when replay finishes.
+    DesignEditUndoTest.awaitIdle(opened.operations());
+    assertFalse(edt(link::isVisible), "The link goes with the message it undid.");
+  }
+
+  private static void clickRetryTwice(AbstractButton retry) {
+    retry.doClick(0);
+    retry.doClick(0);
+  }
+
+  private static String save(Opened opened) throws Exception {
+    SwingUtilities.invokeAndWait(() -> opened.view().run("file.save"));
+    DesignEditUndoTest.awaitIdle(opened.operations());
+    return Files.readString(opened.file());
+  }
+
+  private void awaitPrint(Callable<Boolean> published, String expected) throws Exception {
+    // The proxy writes marker files after forwarding the corresponding RPC.
+    try (var watch = temporary.getFileSystem().newWatchService()) {
+      temporary.register(watch, StandardWatchEventKinds.ENTRY_CREATE);
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+      while (!published.call()) {
+        var key = watch.poll(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+        if (key == null) {
+          assertTrue(published.call(), "Timed out waiting for " + expected);
+          return;
+        }
+        key.pollEvents();
+        assertTrue(key.reset(), "Lost the print proxy's marker directory");
+      }
     }
   }
 
@@ -511,14 +600,15 @@ class UndoRealWorkspaceTest {
       Dimension size)
       throws Exception {
     clock.advance(Duration.ofSeconds(1));
-    waitUntil(() -> edt(() -> progress(pane, name)).equals("Saving…"), screenshot + " saving");
+    awaitState(() -> progress(pane, name).equals("Saving…"), screenshot + " saving", 30);
     var cancel = edt(() -> cancelButton(pane));
     assertTrue(cancel == null || !edt(cancel::isVisible), "Only slow engine waits are cancellable");
     ReviewScreenshotTest.shoot(screenshot + "-saving", theme, pane, size);
     clock.advance(Duration.ofSeconds(9));
-    waitUntil(
-        () -> edt(() -> progress(pane, name)).equals("Still saving: the engine is busy."),
-        screenshot + " still saving");
+    awaitState(
+        () -> progress(pane, name).equals("Still saving: the engine is busy."),
+        screenshot + " still saving",
+        30);
     var slowCancel = edt(() -> cancelButton(pane));
     assertNotNull(slowCancel);
     assertEquals("Cancel", edt(slowCancel::getText));
@@ -559,54 +649,26 @@ class UndoRealWorkspaceTest {
     return openEarthworks(extraDesign, Theme.DARK, null, null).view();
   }
 
-  private record Opened(WorkspaceView view, LanguageServerSession engine) {}
+  private record Opened(
+      WorkspaceView view, LanguageServerSession engine, Path file, SessionOperations operations) {}
 
   /// @param clock the engine's deadlines, or null for wall time
   private Opened openEarthworks(
       String extraDesign, Theme theme, DelayedWorkspacePrint gate, ManualEngineTimer clock)
       throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
     var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to drive a real workspace");
-    var site = temporary.toRealPath().resolve("earthworks");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    if (!extraDesign.isEmpty())
-      Files.writeString(
-          site.resolve("grade.ae"), extraDesign, java.nio.file.StandardOpenOption.APPEND);
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var state = Files.createDirectories(temporary.resolve("earthworks-state"));
-    Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        state
-            .resolve("extension-consent")
-            .resolve(((String) pins.get("earthworks")).substring(7) + ".decision"),
-        "allowed\n");
-    var model = clock == null ? DemoSite.openLocal(site) : DemoSite.openLocal(site, clock.timers());
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(model.root(), true);
-    preferences.setEnginePath(gate == null ? ae : gate.launcher(ae));
+        EarthworksWorkspaceFixture.copyTo(
+            temporary.resolve("earthworks"), temporary.resolve("earthworks-state"));
+    var file = fixture.site().resolve(GRADE);
+    if (!extraDesign.isEmpty()) Files.writeString(file, extraDesign, StandardOpenOption.APPEND);
+    var model =
+        clock == null
+            ? DemoSite.openLocal(fixture.site())
+            : DemoSite.openLocal(fixture.site(), clock.timers());
     var engine = (LanguageServerSession) model.lsp();
-    var view =
-        edt(() -> {
-          StudioTheme.install(theme);
-          return new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
-        });
+    var operations = new SessionOperations();
+    var launcher = gate == null ? fixture.executable() : gate.launcher(fixture.executable());
+    var view = fixture.open(theme, model, launcher, operations);
     try {
       SwingUtilities.invokeAndWait(() -> {
         view.setSize(new Dimension(1440, 900));
@@ -614,27 +676,32 @@ class UndoRealWorkspaceTest {
       });
       WorkspaceTestSupport.awaitLoaded(view);
       edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-      while (engine.state() != LanguageServer.State.READY
-          && engine.state() != LanguageServer.State.PAUSED) {
-        assertTrue(System.nanoTime() < deadline, "The engine did not start: " + engine.state());
-        Thread.sleep(50);
-      }
-      engine
-          .setContext(
-              LanguageContext.Change.select(selector(site.resolve(".ae/snapshots"))),
-              LanguageContext.Change.select(selector(site.resolve(".ae/registry"))))
-          .get(60, TimeUnit.SECONDS);
-      while (engine.elements().stream().noneMatch(e -> e.name().equals("grade"))) {
-        assertTrue(System.nanoTime() < deadline, "The engine did not publish grade.");
-        Thread.sleep(50);
-      }
-      return new Opened(view, engine);
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(GRADE, 1, 1));
+      fixture.selectStoredInputs(engine);
+      EngineWaits.await(
+          engine,
+          () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+          "the engine to publish grade");
+      awaitState(
+          () -> GRADE.equals(view.editorPanel().currentFile()), "grade.ae in the editor", 30);
+      return new Opened(view, engine, file, operations);
     } catch (Exception | Error failure) {
-      SwingUtilities.invokeAndWait(view::dispose);
+      try {
+        closeEarthworks(view, clock);
+      } catch (Exception | Error cleanup) {
+        failure.addSuppressed(cleanup);
+      }
       throw failure;
     }
+  }
+
+  private static void closeEarthworks(WorkspaceView view, ManualEngineTimer clock)
+      throws Exception {
+    SwingUtilities.invokeAndWait(view::dispose);
+    if (clock == null) return;
+    // The proxy can outlive polite shutdown. Advance the same clock that owns its kill deadline.
+    clock.advance(Duration.ofSeconds(3));
+    assertTrue(LiveLanguageServer.awaitClosed(Duration.ofSeconds(5)), "print proxy shut down");
   }
 
   private static void dragPadAndUndoAroundTyping(WorkspaceView view) throws Exception {
@@ -642,38 +709,45 @@ class UndoRealWorkspaceTest {
     var pad = new ShapeId("pads", 0, "box");
     var preview = edt(view::view3dPane);
     var canvas = edt(preview::sliceView);
-    waitUntil(
-        () -> edt(() -> view.elementInspector().currentMembers() != null && shapes.contains(pad)),
-        "updated grade members");
-    String original = edt(() -> source(view).getText());
+    awaitState(
+        () -> view.elementInspector().currentMembers() != null && shapes.contains(pad),
+        "updated grade members",
+        30);
+    var area = edt(() -> source(view));
+    String original = edt(area::getText);
     String resized = original.replace("max = [7, -56, 7]", "max = [8, -56, 7]");
     assertNotEquals(original, resized, "The fixture starts with an inline pad.");
     try (var focus = new DesignEditUndoTest.Focus()) {
-      SwingUtilities.invokeAndWait(() -> {
-        shapes.select(pad, view);
-        preview.setMode(ViewMode.PLAN);
-        layout(view);
-        focus.focus(canvas);
-        drag(canvas, canvas.shapePixel(8, -60, 8), canvas.shapePixel(9, -60, 8));
-      });
-      waitUntil(
-          () -> resized.equals(edt(() -> source(view).getText())), "pad resize, without reformat");
+      awaitText(
+          area,
+          resized::equals,
+          () -> {
+            shapes.select(pad, view);
+            preview.setMode(ViewMode.PLAN);
+            layout(view);
+            focus.focus(canvas);
+            drag(canvas, canvas.shapePixel(8, -60, 8), canvas.shapePixel(9, -60, 8));
+          },
+          "pad resize, without reformat");
       assertEquals("Undo Resize Pad 1", edt(() -> view.historyActionName(false, canvas)));
       assertTrue(edt(() -> messageText(view)).startsWith("Pad 1 resized."));
       var link = edt(() -> statusUndo(view));
       assertTrue(edt(link::isVisible));
-      SwingUtilities.invokeAndWait(() -> {
-        var source = source(view);
-        source.setCaretPosition(source.getText().indexOf("level = -60"));
-        focus.type(source, ' ');
-        focus.press(canvas, "edit.undo");
-      });
       String typed = original.replace("level = -60", " level = -60");
-      waitUntil(() -> typed.equals(edt(() -> source(view).getText())), "same-line preview undo");
+      awaitText(
+          area,
+          typed::equals,
+          () -> {
+            var source = source(view);
+            source.setCaretPosition(source.getText().indexOf("level = -60"));
+            focus.type(source, ' ');
+            focus.press(canvas, "edit.undo");
+          },
+          "same-line preview undo");
       DesignEditUndoTest.awaitAction(view, "edit.redo-workspace-edit");
-      SwingUtilities.invokeAndWait(() -> focus.press(canvas, "edit.redo"));
       String redone = resized.replace("level = -60", " level = -60");
-      waitUntil(() -> redone.equals(edt(() -> source(view).getText())), "same-line preview redo");
+      awaitText(
+          area, redone::equals, () -> focus.press(canvas, "edit.redo"), "same-line preview redo");
     }
   }
 
@@ -732,7 +806,7 @@ class UndoRealWorkspaceTest {
     return find(root, component -> name.equals(component.getName()));
   }
 
-  private static Component find(Component root, java.util.function.Predicate<Component> matches) {
+  private static Component find(Component root, Predicate<Component> matches) {
     if (matches.test(root)) return root;
     if (root instanceof Container container)
       for (var child : container.getComponents()) {
@@ -742,40 +816,15 @@ class UndoRealWorkspaceTest {
     return null;
   }
 
-  private static <T> T waitFor(java.util.concurrent.Callable<T> find, String what)
-      throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-    while (System.nanoTime() < deadline) {
-      var found = edt(find);
-      if (found != null) return found;
-      Thread.sleep(50);
-    }
-    throw new AssertionError("Never found " + what);
-  }
-
-  private static void waitUntil(java.util.concurrent.Callable<Boolean> condition, String what)
-      throws Exception {
-    waitUntil(condition, what, 30);
-  }
-
-  private static void waitUntil(
-      java.util.concurrent.Callable<Boolean> condition, String what, int seconds) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
-    while (System.nanoTime() < deadline) {
-      if (condition.call()) return;
-      Thread.sleep(50);
-    }
-    throw new AssertionError("Timed out waiting for " + what);
-  }
-
-  private static String selector(Path directory) throws Exception {
-    try (var entries = Files.list(directory)) {
-      return entries
-          .map(path -> path.getFileName().toString())
-          .filter(name -> name.endsWith(".json"))
-          .findFirst()
-          .orElseThrow()
-          .substring(0, 12);
-    }
+  private static <T> T waitFor(Supplier<T> find, String what) throws Exception {
+    var found = new AtomicReference<T>();
+    awaitState(
+        () -> {
+          found.set(find.get());
+          return found.get() != null;
+        },
+        what,
+        30);
+    return found.get();
   }
 }

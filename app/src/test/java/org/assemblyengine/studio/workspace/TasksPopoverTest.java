@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitCompletion;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -15,7 +17,6 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -42,170 +43,191 @@ class TasksPopoverTest {
   @EnumSource(Theme.class)
   void detachedRenderAndCheckKeepTheirOwnProgressActionsAndResult(Theme theme) throws Exception {
     var runs = new LocalCommandRuns();
-    var ready = new CountDownLatch(1);
-    var advance = new CountDownLatch(1);
-    var advanced = new CountDownLatch(1);
-    var finish = new CountDownLatch(1);
-    var cancelled = new AtomicInteger();
-    var commands = renderCommands("south", "section");
-    var entry =
-        runs.submitBatch(
-            "renderAll",
-            commands,
-            new LocalCommandRuns.BatchRun() {
-              public List<Invocation> invocations() {
-                return commands;
-              }
-
-              public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
-                progress.renderProgress(0, commands.getFirst());
-                ready.countDown();
-                await(advance);
-                progress.renderProgress(1, commands.getLast());
-                advanced.countDown();
-                await(finish);
-                return new RenderBatch.Result(
-                    List.of(
-                        new RenderBatch.Child(
-                            commands.getFirst(),
-                            RenderBatch.Status.RENDERED,
-                            new CommandReport("Saved output", "exact first view output", "")),
-                        new RenderBatch.Child(
-                            commands.getLast(),
-                            RenderBatch.Status.STOPPED,
-                            new CommandReport("Cancelled", "", ""))),
-                    true,
-                    false);
-              }
-
-              public void cancel() {
-                cancelled.incrementAndGet();
-              }
-            },
-            20_000,
-            () -> null);
-    var log = new RunLog();
-    var pane = new AtomicReference<RunPane>();
-    var popover = new AtomicReference<TasksPopover>();
-    var screen = new AtomicReference<JComponent>();
-    var size = new AtomicReference<Dimension>();
-    var engineStops = new AtomicInteger();
-    var engine = new LanguageServerSession();
+    var render = new PausedRender(renderCommands("south", "section"));
+    var entry = runs.submitBatch("renderAll", render.invocations(), render, 20_000, () -> null);
     try {
-      await(ready);
-      SwingUtilities.invokeAndWait(() -> {
-        StudioTheme.install(theme);
-        var runPane = new RunPane(log);
-        pane.set(runPane);
-        var tasks =
-            new TasksPopover(
-                site,
-                runs,
-                runPane::showDesignCheck,
-                runPane::showLocalRun,
-                engineStops::incrementAndGet,
-                new javax.swing.JButton("Engine details"));
-        popover.set(tasks);
-        tasks.refresh(false, null, false);
-        assertFalse(tasks.available(), "Foreground work does not appear in background tasks");
-        assertTrue(entry.background());
-        runPane.refreshDesignCheck(true, "station.ae", engine);
-        tasks.refresh(true, "station.ae", true);
-        assertTrue(tasks.available());
-        assertTrue(hasVisibleLabel(tasks.popup(), "2 tasks running"));
-        assertTrue(hasVisibleLabel(tasks.popup(), "0 of 2 views"));
-        assertTrue(hasVisibleLabel(tasks.popup(), "station.ae"));
-        assertTrue(hasVisibleLabel(tasks.control(), "0 of 2 views"));
-
-        var status = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
-        status.setOpaque(false);
-        status.add(tasks.control());
-        var content = Ui.column(StudioTheme.px("space-4"), tasks.popup(), status);
-        StudioTheme.bg(content, "surface-base");
-        screen.set(content);
-      });
-      advance.countDown();
-      await(advanced);
-      SwingUtilities.invokeAndWait(() -> {
-        var tasks = popover.get();
-        assertTrue(hasVisibleLabel(tasks.popup(), "1 of 2 views"));
-        assertTrue(hasVisibleLabel(tasks.popup(), "south ready · section rendering"));
-        assertTrue(hasVisibleLabel(tasks.control(), "1 of 2 views"));
-        assertEquals("Stop", button(tasks.popup(), "tasksCancelLocal").getText());
-        size.set(screen.get().getPreferredSize());
-      });
-      ReviewScreenshotTest.shoot("background-tasks", theme, screen.get(), size.get());
-      SwingUtilities.invokeAndWait(() -> {
-        var tasks = popover.get();
-        button(tasks.popup(), "tasksLocalRun").doClick(0);
-        var render = log.selected();
-        pane.get().flush();
-        assertTrue(hasVisibleLabel(pane.get(), "1 of 2 views"));
-        assertSame(entry, render.localEntry());
-        assertEquals(RunLog.State.RUNNING, render.state());
-        button(tasks.popup(), "tasksDesignRun").doClick(0);
-        assertEquals("Checking design", log.selected().title());
-        assertTrue(log.selected().lines().getFirst().text().contains("station.ae"));
-        button(tasks.popup(), "tasksLocalRun").doClick(0);
-        assertSame(render, log.selected());
-        button(tasks.popup(), "tasksStopEngine").doClick(0);
-        assertEquals(1, engineStops.get());
-        assertFalse(button(tasks.popup(), "tasksStopEngine").isEnabled());
-        assertTrue(hasVisibleLabel(tasks.popup(), "Waiting for the engine to stop"));
-        assertEquals(
-            "Waiting for the engine to stop",
-            button(tasks.popup(), "tasksStopEngine").getToolTipText());
-        assertEquals(0, cancelled.get());
-        // Cancelling is a request, not a completed task. Run retains the output either way.
-        button(tasks.popup(), "tasksCancelLocal").doClick(0);
-        assertEquals(1, cancelled.get());
-        assertFalse(button(tasks.popup(), "tasksCancelLocal").isEnabled());
-        assertTrue(hasVisibleLabel(tasks.popup(), "Waiting for the command to stop"));
-        assertEquals(
-            "Waiting for the command to stop",
-            button(tasks.popup(), "tasksCancelLocal").getToolTipText());
-        assertTrue(tasks.available());
-        assertEquals(RunLog.State.RUNNING, log.selected().state());
-      });
-      ReviewScreenshotTest.shoot("background-tasks-cancelling", theme, screen.get(), size.get());
-      finish.countDown();
-      awaitFinished(entry);
-      SwingUtilities.invokeAndWait(() -> {
-        var tasks = popover.get();
-        var runPane = pane.get();
-        tasks.refresh(true, "station.ae", false);
-        assertTrue(hasVisibleLabel(tasks.popup(), "1 task running"));
-        assertFalse(hasVisibleLabel(tasks.popup(), "1 of 2 views"));
-        runPane.refreshDesignCheck(false, null, engine);
-        var check =
-            log.runs().stream()
-                .filter(run -> run.title().equals("Checking design"))
-                .findFirst()
-                .orElseThrow();
-        assertEquals(RunLog.State.FAILED, check.state());
-        assertEquals(
-            "The engine stopped before it finished checking the design.",
-            check.lines().getLast().text());
-        tasks.refresh(false, null, false);
-        assertFalse(tasks.available());
-        runPane.refreshLocalRuns(runs.backgroundRuns(site));
-        runPane.flush();
-        assertSame(entry, log.selected().localEntry());
-        assertEquals(RunLog.State.CANCELLED, log.selected().state());
-        assertTrue(
-            ((JTextArea) named(runPane, "runLocalOutput"))
-                .getText()
-                .contains("exact first view output"));
-        log.clearFinished();
-        runPane.refreshLocalRuns(runs.backgroundRuns(site));
-        assertTrue(log.runs().stream().noneMatch(run -> run.localEntry() == entry));
-      });
+      await(render.ready);
+      var surface = onEdt(() -> TasksSurface.open(theme, site, runs));
+      try {
+        SwingUtilities.invokeAndWait(() -> surface.showBackgroundTasks(entry));
+        render.advance.countDown();
+        await(render.advanced);
+        var size = onEdt(surface::verifySecondView);
+        ReviewScreenshotTest.shoot("background-tasks", theme, surface.screen(), size);
+        SwingUtilities.invokeAndWait(() -> surface.inspectAndStopTasks(entry, render));
+        ReviewScreenshotTest.shoot("background-tasks-cancelling", theme, surface.screen(), size);
+        render.finish.countDown();
+        awaitCompletion(entry);
+        SwingUtilities.invokeAndWait(() -> surface.verifyFinishedTasks(runs, site, entry));
+      } finally {
+        surface.close();
+      }
     } finally {
-      advance.countDown();
-      finish.countDown();
+      render.advance.countDown();
+      render.finish.countDown();
+    }
+  }
+
+  /// Both checkpoints hold the worker until the popover has observed the corresponding state.
+  private static final class PausedRender implements LocalCommandRuns.BatchRun {
+    private final List<Invocation> commands;
+    private final CountDownLatch ready = new CountDownLatch(1);
+    private final CountDownLatch advance = new CountDownLatch(1);
+    private final CountDownLatch advanced = new CountDownLatch(1);
+    private final CountDownLatch finish = new CountDownLatch(1);
+    private final AtomicInteger cancelled = new AtomicInteger();
+
+    PausedRender(List<Invocation> commands) {
+      this.commands = commands;
+    }
+
+    @Override
+    public List<Invocation> invocations() {
+      return commands;
+    }
+
+    @Override
+    public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
+      progress.renderProgress(0, commands.getFirst());
+      ready.countDown();
+      await(advance);
+      progress.renderProgress(1, commands.getLast());
+      advanced.countDown();
+      await(finish);
+      return new RenderBatch.Result(
+          List.of(
+              new RenderBatch.Child(
+                  commands.getFirst(),
+                  RenderBatch.Status.RENDERED,
+                  new CommandReport("Saved output", "exact first view output", "")),
+              new RenderBatch.Child(
+                  commands.getLast(),
+                  RenderBatch.Status.STOPPED,
+                  new CommandReport("Cancelled", "", ""))),
+          true,
+          false);
+    }
+
+    @Override
+    public void cancel() {
+      cancelled.incrementAndGet();
+    }
+  }
+
+  private record TasksSurface(
+      RunLog log,
+      RunPane pane,
+      TasksPopover tasks,
+      JComponent screen,
+      LanguageServerSession engine,
+      AtomicInteger engineStops) {
+
+    static TasksSurface open(Theme theme, Path site, LocalCommandRuns runs) {
+      StudioTheme.install(theme);
+      var log = new RunLog();
+      var pane = new RunPane(log);
+      var engineStops = new AtomicInteger();
+      var tasks =
+          new TasksPopover(
+              site,
+              runs,
+              pane::showDesignCheck,
+              pane::showLocalRun,
+              engineStops::incrementAndGet,
+              new JButton("Engine details"));
+      var status = new JPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
+      status.setOpaque(false);
+      status.add(tasks.control());
+      var content = Ui.column(StudioTheme.px("space-4"), tasks.popup(), status);
+      StudioTheme.bg(content, "surface-base");
+      return new TasksSurface(log, pane, tasks, content, new LanguageServerSession(), engineStops);
+    }
+
+    void showBackgroundTasks(LocalCommandRuns.Entry entry) {
+      tasks.refresh(false, null, false);
+      assertFalse(tasks.available(), "Foreground work does not appear in background tasks");
+      assertTrue(entry.background());
+      pane.refreshDesignCheck(true, "station.ae", engine);
+      tasks.refresh(true, "station.ae", true);
+      assertTrue(tasks.available());
+      assertTrue(hasVisibleLabel(tasks.popup(), "2 tasks running"));
+      assertTrue(hasVisibleLabel(tasks.popup(), "0 of 2 views"));
+      assertTrue(hasVisibleLabel(tasks.popup(), "station.ae"));
+      assertTrue(hasVisibleLabel(tasks.control(), "0 of 2 views"));
+    }
+
+    Dimension verifySecondView() {
+      assertTrue(hasVisibleLabel(tasks.popup(), "1 of 2 views"));
+      assertTrue(hasVisibleLabel(tasks.popup(), "south ready · section rendering"));
+      assertTrue(hasVisibleLabel(tasks.control(), "1 of 2 views"));
+      assertEquals("Stop", button(tasks.popup(), "tasksCancelLocal").getText());
+      return screen.getPreferredSize();
+    }
+
+    void inspectAndStopTasks(LocalCommandRuns.Entry entry, PausedRender worker) {
+      button(tasks.popup(), "tasksLocalRun").doClick(0);
+      var render = log.selected();
+      pane.flush();
+      assertTrue(hasVisibleLabel(pane, "1 of 2 views"));
+      assertSame(entry, render.localEntry());
+      assertEquals(RunLog.State.RUNNING, render.state());
+      button(tasks.popup(), "tasksDesignRun").doClick(0);
+      assertEquals("Checking design", log.selected().title());
+      assertTrue(log.selected().lines().getFirst().text().contains("station.ae"));
+      button(tasks.popup(), "tasksLocalRun").doClick(0);
+      assertSame(render, log.selected());
+
+      stopTask("tasksStopEngine", "Waiting for the engine to stop");
+      assertEquals(1, engineStops.get());
+      assertEquals(0, worker.cancelled.get());
+      // Cancelling asks the worker to stop. Run retains the output it publishes afterwards.
+      stopTask("tasksCancelLocal", "Waiting for the command to stop");
+      assertEquals(1, worker.cancelled.get());
+      assertTrue(tasks.available());
+      assertEquals(RunLog.State.RUNNING, log.selected().state());
+    }
+
+    private void stopTask(String name, String expected) {
+      var stop = button(tasks.popup(), name);
+      stop.doClick(0);
+      assertFalse(stop.isEnabled());
+      assertTrue(hasVisibleLabel(tasks.popup(), expected));
+      assertEquals(expected, stop.getToolTipText());
+    }
+
+    void verifyFinishedTasks(LocalCommandRuns runs, Path site, LocalCommandRuns.Entry entry) {
+      tasks.refresh(true, "station.ae", false);
+      assertTrue(hasVisibleLabel(tasks.popup(), "1 task running"));
+      assertFalse(hasVisibleLabel(tasks.popup(), "1 of 2 views"));
+      pane.refreshDesignCheck(false, null, engine);
+      var check =
+          log.runs().stream()
+              .filter(run -> run.title().equals("Checking design"))
+              .findFirst()
+              .orElseThrow();
+      assertEquals(RunLog.State.FAILED, check.state());
+      assertEquals(
+          "The engine stopped before it finished checking the design.",
+          check.lines().getLast().text());
+      tasks.refresh(false, null, false);
+      assertFalse(tasks.available());
+      pane.refreshLocalRuns(runs.backgroundRuns(site));
+      pane.flush();
+      assertSame(entry, log.selected().localEntry());
+      assertEquals(RunLog.State.CANCELLED, log.selected().state());
+      assertTrue(
+          ((JTextArea) named(pane, "runLocalOutput"))
+              .getText()
+              .contains("exact first view output"));
+      log.clearFinished();
+      pane.refreshLocalRuns(runs.backgroundRuns(site));
+      assertTrue(log.runs().stream().noneMatch(run -> run.localEntry() == entry));
+    }
+
+    void close() throws Exception {
       SwingUtilities.invokeAndWait(() -> {
-        if (popover.get() != null) popover.get().close();
-        if (pane.get() != null) pane.get().close();
+        tasks.close();
+        pane.close();
         log.dispose();
         engine.close();
       });
@@ -249,7 +271,7 @@ class TasksPopoverTest {
     } finally {
       release.countDown();
     }
-    awaitFinished(entry);
+    awaitCompletion(entry);
     assertFalse(entry.launched());
   }
 
@@ -282,7 +304,7 @@ class TasksPopoverTest {
       } finally {
         finish.countDown();
       }
-      awaitFinished(entry);
+      awaitCompletion(entry);
     }
   }
 
@@ -301,12 +323,6 @@ class TasksPopoverTest {
       Thread.currentThread().interrupt();
       throw new AssertionError(interrupted);
     }
-  }
-
-  private static void awaitFinished(LocalCommandRuns.Entry entry) throws InterruptedException {
-    long timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-    while (entry.running() && System.nanoTime() < timeout) Thread.sleep(5);
-    assertFalse(entry.running());
   }
 
   private static JButton button(Container root, String name) {

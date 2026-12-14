@@ -1,13 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.awt.Component;
-import java.awt.Container;
 import java.awt.Point;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
@@ -15,358 +14,285 @@ import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JComponent;
 import javax.swing.JMenuItem;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
-import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
-import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.theme.Theme;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class EditorLanguageServerTest {
-  @TempDir Path root;
+  private static final Path SITE = Path.of("site.ae");
+  private static final String ORIGINAL = "before\n";
+  private static final String TYPED = "xybefore\n";
+  private static final String FORMATTING = "textDocument/formatting";
+  @TempDir Path temporary;
 
   @Test
   void syncAndGuardFormatting() throws Exception {
-    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
-    Files.writeString(root.resolve("site.ae"), "before\n");
-    Files.writeString(root.resolve("other.ae"), "other\n");
-    var calls = new ArrayList<String>();
-    var replies = new ArrayDeque<CompletableFuture<Object>>();
-    var fallback = new UnavailableLanguageServer();
-    var connectionGeneration = new java.util.concurrent.atomic.AtomicLong();
-    LanguageServer server =
-        (LanguageServer)
-            Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[] {LanguageServer.class},
-                (proxy, method, args) -> {
-                  switch (method.getName()) {
-                    case "openDocument", "changeDocument", "saveDocument", "closeDocument" -> {
-                      calls.add(method.getName() + ":" + (args.length > 1 ? args[1] : args[0]));
-                      return null;
-                    }
-                    case "connectionGeneration" -> {
-                      return connectionGeneration.get();
-                    }
-                    case "request" -> {
-                      calls.add(args[0] + ":" + ((Map<?, ?>) args[1]).get("position"));
-                      var future = new CompletableFuture<Object>();
-                      replies.add(future);
-                      return future;
-                    }
-                    default -> {
-                      return method.invoke(fallback, args);
-                    }
-                  }
-                });
+    var root = Files.createDirectory(temporary.resolve("site")).toRealPath();
+    Files.writeString(root.resolve(SITE), ORIGINAL);
+    var other = Files.writeString(root.resolve("other.ae"), "other\n");
+    var outside = Files.writeString(temporary.resolve("outside.ae"), "outside\n");
+    var server = new ManualLanguageReplies();
     var operations = new SessionOperations();
-    var ref = new AtomicReference<EditorPanel>();
-    var opened = new CountDownLatch(1);
-    SwingUtilities.invokeAndWait(() -> {
-      var panel =
-          new EditorPanel(
-              DemoSite.openLocal(root), ignored -> {}, ignored -> null, operations, server);
-      ref.set(panel);
-      panel.onStateChanged(() -> {
-        if (panel.currentFile() != null) opened.countDown();
-      });
-      panel.open(Path.of("site.ae"));
-    });
-    assertTrue(opened.await(5, TimeUnit.SECONDS));
-    var panel = ref.get();
-    var area = find(panel, RSyntaxTextArea.class);
-    assertNotNull(area);
-    SwingUtilities.invokeAndWait(() -> {
-      area.setCaretPosition(0);
-      area.replaceSelection("x");
-      panel.formatDocument();
-      area.replaceSelection("y");
-    });
-    var edit =
-        List.of(
-            Map.of(
-                "range",
-                Map.of(
-                    "start",
-                    Map.of("line", 0, "character", 0),
-                    "end",
-                    Map.of("line", 1, "character", 0)),
-                "newText",
-                "formatted\n"));
-    replies.remove().complete(edit);
-    SwingUtilities.invokeAndWait(() -> assertEquals("xybefore\n", area.getText()));
-    SwingUtilities.invokeAndWait(() -> {
-      panel.formatDocument();
-      operations.setFormatLocked(true);
-    });
-    replies.remove().complete(edit);
-    SwingUtilities.invokeAndWait(() -> {
-      assertEquals("xybefore\n", area.getText());
-      operations.setFormatLocked(false);
-    });
-    SwingUtilities.invokeAndWait(() -> {
-      panel.formatDocument();
-      area.setEditable(false);
-    });
-    replies.remove().complete(edit);
-    SwingUtilities.invokeAndWait(() -> {
-      assertEquals("xybefore\n", area.getText());
-      area.setEditable(true);
-    });
-    SwingUtilities.invokeAndWait(panel::formatDocument);
-    replies.remove().complete(edit);
-    SwingUtilities.invokeAndWait(() -> {
-      assertEquals("formatted\n", area.getText());
-      area.undoLastAction();
-      assertEquals("xybefore\n", area.getText());
-    });
-    var partial =
-        Map.of(
-            "range",
-            Map.of(
-                "start",
-                Map.of("line", 0, "character", 0),
-                "end",
-                Map.of("line", 0, "character", 1)),
-            "newText",
-            "bad");
-    for (var bad :
-        List.of(
-            List.of(partial),
-            List.of(edit.get(0), edit.get(0)),
-            List.of(
-                Map.of(
-                    "range",
-                    Map.of(
-                        "start",
-                        Map.of("line", 0, "character", 0),
-                        "end",
-                        Map.of("line", 1.5, "character", 0)),
-                    "newText",
-                    "bad")))) {
-      SwingUtilities.invokeAndWait(panel::formatDocument);
-      replies.remove().complete(bad);
-      SwingUtilities.invokeAndWait(() -> assertEquals("xybefore\n", area.getText()));
-    }
-    SwingUtilities.invokeAndWait(() -> area.setText("😀\r\n"));
-    for (int badColumn : List.of(1, 3)) {
-      SwingUtilities.invokeAndWait(panel::formatDocument);
-      replies
-          .remove()
-          .complete(
-              List.of(
-                  Map.of(
-                      "range",
-                      Map.of(
-                          "start",
-                          Map.of("line", 0, "character", 0),
-                          "end",
-                          Map.of("line", 0, "character", badColumn)),
-                      "newText",
-                      "bad")));
-      SwingUtilities.invokeAndWait(() -> assertEquals("😀\r\n", area.getText()));
-    }
-    SwingUtilities.invokeAndWait(() -> area.setText("xybefore\n"));
-    assertTrue(calls.stream().anyMatch(s -> s.equals("openDocument:before\n")));
-    assertTrue(calls.stream().anyMatch(s -> s.equals("changeDocument:xybefore\n")));
-    var shown = new AtomicReference<LanguageServer.Completions>();
-    SwingUtilities.invokeAndWait(() -> {
-      panel.completionDisplayForTest((editor, result) -> shown.set(result));
-      panel.complete();
-      assertNull(shown.get());
-    });
-    replies.remove().complete(List.of(Map.of("label", "example")));
-    SwingUtilities.invokeAndWait(
-        () -> assertEquals("example", shown.get().items().get(0).insert()));
-
-    var delivery = new AtomicReference<Runnable>();
-    var loading = new CountDownLatch(1);
-    SwingUtilities.invokeAndWait(() -> {
-      panel.diagnosticDeliveryForTest(callback -> {
-        delivery.set(callback);
-        loading.countDown();
-      });
-      panel.definition();
-    });
-    replies
-        .remove()
-        .complete(
-            Map.of(
-                "uri",
-                root.toRealPath().resolve("other.ae").toUri().toString(),
-                "range",
-                Map.of(
-                    "start",
-                    Map.of("line", 0, "character", 1),
-                    "end",
-                    Map.of("line", 0, "character", 2))));
-    assertTrue(loading.await(5, TimeUnit.SECONDS));
-    SwingUtilities.invokeAndWait(() -> {
-      area.setCaretPosition(0);
-      delivery.get().run();
-      assertEquals(Path.of("site.ae"), panel.currentFile());
-    });
-    var invalidDelivered = new CountDownLatch(1);
-    SwingUtilities.invokeAndWait(() -> {
-      panel.diagnosticDeliveryForTest(callback -> {
-        delivery.set(callback);
-        invalidDelivered.countDown();
-      });
-      panel.definition();
-    });
-    replies
-        .remove()
-        .complete(
-            Map.of(
-                "uri",
-                root.toRealPath().resolve("other.ae").toUri().toString(),
-                "range",
-                Map.of(
-                    "start",
-                    Map.of("line", 0, "character", 0),
-                    "end",
-                    Map.of("line", 0, "character", 99))));
-    assertTrue(invalidDelivered.await(5, TimeUnit.SECONDS));
-    SwingUtilities.invokeAndWait(() -> {
-      delivery.get().run();
-      assertEquals(Path.of("site.ae"), panel.currentFile());
-    });
-    SwingUtilities.invokeAndWait(panel::definition);
-    replies
-        .remove()
-        .complete(
-            Map.of(
-                "uri",
-                root.toRealPath().resolve("other.ae").toUri().toString(),
-                "range",
-                Map.of(
-                    "start",
-                    Map.of("line", 0.5, "character", 0),
-                    "end",
-                    Map.of("line", 0, "character", 1))));
-    SwingUtilities.invokeAndWait(() -> assertEquals(Path.of("site.ae"), panel.currentFile()));
-    SwingUtilities.invokeAndWait(() -> {
-      panel.languageLocationChoiceForTest(choices -> {
-        connectionGeneration.incrementAndGet();
-        return choices[0];
-      });
-      panel.references();
-    });
-    var place =
-        Map.of(
-            "uri",
-            root.toRealPath().resolve("other.ae").toUri().toString(),
-            "range",
-            Map.of(
-                "start",
-                Map.of("line", 0, "character", 0),
-                "end",
-                Map.of("line", 0, "character", 1)));
-    replies.remove().complete(List.of(place, place));
-    SwingUtilities.invokeAndWait(() -> assertEquals(Path.of("site.ae"), panel.currentFile()));
-
-    var shownReference = new AtomicReference<Object>();
-    SwingUtilities.invokeAndWait(() -> {
-      panel.languageLocationChoiceForTest(choices -> {
-        assertEquals(1, choices.length);
-        var rendered = EditorPanel.languageLocationsList(choices);
-        var row =
-            rendered
-                .getCellRenderer()
-                .getListCellRendererComponent(rendered, choices[0], 0, false, false);
-        assertEquals(
-            "other.ae:1:1",
-            ((javax.swing.JComponent) row).getAccessibleContext().getAccessibleName());
-        shownReference.set(choices[0]);
-        return null;
-      });
-      panel.references();
-    });
-    replies.remove().complete(List.of(place));
-    SwingUtilities.invokeAndWait(() -> {
-      assertNotNull(shownReference.get(), "a single reference still asks before navigating");
-      assertEquals(Path.of("site.ae"), panel.currentFile());
-    });
-    Path outside = Files.createTempFile("studio-outside-", ".ae");
+    var editor = StandaloneEditorFixture.open(root, SITE, operations, server.service());
     try {
-      SwingUtilities.invokeAndWait(panel::definition);
-      replies
-          .remove()
-          .complete(
-              Map.of(
-                  "uri",
-                  outside.toUri().toString(),
-                  "range",
-                  Map.of(
-                      "start",
-                      Map.of("line", 0, "character", 0),
-                      "end",
-                      Map.of("line", 0, "character", 0))));
-      SwingUtilities.invokeAndWait(() -> assertEquals(Path.of("site.ae"), panel.currentFile()));
+      var scenario = new LanguageScenario(editor.panel(), editor.source(), operations, server);
+      scenario.formatOnlyAnUnchangedEditableBuffer();
+      scenario.rejectInvalidFormattingRanges();
+      scenario.showCompletionOnReply();
+      scenario.rejectStaleAndInvalidDefinitions(other, outside);
+      scenario.chooseReferencesOnTheOriginalConnection(other);
+      scenario.useTheContextMenusReplyAtTheClickedPosition(other);
+      scenario.saveAndReportTheBuffer(root);
     } finally {
-      Files.deleteIfExists(outside);
+      editor.close();
     }
-    var contextMenu = new AtomicReference<JPopupMenu>();
-    SwingUtilities.invokeAndWait(() -> {
-      panel.bindActions(
-          new ActionContext() {
-            public void run(String id) {
-              assertEquals("go.hover", id);
-              panel.hover();
-            }
+    assertTrue(server.saw("closeDocument", SITE, null), "closing the editor closes the overlay");
+  }
 
-            public String commandLine(String id) {
-              return null;
-            }
+  private record LanguageScenario(
+      EditorPanel panel,
+      RSyntaxTextArea source,
+      SessionOperations operations,
+      ManualLanguageReplies server) {
 
-            public void status(String text) {}
-          });
-      area.select(0, 4);
-      contextMenu.set(panel.contextMenuAt(panel.selectedEditor(), 2, new Point()));
-    });
-    for (var method : List.of("hover", "definition", "references")) {
+    void formatOnlyAnUnchangedEditableBuffer() throws Exception {
+      var format = formatEdit(range(0, 0, 1, 0), "formatted\n");
+      SwingUtilities.invokeAndWait(() -> {
+        source.setCaretPosition(0);
+        source.replaceSelection("x");
+        panel.formatDocument();
+        source.replaceSelection("y");
+      });
+      reply(FORMATTING, List.of(format));
+      assertText(TYPED, "a reply for old text is ignored");
+
+      SwingUtilities.invokeAndWait(() -> {
+        panel.formatDocument();
+        operations.setFormatLocked(true);
+      });
+      reply(FORMATTING, List.of(format));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(TYPED, source.getText(), "a format lock supersedes the request");
+        operations.setFormatLocked(false);
+        panel.formatDocument();
+        source.setEditable(false);
+      });
+      reply(FORMATTING, List.of(format));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(TYPED, source.getText(), "a read-only source must not change");
+        source.setEditable(true);
+        panel.formatDocument();
+      });
+      SwingTestSignals.awaitText(
+          source,
+          "formatted\n"::equals,
+          () -> server.reply(FORMATTING, List.of(format)),
+          "the full-document formatting edit");
+      SwingUtilities.invokeAndWait(() -> source.undoLastAction());
+      assertText(TYPED, "one undo reverses formatting");
+    }
+
+    void rejectInvalidFormattingRanges() throws Exception {
+      var full = formatEdit(range(0, 0, 1, 0), "formatted\n");
+      rejectFormat(List.of(formatEdit(range(0, 0, 0, 1), "bad")), TYPED, "partial edit");
+      rejectFormat(List.of(full, full), TYPED, "multiple edits");
+      rejectFormat(List.of(formatEdit(range(0, 0, 1.5, 0), "bad")), TYPED, "fractional line");
+
+      var utf16 = "😀\r\n";
+      SwingUtilities.invokeAndWait(() -> source.setText(utf16));
+      rejectFormat(List.of(formatEdit(range(0, 0, 0, 1), "bad")), utf16, "split surrogate");
+      rejectFormat(List.of(formatEdit(range(0, 0, 0, 3), "bad")), utf16, "column inside CRLF");
+      SwingUtilities.invokeAndWait(() -> source.setText(TYPED));
       assertTrue(
-          calls.stream()
-              .anyMatch(s ->
-                  s.startsWith("textDocument/" + method + ":")
-                      && s.contains("character=2")
-                      && s.contains("line=0")));
+          server.saw("openDocument", SITE, ORIGINAL), "the initial buffer reached the server");
+      assertTrue(server.saw("changeDocument", SITE, TYPED), "the typed buffer reached the server");
     }
-    replies.remove().complete(place);
-    replies.remove().complete(List.of());
-    replies.remove().complete(Map.of("contents", Map.of("value", "Member documentation.")));
-    SwingUtilities.invokeAndWait(() -> {
-      var menu = contextMenu.get();
-      assertTrue(item(menu, "go.definition").isEnabled());
-      assertFalse(item(menu, "go.references").isEnabled());
-      assertNotNull(item(menu, "go.references").getToolTipText());
-      var hover = item(menu, "go.hover");
-      assertTrue(hover.isEnabled());
-      hover.doClick();
-      assertEquals(4, area.getCaretPosition());
-      assertEquals(0, area.getSelectionStart());
-      assertTrue(replies.isEmpty(), "The context command should use the reply it already has");
-    });
 
-    var saved = new CountDownLatch(1);
-    SwingUtilities.invokeAndWait(() -> panel.saveCurrent(outcome -> saved.countDown()));
-    assertTrue(saved.await(5, TimeUnit.SECONDS));
-    assertTrue(calls.stream().anyMatch(s -> s.startsWith("saveDocument:")));
-    assertEquals("xybefore\n", Files.readString(root.resolve("site.ae")));
-    SwingUtilities.invokeAndWait(panel::dispose);
-    assertTrue(calls.stream().anyMatch(s -> s.startsWith("closeDocument:")));
+    private void rejectFormat(Object edits, String unchanged, String reason) throws Exception {
+      SwingUtilities.invokeAndWait(panel::formatDocument);
+      reply(FORMATTING, edits);
+      assertText(unchanged, reason);
+    }
+
+    void showCompletionOnReply() throws Exception {
+      var shown = new AtomicReference<LanguageServer.Completions>();
+      SwingUtilities.invokeAndWait(() -> {
+        panel.completionDisplayForTest((editor, result) -> shown.set(result));
+        panel.complete();
+        assertNull(shown.get(), "completion waits for the server");
+      });
+      reply("textDocument/completion", List.of(Map.of("label", "example")));
+      SwingUtilities.invokeAndWait(() -> {
+        var result = shown.get();
+        assertNotNull(result, "the completion reply should be displayed");
+        assertEquals("example", result.items().getFirst().insert());
+      });
+    }
+
+    void rejectStaleAndInvalidDefinitions(Path other, Path outside) throws Exception {
+      SwingUtilities.invokeAndWait(() -> source.setCaretPosition(2));
+      var stale = requestDefinitionLoad(location(other, range(0, 1, 0, 2)));
+      SwingUtilities.invokeAndWait(() -> {
+        source.setCaretPosition(0);
+        stale.run();
+        assertEquals(SITE, panel.currentFile(), "a delayed definition cannot move a new caret");
+      });
+      var invalid = requestDefinitionLoad(location(other, range(0, 0, 0, 99)));
+      SwingUtilities.invokeAndWait(() -> {
+        invalid.run();
+        panel.diagnosticDeliveryForTest(SwingUtilities::invokeLater);
+        assertEquals(SITE, panel.currentFile(), "a range outside the target buffer is refused");
+      });
+
+      rejectDefinition(location(other, range(0.5, 0, 0, 1)), "a fractional line is invalid");
+      rejectDefinition(location(outside, range(0, 0, 0, 0)), "definitions stay within the site");
+    }
+
+    private Runnable requestDefinitionLoad(Map<String, Object> location) throws Exception {
+      var delivery = new CompletableFuture<Runnable>();
+      SwingUtilities.invokeAndWait(() -> {
+        panel.diagnosticDeliveryForTest(delivery::complete);
+        panel.definition();
+      });
+      reply("textDocument/definition", location);
+      return delivery.get(5, TimeUnit.SECONDS);
+    }
+
+    private void rejectDefinition(Map<String, Object> location, String reason) throws Exception {
+      SwingUtilities.invokeAndWait(panel::definition);
+      reply("textDocument/definition", location);
+      SwingUtilities.invokeAndWait(() -> assertEquals(SITE, panel.currentFile(), reason));
+    }
+
+    void chooseReferencesOnTheOriginalConnection(Path other) throws Exception {
+      var place = location(other, range(0, 0, 0, 1));
+      SwingUtilities.invokeAndWait(() -> {
+        panel.languageLocationChoiceForTest(choices -> {
+          server.restartConnection();
+          return choices[0];
+        });
+        panel.references();
+      });
+      reply("textDocument/references", List.of(place, place));
+      SwingUtilities.invokeAndWait(() ->
+          assertEquals(SITE, panel.currentFile(), "the connection changed during the choice"));
+
+      var shown = new AtomicReference<Object>();
+      SwingUtilities.invokeAndWait(() -> {
+        panel.languageLocationChoiceForTest(choices -> {
+          assertEquals(1, choices.length);
+          var rendered = EditorPanel.languageLocationsList(choices);
+          var row =
+              rendered
+                  .getCellRenderer()
+                  .getListCellRendererComponent(rendered, choices[0], 0, false, false);
+          assertEquals(
+              "other.ae:1:1", ((JComponent) row).getAccessibleContext().getAccessibleName());
+          shown.set(choices[0]);
+          return null;
+        });
+        panel.references();
+      });
+      reply("textDocument/references", List.of(place));
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotNull(shown.get(), "a single reference still asks before navigating");
+        assertEquals(SITE, panel.currentFile());
+      });
+    }
+
+    void useTheContextMenusReplyAtTheClickedPosition(Path other) throws Exception {
+      var menu =
+          onEdt(() -> {
+            panel.bindActions(
+                new ActionContext() {
+                  public void run(String id) {
+                    assertEquals("go.hover", id);
+                    panel.hover();
+                  }
+
+                  public String commandLine(String id) {
+                    return null;
+                  }
+
+                  public void status(String text) {}
+                });
+            source.select(0, 4);
+            return panel.contextMenuAt(panel.selectedEditor(), 2, new Point());
+          });
+      SwingUtilities.invokeAndWait(() -> {
+        var replies =
+            Map.of(
+                "textDocument/definition", location(other, range(0, 0, 0, 1)),
+                "textDocument/references", List.of(),
+                "textDocument/hover", Map.of("contents", Map.of("value", "Member documentation.")));
+        var unanswered = new HashSet<>(replies.keySet());
+        while (!unanswered.isEmpty()) {
+          var request = server.takeRequest();
+          assertEquals(position(0, 2), request.params().get("position"), request.method());
+          assertTrue(unanswered.remove(request.method()), "unexpected probe: " + request.method());
+          request.reply().complete(replies.get(request.method()));
+        }
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(item(menu, "go.definition").isEnabled());
+        assertFalse(item(menu, "go.references").isEnabled());
+        assertNotNull(item(menu, "go.references").getToolTipText());
+        var hover = item(menu, "go.hover");
+        assertTrue(hover.isEnabled());
+        hover.doClick(0);
+        assertEquals(4, source.getCaretPosition());
+        assertEquals(0, source.getSelectionStart());
+        assertTrue(server.pending.isEmpty(), "the context command uses the reply it already has");
+      });
+    }
+
+    void saveAndReportTheBuffer(Path root) throws Exception {
+      var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+      SwingUtilities.invokeAndWait(() -> panel.saveCurrent(saved::complete));
+      var outcome = saved.get(5, TimeUnit.SECONDS);
+      assertEquals(SaveResult.SAVED, outcome.result(), outcome.toString());
+      assertTrue(server.saw("saveDocument", SITE, TYPED), "the saved buffer reached the server");
+      assertEquals(TYPED, Files.readString(root.resolve(SITE)));
+    }
+
+    private void assertText(String expected, String reason) throws Exception {
+      SwingUtilities.invokeAndWait(() -> assertEquals(expected, source.getText(), reason));
+    }
+
+    private void reply(String method, Object value) throws Exception {
+      // Completing the request on the EDT queues its handler ahead of the next EDT assertion.
+      SwingUtilities.invokeAndWait(() -> server.reply(method, value));
+    }
+  }
+
+  private static Map<String, Number> position(Number line, int character) {
+    return Map.of("line", line, "character", character);
+  }
+
+  private static Map<String, Object> range(Number fromLine, int from, Number toLine, int to) {
+    return Map.of("start", position(fromLine, from), "end", position(toLine, to));
+  }
+
+  private static Map<String, Object> formatEdit(Map<String, Object> range, String text) {
+    return Map.of("range", range, "newText", text);
+  }
+
+  private static Map<String, Object> location(Path path, Map<String, Object> range) {
+    return Map.of("uri", path.toUri().toString(), "range", range);
   }
 
   private static JMenuItem item(JPopupMenu menu, String id) {
@@ -378,13 +304,60 @@ class EditorLanguageServerTest {
         .orElseThrow();
   }
 
-  private static <T extends Component> T find(Component component, Class<T> type) {
-    if (type.isInstance(component)) return type.cast(component);
-    if (component instanceof Container container)
-      for (var child : container.getComponents()) {
-        var found = find(child, type);
-        if (found != null) return found;
-      }
-    return null;
+  /// Records the editor's traffic on the EDT so replies can be delivered in a deliberate order.
+  private static final class ManualLanguageReplies {
+    private record DocumentEvent(String method, Path file, String text) {}
+
+    private record Request(String method, Map<?, ?> params, CompletableFuture<Object> reply) {}
+
+    private final List<DocumentEvent> documents = new ArrayList<>();
+    private final ArrayDeque<Request> pending = new ArrayDeque<>();
+    private long generation;
+
+    LanguageServer service() {
+      var fallback = new UnavailableLanguageServer();
+      return (LanguageServer)
+          Proxy.newProxyInstance(
+              LanguageServer.class.getClassLoader(),
+              new Class<?>[] {LanguageServer.class},
+              (proxy, method, args) ->
+                  switch (method.getName()) {
+                    case "openDocument", "changeDocument", "saveDocument", "closeDocument" -> {
+                      documents.add(
+                          new DocumentEvent(
+                              method.getName(),
+                              (Path) args[0],
+                              args.length == 2 ? (String) args[1] : null));
+                      yield null;
+                    }
+                    case "connectionGeneration" -> generation;
+                    case "request" -> {
+                      var reply = new CompletableFuture<Object>();
+                      pending.add(new Request((String) args[0], (Map<?, ?>) args[1], reply));
+                      yield reply;
+                    }
+                    default -> method.invoke(fallback, args);
+                  });
+    }
+
+    void restartConnection() {
+      generation++;
+    }
+
+    boolean saw(String method, Path file, String text) throws Exception {
+      return onEdt(() -> documents.contains(new DocumentEvent(method, file, text)));
+    }
+
+    Request takeRequest() {
+      var request = pending.pollFirst();
+      assertNotNull(request, "expected an editor request to the language server");
+      return request;
+    }
+
+    void reply(String method, Object value) {
+      var request = takeRequest();
+      assertEquals(method, request.method(), "language request awaiting a reply");
+      request.reply().complete(value);
+    }
   }
 }

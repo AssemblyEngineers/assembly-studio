@@ -1,67 +1,109 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.stream.Stream;
-import org.assemblyengine.studio.TestEngine;
-import org.assemblyengine.studio.json.Json;
+import java.time.Duration;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.function.UnaryOperator;
+import org.assemblyengine.studio.EarthworksSite;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.EngineWaits;
+import org.assemblyengine.studio.lsp.LanguageContext;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
 
-record EarthworksWorkspaceFixture(Path site, Path engine, String studioModuleDigest) {
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+/// Gives each scenario its own site and consent while using the pinned engine with local inputs.
+record EarthworksWorkspaceFixture(EarthworksSite fixture, StudioPreferences preferences) {
+  static final Path DESIGN = Path.of("grade.ae");
 
-  static EarthworksWorkspaceFixture copyTo(Path destination, String missingFixture)
-      throws IOException {
-    var source =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var engine = TestEngine.earthworksRuntime().resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(engine) && Files.isRegularFile(source.resolve("ae.lock")),
-        missingFixture);
-    try (var files = Files.walk(source)) {
-      for (Path file : files.toList()) {
-        var relative = source.relativize(file);
-        // Jobs and plans belong to the source run. Each workspace starts with its own history.
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = destination.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
+  static EarthworksWorkspaceFixture copy(Path temporary) throws IOException {
+    return copyTo(temporary.resolve("site"), temporary.resolve("state"));
+  }
+
+  static EarthworksWorkspaceFixture copyTo(Path site, Path state) throws IOException {
+    var fixture = EarthworksSite.copyTo(site);
+    return new EarthworksWorkspaceFixture(fixture, fixture.preferences(state));
+  }
+
+  Path site() {
+    return fixture.site();
+  }
+
+  Path executable() {
+    return fixture.engine();
+  }
+
+  WorkspaceView open(Theme theme, DemoSite model) throws Exception {
+    return open(theme, model, executable(), new SessionOperations());
+  }
+
+  WorkspaceView open(Theme theme, DemoSite model, Path launcher, SessionOperations operations)
+      throws Exception {
+    if (!launcher.equals(executable())) preferences.setEnginePath(launcher);
+    return onEdt(() -> {
+      StudioTheme.install(theme);
+      var runs = new MutationRuns();
+      return new WorkspaceView(
+          model,
+          path -> {},
+          changedTheme -> {},
+          null,
+          preferences,
+          runs,
+          new LocalCommandRuns(runs.ownership()),
+          operations);
+    });
+  }
+
+  void selectStoredInputs(LanguageServerSession engine) throws Exception {
+    EngineWaits.awaitResponsive(engine, 60);
+    savedInputs().select(engine);
+  }
+
+  static void awaitGrade(LanguageServerSession engine, int timeoutSeconds)
+      throws InterruptedException {
+    EngineWaits.await(
+        engine,
+        () -> engine.elements().stream().anyMatch(element -> element.name().equals("grade")),
+        Duration.ofSeconds(timeoutSeconds),
+        () -> "The engine did not publish grade");
+  }
+
+  void editDesign(UnaryOperator<String> edit) throws IOException {
+    var design = site().resolve(DESIGN);
+    Files.writeString(design, edit.apply(Files.readString(design)));
+  }
+
+  Inputs savedInputs() throws IOException {
+    return new Inputs(
+        EarthworksSite.selector(site().resolve(".ae/snapshots")),
+        EarthworksSite.selector(site().resolve(".ae/registry")));
+  }
+
+  static String selector(Path file) {
+    return file.getFileName().toString().substring(0, 12);
+  }
+
+  record Inputs(String snapshot, String registry) {
+    void select(LanguageServerSession engine) throws Exception {
+      try {
+        engine
+            .setContext(
+                LanguageContext.Change.select(snapshot), LanguageContext.Change.select(registry))
+            .get(60, TimeUnit.SECONDS);
+      } catch (ExecutionException rejected) {
+        if (rejected.getCause() instanceof ServeRefusal reason)
+          throw new AssertionError(reason.details(), rejected);
+        throw rejected;
       }
-    }
-    var site = destination.toRealPath();
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    return new EarthworksWorkspaceFixture(
-        site, engine, ((String) pins.get("earthworks")).substring("sha256:".length()));
-  }
-
-  static StudioPreferences preferences(Path state, Path site, String consentDigest, Path engine)
-      throws IOException {
-    Files.createDirectories(state);
-    if (consentDigest != null) {
-      var consent = Files.createDirectories(state.resolve("extension-consent"));
-      Files.writeString(consent.resolve(consentDigest + ".decision"), "allowed\n");
-    }
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(site, engine != null);
-    if (engine != null) preferences.setEnginePath(engine);
-    return preferences;
-  }
-
-  static String selector(Path directory) throws IOException {
-    try (Stream<Path> entries = Files.list(directory)) {
-      return entries
-          .map(path -> path.getFileName().toString())
-          .filter(name -> name.endsWith(".json"))
-          .findFirst()
-          .orElseThrow()
-          .substring(0, 12);
     }
   }
 }
