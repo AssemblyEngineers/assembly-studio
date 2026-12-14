@@ -2482,7 +2482,11 @@ final class EditorPanel extends ToolWindow {
   }
 
   void followDisk() {
-    fileOperations.followDisk();
+    fileOperations.followDisk(operations);
+  }
+
+  void refreshOpenFilesFromDisk() {
+    fileOperations.refreshOpenFilesFromDisk(operations);
   }
 
   /// Whether the selected tab has edits and its file changed on disk since, which its banner says.
@@ -2848,6 +2852,10 @@ final class EditorPanel extends ToolWindow {
 
   void saveAll(Consumer<SaveOutcome> done) {
     fileOperations.saveAll(this::dirty, done);
+  }
+
+  void saveAll(CloseSaveApproval approval, Consumer<SaveOutcome> done) {
+    fileOperations.saveAll(this::dirty, approval, done);
   }
 
   void saveDesignFiles(Consumer<SaveOutcome> done) {

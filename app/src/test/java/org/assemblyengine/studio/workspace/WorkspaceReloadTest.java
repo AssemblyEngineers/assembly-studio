@@ -9,8 +9,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -18,12 +22,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class WorkspaceReloadTest {
   @TempDir Path directory;
@@ -684,23 +693,189 @@ class WorkspaceReloadTest {
     }
   }
 
+  private enum WatcherBatch {
+    BEFORE_SAVE,
+    DURING_SAVE
+  }
+
+  @ParameterizedTest
+  @EnumSource(WatcherBatch.class)
+  void watcherBatchAroundSaveReconcilesTheOtherTabAndEngineBuffer(WatcherBatch batch)
+      throws Exception {
+    var savedPath = Path.of("site.ae");
+    var changedPath = Path.of("other.ae");
+    var savedFile = Files.writeString(directory.resolve(savedPath), "original");
+    var changedFile = Files.writeString(directory.resolve(changedPath), "other original");
+    var site = DemoSite.openLocal(directory);
+    var operations = new SessionOperations();
+    var view = workspace(site, operations);
+    var panel = view.editorPanel();
+    var opened = new CountDownLatch(1);
+    var reloaded = new CountDownLatch(1);
+    var deliveries = new LinkedBlockingQueue<Runnable>();
+    var external = "replaced outside Studio";
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        area(panel).setText("saved edit");
+        panel.onStateChanged(() -> {
+          if (!panel.isBusy() && changedPath.equals(panel.currentFile())) opened.countDown();
+          if (changedPath.equals(panel.currentFile()) && external.equals(area(panel).getText()))
+            reloaded.countDown();
+        });
+        panel.open(changedPath);
+      });
+      assertTrue(opened.await(5, TimeUnit.SECONDS));
+      if (batch == WatcherBatch.BEFORE_SAVE) Files.writeString(changedFile, "staged disk text");
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals("other original", area(panel).getText());
+        assertTrue(panel.selectPath(savedPath));
+        panel.saveDeliveryForTest(deliveries::add);
+        // The watcher uses followDisk. In this case the read is queued before the save, and
+        // its EDT delivery sees the save in progress.
+        if (batch == WatcherBatch.BEFORE_SAVE) panel.followDisk();
+        view.run("file.save");
+        assertTrue(panel.selectPath(changedPath));
+      });
+      var delivery = deliveries.poll(5, TimeUnit.SECONDS);
+      assertNotNull(delivery);
+      Files.writeString(changedFile, external);
+
+      // Another window's write can keep the session reserved after this editor finishes saving.
+      var otherWrite = ExtensionUiFixture.edt(operations::begin);
+      try {
+        SwingUtilities.invokeAndWait(() -> {
+          assertTrue(panel.isBusy());
+          if (batch == WatcherBatch.DURING_SAVE) panel.followDisk();
+          assertEquals("other original", area(panel).getText());
+          delivery.run();
+        });
+
+        assertTrue(reloaded.await(5, TimeUnit.SECONDS), "The single watcher batch reaches the tab");
+        SwingUtilities.invokeAndWait(() -> {
+          assertEquals(changedPath, panel.currentFile());
+          assertEquals(external, area(panel).getText());
+          assertFalse(panel.dirty());
+          assertEquals(external, site.lsp().buffer(changedPath).orElseThrow());
+        });
+      } finally {
+        SwingUtilities.invokeAndWait(() -> {
+          otherWrite.workerExited();
+          otherWrite.published();
+        });
+      }
+      assertEquals("saved edit", Files.readString(savedFile));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
   @Test
-  void unmodifiedTabFollowsAFileReplacedOnDiskAndTheEngineGetsTheNewText() throws Exception {
-    Files.writeString(directory.resolve("site.ae"), "original");
+  void manualRefreshCoalescesThroughReleaseAndChecksTheReconciledBuffer() throws Exception {
+    var path = Path.of("site.ae");
+    var file = Files.writeString(directory.resolve(path), "original");
+    var site = DemoSite.openLocal(directory);
+    var operations = new SessionOperations();
+    var rechecked = new ArrayList<String>();
+    var server = recordEngineRechecks(site.lsp(), path, rechecked);
+    var panel =
+        ExtensionUiFixture.edt(() -> {
+          StudioTheme.install(Theme.DARK);
+          var editor = new EditorPanel(site, ignored -> {}, ignored -> null, operations, server);
+          editor.open(path);
+          return editor;
+        });
+    try {
+      awaitIdle(operations);
+      Files.writeString(file, "external text");
+      SwingUtilities.invokeAndWait(() -> {
+        operations.setFormatLocked(true);
+        try {
+          panel.refreshOpenFilesFromDisk();
+          panel.followDisk();
+          panel.refreshOpenFilesFromDisk();
+          assertEquals("original", area(panel).getText());
+          assertTrue(rechecked.isEmpty());
+        } finally {
+          operations.setFormatLocked(false);
+        }
+      });
+      awaitIdle(operations);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(List.of("external text"), rechecked);
+        assertEquals("external text", area(panel).getText());
+        assertFalse(panel.dirty());
+        panel.refreshOpenFilesFromDisk();
+      });
+      awaitIdle(operations);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(List.of("external text", "external text"), rechecked);
+        assertFalse(operations.pending(), "An unchanged read leaves the session idle");
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(panel::dispose);
+      site.lsp().close();
+    }
+  }
+
+  private static LanguageServer recordEngineRechecks(
+      LanguageServer delegate, Path path, List<String> rechecked) {
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) -> {
+              if (method.getName().equals("watchedFilesChanged"))
+                rechecked.add(delegate.buffer(path).orElseThrow());
+              return method.invoke(delegate, args);
+            });
+  }
+
+  private static void awaitIdle(SessionOperations operations) throws Exception {
+    var idle = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> operations.whenIdle(() -> idle.complete(null)));
+    idle.get(5, TimeUnit.SECONDS);
+  }
+
+  private enum DiskRefresh {
+    WATCHER,
+    COMMAND
+  }
+
+  @ParameterizedTest
+  @EnumSource(DiskRefresh.class)
+  void unmodifiedTabFollowsAFileReplacedOnDiskAndTheEngineGetsTheNewText(DiskRefresh source)
+      throws Exception {
+    var path = Path.of("site.ae");
+    var file = Files.writeString(directory.resolve(path), "original");
     var site = DemoSite.openLocal(directory);
     var view = workspace(site);
-    var panel = find(view, EditorPanel.class);
+    var editor = view.editorPanel();
+    var external = "replaced outside Studio";
+    var reloaded = new CountDownLatch(1);
     try {
-      Files.writeString(directory.resolve("site.ae"), "replaced outside Studio");
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-      var text = new AtomicReference<String>();
-      do {
-        Thread.sleep(50);
-        SwingUtilities.invokeAndWait(() -> text.set(area(panel).getText()));
-      } while (!text.get().equals("replaced outside Studio") && System.nanoTime() < deadline);
-      assertEquals("replaced outside Studio", text.get());
-      SwingUtilities.invokeAndWait(() -> assertFalse(panel.dirty()));
-      assertEquals("replaced outside Studio", site.lsp().buffer(Path.of("site.ae")).orElseThrow());
+      WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> {
+        if (source == DiskRefresh.COMMAND) view.stopWatchingSiteForTest();
+        editor.onStateChanged(() -> {
+          if (external.equals(editor.currentText())) reloaded.countDown();
+        });
+      });
+
+      Files.writeString(file, external);
+      if (source == DiskRefresh.COMMAND) {
+        SwingUtilities.invokeAndWait(() -> {
+          assertNull(view.unavailableReason("file.refresh-site"));
+          view.run("file.refresh-site");
+        });
+      }
+
+      assertTrue(reloaded.await(10, TimeUnit.SECONDS), () -> "Refresh from " + source);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(external, editor.currentText());
+        assertFalse(editor.dirty());
+        assertEquals(external, site.lsp().buffer(path).orElseThrow());
+      });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
@@ -708,18 +883,24 @@ class WorkspaceReloadTest {
 
   @Test
   void tabWithEditsKeepsThemWhenItsFileChangesOnDisk() throws Exception {
-    Files.writeString(directory.resolve("site.ae"), "original");
-    var view = workspace();
-    var panel = find(view, EditorPanel.class);
+    var path = Path.of("site.ae");
+    var file = Files.writeString(directory.resolve(path), "original");
+    var operations = new SessionOperations();
+    var site = DemoSite.openLocal(directory);
+    var view = workspace(site, operations);
+    var panel = view.editorPanel();
     try {
-      SwingUtilities.invokeAndWait(() -> area(panel).setText("local edit"));
-      Files.writeString(directory.resolve("site.ae"), "replaced outside Studio");
-      SwingUtilities.invokeAndWait(panel::followDisk);
-      // Let any reload the watcher started deliver before looking.
-      Thread.sleep(500);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals("local edit", area(panel).getText());
+        view.stopWatchingSiteForTest();
+        area(panel).setText("local edit");
+      });
+      Files.writeString(file, "replaced outside Studio");
+      SwingUtilities.invokeAndWait(panel::followDisk);
+      awaitIdle(operations);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals("local edit", panel.currentText());
         assertTrue(panel.dirty());
+        assertEquals("local edit", site.lsp().buffer(path).orElseThrow());
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
@@ -731,11 +912,25 @@ class WorkspaceReloadTest {
   }
 
   private WorkspaceView workspace(DemoSite site) throws Exception {
+    return workspace(site, new SessionOperations());
+  }
+
+  private WorkspaceView workspace(DemoSite site, SessionOperations operations) throws Exception {
     var ref = new AtomicReference<WorkspaceView>();
     var opened = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      var view = new WorkspaceView(site);
+      var mutations = new MutationRuns();
+      var view =
+          new WorkspaceView(
+              site,
+              ignored -> {},
+              StudioTheme::switchTo,
+              null,
+              null,
+              mutations,
+              new LocalCommandRuns(mutations.ownership()),
+              operations);
       ref.set(view);
       var editor = find(view, EditorPanel.class);
       view.onStateChanged(() -> {

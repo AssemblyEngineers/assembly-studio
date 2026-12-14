@@ -34,6 +34,7 @@ import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class WorkspaceQuitTest {
@@ -294,6 +295,92 @@ class WorkspaceQuitTest {
     kit.chooseFill("leg");
     kit.paintCell();
     assertTrue(kit.changed());
+  }
+
+  private enum FirstSave {
+    UNCONTESTED,
+    OVERWRITE,
+    RELOAD
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "UNCONTESTED, later second edit",
+    "UNCONTESTED, approved second edit",
+    "OVERWRITE, later second edit",
+    "RELOAD, later second edit"
+  })
+  void closeCannotSaveLaterEditsInAnUnvisitedTab(FirstSave firstSave, String laterText)
+      throws Exception {
+    var firstPath = Path.of("site.ae");
+    var secondPath = Path.of("other.ae");
+    var firstFile = Files.writeString(directory.resolve(firstPath), "first original");
+    var secondFile = Files.writeString(directory.resolve(secondPath), "second original");
+    var view = workspace();
+    var panel = view.editorPanel();
+    var opened = new CountDownLatch(1);
+    var writes = new LinkedBlockingQueue<Runnable>();
+    var reloads = new LinkedBlockingQueue<Runnable>();
+    var closed = new CompletableFuture<Boolean>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        area(panel).setText("approved first edit");
+        panel.onStateChanged(() -> {
+          if (!panel.isBusy() && secondPath.equals(panel.currentFile())) opened.countDown();
+        });
+        panel.open(secondPath);
+      });
+      assertTrue(opened.await(5, TimeUnit.SECONDS));
+      var secondArea = ExtensionUiFixture.edt(() -> area(panel));
+      if (firstSave != FirstSave.UNCONTESTED) Files.writeString(firstFile, "external edit");
+      SwingUtilities.invokeAndWait(() -> {
+        area(panel).setText("approved second edit");
+        panel.saveDeliveryForTest(writes::add);
+        panel.reloadDeliveryForTest(reloads::add);
+        view.closeDecisionForTest(() -> 0);
+        view.conflictTestHook(path -> {
+          assertEquals(firstPath, path);
+          return firstSave == FirstSave.RELOAD ? 1 : 0;
+        });
+        requestClose(view, false, closed);
+      });
+
+      var first = takeDelivery(writes);
+      if (firstSave != FirstSave.UNCONTESTED) {
+        SwingUtilities.invokeAndWait(first);
+        first = takeDelivery(firstSave == FirstSave.RELOAD ? reloads : writes);
+      }
+      var delivery = first;
+      SwingUtilities.invokeAndWait(() -> {
+        // Keep the reload target selected so its selection guard can still accept the read.
+        if (firstSave != FirstSave.RELOAD) assertTrue(panel.selectPath(secondPath));
+        secondArea.setText("edit while the first file is saving");
+        secondArea.setText(laterText);
+        // Let any write the batch starts after this delivery complete normally.
+        panel.saveDeliveryForTest(SwingUtilities::invokeLater);
+        delivery.run();
+      });
+
+      assertFalse(closed.get(5, TimeUnit.SECONDS), "Close must cancel for the unapproved revision");
+      assertEquals("second original", Files.readString(secondFile));
+      assertEquals(
+          firstSave == FirstSave.RELOAD ? "external edit" : "approved first edit",
+          Files.readString(firstFile));
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(panel.selectPath(secondPath));
+        assertTrue(panel.currentDirty());
+        assertEquals(laterText, area(panel).getText());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static Runnable takeDelivery(LinkedBlockingQueue<Runnable> deliveries) throws Exception {
+    var delivery = deliveries.poll(5, TimeUnit.SECONDS);
+    assertNotNull(delivery);
+    return delivery;
   }
 
   @Test

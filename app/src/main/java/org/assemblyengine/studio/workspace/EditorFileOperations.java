@@ -37,6 +37,16 @@ final class EditorFileOperations {
   private BiConsumer<Path, String> externalReload = (file, text) -> {};
   // Review already reports an agent turn's writes against the builder's edits.
   private BooleanSupplier diskOwnedElsewhere = () -> false;
+  private DiskRequest pendingDisk;
+  private boolean readingDisk;
+  private DiskWait diskWait;
+
+  private enum DiskRequest {
+    FOLLOW,
+    REFRESH
+  }
+
+  private record DiskWait(SessionOperations operations, Runnable unsubscribe) {}
 
   EditorFileOperations(EditorPanel editor, EditorFileQueue queue, LanguageServer lsp) {
     this.editor = editor;
@@ -112,14 +122,19 @@ final class EditorFileOperations {
     document.setText(tab.buffer.liveText());
     editor.refreshTab(tab);
     editor.notifyStateChanged();
-    done.accept(outcome);
+    completeFileOperation(outcome, done);
   }
 
   void saveAll(Predicate<Tab> needsSave, Consumer<SaveOutcome> done) {
-    saveNext(0, needsSave, done);
+    saveAll(needsSave, null, done);
   }
 
-  private void saveNext(int index, Predicate<Tab> needsSave, Consumer<SaveOutcome> done) {
+  void saveAll(Predicate<Tab> needsSave, CloseSaveApproval approval, Consumer<SaveOutcome> done) {
+    saveNext(0, needsSave, approval, done);
+  }
+
+  private void saveNext(
+      int index, Predicate<Tab> needsSave, CloseSaveApproval approval, Consumer<SaveOutcome> done) {
     var tabs = editor.openTabs();
     int next = index;
     while (next < tabs.size() && !needsSave.test(tabs.get(next))) next++;
@@ -135,14 +150,19 @@ final class EditorFileOperations {
               unsaved ? SaveCompletion.NEWER_EDITS : SaveCompletion.COMPLETE));
       return;
     }
+    var tab = tabs.get(next);
+    if (approval != null && !approval.includes(tab)) {
+      done.accept(new SaveOutcome(tab.editor.file(), null, null, null, SaveCompletion.NEWER_EDITS));
+      return;
+    }
     int following = next + 1;
     save(
-        tabs.get(next),
+        tab,
         false,
         outcome -> {
           if (outcome.error() != null || outcome.result() == SaveResult.CONFLICT)
             done.accept(outcome);
-          else saveNext(following, needsSave, done);
+          else saveNext(following, needsSave, approval, done);
         });
   }
 
@@ -193,7 +213,17 @@ final class EditorFileOperations {
     editor.refreshTab(tab);
     editor.notifyStateChanged();
     var result = read.error() != null ? null : stale ? SaveResult.CONFLICT : SaveResult.SAVED;
-    done.accept(new SaveOutcome(tab.editor.file(), result, read.error()));
+    completeFileOperation(new SaveOutcome(tab.editor.file(), result, read.error()), done);
+  }
+
+  private void completeFileOperation(SaveOutcome outcome, Consumer<SaveOutcome> done) {
+    try {
+      done.accept(outcome);
+    } finally {
+      // The continuation may start another local write. Otherwise this editor can read even if
+      // another window keeps the shared session reservation active.
+      if (diskWait != null) startFollowingDisk(diskWait.operations());
+    }
   }
 
   private void publishReload(Tab tab, boolean discard, StudioDocument.ReloadSnapshot staged) {
@@ -326,15 +356,55 @@ final class EditorFileOperations {
     done.accept(List.copyOf(failures));
   }
 
-  /// A read leaves Undo available. Work on the serial queue reads before a later write starts, and
-  /// publication is skipped while a save, reload, rename, checkpoint or format is reconciling the
-  /// buffers.
-  void followDisk() {
-    if (editor.fileOperationBlocked() || editor.disposalDeferred()) return;
+  void followDisk(SessionOperations operations) {
+    rememberDiskRequest(DiskRequest.FOLLOW);
+    startFollowingDisk(operations);
+  }
+
+  /// The manual refresh asks the engine to check after the open overlays have been reconciled.
+  void refreshOpenFilesFromDisk(SessionOperations operations) {
+    rememberDiskRequest(DiskRequest.REFRESH);
+    startFollowingDisk(operations);
+  }
+
+  private void rememberDiskRequest(DiskRequest request) {
+    if (pendingDisk != DiskRequest.REFRESH) pendingDisk = request;
+  }
+
+  private void startFollowingDisk(SessionOperations operations) {
+    if (editor.formatDisposed() || editor.disposalDeferred()) {
+      pendingDisk = null;
+      stopWaitingForDisk();
+      return;
+    }
+    if (pendingDisk == null || readingDisk) return;
+    if (editor.fileOperationBlocked()) {
+      // File operations release availability after publication. Keep one request until then.
+      if (diskWait == null)
+        diskWait =
+            new DiskWait(
+                operations, operations.onAvailabilityChanged(() -> startFollowingDisk(operations)));
+      return;
+    }
+    stopWaitingForDisk();
+    var request = pendingDisk;
+    pendingDisk = null;
     var documents = editor.openTabs().stream().map(OpenDocument::capture).toList();
-    if (documents.isEmpty()) return;
+    if (documents.isEmpty()) {
+      recheckAfterRefresh(request);
+      return;
+    }
+    // A background read leaves Undo available. Only one read can await publication at a time.
+    readingDisk = true;
     queue.read(
-        () -> documents.stream().map(OpenDocument::read).toList(), this::finishFollowingDisk);
+        () -> documents.stream().map(OpenDocument::read).toList(),
+        reads -> finishFollowingDisk(operations, request, reads));
+  }
+
+  private void stopWaitingForDisk() {
+    if (diskWait == null) return;
+    diskWait.unsubscribe().run();
+    diskWait = null;
   }
 
   private record OpenDocument(Tab tab, StudioDocument document) {
@@ -354,8 +424,28 @@ final class EditorFileOperations {
   private record DiskRead(
       OpenDocument target, StudioDocument.ReloadSnapshot staged, Exception failure) {}
 
-  private void finishFollowingDisk(List<DiskRead> reads) {
-    if (editor.fileOperationBlocked()) return;
+  private void finishFollowingDisk(
+      SessionOperations operations, DiskRequest request, List<DiskRead> reads) {
+    try {
+      if (editor.formatDisposed() || editor.disposalDeferred()) return;
+      if (editor.fileOperationBlocked()) {
+        // The next read must see the bytes after the operation, so discard this staged read.
+        rememberDiskRequest(request);
+        return;
+      }
+      publishDiskReads(reads);
+      recheckAfterRefresh(request);
+    } finally {
+      readingDisk = false;
+      startFollowingDisk(operations);
+    }
+  }
+
+  private void recheckAfterRefresh(DiskRequest request) {
+    if (request == DiskRequest.REFRESH && !editor.formatDisposed()) lsp.watchedFilesChanged();
+  }
+
+  private void publishDiskReads(List<DiskRead> reads) {
     boolean reloaded = false;
     for (var read : reads) {
       var target = read.target();

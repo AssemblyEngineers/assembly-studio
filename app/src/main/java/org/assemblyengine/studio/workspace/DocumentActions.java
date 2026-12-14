@@ -215,12 +215,19 @@ final class DocumentActions implements AutoCloseable {
   }
 
   void saveAll(Runnable afterSave, Runnable cancelled) {
-    var request = new SaveRequest(afterSave, cancelled, Scope.ALL);
-    editor.saveAll(outcome -> completeSave(outcome, request));
+    startBatch(new SaveRequest(afterSave, cancelled, Scope.ALL, null));
+  }
+
+  void saveAllForClose(CloseSaveApproval approval, Runnable afterSave, Runnable cancelled) {
+    startBatch(new SaveRequest(afterSave, cancelled, Scope.ALL, approval));
+  }
+
+  private void startBatch(SaveRequest request) {
+    editor.saveAll(request.approval(), outcome -> completeSave(outcome, request));
   }
 
   private void saved(EditorPanel.SaveOutcome outcome, Runnable afterSave) {
-    completeSave(outcome, new SaveRequest(afterSave, () -> {}, Scope.ONE));
+    completeSave(outcome, new SaveRequest(afterSave, () -> {}, Scope.ONE, null));
   }
 
   private enum Scope {
@@ -229,14 +236,15 @@ final class DocumentActions implements AutoCloseable {
     SINGLE_CONFLICT_IN_BATCH
   }
 
-  private record SaveRequest(Runnable accepted, Runnable cancelled, Scope scope) {
+  private record SaveRequest(
+      Runnable accepted, Runnable cancelled, Scope scope, CloseSaveApproval approval) {
     boolean batch() {
       return scope != Scope.ONE;
     }
 
     SaveRequest resolvingConflict() {
       return scope == Scope.ALL
-          ? new SaveRequest(accepted, cancelled, Scope.SINGLE_CONFLICT_IN_BATCH)
+          ? new SaveRequest(accepted, cancelled, Scope.SINGLE_CONFLICT_IN_BATCH, approval)
           : this;
     }
 
@@ -266,7 +274,8 @@ final class DocumentActions implements AutoCloseable {
 
   private void resume(SaveRequest request) {
     if (request.scope() == Scope.SINGLE_CONFLICT_IN_BATCH)
-      saveAll(request.accepted(), request.cancelled());
+      startBatch(
+          new SaveRequest(request.accepted(), request.cancelled(), Scope.ALL, request.approval()));
     else request.accepted().run();
   }
 
@@ -277,19 +286,17 @@ final class DocumentActions implements AutoCloseable {
       return;
     }
     long generation = editor.selectionGeneration();
-    if (!Objects.equals(outcome.snapshot(), editor.currentText())) {
-      newerEditsBeforeSave(file, false);
+    if (!conflictRevisionCurrent(outcome, request)) {
+      newerEditsBeforeSave(file, request.approval() != null);
       request.cancel();
       return;
     }
     var choice = DocumentDialogs.Conflict.from(decideConflict(file));
-    if (!reloadTargetCurrent(file, generation)
-        || !Objects.equals(outcome.snapshot(), editor.currentText())) {
+    if (!reloadTargetCurrent(file, generation) || !conflictRevisionCurrent(outcome, request)) {
       request.cancel();
       return;
     }
-    // The first conflict stops the batch. Resume from the remaining dirty files, even
-    // when a second conflict occurs during the overwrite.
+    // A retry resumes the batch with its original close approval, including unvisited tabs.
     var remaining = request.resolvingConflict();
     switch (choice) {
       case OVERWRITE -> editor.overwriteCurrent(retry -> completeSave(retry, remaining));
@@ -297,6 +304,11 @@ final class DocumentActions implements AutoCloseable {
           editor.discardAndReloadCurrent(retry -> finishConflictReload(retry, remaining));
       case CANCEL -> request.cancel();
     }
+  }
+
+  private boolean conflictRevisionCurrent(EditorPanel.SaveOutcome outcome, SaveRequest request) {
+    return Objects.equals(outcome.snapshot(), editor.currentText())
+        && (request.approval() == null || request.approval().includes(editor.current()));
   }
 
   private void finishConflictReload(EditorPanel.SaveOutcome retry, SaveRequest request) {

@@ -5883,7 +5883,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           status.clearProblem("file.refresh-site");
           tree.refresh();
           refreshArtifacts();
-          lsp.watchedFilesChanged();
+          editor.refreshOpenFilesFromDisk();
         },
         failure ->
             showWorkspaceProblem(

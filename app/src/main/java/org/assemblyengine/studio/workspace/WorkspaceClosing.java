@@ -76,19 +76,21 @@ final class WorkspaceClosing implements AutoCloseable {
     var request = new CloseRequest(accept, cancel);
     pendingCloseRequests.add(request);
     var prompted = capture();
+    var approval = CloseSaveApproval.capture(editor.openTabs());
     var choice = DocumentDialogs.Unsaved.from(decide.getAsInt());
     if (request.finished) return;
     if (choice == DocumentDialogs.Unsaved.CANCEL || blocked()) {
       request.finish(false);
       return;
     }
+    boolean save = choice == DocumentDialogs.Unsaved.SAVE;
     // A nested event loop can change either a document or a kit while the prompt is open.
-    if (!prompted.equals(capture())) {
+    if (!prompted.equals(capture()) || (save && !approval.matchesOpenTabs(editor.openTabs()))) {
       status.message("The open files changed. Review them before closing.");
       request.finish(false);
       return;
     }
-    if (choice == DocumentDialogs.Unsaved.SAVE) saveForClose(request);
+    if (save) saveForClose(request, approval);
     else request.finish(true);
   }
 
@@ -113,9 +115,10 @@ final class WorkspaceClosing implements AutoCloseable {
     return true;
   }
 
-  private void saveForClose(CloseRequest request) {
-    if (editor.dirty()) documents.saveAll(() -> saveKits(request), () -> request.finish(false));
-    else saveKits(request);
+  private void saveForClose(CloseRequest request, CloseSaveApproval approval) {
+    if (editor.dirty()) {
+      documents.saveAllForClose(approval, () -> saveKits(request), () -> request.finish(false));
+    } else saveKits(request);
   }
 
   private void saveKits(CloseRequest request) {
