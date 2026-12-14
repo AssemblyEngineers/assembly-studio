@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.CommandFixture.PLAN_A;
+import static org.assemblyengine.studio.workspace.CommandFixture.PLAN_B;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -11,7 +13,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -20,34 +21,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class CommandDefaultsTest {
-  private static final String PLAN_A = "p-aaaaaaaaaaaaaaaa";
-  private static final String PLAN_B = "p-bbbbbbbbbbbbbbbb";
   @TempDir Path temp;
-
-  static CommandDefaults defaults(Path site, Map<String, List<String>> renders) {
-    return new CommandDefaults(
-        site,
-        List.of(),
-        List.of(),
-        List.of(PLAN_A, PLAN_B),
-        List.of("r-000000000002", "r-000000000001"),
-        List.of("r-000000000002"),
-        Map.of(),
-        renders,
-        // Beside the site, never in it: a servers file holds keys.
-        site.resolveSibling("servers.json"),
-        List.of(),
-        "",
-        null,
-        Map.of(),
-        AssetArchiveStore.NONE,
-        "",
-        new InspectorStore(null),
-        "",
-        "",
-        PLAN_A,
-        "r-000000000002");
-  }
 
   private static String digest(char c) {
     return String.valueOf(c).repeat(64);
@@ -82,10 +56,10 @@ class CommandDefaultsTest {
 
     var loaded = CommandDefaults.load(site, null, null, null, null, null);
 
-    assertEquals(List.of(digest('c'), digest('b'), digest('a')), loaded.snapshots());
-    assertEquals(digest('c'), loaded.snapshot());
-    assertEquals(List.of(digest('e'), digest('d')), loaded.registries());
-    assertEquals(digest('e'), loaded.registry());
+    assertEquals(List.of(digest('c'), digest('b'), digest('a')), loaded.snapshots().ids());
+    assertEquals(digest('c'), loaded.snapshots().preferred());
+    assertEquals(List.of(digest('e'), digest('d')), loaded.registries().ids());
+    assertEquals(digest('e'), loaded.registries().preferred());
     // Labels carry the one interface date, in the machine's own time zone, without a zone suffix.
     assertEquals(
         "File modified " + Dates.format(now.plusSeconds(10)) + " · Whole site · cccccccc",
@@ -116,20 +90,20 @@ class CommandDefaultsTest {
     store(site.resolve(".ae/snapshots/" + digest('c') + ".json"), now.minusSeconds(60));
 
     var loaded = CommandDefaults.load(site, null, null, null, null, null);
-    assertEquals(List.of(digest('b'), digest('c')), loaded.snapshots());
+    assertEquals(List.of(digest('b'), digest('c')), loaded.snapshots().ids());
 
     // The tile in use stays, so the chooser can show what the site has now.
     var inUse = new LanguageContext(1, new LanguageContext.Input(digest('a'), "client"), null);
     assertEquals(
         List.of(digest('b'), digest('a'), digest('c')),
-        CommandDefaults.load(site, null, inUse, null, null, null).snapshots());
+        CommandDefaults.load(site, null, inUse, null, null, null).snapshots().ids());
 
     // So does the tile remembered as chosen for the site, while the engine uses another.
     var preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
     preferences.setSiteContext(site, digest('a'), null);
     assertEquals(
         List.of(digest('b'), digest('a'), digest('c')),
-        CommandDefaults.load(site, preferences, null, null, null, null).snapshots());
+        CommandDefaults.load(site, preferences, null, null, null, null).snapshots().ids());
     assertEquals(
         List.of(digest('a')),
         StoredInputs.choices(
@@ -218,30 +192,31 @@ class CommandDefaultsTest {
     preferences.setSiteContext(site, digest('b'), null);
 
     var remembered = CommandDefaults.load(site, preferences, null, null, null, null);
-    assertEquals(digest('b'), remembered.snapshot());
-    assertEquals(List.of(digest('c'), digest('b'), digest('a')), remembered.snapshots());
+    assertEquals(digest('b'), remembered.snapshots().preferred());
+    assertEquals(List.of(digest('c'), digest('b'), digest('a')), remembered.snapshots().ids());
 
     var accepted = new LanguageContext(3, new LanguageContext.Input(digest('a'), "client"), null);
     var session = CommandDefaults.load(site, preferences, accepted, null, null, null);
-    assertEquals(digest('a'), session.snapshot());
-    assertEquals(List.of(digest('c'), digest('b'), digest('a')), session.snapshots());
+    assertEquals(digest('a'), session.snapshots().preferred());
+    assertEquals(List.of(digest('c'), digest('b'), digest('a')), session.snapshots().ids());
 
     var absent = new LanguageContext(3, new LanguageContext.Input(digest('f'), "client"), null);
     assertEquals(
-        digest('b'), CommandDefaults.load(site, preferences, absent, null, null, null).snapshot());
+        digest('b'),
+        CommandDefaults.load(site, preferences, absent, null, null, null).snapshots().preferred());
   }
 
   @Test
   void selectedIdsKeepOrderingAndFallBackToTheNewest() {
-    var base = defaults(temp, Map.of());
+    var base = CommandFixture.recorded(temp).build();
     var chosen = base.selected(PLAN_B, "r-000000000001");
-    assertEquals(PLAN_B, chosen.plan());
-    assertEquals("r-000000000001", chosen.receipt());
-    assertEquals(base.plans(), chosen.plans());
-    assertEquals(base.receipts(), chosen.receipts());
+    assertEquals(PLAN_B, chosen.plans().preferred());
+    assertEquals("r-000000000001", chosen.receipts().all().preferred());
+    assertEquals(base.plans().ids(), chosen.plans().ids());
+    assertEquals(base.receipts().all().ids(), chosen.receipts().all().ids());
     var missing = base.selected("p-cccccccccccccccc", "r-999999999999");
-    assertEquals(PLAN_A, missing.plan());
-    assertEquals("r-000000000002", missing.receipt());
+    assertEquals(PLAN_A, missing.plans().preferred());
+    assertEquals("r-000000000002", missing.receipts().all().preferred());
   }
 
   @Test
@@ -383,11 +358,11 @@ class CommandDefaultsTest {
 
     var loaded = CommandDefaults.load(site, preferences, null, null, null, state);
 
-    assertEquals(remembered, loaded.region());
-    assertEquals(archive.toAbsolutePath().normalize().toString(), loaded.archive());
+    assertEquals(remembered, loaded.regions().current());
+    assertEquals(archive.toAbsolutePath().normalize().toString(), loaded.files().archive());
     assertEquals(
         new SiteState.Region("minecraft:overworld", 0, 0, 1, 1),
-        CommandDefaults.load(site, preferences, null, null, null, null).region());
+        CommandDefaults.load(site, preferences, null, null, null, null).regions().current());
   }
 
   @Test

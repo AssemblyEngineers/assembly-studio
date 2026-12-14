@@ -340,13 +340,13 @@ class CheckEvidencePanelTest {
 
   @Test
   void openingAnotherReceiptRespectsANewerChoiceInsideTheForm() throws Exception {
-    var defaults = CommandDefaultsTest.defaults(temporary, java.util.Map.of());
+    var defaults = CommandFixture.recorded(temporary, java.util.Map.of());
     SwingUtilities.invokeAndWait(() -> {
       var panel = new CheckEvidencePanel(temporary, () -> null, () -> {});
       try {
         LocalCommandPanel.withDefaults(panel, defaults);
         var first = panel.selectedTarget();
-        var other = defaults.receipts().getLast();
+        var other = defaults.receipts().all().ids().getLast();
         var original = panel.targetRevision();
         assertTrue(panel.chooseTarget(original, other, defaults));
         assertEquals(other, field(panel, "Receipt").getText());
@@ -366,29 +366,11 @@ class CheckEvidencePanelTest {
     Path site = Files.createDirectories(temporary.resolve("rolled back site"));
     Path executable = temporary.resolve("ae").toAbsolutePath();
     var defaults =
-        new CommandDefaults(
-                site,
-                List.of("sha256:abc123"),
-                List.of(),
-                List.of(),
-                List.of("r-000000000006", "r-000000000003"),
-                List.of(),
-                java.util.Map.of(),
-                java.util.Map.of(),
-                site.resolveSibling("servers.json"),
-                List.of(),
-                "",
-                null,
-                java.util.Map.of(),
-                AssetArchiveStore.NONE,
-                "",
-                new InspectorStore(null),
-                "sha256:abc123",
-                "",
-                "",
-                "r-000000000006")
-            .withReceiptKinds(
-                java.util.Map.of("r-000000000006", "rollback", "r-000000000003", "apply"));
+        new CommandFixture(site)
+            .snapshots(List.of("sha256:abc123"), "sha256:abc123")
+            .receipts(List.of("r-000000000006", "r-000000000003"), "r-000000000006")
+            .kinds(java.util.Map.of("r-000000000006", "rollback", "r-000000000003", "apply"))
+            .build();
     SwingUtilities.invokeAndWait(() -> {
       var p = new CheckEvidencePanel(site, () -> null, () -> {});
       LocalCommandPanel.withEngine(p, WorkspaceEngine.fixed(new Engine(executable)));
@@ -397,8 +379,8 @@ class CheckEvidencePanelTest {
       assertTrue(button(p, "Run").isEnabled());
       field(p, "Receipt").setText("r-000000000006");
       assertFalse(button(p, "Run").isEnabled());
-      assertTrue(defaults.checkable("r-000000000003"));
-      assertFalse(defaults.checkable("r-000000000006"));
+      assertTrue(defaults.receipts().checkable("r-000000000003"));
+      assertFalse(defaults.receipts().checkable("r-000000000006"));
     });
   }
 

@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -237,27 +238,10 @@ class MutationPanelTest {
     for (int i = 0; i < 130; i++) deep = Files.createDirectory(deep.resolve("d"));
     var panel = new MutationPanel[1];
     var defaults =
-        new CommandDefaults(
-            fixture.site(),
-            List.of(),
-            List.of(),
-            List.of("p-49bcd844612d72ac"),
-            List.of(),
-            List.of(),
-            java.util.Map.of(),
-            java.util.Map.of(),
-            fixture.config(),
-            List.of("sandbox"),
-            "sandbox",
-            null,
-            java.util.Map.of(),
-            AssetArchiveStore.NONE,
-            "",
-            new InspectorStore(null),
-            "",
-            "",
-            "p-49bcd844612d72ac",
-            "");
+        new CommandFixture(fixture.site())
+            .plans(List.of("p-49bcd844612d72ac"), "p-49bcd844612d72ac")
+            .servers(fixture.config(), List.of("sandbox"), "sandbox")
+            .build();
     SwingUtilities.invokeAndWait(() -> {
       panel[0] =
           new MutationPanel(
@@ -1294,27 +1278,13 @@ class MutationPanelTest {
       List<String> eligible,
       List<String> plans,
       org.assemblyengine.studio.settings.SiteState.Region region) {
-    return new CommandDefaults(
-        site,
-        List.of(),
-        List.of(),
-        plans,
-        List.of("r-000000000001", "r-000000000002"),
-        eligible,
-        java.util.Map.of(),
-        java.util.Map.of(),
-        config,
-        List.of("sandbox"),
-        "sandbox",
-        region,
-        java.util.Map.of(),
-        AssetArchiveStore.NONE,
-        "",
-        new InspectorStore(null),
-        "",
-        "",
-        "",
-        "r-000000000001");
+    return new CommandFixture(site)
+        .plans(plans, "")
+        .receipts(List.of("r-000000000001", "r-000000000002"), "r-000000000001")
+        .rollback(eligible)
+        .servers(config, List.of("sandbox"), "sandbox")
+        .regions(region, Map.of())
+        .build();
   }
 
   private void awaitResult(MutationPanel panel, String words) throws Exception {

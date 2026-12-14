@@ -11,7 +11,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import javax.imageio.ImageIO;
 import javax.swing.JRootPane;
 import javax.swing.SwingUtilities;
@@ -31,27 +30,12 @@ class MutationConfirmationScreenshotTest {
   @TempDir Path machine;
 
   private CommandDefaults defaults() {
-    return new CommandDefaults(
-        temp,
-        List.of(),
-        List.of(),
-        List.of("p-aaaaaaaaaaaaaaaa"),
-        List.of("r-000000000002"),
-        List.of("r-000000000002"),
-        Map.of(),
-        Map.of(),
-        machine.resolve("servers.json"),
-        List.of("sandbox"),
-        "sandbox",
-        null,
-        Map.of(),
-        AssetArchiveStore.NONE,
-        "",
-        new InspectorStore(null),
-        "",
-        "",
-        "p-aaaaaaaaaaaaaaaa",
-        "r-000000000002");
+    return new CommandFixture(temp)
+        .plans(List.of("p-aaaaaaaaaaaaaaaa"), "p-aaaaaaaaaaaaaaaa")
+        .receipts(List.of("r-000000000002"), "r-000000000002")
+        .rollback(List.of("r-000000000002"))
+        .servers(machine.resolve("servers.json"), List.of("sandbox"), "sandbox")
+        .build();
   }
 
   private static void layout(Component component) {

@@ -600,7 +600,8 @@ final class MutationPanel extends DialogScaffold {
     if (closed) return;
     if (prepared != null
         && this.defaults != null
-        && !java.util.Objects.equals(this.defaults.region(), defaults.region())) {
+        && !java.util.Objects.equals(
+            this.defaults.regions().current(), defaults.regions().current())) {
       waitingDefaults = defaults;
       endReview("The saved world region changed. Review the command and follow-up reads again.");
       return;
@@ -661,9 +662,8 @@ final class MutationPanel extends DialogScaffold {
   private void updateArtifactChoices() {
     if (defaults == null || !canChooseDefaults()) return;
     boolean apply = mode == MutationReview.Mode.APPLY;
-    var ids = apply ? defaults.plans() : defaults.rollbackReceipts();
-    String preferred = apply ? defaults.plan() : CommandDefaults.choose(ids, defaults.receipt());
-    var picker = CommandPickers.identities(artifact, ids, preferred, defaults);
+    var options = apply ? defaults.plans() : defaults.receipts().forRollback();
+    var picker = CommandPickers.identities(artifact, options, defaults);
     if (!pickers.contains(picker)) pickers.add(picker);
   }
 
@@ -1009,7 +1009,7 @@ final class MutationPanel extends DialogScaffold {
   private void updateNextStep(boolean busy, boolean active) {
     boolean inspect =
         inspectionNeeded || (needsRecovery(shown) && !inputFields.isVisible()) || (busy && !active);
-    boolean missingPlans = defaults != null && defaults.plans().isEmpty();
+    boolean missingPlans = defaults != null && defaults.plans().ids().isEmpty();
     if (inspect) {
       nextAction = "server.recovery";
       next.setText("Inspect records");
@@ -1093,11 +1093,13 @@ final class MutationPanel extends DialogScaffold {
   private boolean noReceipts() {
     return mode != MutationReview.Mode.APPLY
         && defaults != null
-        && defaults.rollbackReceipts().isEmpty();
+        && defaults.receipts().rollbackIds().isEmpty();
   }
 
   private boolean noPlans() {
-    return mode == MutationReview.Mode.APPLY && defaults != null && defaults.plans().isEmpty();
+    return mode == MutationReview.Mode.APPLY
+        && defaults != null
+        && defaults.plans().ids().isEmpty();
   }
 
   private void updateArtifactHint() {
@@ -1254,7 +1256,7 @@ final class MutationPanel extends DialogScaffold {
     prepared = review.command();
     if (waitingDefaults != null
         && defaults != null
-        && !Objects.equals(defaults.region(), waitingDefaults.region())) {
+        && !Objects.equals(defaults.regions().current(), waitingDefaults.regions().current())) {
       endReview("The saved world region changed. Review the command and follow-up reads again.");
       return;
     }
@@ -1425,7 +1427,7 @@ final class MutationPanel extends DialogScaffold {
     followReads = java.util.List.of();
     String note = "";
     var engine = engines.current().filter(e -> e.executable().equals(frozen.executable()));
-    var region = defaults == null ? null : defaults.region();
+    var region = defaults == null ? null : defaults.regions().current();
     if (engine.isEmpty())
       note = "The engine changed since this review, so Studio cannot read the world afterwards.";
     else if (region == null)

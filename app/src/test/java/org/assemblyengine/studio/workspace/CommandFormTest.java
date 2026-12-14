@@ -20,11 +20,11 @@ class CommandFormTest {
 
   @Test
   void aMissingPlanCannotFallBackToTheNewestWhileItsFormOpens() {
-    var defaults = CommandDefaultsTest.defaults(site, Map.of());
-    var requested = defaults.plans().getLast();
+    var defaults = CommandFixture.recorded(site, Map.of());
+    var requested = defaults.plans().ids().getLast();
     for (var form :
         List.of(CommandForm.RENDER, CommandForm.APPLY, CommandForm.DRY_RUN, CommandForm.NOTE)) {
-      assertEquals(requested, form.select(requested, defaults).plan());
+      assertEquals(requested, form.select(requested, defaults).plans().preferred());
       assertNotNull(form.refusal("missing", defaults));
       assertThrows(IllegalArgumentException.class, () -> form.select("missing", defaults));
     }
@@ -33,11 +33,12 @@ class CommandFormTest {
   @Test
   void thePresenceOfAnEligibleApplyCannotRedirectACheckOrRollback() {
     var available =
-        CommandDefaultsTest.defaults(site, Map.of())
-            .withReceiptKinds(Map.of(APPLY, "apply", OLDER_RECEIPT, "rollback"));
+        CommandFixture.recorded(site)
+            .kinds(Map.of(APPLY, "apply", OLDER_RECEIPT, "rollback"))
+            .build();
     for (var form : List.of(CommandForm.ROLLBACK, CommandForm.CHECK)) {
       assertNull(form.refusal(null, available));
-      assertEquals(APPLY, form.select(APPLY, available).receipt());
+      assertEquals(APPLY, form.select(APPLY, available).receipts().all().preferred());
       assertThrows(IllegalArgumentException.class, () -> form.select("missing", available));
       assertThrows(IllegalArgumentException.class, () -> form.select(OLDER_RECEIPT, available));
     }
@@ -47,16 +48,16 @@ class CommandFormTest {
 
   @Test
   void checkCanUseAnApplyReceiptThatCannotBeRolledBack() {
-    var available =
-        CommandDefaultsTest.defaults(site, Map.of())
-            .withReceiptKinds(Map.of(OLDER_RECEIPT, "apply"));
+    var available = CommandFixture.recorded(site).kinds(Map.of(OLDER_RECEIPT, "apply")).build();
     assertNotNull(CommandForm.ROLLBACK.refusal(OLDER_RECEIPT, available));
-    assertEquals(OLDER_RECEIPT, CommandForm.CHECK.select(OLDER_RECEIPT, available).receipt());
+    assertEquals(
+        OLDER_RECEIPT,
+        CommandForm.CHECK.select(OLDER_RECEIPT, available).receipts().all().preferred());
   }
 
   @Test
   void anExplicitReceiptCannotBeSelectedInAnotherSite() {
-    var available = CommandDefaultsTest.defaults(site, Map.of());
+    var available = CommandFixture.recorded(site, Map.of());
     var target = new CommandTarget(site.resolve("other"), APPLY, null);
     var read = CommandForm.CHECK.readTarget(target, available);
     assertEquals("This receipt belongs to another site.", read.refusal());

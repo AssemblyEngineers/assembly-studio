@@ -128,12 +128,12 @@ class CompactCommandConfirmationTest {
   }
 
   private static void assertFriendlyDefaultLabels(CommandDefaults defaults) {
-    assertEquals(List.of("iso", "top"), defaults.views().get(PLAN));
+    assertEquals(List.of("iso", "top"), defaults.planDetails().views().get(PLAN));
     assertTrue(defaults.labels().get(SNAPSHOT).contains("Whole site"));
     assertTrue(defaults.labels().get(SNAPSHOT).contains("17 Nov 2026"));
     assertTrue(defaults.labels().get(REGISTRY).endsWith(" · 48098cc5"));
     assertTrue(defaults.labels().get(PLAN).endsWith("Apply recorded"));
-    assertEquals(List.of("r-000000000001"), defaults.receipts());
+    assertEquals(List.of("r-000000000001"), defaults.receipts().all().ids());
     assertTrue(defaults.labels().get("r-000000000001").endsWith(" · r-1"));
     assertNotEquals(
         CommandDefaults.shortId("r-000000000001"), CommandDefaults.shortId("r-000000000002"));

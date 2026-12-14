@@ -195,7 +195,7 @@ class SnowfieldTest {
         assertTrue(available.isSelectionEmpty());
         assertFalse(run.isEnabled());
         assertEquals("Select at least one render you inspected.", panel.inputProblem());
-        available.setSelectedIndex(defaults.renders().get(plan).indexOf(top));
+        available.setSelectedIndex(defaults.planDetails().renders().get(plan).indexOf(top));
         assertTrue(run.isEnabled());
         assertEquals(List.of(top), available.getSelectedValuesList());
       });

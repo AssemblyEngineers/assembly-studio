@@ -136,7 +136,7 @@ class RenderReceiptPanelTest {
     String selectedPlan = "p-aaaaaaaaaaaaaaaa";
     String path = ".ae/plans/" + selectedPlan + "/renders/iso.change.png";
     var defaults =
-        CommandDefaultsTest.defaults(
+        CommandFixture.recorded(
             site,
             java.util.Map.of(
                 selectedPlan,
@@ -168,7 +168,7 @@ class RenderReceiptPanelTest {
     Files.createDirectories(site.resolve(top).getParent());
     Files.writeString(site.resolve(top), "top");
     Files.writeString(site.resolve(iso), "iso");
-    var defaults = CommandDefaultsTest.defaults(site, java.util.Map.of(PLAN, List.of(top, iso)));
+    var defaults = CommandFixture.recorded(site, java.util.Map.of(PLAN, List.of(top, iso)));
     var starts = new AtomicInteger();
     var panel = new AtomicReference<ReceiptNotePanel>();
     SwingUtilities.invokeAndWait(() -> {
@@ -255,7 +255,7 @@ class RenderReceiptPanelTest {
                 ".ae/plans/" + selectedPlan + "/renders/iso.change.png",
                 ".ae/plans/" + selectedPlan + "/renders/top.after.png");
         LocalCommandPanel.withDefaults(
-            p, CommandDefaultsTest.defaults(site, java.util.Map.of(selectedPlan, paths)));
+            p, CommandFixture.recorded(site, java.util.Map.of(selectedPlan, paths)));
         field(p, prefix + "By").setText("inspector");
         var available = (JList<?>) find(p, prefix + "AvailableRenders");
         available.setSelectionInterval(0, 1);

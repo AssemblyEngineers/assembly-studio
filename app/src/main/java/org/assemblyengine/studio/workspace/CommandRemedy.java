@@ -31,15 +31,17 @@ enum CommandRemedy {
       String operation, CommandDefaults choices, boolean siteInUse) {
     if (siteInUse) return INSPECT_RECORDS;
     if (choices == null) return REFRESH_SITE;
-    boolean noPlan = choices.plans().isEmpty();
+    boolean noPlan = choices.plans().ids().isEmpty();
     return switch (operation) {
       case "renderAll" -> noPlan ? CREATE_PLAN : null;
       case "receiptNote" -> noPlan ? CREATE_PLAN : RENDER;
       case "applyDryRun" -> noPlan ? CREATE_PLAN : REFRESH_SITE;
       case "checkEvidence" ->
-          choices.receipts().isEmpty() ? (noPlan ? CREATE_PLAN : APPLY) : FETCH_WORLD;
+          choices.receipts().all().ids().isEmpty() ? (noPlan ? CREATE_PLAN : APPLY) : FETCH_WORLD;
       case "planGeneration" ->
-          choices.snapshots().isEmpty() || choices.registries().isEmpty() ? FETCH_WORLD : null;
+          choices.snapshots().ids().isEmpty() || choices.registries().ids().isEmpty()
+              ? FETCH_WORLD
+              : null;
       default -> REFRESH_SITE;
     };
   }

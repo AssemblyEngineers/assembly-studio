@@ -403,8 +403,8 @@ final class RenderAllPanel extends LocalCommandPanel {
   @Override
   protected void applyDefaults(CommandDefaults defaults) {
     this.defaults = defaults;
-    targetPicker(plan, defaults.plans(), defaults.plan());
-    if (assets.getText().isBlank()) assets.setText(defaults.archive());
+    targetPicker(plan, defaults.plans());
+    if (assets.getText().isBlank()) assets.setText(defaults.files().archive());
     if (!archivePickerInstalled) {
       archivePickerInstalled = true;
       autoLoad = true;
@@ -416,7 +416,7 @@ final class RenderAllPanel extends LocalCommandPanel {
               "zip",
               path -> {
                 try {
-                  this.defaults.archives().save(path);
+                  this.defaults.files().archives().save(path);
                 } catch (java.io.IOException failure) {
                   showInputProblem(
                       "Studio could not save this asset archive choice.", failure.toString());

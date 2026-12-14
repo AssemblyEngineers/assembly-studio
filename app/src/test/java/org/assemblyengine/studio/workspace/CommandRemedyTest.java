@@ -36,7 +36,7 @@ class CommandRemedyTest {
         CommandRemedy.RENDER, CommandRemedy.forBlockedCommand("receiptNote", planned, false));
     assertNull(CommandRemedy.forBlockedCommand("renderAll", planned, false));
 
-    var withReceipts = CommandDefaultsTest.defaults(site, Map.of());
+    var withReceipts = CommandFixture.recorded(site, Map.of());
     assertEquals(
         CommandRemedy.FETCH_WORLD,
         CommandRemedy.forBlockedCommand("checkEvidence", withReceipts, false));

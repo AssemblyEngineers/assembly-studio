@@ -151,27 +151,11 @@ class FetchWorldPanelTest {
 
   private CommandDefaults defaults(SiteState.Region region) {
     var config = machine.resolve("servers.json");
-    return new CommandDefaults(
-        temp,
-        List.of(),
-        List.of(),
-        List.of(),
-        List.of(),
-        List.of(),
-        Map.of(),
-        Map.of(),
-        config,
-        List.of("alpha", "main"),
-        "main",
-        region,
-        Map.of("north", new SiteState.Region("minecraft:overworld", 0, -10, 10, 10)),
-        AssetArchiveStore.NONE,
-        "",
-        new InspectorStore(null),
-        "",
-        "",
-        "",
-        "");
+    return new CommandFixture(temp)
+        .servers(config, List.of("alpha", "main"), "main")
+        .regions(
+            region, Map.of("north", new SiteState.Region("minecraft:overworld", 0, -10, 10, 10)))
+        .build();
   }
 
   private static LocalCommandRuns.BatchRun succeeding(List<Invocation> frozen) {

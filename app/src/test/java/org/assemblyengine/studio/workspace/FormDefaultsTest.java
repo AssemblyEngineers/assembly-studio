@@ -8,7 +8,6 @@ import java.awt.Component;
 import java.awt.Container;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JTextArea;
@@ -33,27 +32,14 @@ class FormDefaultsTest {
   @TempDir Path machine;
 
   private CommandDefaults defaults() {
-    return new CommandDefaults(
-        site,
-        List.of(MANIFEST, TILE),
-        List.of(REGISTRY),
-        List.of(PLAN, "p-bbbbbbbbbbbbbbbb"),
-        List.of("r-000000000002", "r-000000000001"),
-        List.of("r-000000000002"),
-        Map.of(),
-        Map.of(),
-        machine.resolve("servers.json"),
-        List.of("sandbox"),
-        "sandbox",
-        null,
-        Map.of(),
-        AssetArchiveStore.NONE,
-        "",
-        new InspectorStore(null),
-        MANIFEST,
-        REGISTRY,
-        PLAN,
-        "r-000000000002");
+    return new CommandFixture(site)
+        .snapshots(List.of(MANIFEST, TILE), MANIFEST)
+        .registries(List.of(REGISTRY), REGISTRY)
+        .plans(List.of(PLAN, "p-bbbbbbbbbbbbbbbb"), PLAN)
+        .receipts(List.of("r-000000000002", "r-000000000001"), "r-000000000002")
+        .rollback(List.of("r-000000000002"))
+        .servers(machine.resolve("servers.json"), List.of("sandbox"), "sandbox")
+        .build();
   }
 
   private static <T extends LocalCommandPanel> T prepared(T panel, Path site, CommandDefaults d) {

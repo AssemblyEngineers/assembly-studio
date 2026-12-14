@@ -153,8 +153,8 @@ final class ReceiptNotePanel extends LocalCommandPanel {
   @Override
   protected void applyDefaults(CommandDefaults defaults) {
     this.defaults = defaults;
-    targetPicker(plan, defaults.plans(), defaults.plan());
-    var name = defaults.inspector().read();
+    targetPicker(plan, defaults.plans());
+    var name = defaults.files().inspector().read();
     if (name.isBlank()) name = System.getProperty("user.name", "");
     if (by.getText().isBlank()) by.setText(name);
     registerControl(
@@ -167,7 +167,7 @@ final class ReceiptNotePanel extends LocalCommandPanel {
     if (defaults == null || available == null || renders == null) return;
     var selected = available.getSelectedValuesList();
     var paths =
-        defaults.renders().getOrDefault(plan.getText(), java.util.List.of()).stream()
+        defaults.planDetails().renders().getOrDefault(plan.getText(), java.util.List.of()).stream()
             .filter(path -> !rollback.isSelected() || path.endsWith(".before.png"))
             .toList();
     available.setListData(paths.toArray(String[]::new));
@@ -248,7 +248,7 @@ final class ReceiptNotePanel extends LocalCommandPanel {
   protected LocalCommandRuns.Entry submit(java.util.List<Invocation> frozen) {
     if (defaults != null && rememberBy.isSelected()) {
       try {
-        defaults.inspector().save(by.getText());
+        defaults.files().inspector().save(by.getText());
       } catch (java.io.IOException failure) {
         throw new IllegalArgumentException(
             "Could not remember your name. Turn off Remember my name to continue.");

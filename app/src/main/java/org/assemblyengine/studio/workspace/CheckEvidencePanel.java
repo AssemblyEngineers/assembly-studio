@@ -76,23 +76,15 @@ final class CheckEvidencePanel extends LocalCommandPanel {
   @Override
   protected void applyDefaults(CommandDefaults defaults) {
     this.defaults = defaults;
-    // A rollback receipt is offered last and not by default, since Check refuses it.
-    var ordered = new java.util.ArrayList<String>();
-    for (var id : defaults.receipts()) if (defaults.checkable(id)) ordered.add(id);
-    for (var id : defaults.receipts()) if (!defaults.checkable(id)) ordered.add(id);
-    String preferred =
-        defaults.receipt() != null && defaults.checkable(defaults.receipt())
-            ? defaults.receipt()
-            : ordered.stream().filter(defaults::checkable).findFirst().orElse(defaults.receipt());
-    targetPicker(receipt, ordered, preferred);
-    pick(snapshot, defaults.snapshots(), defaults.snapshot());
+    targetPicker(receipt, defaults.receipts().forCheck());
+    pick(snapshot, defaults.snapshots());
   }
 
   @Override
   protected String inputProblem() {
     if (receipt == null || defaults == null) return null;
     String chosen = receipt.getText().strip();
-    if (chosen.isEmpty() || defaults.checkable(chosen)) return null;
+    if (chosen.isEmpty() || defaults.receipts().checkable(chosen)) return null;
     return CommandDefaults.shortId(chosen)
         + " is a rollback receipt. "
         + CommandDefaults.NOT_CHECKABLE;

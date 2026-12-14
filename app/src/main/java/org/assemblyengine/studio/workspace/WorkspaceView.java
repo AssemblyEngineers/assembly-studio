@@ -5564,7 +5564,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     status.clearProblem("plan-unavailable");
     String text = CommandForm.PLAN_MISSING;
     // Use the fresh list rather than the older Plan pane list that led here.
-    if (defaults.plans().isEmpty()) status.message(text);
+    if (defaults.plans().ids().isEmpty()) status.message(text);
     else
       status.problem(
           "plan-unavailable",
@@ -5573,7 +5573,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           "Select newest plan",
           () -> {
             status.clearProblem("plan-unavailable");
-            selectStoredPlan(defaults.plans().getFirst());
+            selectStoredPlan(defaults.plans().ids().getFirst());
           });
   }
 

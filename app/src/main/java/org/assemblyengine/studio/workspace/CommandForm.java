@@ -39,16 +39,17 @@ enum CommandForm {
     if (id == null) return null;
     var missing = missing(id, available);
     if (missing != null) return missing;
-    if (this == CHECK && !available.checkable(id)) return CommandDefaults.NOT_CHECKABLE;
-    if (this == ROLLBACK && !available.rollbackReceipts().contains(id)) return ROLLBACK_UNAVAILABLE;
+    if (this == CHECK && !available.receipts().checkable(id)) return CommandDefaults.NOT_CHECKABLE;
+    if (this == ROLLBACK && !available.receipts().rollbackIds().contains(id))
+      return ROLLBACK_UNAVAILABLE;
     return null;
   }
 
   private String missing(String id, CommandDefaults available) {
-    if (usesPlan()) return available.plans().contains(id) ? null : PLAN_MISSING;
+    if (usesPlan()) return available.plans().ids().contains(id) ? null : PLAN_MISSING;
     if (this != CHECK && this != ROLLBACK)
       throw new IllegalArgumentException(this + " takes no saved artifact");
-    return available.receipts().contains(id) ? null : RECEIPT_MISSING;
+    return available.receipts().all().ids().contains(id) ? null : RECEIPT_MISSING;
   }
 
   CommandDefaults select(String id, CommandDefaults available) {
@@ -101,7 +102,8 @@ enum CommandForm {
       if (!relationships.rollbackCandidates().contains(target.id()))
         return new Selection(available, ROLLBACK_UNAVAILABLE);
     }
-    var current = available.withReceiptKind(target.id(), result.receipt().kind());
+    var current =
+        available.withReceipts(available.receipts().withKind(target.id(), result.receipt().kind()));
     var refusal = refusal(target.id(), current);
     return refusal == null
         ? new Selection(current.selected(null, target.id()), null)

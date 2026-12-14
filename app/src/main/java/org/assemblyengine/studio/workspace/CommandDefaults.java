@@ -26,25 +26,15 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 /// Local choices only. Loading these does not contact an engine or establish artifact validity.
 record CommandDefaults(
     Path site,
-    List<String> snapshots,
-    List<String> registries,
-    List<String> plans,
-    List<String> receipts,
-    List<String> rollbackReceipts,
-    Map<String, List<String>> views,
-    Map<String, List<String>> renders,
+    Choices snapshots,
+    Choices registries,
+    Choices plans,
+    PlanDetails planDetails,
+    ReceiptChoices receipts,
     ServerChoices serverChoices,
-    SiteState.Region region,
-    Map<String, SiteState.Region> regions,
-    AssetArchiveStore archives,
-    String archive,
-    InspectorStore inspector,
-    String snapshot,
-    String registry,
-    String plan,
-    String receipt,
-    Map<String, String> labels,
-    Map<String, String> receiptKinds) {
+    Regions regions,
+    LocalFiles files,
+    Map<String, String> labels) {
   static final String NOT_CHECKABLE =
       "Check takes an Apply receipt. To see whether this rollback restored the blocks, fetch the"
           + " world and compare it with the snapshot from before the Apply.";
@@ -52,97 +42,54 @@ record CommandDefaults(
   static final String NO_COMPLETED_APPLY = "No completed Apply receipt found";
 
   CommandDefaults {
-    snapshots = List.copyOf(snapshots);
-    registries = List.copyOf(registries);
-    plans = List.copyOf(plans);
-    receipts = List.copyOf(receipts);
-    rollbackReceipts = List.copyOf(rollbackReceipts);
-    views = Map.copyOf(views);
-    renders = Map.copyOf(renders);
-    regions = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(regions));
     labels = Map.copyOf(labels);
-    receiptKinds = Map.copyOf(receiptKinds);
   }
 
-  /// Whether the engine's Check takes this receipt: an Apply receipt, or one whose kind the site's
-  /// records do not give, which the engine then judges.
-  boolean checkable(String receipt) {
-    return ReceiptEligibility.checkReason(receiptKinds.get(receipt)) == null;
+  /// A refreshed picker can suggest an item. Only the form knows whether the user has made a
+  /// different choice since the read started.
+  record Choices(List<String> ids, String preferred) {
+    Choices {
+      ids = List.copyOf(ids);
+    }
+
+    static Choices from(List<String> ids, String... preferences) {
+      return new Choices(ids, choose(ids, preferences));
+    }
+
+    Choices preferring(String id) {
+      return from(ids, id, preferred);
+    }
   }
 
-  CommandDefaults withReceiptKind(String id, String kind) {
-    if (kind.equals(receiptKinds.get(id))) return this;
-    var kinds = new HashMap<>(receiptKinds);
-    kinds.put(id, kind);
-    return withReceiptKinds(kinds);
+  record Regions(SiteState.Region current, Map<String, SiteState.Region> named) {
+    Regions {
+      named = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(named));
+    }
   }
 
-  CommandDefaults withReceiptKinds(Map<String, String> kinds) {
+  record LocalFiles(AssetArchiveStore archives, String archive, InspectorStore inspector) {
+    static LocalFiles read(Path site, StudioPreferences preferences) {
+      var store = AssetArchiveStore.forSite(preferences, site, site.getFileName().toString());
+      return new LocalFiles(
+          store,
+          store.read().map(Path::toString).orElse(""),
+          new InspectorStore(
+              preferences == null ? null : preferences.directory().resolve("inspector.txt")));
+    }
+  }
+
+  CommandDefaults withReceipts(ReceiptChoices current) {
     return new CommandDefaults(
         site,
         snapshots,
         registries,
         plans,
-        receipts,
-        rollbackReceipts,
-        views,
-        renders,
+        planDetails,
+        current,
         serverChoices,
-        region,
         regions,
-        archives,
-        archive,
-        inspector,
-        snapshot,
-        registry,
-        plan,
-        receipt,
-        labels,
-        kinds);
-  }
-
-  CommandDefaults(
-      Path site,
-      List<String> snapshots,
-      List<String> registries,
-      List<String> plans,
-      List<String> receipts,
-      List<String> rollbackReceipts,
-      Map<String, List<String>> views,
-      Map<String, List<String>> renders,
-      Path configuration,
-      List<String> servers,
-      String server,
-      SiteState.Region region,
-      Map<String, SiteState.Region> regions,
-      AssetArchiveStore archives,
-      String archive,
-      InspectorStore inspector,
-      String snapshot,
-      String registry,
-      String plan,
-      String receipt) {
-    this(
-        site,
-        snapshots,
-        registries,
-        plans,
-        receipts,
-        rollbackReceipts,
-        views,
-        renders,
-        new ServerChoices(configuration, servers, server, null),
-        region,
-        regions,
-        archives,
-        archive,
-        inspector,
-        snapshot,
-        registry,
-        plan,
-        receipt,
-        Map.of(),
-        Map.of());
+        files,
+        labels);
   }
 
   /// Call off the event thread, with the session's accepted context and current selections.
@@ -199,33 +146,21 @@ record CommandDefaults(
             : receiptStore.completedApplies();
     var rollbackIds = receiptStore == null ? Set.<String>of() : receiptStore.rollbackCandidates();
     var rollbackReceipts = receipts.stream().filter(rollbackIds::contains).toList();
-    var planChoices =
+    var planDetails =
         plansShown
-            ? PlanChoices.read(site, plans, state.planned(), forms.contains(CommandForm.NOTE))
-            : PlanChoices.EMPTY;
-    var serverChoices = ServerChoices.initial(site, preferences, state);
-    var archives = AssetArchiveStore.forSite(preferences, site, site.getFileName().toString());
+            ? PlanDetails.read(site, plans, state.planned(), forms.contains(CommandForm.NOTE))
+            : PlanDetails.EMPTY;
     var region = state.region() == null ? siteRegion(site) : state.region();
     return new CommandDefaults(
         site,
-        snapshots,
-        registries,
-        plans,
-        receipts,
-        rollbackReceipts,
-        planChoices.views(),
-        planChoices.renders(),
-        serverChoices,
-        region,
-        state.regions(),
-        archives,
-        archives.read().map(Path::toString).orElse(""),
-        new InspectorStore(
-            preferences == null ? null : preferences.directory().resolve("inspector.txt")),
-        choose(snapshots, acceptedSnapshot, rememberedSnapshot),
-        choose(registries, acceptedRegistry, rememberedRegistry),
-        CommandPickers.first(plans),
-        CommandPickers.first(receipts),
+        Choices.from(snapshots, acceptedSnapshot, rememberedSnapshot),
+        Choices.from(registries, acceptedRegistry, rememberedRegistry),
+        Choices.from(plans),
+        planDetails,
+        ReceiptChoices.read(site, receipts, rollbackReceipts, forms.contains(CommandForm.CHECK)),
+        ServerChoices.initial(site, preferences, state),
+        new Regions(region, state.regions()),
+        LocalFiles.read(site, preferences),
         labels(
             site,
             stored,
@@ -233,18 +168,8 @@ record CommandDefaults(
             receipts,
             completedApplies,
             state.planned(),
-            planChoices.made(),
-            used),
-        forms.contains(CommandForm.CHECK) ? receiptKinds(site, receipts) : Map.of());
-  }
-
-  private static Map<String, String> receiptKinds(Path site, List<String> receipts) {
-    var kinds = new HashMap<String, String>();
-    for (var id : receipts) {
-      var kind = ReceiptInspection.recordedKind(site, id);
-      if (kind != null) kinds.put(id, kind);
-    }
-    return kinds;
+            planDetails.made(),
+            used));
   }
 
   private static String selector(LanguageContext.Input input) {
@@ -252,13 +177,26 @@ record CommandDefaults(
   }
 
   /// Reads a plan's picker values and provenance together so labels use the inspected manifest.
-  private record PlanChoices(
+  record PlanDetails(
       Map<String, List<String>> views,
       Map<String, List<String>> renders,
       Map<String, CommandFlow.Inputs> made) {
-    private static final PlanChoices EMPTY = new PlanChoices(Map.of(), Map.of(), Map.of());
+    PlanDetails {
+      views = copyLists(views);
+      renders = copyLists(renders);
+      made = Map.copyOf(made);
+    }
 
-    static PlanChoices read(
+    private static Map<String, List<String>> copyLists(Map<String, List<String>> source) {
+      return source.entrySet().stream()
+          .collect(
+              Collectors.toUnmodifiableMap(
+                  Map.Entry::getKey, entry -> List.copyOf(entry.getValue())));
+    }
+
+    static final PlanDetails EMPTY = new PlanDetails(Map.of(), Map.of(), Map.of());
+
+    static PlanDetails read(
         Path site, List<String> plans, SiteState.Planned confirmation, boolean includeRenders) {
       var views = new LinkedHashMap<String, List<String>>();
       var renders = new LinkedHashMap<String, List<String>>();
@@ -282,7 +220,7 @@ record CommandDefaults(
         }
         if (includeRenders) renders.put(plan, savedRenders(site, plan));
       }
-      return new PlanChoices(views, renders, made);
+      return new PlanDetails(views, renders, made);
     }
 
     private static List<String> savedRenders(Path site, String plan) {
@@ -296,7 +234,7 @@ record CommandDefaults(
 
   static String choose(List<String> available, String... preferred) {
     for (var value : preferred) if (value != null && available.contains(value)) return value;
-    return CommandPickers.first(available);
+    return available.isEmpty() ? "" : available.getFirst();
   }
 
   CommandDefaults selected(String selectedPlan, String selectedReceipt) {
@@ -304,23 +242,13 @@ record CommandDefaults(
         site,
         snapshots,
         registries,
-        plans,
-        receipts,
-        rollbackReceipts,
-        views,
-        renders,
+        plans.preferring(selectedPlan),
+        planDetails,
+        receipts.preferring(selectedReceipt),
         serverChoices,
-        region,
         regions,
-        archives,
-        archive,
-        inspector,
-        snapshot,
-        registry,
-        choose(plans, selectedPlan, plan),
-        choose(receipts, selectedReceipt, receipt),
-        labels,
-        receiptKinds);
+        files,
+        labels);
   }
 
   private static Map<String, String> labels(

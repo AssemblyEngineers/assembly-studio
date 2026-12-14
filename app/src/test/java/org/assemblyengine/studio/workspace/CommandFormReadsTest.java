@@ -50,7 +50,7 @@ class CommandFormReadsTest {
 
   @Test
   void aRefreshAndAnotherWindowRetainOnlyTheLatestRequestForEachForm() throws Exception {
-    var available = CommandDefaultsTest.defaults(site, Map.of());
+    var available = CommandFixture.recorded(site, Map.of());
     var reading = new CountDownLatch(1);
     var release = new CountDownLatch(1);
     var done = new CountDownLatch(3);
@@ -126,7 +126,7 @@ class CommandFormReadsTest {
     var updated = new CompletableFuture<Integer>();
     var scans = new AtomicInteger();
     var scopes = new ArrayList<Set<CommandForm>>();
-    var choices = CommandDefaultsTest.defaults(site, Map.of());
+    var choices = CommandFixture.recorded(site, Map.of());
     var target = new CommandTarget(site, APPLY, null);
     saveReceipt("sandbox");
     reads =
@@ -163,7 +163,7 @@ class CommandFormReadsTest {
       assertTrue(refreshing.await(5, TimeUnit.SECONDS));
       var selection = delivered.get(5, TimeUnit.SECONDS);
       assertNull(selection.refusal());
-      assertEquals(APPLY, selection.choices().receipt());
+      assertEquals(APPLY, selection.choices().receipts().all().preferred());
       releaseRefresh.countDown();
       assertEquals(39, updated.get(5, TimeUnit.SECONDS));
       SwingUtilities.invokeAndWait(() ->
@@ -182,7 +182,7 @@ class CommandFormReadsTest {
     var release = new CountDownLatch(1);
     var delivered = new CompletableFuture<CommandForm.Selection>();
     var calls = new AtomicInteger();
-    var choices = CommandDefaultsTest.defaults(site, Map.of());
+    var choices = CommandFixture.recorded(site, Map.of());
     reads =
         new CommandFormReads(
             forms -> {
@@ -284,7 +284,7 @@ class CommandFormReadsTest {
               int n = scans.incrementAndGet();
               return () -> {
                 if (n == 1) throw new IOException("Site unavailable");
-                return CommandDefaultsTest.defaults(site, Map.of());
+                return CommandFixture.recorded(site, Map.of());
               };
             },
             this::failed);
@@ -295,8 +295,7 @@ class CommandFormReadsTest {
   void closingAWindowDuringDeliveryCancelsItsPendingSibling() throws Exception {
     var delivered = new CompletableFuture<Void>();
     reads =
-        new CommandFormReads(
-            forms -> () -> CommandDefaultsTest.defaults(site, Map.of()), this::failed);
+        new CommandFormReads(forms -> () -> CommandFixture.recorded(site, Map.of()), this::failed);
     SwingUtilities.invokeAndWait(() -> {
       request(
           CommandForm.PLAN,

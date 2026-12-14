@@ -440,7 +440,7 @@ class SiteServersTest {
     var preferences = preferences();
     Files.writeString(preferences.directory().resolve("servers.json"), listed(site));
     var defaults = CommandDefaults.load(site, preferences, null, null, null, SiteState.empty());
-    assertTrue(defaults.plans().isEmpty());
+    assertTrue(defaults.plans().ids().isEmpty());
     var noPlan = "This site has no plan yet. Choose Create plan… to make one.";
     onEdt(() -> {
       for (var prefix : List.of("mutation", "applyDryRun")) {

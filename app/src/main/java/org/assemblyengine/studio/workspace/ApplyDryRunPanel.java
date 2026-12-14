@@ -80,8 +80,8 @@ final class ApplyDryRunPanel extends LocalCommandPanel {
   @Override
   protected void applyDefaults(CommandDefaults defaults) {
     serverPickers(defaults);
-    noPlans = defaults.plans().isEmpty();
-    targetPicker(plan, defaults.plans(), defaults.plan());
+    noPlans = defaults.plans().ids().isEmpty();
+    targetPicker(plan, defaults.plans());
   }
 
   /// A plan that is not chosen is said plainly, and a site with none to choose says that: the

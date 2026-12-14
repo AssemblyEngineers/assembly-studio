@@ -22,7 +22,8 @@ final class PlanGenerationPanel extends LocalCommandPanel {
   /// @param stage the maximum cells per stage, or blank for one stage
   record Settings(String snapshot, String registry, String stage) {
     boolean matches(CommandDefaults available) {
-      return snapshot.equals(available.snapshot()) && registry.equals(available.registry());
+      return snapshot.equals(available.snapshots().preferred())
+          && registry.equals(available.registries().preferred());
     }
   }
 
@@ -101,8 +102,8 @@ final class PlanGenerationPanel extends LocalCommandPanel {
 
   @Override
   protected void applyDefaults(CommandDefaults defaults) {
-    pick(snapshot, defaults.snapshots(), defaults.snapshot());
-    pick(registry, defaults.registries(), defaults.registry());
+    pick(snapshot, defaults.snapshots());
+    pick(registry, defaults.registries());
   }
 
   @Override

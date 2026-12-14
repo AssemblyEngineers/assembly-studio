@@ -196,9 +196,9 @@ abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   /// The plan or receipt another surface can explicitly request in this window.
-  protected final void targetPicker(JTextField field, List<String> values, String preferred) {
+  protected final void targetPicker(JTextField field, CommandDefaults.Choices options) {
     target = field;
-    pick(field, values, preferred);
+    pick(field, options);
   }
 
   final String selectedTarget() {
@@ -223,15 +223,11 @@ abstract class LocalCommandPanel extends DialogScaffold {
     return id.equals(selectedTarget());
   }
 
-  protected final void pick(JTextField field, List<String> values) {
-    pick(field, values, CommandPickers.first(values));
-  }
-
-  protected final void pick(JTextField field, List<String> values, String preferred) {
+  protected final void pick(JTextField field, CommandDefaults.Choices options) {
     registerControl(
         choices == null
-            ? CommandPickers.choices(field, values, preferred)
-            : CommandPickers.identities(field, values, preferred, choices));
+            ? CommandPickers.choices(field, options.ids(), options.preferred())
+            : CommandPickers.identities(field, options, choices));
   }
 
   protected final void showInputProblem(String message) {

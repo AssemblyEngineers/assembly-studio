@@ -89,7 +89,9 @@ final class CommandPickers {
   }
 
   static JComboBox<String> identities(
-      JTextField field, List<String> values, String preferred, CommandDefaults defaults) {
+      JTextField field, CommandDefaults.Choices options, CommandDefaults defaults) {
+    var values = options.ids();
+    var preferred = options.preferred();
     // New defaults may fill an empty form. Once a chosen ID vanishes, only a deliberate
     // selection can replace it, including after a second refresh with the same list.
     var current = field.getText();
@@ -237,9 +239,5 @@ final class CommandPickers {
     button.setVisible(false);
     field.putClientProperty(CHOOSE, button);
     return FormLayout.inline(FormLayout.slot(field), button);
-  }
-
-  static String first(List<String> values) {
-    return values.isEmpty() ? "" : values.getFirst();
   }
 }

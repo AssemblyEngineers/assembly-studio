@@ -127,7 +127,7 @@ class ArtifactDispatchTest {
       var opened = opens.poll(5, TimeUnit.SECONDS);
       assertNotNull(opened);
       assertEquals(site, opened.site());
-      assertEquals(STAGED, opened.plan());
+      assertEquals(STAGED, opened.plans().preferred());
 
       replaceSnapshot(manifest);
       SwingUtilities.invokeAndWait(() -> view.run(PlanComparisonBrowser.RENDER));
@@ -157,7 +157,7 @@ class ArtifactDispatchTest {
       var opened = new CompletableFuture<String>();
       SwingUtilities.invokeAndWait(() -> {
         view.configureLocalCommand((form, choices) -> {
-          opened.complete(form + " " + choices.receipt());
+          opened.complete(form + " " + choices.receipts().all().preferred());
         });
         view.openReceipt(ROLLBACK);
       });
@@ -203,10 +203,10 @@ class ArtifactDispatchTest {
         view.run("server.check");
       });
       var choices = check.get(5, TimeUnit.SECONDS);
-      assertEquals(APPLY, choices.receipt());
-      assertFalse(choices.plans().isEmpty());
-      assertTrue(choices.views().isEmpty());
-      assertTrue(choices.renders().isEmpty());
+      assertEquals(APPLY, choices.receipts().all().preferred());
+      assertFalse(choices.plans().ids().isEmpty());
+      assertTrue(choices.planDetails().views().isEmpty());
+      assertTrue(choices.planDetails().renders().isEmpty());
       SwingUtilities.invokeAndWait(() -> view.run("server.rollback"));
       awaitState(
           () -> view.statusBar().message().startsWith("This receipt cannot be rolled back."),

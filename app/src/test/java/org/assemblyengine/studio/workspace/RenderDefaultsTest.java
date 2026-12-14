@@ -40,27 +40,12 @@ class RenderDefaultsTest {
   }
 
   private CommandDefaults defaults(Path archive) {
-    return new CommandDefaults(
-        site,
-        List.of(),
-        List.of(),
-        List.of(PLAN, "p-bbbbbbbbbbbbbbbb"),
-        List.of(),
-        List.of(),
-        Map.of(PLAN, VIEWS),
-        Map.of(),
-        machine.resolve("servers.json"),
-        List.of(),
-        "",
-        null,
-        Map.of(),
-        AssetArchiveStore.NONE,
-        archive == null ? "" : archive.toString(),
-        new InspectorStore(null),
-        "",
-        "",
-        PLAN,
-        "");
+    return new CommandFixture(site)
+        .plans(List.of(PLAN, "p-bbbbbbbbbbbbbbbb"), PLAN)
+        .views(Map.of(PLAN, VIEWS))
+        .servers(machine.resolve("servers.json"), List.of(), "")
+        .archive(archive == null ? "" : archive.toString())
+        .build();
   }
 
   private RenderAllPanel panel(Path archive) {

@@ -9,7 +9,6 @@ import java.awt.Component;
 import java.awt.Container;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -95,27 +94,12 @@ class MutationDefaultsTest {
   }
 
   private CommandDefaults defaults(String plan, String server, List<String> plans) {
-    return new CommandDefaults(
-        temp,
-        List.of(),
-        List.of(),
-        plans,
-        List.of(RECEIPT, "r-000000000001"),
-        List.of(RECEIPT),
-        Map.of(),
-        Map.of(),
-        machine.resolve("servers.json"),
-        List.of("sandbox", "other"),
-        server,
-        null,
-        Map.of(),
-        AssetArchiveStore.NONE,
-        "",
-        new InspectorStore(null),
-        "",
-        "",
-        plan,
-        RECEIPT);
+    return new CommandFixture(temp)
+        .plans(plans, plan)
+        .receipts(List.of(RECEIPT, "r-000000000001"), RECEIPT)
+        .rollback(List.of(RECEIPT))
+        .servers(machine.resolve("servers.json"), List.of("sandbox", "other"), server)
+        .build();
   }
 
   private MutationPanel panel(MutationPanel.Capture capture) {
