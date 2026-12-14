@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.EarthworksWorkspaceFixture.selector;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -9,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -18,21 +18,21 @@ import java.awt.event.KeyEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.TestEngine;
+import javax.swing.Timer;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
-import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.ToolLayer;
@@ -46,7 +46,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// against the real engine and the real Earthworks module.
 class R10ReviewLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final String CANCEL_SOLVE = "solve.cancel";
   private static final String RUNNING_JOB = "An extension job is running.";
@@ -84,6 +83,25 @@ class R10ReviewLiveTest {
     awaitQuiet();
     runWhenAvailable(ProposalController.SAVE_CHECKPOINT);
     await(() -> edt(() -> !view.proposals().busy()), () -> "Checkpoint did not save: " + state());
+    var original = moveGradeAndSave();
+    runWhenAvailable(ProposalController.REVIEW);
+    await(
+        this::reviewShowsGradeChangedWithUnknownCells,
+        () -> "The first review did not show the pending solve: " + state());
+    runWhenAvailable(ProposalController.ACCEPT);
+    await(
+        () -> edt(() -> !view.proposals().isOpen() && !view.proposals().busy()),
+        () -> "Keep did not finish: " + state());
+
+    undoKeptChanges(original);
+    await(() -> engine.designCurrent(), () -> "The restored design was not checked: " + state());
+    await(
+        this::reviewShowsGradeChangedWithUnknownCells,
+        () -> "Reopened Review did not show grade as changed: " + state());
+    assertRestoredGrade();
+  }
+
+  private String moveGradeAndSave() throws Exception {
     var original = Files.readString(site.resolve("grade.ae"));
     var moved =
         original
@@ -106,25 +124,23 @@ class R10ReviewLiveTest {
                 && engine.diagnostics().stream()
                     .anyMatch(d -> "grade".equals(d.namedPart()) && SolveStanding.of(d).needed()),
         () -> "The edit was not checked: " + engine.diagnostics());
-    runWhenAvailable(ProposalController.REVIEW);
-    await(
-        () ->
-            edt(() -> {
-              var review = view.proposals().pane().review();
-              return review != null
-                  && review.design().isPresent()
-                  && review.design().get().elements().stream()
-                      .anyMatch(e ->
-                          e.name().equals("grade")
-                              && e.kind()
-                                  == org.assemblyengine.studio.review.DesignChanges.Kind.CHANGED
-                              && e.cells().isEmpty());
-            }),
-        () -> "The first review did not show the pending solve: " + state());
-    runWhenAvailable(ProposalController.ACCEPT);
-    await(
-        () -> edt(() -> !view.proposals().isOpen() && !view.proposals().busy()),
-        () -> "Keep did not finish: " + state());
+    return original;
+  }
+
+  private boolean reviewShowsGradeChangedWithUnknownCells() throws Exception {
+    return edt(() -> {
+      var review = view.proposals().pane().review();
+      return review != null
+          && review.design().isPresent()
+          && review.design().orElseThrow().elements().stream()
+              .anyMatch(element ->
+                  element.name().equals("grade")
+                      && element.kind() == DesignChanges.Kind.CHANGED
+                      && element.cells().isEmpty());
+    });
+  }
+
+  private void undoKeptChanges(String original) throws Exception {
     await(
         () -> edt(() -> view.editorPanel().designHistoryReason(false) == null),
         () -> "Undo is unavailable: " + state());
@@ -138,21 +154,9 @@ class R10ReviewLiveTest {
             edt(() ->
                 view.proposals().isOpen() && original.equals(view.editorPanel().currentText())),
         () -> "Undo did not restore the design and reopen Review: " + state());
-    await(() -> engine.designCurrent(), () -> "The restored design was not checked: " + state());
-    await(
-        () ->
-            edt(() -> {
-              var review = view.proposals().pane().review();
-              return review != null
-                  && review.design().isPresent()
-                  && review.design().get().elements().stream()
-                      .anyMatch(e ->
-                          e.name().equals("grade")
-                              && e.kind()
-                                  == org.assemblyengine.studio.review.DesignChanges.Kind.CHANGED
-                              && e.cells().isEmpty());
-            }),
-        () -> "Reopened Review did not show grade as changed: " + state());
+  }
+
+  private void assertRestoredGrade() throws Exception {
     edt(() -> {
       var review = view.proposals().pane().review();
       var grade =
@@ -343,9 +347,34 @@ class R10ReviewLiveTest {
     assertFalse(line.contains("Job cancelled"), line);
     hold.run();
     awaitQuiet();
-    Thread.sleep(1000);
+    await(
+        () -> edt(() -> view.unavailableReason(SOLVE) == null),
+        () -> "Solve did not become available after cancelling the held solve: " + state());
+    assertCancelledSolveDoesNotStart();
     assertFalse(edt(() -> view.proposals().isOpen()), "the cancelled solve never started");
     assertSolveRunsAgain();
+  }
+
+  private void assertCancelledSolveDoesNotStart() throws Exception {
+    // The settled check can queue a resume. Watch for the job itself as well as its result.
+    var started = new CountDownLatch(1);
+    var watch =
+        edt(() -> {
+          var timer =
+              new Timer(
+                  10,
+                  event -> {
+                    if (shows(view, RUNNING_JOB) || view.proposals().isOpen()) started.countDown();
+                  });
+          timer.setInitialDelay(0);
+          timer.start();
+          return timer;
+        });
+    try {
+      assertFalse(started.await(1, TimeUnit.SECONDS), "the cancelled solve started");
+    } finally {
+      SwingUtilities.invokeAndWait(watch::stop);
+    }
   }
 
   /// Solves and rejects, then holds every design check from the next disk report on: each check
@@ -410,12 +439,7 @@ class R10ReviewLiveTest {
     var grade = site.resolve("grade.ae");
     String saved = Files.readString(grade);
     assertTrue(saved.startsWith("# Saved\n"));
-    // The watcher polls; its report of the save arrives within this window.
-    long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
-    while (System.nanoTime() < until) {
-      assertFalse(engine.checkingDesign(), "Studio's own save started a second design check");
-      Thread.sleep(5);
-    }
+    assertWatcherDoesNotRecheckOwnSave();
 
     String outside = saved + "# Outside\n";
     Files.writeString(grade, outside);
@@ -426,6 +450,25 @@ class R10ReviewLiveTest {
     await(
         () -> edt(() -> view.editorPanel().currentText().equals(saved)),
         () -> "The outside change back to the saved text did not reach the editor: " + state());
+  }
+
+  private void assertWatcherDoesNotRecheckOwnSave() throws Exception {
+    // Keep observing for the watcher's polling window, and catch even a check that ends quickly.
+    var revision = engine.designCheckRevision();
+    var checkStarted = new CountDownLatch(1);
+    Runnable unsubscribe =
+        engine.onChange(() -> {
+          if (engine.checkingDesign()) checkStarted.countDown();
+        });
+    try {
+      assertFalse(engine.checkingDesign(), "Studio's own save started a second design check");
+      assertFalse(
+          checkStarted.await(4, TimeUnit.SECONDS),
+          "Studio's own save started a second design check");
+      assertEquals(revision, engine.designCheckRevision(), "the watcher must not request a check");
+    } finally {
+      unsubscribe.run();
+    }
   }
 
   /// B-2 as seen live: once Review says "Solve again" the builder solves again while the
@@ -482,8 +525,12 @@ class R10ReviewLiveTest {
     await(
         () -> engine.state() == LanguageServer.State.RELOADING,
         () -> "The new engine did not start: " + engine.state());
-    Thread.sleep(500);
-    SwingUtilities.invokeAndWait(() -> {});
+    SwingTestSignals.awaitState(
+        () ->
+            solveButton().getToolTipText() != null
+                && solveButton().getToolTipText().contains("The engine is starting."),
+        "the Solve widget to reflect the starting engine",
+        60);
     assertEquals(
         chip,
         edt(() ->
@@ -659,50 +706,17 @@ class R10ReviewLiveTest {
   /// @param stall while this file exists, every engine started after the window opens never
   ///   answers, as a stalled engine does
   private void open(Theme theme, Path stall) throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
     var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to read the real workspace");
-    var copy = temporary.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = copy.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    site = copy.toRealPath();
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
+        EarthworksWorkspaceFixture.copyTo(
+            temporary.resolve("site"),
+            "Build the Earthworks fixture using its pinned engine to read the real workspace");
+    site = fixture.site();
     var model = DemoSite.openLocal(site);
     engine = (LanguageServerSession) model.lsp();
-    var state = Files.createDirectories(temporary.resolve("state"));
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(site, true);
-    if (stall != null) {
-      var stalling = Files.createDirectories(temporary.resolve("engine")).resolve("ae");
-      Files.writeString(
-          stalling,
-          "#!/bin/sh\nif [ -e '"
-              + stall
-              + "' ]; then exec /bin/sleep 120; fi\nexec '"
-              + ae
-              + "' \"$@\"\n");
-      assertTrue(stalling.toFile().setExecutable(true));
-      ae = stalling;
-    }
-    preferences.setEnginePath(ae);
+    var executable = stall == null ? fixture.engine() : stallingEngine(fixture.engine(), stall);
+    var preferences =
+        EarthworksWorkspaceFixture.preferences(
+            temporary.resolve("state"), site, fixture.studioModuleDigest(), executable);
     operations = new SessionOperations();
     view =
         edt(() -> {
@@ -718,6 +732,23 @@ class R10ReviewLiveTest {
               new LocalCommandRuns(runs.ownership()),
               operations);
         });
+    loadGrade();
+  }
+
+  private Path stallingEngine(Path executable, Path marker) throws Exception {
+    var wrapper = Files.createDirectories(temporary.resolve("engine")).resolve("ae");
+    Files.writeString(
+        wrapper,
+        "#!/bin/sh\nif [ -e '"
+            + marker
+            + "' ]; then exec /bin/sleep 120; fi\nexec '"
+            + executable
+            + "' \"$@\"\n");
+    assertTrue(wrapper.toFile().setExecutable(true));
+    return wrapper;
+  }
+
+  private void loadGrade() throws Exception {
     WorkspaceTestSupport.awaitLoaded(view);
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
@@ -805,16 +836,5 @@ class R10ReviewLiveTest {
       text.append(label.getText()).append(" | ");
     if (root instanceof Container container)
       for (var child : container.getComponents()) collect(child, text);
-  }
-
-  private static String selector(Path directory) throws Exception {
-    try (var entries = Files.list(directory)) {
-      return entries
-          .map(path -> path.getFileName().toString())
-          .filter(name -> name.endsWith(".json"))
-          .findFirst()
-          .orElseThrow()
-          .substring(0, 12);
-    }
   }
 }

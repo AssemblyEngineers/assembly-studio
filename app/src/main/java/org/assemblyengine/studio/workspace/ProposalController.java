@@ -2257,52 +2257,22 @@ final class ProposalController implements AutoCloseable {
             .filter(f -> !"Rejected".equals(decisions.get(f.path())))
             .anyMatch(
                 f -> lsp.buffer(Path.of(f.path())).filter(s -> !s.equals(f.after())).isPresent());
-    long pendingSolves =
-        findings.stream()
-            .filter(
-                f -> org.assemblyengine.studio.findings.Findings.NEEDS_SOLVE.equals(f.severity()))
-            .count();
-    boolean cellsPending =
-        pendingSolves > 0
-            && !reopened
-            && !reviewSession.adopting()
-            && conflict == null
-            && !overlay
-            && !lsp.checkingDesign();
-    // The live compile may describe the builder's open text, not the agent's saved files.
-    agentComparison =
-        conflict == null
-            ? made
-            : made.withDesign(
-                Optional.empty(),
-                "Cells show once your open edits match the agent’s saved file.",
-                Optional.empty());
+    var check = agentCheck(reopened, overlay, findings);
+    boolean cellsPending = check.cellsPending() && conflict == null;
+    agentComparison = check.comparison(made, conflict != null);
     scene.prepareComparison(agentComparison, cellsPending);
-    var check = agentCheckText(reopened, overlay, findings.size(), pendingSolves);
-    // The step that has a stopped check run again sits beside the line that says it stopped.
-    var checkStep =
-        reopened || reviewSession.adopting() || overlay
-            ? null
-            : checkAction(
-                lsp.checkingDesign(), lsp.checkedWithChosenInputs(), lsp.checkStop().orElse(null));
     pane.showAgent(
         made,
         proposal.checkpoint().orElseThrow().designFiles().size(),
         decisions,
-        check,
-        checkStep,
+        check.message(),
+        check.action(),
         reopened,
         cellsPending);
     pane.proposalFiles.setFindings(
         findings,
-        stoppingElsewhere(links.findings(), findings),
-        findingsStanding(
-            reopened,
-            reviewSession.adopting() || overlay,
-            lsp.checkingDesign(),
-            lsp.checkedWithChosenInputs(),
-            lsp.designCurrent(),
-            findings.size()));
+        ProposedFileCheck.stoppingElsewhere(links.findings(), findings),
+        check.standing());
     pane.proposalFiles.reviewNotices(
         conflict,
         made.files().stream().anyMatch(file -> !file.data() && file.text())
@@ -2310,20 +2280,11 @@ final class ProposalController implements AutoCloseable {
     pane.setAddresses(reviewSession.changes());
   }
 
-  private String agentCheckText(
-      boolean reopened, boolean overlay, int findingCount, long pendingSolves) {
-    if (reopened) return "These changes are held for you. Your files are as they were before them.";
-    if (reviewSession.adopting()) return "Checking the proposed files…";
-    if (overlay)
-      return "Open files differ from the proposed files on disk. The check is not current.";
-    return checkText(
-        lsp.checkingDesign(),
-        lsp.checkedWithChosenInputs(),
-        lsp.designCurrent(),
-        findingCount,
-        pendingSolves,
-        unplaced(lsp.context()),
-        lsp.checkStop().orElse(null));
+  private ProposedFileCheck agentCheck(boolean reopened, boolean overlay, List<Finding> findings) {
+    if (reopened) return ProposedFileCheck.held();
+    if (reviewSession.adopting()) return ProposedFileCheck.adopting();
+    if (overlay) return ProposedFileCheck.openEdits();
+    return ProposedFileCheck.of(lsp, findings);
   }
 
   private void presentCheckpointReview(Review made) {
@@ -2350,16 +2311,6 @@ final class ProposalController implements AutoCloseable {
       if (finding.diagnostic() != null && paths.contains(finding.diagnostic().file()))
         found.add(finding);
     return found;
-  }
-
-  // ---- design cells ----
-
-  static Review.Unread unread(IOException none) {
-    return CheckpointReview.unread(none);
-  }
-
-  static String reason(Throwable cause, Optional<LanguageContext> context) {
-    return CheckpointReview.reason(cause, context);
   }
 
   // ---- what the pane's rows do ----
@@ -2845,121 +2796,6 @@ final class ProposalController implements AutoCloseable {
 
   private static List<Path> paths(List<String> names) {
     return names.stream().map(Path::of).toList();
-  }
-
-  /// What Review says of the engine's check of the proposed files.
-  ///
-  /// @param checking whether a check is running
-  /// @param checkedWithChosenInputs whether the last compile used the snapshot and block list
-  ///   chosen now: one of other inputs, such as one from before a block list was chosen, is not a
-  ///   check of the files with them
-  /// @param current whether the engine's elements describe the files as they are
-  /// @param unplaced why the engine placed no cells, or null when it could
-  /// @param stopped the stop of the check of the inputs chosen now, or null when it was not stopped
-  static String checkText(
-      boolean checking,
-      boolean checkedWithChosenInputs,
-      boolean current,
-      int findings,
-      long solves,
-      String unplaced,
-      LanguageServer.CheckStop stopped) {
-    if (checking) return "Checking the proposed files…";
-    // The check of the inputs chosen now stopped, so nothing is checking and nothing will until
-    // the user asks. The older compile's result is still not a check with these inputs.
-    if (!checkedWithChosenInputs && stopped != null)
-      return stopped.sentence()
-          + " The proposed files are not checked with the world snapshot and block list chosen"
-          + " now. "
-          + nextCheck(stopped);
-    if (!checkedWithChosenInputs) return "Checking the proposed files…";
-    if (findings == 0 && !current) return "The engine has not checked the proposed files.";
-    return changedFilesCheck(findings, solves, unplaced);
-  }
-
-  /// Explains when Studio checks files after a stop. [#checkAction] supplies the matching button.
-  private static String nextCheck(LanguageServer.CheckStop stopped) {
-    if (stopped.retry()) return "Retry design checks to check them.";
-    return switch (String.valueOf(stopped.reason())) {
-      // The engine refuses to check the same inputs again, and a restarted engine would check
-      // them once more for as long.
-      case "time_limit" ->
-          "The engine checks them again once the design, the world snapshot or the block list"
-              + " changes. Restarting the engine checks the same files again, and may stop the"
-              + " same way.";
-      // The engine starts over by itself after an overflow, so a restart is only for when it
-      // does not.
-      case "overflow" ->
-          "The engine checks them again by itself. Restart the engine if no check follows.";
-      case "resource" ->
-          "Restart the engine to check them. It may stop the same way while it is short of"
-              + " resources.";
-      default -> "Restart the engine to check them.";
-    };
-  }
-
-  /// How the findings stand to the proposed files, by the same conditions [#checkText] words its
-  /// line with: they are current exactly when that line reports what the check found.
-  ///
-  /// @param reopened whether the changes are held and not in the files
-  /// @param otherText whether the check is of text other than the proposed files on disk
-  static ProposalFiles.Standing findingsStanding(
-      boolean reopened,
-      boolean otherText,
-      boolean checking,
-      boolean checkedWithChosenInputs,
-      boolean current,
-      int findings) {
-    if (reopened) return ProposalFiles.Standing.HELD;
-    if (otherText || checking || !checkedWithChosenInputs || findings == 0 && !current)
-      return ProposalFiles.Standing.STALE;
-    return ProposalFiles.Standing.CURRENT;
-  }
-
-  /// How many findings that stop a plan are not in the files the review lists: in design files the
-  /// agent did not change, or of the site as a whole with no place in any file. The agent may have
-  /// caused them all the same: a name it removed in one file is still read in another.
-  static long stoppingElsewhere(List<Finding> all, List<Finding> inChangedFiles) {
-    return all.stream()
-        .filter(Finding::isError)
-        .filter(finding -> !inChangedFiles.contains(finding))
-        .count();
-  }
-
-  /// The action that has the proposed files checked when [#checkText] says their check stopped, or
-  /// null when it says anything else.
-  static String checkAction(
-      boolean checking, boolean checkedWithChosenInputs, LanguageServer.CheckStop stopped) {
-    if (checking || checkedWithChosenInputs || stopped == null) return null;
-    return stopped.retry() ? "language.retry-design-checks" : "language.restart";
-  }
-
-  /// What the check found in the changed files. A pending solve is a step, not a finding.
-  ///
-  /// @param unplaced why the engine placed no cells, or null when it could: the findings about
-  ///   cells, such as blocks left floating, come only from placed cells, so a clean check without
-  ///   them must not read as a pass
-  static String changedFilesCheck(int findings, long solves, String unplaced) {
-    int found = (int) (findings - solves);
-    var parts = new ArrayList<String>(2);
-    if (found > 0) parts.add(count(found, "finding"));
-    if (solves > 0) parts.add(solves + " needs solve");
-    if (parts.isEmpty() && unplaced != null)
-      return "No findings in the changed files, but their cells were not checked: "
-          + unplaced
-          + ".";
-    if (parts.isEmpty()) return "Checked as proposed. No findings in the changed files.";
-    var said = String.join(", ", parts) + " in the changed files.";
-    return unplaced == null ? said : said + " Their cells were not checked: " + unplaced + ".";
-  }
-
-  /// Why the engine places no cells with these inputs, or null when it can: placing cells needs
-  /// both a world snapshot and a block list.
-  static String unplaced(Optional<LanguageContext> context) {
-    if (context.isEmpty()) return null;
-    if (context.get().snapshot() == null) return "no world snapshot is chosen";
-    if (context.get().registry() == null) return "no block list is chosen";
-    return null;
   }
 
   private static String count(int number, String noun) {

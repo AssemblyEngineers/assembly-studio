@@ -199,14 +199,14 @@ class ReviewPaneTest {
       assertFalse(find(pane, "agentFindingSection").isVisible(), "no findings, no list");
       assertEquals(
           org.assemblyengine.studio.ui.Buttons.Role.SECONDARY, role(keep), "no check is in yet");
-      pane.proposalFiles.setFindings(List.of(), 0, ProposalFiles.Standing.CURRENT);
+      pane.proposalFiles.setFindings(List.of(), 0, ProposedFileCheck.Standing.CURRENT);
       assertEquals(
           org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
           role(keep),
           "the first current check with nothing that stops a plan recommends Keep");
       assertFalse(find(pane, "agentKeepMeaning").isVisible());
 
-      pane.proposalFiles.setFindings(List.of(unused), 0, ProposalFiles.Standing.CURRENT);
+      pane.proposalFiles.setFindings(List.of(unused), 0, ProposedFileCheck.Standing.CURRENT);
       assertTrue(find(pane, "agentFindingSection").isVisible());
       assertEquals(
           org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
@@ -214,7 +214,8 @@ class ReviewPaneTest {
           "a warning does not stop a plan, so Keep is still the step");
       assertFalse(find(pane, "agentKeepMeaning").isVisible());
 
-      pane.proposalFiles.setFindings(List.of(floating, unused), 0, ProposalFiles.Standing.CURRENT);
+      pane.proposalFiles.setFindings(
+          List.of(floating, unused), 0, ProposedFileCheck.Standing.CURRENT);
       assertEquals(
           "Findings  2", ((javax.swing.JLabel) find(pane, "agentFindingsTitle")).getText());
       assertEquals(
@@ -244,7 +245,7 @@ class ReviewPaneTest {
               message, java.awt.event.MouseEvent.MOUSE_CLICKED, 0, 0, 4, 4, 1, false));
       assertEquals(List.of(unused, floating), heard.findings, "and so does its message");
 
-      pane.proposalFiles.setFindings(List.of(unused), 0, ProposalFiles.Standing.CURRENT);
+      pane.proposalFiles.setFindings(List.of(unused), 0, ProposedFileCheck.Standing.CURRENT);
       assertEquals(
           org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
           role((javax.swing.JButton) action(pane, "proposal.accept")),
@@ -311,7 +312,7 @@ class ReviewPaneTest {
       var pane = new ReviewPane(context, new Heard());
       made.set(pane);
       pane.showAgent(review, 2, Map.of(), "No findings in the changed files.", null, false, false);
-      pane.proposalFiles.setFindings(List.of(), 2, ProposalFiles.Standing.CURRENT);
+      pane.proposalFiles.setFindings(List.of(), 2, ProposedFileCheck.Standing.CURRENT);
       assertTrue(find(pane, "agentFindingSection").isVisible());
       assertEquals(
           "Findings  0", ((javax.swing.JLabel) find(pane, "agentFindingsTitle")).getText());
@@ -341,7 +342,7 @@ class ReviewPaneTest {
       assertTrue(
           box.width > 0 && box.height > 0 && box.x >= 0 && box.x + box.width <= 300,
           "the way to them is inside the pane at 300: " + box);
-      pane.proposalFiles.setFindings(List.of(), 0, ProposalFiles.Standing.CURRENT);
+      pane.proposalFiles.setFindings(List.of(), 0, ProposedFileCheck.Standing.CURRENT);
       assertFalse(find(pane, "agentFindingSection").isVisible());
       assertEquals(
           org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
@@ -376,7 +377,7 @@ class ReviewPaneTest {
               finding("error", "AE4090", "platform_east is not supported.", 14),
               finding("warning", "AE2104", "signal_mast is not used by any element.", 31)),
           0,
-          ProposalFiles.Standing.CURRENT);
+          ProposedFileCheck.Standing.CURRENT);
     });
     for (int width : new int[] {300, 460}) {
       ReviewScreenshotTest.shoot(
@@ -414,7 +415,7 @@ class ReviewPaneTest {
       var keep = (javax.swing.JButton) action(pane, "proposal.accept");
       var files = pane.proposalFiles;
 
-      files.setFindings(List.of(floating), 3, ProposalFiles.Standing.STALE);
+      files.setFindings(List.of(floating), 3, ProposedFileCheck.Standing.STALE);
       assertFalse(
           find(pane, "agentFindingSection").isVisible(),
           "what a check that is not current says is not shown as known");
@@ -423,12 +424,12 @@ class ReviewPaneTest {
           role(keep),
           "Keep is not recommended before the first check is current");
 
-      files.setFindings(List.of(floating), 1, ProposalFiles.Standing.CURRENT);
+      files.setFindings(List.of(floating), 1, ProposedFileCheck.Standing.CURRENT);
       assertEquals(org.assemblyengine.studio.ui.Buttons.Role.SECONDARY, role(keep));
       assertFalse(find(pane, "agentFindingsStanding").isVisible());
 
       // The check starts again and for a moment has nothing to say.
-      files.setFindings(List.of(), 0, ProposalFiles.Standing.STALE);
+      files.setFindings(List.of(), 0, ProposedFileCheck.Standing.STALE);
       assertEquals(
           org.assemblyengine.studio.ui.Buttons.Role.SECONDARY,
           role(keep),
@@ -444,14 +445,14 @@ class ReviewPaneTest {
       assertEquals(ProposalFiles.STALE_NOTE, standing.getText());
       assertTrue(standing.getText().contains("some may already be fixed"), standing.getText());
 
-      files.setFindings(List.of(), 0, ProposalFiles.Standing.CURRENT);
+      files.setFindings(List.of(), 0, ProposedFileCheck.Standing.CURRENT);
       assertEquals(
           org.assemblyengine.studio.ui.Buttons.Role.PRIMARY,
           role(keep),
           "a current check with nothing found is what recommends Keep again");
       assertFalse(find(pane, "agentFindingSection").isVisible());
 
-      files.setFindings(List.of(floating), 2, ProposalFiles.Standing.HELD);
+      files.setFindings(List.of(floating), 2, ProposedFileCheck.Standing.HELD);
       assertTrue(find(pane, "agentFindingSection").isVisible());
       assertEquals(ProposalFiles.HELD_NOTE, standing.getText());
       org.junit.jupiter.api.Assertions.assertNotEquals(
@@ -476,10 +477,10 @@ class ReviewPaneTest {
       pane.showAgent(next, 2, Map.of(), "1 finding.", null, false, false);
       var keep = (JButton) action(pane, "proposal.accept");
       var files = pane.proposalFiles;
-      files.setFindings(List.of(floating), 0, ProposalFiles.Standing.CURRENT);
+      files.setFindings(List.of(floating), 0, ProposedFileCheck.Standing.CURRENT);
 
       pane.showAgent(demoReview(), 2, Map.of(), "Checking the proposed files…", null, false, false);
-      files.setFindings(List.of(), 0, ProposalFiles.Standing.STALE);
+      files.setFindings(List.of(), 0, ProposedFileCheck.Standing.STALE);
       assertTrue(find(pane, "agentFindingSection").isVisible());
       assertEquals(1, rows((Container) find(pane, "agentFindings")).size());
       assertEquals(org.assemblyengine.studio.ui.Buttons.Role.SECONDARY, role(keep));
@@ -504,13 +505,13 @@ class ReviewPaneTest {
           null,
           false,
           false);
-      files.setFindings(List.of(), 0, ProposalFiles.Standing.STALE);
+      files.setFindings(List.of(), 0, ProposedFileCheck.Standing.STALE);
       assertFalse(find(pane, "agentFindingSection").isVisible());
       assertEquals(
           org.assemblyengine.studio.ui.Buttons.Role.SECONDARY,
           role(keep),
           "a new review waits for its own first check");
-      files.setFindings(List.of(), 0, ProposalFiles.Standing.CURRENT);
+      files.setFindings(List.of(), 0, ProposedFileCheck.Standing.CURRENT);
       assertEquals(org.assemblyengine.studio.ui.Buttons.Role.PRIMARY, role(keep));
     });
   }

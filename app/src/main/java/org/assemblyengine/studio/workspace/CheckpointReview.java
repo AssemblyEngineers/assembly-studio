@@ -120,7 +120,14 @@ final class CheckpointReview {
     if (proposal.hasChanges()) {
       // The first comparison can use a cached compile. The editor must adopt the files
       // before the live engine check can describe what the agent actually saved.
-      var made = review(proposal, cellsFile(), "Checking the proposed files…");
+      var today = cellsFile();
+      var made =
+          review(
+              proposal,
+              today,
+              today.file().isPresent()
+                  ? "These cells may not include the agent’s changes."
+                  : today.note());
       return new FinishedTurn(made, site.discoverDesignFiles(), "Proposal ready for review.");
     }
     if (turn.created()) {
@@ -217,10 +224,7 @@ final class CheckpointReview {
       // stopped on findings or is still running, the cells do not show the latest edit.
       return new Today(
           Optional.of(parsed),
-          !lsp.designCurrent()
-              ? "These cells may not include your latest edits."
-                  + " The engine is still checking the design."
-              : "",
+          !lsp.designCurrent() ? "These cells may not include your latest edits." : "",
           Optional.empty());
     } catch (IOException none) {
       return new Today(Optional.empty(), Review.CELLS_UNREAD, Optional.of(unread(none)));

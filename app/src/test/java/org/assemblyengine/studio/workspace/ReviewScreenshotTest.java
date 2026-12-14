@@ -1,5 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -10,10 +14,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -209,17 +216,13 @@ class ReviewScreenshotTest {
     var stop =
         new org.assemblyengine.studio.lsp.LanguageServer.CheckStop(
             "Design checks stopped because they took too long.", "time_limit", false);
-    var line = ProposalController.checkText(false, false, true, 0, 0, null, stop);
+    var check =
+        ProposedFileCheck.evaluate(
+            new ProposedFileCheck.EngineState(false, false, true, stop), 0, 0, null);
     var review = ReviewPaneTest.demoReview();
     SwingUtilities.invokeAndWait(() ->
         pane.showAgent(
-            review,
-            2,
-            java.util.Map.of(),
-            line,
-            ProposalController.checkAction(false, false, stop),
-            false,
-            false));
+            review, 2, java.util.Map.of(), check.message(), check.action(), false, false));
     for (var size : java.util.List.of(new Dimension(460, 760), new Dimension(300, 760))) {
       shoot("review-check-stopped-" + size.width, theme, pane, size);
       SwingUtilities.invokeAndWait(() -> {
@@ -270,6 +273,31 @@ class ReviewScreenshotTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   void aWindowWithAProposalOpen(Theme theme) throws Exception {
+    var site = proposalSite();
+    var cells = new AtomicReference<>(site.beforeCells());
+    var view = openProposalWorkspace(theme, site.root(), cells);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      awaitState(() -> view.proposals().proposal() != null, "the workspace proposal", 20);
+      var turn = onEdt(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+      saveAgentEdits(site.root());
+      cells.set(site.afterCells());
+      onEdt(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+
+      captureWorkspaceComparison(view, theme);
+      captureRejectDialog(view, theme, "review-reject-file", List.of());
+      captureRejectDialog(view, theme, "review-reject-all", List.of("signal.ae"));
+      keepFirstFileAndRejectTheRest(view, theme);
+      assertFalse(Files.exists(site.root().resolve("signal.ae")));
+      assertTrue(Files.readString(site.root().resolve("gate.ae")).contains("[2, 2, 2]"));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private record ProposalSite(Path root, String beforeCells, String afterCells) {}
+
+  private ProposalSite proposalSite() throws Exception {
     var site = Files.createDirectories(temporary.resolve("gate")).toRealPath();
     Files.writeString(
         site.resolve("site.ae"), "site gate {\n  language = 1\n}\n", StandardCharsets.UTF_8);
@@ -282,103 +310,85 @@ class ReviewScreenshotTest {
     var after = ".ae/scene/cells/" + "bb".repeat(32) + ".json";
     Files.copy(CHANGES.resolve("before.json"), site.resolve(before));
     Files.copy(CHANGES.resolve("after.json"), site.resolve(after));
+    return new ProposalSite(site, before, after);
+  }
+
+  private WorkspaceView openProposalWorkspace(Theme theme, Path site, AtomicReference<String> cells)
+      throws Exception {
     var preferences = new StudioPreferences(temporary.resolve("config/preferences.properties"));
     preferences.setSiteTrust(site, false);
-    var path = new AtomicReference<>(before);
-    var holder = new WorkspaceView[1];
-    SwingUtilities.invokeAndWait(() -> {
+    return onEdt(() -> {
       StudioTheme.install(theme);
-      holder[0] = new WorkspaceView(DemoSite.openLocal(site), p -> {}, t -> {}, null, preferences);
-      holder[0].proposals().cellsForTest(path::get);
-      holder[0].view3dPane().setSize(800, 520);
+      var view = new WorkspaceView(DemoSite.openLocal(site), p -> {}, t -> {}, null, preferences);
+      view.proposals().cellsForTest(cells::get);
+      view.view3dPane().setSize(800, 520);
+      return view;
     });
-    var view = holder[0];
-    try {
-      WorkspaceTestSupport.awaitLoaded(view);
-      awaitProposalLoaded(view);
-      var turn =
-          onEdt(() -> view.proposals().prepareAgentTurn())
-              .get(20, java.util.concurrent.TimeUnit.SECONDS);
-      Files.writeString(
-          site.resolve("gate.ae"),
-          "block deck {\n  box = [0, 0, 0]\n}\nblock rail {\n  box = [2, 2, 2]\n}\n",
-          StandardCharsets.UTF_8);
-      Files.writeString(
-          site.resolve("signal.ae"),
-          "block post {\n  box = [9, 9, 9]\n}\n",
-          StandardCharsets.UTF_8);
-      path.set(after);
-      onEdt(() -> view.proposals().finishAgentTurn(turn))
-          .get(20, java.util.concurrent.TimeUnit.SECONDS);
-      var size = new Dimension(1440, 900);
-      var paint = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_RGB);
-      var deadline = System.nanoTime() + 20_000_000_000L;
-      while (System.nanoTime() < deadline) {
-        if (onEdt(
-            () -> {
-              view.setSize(size);
-              layout(view);
-              var g = paint.createGraphics();
-              try {
-                view.printAll(g);
-              } finally {
-                g.dispose();
-              }
-              return view.view3dPane().comparisonDrawn();
-            })) break;
-        Thread.sleep(20);
-      }
-      assertTrue(onEdt(() -> view.view3dPane().comparisonDrawn()));
-      shoot("review-workspace", theme, view, size);
-      var confirm =
-          onEdt(() ->
-              view.proposals()
-                  .rejectDialog(
-                      new org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration(
-                          java.util.List.of("gate.ae"), java.util.List.of()),
-                      java.util.List.of(),
-                      () -> {}));
-      shoot("review-reject-file", theme, confirm, onEdt(confirm::getPreferredSize));
-      var bulk =
-          onEdt(() ->
-              view.proposals()
-                  .rejectDialog(
-                      new org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration(
-                          java.util.List.of("gate.ae"), java.util.List.of("signal.ae")),
-                      java.util.List.of(),
-                      () -> {}));
-      shoot("review-reject-all", theme, bulk, onEdt(bulk::getPreferredSize));
-      SwingUtilities.invokeAndWait(() -> view.run("view.agent"));
-      SwingUtilities.invokeAndWait(() -> {});
-      org.junit.jupiter.api.Assertions.assertFalse(
-          onEdt(() -> view.view3dPane().comparisonDrawn()));
-      SwingUtilities.invokeAndWait(() -> {
-        view.run("view.review");
-        view.run("proposal.accept-file");
-      });
-      long until = System.nanoTime() + 10_000_000_000L;
-      while (System.nanoTime() < until
-          && !onEdt(() -> view.proposals().pane().proposalFiles.pending().size() == 1))
-        Thread.sleep(10);
-      org.junit.jupiter.api.Assertions.assertEquals(
-          1, onEdt(() -> view.proposals().pane().proposalFiles.pending().size()));
-      shoot("review-file-decided", theme, view.proposals().pane(), new Dimension(460, 620));
-      SwingUtilities.invokeAndWait(() -> assertDecisionLabels(view.proposals().pane()));
-      SwingUtilities.invokeAndWait(() -> {
-        view.proposals()
-            .confirmationForTest((restore, unsaved) ->
-                restore.written().isEmpty()
-                    && restore.deleted().equals(java.util.List.of("signal.ae")));
-        view.run("proposal.reject");
-      });
-      until = System.nanoTime() + 10_000_000_000L;
-      while (System.nanoTime() < until && onEdt(() -> view.proposals().isOpen())) Thread.sleep(10);
-      org.junit.jupiter.api.Assertions.assertFalse(onEdt(() -> view.proposals().isOpen()));
-      org.junit.jupiter.api.Assertions.assertFalse(Files.exists(site.resolve("signal.ae")));
-      assertTrue(Files.readString(site.resolve("gate.ae")).contains("[2, 2, 2]"));
-    } finally {
-      SwingUtilities.invokeAndWait(view::dispose);
-    }
+  }
+
+  private static void saveAgentEdits(Path site) throws Exception {
+    Files.writeString(
+        site.resolve("gate.ae"),
+        "block deck {\n  box = [0, 0, 0]\n}\nblock rail {\n  box = [2, 2, 2]\n}\n",
+        StandardCharsets.UTF_8);
+    Files.writeString(
+        site.resolve("signal.ae"), "block post {\n  box = [9, 9, 9]\n}\n", StandardCharsets.UTF_8);
+  }
+
+  private static void captureWorkspaceComparison(WorkspaceView view, Theme theme) throws Exception {
+    var size = new Dimension(1440, 900);
+    var paint = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_RGB);
+    // Headless comparison views need a paint while the scene becomes ready.
+    awaitState(
+        () -> {
+          view.setSize(size);
+          layout(view);
+          var graphics = paint.createGraphics();
+          try {
+            view.printAll(graphics);
+          } finally {
+            graphics.dispose();
+          }
+          return view.view3dPane().comparisonDrawn();
+        },
+        "both workspace comparison views to draw",
+        20);
+    assertTrue(onEdt(() -> view.view3dPane().comparisonDrawn()));
+    shoot("review-workspace", theme, view, size);
+  }
+
+  private static void captureRejectDialog(
+      WorkspaceView view, Theme theme, String screenshot, List<String> deleted) throws Exception {
+    var dialog =
+        onEdt(() ->
+            view.proposals()
+                .rejectDialog(new Restoration(List.of("gate.ae"), deleted), List.of(), () -> {}));
+    shoot(screenshot, theme, dialog, onEdt(dialog::getPreferredSize));
+  }
+
+  private static void keepFirstFileAndRejectTheRest(WorkspaceView view, Theme theme)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.run("view.agent"));
+    assertFalse(onEdt(() -> view.view3dPane().comparisonDrawn()));
+    SwingUtilities.invokeAndWait(() -> {
+      view.run("view.review");
+      view.run("proposal.accept-file");
+    });
+    awaitState(
+        () -> view.proposals().pane().proposalFiles.pending().size() == 1,
+        "one undecided proposal file after keeping gate.ae",
+        10);
+    assertEquals(1, onEdt(() -> view.proposals().pane().proposalFiles.pending().size()));
+    shoot("review-file-decided", theme, view.proposals().pane(), new Dimension(460, 620));
+    SwingUtilities.invokeAndWait(() -> assertDecisionLabels(view.proposals().pane()));
+    SwingUtilities.invokeAndWait(() -> {
+      view.proposals()
+          .confirmationForTest((restore, unsaved) ->
+              restore.written().isEmpty() && restore.deleted().equals(List.of("signal.ae")));
+      view.run("proposal.reject");
+    });
+    awaitState(() -> !view.proposals().isOpen(), "the remaining file to be rejected", 10);
+    assertFalse(onEdt(() -> view.proposals().isOpen()));
   }
 
   private static void assertDecisionLabels(Container pane) {
@@ -410,17 +420,5 @@ class ReviewScreenshotTest {
               && label.getX() + label.getWidth() <= row.getWidth(),
           wanted + " is clipped");
     }
-  }
-
-  private static void awaitProposalLoaded(WorkspaceView view) throws Exception {
-    long deadline = System.nanoTime() + 20_000_000_000L;
-    while (onEdt(() -> view.proposals().proposal()) == null && System.nanoTime() < deadline)
-      Thread.sleep(10);
-  }
-
-  private static <T> T onEdt(java.util.function.Supplier<T> read) throws Exception {
-    var out = new AtomicReference<T>();
-    SwingUtilities.invokeAndWait(() -> out.set(read.get()));
-    return out.get();
   }
 }

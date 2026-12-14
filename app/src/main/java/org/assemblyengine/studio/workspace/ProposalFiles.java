@@ -38,6 +38,7 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.ProposedFileCheck.Standing;
 
 /// File choices and their status stay together. The editor owns the selected file's diff.
 final class ProposalFiles extends StudioPanel {
@@ -443,16 +444,6 @@ final class ProposalFiles extends StudioPanel {
       else checkBlock.remove(checkStepRow);
       checkBlock.revalidate();
     }
-  }
-
-  /// How the findings the pane has stand to the files being reviewed.
-  enum Standing {
-    /// The check is of the proposed files as they are.
-    CURRENT,
-    /// A check is running, stopped, or of other text: what it last found may not hold now.
-    STALE,
-    /// The changes are held and not in the files, so the check says nothing of them.
-    HELD
   }
 
   static final String STALE_NOTE =

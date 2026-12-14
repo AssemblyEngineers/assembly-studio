@@ -957,6 +957,11 @@ class AgentChangesReviewTest {
       if (!drawn) Thread.sleep(20);
     }
     assertTrue(drawn);
+    var unchecked = "The engine has not checked the proposed files.";
+    assertTrue(ui(() -> showsText(pane, unchecked)));
+    assertTrue(
+        ui(() -> showsText(view.view3dPane(), unchecked)),
+        "The comparison and the decision must report the same check");
     ReviewScreenshotTest.shoot("review-agent-workspace", theme, view, size);
     ReviewScreenshotTest.shoot("review-agent", theme, pane, new java.awt.Dimension(460, 700));
     ReviewScreenshotTest.shoot(

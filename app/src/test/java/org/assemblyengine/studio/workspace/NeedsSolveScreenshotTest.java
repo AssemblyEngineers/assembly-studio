@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.EarthworksWorkspaceFixture.selector;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -9,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -20,6 +20,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -35,7 +36,6 @@ import javax.swing.JToggleButton;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
-import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Jobs;
@@ -46,7 +46,6 @@ import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -59,13 +58,13 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// The whole workspace distinguishes a pending solve from an invalid source file or module.
 class NeedsSolveScreenshotTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+  private static final Path GRADE = Path.of("grade.ae");
   @TempDir Path temporary;
 
   @ParameterizedTest
   @EnumSource(Theme.class)
   void firstSelectionSettlesFromEitherSurface(Theme theme) throws Exception {
-    for (var surface : List.of("site", "preview")) {
+    for (var surface : SelectionSurface.values()) {
       var failure = new AtomicReference<Throwable>();
       var previous =
           edt(() -> {
@@ -84,23 +83,24 @@ class NeedsSolveScreenshotTest {
     }
   }
 
-  private void firstSelection(Theme theme, String surface, AtomicReference<Throwable> failure)
-      throws Exception {
-    var fixture = openEarthwork(theme, "first-selection-" + surface);
+  private enum SelectionSurface {
+    SITE("site"),
+    PREVIEW("preview");
+
+    final String screenshotSuffix;
+
+    SelectionSurface(String screenshotSuffix) {
+      this.screenshotSuffix = screenshotSuffix;
+    }
+  }
+
+  private void firstSelection(
+      Theme theme, SelectionSurface surface, AtomicReference<Throwable> failure) throws Exception {
+    var screenshot = "first-selection-" + surface.screenshotSuffix;
+    var fixture = openEarthwork(theme, screenshot);
     var view = fixture.view();
     var engine = fixture.engine();
-    var frame =
-        edt(() -> {
-          view.dockHost().showPane("inspector");
-          view.setSize(WINDOW);
-          if (GraphicsEnvironment.isHeadless()) return null;
-          var window = new JFrame("First selection test");
-          window.setContentPane(view);
-          view.setPreferredSize(WINDOW);
-          window.pack();
-          assertInstanceOf(DockingHost.class, view.dockHost());
-          return window;
-        });
+    var frame = prepareFirstSelectionWindow(view);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
@@ -116,37 +116,7 @@ class NeedsSolveScreenshotTest {
         view.view3dPane().sliceView().setLayerY(-60);
         layout(view);
       });
-      if (surface.equals("site")) {
-        // The engine lists grade before it tells its listeners, and the Site tree reads the list
-        // only when told, so the row comes a moment after grade is listed.
-        await(
-            () -> {
-              failOnEventException(failure);
-              return edt(() -> selectFromSite(view));
-            },
-            () -> "Grade did not appear in the real Site tree.");
-      }
-      if (surface.equals("preview")) {
-        await(
-            () -> {
-              failOnEventException(failure);
-              return edt(() -> selectFromPreview(view));
-            },
-            () ->
-                edt(() -> {
-                  var slice = view.view3dPane().sliceView();
-                  return "Grade was not pickable in Top at Y "
-                      + slice.layerY()
-                      + " in "
-                      + java.util.Arrays.toString(slice.yRange())
-                      + ": "
-                      + slice.drawingBounds()
-                      + ", "
-                      + slice.visible()
-                      + ", context "
-                      + engine.context();
-                }));
-      }
+      selectGrade(fixture, surface, failure);
       await(
           () -> {
             failOnEventException(failure);
@@ -162,28 +132,80 @@ class NeedsSolveScreenshotTest {
             });
           },
           () -> "First selection did not settle from " + surface + ": " + engine.diagnostics());
-      ReviewScreenshotTest.shoot("first-selection-" + surface, theme, view, WINDOW);
-      SwingUtilities.invokeAndWait(() -> {
-        var inspector = view.elementInspector();
-        var fixed = named(inspector, "inspectorFixedRegion");
-        var name = (javax.swing.JLabel) named(fixed, "inspectorElementName");
-        var source = (javax.swing.JLabel) named(fixed, "inspectorElementSource");
-        var state = assertInstanceOf(JTextComponent.class, named(fixed, "earthworks-solve-state"));
-        var solve = named(fixed, "earthworks-solve");
-        assertTrue(name.isVisible() && !name.getText().isBlank());
-        assertTrue(source.isVisible() && source.getText().contains("grade.ae:"));
-        assertTrue(state.isVisible() && !state.getText().isBlank());
-        assertTrue(SwingUtilities.isDescendingFrom(solve, fixed));
-        assertTrue(fixed.isVisible() && solve.getWidth() > 0);
-        assertTrue(named(view, "workspaceSolve").getWidth() > 0);
-        assertEquals("grade.ae:1", view.caretPlace());
-      });
+      ReviewScreenshotTest.shoot(screenshot, theme, view, WINDOW);
+      SwingUtilities.invokeAndWait(() -> assertFirstSelectionInspector(view));
     } finally {
       SwingUtilities.invokeAndWait(() -> {
         view.dispose();
         if (frame != null) frame.dispose();
       });
     }
+  }
+
+  private static JFrame prepareFirstSelectionWindow(WorkspaceView view) throws Exception {
+    return edt(() -> {
+      view.dockHost().showPane("inspector");
+      view.setSize(WINDOW);
+      if (GraphicsEnvironment.isHeadless()) return null;
+      var window = new JFrame("First selection test");
+      window.setContentPane(view);
+      view.setPreferredSize(WINDOW);
+      window.pack();
+      assertInstanceOf(DockingHost.class, view.dockHost());
+      return window;
+    });
+  }
+
+  private static void selectGrade(
+      Earthwork fixture, SelectionSurface surface, AtomicReference<Throwable> failure)
+      throws Exception {
+    var view = fixture.view();
+    if (surface == SelectionSurface.SITE) {
+      // The engine lists grade before it tells its listeners, and the Site tree reads the list
+      // only when told, so the row comes a moment after grade is listed.
+      await(
+          () -> {
+            failOnEventException(failure);
+            return edt(() -> selectFromSite(view));
+          },
+          () -> "Grade did not appear in the real Site tree.");
+      return;
+    }
+    await(
+        () -> {
+          failOnEventException(failure);
+          return edt(() -> selectFromPreview(view));
+        },
+        () ->
+            edt(() -> {
+              var slice = view.view3dPane().sliceView();
+              return "Grade was not pickable in Top at Y "
+                  + slice.layerY()
+                  + " in "
+                  + Arrays.toString(slice.yRange())
+                  + ": "
+                  + slice.drawingBounds()
+                  + ", "
+                  + slice.visible()
+                  + ", context "
+                  + fixture.engine().context();
+            }));
+  }
+
+  private static void assertFirstSelectionInspector(WorkspaceView view) {
+    var inspector = view.elementInspector();
+    var fixed = named(inspector, "inspectorFixedRegion");
+    var name = (JLabel) named(fixed, "inspectorElementName");
+    var source = (JLabel) named(fixed, "inspectorElementSource");
+    var state = assertInstanceOf(JTextComponent.class, named(fixed, "earthworks-solve-state"));
+    var solve = named(fixed, "earthworks-solve");
+    assertTrue(name.isVisible() && !name.getText().isBlank());
+    assertTrue(source.isVisible() && source.getText().contains("grade.ae:"));
+    assertTrue(state.isVisible() && !state.getText().isBlank());
+    assertTrue(SwingUtilities.isDescendingFrom(solve, fixed));
+    assertTrue(fixed.isVisible() && solve.getWidth() > 0);
+    assertTrue(named(view, "workspaceSolve").getWidth() > 0);
+    assertEquals("grade.ae:1", view.caretPlace());
   }
 
   private static void failOnEventException(AtomicReference<Throwable> failure) {
@@ -301,192 +323,201 @@ class NeedsSolveScreenshotTest {
   void editedEarthworkShowsOnePendingSolveAndKeepsItsTopOutlines(Theme theme) throws Exception {
     var fixture = openEarthwork(theme, "earthworks");
     var view = fixture.view();
-    var engine = fixture.engine();
-    var site = fixture.root();
     try {
-      edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-      assertEquals(1, edt(() -> view.extensionSession().loadedModules().size()));
-      var file = Path.of("grade.ae");
-      String original = Files.readString(site.resolve(file));
-      WorkspaceTestSupport.awaitLoaded(view);
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file, 1, 1));
-      await(() ->
-          engine.state() == LanguageServer.State.READY
-              || engine.state() == LanguageServer.State.PAUSED);
-      engine
-          .setContext(
-              LanguageContext.Change.select(selector(site.resolve(".ae/snapshots"))),
-              LanguageContext.Change.select(selector(site.resolve(".ae/registry"))))
-          .get(60, TimeUnit.SECONDS);
-      await(
-          () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
-          () ->
-              "The pinned engine did not publish grade: "
-                  + engine.state()
-                  + " "
-                  + engine.context()
-                  + " "
-                  + engine.diagnostics()
-                  + " "
-                  + engine.exit());
-      SwingUtilities.invokeAndWait(() -> {
-        view.reveal("grade");
-        view.view3dPane().setMode(ViewMode.PLAN);
-      });
-      await(() -> edt(() -> "Solved".equals(text(view, "earthworks-solve-state"))));
-      await(() ->
-          edt(() ->
-              named(view, "workspaceSolve") instanceof JButton solve
-                  && solve.getText().equals("Solve grade")
-                  && solve.getToolTipText().startsWith("Solved")
-                  && solve
-                      .getAccessibleContext()
-                      .getAccessibleName()
-                      .equals("Solve grade. Solved")));
-      SwingUtilities.invokeAndWait(() -> view.view3dPane().sliceView().setLayerY(-60));
+      var original = showSolvedGrade(fixture);
       captureLayoutWidths(view, theme, "solved");
-      SwingUtilities.invokeAndWait(() -> {
-        var source = ExtensionUiFixture.currentEditor(view.editorPanel());
-        int at = original.indexOf("[10, -56, 10]");
-        assertTrue(at >= 0);
-        source.replaceRange("11", at + 1, at + 3);
-        view.reveal("grade");
-      });
-      await(
-          () -> engine.diagnostics().stream().anyMatch(d -> SolveStanding.of(d).needed()),
-          () -> "Engine did not report the edit: " + engine.state() + " " + engine.diagnostics());
-      await(
-          () -> edt(() -> "Needs solve".equals(text(view, "earthworks-solve-state"))),
-          () -> "Inspector solve state: " + edt(() -> text(view, "earthworks-solve-state")));
-      await(
-          () -> edt(() -> "1 element to solve".equals(text(view, "findingCounts"))),
-          () -> "Status count: " + edt(() -> text(view, "findingCounts")));
-      await(
-          () ->
-              edt(() ->
-                  named(view.elementInspector(), "earthworks-solve") instanceof JButton solve
-                      && solve.isVisible()
-                      && solve.isEnabled()),
-          () -> edt(() -> view.unavailableReason("extension.earthworks.action.solve")));
-      assertTrue(engine.diagnostics().stream().allMatch(d -> SolveStanding.of(d).needed()));
-      SwingUtilities.invokeAndWait(() -> {
-        view.view3dPane().sliceView().setLayerY(-60);
-        var finding = view.allFindings().live().getFirst();
-        assertEquals("Changed since the last solve", FindingCopy.title(finding));
-        assertTrue(FindingCopy.details(finding).startsWith("AE3005\n"));
-        org.assemblyengine.studio.actions.MenuBars.dispatch(view, "plan.again");
-        assertEquals("Solve grade first.", text(view, "statusMessage"));
-        var recovery = assertInstanceOf(JButton.class, named(view, "statusRecovery"));
-        assertTrue(recovery.isVisible());
-        assertEquals("Solve", recovery.getText());
-      });
-      ReviewScreenshotTest.shoot("needs-solve-workspace", theme, view, WINDOW);
-      captureLayoutWidths(view, theme, "needs-solve");
-      await(() -> edt(() -> view.unavailableReason("inspector.redraw") == null));
-      SwingUtilities.invokeAndWait(() -> view.run("inspector.redraw"));
-      captureLayoutWidths(view, theme, "drawing");
-      SwingUtilities.invokeAndWait(() -> {
-        view.run("tools.cancel");
-        view.reveal("berm");
-      });
-      await(() ->
-          edt(() ->
-              view.elementInspector().currentMembers() != null
-                  && view.elementInspector()
-                      .currentMembers()
-                      .members()
-                      .element()
-                      .name()
-                      .equals("berm")));
-      SwingUtilities.invokeAndWait(() -> {
-        var slice = view.view3dPane().sliceView();
-        assertEquals(-60, slice.layerY(), "Selecting the landform must not move the layer.");
-        slice.setLayerY(0);
-      });
-      captureLayoutWidths(view, theme, "plain");
-      await(() -> edt(() -> view.unavailableReason("inspector.addPoint") == null));
-      SwingUtilities.invokeAndWait(() -> view.run("inspector.addPoint"));
-      captureLayoutWidths(view, theme, "drawing-points");
-      SwingUtilities.invokeAndWait(() -> {
-        var preview = view.view3dPane();
-        var hint = assertInstanceOf(JTextComponent.class, named(preview, "previewGripHint"));
-        assertFalse(hint.isVisible());
-        view.run("tools.cancel");
-        assertTrue(hint.isVisible(), "Cancelling restores the hint on the selected points.");
-        view.reveal("grade");
-        view.view3dPane().sliceView().setLayerY(-60);
-      });
-      await(() ->
-          edt(() ->
-              view.elementInspector().currentMembers() != null
-                  && view.elementInspector()
-                      .currentMembers()
-                      .members()
-                      .element()
-                      .name()
-                      .equals("grade")));
-      SwingUtilities.invokeAndWait(() -> {
-        var solve =
-            assertInstanceOf(JButton.class, named(view.elementInspector(), "earthworks-solve"));
-        assertTrue(solve.isVisible() && solve.getWidth() > 0);
-        assertTrue(view.editorPanel().selectedEditor().hasFindingAt(0));
-        assertTrue(view.view3dPane().sliceView().hasOutlineInSlice());
-        assertFalse(
-            ExtensionUiFixture.currentEditor(view.editorPanel()).getParserNotices().stream()
-                .anyMatch(notice -> notice.getMessage().contains("AE3005")));
-      });
-      captureFinding(view, engine, theme);
-      // The layout checks above include a fitted landform. The repair checks edit pad levels
-      // repeatedly, so use the surveyed area and no stale landform candidate for that sequence.
-      changeText(view, "  fits = [berm]\n", "");
-      captureLegacyStop(view, theme);
-      captureAddressedStop(view, theme);
-      captureAreaFloorStop(view, theme);
-      if (theme == Theme.DARK) {
-        changeText(view, "level = -61", "level = -59");
-        // Exercise the broken listener without racing the source save and check.
-        SwingUtilities.invokeAndWait(() -> view.run("file.save"));
-        await(() ->
-            Files.readString(site.resolve(file)).contains("level = -59")
-                && !engine.checkingDesign()
-                && engine.diagnostics().stream().noneMatch(SolveStanding::designError)
-                && edt(() -> text(view.elementInspector(), "field-pads-0-level").endsWith("-59")));
-        aBrokenSolveObserverFallsBackToStudio(view);
-      }
+      editGradeAndCapturePendingSolve(fixture, original, theme);
+      captureDrawingAndSelection(fixture.view(), theme);
+      captureRepairs(fixture, theme);
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static String showSolvedGrade(Earthwork fixture) throws Exception {
+    var view = fixture.view();
+    var engine = fixture.engine();
+    var site = fixture.root();
+    edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
+    assertEquals(1, edt(() -> view.extensionSession().loadedModules().size()));
+    String original = Files.readString(site.resolve(GRADE));
+    WorkspaceTestSupport.awaitLoaded(view);
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(GRADE, 1, 1));
+    await(() ->
+        engine.state() == LanguageServer.State.READY
+            || engine.state() == LanguageServer.State.PAUSED);
+    engine
+        .setContext(
+            LanguageContext.Change.select(selector(site.resolve(".ae/snapshots"))),
+            LanguageContext.Change.select(selector(site.resolve(".ae/registry"))))
+        .get(60, TimeUnit.SECONDS);
+    await(
+        () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+        () ->
+            "The pinned engine did not publish grade: "
+                + engine.state()
+                + " "
+                + engine.context()
+                + " "
+                + engine.diagnostics()
+                + " "
+                + engine.exit());
+    SwingUtilities.invokeAndWait(() -> {
+      view.reveal("grade");
+      view.view3dPane().setMode(ViewMode.PLAN);
+    });
+    await(() -> edt(() -> "Solved".equals(text(view, "earthworks-solve-state"))));
+    await(() ->
+        edt(() ->
+            named(view, "workspaceSolve") instanceof JButton solve
+                && solve.getText().equals("Solve grade")
+                && solve.getToolTipText().startsWith("Solved")
+                && solve.getAccessibleContext().getAccessibleName().equals("Solve grade. Solved")));
+    SwingUtilities.invokeAndWait(() -> view.view3dPane().sliceView().setLayerY(-60));
+    // The solve state can arrive before the preview has adopted its cells. Let Top show
+    // the solved cut before editing so the pending-solve capture starts with that cut.
+    SwingTestSignals.awaitState(
+        () ->
+            view.view3dPane().sliceView().visible().stream()
+                .anyMatch(mark -> mark.element().equals("grade")),
+        "the solved grade cells in Top at Y -60",
+        30);
+    return original;
+  }
+
+  private static void editGradeAndCapturePendingSolve(
+      Earthwork fixture, String original, Theme theme) throws Exception {
+    var view = fixture.view();
+    var engine = fixture.engine();
+    SwingUtilities.invokeAndWait(() -> {
+      var source = ExtensionUiFixture.currentEditor(view.editorPanel());
+      int at = original.indexOf("[10, -56, 10]");
+      assertTrue(at >= 0);
+      source.replaceRange("11", at + 1, at + 3);
+      view.reveal("grade");
+    });
+    await(
+        () -> engine.diagnostics().stream().anyMatch(d -> SolveStanding.of(d).needed()),
+        () -> "Engine did not report the edit: " + engine.state() + " " + engine.diagnostics());
+    await(
+        () -> edt(() -> "Needs solve".equals(text(view, "earthworks-solve-state"))),
+        () -> "Inspector solve state: " + edt(() -> text(view, "earthworks-solve-state")));
+    await(
+        () -> edt(() -> "1 element to solve".equals(text(view, "findingCounts"))),
+        () -> "Status count: " + edt(() -> text(view, "findingCounts")));
+    await(
+        () ->
+            edt(() ->
+                named(view.elementInspector(), "earthworks-solve") instanceof JButton solve
+                    && solve.isVisible()
+                    && solve.isEnabled()),
+        () -> edt(() -> view.unavailableReason("extension.earthworks.action.solve")));
+    assertTrue(engine.diagnostics().stream().allMatch(d -> SolveStanding.of(d).needed()));
+    SwingUtilities.invokeAndWait(() -> {
+      view.view3dPane().sliceView().setLayerY(-60);
+      var finding = view.allFindings().live().getFirst();
+      assertEquals("Changed since the last solve", FindingCopy.title(finding));
+      assertTrue(FindingCopy.details(finding).startsWith("AE3005\n"));
+      org.assemblyengine.studio.actions.MenuBars.dispatch(view, "plan.again");
+      assertEquals("Solve grade first.", text(view, "statusMessage"));
+      var recovery = assertInstanceOf(JButton.class, named(view, "statusRecovery"));
+      assertTrue(recovery.isVisible());
+      assertEquals("Solve", recovery.getText());
+    });
+    ReviewScreenshotTest.shoot("needs-solve-workspace", theme, view, WINDOW);
+    captureLayoutWidths(view, theme, "needs-solve");
+  }
+
+  private static void captureDrawingAndSelection(WorkspaceView view, Theme theme) throws Exception {
+    await(() -> edt(() -> view.unavailableReason("inspector.redraw") == null));
+    SwingUtilities.invokeAndWait(() -> view.run("inspector.redraw"));
+    captureLayoutWidths(view, theme, "drawing");
+    SwingUtilities.invokeAndWait(() -> {
+      view.run("tools.cancel");
+      view.reveal("berm");
+    });
+    await(() ->
+        edt(() ->
+            view.elementInspector().currentMembers() != null
+                && view.elementInspector()
+                    .currentMembers()
+                    .members()
+                    .element()
+                    .name()
+                    .equals("berm")));
+    SwingUtilities.invokeAndWait(() -> {
+      var slice = view.view3dPane().sliceView();
+      assertEquals(-60, slice.layerY(), "Selecting the landform must not move the layer.");
+      slice.setLayerY(0);
+    });
+    captureLayoutWidths(view, theme, "plain");
+    await(() -> edt(() -> view.unavailableReason("inspector.addPoint") == null));
+    SwingUtilities.invokeAndWait(() -> view.run("inspector.addPoint"));
+    captureLayoutWidths(view, theme, "drawing-points");
+    SwingUtilities.invokeAndWait(() -> {
+      var preview = view.view3dPane();
+      var hint = assertInstanceOf(JTextComponent.class, named(preview, "previewGripHint"));
+      assertFalse(hint.isVisible());
+      view.run("tools.cancel");
+      assertTrue(hint.isVisible(), "Cancelling restores the hint on the selected points.");
+      view.reveal("grade");
+      view.view3dPane().sliceView().setLayerY(-60);
+    });
+    await(() ->
+        edt(() ->
+            view.elementInspector().currentMembers() != null
+                && view.elementInspector()
+                    .currentMembers()
+                    .members()
+                    .element()
+                    .name()
+                    .equals("grade")));
+    SwingUtilities.invokeAndWait(() -> {
+      var solve =
+          assertInstanceOf(JButton.class, named(view.elementInspector(), "earthworks-solve"));
+      assertTrue(solve.isVisible() && solve.getWidth() > 0);
+      assertTrue(view.editorPanel().selectedEditor().hasFindingAt(0));
+      assertTrue(view.view3dPane().sliceView().hasOutlineInSlice());
+      assertFalse(
+          ExtensionUiFixture.currentEditor(view.editorPanel()).getParserNotices().stream()
+              .anyMatch(notice -> notice.getMessage().contains("AE3005")));
+    });
+  }
+
+  private static void captureRepairs(Earthwork fixture, Theme theme) throws Exception {
+    var view = fixture.view();
+    var engine = fixture.engine();
+    captureFinding(view, engine, theme);
+    // The layout checks above include a fitted landform. The repair checks edit pad levels
+    // repeatedly, so use the surveyed area and no stale landform candidate for that sequence.
+    changeText(view, "  fits = [berm]\n", "");
+    captureLegacyStop(view, theme);
+    captureAddressedStop(view, theme);
+    captureAreaFloorStop(view, theme);
+    if (theme == Theme.DARK) {
+      changeText(view, "level = -61", "level = -59");
+      // Exercise the broken listener without racing the source save and check.
+      SwingUtilities.invokeAndWait(() -> view.run("file.save"));
+      await(() ->
+          Files.readString(fixture.root().resolve(GRADE)).contains("level = -59")
+              && !engine.checkingDesign()
+              && engine.diagnostics().stream().noneMatch(SolveStanding::designError)
+              && edt(() -> text(view.elementInspector(), "field-pads-0-level").endsWith("-59")));
+      aBrokenSolveObserverFallsBackToStudio(view);
     }
   }
 
   private record Earthwork(Path root, WorkspaceView view, LanguageServerSession engine) {}
 
   private Earthwork openEarthwork(Theme theme, String name) throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
     var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to capture the full workspace");
-    var site = temporary.resolve(name);
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var model = DemoSite.openLocal(site);
+        EarthworksWorkspaceFixture.copyTo(
+            temporary.resolve(name),
+            "Build the Earthworks fixture using its pinned engine to capture the full workspace");
+    var model = DemoSite.openLocal(fixture.site());
     return new Earthwork(
-        site,
-        open(model, theme, ((String) pins.get("earthworks")).substring(7), ae),
+        fixture.site(),
+        open(model, theme, fixture.studioModuleDigest(), fixture.engine()),
         (LanguageServerSession) model.lsp());
   }
 
@@ -590,6 +621,14 @@ class NeedsSolveScreenshotTest {
       assertEquals("AE2500\n" + finding.message() + "\n" + finding.cause(), raw.getText());
     });
     ReviewScreenshotTest.shoot("design-finding-details", theme, view, WINDOW);
+    repairChoiceAndUndo(view, engine);
+    assertDeletedChoiceKeyFallsBackToSource(view);
+    changeText(view, " ".repeat("replant = ".length()) + "large", "replant = none");
+    await(() -> engine.diagnostics().stream().noneMatch(SolveStanding::designError));
+  }
+
+  private static void repairChoiceAndUndo(WorkspaceView view, LanguageServerSession engine)
+      throws Exception {
     String invalid = edt(() -> view.editorPanel().currentText());
     SwingUtilities.invokeAndWait(() -> {
       var picker = choiceRepairPicker(view);
@@ -625,9 +664,6 @@ class NeedsSolveScreenshotTest {
             invalid.equals(view.editorPanel().currentText())
                 && readyMessages(view, "Go to setting")
                 && choiceRepairPicker(view) != null));
-    assertDeletedChoiceKeyFallsBackToSource(view);
-    changeText(view, " ".repeat("replant = ".length()) + "large", "replant = none");
-    await(() -> engine.diagnostics().stream().noneMatch(SolveStanding::designError));
   }
 
   private static DescribedMenu<?> choiceRepairPicker(WorkspaceView view) {
@@ -890,6 +926,37 @@ class NeedsSolveScreenshotTest {
     SwingUtilities.invokeAndWait(
         () -> click(view, named(view.elementInspector(), "designMessageAction")));
     ReviewScreenshotTest.shoot("solve-stop-addressed-repair", theme, view, WINDOW);
+    pickAddressedPadLevel(view, pad);
+    assertStopCleared(view, headline);
+    await(
+        () ->
+            edt(() ->
+                "Needs solve".equals(text(view.elementInspector(), "earthworks-solve-state"))
+                    && named(view, "workspaceSolve") instanceof JButton solve
+                    && solve.getParent().isVisible()
+                    && solve.getToolTipText().startsWith("Needs solve")
+                    && text(view.elementInspector(), "field-pads-0-level").endsWith("-61")),
+        () ->
+            edt(() ->
+                text(view.elementInspector(), "earthworks-solve-state")
+                    + " / "
+                    + text(view.elementInspector(), "field-pads-0-level")
+                    + " / "
+                    + text(view.elementInspector(), "designMessageText")
+                    + " / toolbar: "
+                    + ((JButton) named(view, "workspaceSolve")).getToolTipText()
+                    + " / pick: "
+                    + LiveSelectionTest.drawingPrompt(view.view3dPane())
+                        .getAccessibleContext()
+                        .getAccessibleDescription()));
+    SwingUtilities.invokeAndWait(() -> {
+      var inspector = view.elementInspector();
+      assertEquals(pad, inspector.currentAddress());
+    });
+    ReviewScreenshotTest.shoot("r9-solve-stop-repaired", theme, view, WINDOW);
+  }
+
+  private static void pickAddressedPadLevel(WorkspaceView view, ShapeId pad) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var inspector = view.elementInspector();
       assertEquals(pad, inspector.currentAddress());
@@ -933,33 +1000,6 @@ class NeedsSolveScreenshotTest {
         edt(() ->
             ExtensionUiFixture.currentEditor(view.editorPanel()).getText().contains("level = -61")
                 && !LiveSelectionTest.drawingPrompt(view.view3dPane()).isVisible()));
-    assertStopCleared(view, headline);
-    await(
-        () ->
-            edt(() ->
-                "Needs solve".equals(text(view.elementInspector(), "earthworks-solve-state"))
-                    && named(view, "workspaceSolve") instanceof JButton solve
-                    && solve.getParent().isVisible()
-                    && solve.getToolTipText().startsWith("Needs solve")
-                    && text(view.elementInspector(), "field-pads-0-level").endsWith("-61")),
-        () ->
-            edt(() ->
-                text(view.elementInspector(), "earthworks-solve-state")
-                    + " / "
-                    + text(view.elementInspector(), "field-pads-0-level")
-                    + " / "
-                    + text(view.elementInspector(), "designMessageText")
-                    + " / toolbar: "
-                    + ((JButton) named(view, "workspaceSolve")).getToolTipText()
-                    + " / pick: "
-                    + LiveSelectionTest.drawingPrompt(view.view3dPane())
-                        .getAccessibleContext()
-                        .getAccessibleDescription()));
-    SwingUtilities.invokeAndWait(() -> {
-      var inspector = view.elementInspector();
-      assertEquals(pad, inspector.currentAddress());
-    });
-    ReviewScreenshotTest.shoot("r9-solve-stop-repaired", theme, view, WINDOW);
   }
 
   /// With the pad at the ground the new solution writes nothing, so raising Area 1's floor stops
@@ -1134,29 +1174,12 @@ class NeedsSolveScreenshotTest {
 
   private WorkspaceView open(DemoSite site, Theme theme, String allowed, Path engine)
       throws Exception {
-    var state = Files.createDirectories(temporary.resolve(site.root().getFileName() + "-state"));
-    if (allowed != null) {
-      var consent = Files.createDirectories(state.resolve("extension-consent"));
-      Files.writeString(consent.resolve(allowed + ".decision"), "allowed\n");
-    }
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(site.root(), engine != null);
-    if (engine != null) preferences.setEnginePath(engine);
+    var state = temporary.resolve(site.root().getFileName() + "-state");
+    var preferences = EarthworksWorkspaceFixture.preferences(state, site.root(), allowed, engine);
     return edt(() -> {
       StudioTheme.install(theme);
       return new WorkspaceView(site, path -> {}, t -> {}, null, preferences);
     });
-  }
-
-  private static String selector(Path directory) throws Exception {
-    try (var entries = Files.list(directory)) {
-      return entries
-          .map(path -> path.getFileName().toString())
-          .filter(name -> name.endsWith(".json"))
-          .findFirst()
-          .orElseThrow()
-          .substring(0, 12);
-    }
   }
 
   private static String digest(Path file) throws Exception {
