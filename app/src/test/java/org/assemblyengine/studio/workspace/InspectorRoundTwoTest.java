@@ -16,6 +16,7 @@ import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -26,6 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
@@ -47,6 +49,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.shapes.ShapeDrawing;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -87,27 +90,7 @@ class InspectorRoundTwoTest {
           return panel;
         });
     try {
-      SwingUtilities.invokeAndWait(() -> {
-        dock(inspector);
-        var name = (JLabel) named(inspector, "inspectorElementName");
-        var source = named(inspector, "inspectorElementSource");
-        assertEquals("grade", name.getText());
-        assertEquals(
-            name.getPreferredSize().width, name.getWidth(), "Long facts never cut the name");
-        assertTrue(source.getWidth() < source.getPreferredSize().width, "Facts shorten first");
-        var elementField = (JTextField) named(inspector, "field-interval");
-        assertEquals("6", elementField.getText());
-        var valueSource =
-            (org.assemblyengine.studio.ui.kit.ValueSource)
-                named(inspector, "source-interval--1-null");
-        assertEquals(
-            org.assemblyengine.studio.ui.kit.ValueSource.Source.SITE, valueSource.source());
-        var tabs = (JTabbedPane) named(inspector, "inspectorTabs");
-        tabs.setSelectedIndex(1);
-        layout(inspector);
-        assertEquals("Site settings", tabs.getTitleAt(tabs.getSelectedIndex()));
-        assertEquals("6", setting(inspector).getText());
-      });
+      SwingUtilities.invokeAndWait(() -> openInheritedSiteSetting(inspector));
       capture(inspector, theme, "defaults");
       SwingUtilities.invokeAndWait(() -> {
         var field = setting(inspector);
@@ -148,6 +131,25 @@ class InspectorRoundTwoTest {
     } finally {
       SwingUtilities.invokeAndWait(inspector::dispose);
     }
+  }
+
+  private static void openInheritedSiteSetting(ElementInspector inspector) {
+    dock(inspector);
+    var name = (JLabel) named(inspector, "inspectorElementName");
+    var source = named(inspector, "inspectorElementSource");
+    assertEquals("grade", name.getText());
+    assertEquals(name.getPreferredSize().width, name.getWidth(), "Long facts never cut the name");
+    assertTrue(source.getWidth() < source.getPreferredSize().width, "Facts shorten first");
+    var elementField = (JTextField) named(inspector, "field-interval");
+    assertEquals("6", elementField.getText());
+    var valueSource = (ValueSource) named(inspector, "source-interval--1-null");
+    assertEquals(ValueSource.Source.SITE, valueSource.source());
+
+    var tabs = (JTabbedPane) named(inspector, "inspectorTabs");
+    tabs.setSelectedIndex(1);
+    layout(inspector);
+    assertEquals("Site settings", tabs.getTitleAt(tabs.getSelectedIndex()));
+    assertEquals("6", setting(inspector).getText());
   }
 
   @Test
@@ -269,145 +271,167 @@ class InspectorRoundTwoTest {
 
   @Test
   void theNewShapeBecomesCurrentAndTheDockRevealsIt(@TempDir Path site) throws Exception {
-    var channel = new Recording(site);
-    var fixture = new EarthworkFixture(false);
-    channel.members = fixture.reply();
-    var shapes = new ElementShapes();
-    var newShape = new ShapeId("areas", 11, "box");
-    var picked = new AtomicReference<LevelId>();
-    var redrawn = new AtomicReference<ShapeId>();
-    var focused = new AtomicReference<ShapeId>();
-    var heightEdited = new AtomicReference<ShapeId>();
-    var inspector =
-        edt(() -> {
-          StudioTheme.install(Theme.DARK);
-          var panel =
-              inspector(
-                  channel,
-                  (edit, done) ->
-                      done.accept(
-                          new WorkspaceEditApplier.Refused("Keep the test design unchanged.")),
-                  id -> {
-                    if (id.equals("inspector.editWithKeys")) {
-                      focused.set(shapes.current().orElseThrow());
-                      return true;
-                    }
-                    return false;
-                  });
-          panel.configureGripFocus(() -> null);
-          panel.presentationProvider(fixture);
-          panel.onMembers(reply -> {
-            if (reply != null) shapes.rebuild(reply.members());
-          });
-          panel.configureShapes(
-              shapes,
-              new ShapeDrawing() {
-                public void add(String member) {
-                  assertEquals("areas", member);
-                  var areas = fixture.members.getFirst();
-                  var old = (MemberValue.RecordsValue) areas.written().orElseThrow().value();
-                  fixture.members.set(
-                      0,
-                      new Member(
-                          areas.name(),
-                          areas.type(),
-                          areas.required(),
-                          areas.words(),
-                          areas.fields(),
-                          Optional.of(
-                              EarthworkFixture.written(
-                                  new MemberValue.RecordsValue(
-                                      java.util.Collections.nCopies(12, old.rows().getFirst()))))));
-                  channel.members = fixture.reply();
-                  panel.revealShape(newShape);
-                  panel.refresh();
-                }
-
-                public void redraw(ShapeId id) {
-                  redrawn.set(id);
-                }
-
-                public String pickReason(ShapeId id) {
-                  return null;
-                }
-
-                public String addReason(String member) {
-                  return null;
-                }
-
-                public void pickLevel(LevelId id) {
-                  picked.set(id);
-                }
-
-                public String pickLevelReason(LevelId id) {
-                  return null;
-                }
-
-                public void changeHeight(ShapeId id) {
-                  heightEdited.set(id);
-                }
-
-                public String changeHeightReason(ShapeId id) {
-                  return null;
-                }
-
-                public void addPoint(ShapeId id) {
-                  fail("Not a points list");
-                }
-
-                public String addPointReason(ShapeId id) {
-                  return "Not a points list";
-                }
-              });
-          return panel;
-        });
+    var scenario = edt(() -> new ShapeDockScenario(site));
     try {
       SwingUtilities.invokeAndWait(() -> {
-        dock(inspector);
-        var pad = new ShapeId("pads", 0, "box");
-        var level = new LevelId("pads", 0, "level");
-        scrollTo(inspector, "field-pads-0-level");
-        assertNull(
-            ExtensionUiFixture.named(inspector, "shape-level-pads-0-level"),
-            "A pad's level shows in its field, not again in the summary row");
-        assertNull(picked.get());
-        dock(inspector);
-        assertNull(ExtensionUiFixture.named(inspector, "selection-level-pads-0-level"));
-        var strip = (javax.swing.JComponent) named(inspector, "inspectorSelectionStrip");
-        assertFalse(strip.isVisible());
-        assertTrue(inspector.runAddressAction(pad, "inspector.pickLevel"));
-        assertEquals(level, picked.get());
-        dock(inspector);
-        assertTrue(inspector.runAddressAction(pad, "inspector.redraw"));
-        assertEquals(pad, redrawn.get());
-        dock(inspector);
-        assertTrue(inspector.runAddressAction(pad, "inspector.changeHeight"));
-        assertEquals(pad, heightEdited.get());
-        assertTrue(inspector.runAddressAction(pad, "inspector.editWithKeys"));
-        assertEquals(pad, focused.getAndSet(null));
-        scrollTo(inspector, "field-pads-0-level");
-        dock(inspector);
-        assertNotNull(named(inspector, "field-pads-0-level"));
-        scrollTo(inspector, "add-areas");
-        click(inspector, "add-areas");
+        scenario.exercisePadActions();
+        scenario.addAreaFromDock();
       });
-      SwingUtilities.invokeAndWait(() -> dock(inspector));
-      SwingUtilities.invokeAndWait(() -> {
-        var row = named(inspector, "shape-areas-11-box");
-        var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, row);
-        var bounds =
-            SwingUtilities.convertRectangle(row, new Rectangle(row.getSize()), viewport.getView());
-        assertTrue(
-            viewport.getViewRect().contains(bounds), "The new shape has scrolled fully into view");
-        assertTrue(row.isFocusable());
-        assertEquals(Optional.of(newShape), shapes.current());
-        click(inspector, "remove-areas-11");
-        assertEquals("areas", channel.prints.getLast().get("member"));
-        var value = assertInstanceOf(List.class, channel.prints.getLast().get("value"));
-        assertEquals(11, value.size());
-      });
+      SwingUtilities.invokeAndWait(() -> dock(scenario.inspector));
+      SwingUtilities.invokeAndWait(scenario::assertNewAreaCanBeRemoved);
     } finally {
-      SwingUtilities.invokeAndWait(inspector::dispose);
+      SwingUtilities.invokeAndWait(scenario.inspector::dispose);
+    }
+  }
+
+  /// A drawing returns refreshed members after asking the dock to reveal the new shape.
+  private static final class ShapeDockScenario implements ShapeDrawing {
+    private static final ShapeId NEW_AREA = new ShapeId("areas", 11, "box");
+    private final Recording channel;
+    private final EarthworkFixture fixture = new EarthworkFixture(false);
+    private final ElementShapes shapes = new ElementShapes();
+    private final ElementInspector inspector;
+    private LevelId picked;
+    private ShapeId redrawn;
+    private ShapeId focused;
+    private ShapeId heightEdited;
+
+    ShapeDockScenario(Path site) {
+      StudioTheme.install(Theme.DARK);
+      channel = new Recording(site);
+      channel.members = fixture.reply();
+      inspector =
+          inspector(
+              channel,
+              (edit, done) ->
+                  done.accept(new WorkspaceEditApplier.Refused("Keep the test design unchanged.")),
+              this::focusShapeWithKeys);
+      inspector.configureGripFocus(() -> null);
+      inspector.presentationProvider(fixture);
+      inspector.onMembers(reply -> {
+        if (reply != null) shapes.rebuild(reply.members());
+      });
+      inspector.configureShapes(shapes, this);
+    }
+
+    private boolean focusShapeWithKeys(String id) {
+      if (!id.equals("inspector.editWithKeys")) return false;
+      focused = shapes.current().orElseThrow();
+      return true;
+    }
+
+    void exercisePadActions() {
+      dock(inspector);
+      var pad = new ShapeId("pads", 0, "box");
+      var level = new LevelId("pads", 0, "level");
+      scrollTo(inspector, "field-pads-0-level");
+      assertNull(
+          ExtensionUiFixture.named(inspector, "shape-level-pads-0-level"),
+          "A pad's level shows in its field, not again in the summary row");
+      assertNull(picked);
+      dock(inspector);
+      assertNull(ExtensionUiFixture.named(inspector, "selection-level-pads-0-level"));
+      var strip = (JComponent) named(inspector, "inspectorSelectionStrip");
+      assertFalse(strip.isVisible());
+      assertTrue(inspector.runAddressAction(pad, "inspector.pickLevel"));
+      assertEquals(level, picked);
+      dock(inspector);
+      assertTrue(inspector.runAddressAction(pad, "inspector.redraw"));
+      assertEquals(pad, redrawn);
+      dock(inspector);
+      assertTrue(inspector.runAddressAction(pad, "inspector.changeHeight"));
+      assertEquals(pad, heightEdited);
+      assertTrue(inspector.runAddressAction(pad, "inspector.editWithKeys"));
+      assertEquals(pad, focused);
+      scrollTo(inspector, "field-pads-0-level");
+      dock(inspector);
+      assertNotNull(named(inspector, "field-pads-0-level"));
+    }
+
+    void addAreaFromDock() {
+      scrollTo(inspector, "add-areas");
+      click(inspector, "add-areas");
+    }
+
+    void assertNewAreaCanBeRemoved() {
+      var row = named(inspector, "shape-areas-11-box");
+      var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, row);
+      var bounds =
+          SwingUtilities.convertRectangle(row, new Rectangle(row.getSize()), viewport.getView());
+      assertTrue(
+          viewport.getViewRect().contains(bounds), "The new shape has scrolled fully into view");
+      assertTrue(row.isFocusable());
+      assertEquals(Optional.of(NEW_AREA), shapes.current());
+      click(inspector, "remove-areas-11");
+      assertEquals("areas", channel.prints.getLast().get("member"));
+      var value = assertInstanceOf(List.class, channel.prints.getLast().get("value"));
+      assertEquals(11, value.size());
+    }
+
+    @Override
+    public void add(String member) {
+      assertEquals("areas", member);
+      var areas = fixture.members.getFirst();
+      var old = (MemberValue.RecordsValue) areas.written().orElseThrow().value();
+      // The new area is beyond the visible rows, so merely selecting it cannot satisfy the test.
+      var rows = new MemberValue.RecordsValue(Collections.nCopies(12, old.rows().getFirst()));
+      fixture.members.set(
+          0,
+          new Member(
+              areas.name(),
+              areas.type(),
+              areas.required(),
+              areas.words(),
+              areas.fields(),
+              Optional.of(EarthworkFixture.written(rows))));
+      channel.members = fixture.reply();
+      inspector.revealShape(NEW_AREA);
+      inspector.refresh();
+    }
+
+    @Override
+    public void redraw(ShapeId id) {
+      redrawn = id;
+    }
+
+    @Override
+    public String pickReason(ShapeId id) {
+      return null;
+    }
+
+    @Override
+    public String addReason(String member) {
+      return null;
+    }
+
+    @Override
+    public void pickLevel(LevelId id) {
+      picked = id;
+    }
+
+    @Override
+    public String pickLevelReason(LevelId id) {
+      return null;
+    }
+
+    @Override
+    public void changeHeight(ShapeId id) {
+      heightEdited = id;
+    }
+
+    @Override
+    public String changeHeightReason(ShapeId id) {
+      return null;
+    }
+
+    @Override
+    public void addPoint(ShapeId id) {
+      fail("Not a points list");
+    }
+
+    @Override
+    public String addPointReason(ShapeId id) {
+      return "Not a points list";
     }
   }
 

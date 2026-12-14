@@ -3,6 +3,7 @@ package org.assemblyengine.studio.ui.kit;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.GridLayout;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -10,8 +11,12 @@ import java.util.List;
 import javax.imageio.ImageIO;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
+import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -25,316 +30,281 @@ final class KitControlsScreenshotTest {
     var image = new BufferedImage[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      var panel =
-          new JPanel(new GridLayout(0, 3, StudioTheme.px("space-8"), StudioTheme.px("space-8")));
-      panel.setBorder(
-          BorderFactory.createEmptyBorder(
-              StudioTheme.px("space-8"),
-              StudioTheme.px("space-8"),
-              StudioTheme.px("space-8"),
-              StudioTheme.px("space-8")));
-      for (var state :
-          List.of("Rest", "Hover", "Scrubbing", "Disabled", "Invalid", "Pending", "Mixed")) {
-        var number = new NumberField("Pad level", -60, "blocks");
-        number.setRange(-64, -56);
-        if (state.equals("Disabled")) number.setDisabledReason("Select one pad to edit its level.");
-        if (state.equals("Invalid")) {
-          number.input().setText("-52");
-          number.commit();
-        }
-        if (state.equals("Pending")) number.setPending(true);
-        if (state.equals("Mixed")) number.setMixed(true);
-        var row = new FormRow("Pad level", number);
-        if (state.equals("Hover"))
-          row.label()
-              .dispatchEvent(
-                  new java.awt.event.MouseEvent(
-                      row.label(), java.awt.event.MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false));
-        if (state.equals("Scrubbing")) {
-          var handle = row.label();
-          handle.dispatchEvent(
-              new java.awt.event.MouseEvent(
-                  handle,
-                  java.awt.event.MouseEvent.MOUSE_PRESSED,
-                  0,
-                  0,
-                  0,
-                  0,
-                  100,
-                  0,
-                  1,
-                  false,
-                  java.awt.event.MouseEvent.BUTTON1));
-          handle.dispatchEvent(
-              new java.awt.event.MouseEvent(
-                  handle,
-                  java.awt.event.MouseEvent.MOUSE_DRAGGED,
-                  0,
-                  java.awt.event.MouseEvent.BUTTON1_DOWN_MASK,
-                  0,
-                  0,
-                  100 + StudioTheme.px("scrub-step") * 2,
-                  0,
-                  0,
-                  false,
-                  java.awt.event.MouseEvent.NOBUTTON));
-        }
-        panel.add(card(state, row));
-      }
-      var box =
-          new BoxField("Area", new BoxField.Point(4, -64, 4), new BoxField.Point(10, -56, 10));
-      panel.add(card("Box", box));
-      var field = NumberField.ratio("Cut slope", "1/3", "rise/run");
-      var row = new FormRow("Cut slope", field);
-      row.setMeta(new ValueSource(field, ValueSource.Source.SITE, () -> {}));
-      panel.add(card("Inherited", row));
-      panel.add(
-          card(
-              "Choice",
-              new SegmentedChoice<>(
-                  "Vegetation to clear",
-                  List.of(
-                      new SegmentedChoice.Option<>(
-                          "changed", "Changed", "Clears vegetation where ground changes."),
-                      new SegmentedChoice.Option<>(
-                          "all", "All", "Clears vegetation across the area.")),
-                  "changed")));
-      panel.add(
-          card(
-              "Menu",
-              new DescribedMenu<>(
-                  "Replanting",
-                  List.of(
-                      new DescribedMenu.Option<>(
-                          "none", "Do not replant", "Leaves cleared ground bare."),
-                      new DescribedMenu.Option<>(
-                          "match", "Match nearby ground", "Plants what grows nearby.")),
-                  "none")));
-      var refs = new ReferenceList("Landforms to fit");
-      refs.setReferences(
-          List.of(
-              new ReferenceList.Reference("berm", "landform", "landform in grade.ae", false),
-              new ReferenceList.Reference("ridge_old", "landform", "", true)));
-      panel.add(card("References", refs));
-      var invalidBox =
-          new BoxField("Area", new BoxField.Point(4, -64, 4), new BoxField.Point(10, -56, 10));
-      invalidBox.maximum().axis(0).input().setText("2");
-      invalidBox.maximum().axis(0).commit();
-      panel.add(card("Box invalid", invalidBox));
-      var disabledBox =
-          new BoxField("Area", new BoxField.Point(4, -64, 4), new BoxField.Point(10, -56, 10));
-      disabledBox.setDisabledReason("Areas are read only while solving.");
-      panel.add(card("Box disabled", disabledBox));
-      var mixedChoice = choice();
-      mixedChoice.setMixed(true);
-      panel.add(card("Choice mixed", mixedChoice));
-      var pendingChoice = choice();
-      pendingChoice.setPending(true);
-      panel.add(card("Choice pending", pendingChoice));
-      var disabledChoice = choice();
-      disabledChoice.setDisabledReason("Add an area first.");
-      panel.add(card("Choice disabled", disabledChoice));
-      var mixedMenu = menu();
-      mixedMenu.setMixed(true);
-      panel.add(card("Menu mixed", mixedMenu));
-      var invalidMenu = menu();
-      invalidMenu.setInvalidMessage("Choose a source box to replant from.");
-      panel.add(card("Menu invalid", invalidMenu));
-      var pendingMenu = menu();
-      pendingMenu.setPending(true);
-      panel.add(card("Menu pending", pendingMenu));
-      var disabledRefs = new ReferenceList("Landforms to fit");
-      disabledRefs.setReferences(
-          List.of(new ReferenceList.Reference("berm", "landform", "", false)));
-      disabledRefs.setDisabledReason("Solving. Edits wait until it finishes.");
-      panel.add(card("References disabled", disabledRefs));
-      var pendingRefs = new ReferenceList("Landforms to fit");
-      pendingRefs.setReferences(
-          List.of(new ReferenceList.Reference("berm", "landform", "", false)));
-      pendingRefs.setPending(true);
-      panel.add(card("References pending", pendingRefs));
-      panel.add(card("References empty", new ReferenceList("Landforms to fit")));
-      for (var source : List.of(ValueSource.Source.HERE, ValueSource.Source.MIXED)) {
-        var sourceField = NumberField.ratio("Cut slope", "1/3", "rise/run");
-        var sourceRow = new FormRow("Cut slope", sourceField);
-        sourceRow.setMeta(new ValueSource(sourceField, source, () -> {}));
-        panel.add(card("Source " + source, sourceRow));
-      }
-      var mixedBox =
-          new BoxField("Area", new BoxField.Point(4, -64, 4), new BoxField.Point(10, -56, 10));
-      mixedBox.minimum().axis(0).setMixed(true);
-      mixedBox.maximum().axis(0).setMixed(true);
-      mixedBox.minimum().axis(2).setMixed(true);
-      mixedBox.maximum().axis(2).setMixed(true);
-      panel.add(card("Box mixed", mixedBox));
-      var pendingBox =
-          new BoxField("Area", new BoxField.Point(4, -64, 4), new BoxField.Point(10, -56, 10));
-      pendingBox.maximum().axis(0).setPending(true);
-      panel.add(card("Box pending", pendingBox));
-      var disabledMenu = menu();
-      disabledMenu.setDisabledReason("Nothing is cleared, so there is nothing to replant.");
-      panel.add(card("Menu disabled", disabledMenu));
-      var inheritedChoice = choice();
-      var inheritedChoiceRow = new FormRow("Vegetation to clear", inheritedChoice);
-      inheritedChoiceRow.setMeta(
-          new ValueSource(inheritedChoice, ValueSource.Source.SITE, () -> {}));
-      panel.add(card("Choice inherited", inheritedChoiceRow));
-      var inheritedMenu = menu();
-      var inheritedMenuRow = new FormRow("Replanting", inheritedMenu);
-      inheritedMenuRow.setMeta(new ValueSource(inheritedMenu, ValueSource.Source.SITE, () -> {}));
-      panel.add(card("Menu inherited", inheritedMenuRow));
-      var pickingRefs = new ReferenceList("Landforms to fit");
-      pickingRefs.setReferences(
-          List.of(new ReferenceList.Reference("berm", "landform", "", false)));
-      pickingRefs.setPicking(true);
-      panel.add(card("References picking", pickingRefs));
-      panel.add(card("Pick banner", pickingRefs.pickBanner()));
-      var openMenu = menu();
-      var menuPopup = openMenu.createOptionsPopup();
-      var menuPreview = popupPreview(menuPopup);
-      panel.add(card("Menu open", menuPreview));
-      var searchRefs = new ReferenceList("Landforms to fit");
-      searchRefs.setCandidates(
-          List.of(
-              new ReferenceList.Reference("berm", "landform", "landform in grade.ae", false),
-              new ReferenceList.Reference(
-                  "ridge_north", "landform", "landform in grade.ae", false)));
-      var searchPopup = searchRefs.createSearchPopup();
-      ((javax.swing.JTextField) searchPopup.getClientProperty("kit.search")).setText("ri");
-      var searchPreview = popupPreview(searchPopup);
-      panel.add(card("Reference search", searchPreview));
-      var ratioInvalid = NumberField.ratio("Cut slope", "1/3", "rise/run");
-      ratioInvalid.input().setText("1/0");
-      ratioInvalid.commit();
-      panel.add(card("Ratio invalid", new FormRow("Cut slope", ratioInvalid)));
-      var ratioPending = NumberField.ratio("Cut slope", "1/3", "rise/run");
-      ratioPending.setPending(true);
-      panel.add(card("Ratio pending", new FormRow("Cut slope", ratioPending)));
-      var ratioMixed = NumberField.ratio("Cut slope", "1/3", "rise/run");
-      ratioMixed.setMixed(true);
-      panel.add(card("Ratio mixed", new FormRow("Cut slope", ratioMixed)));
-      var hoveredChoice = choice();
-      var hoveredTrack = (javax.swing.JPanel) hoveredChoice.getComponent(0);
-      var hoveredOption = (javax.swing.JToggleButton) hoveredTrack.getComponent(1);
-      hoveredOption.getModel().setRollover(true);
-      hoveredOption.dispatchEvent(
-          new java.awt.event.MouseEvent(
-              hoveredOption, java.awt.event.MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false));
-      panel.add(card("Choice hover", hoveredChoice));
-      var hoveredRefs = new ReferenceList("Landforms");
-      hoveredRefs.setReferences(
-          List.of(new ReferenceList.Reference("berm", "landform", "", false)));
-      var hoveredList = hoveredRefs.listControl();
-      hoveredList.setSize(
-          StudioTheme.px("inspector-label-max-width") * 2, StudioTheme.px("row-height-compact"));
-      hoveredList.dispatchEvent(
-          new java.awt.event.MouseEvent(
-              hoveredList,
-              java.awt.event.MouseEvent.MOUSE_MOVED,
-              0,
-              0,
-              StudioTheme.px("space-8"),
-              StudioTheme.px("space-8"),
-              0,
-              false));
-      panel.add(card("Reference hover", hoveredRefs));
-      var hoveredCoordinates = new CoordinateField("Min", 4, -64, 4);
-      var hoveredAxis = hoveredCoordinates.axis(1).input();
-      hoveredAxis.dispatchEvent(
-          new java.awt.event.MouseEvent(
-              hoveredAxis, java.awt.event.MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false));
-      panel.add(card("Coordinate hover", hoveredCoordinates));
-      var hoveredMenu = menu();
-      hoveredMenu
-          .combo()
-          .dispatchEvent(
-              new java.awt.event.MouseEvent(
-                  hoveredMenu.combo(),
-                  java.awt.event.MouseEvent.MOUSE_ENTERED,
-                  0,
-                  0,
-                  0,
-                  0,
-                  0,
-                  false));
-      panel.add(card("Menu hover", hoveredMenu));
-      var scrubbedBox =
-          new BoxField("Area", new BoxField.Point(4, -64, 4), new BoxField.Point(10, -56, 10));
-      var scrubAxis =
-          (javax.swing.JComponent)
-              scrubbedBox
-                  .maximum()
-                  .axis(0)
-                  .input()
-                  .getClientProperty("JTextField.leadingComponent");
-      int scrubStep = StudioTheme.px("scrub-step");
-      scrubAxis.dispatchEvent(
-          new java.awt.event.MouseEvent(
-              scrubAxis,
-              java.awt.event.MouseEvent.MOUSE_PRESSED,
-              0,
-              0,
-              0,
-              0,
-              100,
-              0,
-              1,
-              false,
-              java.awt.event.MouseEvent.BUTTON1));
-      scrubAxis.dispatchEvent(
-          new java.awt.event.MouseEvent(
-              scrubAxis,
-              java.awt.event.MouseEvent.MOUSE_DRAGGED,
-              0,
-              java.awt.event.MouseEvent.BUTTON1_DOWN_MASK,
-              0,
-              0,
-              100 + scrubStep,
-              0,
-              0,
-              false,
-              java.awt.event.MouseEvent.NOBUTTON));
-      panel.add(card("Axis scrubbing", scrubbedBox));
-      var inheritedHover = NumberField.ratio("Cut slope", "1/3", "rise/run");
-      var inheritedHoverRow = new FormRow("Cut slope", inheritedHover);
-      inheritedHoverRow.setMeta(new ValueSource(inheritedHover, ValueSource.Source.SITE, () -> {}));
-      inheritedHover
-          .input()
-          .dispatchEvent(
-              new java.awt.event.MouseEvent(
-                  inheritedHover.input(),
-                  java.awt.event.MouseEvent.MOUSE_ENTERED,
-                  0,
-                  0,
-                  0,
-                  0,
-                  0,
-                  false));
-      panel.add(card("Inherited hover", inheritedHoverRow));
-      var localHover = NumberField.ratio("Fill slope", "1/2", "rise/run");
-      var localHoverRow = new FormRow("Fill slope", localHover);
-      var localSource = new ValueSource(localHover, ValueSource.Source.HERE, () -> {});
-      localHoverRow.setMeta(localSource);
-      for (var component : localSource.getComponents())
-        if (component instanceof javax.swing.JButton button) button.getModel().setRollover(true);
-      panel.add(card("Reset hover", localHoverRow));
-      panel.setSize(
-          StudioTheme.px("dialog-width-wide") * 2, StudioTheme.px("dialog-width-wide") * 4);
-      layout(panel);
-      if (menuPreview.getWidth() < menuPopup.getWidth())
-        throw new AssertionError(
-            "Menu preview clipped: " + menuPreview.getWidth() + " < " + menuPopup.getWidth());
-      if (searchPreview.getWidth() < searchPopup.getWidth())
-        throw new AssertionError(
-            "Search preview clipped: " + searchPreview.getWidth() + " < " + searchPopup.getWidth());
-      image[0] = new BufferedImage(panel.getWidth(), panel.getHeight(), BufferedImage.TYPE_INT_RGB);
-      var graphics = image[0].createGraphics();
-      panel.printAll(graphics);
-      graphics.dispose();
+      image[0] = paintControlsGallery();
     });
     var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
     Files.createDirectories(output);
     ImageIO.write(image[0], "png", output.resolve("kit-controls-" + theme.id() + ".png").toFile());
+  }
+
+  private static BufferedImage paintControlsGallery() {
+    int gap = StudioTheme.px("space-8");
+    var panel = new JPanel(new GridLayout(0, 3, gap, gap));
+    panel.setBorder(BorderFactory.createEmptyBorder(gap, gap, gap, gap));
+    // Keep the original card sequence so a row can be compared across themes and captures.
+    for (var state : NumberState.values()) panel.add(card(state.title, padLevelRow(state)));
+    addBasicControls(panel);
+    addValidationAndPendingStates(panel);
+    addCompoundControlStates(panel);
+    var menu = addMenuPreview(panel);
+    var search = addSearchPreview(panel);
+    addRatioStates(panel);
+    addPointerStates(panel);
+    panel.setSize(StudioTheme.px("dialog-width-wide") * 2, StudioTheme.px("dialog-width-wide") * 4);
+    layout(panel);
+    menu.assertUnclipped();
+    search.assertUnclipped();
+    var image = new BufferedImage(panel.getWidth(), panel.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    try {
+      panel.printAll(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    return image;
+  }
+
+  private enum NumberState {
+    REST("Rest"),
+    HOVER("Hover"),
+    SCRUBBING("Scrubbing"),
+    DISABLED("Disabled"),
+    INVALID("Invalid"),
+    PENDING("Pending"),
+    MIXED("Mixed");
+
+    private final String title;
+
+    NumberState(String title) {
+      this.title = title;
+    }
+  }
+
+  private static FormRow padLevelRow(NumberState state) {
+    var number = new NumberField("Pad level", -60, "blocks");
+    number.setRange(-64, -56);
+    switch (state) {
+      case DISABLED -> number.setDisabledReason("Select one pad to edit its level.");
+      case INVALID -> {
+        number.input().setText("-52");
+        number.commit();
+      }
+      case PENDING -> number.setPending(true);
+      case MIXED -> number.setMixed(true);
+      default -> {}
+    }
+    var row = new FormRow("Pad level", number);
+    switch (state) {
+      case HOVER -> hover(row.label());
+      case SCRUBBING -> scrub(row.label(), 2);
+      default -> {}
+    }
+    return row;
+  }
+
+  private static void addBasicControls(JPanel panel) {
+    panel.add(card("Box", areaBox()));
+    panel.add(card("Inherited", slopeRow("Cut slope", cutSlope(), ValueSource.Source.SITE)));
+    panel.add(card("Choice", choice()));
+    panel.add(card("Menu", menu()));
+    var refs = new ReferenceList("Landforms to fit");
+    refs.setReferences(
+        List.of(
+            new ReferenceList.Reference("berm", "landform", "landform in grade.ae", false),
+            new ReferenceList.Reference("ridge_old", "landform", "", true)));
+    panel.add(card("References", refs));
+  }
+
+  private static void addValidationAndPendingStates(JPanel panel) {
+    var invalidBox = areaBox();
+    invalidBox.maximum().axis(0).input().setText("2");
+    invalidBox.maximum().axis(0).commit();
+    panel.add(card("Box invalid", invalidBox));
+    var disabledBox = areaBox();
+    disabledBox.setDisabledReason("Areas are read only while solving.");
+    panel.add(card("Box disabled", disabledBox));
+    var mixedChoice = choice();
+    mixedChoice.setMixed(true);
+    panel.add(card("Choice mixed", mixedChoice));
+    var pendingChoice = choice();
+    pendingChoice.setPending(true);
+    panel.add(card("Choice pending", pendingChoice));
+    var disabledChoice = choice();
+    disabledChoice.setDisabledReason("Add an area first.");
+    panel.add(card("Choice disabled", disabledChoice));
+    var mixedMenu = menu();
+    mixedMenu.setMixed(true);
+    panel.add(card("Menu mixed", mixedMenu));
+    var invalidMenu = menu();
+    invalidMenu.setInvalidMessage("Choose a source box to replant from.");
+    panel.add(card("Menu invalid", invalidMenu));
+    var pendingMenu = menu();
+    pendingMenu.setPending(true);
+    panel.add(card("Menu pending", pendingMenu));
+    var disabledRefs = bermReference("Landforms to fit");
+    disabledRefs.setDisabledReason("Solving. Edits wait until it finishes.");
+    panel.add(card("References disabled", disabledRefs));
+    var pendingRefs = bermReference("Landforms to fit");
+    pendingRefs.setPending(true);
+    panel.add(card("References pending", pendingRefs));
+    panel.add(card("References empty", new ReferenceList("Landforms to fit")));
+  }
+
+  private static void addCompoundControlStates(JPanel panel) {
+    for (var source : List.of(ValueSource.Source.HERE, ValueSource.Source.MIXED))
+      panel.add(card("Source " + source, slopeRow("Cut slope", cutSlope(), source)));
+    var mixedBox = areaBox();
+    mixedBox.minimum().axis(0).setMixed(true);
+    mixedBox.maximum().axis(0).setMixed(true);
+    mixedBox.minimum().axis(2).setMixed(true);
+    mixedBox.maximum().axis(2).setMixed(true);
+    panel.add(card("Box mixed", mixedBox));
+    var pendingBox = areaBox();
+    pendingBox.maximum().axis(0).setPending(true);
+    panel.add(card("Box pending", pendingBox));
+    var disabledMenu = menu();
+    disabledMenu.setDisabledReason("Nothing is cleared, so there is nothing to replant.");
+    panel.add(card("Menu disabled", disabledMenu));
+    var inheritedChoice = choice();
+    var inheritedChoiceRow = new FormRow("Vegetation to clear", inheritedChoice);
+    inheritedChoiceRow.setMeta(new ValueSource(inheritedChoice, ValueSource.Source.SITE, () -> {}));
+    panel.add(card("Choice inherited", inheritedChoiceRow));
+    var inheritedMenu = menu();
+    var inheritedMenuRow = new FormRow("Replanting", inheritedMenu);
+    inheritedMenuRow.setMeta(new ValueSource(inheritedMenu, ValueSource.Source.SITE, () -> {}));
+    panel.add(card("Menu inherited", inheritedMenuRow));
+    var pickingRefs = bermReference("Landforms to fit");
+    pickingRefs.setPicking(true);
+    panel.add(card("References picking", pickingRefs));
+    panel.add(card("Pick banner", pickingRefs.pickBanner()));
+  }
+
+  private record PopupExample(String name, JComponent popup, JPanel preview) {
+    void assertUnclipped() {
+      if (preview.getWidth() < popup.getWidth())
+        throw new AssertionError(
+            name + " preview clipped: " + preview.getWidth() + " < " + popup.getWidth());
+    }
+  }
+
+  private static PopupExample addMenuPreview(JPanel panel) {
+    var popup = menu().createOptionsPopup();
+    var preview = popupPreview(popup);
+    panel.add(card("Menu open", preview));
+    return new PopupExample("Menu", popup, preview);
+  }
+
+  private static PopupExample addSearchPreview(JPanel panel) {
+    var searchRefs = new ReferenceList("Landforms to fit");
+    searchRefs.setCandidates(
+        List.of(
+            new ReferenceList.Reference("berm", "landform", "landform in grade.ae", false),
+            new ReferenceList.Reference("ridge_north", "landform", "landform in grade.ae", false)));
+    var searchPopup = searchRefs.createSearchPopup();
+    ((JTextField) searchPopup.getClientProperty("kit.search")).setText("ri");
+    var searchPreview = popupPreview(searchPopup);
+    panel.add(card("Reference search", searchPreview));
+    return new PopupExample("Search", searchPopup, searchPreview);
+  }
+
+  private static void addRatioStates(JPanel panel) {
+    var ratioInvalid = cutSlope();
+    ratioInvalid.input().setText("1/0");
+    ratioInvalid.commit();
+    panel.add(card("Ratio invalid", new FormRow("Cut slope", ratioInvalid)));
+    var ratioPending = cutSlope();
+    ratioPending.setPending(true);
+    panel.add(card("Ratio pending", new FormRow("Cut slope", ratioPending)));
+    var ratioMixed = cutSlope();
+    ratioMixed.setMixed(true);
+    panel.add(card("Ratio mixed", new FormRow("Cut slope", ratioMixed)));
+  }
+
+  private static void addPointerStates(JPanel panel) {
+    var hoveredChoice = choice();
+    var track = (JPanel) hoveredChoice.getComponent(0);
+    var option = (JToggleButton) track.getComponent(1);
+    option.getModel().setRollover(true);
+    hover(option);
+    panel.add(card("Choice hover", hoveredChoice));
+
+    var hoveredRefs = bermReference("Landforms");
+    var list = hoveredRefs.listControl();
+    list.setSize(
+        StudioTheme.px("inspector-label-max-width") * 2, StudioTheme.px("row-height-compact"));
+    int inset = StudioTheme.px("space-8");
+    list.dispatchEvent(new MouseEvent(list, MouseEvent.MOUSE_MOVED, 0, 0, inset, inset, 0, false));
+    panel.add(card("Reference hover", hoveredRefs));
+
+    var coordinates = new CoordinateField("Min", 4, -64, 4);
+    hover(coordinates.axis(1).input());
+    panel.add(card("Coordinate hover", coordinates));
+    var hoveredMenu = menu();
+    hover(hoveredMenu.combo());
+    panel.add(card("Menu hover", hoveredMenu));
+
+    var scrubbedBox = areaBox();
+    var axis = scrubbedBox.maximum().axis(0).input();
+    scrub((JComponent) axis.getClientProperty("JTextField.leadingComponent"), 1);
+    panel.add(card("Axis scrubbing", scrubbedBox));
+
+    var inherited = cutSlope();
+    var inheritedRow = slopeRow("Cut slope", inherited, ValueSource.Source.SITE);
+    hover(inherited.input());
+    panel.add(card("Inherited hover", inheritedRow));
+
+    var local = NumberField.ratio("Fill slope", "1/2", "rise/run");
+    var localRow = new FormRow("Fill slope", local);
+    var source = new ValueSource(local, ValueSource.Source.HERE, () -> {});
+    localRow.setMeta(source);
+    for (var component : source.getComponents())
+      if (component instanceof JButton button) button.getModel().setRollover(true);
+    panel.add(card("Reset hover", localRow));
+  }
+
+  private static BoxField areaBox() {
+    return new BoxField("Area", new BoxField.Point(4, -64, 4), new BoxField.Point(10, -56, 10));
+  }
+
+  private static ReferenceList bermReference(String label) {
+    var refs = new ReferenceList(label);
+    refs.setReferences(List.of(new ReferenceList.Reference("berm", "landform", "", false)));
+    return refs;
+  }
+
+  private static NumberField cutSlope() {
+    return NumberField.ratio("Cut slope", "1/3", "rise/run");
+  }
+
+  private static FormRow slopeRow(String label, NumberField field, ValueSource.Source source) {
+    var row = new FormRow(label, field);
+    row.setMeta(new ValueSource(field, source, () -> {}));
+    return row;
+  }
+
+  private static void hover(Component target) {
+    target.dispatchEvent(new MouseEvent(target, MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false));
+  }
+
+  private static void scrub(Component handle, int steps) {
+    // A scrub uses screen coordinates. Keep the button pressed to capture the live gesture.
+    int origin = 100;
+    handle.dispatchEvent(
+        new MouseEvent(
+            handle, MouseEvent.MOUSE_PRESSED, 0, 0, 0, 0, origin, 0, 1, false, MouseEvent.BUTTON1));
+    handle.dispatchEvent(
+        new MouseEvent(
+            handle,
+            MouseEvent.MOUSE_DRAGGED,
+            0,
+            MouseEvent.BUTTON1_DOWN_MASK,
+            0,
+            0,
+            origin + StudioTheme.px("scrub-step") * steps,
+            0,
+            0,
+            false,
+            MouseEvent.NOBUTTON));
   }
 
   @ParameterizedTest

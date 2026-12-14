@@ -21,7 +21,9 @@ import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -40,6 +42,36 @@ class RealInspectorFormTest {
   void generatedMemberAndSettingsFormsUseTheRealPrinterAndUndoItsEdits() throws Exception {
     var ae = RUNTIME.resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime absent at " + ae);
+    var site = buildSite();
+    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), site)) {
+      server.openDocument(Path.of("site.ae"), Files.readString(site.resolve("site.ae")));
+      awaitSourceCheck(server);
+      var client = new WorkspaceClient(ServeChannel.over(server));
+
+      var piece = elementForm(client, "piece.ae");
+      assertEquals(
+          "1/6",
+          piece.members().stream()
+              .filter(member -> member.name().equals("grade"))
+              .findFirst()
+              .orElseThrow()
+              .written()
+              .orElseThrow()
+              .value()
+              .toJson());
+      editAndUndo(site, client, piece, "grade", "2/7");
+      editAndUndo(site, client, piece, "mode", "tunnel");
+
+      var settings = client.settings().get(30, TimeUnit.SECONDS).groups().getFirst();
+      var siteSettings =
+          new PrintableForm(
+              new WorkspaceClient.GroupTarget(settings.group()), "settings.ae", settings.members());
+      editAndUndo(site, client, siteSettings, "scale", "1/6");
+      editAndUndo(site, client, elementForm(client, "shed.ae"), "adopt", null);
+    }
+  }
+
+  private Path buildSite() throws Exception {
     var site = temporary.resolve("site");
     var log = temporary.resolve("build.log");
     var build =
@@ -68,77 +100,35 @@ class RealInspectorFormTest {
           adopt = in_place
         }
         """);
-    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), site)) {
-      server.openDocument(Path.of("site.ae"), Files.readString(site.resolve("site.ae")));
-      long deadline = System.nanoTime() + Duration.ofSeconds(90).toNanos();
-      while (server.status().isEmpty()
-          || !"passed".equals(server.status().orElseThrow().checks().get("source"))) {
-        if (server.status().filter(s -> "problems".equals(s.checks().get("source"))).isPresent())
-          fail("Fixture source failed: " + server.diagnostics());
-        assertTrue(System.nanoTime() < deadline, () -> "compile did not pass: " + server.status());
-        Thread.sleep(25);
-      }
-      var client = new WorkspaceClient(ServeChannel.over(server));
-      var members =
-          client.members("piece.ae", new WorkspaceEdit.Position(0, 0)).get(30, TimeUnit.SECONDS);
-      assertEquals(
-          "1/6",
-          members.members().stream()
-              .filter(member -> member.name().equals("grade"))
-              .findFirst()
-              .orElseThrow()
-              .written()
-              .orElseThrow()
-              .value()
-              .toJson());
-      editAndUndo(
-          site,
-          client,
-          new WorkspaceClient.ElementTarget("piece.ae", new WorkspaceEdit.Position(0, 0)),
-          members.members(),
-          "piece.ae",
-          "grade",
-          "2/7");
-      // A choice is written as a bare word, never as a quoted string.
-      editAndUndo(
-          site,
-          client,
-          new WorkspaceClient.ElementTarget("piece.ae", new WorkspaceEdit.Position(0, 0)),
-          members.members(),
-          "piece.ae",
-          "mode",
-          "tunnel");
-      var settings = client.settings().get(30, TimeUnit.SECONDS).groups().getFirst();
-      editAndUndo(
-          site,
-          client,
-          new WorkspaceClient.GroupTarget(settings.group()),
-          settings.members(),
-          "settings.ae",
-          "scale",
-          "1/6");
-      var shed =
-          client.members("shed.ae", new WorkspaceEdit.Position(0, 0)).get(30, TimeUnit.SECONDS);
-      editAndUndo(
-          site,
-          client,
-          new WorkspaceClient.ElementTarget("shed.ae", new WorkspaceEdit.Position(0, 0)),
-          shed.members(),
-          "shed.ae",
-          "adopt",
-          null);
-    }
+    return site;
+  }
+
+  private static void awaitSourceCheck(LiveLanguageServer server) throws Exception {
+    EngineWaits.await(
+        server,
+        () -> {
+          String source = server.status().map(status -> status.checks().get("source")).orElse("");
+          if ("problems".equals(source)) fail("Fixture source failed: " + server.diagnostics());
+          return "passed".equals(source);
+        },
+        Duration.ofSeconds(90),
+        () -> "compile did not pass: " + server.status());
+  }
+
+  private record PrintableForm(
+      WorkspaceClient.PrintTarget target, String file, List<Member> members) {}
+
+  private static PrintableForm elementForm(WorkspaceClient client, String file) throws Exception {
+    var start = new WorkspaceEdit.Position(0, 0);
+    var members = client.members(file, start).get(30, TimeUnit.SECONDS);
+    return new PrintableForm(
+        new WorkspaceClient.ElementTarget(file, start), file, members.members());
   }
 
   private static void editAndUndo(
-      Path site,
-      WorkspaceClient client,
-      WorkspaceClient.PrintTarget target,
-      List<org.assemblyengine.studio.serve.Member> members,
-      String file,
-      String member,
-      String value)
+      Path site, WorkspaceClient client, PrintableForm printedForm, String member, String value)
       throws Exception {
+    var file = printedForm.file();
     var original = Files.readString(site.resolve(file));
     var applied = new CompletableFuture<WorkspaceEditApplier.Outcome>();
     var printed = new CompletableFuture<WorkspaceClient.PrintResult>();
@@ -147,12 +137,14 @@ class RealInspectorFormTest {
       var active = new java.util.concurrent.atomic.AtomicReference<MemberForm>();
       var form =
           new MemberForm(
-              members,
+              printedForm.members(),
               List.of(),
               null,
               (name, next, current, done) ->
                   client
-                      .print(new WorkspaceClient.PrintRequest(target, name, next, Optional.empty()))
+                      .print(
+                          new WorkspaceClient.PrintRequest(
+                              printedForm.target(), name, next, Optional.empty()))
                       .whenComplete((result, failure) -> {
                         if (failure != null) {
                           printed.completeExceptionally(failure);

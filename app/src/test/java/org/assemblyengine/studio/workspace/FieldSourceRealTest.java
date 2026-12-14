@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
@@ -22,6 +21,7 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -38,6 +38,7 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -45,6 +46,8 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.NumberField;
+import org.assemblyengine.studio.ui.kit.ValueSource;
+import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -55,6 +58,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// holds, removing an override leaves no trace in the file or the layout, an unchecked level says
 /// so at its field, and a drawing hands focus back where the builder left it.
 class FieldSourceRealTest {
+  private static final int FIXTURE_TIMEOUT_SECONDS = 60;
   private static final Dimension WINDOW = new Dimension(1440, 900);
   private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   private static final String SECOND_AREA =
@@ -129,15 +133,7 @@ class FieldSourceRealTest {
         Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
         "Build the Earthworks fixture using its pinned engine to drive the full workspace");
     var site = temporary.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
+    copyEarthworkSite(fixture, site);
     var grade = site.resolve("grade.ae");
     Files.writeString(grade, design.apply(Files.readString(grade)));
     var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
@@ -164,10 +160,13 @@ class FieldSourceRealTest {
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
-    await(
+    var timeout = Duration.ofSeconds(FIXTURE_TIMEOUT_SECONDS);
+    EngineWaits.await(
+        engine,
         () ->
             engine.state() == LanguageServer.State.READY
                 || engine.state() == LanguageServer.State.PAUSED,
+        timeout,
         () -> "The fixture engine did not become ready: " + engine.state());
     try (var snapshots = Files.list(site.resolve(".ae/snapshots"));
         var registries = Files.list(site.resolve(".ae/registry"))) {
@@ -177,16 +176,19 @@ class FieldSourceRealTest {
               LanguageContext.Change.select(selector(registries.toList())))
           .get(60, TimeUnit.SECONDS);
     }
-    await(
+    EngineWaits.await(
+        engine,
         () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+        timeout,
         () -> "The engine never listed grade");
     SwingUtilities.invokeAndWait(() -> {
       view.reveal("grade");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
-    await(
-        () -> edt(() -> view.elementInspector().currentAddress() != null),
-        () -> "grade never became current");
+    SwingTestSignals.awaitState(
+        () -> view.elementInspector().currentAddress() != null,
+        "grade to become current",
+        FIXTURE_TIMEOUT_SECONDS);
     SwingUtilities.invokeAndWait(() -> {
       // At this width the task slot shows one pane, Site first; these checks work in Inspector.
       view.dockHost().showPane("inspector");
@@ -194,6 +196,18 @@ class FieldSourceRealTest {
       for (int pass = 0; pass < 6; pass++) layout(view);
     });
     return new Earthwork(site, view, window);
+  }
+
+  private static void copyEarthworkSite(Path fixture, Path site) throws Exception {
+    try (var files = Files.walk(fixture)) {
+      for (var file : files.toList()) {
+        var relative = fixture.relativize(file);
+        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
+        var target = site.resolve(relative);
+        if (Files.isDirectory(file)) Files.createDirectories(target);
+        else Files.copy(file, target);
+      }
+    }
   }
 
   private static String selector(List<Path> entries) {
@@ -207,7 +221,7 @@ class FieldSourceRealTest {
 
   private static AbstractButton resetButton(Component root, String member) {
     var source = named(root, "source-" + member + "--1-null");
-    if (!(source instanceof org.assemblyengine.studio.ui.kit.ValueSource valueSource)) return null;
+    if (!(source instanceof ValueSource valueSource)) return null;
     for (var child : valueSource.getComponents())
       if (child instanceof AbstractButton button) return button;
     return null;
@@ -222,10 +236,13 @@ class FieldSourceRealTest {
         open(theme, text -> text.replace("} }\n  ]\n  pads", "} },\n" + SECOND_AREA + "  pads"));
     var view = live.view();
     try {
-      await(
-          () -> edt(() -> named(view.elementInspector(), "shape-areas-1-box") != null),
-          () -> "Area 2 never showed in the Inspector");
+      SwingTestSignals.awaitState(
+          () -> named(view.elementInspector(), "shape-areas-1-box") != null,
+          "Area 2 in the Inspector",
+          FIXTURE_TIMEOUT_SECONDS);
       var before = live.source();
+      var grade = live.site().resolve("grade.ae");
+      var saved = Files.readString(grade);
       var field =
           edt(() -> {
             return (JTextField) named(view.elementInspector(), "Area 1 Max X");
@@ -240,6 +257,7 @@ class FieldSourceRealTest {
         var number = (org.assemblyengine.studio.ui.kit.NumberField) field.getParent();
         assertEquals("111", field.getText(), "A refused edit stays in its field");
         assertEquals("Enter a value from 0 to 15.", number.invalidMessage());
+        assertFalse(number.isPending(), "Range validation refused the edit before saving");
         var own = named(view.elementInspector(), "shape-areas-0-box");
         assertTrue(
             SwingUtilities.isDescendingFrom(number, own),
@@ -253,8 +271,8 @@ class FieldSourceRealTest {
         assertNull(number.invalidMessage(), "The refusal no longer applies");
       });
       ReviewScreenshotTest.shoot("r10-refusal-escaped", theme, view, WINDOW);
-      Thread.sleep(500);
-      assertEquals(before, live.source(), "Neither the refusal nor Escape writes.");
+      assertEquals(before, live.source(), "Neither the refusal nor Escape edits the buffer.");
+      assertEquals(saved, Files.readString(grade), "Neither the refusal nor Escape writes.");
     } finally {
       live.close();
     }
@@ -269,10 +287,12 @@ class FieldSourceRealTest {
         open(theme, text -> text.replace("  fits = [berm]\n", "  fits = [berm]\n" + CUT_SLOPE));
     var view = live.view();
     try {
-      var reset =
-          await(
-              () -> resetButton(view.elementInspector(), "cut_slope"),
-              "Reset to site value for the cut slope");
+      SwingTestSignals.awaitState(
+          () -> resetButton(view.elementInspector(), "cut_slope") != null,
+          "Reset to site value for the cut slope",
+          FIXTURE_TIMEOUT_SECONDS);
+      var reset = edt(() -> resetButton(view.elementInspector(), "cut_slope"));
+      assertNotNull(reset);
       var before = live.source();
       assertTrue(before.contains(CUT_SLOPE), before);
       boolean overridden =
@@ -292,21 +312,18 @@ class FieldSourceRealTest {
           });
       ReviewScreenshotTest.shoot("r10-slopes-override", theme, view, WINDOW);
       SwingUtilities.invokeAndWait(() -> reset.doClick(0));
-      await(
-          () -> edt(() -> view.statusBar().message().startsWith("Cut slope uses the site value")),
-          () -> edt(() -> view.statusBar().message()));
+      awaitResetStatus(view);
       assertEquals(
           before.replace(CUT_SLOPE, ""),
           live.source(),
           "The override's line is gone, with no blank line left behind");
-      await(
+      SwingTestSignals.awaitState(
           () ->
-              edt(() ->
-                  named(view.elementInspector(), "source-cut_slope--1-null")
-                          instanceof org.assemblyengine.studio.ui.kit.ValueSource source
-                      && source.source()
-                          == org.assemblyengine.studio.ui.kit.ValueSource.Source.SITE),
-          () -> "The Inspector still shows the override");
+              named(view.elementInspector(), "source-cut_slope--1-null")
+                      instanceof ValueSource source
+                  && source.source() == ValueSource.Source.SITE,
+          "the Inspector to show the site value",
+          FIXTURE_TIMEOUT_SECONDS);
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
         assertEquals(overridden, beside(view, "field-cut_slope"), "Labels keep their place");
@@ -326,12 +343,12 @@ class FieldSourceRealTest {
     var view = live.view();
     try {
       var padLevel = new Jobs.Subject("grade", "pads", OptionalInt.of(0), Optional.of("level"));
-      await(
+      SwingTestSignals.awaitState(
           () ->
-              edt(() ->
-                  earthworks(view).levelRange(padLevel, Optional.empty()).isPresent()
-                      && named(view.elementInspector(), "field-pads-0-level") != null),
-          () -> "Earthworks never gave the pad's reachable levels");
+              earthworks(view).levelRange(padLevel, Optional.empty()).isPresent()
+                  && named(view.elementInspector(), "field-pads-0-level") != null,
+          "the pad's reachable levels in the Inspector",
+          FIXTURE_TIMEOUT_SECONDS);
       var checked = new boolean[1];
       var expectedRange = new String[1];
       SwingUtilities.invokeAndWait(() -> {
@@ -382,99 +399,112 @@ class FieldSourceRealTest {
   @EnumSource(Theme.class)
   void aDrawingHandsFocusBackWhereTheBuilderLeftIt(Theme theme) throws Exception {
     var live = open(theme, UnaryOperator.identity());
-    var view = live.view();
-    var window = live.window();
     try {
-      var preview = edt(view::view3dPane);
-      var canvas = edt(preview::sliceView);
-      // Escape from the canvas must not return to Add pad.
-      SwingUtilities.invokeAndWait(() -> {
-        var add = named(view.elementInspector(), "add-pads");
-        window.grant(add);
-        click(view, add);
-      });
-      await(
-          () -> edt(() -> view.unavailableReason("tools.cancel") == null),
-          () -> "Add pad did not start");
-      SwingUtilities.invokeAndWait(() -> {
-        window.grant(canvas);
-        window.pressEscape(canvas);
-      });
-      SwingUtilities.invokeAndWait(() -> {});
-      SwingUtilities.invokeAndWait(() -> {
-        assertNotNull(view.unavailableReason("tools.cancel"), "Escape ended the drawing");
-        assertSame(canvas, window.getFocusOwner());
-      });
-      // Cancel in the prompt: the same.
-      SwingUtilities.invokeAndWait(() -> {
-        var add = named(view.elementInspector(), "add-pads");
-        window.grant(add);
-        click(view, add);
-      });
-      await(
-          () -> edt(() -> view.unavailableReason("tools.cancel") == null),
-          () -> "Add pad did not start again");
-      SwingUtilities.invokeAndWait(() -> {
-        window.grant(canvas);
-        for (int pass = 0; pass < 4; pass++) layout(view);
-        var cancel =
-            find(LiveSelectionTest.drawingPrompt(preview), AbstractButton.class, "tools.cancel");
-        assertNotNull(cancel);
-        cancel.doClick(0);
-      });
-      SwingUtilities.invokeAndWait(() -> {});
-      SwingUtilities.invokeAndWait(() -> assertSame(canvas, window.getFocusOwner()));
-      // An editable form field is a place to continue typing, not a drawing command.
-      var field =
-          edt(() -> {
-            return (JTextField) named(view.elementInspector(), "Area 1 Max X");
-          });
-      assertNotNull(field);
-      SwingUtilities.invokeAndWait(() -> {
-        window.grant(field);
-        view.run("inspector.redraw");
-        field.setText("111");
-        window.pressEscape(field);
-        assertEquals("10", field.getText(), "Escape reverts the Inspector field");
-        assertNull(view.unavailableReason("tools.cancel"), "The drawing remains active");
-        window.pressEscape(canvas);
-      });
-      SwingUtilities.invokeAndWait(() -> {});
-      SwingUtilities.invokeAndWait(() -> assertSame(field, window.getFocusOwner()));
-      // Escape from the slider the builder moved to: focus stays on the slider.
-      SwingUtilities.invokeAndWait(() -> {
-        var slider = find(preview, JSlider.class, "Layer Y");
-        assertNotNull(slider);
-        window.grant(canvas);
-        view.run("inspector.redraw");
-        window.pressEscape(slider);
-      });
-      SwingUtilities.invokeAndWait(() -> {});
-      SwingUtilities.invokeAndWait(() -> {
-        assertNotNull(view.unavailableReason("tools.cancel"));
-        assertInstanceOf(JSlider.class, window.getFocusOwner());
-        assertFalse(preview.readoutText().contains(" move "), preview.readoutText());
-      });
-      ReviewScreenshotTest.shoot("r10-drawing-escaped-from-slider", theme, view, WINDOW);
-      // Started from a grip in key edit mode: focus stays in the preview with no grip taking the
-      // arrows, so the next arrow key never moves geometry.
-      SwingUtilities.invokeAndWait(() -> {
-        preview.focusFirstGrip();
-        window.grant(canvas);
-        assertTrue(preview.readoutText().contains(" move "), preview.readoutText());
-        view.run("inspector.redraw");
-        window.pressEscape(canvas);
-      });
-      SwingUtilities.invokeAndWait(() -> {});
-      SwingUtilities.invokeAndWait(() -> {
-        assertNotNull(view.unavailableReason("tools.cancel"));
-        assertSame(canvas, window.getFocusOwner());
-        assertFalse(preview.readoutText().contains(" move "), preview.readoutText());
-      });
-      ReviewScreenshotTest.shoot("r10-drawing-escaped-no-grip", theme, view, WINDOW);
+      var preview = edt(live.view()::view3dPane);
+      assertCanvasKeepsFocusAfterEscape(live, preview);
+      assertCanvasKeepsFocusAfterPromptCancel(live, preview);
+      assertEscapeReturnsToTheEditedField(live, preview);
+      assertEscapeKeepsFocusOnTheSlider(live, preview);
+      ReviewScreenshotTest.shoot("r10-drawing-escaped-from-slider", theme, live.view(), WINDOW);
+      assertEscapeClearsGripFocus(live, preview);
+      ReviewScreenshotTest.shoot("r10-drawing-escaped-no-grip", theme, live.view(), WINDOW);
     } finally {
       live.close();
     }
+  }
+
+  private static void beginAddPad(Earthwork live) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var add = named(live.view().elementInspector(), "add-pads");
+      live.window().grant(add);
+      click(live.view(), add);
+    });
+    SwingTestSignals.awaitState(
+        () -> live.view().unavailableReason("tools.cancel") == null,
+        "Add pad to start",
+        FIXTURE_TIMEOUT_SECONDS);
+  }
+
+  private static void assertCanvasKeepsFocusAfterEscape(Earthwork live, View3dPane preview)
+      throws Exception {
+    beginAddPad(live);
+    var canvas = edt(preview::sliceView);
+    SwingUtilities.invokeAndWait(() -> live.window().pressEscape(canvas));
+    assertDrawingEndedWithFocus(live, canvas);
+  }
+
+  private static void assertCanvasKeepsFocusAfterPromptCancel(Earthwork live, View3dPane preview)
+      throws Exception {
+    beginAddPad(live);
+    var canvas = edt(preview::sliceView);
+    SwingUtilities.invokeAndWait(() -> {
+      live.window().grant(canvas);
+      for (int pass = 0; pass < 4; pass++) layout(live.view());
+      var cancel =
+          find(LiveSelectionTest.drawingPrompt(preview), AbstractButton.class, "tools.cancel");
+      assertNotNull(cancel);
+      cancel.doClick(0);
+    });
+    assertDrawingEndedWithFocus(live, canvas);
+  }
+
+  private static void assertEscapeReturnsToTheEditedField(Earthwork live, View3dPane preview)
+      throws Exception {
+    var view = live.view();
+    var window = live.window();
+    var field = edt(() -> (JTextField) named(view.elementInspector(), "Area 1 Max X"));
+    assertNotNull(field);
+    SwingUtilities.invokeAndWait(() -> {
+      window.grant(field);
+      view.run("inspector.redraw");
+      field.setText("111");
+      window.pressEscape(field);
+      assertEquals("10", field.getText(), "Escape reverts the Inspector field");
+      assertNull(view.unavailableReason("tools.cancel"), "The drawing remains active");
+      window.pressEscape(preview.sliceView());
+    });
+    assertDrawingEndedWithFocus(live, field);
+  }
+
+  private static void assertEscapeKeepsFocusOnTheSlider(Earthwork live, View3dPane preview)
+      throws Exception {
+    var slider = edt(() -> find(preview, JSlider.class, "Layer Y"));
+    assertNotNull(slider);
+    SwingUtilities.invokeAndWait(() -> {
+      live.window().grant(preview.sliceView());
+      live.view().run("inspector.redraw");
+      live.window().pressEscape(slider);
+    });
+    assertDrawingEndedWithFocus(live, slider);
+    assertNoGripTakesArrowKeys(preview);
+  }
+
+  private static void assertEscapeClearsGripFocus(Earthwork live, View3dPane preview)
+      throws Exception {
+    var canvas = edt(preview::sliceView);
+    SwingUtilities.invokeAndWait(() -> {
+      preview.focusFirstGrip();
+      live.window().grant(canvas);
+      assertTrue(preview.readoutText().contains(" move "), preview.readoutText());
+      live.view().run("inspector.redraw");
+      live.window().pressEscape(canvas);
+    });
+    assertDrawingEndedWithFocus(live, canvas);
+    assertNoGripTakesArrowKeys(preview);
+  }
+
+  private static void assertDrawingEndedWithFocus(Earthwork live, Component expected)
+      throws Exception {
+    // The cancellation posts the focus handoff to the EDT before its action returns.
+    SwingUtilities.invokeAndWait(() -> {
+      assertNotNull(live.view().unavailableReason("tools.cancel"), "The drawing ended");
+      assertSame(expected, live.window().getFocusOwner(), "Focus after the drawing ended");
+    });
+  }
+
+  private static void assertNoGripTakesArrowKeys(View3dPane preview) throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> assertFalse(preview.readoutText().contains(" move "), preview.readoutText()));
   }
 
   private static org.assemblyengine.studio.extensions.ModuleContext earthworks(WorkspaceView view) {
@@ -553,33 +583,14 @@ class FieldSourceRealTest {
     return null;
   }
 
-  private interface Probe<T> {
-    T get() throws Exception;
-  }
-
-  private interface Condition {
-    boolean ready() throws Exception;
-  }
-
-  private interface Message {
-    String text() throws Exception;
-  }
-
-  private static <T> T await(Probe<T> probe, String what) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-    while (true) {
-      var found = edt(probe::get);
-      if (found != null) return found;
-      if (System.nanoTime() >= deadline) fail("Never found " + what);
-      Thread.sleep(20);
-    }
-  }
-
-  private static void await(Condition condition, Message message) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
-    while (!condition.ready()) {
-      if (System.nanoTime() >= deadline) fail(message.text());
-      Thread.sleep(20);
+  private static void awaitResetStatus(WorkspaceView view) throws Exception {
+    try {
+      SwingTestSignals.awaitState(
+          () -> view.statusBar().message().startsWith("Cut slope uses the site value"),
+          "the cut slope reset confirmation",
+          FIXTURE_TIMEOUT_SECONDS);
+    } catch (AssertionError failure) {
+      throw new AssertionError("Status: " + edt(() -> view.statusBar().message()), failure);
     }
   }
 }

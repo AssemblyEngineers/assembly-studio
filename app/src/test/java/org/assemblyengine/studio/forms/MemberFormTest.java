@@ -790,6 +790,40 @@ class MemberFormTest {
 
   @Test
   void conditionsHideUnwrittenSettingsAndKeepWrittenInactiveFieldsRemovable() throws Exception {
+    var members = conditionalLandform();
+    var closure = members.presentation().get("footprint").closedWhen().orElseThrow();
+    assertEquals("shape", closure.member());
+    assertTrue(closure.matches(new MemberValue.TextValue("hill")));
+    assertFalse(closure.matches(new MemberValue.TextValue("ridge")));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var reference = new AtomicReference<MemberForm>();
+      var writes = new ArrayList<MemberValue>();
+      var form =
+          new MemberForm(
+              members.members(),
+              List.of(),
+              null,
+              (name, value, current, done) -> {
+                writes.add(value.orElseThrow());
+                done.accept(MemberForm.Submission.APPLIED);
+              },
+              id -> reference.get().runAction(id),
+              MemberPresentation.from(members),
+              null,
+              null);
+      reference.set(form);
+      try {
+        assertNull(named(form, "field-floor", JTextField.class));
+        assertInactiveRecordFieldsCanBeRemoved(form, writes);
+        assertOnlyShapeCanBeAdded(form);
+      } finally {
+        form.dispose();
+      }
+    });
+  }
+
+  private static WorkspaceClient.Members conditionalLandform() {
     var reply =
         org.assemblyengine.studio.json.Json.parse(
             """
@@ -837,58 +871,40 @@ class MemberFormTest {
             return () -> {};
           }
         };
-    var members =
-        new WorkspaceClient(channel).members("berm.ae", new WorkspaceEdit.Position(0, 0)).join();
-    var closure = members.presentation().get("footprint").closedWhen().orElseThrow();
-    assertEquals("shape", closure.member());
-    assertTrue(closure.matches(new MemberValue.TextValue("hill")));
-    assertFalse(closure.matches(new MemberValue.TextValue("ridge")));
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(Theme.DARK);
-      var reference = new AtomicReference<MemberForm>();
-      var writes = new ArrayList<MemberValue>();
-      var form =
-          new MemberForm(
-              members.members(),
-              List.of(),
-              null,
-              (name, value, current, done) -> {
-                writes.add(value.orElseThrow());
-                done.accept(MemberForm.Submission.APPLIED);
-              },
-              id -> reference.get().runAction(id),
-              MemberPresentation.from(members),
-              null,
-              null);
-      reference.set(form);
-      assertNull(named(form, "field-floor", JTextField.class));
-      var inactive = named(form, "field-notes-0-depth", JTextField.class);
-      assertEquals("4", inactive.getText());
-      assertFalse(inactive.isEnabled());
-      assertNull(named(form, "shape-notes-0-outline", javax.swing.JComponent.class));
-      var removeOutline = named(form, "remove-notes-0-outline", JButton.class);
-      assertNotNull(removeOutline);
-      removeOutline.doClick(0);
-      var withoutOutline =
-          assertInstanceOf(MemberValue.RecordsValue.class, writes.getFirst()).rows().getFirst();
-      assertFalse(withoutOutline.containsKey("outline"));
-      assertEquals(new MemberValue.IntegerValue(4), withoutOutline.get("depth"));
-      var remove = named(form, "remove-notes-0-depth", JButton.class);
-      assertEquals("Remove", remove.getText());
-      remove.doClick(0);
-      var record =
-          assertInstanceOf(MemberValue.RecordsValue.class, writes.getLast()).rows().getFirst();
-      assertFalse(record.containsKey("depth"));
-      assertNull(named(form, "field-notes-0-depth", JTextField.class));
-      named(form, "addSetting", JButton.class).doClick(0);
-      var choices = named(form, "unsetSettings", javax.swing.JList.class).getModel();
-      assertEquals(
-          List.of("shape"),
-          java.util.stream.IntStream.range(0, choices.getSize())
-              .mapToObj(index -> ((Member) choices.getElementAt(index)).name())
-              .toList());
-      form.dispose();
-    });
+    return new WorkspaceClient(channel).members("berm.ae", new WorkspaceEdit.Position(0, 0)).join();
+  }
+
+  private static void assertInactiveRecordFieldsCanBeRemoved(
+      MemberForm form, List<MemberValue> writes) {
+    var inactive = named(form, "field-notes-0-depth", JTextField.class);
+    assertNotNull(inactive, "Written inactive fields remain visible");
+    assertEquals("4", inactive.getText());
+    assertFalse(inactive.isEnabled());
+    assertNull(named(form, "shape-notes-0-outline", javax.swing.JComponent.class));
+    var removeOutline = named(form, "remove-notes-0-outline", JButton.class);
+    assertNotNull(removeOutline);
+    removeOutline.doClick(0);
+    var withoutOutline =
+        assertInstanceOf(MemberValue.RecordsValue.class, writes.getFirst()).rows().getFirst();
+    assertFalse(withoutOutline.containsKey("outline"));
+    assertEquals(new MemberValue.IntegerValue(4), withoutOutline.get("depth"));
+    var remove = named(form, "remove-notes-0-depth", JButton.class);
+    assertEquals("Remove", remove.getText());
+    remove.doClick(0);
+    var record =
+        assertInstanceOf(MemberValue.RecordsValue.class, writes.getLast()).rows().getFirst();
+    assertFalse(record.containsKey("depth"));
+    assertNull(named(form, "field-notes-0-depth", JTextField.class));
+  }
+
+  private static void assertOnlyShapeCanBeAdded(MemberForm form) {
+    named(form, "addSetting", JButton.class).doClick(0);
+    var choices = named(form, "unsetSettings", javax.swing.JList.class).getModel();
+    assertEquals(
+        List.of("shape"),
+        java.util.stream.IntStream.range(0, choices.getSize())
+            .mapToObj(index -> ((Member) choices.getElementAt(index)).name())
+            .toList());
   }
 
   @Test

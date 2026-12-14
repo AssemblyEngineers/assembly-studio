@@ -1242,7 +1242,7 @@ public final class MemberForm extends StudioPanel {
       JButton reset,
       ChoiceRepair repair,
       ShapeId address) {
-    var scalar = new FormRow(Html.literal(p.label()), editor);
+    var scalar = memberRow(p, editor, address, m.type());
     if (parts.size() > 2)
       scalar.setMeta(
           Ui.row(
@@ -1897,7 +1897,7 @@ public final class MemberForm extends StudioPanel {
       parts.add(valueSource(control, fp, field.type(), value, address));
     else if (canEditValues() && value != null && !field.required())
       parts.add(removeField(address, fp));
-    var line = new FormRow(Html.literal(fp.label()), control);
+    var line = memberRow(fp, control, address, field.type());
     if (parts.size() > 2)
       line.setMeta(
           Ui.row(
@@ -2012,9 +2012,31 @@ public final class MemberForm extends StudioPanel {
     return reset;
   }
 
+  private FormRow memberRow(
+      MemberPresentation presentation, JComponent control, ShapeId address, MemberType type) {
+    var label = Html.literal(presentation.label());
+    if (!(control instanceof NumberField number)) return new FormRow(label, control);
+    int stamp = revision;
+    return new FormRow(
+        label,
+        number,
+        reason -> {
+          if (stamp != revision) return;
+          // An extension can explain why a particular level is unreachable. Prefer that explanation
+          // to the numeric control's range message while keeping its invalid state and outline.
+          String detail = null;
+          if (reason != null && presentation.coordinate().filter("y"::equals).isPresent()) {
+            var value = LevelConstraints.parseInput(type, number.input().getText());
+            if (value != null) detail = levelError(address, value);
+          }
+          error(address, detail != null ? detail : reason);
+        });
+  }
+
   private void configureText(
       JComponent component, Member member, ShapeId address, MemberPresentation p, MemberType type) {
-    if (component instanceof NumberField number) component = number.input();
+    var number = component instanceof NumberField field ? field : null;
+    if (number != null) component = number.input();
     if (!(component instanceof javax.swing.JTextField field) || staging()) return;
     ValueControl.designUndo(
         field,
@@ -2023,12 +2045,19 @@ public final class MemberForm extends StudioPanel {
           return written == null ? "" : written.toJson().toString();
         },
         actions);
-    if (p.coordinate().filter("y"::equals).isEmpty()) return;
+    boolean level = p.coordinate().filter("y"::equals).isPresent();
+    if (!level && number == null) return;
+    int stamp = revision;
     ValueControl.listenText(
         field,
         () -> {
+          if (stamp != revision) return;
+          // Two different edits can have the same parse error. Retire the old one so a second
+          // failed submission can publish it again.
+          if (number != null && number.invalidMessage() != null) number.setInvalidMessage(null);
+          if (!level) return;
           var observed = LevelConstraints.parseInput(type, field.getText());
-          if (observed != null) error(address, levelError(address, observed));
+          error(address, observed == null ? null : levelError(address, observed));
         });
   }
 

@@ -16,6 +16,7 @@ import java.awt.KeyboardFocusManager;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -27,7 +28,9 @@ import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.api.Workspace;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.Member;
+import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
@@ -472,115 +475,112 @@ public class InspectorViewTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       try (var fixture = new Fixture()) {
-        var range = fixture.reply.members().getFirst().written().orElseThrow().range();
-        var points =
-            new Member(
-                "points",
-                org.assemblyengine.studio.serve.MemberType.POSITIONS,
-                true,
-                List.of(),
-                List.of(),
-                Optional.of(
-                    new Member.Written(
-                        new MemberValue.PositionsValue(
-                            List.of(
-                                new Point(6, -60, 5),
-                                new Point(16, -60, 5),
-                                new Point(16, -60, 13))),
-                        range)));
-        var condition = new WorkspaceClient.ChoiceCondition("shape", List.of("hill", "bowl"));
-        var none = Optional.<String>empty();
-        var absent = Optional.<MemberValue>empty();
-        var facts =
-            new WorkspaceClient.MemberFacts(
-                Optional.of("Points"),
-                none,
-                none,
-                none,
-                absent,
-                none,
-                absent,
-                absent,
-                List.of(),
-                Map.of(),
-                none,
-                none,
-                absent,
-                Optional.empty(),
-                Optional.of(condition),
-                false);
-        var defaultHill =
-            new WorkspaceClient.MemberFacts(
-                none,
-                none,
-                none,
-                none,
-                Optional.of(new MemberValue.TextValue("hill")),
-                none,
-                absent,
-                absent,
-                List.of(),
-                Map.of(),
-                none,
-                none,
-                absent,
-                Optional.empty(),
-                Optional.empty(),
-                false);
-        fixture.pane.setMode(ViewMode.PLAN);
         var original = fixture.reply;
-        var presentation = Map.of("points", facts, "shape", defaultHill);
-        var source = fixture.pane.sliceView();
-        java.awt.image.BufferedImage open = null;
-        for (var kind : List.of("ridge", "hill", "bowl")) {
-          var value =
-              kind.equals("hill")
-                  ? Optional.<Member.Written>empty()
-                  : Optional.of(new Member.Written(new MemberValue.TextValue(kind), range));
-          var choice =
-              new Member(
-                  "shape",
-                  org.assemblyengine.studio.serve.MemberType.CHOICE,
-                  false,
-                  List.of("hill", "ridge", "bowl"),
-                  List.of(),
-                  value);
-          fixture.shapes.clear();
-          fixture.reply =
-              new WorkspaceClient.Members(
-                  original.retained(),
-                  new WorkspaceClient.ElementRef(
-                      original.element().name(), "landform", "earthworks"),
-                  List.of(points, choice),
-                  Map.of(),
-                  presentation,
-                  List.of());
-          fixture.reload();
-          source.setLayerY(-60);
-          source.fitBounds(
-              new org.assemblyengine.studio.lsp.LanguageServer.Box(6, -60, 5, 16, -60, 13));
-          layout(fixture.pane);
-          assertEquals(!kind.equals("ridge"), fixture.shapes.currentShape().orElseThrow().closed());
-          var shot =
-              kind.equals("ridge")
-                  ? paint(fixture.pane)
-                  : capture(fixture.pane, "closed-" + kind + "-outline", theme);
-          if (kind.equals("ridge")) open = shot;
-          else {
-            var edge = source.shapePixel(11.5, -60, 9.5);
-            var pixel =
-                SwingUtilities.convertPoint(source, (int) edge[0], (int) edge[1], fixture.pane);
-            boolean changed = false;
-            for (int y = pixel.y - 3; y <= pixel.y + 3; y++)
-              for (int x = pixel.x - 3; x <= pixel.x + 3; x++)
-                changed |= open.getRGB(x, y) != shot.getRGB(x, y);
-            assertTrue(changed, "the closing edge is visible");
-          }
-        }
+        fixture.pane.setMode(ViewMode.PLAN);
+        showPointPath(fixture, landformPath(original, Optional.of("ridge")));
+        assertFalse(fixture.shapes.currentShape().orElseThrow().closed(), "A ridge stays open");
+        var ridge = paint(fixture.pane);
+
+        // An unwritten shape uses the engine's default hill. Bowl covers an explicit choice.
+        showPointPath(fixture, landformPath(original, Optional.empty()));
+        assertClosingEdge(fixture, ridge, "hill", theme);
+        showPointPath(fixture, landformPath(original, Optional.of("bowl")));
+        assertClosingEdge(fixture, ridge, "bowl", theme);
       } catch (Exception failure) {
         throw new AssertionError(failure);
       }
     });
+  }
+
+  private static WorkspaceClient.Members landformPath(
+      WorkspaceClient.Members original, Optional<String> writtenShape) {
+    var range = original.members().getFirst().written().orElseThrow().range();
+    var points =
+        new Member(
+            "points",
+            MemberType.POSITIONS,
+            true,
+            List.of(),
+            List.of(),
+            Optional.of(
+                new Member.Written(
+                    new MemberValue.PositionsValue(
+                        List.of(
+                            new Point(6, -60, 5), new Point(16, -60, 5), new Point(16, -60, 13))),
+                    range)));
+    var shape =
+        new Member(
+            "shape",
+            MemberType.CHOICE,
+            false,
+            List.of("hill", "ridge", "bowl"),
+            List.of(),
+            writtenShape.map(word -> new Member.Written(new MemberValue.TextValue(word), range)));
+    return new WorkspaceClient.Members(
+        original.retained(),
+        new WorkspaceClient.ElementRef(original.element().name(), "landform", "earthworks"),
+        List.of(points, shape),
+        Map.of(),
+        Map.of(
+            "points",
+            pointPathFacts(
+                Optional.of("Points"),
+                Optional.empty(),
+                Optional.of(new WorkspaceClient.ChoiceCondition("shape", List.of("hill", "bowl")))),
+            "shape",
+            pointPathFacts(
+                Optional.empty(),
+                Optional.of(new MemberValue.TextValue("hill")),
+                Optional.empty())),
+        List.of());
+  }
+
+  private static WorkspaceClient.MemberFacts pointPathFacts(
+      Optional<String> label,
+      Optional<MemberValue> defaultValue,
+      Optional<WorkspaceClient.ChoiceCondition> closedWhen) {
+    return new WorkspaceClient.MemberFacts(
+        label,
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        defaultValue,
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        List.of(),
+        Map.of(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        Optional.empty(),
+        closedWhen,
+        false);
+  }
+
+  private static void showPointPath(Fixture fixture, WorkspaceClient.Members landform) {
+    fixture.shapes.clear();
+    fixture.reply = landform;
+    fixture.reload();
+    var slice = fixture.pane.sliceView();
+    slice.setLayerY(-60);
+    slice.fitBounds(new LanguageServer.Box(6, -60, 5, 16, -60, 13));
+    layout(fixture.pane);
+  }
+
+  private static void assertClosingEdge(
+      Fixture fixture, BufferedImage open, String form, Theme theme) throws Exception {
+    assertTrue(fixture.shapes.currentShape().orElseThrow().closed(), form + " closes the path");
+    var closed = capture(fixture.pane, "closed-" + form + "-outline", theme);
+    var slice = fixture.pane.sliceView();
+    // Sample the midpoint of the closing segment, away from the shared corners and other edges.
+    var edge = slice.shapePixel(11.5, -60, 9.5);
+    var pixel = SwingUtilities.convertPoint(slice, (int) edge[0], (int) edge[1], fixture.pane);
+    boolean changed = false;
+    for (int y = pixel.y - 3; y <= pixel.y + 3; y++)
+      for (int x = pixel.x - 3; x <= pixel.x + 3; x++)
+        changed |= open.getRGB(x, y) != closed.getRGB(x, y);
+    assertTrue(changed, "The closing edge is visible for " + form);
   }
 
   @ParameterizedTest

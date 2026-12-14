@@ -5,6 +5,7 @@ import java.awt.Container;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -26,6 +27,12 @@ public final class FormRow extends StudioPanel {
   private int alignedWidth;
 
   public FormRow(String title, JComponent field) {
+    this(title, field, null);
+  }
+
+  /// A form with an addressed error area can show numeric validation there alongside other
+  /// refusals. Standalone rows show the same validation directly beneath the control.
+  public FormRow(String title, JComponent field, Consumer<String> reportInvalid) {
     super(new GridBagLayout());
     setOpaque(false);
     this.field = field;
@@ -68,29 +75,36 @@ public final class FormRow extends StudioPanel {
     c.fill = GridBagConstraints.HORIZONTAL;
     c.insets = new Insets(0, 0, 0, 0);
     add(meta, c);
-    if (field instanceof NumberField number) {
-      number.setScrubHandle(label);
-      var range = StudioTheme.fg(new JLabel(number.rangeText()), "text-muted");
-      range.setFont(StudioTheme.font("ui-small"));
-      setMeta(range);
-      Runnable refreshMessage =
-          () -> {
-            String invalid = number.invalidMessage();
-            StudioTheme.fg(message, invalid != null ? "danger-text" : "text-secondary");
-            setMessage(
-                invalid != null
-                    ? invalid
-                    : number.disabledReason() != null
-                        ? number.disabledReason()
-                        : number.isPending() ? "Saving…" : null);
-            message.setIcon(invalid == null ? null : errorIcon);
-          };
-      refreshMessage.run();
-      number.addPropertyChangeListener("kit.rangeText", e -> range.setText(number.rangeText()));
-      number.addPropertyChangeListener("kit.invalidMessage", e -> refreshMessage.run());
-      number.addPropertyChangeListener("kit.disabledReason", e -> refreshMessage.run());
-      number.addPropertyChangeListener("kit.pending", e -> refreshMessage.run());
-    }
+    if (field instanceof NumberField number) bindNumber(number, reportInvalid);
+  }
+
+  private void bindNumber(NumberField number, Consumer<String> reportInvalid) {
+    number.setScrubHandle(label);
+    var range = StudioTheme.fg(new JLabel(number.rangeText()), "text-muted");
+    range.setFont(StudioTheme.font("ui-small"));
+    setMeta(range);
+    Runnable refreshMessage =
+        () -> {
+          String invalid = reportInvalid == null ? number.invalidMessage() : null;
+          StudioTheme.fg(message, invalid != null ? "danger-text" : "text-secondary");
+          setMessage(
+              invalid != null
+                  ? invalid
+                  : number.disabledReason() != null
+                      ? number.disabledReason()
+                      : number.isPending() ? "Saving…" : null);
+          message.setIcon(invalid == null ? null : errorIcon);
+        };
+    refreshMessage.run();
+    number.addPropertyChangeListener("kit.rangeText", e -> range.setText(number.rangeText()));
+    number.addPropertyChangeListener(
+        "kit.invalidMessage",
+        e -> {
+          if (reportInvalid != null) reportInvalid.accept(number.invalidMessage());
+          refreshMessage.run();
+        });
+    number.addPropertyChangeListener("kit.disabledReason", e -> refreshMessage.run());
+    number.addPropertyChangeListener("kit.pending", e -> refreshMessage.run());
   }
 
   /// Aligns a set of rows without forcing narrow forms to reserve the maximum column width.

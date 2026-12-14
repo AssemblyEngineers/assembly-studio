@@ -5,7 +5,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -18,6 +17,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -26,16 +27,22 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.demo.RecordedServe;
+import org.assemblyengine.studio.forms.EarthworkFixture;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.FakeServers;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
@@ -51,11 +58,15 @@ import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.shapes.ElementShapes;
+import org.assemblyengine.studio.shapes.ElementShapes.LevelId;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.shapes.ShapeDrawing;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.view3d.HandleLayer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
@@ -65,101 +76,119 @@ import org.junit.jupiter.params.provider.EnumSource;
 public class ElementInspectorTest {
   @RegisterExtension final FakeServers servers = new FakeServers();
 
+  private static final Path GRADE = Path.of("grade.ae");
+  private static final Duration FIXTURE_TIMEOUT = Duration.ofSeconds(5);
+  private static final String RPC_FRAMING =
+      """
+      import json, sys
+      def reply(i, **body):
+        b=json.dumps(dict(jsonrpc='2.0',id=i,**body)).encode()
+        sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b)
+        sys.stdout.buffer.flush()
+      def read():
+        length=None
+        while (line:=sys.stdin.buffer.readline()).strip():
+          if line.lower().startswith(b'content-length:'): length=int(line.split(b':')[1])
+        if length is None: sys.exit()
+        return json.loads(sys.stdin.buffer.read(length))
+      """;
+  private static final String DEFERRED_CELLS =
+      """
+      version=0; pending={}; fail_members=False; stale_members=False
+      def retained(v):
+        return dict(snapshot=str(v)*64,versions={'grade.ae':v},stale=False)
+      span={'start':{'line':0,'character':0},'end':{'line':0,'character':9}}
+      element=dict(name='grade',kind='cells',component='kernel')
+      while True:
+        m=read(); method=m['method']; i=m.get('id'); p=m.get('params') or {}
+        if method=='initialize': reply(i,result={'capabilities':{'positionEncoding':'utf-16'}})
+        elif method in ('textDocument/didOpen','textDocument/didChange'): version=p['textDocument']['version']
+        elif method=='ae/elements':
+          if version: reply(i,result=dict(retained(version),elements=[dict(element,path='grade.ae',range=span,lowered=True)]))
+          else: reply(i,result=dict(snapshot=None,versions={},stale=True,elements=[]))
+        elif method=='ae/elementCells': pending[p['snapshot']]=(i,version)
+        elif method=='ae/workspace/settings': reply(i,result=dict(retained(version),compile=version,groups=[]))
+        elif method=='ae/workspace/members':
+          if version==1 or stale_members: reply(i,error=dict(code=-32801,message='Content modified'))
+          elif fail_members:
+            fail_members=False; reply(i,error=dict(code=-32602,message='Invalid params'))
+          else: reply(i,result=dict(retained(version),compile=version,element=element,members=[],solved={"answer":"current"}))
+        elif method=='test/release':
+          j,v=pending.pop(str(p['version'])*64)
+          runs=[dict(x=0,y=0,z=z,length=1,role='write',block='minecraft:stone') for z in range(v)]
+          reply(j,result=dict(retained(v),runs=runs))
+          reply(i,result=None)
+        elif method=='test/staleMembers':
+          stale_members=True; reply(i,result=None)
+        elif method=='test/failMembers':
+          fail_members=True; stale_members=False; reply(i,result=None)
+        elif method in ('test/barrier','shutdown'): reply(i,result=None)
+        elif method=='exit': break
+      """;
+  private static final String OLDER_BINDING =
+      """
+      version=0; bound=0; binds=True
+      def retained():
+        # Every reply is stale: another design file keeps a finding the whole time.
+        return dict(snapshot=str(bound)*64,versions={'grade.ae':bound},stale=True)
+      span={'start':{'line':0,'character':0},'end':{'line':0,'character':9}}
+      element=dict(name='grade',kind='cells',component='kernel')
+      block=dict(name='block',type='RESOURCE_ID',presence='required',words=None,fields=None,value='minecraft:smooth_stone',range={'start':{'line':0,'character':6},'end':{'line':0,'character':28}})
+      while True:
+        m=read(); method=m['method']; i=m.get('id'); p=m.get('params') or {}
+        if method=='initialize': reply(i,result={'capabilities':{'positionEncoding':'utf-16'}})
+        elif method in ('textDocument/didOpen','textDocument/didChange'):
+          version=p['textDocument']['version']
+          if binds: bound=version
+          else:
+            finding=dict(range=span,severity=1,code='AE1',message='Example error')
+            params=dict(uri=p['textDocument']['uri'],version=version,diagnostics=[finding])
+            b=json.dumps(dict(jsonrpc='2.0',method='textDocument/publishDiagnostics',params=params)).encode()
+            sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b)
+            sys.stdout.buffer.flush()
+        elif method=='ae/elements': reply(i,result=dict(retained(),elements=[dict(element,path='grade.ae',range=span,lowered=True)]))
+        elif method=='ae/elementCells': reply(i,result=dict(retained(),runs=[]))
+        elif method=='ae/workspace/settings': reply(i,result=dict(retained(),compile=bound,groups=[]))
+        elif method=='ae/workspace/members': reply(i,result=dict(retained(),compile=bound,element=element,members=[block]))
+        elif method=='test/stopBinding': binds=False; reply(i,result=None)
+        elif method in ('test/barrier','shutdown'): reply(i,result=None)
+        elif method=='exit': break
+      """;
+
   @Test
   void supersededDetailsStaySilentAndCurrentCellsRender(@TempDir Path directory) throws Exception {
-    Path script = directory.resolve("inspector.py");
-    Files.writeString(
-        script,
-        """
-        import json, sys
-        version=0; pending={}; fail_members=False; stale_members=False
-        def reply(i, **body):
-          b=json.dumps(dict(jsonrpc='2.0',id=i,**body)).encode()
-          sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b)
-          sys.stdout.buffer.flush()
-        def read():
-          length=None
-          while (line:=sys.stdin.buffer.readline()).strip():
-            if line.lower().startswith(b'content-length:'): length=int(line.split(b':')[1])
-          if length is None: sys.exit()
-          return json.loads(sys.stdin.buffer.read(length))
-        def retained(v):
-          return dict(snapshot=str(v)*64,versions={'grade.ae':v},stale=False)
-        span={'start':{'line':0,'character':0},'end':{'line':0,'character':9}}
-        element=dict(name='grade',kind='cells',component='kernel')
-        while True:
-          m=read(); method=m['method']; i=m.get('id'); p=m.get('params') or {}
-          if method=='initialize': reply(i,result={'capabilities':{'positionEncoding':'utf-16'}})
-          elif method in ('textDocument/didOpen','textDocument/didChange'): version=p['textDocument']['version']
-          elif method=='ae/elements':
-            if version: reply(i,result=dict(retained(version),elements=[dict(element,path='grade.ae',range=span,lowered=True)]))
-            else: reply(i,result=dict(snapshot=None,versions={},stale=True,elements=[]))
-          elif method=='ae/elementCells': pending[p['snapshot']]=(i,version)
-          elif method=='ae/workspace/settings': reply(i,result=dict(retained(version),compile=version,groups=[]))
-          elif method=='ae/workspace/members':
-            if version==1 or stale_members: reply(i,error=dict(code=-32801,message='Content modified'))
-            elif fail_members:
-              fail_members=False; reply(i,error=dict(code=-32602,message='Invalid params'))
-            else: reply(i,result=dict(retained(version),compile=version,element=element,members=[],solved={"answer":"current"}))
-          elif method=='test/release':
-            j,v=pending.pop(str(p['version'])*64)
-            runs=[dict(x=0,y=0,z=z,length=1,role='write',block='minecraft:stone') for z in range(v)]
-            reply(j,result=dict(retained(v),runs=runs))
-            reply(i,result=None)
-          elif method=='test/staleMembers':
-            stale_members=True; reply(i,result=None)
-          elif method=='test/failMembers':
-            fail_members=True; stale_members=False; reply(i,result=None)
-          elif method in ('test/barrier','shutdown'): reply(i,result=None)
-          elif method=='exit': break
-        """);
-    try (var server =
-        servers.track(new LiveLanguageServer(List.of("python3", script.toString()), directory))) {
-      var path = Path.of("grade.ae");
-      server.openDocument(path, "grade 1");
-      assertTimeoutPreemptively(
-          Duration.ofSeconds(5),
-          () -> {
-            while (server.elements().isEmpty()) Thread.sleep(10);
-          });
+    try (var server = startInspectorServer(directory, "inspector.py", DEFERRED_CELLS)) {
+      server.openDocument(GRADE, "grade 1");
+      awaitGrade(server, 1);
       var selection = new ElementSelection();
       var extension = selection.forExtension(server);
       var inspector =
           ExtensionUiFixture.edt(() -> {
             StudioTheme.install(Theme.DARK);
-            var panel =
-                new ElementInspector(
-                    server,
-                    new SchematicView(),
-                    selection,
-                    new WorkspaceClient(ServeChannel.over(server)),
-                    (edit, done) -> {
-                      throw new AssertionError("Unexpected edit");
-                    },
-                    action -> {});
+            var panel = readingInspector(server, selection, ServeChannel.over(server));
             selection.select("grade");
             return panel;
           });
       try {
-        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        fixtureRequest(server, "test/barrier", Map.of());
         SwingUtilities.invokeAndWait(() -> {
           assertTrue(extension.current().elements().getFirst().solved().isEmpty());
           assertNull(inspector.recoveryDetails());
           assertNull(inspector.currentMembers());
         });
 
-        server.changeDocument(path, "grade 2");
-        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        server.changeDocument(GRADE, "grade 2");
+        awaitGrade(server, 2);
         SwingUtilities.invokeAndWait(inspector::refresh);
-        server.request("test/release", Map.of("version", 1)).get(5, TimeUnit.SECONDS);
+        fixtureRequest(server, "test/release", Map.of("version", 1));
         SwingUtilities.invokeAndWait(() -> {
           assertFalse(labelTexts(inspector).contains("Content modified"));
           assertFalse(placementFacts(inspector).contains("Writes 1 cell"));
         });
 
-        server.request("test/release", Map.of("version", 2)).get(5, TimeUnit.SECONDS);
+        fixtureRequest(server, "test/release", Map.of("version", 2));
         SwingUtilities.invokeAndWait(inspector::refresh);
-        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        fixtureRequest(server, "test/barrier", Map.of());
         SwingUtilities.invokeAndWait(() -> {
           assertTrue(
               placementFacts(inspector)
@@ -172,107 +201,55 @@ public class ElementInspectorTest {
                   .anyMatch(c -> "memberForm".equals(c.getName())));
         });
 
-        server.request("test/staleMembers", Map.of()).get(5, TimeUnit.SECONDS);
+        fixtureRequest(server, "test/staleMembers", Map.of());
         SwingUtilities.invokeAndWait(inspector::refresh);
-        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        fixtureRequest(server, "test/barrier", Map.of());
         SwingUtilities.invokeAndWait(
             () -> assertTrue(extension.current().elements().getFirst().solved().isEmpty()));
 
-        server.request("test/failMembers", Map.of()).get(5, TimeUnit.SECONDS);
-        SwingUtilities.invokeAndWait(inspector::refresh);
-        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
-        SwingUtilities.invokeAndWait(() -> {
-          assertNull(inspector.currentMembers());
-          var message = inspector.recoveryDetails();
-          assertNotNull(message);
-          var retry = (JButton) ExtensionUiFixture.named(message, "designMessageAction");
-          assertEquals("Retry", retry.getText());
-          assertEquals("inspector.retry-settings", retry.getActionCommand());
-          retry.doClick(0);
-        });
-        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
-        SwingUtilities.invokeAndWait(() -> {
-          assertNotNull(inspector.currentMembers());
-          assertNull(inspector.recoveryDetails());
-          assertEquals("grade", selection.current());
-        });
+        retryAfterMemberFailure(server, inspector);
+        SwingUtilities.invokeAndWait(() -> assertEquals("grade", selection.current()));
       } finally {
         SwingUtilities.invokeAndWait(inspector::dispose);
       }
     }
   }
 
+  private static void retryAfterMemberFailure(LiveLanguageServer server, ElementInspector inspector)
+      throws Exception {
+    fixtureRequest(server, "test/failMembers", Map.of());
+    SwingUtilities.invokeAndWait(inspector::refresh);
+    fixtureRequest(server, "test/barrier", Map.of());
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(inspector.currentMembers());
+      var message = inspector.recoveryDetails();
+      assertNotNull(message);
+      var retry = (JButton) ExtensionUiFixture.named(message, "designMessageAction");
+      assertEquals("Retry", retry.getText());
+      assertEquals("inspector.retry-settings", retry.getActionCommand());
+      retry.doClick(0);
+    });
+    fixtureRequest(server, "test/barrier", Map.of());
+    SwingUtilities.invokeAndWait(() -> {
+      assertNotNull(inspector.currentMembers());
+      assertNull(inspector.recoveryDetails());
+    });
+  }
+
   @ParameterizedTest
   @EnumSource(Theme.class)
   void settingsStayEditableWhileTheDesignHasFindingsAndExplainOlderText(
       Theme theme, @TempDir Path directory) throws Exception {
-    Path script = directory.resolve("findings.py");
-    Files.writeString(
-        script,
-        """
-        import json, sys
-        version=0; bound=0; binds=True
-        def reply(i, **body):
-          b=json.dumps(dict(jsonrpc='2.0',id=i,**body)).encode()
-          sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b)
-          sys.stdout.buffer.flush()
-        def read():
-          length=None
-          while (line:=sys.stdin.buffer.readline()).strip():
-            if line.lower().startswith(b'content-length:'): length=int(line.split(b':')[1])
-          if length is None: sys.exit()
-          return json.loads(sys.stdin.buffer.read(length))
-        def retained():
-          # Every reply is stale: another design file keeps a finding the whole time.
-          return dict(snapshot=str(bound)*64,versions={'grade.ae':bound},stale=True)
-        span={'start':{'line':0,'character':0},'end':{'line':0,'character':9}}
-        element=dict(name='grade',kind='cells',component='kernel')
-        block=dict(name='block',type='RESOURCE_ID',presence='required',words=None,fields=None,value='minecraft:smooth_stone',range={'start':{'line':0,'character':6},'end':{'line':0,'character':28}})
-        while True:
-          m=read(); method=m['method']; i=m.get('id'); p=m.get('params') or {}
-          if method=='initialize': reply(i,result={'capabilities':{'positionEncoding':'utf-16'}})
-          elif method in ('textDocument/didOpen','textDocument/didChange'):
-            version=p['textDocument']['version']
-            if binds: bound=version
-            else:
-              finding=dict(range=span,severity=1,code='AE1',message='Example error')
-              params=dict(uri=p['textDocument']['uri'],version=version,diagnostics=[finding])
-              b=json.dumps(dict(jsonrpc='2.0',method='textDocument/publishDiagnostics',params=params)).encode()
-              sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b)
-              sys.stdout.buffer.flush()
-          elif method=='ae/elements': reply(i,result=dict(retained(),elements=[dict(element,path='grade.ae',range=span,lowered=True)]))
-          elif method=='ae/elementCells': reply(i,result=dict(retained(),runs=[]))
-          elif method=='ae/workspace/settings': reply(i,result=dict(retained(),compile=bound,groups=[]))
-          elif method=='ae/workspace/members': reply(i,result=dict(retained(),compile=bound,element=element,members=[block]))
-          elif method=='test/stopBinding': binds=False; reply(i,result=None)
-          elif method in ('test/barrier','shutdown'): reply(i,result=None)
-          elif method=='exit': break
-        """);
-    try (var server =
-        servers.track(new LiveLanguageServer(List.of("python3", script.toString()), directory))) {
-      var path = Path.of("grade.ae");
-      server.openDocument(path, "grade 1");
-      assertTimeoutPreemptively(
-          Duration.ofSeconds(5),
-          () -> {
-            while (server.elements().isEmpty() || server.checkingDesign()) Thread.sleep(10);
-          });
-      var selected = new java.util.concurrent.atomic.AtomicReference<Object>();
+    try (var server = startInspectorServer(directory, "findings.py", OLDER_BINDING)) {
+      server.openDocument(GRADE, "grade 1");
+      awaitGrade(server, 1);
+      var selected = new AtomicReference<ElementInspector.MemberSelection>();
       var openedFinding = new AtomicReference<Diagnostic>();
       var inspector =
           ExtensionUiFixture.edt(() -> {
             StudioTheme.install(theme);
             var selection = new ElementSelection();
-            var panel =
-                new ElementInspector(
-                    server,
-                    new SchematicView(),
-                    selection,
-                    new WorkspaceClient(ServeChannel.over(server)),
-                    (edit, done) -> {
-                      throw new AssertionError("Unexpected edit");
-                    },
-                    action -> {});
+            var panel = readingInspector(server, selection, ServeChannel.over(server));
             panel.onRecoveryNavigation(openedFinding::set, null, () -> false);
             panel.onMembers(selected::set);
             selection.select("grade");
@@ -280,30 +257,32 @@ public class ElementInspectorTest {
           });
       var openFinding = "inspector.open-blocking-finding";
       try {
-        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        fixtureRequest(server, "test/barrier", Map.of());
         SwingUtilities.invokeAndWait(() -> {
           assertNotNull(inspector.recoveryUnavailable(openFinding));
-          var members = (ElementInspector.MemberSelection) selected.get();
-          assertFalse(members.readOnly());
-          assertTrue(members.members().retained().stale());
+          assertFalse(selected.get().readOnly());
+          assertTrue(selected.get().members().retained().stale());
         });
         capture(inspector, "element-inspector-findings-" + theme.id() + "-current.png");
 
-        server.request("test/stopBinding", Map.of()).get(5, TimeUnit.SECONDS);
-        server.changeDocument(path, "grade 2 with an error");
-        assertTimeoutPreemptively(
-            Duration.ofSeconds(5),
-            () -> {
-              while (server.checkingDesign()) Thread.sleep(10);
-            });
+        fixtureRequest(server, "test/stopBinding", Map.of());
+        server.changeDocument(GRADE, "grade 2 with an error");
+        EngineWaits.await(
+            server,
+            () ->
+                !server.checkingDesign()
+                    && server.diagnostics().stream()
+                        .anyMatch(finding -> "AE1".equals(finding.code())),
+            FIXTURE_TIMEOUT,
+            () -> "The edited source did not publish AE1: " + server.diagnostics());
         SwingUtilities.invokeAndWait(inspector::refresh);
-        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        fixtureRequest(server, "test/barrier", Map.of());
         SwingUtilities.invokeAndWait(() -> {
           assertNull(inspector.recoveryUnavailable(openFinding));
           inspector.runRecovery(openFinding);
           assertEquals("grade.ae", openedFinding.get().file());
           assertEquals("AE1", openedFinding.get().code());
-          assertTrue(((ElementInspector.MemberSelection) selected.get()).readOnly());
+          assertTrue(selected.get().readOnly());
         });
         capture(inspector, "element-inspector-findings-" + theme.id() + "-older.png");
       } finally {
@@ -312,55 +291,48 @@ public class ElementInspectorTest {
     }
   }
 
+  private LiveLanguageServer startInspectorServer(Path directory, String fileName, String scenario)
+      throws Exception {
+    var script = directory.resolve(fileName);
+    Files.writeString(script, RPC_FRAMING + scenario);
+    return servers.track(new LiveLanguageServer(List.of("python3", script.toString()), directory));
+  }
+
+  private static void awaitGrade(LiveLanguageServer server, int version) throws Exception {
+    EngineWaits.await(
+        server,
+        () ->
+            !server.checkingDesign()
+                && Integer.valueOf(version).equals(server.elementVersions().get(GRADE.toString()))
+                && server.elements().stream().anyMatch(element -> "grade".equals(element.name())),
+        FIXTURE_TIMEOUT,
+        () -> "Grade version " + version + " was not retained: " + server.elementVersions());
+  }
+
+  private static void fixtureRequest(
+      LiveLanguageServer server, String method, Map<String, Object> fields) throws Exception {
+    server.request(method, fields).get(FIXTURE_TIMEOUT.toSeconds(), TimeUnit.SECONDS);
+  }
+
+  private static ElementInspector readingInspector(
+      LanguageServer server, ElementSelection selection, ServeChannel channel) {
+    return new ElementInspector(
+        server,
+        new SchematicView(),
+        selection,
+        new WorkspaceClient(channel),
+        (edit, done) -> {
+          throw new AssertionError("Unexpected edit");
+        },
+        action -> {});
+  }
+
   @Test
   void extensionSelectionFollowsEngineSolveFactsWithoutASecondInspectorLine() throws Exception {
     var element = new Element("grade", "earthwork", "earthworks", "grade.ae", 0, 2, null);
-    String snapshot = "a".repeat(64);
-    var lsp = fakeLanguageServer(element, null, "grade.ae", List.of(), Optional.of(snapshot));
-    var states = new AtomicReference<>(Map.of("solved", "absent"));
-    var channel =
-        new ServeChannel() {
-          @Override
-          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
-            return CompletableFuture.completedFuture(
-                switch (method) {
-                  case "ae/workspace/members" ->
-                      Map.of(
-                          "compile", 1L,
-                          "snapshot", snapshot,
-                          "versions", Map.of(),
-                          "stale", false,
-                          "element",
-                              Map.of(
-                                  "name", "grade", "kind", "earthwork", "component", "earthworks"),
-                          "members", List.of(),
-                          "solved", states.get());
-                  case "ae/workspace/settings" ->
-                      Map.of(
-                          "compile",
-                          1L,
-                          "snapshot",
-                          snapshot,
-                          "versions",
-                          Map.of(),
-                          "stale",
-                          false,
-                          "groups",
-                          List.of());
-                  default -> throw new AssertionError(method);
-                });
-          }
-
-          @Override
-          public boolean notify(String method, Map<String, Object> params, Object key) {
-            throw new AssertionError(method);
-          }
-
-          @Override
-          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
-            throw new AssertionError(method);
-          }
-        };
+    var channel = new SolveFactsReplies();
+    var lsp =
+        fakeLanguageServer(element, null, "grade.ae", List.of(), Optional.of(channel.snapshot));
     var selection = new ElementSelection();
     var extension = selection.forExtension(lsp);
     var changes = new ArrayList<Workspace.Selected>();
@@ -368,16 +340,7 @@ public class ElementInspectorTest {
     var inspector =
         ExtensionUiFixture.edt(() -> {
           StudioTheme.install(Theme.DARK);
-          var panel =
-              new ElementInspector(
-                  lsp,
-                  new SchematicView(),
-                  selection,
-                  new WorkspaceClient(channel),
-                  (edit, done) -> {
-                    throw new AssertionError("Unexpected edit");
-                  },
-                  action -> {});
+          var panel = readingInspector(lsp, selection, channel);
           selection.select("grade");
           return panel;
         });
@@ -391,7 +354,7 @@ public class ElementInspectorTest {
               new Expected("invalid", SolveState.INVALID));
       for (var fact : expected) {
         SwingUtilities.invokeAndWait(() -> {
-          states.set(Map.of("solved", fact.wire()));
+          channel.report(fact.wire());
           inspector.refresh();
         });
         SwingUtilities.invokeAndWait(() -> {
@@ -421,6 +384,45 @@ public class ElementInspectorTest {
     }
   }
 
+  private static final class SolveFactsReplies implements ServeChannel {
+    private final String snapshot = "a".repeat(64);
+    private String solveState = "absent";
+
+    void report(String state) {
+      solveState = state;
+    }
+
+    @Override
+    public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+      var reply = new LinkedHashMap<>(retainedReply(snapshot));
+      switch (method) {
+        case "ae/workspace/members" -> {
+          reply.put(
+              "element", Map.of("name", "grade", "kind", "earthwork", "component", "earthworks"));
+          reply.put("members", List.of());
+          reply.put("solved", Map.of("solved", solveState));
+        }
+        case "ae/workspace/settings" -> reply.put("groups", List.of());
+        default -> throw new AssertionError(method);
+      }
+      return CompletableFuture.completedFuture(reply);
+    }
+
+    @Override
+    public boolean notify(String method, Map<String, Object> params, Object key) {
+      throw new AssertionError(method);
+    }
+
+    @Override
+    public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+      throw new AssertionError(method);
+    }
+  }
+
+  private static Map<String, Object> retainedReply(String snapshot) {
+    return Map.of("compile", 1L, "snapshot", snapshot, "versions", Map.of(), "stale", false);
+  }
+
   @Test
   void solvedFindingGetsAPlainTitleWithoutChangingTheEngineMessage() {
     String message =
@@ -436,122 +438,125 @@ public class ElementInspectorTest {
   @EnumSource(Theme.class)
   void findingRefreshKeepsTheScrollAndADifferentElementStartsAtTheHeader(Theme theme)
       throws Exception {
-    var first = new Element("crossing", "deck", "fixture.gate", "decks.ae", 0, 20, null);
-    var second = new Element("steep", "deck", "fixture.gate", "decks.ae", 26, 34, null);
-    var finding = new AtomicReference<Diagnostic>();
-    var delegate = fakeLanguageServer(first, null, "decks.ae");
-    var lsp =
-        (LanguageServer)
-            Proxy.newProxyInstance(
-                LanguageServer.class.getClassLoader(),
-                new Class<?>[] {LanguageServer.class},
-                (_, method, args) ->
-                    switch (method.getName()) {
-                      case "elements" -> List.of(first, second);
-                      case "diagnostics" ->
-                          finding.get() == null ? List.of() : List.of(finding.get());
-                      default -> method.invoke(delegate, args);
-                    });
-    var recorded = new RecordedServe(Path.of(System.getProperty("studio.root"), "demo/serve"));
-    var waiting = new AtomicReference<CompletableFuture<Object>>();
-    var channel =
-        new ServeChannel() {
-          @Override
-          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
-            var pending = waiting.get();
-            return method.equals("ae/workspace/members") && pending != null
-                ? pending
-                : recorded.request(method, params);
-          }
-
-          @Override
-          public boolean notify(String method, Map<String, Object> params, Object key) {
-            return false;
-          }
-
-          @Override
-          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
-            return () -> {};
-          }
-        };
-    var selection = new ElementSelection();
-    var inspector =
-        ExtensionUiFixture.edt(() -> {
-          StudioTheme.install(theme);
-          var panel =
-              new ElementInspector(
-                  lsp,
-                  new SchematicView(),
-                  selection,
-                  new WorkspaceClient(channel),
-                  (edit, done) -> {
-                    throw new AssertionError("Unexpected edit");
-                  },
-                  action -> {});
-          // A long extension report makes scroll preservation independent of how many
-          // optional settings the compact form omits.
-          panel.extensionSection(
-              "counts",
-              "fixture.gate",
-              "Counts",
-              Ui.column(
-                  0,
-                  java.util.stream.IntStream.range(1, 16)
-                      .mapToObj(i -> Ui.label("Section " + i, "text-secondary"))
-                      .toArray(Component[]::new)));
-          selection.select(first.name());
-          return panel;
-        });
+    var scenario = ExtensionUiFixture.edt(() -> new FindingScrollScenario(theme));
     try {
-      var viewport =
-          ExtensionUiFixture.edt(() -> {
-            inspector.setSize(360, 320);
-            layoutTree(inspector);
-            var view =
-                components(inspector, JScrollPane.class).findFirst().orElseThrow().getViewport();
-            assertTrue(view.getViewSize().height - view.getExtentSize().height >= 80);
-            view.setViewPosition(new Point(0, 80));
-            return view;
-          });
-      var pending = new CompletableFuture<Object>();
-      SwingUtilities.invokeAndWait(() -> {
-        waiting.set(pending);
-        finding.set(
-            new Diagnostic("decks.ae", 0, 5, 13, 1, "AE3005", "crossing", "stale", "Solve again."));
-        inspector.refresh();
-        layoutTree(inspector);
-        assertEquals(new Point(0, 80), viewport.getViewPosition());
-      });
+      SwingUtilities.invokeAndWait(scenario::startScrolled);
+      var pending = ExtensionUiFixture.edt(scenario::refreshWhileMembersArePending);
+      scenario.deliverMembers(pending);
+      SwingUtilities.invokeAndWait(scenario::assertScrollAndReturnToHeader);
+      capture(scenario.inspector, "element-inspector-finding-scroll-" + theme.id() + ".png");
+      SwingUtilities.invokeAndWait(scenario::assertFindingsAndSwitchElement);
+    } finally {
+      SwingUtilities.invokeAndWait(scenario.inspector::dispose);
+    }
+  }
+
+  private static final class FindingScrollScenario {
+    private static final Element CROSSING =
+        new Element("crossing", "deck", "fixture.gate", "decks.ae", 0, 20, null);
+    private static final Element STEEP =
+        new Element("steep", "deck", "fixture.gate", "decks.ae", 26, 34, null);
+    private static final int SCROLLED_Y = 80;
+
+    private final RecordedServe recorded =
+        new RecordedServe(Path.of(System.getProperty("studio.root"), "demo/serve"));
+    private final ElementSelection selection = new ElementSelection();
+    private final ElementInspector inspector;
+    private Diagnostic finding;
+    private CompletableFuture<Object> pendingMembers;
+    private JViewport viewport;
+
+    FindingScrollScenario(Theme theme) {
+      StudioTheme.install(theme);
+      var server =
+          fakeLanguageServer(
+              List.of(CROSSING, STEEP),
+              () -> finding == null ? List.of() : List.of(finding),
+              "decks.ae",
+              List.of(),
+              Optional.empty());
+      inspector = readingInspector(server, selection, (InspectorReplies) this::request);
+      // A long extension report supplies scroll room regardless of how many settings appear.
+      inspector.extensionSection(
+          "counts",
+          "fixture.gate",
+          "Counts",
+          Ui.column(
+              0,
+              IntStream.range(1, 16)
+                  .mapToObj(i -> Ui.label("Section " + i, "text-secondary"))
+                  .toArray(Component[]::new)));
+      selection.select(CROSSING.name());
+    }
+
+    private CompletableFuture<Object> request(String method, Map<String, Object> params) {
+      return method.equals("ae/workspace/members") && pendingMembers != null
+          ? pendingMembers
+          : recorded.request(method, params);
+    }
+
+    void startScrolled() {
+      inspector.setSize(360, 320);
+      layoutTree(inspector);
+      viewport = components(inspector, JScrollPane.class).findFirst().orElseThrow().getViewport();
+      assertTrue(viewport.getViewSize().height - viewport.getExtentSize().height >= SCROLLED_Y);
+      viewport.setViewPosition(new Point(0, SCROLLED_Y));
+    }
+
+    CompletableFuture<Object> refreshWhileMembersArePending() {
+      pendingMembers = new CompletableFuture<>();
+      finding =
+          new Diagnostic("decks.ae", 0, 5, 13, 1, "AE3005", "crossing", "stale", "Solve again.");
+      inspector.refresh();
+      layoutTree(inspector);
+      assertEquals(
+          new Point(0, SCROLLED_Y), viewport.getViewPosition(), "While members are loading");
+      return pendingMembers;
+    }
+
+    void deliverMembers(CompletableFuture<Object> pending) {
       var params =
           Map.<String, Object>of("path", "decks.ae", "start", Map.of("line", 0L, "character", 0L));
+      // Complete off the EDT, as a language server reply would.
       pending.complete(recorded.request("ae/workspace/members", params).join());
-      SwingUtilities.invokeAndWait(() -> {
-        layoutTree(inspector);
-        assertEquals(new Point(0, 80), viewport.getViewPosition());
-        viewport.setViewPosition(new Point());
-        waiting.set(null);
+    }
+
+    void assertScrollAndReturnToHeader() {
+      layoutTree(inspector);
+      assertEquals(new Point(0, SCROLLED_Y), viewport.getViewPosition(), "After members arrive");
+      viewport.setViewPosition(new Point());
+      pendingMembers = null;
+      inspector.refresh();
+    }
+
+    void assertFindingsAndSwitchElement() {
+      assertEquals(new Point(), viewport.getViewPosition());
+      for (String cause : Arrays.asList("stale", "absent", "invalid", null)) {
+        finding =
+            new Diagnostic("decks.ae", 0, 5, 13, 1, "AE3005", "crossing", cause, "Solve finding.");
         inspector.refresh();
-      });
-      capture(inspector, "element-inspector-finding-scroll-" + theme.id() + ".png");
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals(new Point(), viewport.getViewPosition());
-        for (String cause : java.util.Arrays.asList("stale", "absent", "invalid", null)) {
-          finding.set(
-              new Diagnostic(
-                  "decks.ae", 0, 5, 13, 1, "AE3005", "crossing", cause, "Solve finding."));
-          inspector.refresh();
-          assertEquals(
-              !"stale".equals(cause) && !"absent".equals(cause),
-              inspector.firstFinding() != null,
-              "AE3005 cause: " + cause);
-        }
-        viewport.setViewPosition(new Point(0, 80));
-        selection.select(second.name());
-        layoutTree(inspector);
-        assertEquals(new Point(), viewport.getViewPosition());
-      });
-    } finally {
-      SwingUtilities.invokeAndWait(inspector::dispose);
+        assertEquals(
+            !"stale".equals(cause) && !"absent".equals(cause),
+            inspector.firstFinding() != null,
+            "AE3005 cause: " + cause);
+      }
+      viewport.setViewPosition(new Point(0, SCROLLED_Y));
+      selection.select(STEEP.name());
+      layoutTree(inspector);
+      assertEquals(new Point(), viewport.getViewPosition());
+    }
+  }
+
+  @FunctionalInterface
+  private interface InspectorReplies extends ServeChannel {
+    @Override
+    default boolean notify(String method, Map<String, Object> params, Object key) {
+      return false;
+    }
+
+    @Override
+    default Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+      return () -> {};
     }
   }
 
@@ -1168,93 +1173,110 @@ public class ElementInspectorTest {
     });
   }
 
-  public static javax.swing.JComponent earthworkExample(String state) {
+  public static JComponent earthworkExample(String state) {
     return earthworkExample(state, new ElementShapes(), new SchematicView(), null);
   }
 
   private static ElementInspector earthworkExample(
-      String state,
-      ElementShapes shapes,
-      SchematicView slice,
-      org.assemblyengine.studio.view3d.HandleLayer handles) {
-    var fixture =
-        new org.assemblyengine.studio.forms.EarthworkFixture(
-            state.equals("empty"), state.equals("help") || state.equals("strip-points"));
-    var channel =
-        new ServeChannel() {
-          @Override
-          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
-            return CompletableFuture.completedFuture(
-                switch (method) {
-                  case "ae/workspace/members" -> fixture.reply();
-                  case "ae/workspace/settings" ->
-                      Map.of(
-                          "groups",
-                          List.of(),
-                          "snapshot",
-                          "0".repeat(64),
-                          "compile",
-                          1L,
-                          "versions",
-                          Map.of(),
-                          "stale",
-                          false);
-                  default -> throw new AssertionError(method);
-                });
-          }
-
-          @Override
-          public boolean notify(String method, Map<String, Object> params, Object key) {
-            return false;
-          }
-
-          @Override
-          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
-            return () -> {};
-          }
-        };
-    String path = state.equals("locked") ? ".ae/libraries/earthworks/grade.ae" : "grade.ae";
+      String name, ElementShapes shapes, SchematicView slice, HandleLayer handles) {
+    var state = EarthworkState.from(name);
+    var fixture = earthworkFixture(state);
+    var lsp = earthworkLanguageServer(state, fixture.kind);
     var selected = new ElementSelection();
-    var element = new Element("east_hill", fixture.kind, "earthworks", path, 0, 20, null);
-    var lsp = fakeLanguageServer(element, null, path);
-    if (state.equals("density")) {
-      var delegate = lsp;
-      var berm = new Element("berm", "landform", "earthworks", "berm.ae", 0, 0, null);
-      lsp =
-          (LanguageServer)
-              Proxy.newProxyInstance(
-                  LanguageServer.class.getClassLoader(),
-                  new Class<?>[] {LanguageServer.class},
-                  (proxy, method, args) ->
-                      method.getName().equals("elements")
-                          ? List.of(element, berm)
-                          : method.invoke(delegate, args));
-    }
     var ref = new AtomicReference<ElementInspector>();
     var inspector =
         new ElementInspector(
             lsp,
             slice,
             selected,
-            new WorkspaceClient(channel),
+            new WorkspaceClient(earthworkReplies(fixture)),
             (edit, done) -> {
-              throw new AssertionError();
+              throw new AssertionError("Unexpected earthwork edit");
             },
             id -> ref.get().runFormAction(id));
     ref.set(inspector);
     inspector.presentationProvider(fixture);
-    if (state.equals("override")) fixture.inheritBenchInterval(6);
-    if (!fixture.kind.equals("landform")) {
+    inspector.configureGripFocus(() -> null);
+    showEarthworkSolveSection(inspector, state == EarthworkState.STOPPED);
+    wireEarthworkShapes(inspector, shapes, handles, fixture, state);
+    inspector.configureShapes(shapes, new ScreenshotShapeDrawing());
+    selected.select("east_hill");
+    if (state == EarthworkState.STOPPED) showStoppedPadMessage(inspector);
+    inspector.hideTitle();
+    return inspector;
+  }
+
+  private enum EarthworkState {
+    STANDARD,
+    EMPTY,
+    HELP,
+    LOCKED,
+    DENSE,
+    INHERITED_INTERVAL,
+    ELEMENT_SELECTED,
+    PAD_SELECTED,
+    LANDFORM_POINTS,
+    STOPPED,
+    CUT_SLOPE_SELECTED;
+
+    static EarthworkState from(String name) {
+      return switch (name) {
+        case "empty" -> EMPTY;
+        case "help" -> HELP;
+        case "locked" -> LOCKED;
+        case "density" -> DENSE;
+        case "override" -> INHERITED_INTERVAL;
+        case "strip-none" -> ELEMENT_SELECTED;
+        case "strip-pad" -> PAD_SELECTED;
+        case "strip-points" -> LANDFORM_POINTS;
+        case "strip-stop" -> STOPPED;
+        case "strip-override" -> CUT_SLOPE_SELECTED;
+        default -> STANDARD;
+      };
+    }
+  }
+
+  private static EarthworkFixture earthworkFixture(EarthworkState state) {
+    boolean landform = state == EarthworkState.HELP || state == EarthworkState.LANDFORM_POINTS;
+    var fixture = new EarthworkFixture(state == EarthworkState.EMPTY, landform);
+    if (state == EarthworkState.INHERITED_INTERVAL) fixture.inheritBenchInterval(6);
+    if (!landform) {
       fixture.inheritCutSlope();
       fixture.padFootprint();
     }
-    if (state.equals("density")) {
+    if (state == EarthworkState.DENSE) {
       fixture.inspectorDensity();
       fixture.fitLandform("berm");
     }
-    if (state.equals("strip-points")) fixture.longPointName();
-    boolean stopped = state.equals("strip-stop");
-    inspector.configureGripFocus(() -> null);
+    if (state == EarthworkState.LANDFORM_POINTS) fixture.longPointName();
+    return fixture;
+  }
+
+  private static LanguageServer earthworkLanguageServer(EarthworkState state, String kind) {
+    String path = state == EarthworkState.LOCKED ? ".ae/libraries/earthworks/grade.ae" : "grade.ae";
+    var element = new Element("east_hill", kind, "earthworks", path, 0, 20, null);
+    var elements =
+        state == EarthworkState.DENSE
+            ? List.of(element, new Element("berm", "landform", "earthworks", "berm.ae", 0, 0, null))
+            : List.of(element);
+    return fakeLanguageServer(elements, List::of, path, List.of(), Optional.empty());
+  }
+
+  private static InspectorReplies earthworkReplies(EarthworkFixture fixture) {
+    return (method, params) ->
+        CompletableFuture.completedFuture(
+            switch (method) {
+              case "ae/workspace/members" -> fixture.reply();
+              case "ae/workspace/settings" -> {
+                var reply = new LinkedHashMap<>(retainedReply("0".repeat(64)));
+                reply.put("groups", List.of());
+                yield reply;
+              }
+              default -> throw new AssertionError(method);
+            });
+  }
+
+  private static void showEarthworkSolveSection(ElementInspector inspector, boolean stopped) {
     inspector.extensionSection(
         "earthworks-form-fixture",
         "earthworks",
@@ -1267,87 +1289,101 @@ public class ElementInspectorTest {
                 stopped ? "Last solve: Cut 0 · Fill 20 cells" : "Cut 0",
                 stopped ? "text-secondary" : "earth-cut"),
             stopped ? Ui.small("", "text-secondary") : Ui.small("Fill 20 cells", "earth-fill"),
-            org.assemblyengine.studio.ui.Buttons.secondary(
-                "Solve", org.assemblyengine.studio.ui.Buttons.Height.COMPACT)),
+            Buttons.secondary("Solve", Buttons.Height.COMPACT)),
         true);
-    inspector.onMembers(reply -> {
-      if (handles != null) {
+  }
+
+  private static void wireEarthworkShapes(
+      ElementInspector inspector,
+      ElementShapes shapes,
+      HandleLayer handles,
+      EarthworkFixture fixture,
+      EarthworkState state) {
+    // In the combined view the handle layer owns the shared shape model.
+    if (handles != null) {
+      inspector.onMembers(reply -> {
         if (reply == null) handles.show(null, null, true);
         else handles.show(reply.target(), reply.members(), reply.readOnly());
-        return;
-      }
-      if (reply != null) {
-        shapes.rebuild(
-            reply.members(),
-            (m, s) -> s ? fixture.member(m).singularLabel() : fixture.member(m).label());
-        switch (state) {
-          case "strip-none" -> shapes.select(null, inspector);
-          case "strip-pad", "strip-stop" ->
-              shapes.select(new ElementShapes.ShapeId("pads", 0, "box"), inspector);
-          case "strip-override" ->
-              shapes.select(new ElementShapes.ShapeId("cut_slope", -1, null), inspector);
-          default -> {}
-        }
+      });
+      return;
+    }
+    inspector.onMembers(reply -> {
+      if (reply == null) return;
+      shapes.rebuild(
+          reply.members(),
+          (member, singular) ->
+              singular ? fixture.member(member).singularLabel() : fixture.member(member).label());
+      switch (state) {
+        case ELEMENT_SELECTED -> shapes.select(null, inspector);
+        case PAD_SELECTED, STOPPED -> shapes.select(new ShapeId("pads", 0, "box"), inspector);
+        case CUT_SLOPE_SELECTED -> shapes.select(new ShapeId("cut_slope", -1, null), inspector);
+        default -> {}
       }
     });
-    inspector.configureShapes(
-        shapes,
-        new ShapeDrawing() {
-          public void redraw(ElementShapes.ShapeId id) {
-            throw new AssertionError();
-          }
+  }
 
-          public void add(String member) {
-            throw new AssertionError();
-          }
+  private static void showStoppedPadMessage(ElementInspector inspector) {
+    inspector.showDesignMessage(
+        new DesignMessagePanel(
+            new DesignMessage(
+                DesignMessage.Kind.STOP,
+                "Pad 1 is above the ground the area can reach.",
+                "collision: minimum Y -59 exceeds maximum Y -61",
+                new DesignMessage.Action(
+                    "inspector.pickLevel",
+                    "Pick pad level",
+                    () ->
+                        inspector.runAddressAction(
+                            new ShapeId("pads", 0, "level"), "inspector.pickLevel")))),
+        true);
+  }
 
-          public String pickReason(ElementShapes.ShapeId id) {
-            return null;
-          }
-
-          public String addReason(String member) {
-            return null;
-          }
-
-          public void pickLevel(ElementShapes.LevelId id) {
-            throw new AssertionError();
-          }
-
-          public String pickLevelReason(ElementShapes.LevelId id) {
-            return null;
-          }
-
-          public void changeHeight(ElementShapes.ShapeId id) {}
-
-          public String changeHeightReason(ElementShapes.ShapeId id) {
-            return null;
-          }
-
-          public void addPoint(ElementShapes.ShapeId id) {}
-
-          public String addPointReason(ElementShapes.ShapeId id) {
-            return null;
-          }
-        });
-    selected.select("east_hill");
-    if (state.equals("strip-stop")) {
-      inspector.showDesignMessage(
-          new DesignMessagePanel(
-              new DesignMessage(
-                  DesignMessage.Kind.STOP,
-                  "Pad 1 is above the ground the area can reach.",
-                  "collision: minimum Y -59 exceeds maximum Y -61",
-                  new DesignMessage.Action(
-                      "inspector.pickLevel",
-                      "Pick pad level",
-                      () ->
-                          inspector.runAddressAction(
-                              new ElementShapes.ShapeId("pads", 0, "level"),
-                              "inspector.pickLevel")))),
-          true);
+  private static final class ScreenshotShapeDrawing implements ShapeDrawing {
+    @Override
+    public void redraw(ShapeId id) {
+      throw new AssertionError("Unexpected redraw: " + id);
     }
-    inspector.hideTitle();
-    return inspector;
+
+    @Override
+    public void add(String member) {
+      throw new AssertionError("Unexpected shape addition: " + member);
+    }
+
+    @Override
+    public String pickReason(ShapeId id) {
+      return null;
+    }
+
+    @Override
+    public String addReason(String member) {
+      return null;
+    }
+
+    @Override
+    public void pickLevel(LevelId id) {
+      throw new AssertionError("Unexpected level pick: " + id);
+    }
+
+    @Override
+    public String pickLevelReason(LevelId id) {
+      return null;
+    }
+
+    @Override
+    public void changeHeight(ShapeId id) {}
+
+    @Override
+    public String changeHeightReason(ShapeId id) {
+      return null;
+    }
+
+    @Override
+    public void addPoint(ShapeId id) {}
+
+    @Override
+    public String addPointReason(ShapeId id) {
+      return null;
+    }
   }
 
   @Test
@@ -1642,6 +1678,20 @@ public class ElementInspectorTest {
       String versionedPath,
       List<LanguageServer.Run> runs,
       Optional<String> snapshot) {
+    return fakeLanguageServer(
+        List.of(element),
+        () -> diagnostic == null ? List.of() : List.of(diagnostic),
+        versionedPath,
+        runs,
+        snapshot);
+  }
+
+  private static LanguageServer fakeLanguageServer(
+      List<Element> elements,
+      Supplier<List<Diagnostic>> diagnostics,
+      String versionedPath,
+      List<LanguageServer.Run> runs,
+      Optional<String> snapshot) {
     return (LanguageServer)
         Proxy.newProxyInstance(
             LanguageServer.class.getClassLoader(),
@@ -1653,12 +1703,14 @@ public class ElementInspectorTest {
                   case "connectionGeneration", "designCheckRevision" -> 0L;
                   case "fileVersions" -> Map.of(versionedPath, 1);
                   case "checkingDesign" -> false;
-                  case "elements" -> List.of(element);
+                  case "elements" -> elements;
                   case "components" ->
                       List.of(new LanguageServer.Component("kernel", "1.0", "kernel"));
                   case "elementCells" ->
-                      Optional.of(new ElementCells(element.name(), Map.of(versionedPath, 1), runs));
-                  case "diagnostics" -> diagnostic == null ? List.of() : List.of(diagnostic);
+                      Optional.of(
+                          new ElementCells(
+                              elements.getFirst().name(), Map.of(versionedPath, 1), runs));
+                  case "diagnostics" -> diagnostics.get();
                   case "toString" -> "test language server";
                   default -> throw new AssertionError("Unexpected language server call: " + method);
                 });
