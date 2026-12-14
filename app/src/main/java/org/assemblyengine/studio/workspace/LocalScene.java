@@ -37,6 +37,7 @@ import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.SliceSource;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TileMesh;
@@ -664,29 +665,26 @@ final class LocalScene implements AutoCloseable {
 
   /// Shows or hides the world's tiles.
   void toggleWorld() {
-    if (closed || active == null) return;
-    active.design.toggle(SceneTile.Layer.WORLD);
-    worldShown = !worldShown;
+    if (hasScene()) showLayers(!worldShown, designShown);
   }
 
   /// Shows or hides the design's tiles.
   void toggleDesign() {
-    if (closed || active == null) return;
-    active.design.toggle(SceneTile.Layer.DESIGN);
-    designShown = !designShown;
-    pane.designLayerShown(designShown);
+    if (hasScene()) showLayers(worldShown, !designShown);
   }
 
   /// Chooses which layers are shown, as a remembered view has them. They apply to the scene now
   /// drawing, if there is one, and to each one built after it.
   void showLayers(boolean world, boolean design) {
     if (closed) return;
+    boolean visibilityChanged = world != worldShown || design != designShown;
     worldShown = world;
     designShown = design;
     pane.designLayerShown(design);
     if (active == null) return;
     active.design.show(SceneTile.Layer.WORLD, world);
     active.design.show(SceneTile.Layer.DESIGN, design);
+    if (visibilityChanged) pane.pointerSceneChanged();
   }
 
   /// Whether the world's tiles are shown.
@@ -696,18 +694,14 @@ final class LocalScene implements AutoCloseable {
 
   /// The cell a ray reaches first among what the view draws: a face of the world or a cell of the
   /// design, whichever is nearer.
-  private View3dPane.PointerPick cellAt(org.assemblyengine.studio.view3d.Ray ray) {
-    if (closed || active == null) return cancelled -> Optional.empty();
+  private View3dPane.PointerPick cellAt(Ray ray) {
+    var current = active;
+    if (closed || current == null) return cancelled -> Optional.empty();
     // The streamer gives only the tiles it shows, so a hidden world has no face to point at. What
     // the scene holds is read here, on the event thread, and only the faces are read on the
     // worker.
-    var meshes = active.streamer.meshes();
-    Integer cut = pane.cutLevel();
-    var design =
-        designShown && active.design != null
-            ? active.design.pickCell(ray)
-            : Optional.<org.assemblyengine.studio.view3d.DesignLayer.Picked>empty();
-    return pointerPick(ray, cut, meshes, design);
+    return pointerPick(
+        ray, pane.cutLevel(), current.streamer.meshes(), current.design.pickCell(ray));
   }
 
   /// The search for the cell a ray reaches first among `meshes` and the design's cell on it. Every
@@ -1051,10 +1045,15 @@ final class LocalScene implements AutoCloseable {
     streamer.onChange(this::scheduleMeshUpdate);
     streamer.onLoadFailure(
         (layer, failure) -> SwingUtilities.invokeLater(() -> loadFailed(next, layer, failure)));
-    scene.use(streamer);
+    useSceneSource(streamer);
     pane.useSlices(streamer.design());
     readExtent(next);
     driveView();
+  }
+
+  private void useSceneSource(TileStreamer streamer) {
+    scene.use(streamer);
+    pane.pointerSceneChanged();
   }
 
   private void scheduleMeshUpdate() {
@@ -1118,7 +1117,7 @@ final class LocalScene implements AutoCloseable {
     old.design.close();
     framingRequested.set(null);
     pane.useSlices(null);
-    scene.use(null);
+    useSceneSource(null);
     old.streamer.close();
   }
 

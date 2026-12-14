@@ -29,6 +29,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -514,14 +517,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// design are read, and run on a worker, so it must hold what it needs.
   public interface PointerPick {
     /// The cell, or empty for none. `cancelled` turns true when the answer is no longer wanted.
-    Optional<Pointed> find(java.util.function.BooleanSupplier cancelled);
+    Optional<Pointed> find(BooleanSupplier cancelled);
   }
 
-  private Function<Ray, PointerPick> sceneCellAt = ray -> cancelled -> Optional.empty();
+  private Function<Ray, PointerPick> sceneCellAt;
   // One thread, so picks never pile up beside each other. A pick that is no longer wanted is
   // cancelled, and ends at its next tile.
-  private final java.util.concurrent.ExecutorService pointerPickWorker =
-      java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
+  private final ExecutorService pointerPickWorker =
+      Executors.newSingleThreadExecutor(task -> {
         var thread = new Thread(task, "studio-pointer-pick");
         thread.setDaemon(true);
         return thread;
@@ -1415,11 +1418,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           public void componentResized(ComponentEvent e) {
             refreshOutOfView();
             push();
-            pictureChangedUnderPointer();
+            pointerSceneChanged();
           }
         });
     // A display of another scale draws the same camera's picture with other tiles.
-    addPropertyChangeListener("graphicsConfiguration", event -> pictureChangedUnderPointer());
+    addPropertyChangeListener("graphicsConfiguration", event -> pointerSceneChanged());
     addHierarchyListener(e -> {
       if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) start();
     });
@@ -1539,7 +1542,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     heldFrameDeadline.stop();
     pointerRest.stop();
     cancelPointerPick();
-    pointerPickWorker.shutdown();
+    sceneCellAt = null;
+    pointerPickWorker.shutdownNow();
     previewNotices.close();
     leadingNoticeTimer.stop();
     if (elementPick != null) elementPick.cancel();
@@ -2122,7 +2126,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Hides everything above a block level, or shows everything again for null.
   public void cutAbove(Integer level) {
-    cutLevel = level == null ? RenderThread.NO_CUT : level;
+    int next = level == null ? RenderThread.NO_CUT : level;
+    if (next != cutLevel) invalidateScenePointer();
+    cutLevel = next;
     if (level != null && level != RenderThread.NO_CUT) lastCutHeight = level.toString();
     refreshOutOfView();
     showReadout();
@@ -2932,8 +2938,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Supplies the cell a 3D ray reaches first, for the readout of what the pointer is over.
   public void pointerCells(Function<Ray, PointerPick> atRay) {
     requirePickEdt();
-    cancelPointerPick();
-    sceneCellAt = Objects.requireNonNull(atRay);
+    Objects.requireNonNull(atRay);
+    if (closed) return;
+    sceneCellAt = atRay;
+    pointerSceneChanged();
   }
 
   /// The cell the pointer was last over in 3D, Top or Side, which Copy position copies.
@@ -2947,7 +2955,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void trackScenePointer(MouseEvent event) {
-    if (mode != ViewMode.SCENE) return;
+    if (closed || mode != ViewMode.SCENE) return;
     switch (event.getID()) {
       case MouseEvent.MOUSE_MOVED -> {
         // A pointer on its way somewhere else is no longer over the cell the row names. A hand
@@ -2978,28 +2986,31 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     pointerRested(Runnable::run);
   }
 
-  private void pointerRested(java.util.concurrent.Executor worker) {
-    if (closed || mode != ViewMode.SCENE) return;
+  private void pointerRested(Executor worker) {
+    if (closed || mode != ViewMode.SCENE || sceneCellAt == null) return;
     if (scenePointer == null || comparison != null || getWidth() <= 0 || getHeight() <= 0) return;
     cancelPointerPick();
     var cancelled = new AtomicBoolean();
     pointerPickCancelled = cancelled;
     restedAt = scenePointer;
     var pick = sceneCellAt.apply(rayAt(scenePointer.x, scenePointer.y));
+    if (cancelled.get()) return;
     worker.execute(() -> {
       if (cancelled.get()) return;
       var found = pick.find(cancelled::get);
+      if (cancelled.get()) return;
       if (SwingUtilities.isEventDispatchThread()) picked(cancelled, found);
       else SwingUtilities.invokeLater(() -> picked(cancelled, found));
     });
   }
 
-  /// Takes a worker's answer, unless the pointer or the camera has moved since it was asked for.
+  /// Only the current request may update the readout, Copy position and the zoom anchor.
   private void picked(AtomicBoolean request, Optional<Pointed> found) {
     if (closed || request != pointerPickCancelled || request.get()) return;
     pointerPickCancelled = null;
-    point(found.orElse(null));
-    anchorZoom(found.orElse(null));
+    var cell = found.orElse(null);
+    anchorZoom(cell);
+    point(cell);
   }
 
   /// Keeps where the ray under the resting pointer enters the cell found there, for a scroll to
@@ -3017,23 +3028,32 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     zoomAnchorCamera = camera;
   }
 
-  /// The picture changed with no move of the camera or the pointer: the pane was resized, or went
-  /// to a display of another scale. The ray under the pointer is another one, and the tiles under
-  /// it may be drawn another way, so the cell the row names is no longer the one pointed at. The
-  /// row stops naming it, and a pointer still over the picture is read again once it rests.
-  private void pictureChangedUnderPointer() {
-    if (closed || mode != ViewMode.SCENE) return;
-    if (pointed == null && pointerPickCancelled == null && !pointerRest.isRunning()) return;
+  /// Retires the pick when the scene source, visible layers or display geometry changes. Call on
+  /// the event thread as part of the change so an old worker result cannot update the view.
+  public void pointerSceneChanged() {
+    requirePickEdt();
+    if (closed) return;
+    invalidateScenePointer();
+    showReadout();
+  }
+
+  private void invalidateScenePointer() {
+    if (closed) return;
+    zoomAnchor = null;
+    if (mode != ViewMode.SCENE) return;
     cancelPointerPick();
     boolean inside =
-        scenePointer != null && new java.awt.Rectangle(getSize()).contains(scenePointer);
+        scenePointer != null
+            && comparison == null
+            && new Rectangle(getSize()).contains(scenePointer);
     if (inside) {
+      // Even a previous miss needs another look if the scene has changed under the pointer.
       pointerRest.restart();
     } else {
       scenePointer = null;
       pointerRest.stop();
     }
-    point(null);
+    pointed = null;
   }
 
   private void cancelPointerPick() {
