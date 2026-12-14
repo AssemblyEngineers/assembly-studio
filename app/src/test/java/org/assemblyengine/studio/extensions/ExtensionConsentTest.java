@@ -1,0 +1,129 @@
+package org.assemblyengine.studio.extensions;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+@Timeout(20)
+class ExtensionConsentTest {
+  private static final String NAME = "Footpaths";
+  private static final String FINGERPRINT = "sha256:" + "a".repeat(64);
+  private static final String OTHER_FINGERPRINT = "sha256:" + "b".repeat(64);
+
+  @TempDir Path preferences;
+  private final LinkedBlockingQueue<Runnable> diskTasks = new LinkedBlockingQueue<>();
+
+  @Test
+  void forgetRetiresAnAllowSharedByTwoWorkspaceOpens() throws Exception {
+    var gated = new ExtensionConsent(preferences, diskTasks::add);
+    var other = new ExtensionConsent(preferences.resolve("unused/.."));
+    var pending = gated.request(NAME, FINGERPRINT, (name, digest) -> true);
+    var shared =
+        other.request(NAME, FINGERPRINT, (name, digest) -> fail("The same bytes already asked"));
+    assertSame(pending, shared);
+    nextDiskTask().run();
+    Runnable delayedSave = nextDiskTask();
+
+    other.forget(FINGERPRINT).get(5, TimeUnit.SECONDS);
+    assertFalse(shared.current());
+    assertFalse(shared.answer().get(5, TimeUnit.SECONDS));
+    delayedSave.run();
+    assertTrue(other.remembered().isEmpty());
+
+    var fresh = other.request(NAME, FINGERPRINT, (name, digest) -> false);
+    assertTrue(fresh.current());
+    assertFalse(fresh.answer().get(5, TimeUnit.SECONDS));
+    assertEquals(
+        List.of(new ExtensionConsent.Remembered(NAME, FINGERPRINT, false)), other.remembered());
+  }
+
+  @Test
+  void confirmedChangesRunInOrderEvenWhenTheFirstWriteFails() throws Exception {
+    Files.writeString(decisionFile(), "{}");
+    var gated = new ExtensionConsent(preferences, diskTasks::add);
+    var other = new ExtensionConsent(preferences);
+    var disable = gated.disable(FINGERPRINT);
+    var forget = other.forget(FINGERPRINT);
+    var reopened = other.request(NAME, FINGERPRINT, (name, digest) -> true);
+
+    assertFalse(forget.isDone());
+    assertFalse(reopened.answer().isDone());
+    assertTrue(
+        other
+            .request(NAME, OTHER_FINGERPRINT, (name, digest) -> true)
+            .answer()
+            .get(5, TimeUnit.SECONDS),
+        "A different fingerprint must not wait for this write");
+    nextDiskTask().run();
+
+    var failure = assertThrows(ExecutionException.class, () -> disable.get(5, TimeUnit.SECONDS));
+    assertInstanceOf(UncheckedIOException.class, failure.getCause());
+    forget.get(5, TimeUnit.SECONDS);
+    assertTrue(reopened.answer().get(5, TimeUnit.SECONDS));
+    assertTrue(other.remembered().stream().allMatch(ExtensionConsent.Remembered::allowed));
+    assertEquals(2, other.remembered().size());
+  }
+
+  @Test
+  void aFailedPromptReleasesTheFingerprintForTheNextOpen() throws Exception {
+    var store = new ExtensionConsent(preferences);
+    var problem = new IllegalStateException("Could not show the question");
+    var failed =
+        store.request(
+            NAME,
+            FINGERPRINT,
+            (name, digest) -> {
+              throw problem;
+            });
+    var failure =
+        assertThrows(ExecutionException.class, () -> failed.answer().get(5, TimeUnit.SECONDS));
+    assertSame(problem, failure.getCause());
+    assertTrue(store.remembered().isEmpty());
+    assertTrue(
+        store.request(NAME, FINGERPRINT, (name, digest) -> true).answer().get(5, TimeUnit.SECONDS));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void refusalPrevailsWhenAnotherProcessSavesDuringThePrompt(boolean allowed) throws Exception {
+    var gated = new ExtensionConsent(preferences, diskTasks::add);
+    var pending = gated.request(NAME, FINGERPRINT, (name, digest) -> allowed);
+    nextDiskTask().run();
+    Runnable delayedSave = nextDiskTask();
+    // Change the saved decision without sharing this JVM's pending decision.
+    Files.writeString(decisionFile(), "{\"name\":\"Footpaths\",\"allowed\":" + !allowed + "}\n");
+    delayedSave.run();
+
+    assertFalse(pending.answer().get(5, TimeUnit.SECONDS));
+    assertEquals(
+        List.of(new ExtensionConsent.Remembered(NAME, FINGERPRINT, false)), gated.remembered());
+  }
+
+  private Path decisionFile() {
+    return preferences.resolve(FINGERPRINT.substring(7) + ".decision");
+  }
+
+  private Runnable nextDiskTask() throws InterruptedException {
+    Runnable task = diskTasks.poll(5, TimeUnit.SECONDS);
+    assertNotNull(task, "Expected background consent work");
+    return task;
+  }
+}

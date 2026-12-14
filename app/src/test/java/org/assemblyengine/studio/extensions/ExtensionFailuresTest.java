@@ -305,16 +305,19 @@ class ExtensionFailuresTest {
     assertTrue(
         store
             .request("Broken roads", fingerprint, (name, digest) -> true)
+            .answer()
             .get(5, TimeUnit.SECONDS));
     ExtensionRecovery.disable(state, fingerprint);
     assertFalse(
         store
             .request("Broken roads", fingerprint, (name, digest) -> fail("Must not ask again"))
+            .answer()
             .get(5, TimeUnit.SECONDS));
     assertFalse(
         new ExtensionConsent(state.resolve("extension-consent"))
             .request(
                 "Broken roads", fingerprint, (name, digest) -> fail("Disable choice must persist"))
+            .answer()
             .get(5, TimeUnit.SECONDS));
   }
 

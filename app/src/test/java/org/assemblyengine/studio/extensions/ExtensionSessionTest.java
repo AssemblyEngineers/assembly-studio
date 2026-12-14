@@ -2,6 +2,7 @@ package org.assemblyengine.studio.extensions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -253,6 +255,52 @@ class ExtensionSessionTest {
   }
 
   @Test
+  void disablingFromAnotherSiteRetiresAnOlderAllowWaitingToWrite() throws Exception {
+    Path firstSite = ExtensionFixtures.copy(temporary.resolve("first"));
+    Path secondSite = ExtensionFixtures.copy(temporary.resolve("second"));
+    Path state = temporary.resolve("state");
+    var first = session(firstSite, state, (name, fingerprint) -> true, () -> {});
+    first.ready().get(10, TimeUnit.SECONDS);
+    String fingerprint = edt(() -> first.loadedModules().getFirst().fingerprint());
+    edt(() -> first.forgetDecision(fingerprint)).get(5, TimeUnit.SECONDS);
+    assertEquals(1, edt(() -> first.loadedModules().size()));
+
+    var consentTasks = new LinkedBlockingQueue<Runnable>();
+    var gated = new ExtensionConsent(state.resolve("extension-consent"), consentTasks::add);
+    var second =
+        edt(() -> {
+          var opening = create(secondSite, state, (name, digest) -> true, () -> {}, gated);
+          opening.start();
+          return opening;
+        });
+    nextConsentTask(consentTasks).run();
+    Runnable saveAllow = nextConsentTask(consentTasks);
+
+    edt(() -> first.disable(fingerprint)).get(5, TimeUnit.SECONDS);
+    saveAllow.run();
+    second.ready().get(10, TimeUnit.SECONDS);
+
+    assertFalse(
+        edt(first::rememberedDecisions).get(5, TimeUnit.SECONDS).getFirst().allowed(),
+        "The older allow must not overwrite Disable on disk");
+    assertEquals(1, edt(() -> first.loadedModules().size()));
+    assertTrue(edt(() -> second.loadedModules().isEmpty()));
+    SwingUtilities.invokeAndWait(second::close);
+    var reopened =
+        session(
+            secondSite, state, (name, digest) -> fail("Disabled extension must not ask"), () -> {});
+    reopened.ready().get(10, TimeUnit.SECONDS);
+    assertTrue(edt(() -> reopened.loadedModules().isEmpty()));
+    assertTrue(edt(notices::isEmpty));
+  }
+
+  private static Runnable nextConsentTask(LinkedBlockingQueue<Runnable> tasks) throws Exception {
+    Runnable task = tasks.poll(5, TimeUnit.SECONDS);
+    assertNotNull(task, "Expected background consent work");
+    return task;
+  }
+
+  @Test
   void forgettingARefusalListsItsIdentityAndAsksAgainOnTheNextOpen() throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Path state = temporary.resolve("state");
@@ -331,6 +379,16 @@ class ExtensionSessionTest {
 
   private ExtensionSession create(
       Path site, Path state, BiPredicate<String, String> prompt, Runnable reopen) {
+    return create(
+        site, state, prompt, reopen, new ExtensionConsent(state.resolve("extension-consent")));
+  }
+
+  private ExtensionSession create(
+      Path site,
+      Path state,
+      BiPredicate<String, String> prompt,
+      Runnable reopen,
+      ExtensionConsent consent) {
     List<Consumer<Workspace.Selected>> selectedListeners = new ArrayList<>();
     Workspace.Selection selection =
         new Workspace.Selection() {
@@ -394,7 +452,8 @@ class ExtensionSessionTest {
             problem -> {
               notices.add(problem);
               reopen.run();
-            });
+            },
+            consent);
     sessions.add(session);
     return session;
   }

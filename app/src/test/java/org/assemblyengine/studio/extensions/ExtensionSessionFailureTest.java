@@ -16,6 +16,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
@@ -147,6 +148,46 @@ class ExtensionSessionFailureTest {
       SwingUtilities.invokeAndWait(() -> {
         loop.exit();
         session.close();
+      });
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(LoadPhase.class)
+  void forgetFromAnotherSiteDiscardsAnUnpublishedCandidate(LoadPhase phase, @TempDir Path temporary)
+      throws Exception {
+    Path state = temporary.resolve("state");
+    var firstHost = new LifecycleHost(ExtensionFixtures.copy(temporary.resolve("first")));
+    var secondHost = new LifecycleHost(ExtensionFixtures.copy(temporary.resolve("second")));
+    var first = open(firstHost, state, firstHost.notices::add);
+    first.ready().get(10, TimeUnit.SECONDS);
+    String fingerprint = edt(() -> first.loadedModules().getFirst().fingerprint());
+    var forgotten = new AtomicReference<CompletableFuture<Void>>();
+    Runnable forget = () -> forgotten.set(first.forgetDecision(fingerprint));
+    switch (phase) {
+      case STARTUP -> secondHost.duringStartup = forget;
+      case MOUNT -> secondHost.duringMount = forget;
+    }
+
+    var second = open(secondHost, state, secondHost.notices::add);
+    try {
+      second.ready().get(10, TimeUnit.SECONDS);
+      forgotten.get().get(5, TimeUnit.SECONDS);
+      assertTrue(edt(first::rememberedDecisions).get(5, TimeUnit.SECONDS).isEmpty());
+      edt(() -> {
+        assertEquals(1, first.loadedModules().size());
+        assertTrue(firstHost.mounted);
+        assertTrue(second.loadedModules().isEmpty());
+        assertFalse(secondHost.mounted);
+        assertTrue(secondHost.context.isClosed());
+        assertTrue(secondHost.services.closed);
+        assertTrue(secondHost.notices.isEmpty());
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        second.close();
+        first.close();
       });
     }
   }

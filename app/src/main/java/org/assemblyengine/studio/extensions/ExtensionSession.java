@@ -17,6 +17,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
+import org.assemblyengine.studio.extensions.ExtensionConsent.LoadDecision;
 
 /// Owns the consented Studio parts of one open site, separately from its language service. Disk
 /// verification runs in the background; module startup, shutdown and contributions use the EDT. A
@@ -48,11 +49,29 @@ public final class ExtensionSession implements AutoCloseable {
       BiPredicate<String, String> prompt,
       Consumer<Notice> notice,
       Consumer<Notice> invalidated) {
+    this(
+        site,
+        stateDirectory,
+        host,
+        prompt,
+        notice,
+        invalidated,
+        new ExtensionConsent(stateDirectory.resolve("extension-consent")));
+  }
+
+  ExtensionSession(
+      Path site,
+      Path stateDirectory,
+      Host host,
+      BiPredicate<String, String> prompt,
+      Consumer<Notice> notice,
+      Consumer<Notice> invalidated,
+      ExtensionConsent consent) {
     this.site = site.toAbsolutePath().normalize();
     this.stateDirectory = stateDirectory;
     this.recovery = new ExtensionRecovery(stateDirectory, List::of);
     this.cache = stateDirectory.resolve("cache/studio-modules");
-    this.consent = new ExtensionConsent(stateDirectory.resolve("extension-consent"));
+    this.consent = consent;
     this.host = java.util.Objects.requireNonNull(host);
     this.prompt = prompt;
     this.notice = notice;
@@ -77,8 +96,9 @@ public final class ExtensionSession implements AutoCloseable {
     recovery = new ExtensionRecovery(stateDirectory, snapshots);
   }
 
+  /// Disables this fingerprint for future loads. Started modules keep their site lifetime.
   public CompletableFuture<Void> disable(String fingerprint) {
-    return CompletableFuture.runAsync(() -> consent.disable(fingerprint), io);
+    return consent.disable(fingerprint);
   }
 
   public record RememberedDecision(
@@ -103,8 +123,9 @@ public final class ExtensionSession implements AutoCloseable {
         io);
   }
 
+  /// Clears the saved permission and retires pending load decisions for this fingerprint.
   public CompletableFuture<Void> forgetDecision(String fingerprint) {
-    return CompletableFuture.runAsync(() -> consent.forget(fingerprint), io);
+    return consent.forget(fingerprint);
   }
 
   /// Starts once after the site's window exists, so a consent question has a visible owner.
@@ -201,57 +222,58 @@ public final class ExtensionSession implements AutoCloseable {
     }
     loadNotices.addAll(snapshot.notices());
     host.loadNotices(List.copyOf(loadNotices));
-    List<CompletableFuture<Void>> decisions = new ArrayList<>();
-    for (var module : snapshot.modules()) {
-      CompletableFuture<Void> decision = new CompletableFuture<>();
-      decisions.add(decision);
-      consent
-          .request(module.name(), module.fingerprint(), prompt)
-          .whenComplete((allowed, failure) ->
-              SwingUtilities.invokeLater(() -> {
-                try {
-                  if (!live()) return;
-                  if (failure != null) {
-                    loadNotices.add(
-                        new Notice(
-                            "Studio couldn’t read or save your choice, so it didn’t load "
-                                + module.name()
-                                + ".",
-                            "Fingerprint: "
-                                + module.fingerprint()
-                                + "\n"
-                                + ExtensionCalls.details(failure)));
-                    host.loadNotices(List.copyOf(loadNotices));
-                  } else if (allowed) {
-                    load(module);
-                  }
-                } finally {
-                  decision.complete(null);
-                }
-              }));
-    }
-    CompletableFuture.allOf(decisions.toArray(CompletableFuture<?>[]::new))
-        .whenComplete((unused, failure) -> ready.complete(null));
+    var decisions =
+        snapshot.modules().stream().map(this::requestLoad).toArray(CompletableFuture<?>[]::new);
+    CompletableFuture.allOf(decisions).whenComplete((unused, failure) -> ready.complete(null));
   }
 
-  private void load(LockedModules.Module prepared) {
+  private CompletableFuture<Void> requestLoad(LockedModules.Module module) {
+    LoadDecision decision = consent.request(module.name(), module.fingerprint(), prompt);
+    var settled = new CompletableFuture<Void>();
+    decision
+        .answer()
+        .whenComplete((allowed, failure) ->
+            SwingUtilities.invokeLater(() -> {
+              try {
+                if (mayLoad(decision)) finishLoad(module, decision, allowed, failure);
+              } finally {
+                settled.complete(null);
+              }
+            }));
+    return settled;
+  }
+
+  private void finishLoad(
+      LockedModules.Module module, LoadDecision decision, Boolean allowed, Throwable failure) {
+    if (failure != null) {
+      loadNotices.add(
+          new Notice(
+              "Studio couldn’t read or save your choice, so it didn’t load " + module.name() + ".",
+              "Fingerprint: " + module.fingerprint() + "\n" + ExtensionCalls.details(failure)));
+      host.loadNotices(List.copyOf(loadNotices));
+    } else if (allowed) {
+      load(module, decision);
+    }
+  }
+
+  private void load(LockedModules.Module prepared, LoadDecision decision) {
     ModuleRuntime runtime = registerRuntime(prepared);
     ModuleContext context = null;
     Loaded candidate = null;
     boolean published = false;
     try {
       context = host.createContext(prepared.name());
-      if (!live()) return;
+      if (!mayLoad(decision)) return;
       Class<? extends StudioModule> entry =
           Class.forName(prepared.entry(), true, runtime.loader()).asSubclass(StudioModule.class);
-      candidate = new Loaded(runtime, entry.getConstructor().newInstance(), context);
+      if (!mayLoad(decision)) return;
+      var starting = new Loaded(runtime, entry.getConstructor().newInstance(), context);
+      candidate = starting;
       // Module code can pump a nested EDT loop. This call owns rollback until publication.
-      if (!live()) return;
-      if (!startModule(candidate) || !live()) return;
-      host.started(candidate.view());
-      if (!live()) return;
-      loaded.add(candidate);
-      published = true;
+      if (!mayLoad(decision)) return;
+      if (!startModule(starting) || !mayLoad(decision)) return;
+      host.started(starting.view());
+      if (live()) published = decision.publish(() -> loaded.add(starting));
     } catch (Throwable failure) {
       ExtensionCalls.report(prepared.name(), "Studio module construction", failure);
     } finally {
@@ -260,6 +282,10 @@ public final class ExtensionSession implements AutoCloseable {
         else stop(candidate);
       }
     }
+  }
+
+  private boolean mayLoad(LoadDecision decision) {
+    return live() && decision.current();
   }
 
   private boolean live() {

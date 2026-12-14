@@ -103,7 +103,7 @@ public final class ExtensionRecovery {
   }
 
   public static void disable(Path stateDirectory, String fingerprint) {
-    new ExtensionConsent(stateDirectory.resolve("extension-consent")).disable(fingerprint);
+    new ExtensionConsent(stateDirectory.resolve("extension-consent")).disable(fingerprint).join();
   }
 
   public static void main(String[] args) {
