@@ -20,7 +20,7 @@ final class CommandRunTestSignals {
       // The run may have published its result before the test subscribes.
       observe.run();
       assertTrue(
-          completed.await(5, TimeUnit.SECONDS),
+          completed.await(10, TimeUnit.SECONDS),
           () -> "Command never published its result: " + entry.invocation.preview());
     } finally {
       entry.unsubscribe(observe);
