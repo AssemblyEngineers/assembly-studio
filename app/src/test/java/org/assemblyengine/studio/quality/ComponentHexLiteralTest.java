@@ -37,11 +37,13 @@ class ComponentHexLiteralTest {
               Set.of("if (b.getInt() != 0x41454f31) throw bad(\"Invalid chunk header\");")),
           entry(
               "artifacts/RenderPng.java",
+              Set.of("if (data.length < 2 || (data[0] & 255) != 0x78 || (data[1] & 255) != 0xda)")),
+          entry(
+              "artifacts/RenderPngChunks.java",
               Set.of(
-                  "if (type == 0x49484452 && state == 0) {",
-                  "} else if (type == 0x49444154 && (state == 1 || state == 2)) {",
-                  "} else if (type == 0x49454e44 && state == 2 && length == 0) {",
-                  "if (data.length < 2 || (data[0] & 255) != 0x78 || (data[1] & 255) != 0xda)")),
+                  "private static final int IHDR = 0x49484452;",
+                  "private static final int IDAT = 0x49444154;",
+                  "private static final int IEND = 0x49454e44;")),
           entry(
               "checkpoint/CheckpointStore.java",
               Set.of("if (c < 0x20) out.append(String.format(\"\\\\u%04x\", (int) c));")),
@@ -97,7 +99,6 @@ class ComponentHexLiteralTest {
           entry(
               "view3d/MeshBuilder.java",
               Set.of(
-                  "int rgb = tinted ? tint : 0xFFFFFF;",
                   "out.put((byte) (rgb >> 16)).put((byte) (rgb >> 8)).put((byte) rgb).put((byte) 0xff);")),
           entry(
               "view3d/RecordedScene.java",

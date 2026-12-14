@@ -179,7 +179,7 @@ final class MeshBuilder {
               | (translucent ? VertexLayout.FLAG_TRANSLUCENT : 0);
       int flags =
           VertexLayout.flags(kinds, q >= 0 ? quads.mark(q) : 0, shaded ? brightness(x, y, z) : 255);
-      writeVertices(q, texture, cell, flags, tinted ? tint : 0xFFFFFF, floor);
+      writeVertices(q, texture, cell, flags, tinted ? tint : AtlasBuilder.RGB, floor);
       kept++;
     }
 
