@@ -1,17 +1,23 @@
 package org.assemblyengine.studio.cli;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /** Retains bounded local process observations independently of any workspace view. */
@@ -19,8 +25,7 @@ public final class MutationRuns {
   public interface Command {
     ProcessRunner.Result run(Invocation invocation);
 
-    default ProcessRunner.Result run(
-        Invocation invocation, java.util.function.Consumer<byte[]> output) {
+    default ProcessRunner.Result run(Invocation invocation, Consumer<byte[]> output) {
       return run(invocation);
     }
 
@@ -34,6 +39,15 @@ public final class MutationRuns {
       boolean cancellationRequested,
       boolean deadlineReached,
       boolean unexpectedFailure) {}
+
+  private record Execution(
+      ProcessRunner.Result process,
+      MutationReview.Failure reviewFailure,
+      boolean unexpectedFailure) {
+    private static Execution refused(MutationReview.Failure reason) {
+      return new Execution(null, reason, false);
+    }
+  }
 
   public final class Run {
     private final MutationReview review;
@@ -101,11 +115,11 @@ public final class MutationRuns {
     /// refused before that, or cancelled before it could start, never completes it normally, so
     /// what depends on a run having been let through, such as remembering its server, does not
     /// happen for one that was not.
-    public java.util.concurrent.CompletionStage<Void> validated() {
+    public CompletionStage<Void> validated() {
       return validated.minimalCompletionStage();
     }
 
-    public java.util.concurrent.CompletionStage<Observation> completion() {
+    public CompletionStage<Observation> completion() {
       return completion.minimalCompletionStage();
     }
 
@@ -133,12 +147,9 @@ public final class MutationRuns {
     }
 
     private void execute() {
-      ProcessRunner.Result process = null;
-      MutationReview.Failure failure = null;
-      boolean unexpected = false;
-      java.util.concurrent.ScheduledExecutorService timer = null;
+      Execution execution = new Execution(null, null, false);
+      ScheduledExecutorService timer = null;
       boolean pending = true;
-      boolean launched = false;
       try {
         timer = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
         Path canonical = ownership.resolve(review.site());
@@ -146,37 +157,46 @@ public final class MutationRuns {
         lease = ownership.acquire(canonical);
         ownership.end();
         pending = false;
-        if (lease == null) {
-          failure = MutationReview.Failure.UNAVAILABLE;
-          return;
-        }
-        if (!canonical.equals(ownership.resolve(review.site()))) {
-          failure = MutationReview.Failure.CHANGED;
-          return;
-        }
-        review.revalidate();
-        if (!canonical.equals(ownership.resolve(review.site()))) {
-          failure = MutationReview.Failure.CHANGED;
-          return;
-        }
-        command = Objects.requireNonNull(commands.get());
-        synchronized (this) {
-          // Cancellation accepted before this boundary must not launch a world command.
-          if (cancellation.get()) return;
-        }
-        // After the boundary: a run stopped before it started reached no server, so nothing
-        // that waits on this, such as remembering the server, happens for it.
-        validated.complete(null);
-        deliverCancellation();
-        var alarm =
-            timer.schedule(
-                () -> {
-                  requestCancellation(true);
-                },
-                timeout.toMillis(),
-                TimeUnit.MILLISECONDS);
+        execution = executeReviewed(canonical, timer);
+      } catch (MutationReview.ReviewException e) {
+        execution = Execution.refused(e.reason());
+      } catch (Throwable e) {
+        execution = Execution.refused(MutationReview.Failure.UNAVAILABLE);
+      } finally {
+        if (pending) ownership.end();
+        validated.cancel(false);
+        if (timer != null) timer.shutdownNow();
+        finish(execution);
+      }
+    }
+
+    private Execution executeReviewed(Path canonical, ScheduledExecutorService timer)
+        throws IOException, MutationReview.ReviewException {
+      if (lease == null) return Execution.refused(MutationReview.Failure.UNAVAILABLE);
+      // The reviewed path must still name the leased site on both sides of the disk checks.
+      if (!canonical.equals(ownership.resolve(review.site())))
+        return Execution.refused(MutationReview.Failure.CHANGED);
+      review.revalidate();
+      if (!canonical.equals(ownership.resolve(review.site())))
+        return Execution.refused(MutationReview.Failure.CHANGED);
+
+      command = Objects.requireNonNull(commands.get());
+      synchronized (this) {
+        // Cancellation accepted before this boundary must not launch a world command.
+        if (cancellation.get()) return new Execution(null, null, false);
+      }
+      validated.complete(null);
+      deliverCancellation();
+      return runCommand(timer);
+    }
+
+    private Execution runCommand(ScheduledExecutorService timer) {
+      var alarm =
+          timer.schedule(
+              () -> requestCancellation(true), timeout.toMillis(), TimeUnit.MILLISECONDS);
+      ProcessRunner.Result process = null;
+      try {
         try {
-          launched = true;
           process =
               stages == null
                   ? command.run(review.invocation())
@@ -184,68 +204,74 @@ public final class MutationRuns {
         } finally {
           alarm.cancel(false);
         }
-      } catch (java.io.IOException | SecurityException e) {
-        if (launched) unexpected = true;
-        else failure = MutationReview.Failure.UNAVAILABLE;
-      } catch (MutationReview.ReviewException e) {
-        failure = e.reason();
+        return new Execution(process, null, false);
       } catch (Throwable e) {
-        // An executor failure cannot establish termination; retain site ownership.
-        unexpected = launched;
-        if (!launched) failure = MutationReview.Failure.UNAVAILABLE;
-      } finally {
-        if (pending) ownership.end();
-        validated.cancel(false);
-        if (timer != null) timer.shutdownNow();
-        synchronized (this) {
-          command = null;
-          collectingEvidence = true;
-        }
+        if (e instanceof MutationReview.ReviewException refusal)
+          return new Execution(process, refusal.reason(), false);
+        // Once the command is entered, an executor failure cannot establish termination.
+        return new Execution(process, null, true);
+      }
+    }
+
+    private Observation observe(Execution execution) {
+      return new Observation(
+          execution.process(),
+          execution.reviewFailure(),
+          cancellation.get(),
+          deadline.get(),
+          execution.unexpectedFailure());
+    }
+
+    private MutationEvidence.Result inspectEvidence(Observation observation) {
+      try {
+        var outcome =
+            MutationOutcome.interpret(
+                observation, review.mode(), review.artifact(), review.server().name());
+        var process = observation.process();
+        if (lease == null
+            || observation.unexpectedFailure()
+            || (process != null && process.lifecycle().releaseBlocked()))
+          return MutationEvidence.unavailable();
+        return Objects.requireNonNull(inspections.apply(review, outcome));
+      } catch (RuntimeException e) {
+        return MutationEvidence.unavailable();
+      }
+    }
+
+    private void finish(Execution execution) {
+      synchronized (this) {
+        command = null;
+        collectingEvidence = true;
+      }
+      // Hold the lease through disk inspection. Cancellation may still be recorded here.
+      evidence = inspectEvidence(observe(execution));
+      Observation observation;
+      synchronized (this) {
+        collectingEvidence = false;
+        observation = observe(execution);
+        finalObservation = observation;
+      }
+      if (lease != null && !ownershipUnresolved()) lease.release();
+      synchronized (MutationRuns.this) {
+        if (!ownershipUnresolved()) active.remove(review.site(), this);
+        trimHistory();
+      }
+      // Listeners may submit another run or touch Swing. Never invoke them under the owner lock.
+      completion.complete(observation);
+      for (var listener : completionListeners) {
         try {
-          var processObservation =
-              new Observation(process, failure, cancellation.get(), deadline.get(), unexpected);
-          var outcome =
-              MutationOutcome.interpret(
-                  processObservation, review.mode(), review.artifact(), review.server().name());
-          evidence =
-              lease == null
-                      || unexpected
-                      || (process != null && process.lifecycle().releaseBlocked())
-                  ? MutationEvidence.unavailable()
-                  : Objects.requireNonNull(inspections.apply(review, outcome));
-        } catch (RuntimeException e) {
-          evidence = MutationEvidence.unavailable();
-        }
-        Observation observation;
-        synchronized (this) {
-          collectingEvidence = false;
-          observation =
-              new Observation(process, failure, cancellation.get(), deadline.get(), unexpected);
-          finalObservation = observation;
-        }
-        if (lease != null && !ownershipUnresolved()) lease.release();
-        synchronized (MutationRuns.this) {
-          if (!ownershipUnresolved()) active.remove(review.site(), this);
-          trimHistory();
-        }
-        // Listeners may submit another run or touch Swing. Never invoke them under the owner lock.
-        completion.complete(observation);
-        for (var listener : completionListeners) {
-          try {
-            listener.run();
-          } catch (RuntimeException ignored) {
-            // A view observer cannot change a completed command's outcome or ownership.
-          }
+          listener.run();
+        } catch (RuntimeException ignored) {
+          // A view observer cannot change a completed command's outcome or ownership.
         }
       }
     }
   }
 
   private static final int HISTORY_LIMIT = 100;
-  private final java.util.Map<Path, Run> active = new ConcurrentHashMap<>();
+  private final Map<Path, Run> active = new ConcurrentHashMap<>();
   private final List<Run> history = new ArrayList<>();
-  private final java.util.concurrent.CopyOnWriteArrayList<Runnable> completionListeners =
-      new java.util.concurrent.CopyOnWriteArrayList<>();
+  private final CopyOnWriteArrayList<Runnable> completionListeners = new CopyOnWriteArrayList<>();
   private final SiteCommandOwnership ownership;
   private final Supplier<Command> commands;
   private final Duration timeout;
@@ -266,8 +292,7 @@ public final class MutationRuns {
               return runner.run(invocation);
             }
 
-            public ProcessRunner.Result run(
-                Invocation invocation, java.util.function.Consumer<byte[]> output) {
+            public ProcessRunner.Result run(Invocation invocation, Consumer<byte[]> output) {
               return runner.run(invocation, output);
             }
 

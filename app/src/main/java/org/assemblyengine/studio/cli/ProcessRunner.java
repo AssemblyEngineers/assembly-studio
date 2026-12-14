@@ -8,7 +8,12 @@ import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Objects;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -50,9 +55,9 @@ public final class ProcessRunner {
       Descendants descendants,
       boolean unobservedDescendantsPossible) {
     public Lifecycle {
-      java.util.Objects.requireNonNull(launch);
-      java.util.Objects.requireNonNull(direct);
-      java.util.Objects.requireNonNull(descendants);
+      Objects.requireNonNull(launch);
+      Objects.requireNonNull(direct);
+      Objects.requireNonNull(descendants);
       boolean notLaunched = launch == Launch.NOT_LAUNCHED;
       if (notLaunched != (direct == DirectTermination.NOT_APPLICABLE)
           || notLaunched != (descendants == Descendants.NOT_APPLICABLE)
@@ -91,20 +96,20 @@ public final class ProcessRunner {
 
   public record Completed(String stdout, String stderr, Lifecycle lifecycle) implements Result {
     public Completed {
-      java.util.Objects.requireNonNull(lifecycle);
+      Objects.requireNonNull(lifecycle);
     }
   }
 
   public record Nonzero(int exitCode, String stdout, String stderr, Lifecycle lifecycle)
       implements Result {
     public Nonzero {
-      java.util.Objects.requireNonNull(lifecycle);
+      Objects.requireNonNull(lifecycle);
     }
   }
 
   public record StartupFailure(IOException cause, Lifecycle lifecycle) implements Result {
     public StartupFailure {
-      java.util.Objects.requireNonNull(lifecycle);
+      Objects.requireNonNull(lifecycle);
       if (lifecycle.launch() != Launch.NOT_LAUNCHED)
         throw new IllegalArgumentException("Already launched");
     }
@@ -113,32 +118,32 @@ public final class ProcessRunner {
   public record IoFailure(Exception cause, Evidence evidence, Lifecycle lifecycle)
       implements Result {
     public IoFailure {
-      java.util.Objects.requireNonNull(lifecycle);
+      Objects.requireNonNull(lifecycle);
     }
   }
 
   public record LimitExceeded(Evidence evidence, Lifecycle lifecycle) implements Result {
     public LimitExceeded {
-      java.util.Objects.requireNonNull(lifecycle);
+      Objects.requireNonNull(lifecycle);
     }
   }
 
   public record InvalidUtf8(CharacterCodingException cause, Evidence evidence, Lifecycle lifecycle)
       implements Result {
     public InvalidUtf8 {
-      java.util.Objects.requireNonNull(lifecycle);
+      Objects.requireNonNull(lifecycle);
     }
   }
 
   public record Cancelled(Evidence evidence, Lifecycle lifecycle) implements Result {
     public Cancelled {
-      java.util.Objects.requireNonNull(lifecycle);
+      Objects.requireNonNull(lifecycle);
     }
   }
 
   public record DrainTimeout(Evidence evidence, Lifecycle lifecycle) implements Result {
     public DrainTimeout {
-      java.util.Objects.requireNonNull(lifecycle);
+      Objects.requireNonNull(lifecycle);
     }
   }
 
@@ -162,13 +167,16 @@ public final class ProcessRunner {
 
   private record Capture(IOException error, boolean exceeded) {}
 
+  private record CapturedStreams(Capture out, Capture err) {}
+
   static final int DESCENDANT_LIMIT = 256;
+  private static final long EXIT_POLL_MILLIS = 25;
   private static final long DRAIN_SECONDS = 2;
   private static final long CLEANUP_SECONDS = 3;
   private final int limit;
   private final Bytes stdout = new Bytes();
   private final Bytes stderr = new Bytes();
-  private final java.util.Set<ProcessHandle> descendants = new java.util.HashSet<>();
+  private final Set<ProcessHandle> descendants = new HashSet<>();
   private Process process;
   private boolean cancelled;
   private boolean started;
@@ -202,9 +210,9 @@ public final class ProcessRunner {
     if (limit < 1 || cleanupNanos < 1)
       throw new IllegalArgumentException("limits must be positive");
     this.limit = limit;
-    this.launcher = java.util.Objects.requireNonNull(launcher);
+    this.launcher = Objects.requireNonNull(launcher);
     this.cleanupNanos = cleanupNanos;
-    this.children = java.util.Objects.requireNonNull(children);
+    this.children = Objects.requireNonNull(children);
   }
 
   /** Requests termination; completion is reported only by the result of run. */
@@ -244,10 +252,10 @@ public final class ProcessRunner {
   private void terminate() {
     observeDescendants();
     Process current;
-    java.util.List<ProcessHandle> children;
+    List<ProcessHandle> children;
     synchronized (this) {
       current = process;
-      children = java.util.List.copyOf(descendants);
+      children = List.copyOf(descendants);
     }
     for (var child : children) {
       try {
@@ -270,9 +278,7 @@ public final class ProcessRunner {
   }
 
   private synchronized Lifecycle lifecycle() {
-    if (process == null)
-      return new Lifecycle(
-          Launch.NOT_LAUNCHED, DirectTermination.NOT_APPLICABLE, Descendants.NOT_APPLICABLE, false);
+    if (process == null) return Lifecycle.notLaunched();
     boolean alive = descendantObservationFailed;
     for (var child : descendants) {
       try {
@@ -309,40 +315,18 @@ public final class ProcessRunner {
    * limit, so what it has seen is a prefix of the captured stdout.
    */
   Result run(Invocation invocation, Consumer<byte[]> stdoutTap) {
-    IOException setupFailure = null;
-    synchronized (this) {
-      if (started) throw new IllegalStateException("runner already used");
-      started = true;
-      if (cancelled) return new Cancelled(evidence(OptionalInt.empty()), lifecycle());
-    }
+    if (!claimRun()) return new Cancelled(evidence(OptionalInt.empty()), lifecycle());
     var engine = invocation.engine();
+    IOException setupFailure;
+    // Once launch starts, cancellation waits for registration and the stdin close attempt.
     synchronized (this) {
       if (cancelled) return new Cancelled(evidence(OptionalInt.empty()), lifecycle());
-      var command = new ArrayList<String>();
-      command.add(invocation.executable().toString());
-      command.addAll(invocation.arguments());
       try {
-        var builder = new ProcessBuilder(command).directory(invocation.directory().toFile());
-        if (engine != null) {
-          builder.environment().clear();
-          builder.environment().putAll(engine.environment());
-        }
-        process = launcher.start(builder);
-        // The registry ends the process if Studio quits mid-run. It drops the entry itself once the
-        // process exits, so the runner has nothing to deregister, and a process whose exit is
-        // never confirmed stays registered for quit to stop.
-        children.register(
-            String.valueOf(invocation.executable().getFileName()),
-            process,
-            ChildProcesses.StopStrategy.closeInput());
+        startProcess(invocation, engine);
       } catch (IOException e) {
         return new StartupFailure(e, lifecycle());
       }
-      try {
-        process.getOutputStream().close();
-      } catch (IOException e) {
-        setupFailure = e;
-      }
+      setupFailure = closeStdin();
     }
     var threads =
         Executors.newFixedThreadPool(
@@ -354,115 +338,168 @@ public final class ProcessRunner {
             });
     Future<Capture> out = threads.submit(() -> read(process.getInputStream(), stdout, stdoutTap));
     Future<Capture> err = threads.submit(() -> read(process.getErrorStream(), stderr, null));
-    OptionalInt exit = OptionalInt.empty();
-    boolean interrupted = false;
-    Exception failure = setupFailure;
-    boolean drainTimeout = false;
-    Capture outResult = null;
-    Capture errResult = null;
+    var wait = new ProcessWait();
     try {
-      if (setupFailure != null) terminate();
-      while (failure == null) {
-        synchronized (this) {
-          if (cancelled || readerStop) break;
-        }
-        observeDescendants();
-        synchronized (this) {
-          if (cancelled || readerStop) break;
-        }
-        try {
-          if (process.waitFor(25, TimeUnit.MILLISECONDS)) break;
-        } catch (RuntimeException e) {
-          directObservationFailed = true;
-          failure = e;
-          break;
-        } catch (InterruptedException e) {
-          interrupted = true;
-          synchronized (this) {
-            cancelled = true;
-          }
-          break;
-        }
-      }
-      boolean stop;
-      synchronized (this) {
-        stop = cancelled || readerStop || failure != null;
-      }
-      if (stop) {
-        long deadline = System.nanoTime() + cleanupNanos;
-        do {
-          terminate();
-          try {
-            process.waitFor(25, TimeUnit.MILLISECONDS);
-          } catch (InterruptedException e) {
-            interrupted = true;
-          } catch (RuntimeException e) {
-            directObservationFailed = true;
-          }
-          if (!lifecycle().releaseBlocked()) break;
-        } while (System.nanoTime() < deadline);
-      }
-      observeDescendants();
-      try {
-        if (!process.isAlive()) exit = OptionalInt.of(process.exitValue());
-      } catch (RuntimeException e) {
-        directObservationFailed = true;
-      }
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(DRAIN_SECONDS);
-      try {
-        outResult = out.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-        errResult = err.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-      } catch (InterruptedException e) {
-        interrupted = true;
-        synchronized (this) {
-          cancelled = true;
-        }
-        long cleanupDeadline = System.nanoTime() + cleanupNanos;
-        do {
-          terminate();
-          try {
-            process.waitFor(25, TimeUnit.MILLISECONDS);
-          } catch (InterruptedException again) {
-            interrupted = true;
-          } catch (RuntimeException again) {
-            directObservationFailed = true;
-          }
-          if (!lifecycle().releaseBlocked()) break;
-        } while (System.nanoTime() < cleanupDeadline);
-      } catch (TimeoutException e) {
-        drainTimeout = true;
-      } catch (ExecutionException e) {
-        failure = e;
-      }
-      try {
-        if (!process.isAlive()) exit = OptionalInt.of(process.exitValue());
-      } catch (RuntimeException e) {
-        directObservationFailed = true;
-      }
-      Evidence evidence = evidence(exit);
-      Lifecycle lifecycle = lifecycle();
-      synchronized (this) {
-        if (cancelled) return new Cancelled(evidence, lifecycle);
-      }
-      if (failure != null) return new IoFailure(failure, evidence, lifecycle);
-      if (drainTimeout) return new DrainTimeout(evidence, lifecycle);
-      if (outResult.exceeded() || errResult.exceeded())
-        return new LimitExceeded(evidence, lifecycle);
-      if (outResult.error() != null) return new IoFailure(outResult.error(), evidence, lifecycle);
-      if (errResult.error() != null) return new IoFailure(errResult.error(), evidence, lifecycle);
-      try {
-        String textOut = decode(evidence.stdout());
-        String textErr = decode(evidence.stderr());
-        return exit.getAsInt() == 0
-            ? new Completed(textOut, textErr, lifecycle)
-            : new Nonzero(exit.getAsInt(), textOut, textErr, lifecycle);
-      } catch (CharacterCodingException e) {
-        return new InvalidUtf8(e, evidence, lifecycle);
-      }
+      return observeProcess(setupFailure, out, err, wait);
     } finally {
       out.cancel(true);
       err.cancel(true);
       threads.shutdownNow();
+      wait.restoreInterrupt();
+    }
+  }
+
+  private synchronized boolean claimRun() {
+    if (started) throw new IllegalStateException("runner already used");
+    started = true;
+    return !cancelled;
+  }
+
+  private void startProcess(Invocation invocation, Engine engine) throws IOException {
+    var command = new ArrayList<String>();
+    command.add(invocation.executable().toString());
+    command.addAll(invocation.arguments());
+    var builder = new ProcessBuilder(command).directory(invocation.directory().toFile());
+    if (engine != null) {
+      builder.environment().clear();
+      builder.environment().putAll(engine.environment());
+    }
+    process = launcher.start(builder);
+    // The registry owns deregistration on exit. If exit remains unconfirmed, quit can still
+    // try to stop the process.
+    children.register(
+        String.valueOf(invocation.executable().getFileName()),
+        process,
+        ChildProcesses.StopStrategy.closeInput());
+  }
+
+  private IOException closeStdin() {
+    try {
+      process.getOutputStream().close();
+      return null;
+    } catch (IOException e) {
+      return e;
+    }
+  }
+
+  private Result observeProcess(
+      IOException setupFailure, Future<Capture> out, Future<Capture> err, ProcessWait wait) {
+    Exception failure = setupFailure;
+    if (setupFailure == null) failure = wait.awaitExit();
+    else terminate();
+    if (stopping() || failure != null) wait.awaitTermination();
+    observeDescendants();
+    var exit = observedExit();
+    CapturedStreams captures = null;
+    boolean drainTimeout = false;
+    try {
+      captures = awaitDrains(out, err);
+    } catch (InterruptedException e) {
+      wait.cancelOnInterrupt();
+      wait.awaitTermination();
+    } catch (TimeoutException e) {
+      drainTimeout = true;
+    } catch (ExecutionException e) {
+      failure = e;
+    }
+    var exitAfterDrain = observedExit();
+    return capturedResult(
+        exitAfterDrain.isPresent() ? exitAfterDrain : exit, failure, drainTimeout, captures);
+  }
+
+  private synchronized boolean stopping() {
+    return cancelled || readerStop;
+  }
+
+  private OptionalInt observedExit() {
+    try {
+      if (!process.isAlive()) return OptionalInt.of(process.exitValue());
+    } catch (RuntimeException e) {
+      directObservationFailed = true;
+    }
+    return OptionalInt.empty();
+  }
+
+  private static CapturedStreams awaitDrains(Future<Capture> out, Future<Capture> err)
+      throws InterruptedException, ExecutionException, TimeoutException {
+    // Both drains share one deadline, even if waiting for stdout uses the entire allowance.
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(DRAIN_SECONDS);
+    return new CapturedStreams(
+        out.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS),
+        err.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS));
+  }
+
+  private Result capturedResult(
+      OptionalInt exit, Exception failure, boolean drainTimeout, CapturedStreams captures) {
+    Evidence evidence = evidence(exit);
+    Lifecycle lifecycle = lifecycle();
+    // Interruption can leave either drain unobserved. Cancellation wins before using its result.
+    synchronized (this) {
+      if (cancelled) return new Cancelled(evidence, lifecycle);
+    }
+    if (failure != null) return new IoFailure(failure, evidence, lifecycle);
+    if (drainTimeout) return new DrainTimeout(evidence, lifecycle);
+    if (captures.out().exceeded() || captures.err().exceeded())
+      return new LimitExceeded(evidence, lifecycle);
+    if (captures.out().error() != null)
+      return new IoFailure(captures.out().error(), evidence, lifecycle);
+    if (captures.err().error() != null)
+      return new IoFailure(captures.err().error(), evidence, lifecycle);
+    try {
+      String textOut = decode(evidence.stdout());
+      String textErr = decode(evidence.stderr());
+      return exit.getAsInt() == 0
+          ? new Completed(textOut, textErr, lifecycle)
+          : new Nonzero(exit.getAsInt(), textOut, textErr, lifecycle);
+    } catch (CharacterCodingException e) {
+      return new InvalidUtf8(e, evidence, lifecycle);
+    }
+  }
+
+  // Defer restoring interrupt status until cleanup and evidence capture have had their chance.
+  private final class ProcessWait {
+    private boolean interrupted;
+
+    private RuntimeException awaitExit() {
+      while (!stopping()) {
+        observeDescendants();
+        if (stopping()) break;
+        try {
+          if (process.waitFor(EXIT_POLL_MILLIS, TimeUnit.MILLISECONDS)) break;
+        } catch (RuntimeException e) {
+          directObservationFailed = true;
+          return e;
+        } catch (InterruptedException e) {
+          cancelOnInterrupt();
+          break;
+        }
+      }
+      return null;
+    }
+
+    private void awaitTermination() {
+      long deadline = System.nanoTime() + cleanupNanos;
+      do {
+        terminate();
+        try {
+          process.waitFor(EXIT_POLL_MILLIS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+          interrupted = true;
+        } catch (RuntimeException e) {
+          directObservationFailed = true;
+        }
+        if (!lifecycle().releaseBlocked()) return;
+      } while (System.nanoTime() < deadline);
+    }
+
+    private void cancelOnInterrupt() {
+      interrupted = true;
+      synchronized (ProcessRunner.this) {
+        cancelled = true;
+      }
+    }
+
+    private void restoreInterrupt() {
       if (interrupted) Thread.currentThread().interrupt();
     }
   }
@@ -482,7 +519,7 @@ public final class ProcessRunner {
             terminate();
             return new Capture(null, true);
           }
-          if (tap != null) tap.accept(java.util.Arrays.copyOf(buffer, count));
+          if (tap != null) tap.accept(Arrays.copyOf(buffer, count));
         } else if (!process.isAlive()) {
           // Recheck after observing exit: the process may have written since the first check.
           if (input.available() == 0) break;

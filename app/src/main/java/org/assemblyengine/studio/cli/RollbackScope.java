@@ -2,9 +2,11 @@ package org.assemblyengine.studio.cli;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.function.Function;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
@@ -76,42 +78,21 @@ public record RollbackScope(List<Stage> stages, boolean complete) {
       MutationArtifactInspection.Receipt metadata,
       List<ReceiptStoreInspection.Receipt> receipts,
       Function<String, OptionalLong> cells) {
-    String plan = metadata.planId();
-    String server =
-        receipts.stream()
-            .filter(r -> r.id().equals(receipt))
-            .map(ReceiptStoreInspection.Receipt::server)
-            .findFirst()
-            .orElse(metadata.originalServer());
-    var ofPlan =
-        receipts.stream()
-            .filter(r ->
-                r.kind().equals("apply")
-                    && r.planId().equals(plan)
-                    && r.server().equals(server)
-                    && r.stage().isPresent())
-            .toList();
+    var ofPlan = planStages(receipts, receipt, metadata);
     var done =
         ofPlan.stream()
             .filter(r -> r.state().equals("done"))
             .sorted(
-                java.util.Comparator.comparingLong(
+                Comparator.comparingLong(
                         (ReceiptStoreInspection.Receipt r) -> r.stage().orElseThrow())
                     .reversed())
             .toList();
+    var reversals = completedReversals(receipts);
+    long last = done.isEmpty() ? -1 : done.getFirst().stage().orElseThrow();
+    var settled = settledStages(ofPlan, last);
     var stages = new ArrayList<Stage>();
     var active = new HashSet<Long>();
-    var settled = new HashSet<Long>();
-    var reversals = new HashSet<String>();
-    for (var r : receipts)
-      if (r.kind().equals("rollback") && r.state().equals("done")) reversals.add(r.rollsBack());
-    long last = done.isEmpty() ? -1 : done.getFirst().stage().orElseThrow();
     boolean complete = !done.isEmpty();
-    for (var r : ofPlan) {
-      long stage = r.stage().orElseThrow();
-      if (stage <= last && (r.state().equals("done") || r.state().equals("rolled_back")))
-        settled.add(stage);
-    }
     for (var r : done) {
       stages.add(new Stage(r.id(), r.stage(), cells.apply(r.id())));
       if (!active.add(r.stage().orElseThrow())
@@ -119,7 +100,42 @@ public record RollbackScope(List<Stage> stages, boolean complete) {
           || reversals.contains(r.id())) complete = false;
     }
     // Every stage through the last active one needs a record, including stages already reversed.
-    complete &= settled.size() - 1L == last;
-    return new RollbackScope(stages, complete);
+    return new RollbackScope(stages, complete && settled.size() - 1L == last);
+  }
+
+  private static List<ReceiptStoreInspection.Receipt> planStages(
+      List<ReceiptStoreInspection.Receipt> receipts,
+      String receipt,
+      MutationArtifactInspection.Receipt metadata) {
+    String server =
+        receipts.stream()
+            .filter(r -> r.id().equals(receipt))
+            .map(ReceiptStoreInspection.Receipt::server)
+            .findFirst()
+            .orElse(metadata.originalServer());
+    return receipts.stream()
+        .filter(r ->
+            r.kind().equals("apply")
+                && r.planId().equals(metadata.planId())
+                && r.server().equals(server)
+                && r.stage().isPresent())
+        .toList();
+  }
+
+  private static Set<String> completedReversals(List<ReceiptStoreInspection.Receipt> receipts) {
+    var reversals = new HashSet<String>();
+    for (var r : receipts)
+      if (r.kind().equals("rollback") && r.state().equals("done")) reversals.add(r.rollsBack());
+    return reversals;
+  }
+
+  private static Set<Long> settledStages(List<ReceiptStoreInspection.Receipt> ofPlan, long last) {
+    var settled = new HashSet<Long>();
+    for (var r : ofPlan) {
+      long stage = r.stage().orElseThrow();
+      if (stage <= last && (r.state().equals("done") || r.state().equals("rolled_back")))
+        settled.add(stage);
+    }
+    return settled;
   }
 }

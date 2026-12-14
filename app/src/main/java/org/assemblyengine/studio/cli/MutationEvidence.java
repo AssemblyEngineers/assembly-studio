@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
@@ -12,7 +14,9 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
+import java.util.stream.LongStream;
 import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
 import org.assemblyengine.studio.artifacts.OwnershipIndexInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
@@ -62,80 +66,115 @@ public final class MutationEvidence {
     if (review == null || outcome == null) return unknown(observed, "Command result is missing");
     try {
       var before = inventory(review.site());
-      var store = ReceiptStoreInspection.inspect(review.site());
-      var accepted = store.acceptedReceipts().orElse(null);
-      OwnershipIndexInspection.Result index =
-          accepted == null ? null : OwnershipIndexInspection.inspect(review.site(), accepted);
-      var baseline = byId(review.receiptStore().receipts());
-      var current = byId(store.receipts());
-      var baselineFiles = receiptFiles(review.receiptFileFingerprints());
-      var currentFiles = receiptFiles(before);
-      var added = new ArrayList<String>();
-      var changed = new ArrayList<String>();
-      for (String id : currentFiles.keySet()) if (!baselineFiles.containsKey(id)) added.add(id);
-      for (var entry : baselineFiles.entrySet())
-        if (!entry.getValue().equals(currentFiles.get(entry.getKey()))) changed.add(entry.getKey());
-      var matches = new ArrayList<Match>();
-      MutationEvents.Evidence events = outcome.reportedEvents();
-      boolean usable =
-          accepted != null
-              && !store.pendingIndex()
-              && store.reconciliation().isEmpty()
-              && index != null
-              && index.status() == OwnershipIndexInspection.Status.RECORDED;
-      if (events != null) {
-        if (events.reportedStages().size() > MAX_EVENTS)
-          return unknown(observed, "Event inspection limit");
-        for (var stage : events.reportedStages())
-          matches.add(
-              match(
-                  review,
-                  baseline,
-                  current,
-                  usable,
-                  stage.receiptId(),
-                  stage.rollsBack(),
-                  stage.stage(),
-                  stage.cells()));
-        var terminal = events.reportedTerminal();
-        if (terminal != null && terminal.receiptId() != null)
-          matches.add(
-              match(
-                  review,
-                  baseline,
-                  current,
-                  usable,
-                  terminal.receiptId(),
-                  terminal.rollsBack(),
-                  null,
-                  terminal.cells()));
-      }
+      var saved = SavedReceipts.read(review.site());
+      var changes = ReceiptChanges.between(review.receiptFileFingerprints(), before);
+      var events = outcome.reportedEvents();
+      if (events != null && events.reportedStages().size() > MAX_EVENTS)
+        return unknown(observed, "Event inspection limit");
+      var matches = matchEvents(review, saved, events);
+
+      // Use both fingerprints to reject an observation assembled across a concurrent disk change.
       hook.run();
       if (!before.equals(inventory(review.site())))
         return unknown(observed, "Saved files changed while being read");
-      Status status = Status.UNKNOWN;
-      if (matches.stream().anyMatch(m -> m.status() == Status.MISMATCH)) status = Status.MISMATCH;
-      else if (usable
-          && outcome.status() == MutationOutcome.Status.REPORTED_SUCCESS
-          && events != null
-          && events.status() == MutationEvents.Status.COMPLETE_SUCCESS
-          && !matches.isEmpty()
-          && matches.stream().allMatch(m -> m.status() == Status.CONSISTENT)) {
-        status = matchesScope(review, events) ? Status.CONSISTENT : Status.MISMATCH;
-      }
-      String reason =
-          switch (status) {
-            case CONSISTENT ->
-                "The engine reported completion and its report matches the saved files. This does not prove the current world state or who created the files.";
-            case MISMATCH ->
-                "The engine report differs from the saved files. This does not prove the current world state or who created the files.";
-            case UNKNOWN ->
-                "Some saved results could not be read. They cannot prove the current world state or who created the files.";
-          };
-      return new Result(observed, status, reason, store, index, matches, added, changed);
+
+      var status = classify(review, outcome, saved.usable(), matches);
+      return new Result(
+          observed,
+          status,
+          reason(status),
+          saved.store(),
+          saved.index(),
+          matches,
+          changes.added(),
+          changes.changed());
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
       return unknown(observed, "Could not read saved results within the file limits");
     }
+  }
+
+  private record SavedReceipts(
+      ReceiptStoreInspection.Result store, OwnershipIndexInspection.Result index) {
+    static SavedReceipts read(Path site) {
+      var store = ReceiptStoreInspection.inspect(site);
+      var index =
+          store
+              .acceptedReceipts()
+              .map(accepted -> OwnershipIndexInspection.inspect(site, accepted));
+      return new SavedReceipts(store, index.orElse(null));
+    }
+
+    boolean usable() {
+      return !store.pendingIndex()
+          && store.reconciliation().isEmpty()
+          && index != null
+          && index.status() == OwnershipIndexInspection.Status.RECORDED;
+    }
+  }
+
+  private record ReceiptChanges(List<String> added, List<String> changed) {
+    static ReceiptChanges between(Map<String, String> before, Map<String, String> after) {
+      var baseline = receiptFiles(before);
+      var current = receiptFiles(after);
+      var added = current.keySet().stream().filter(id -> !baseline.containsKey(id)).toList();
+      // A deleted receipt has changed too. Fingerprints still work when metadata is unreadable.
+      var changed =
+          baseline.entrySet().stream()
+              .filter(entry -> !entry.getValue().equals(current.get(entry.getKey())))
+              .map(Map.Entry::getKey)
+              .toList();
+      return new ReceiptChanges(added, changed);
+    }
+  }
+
+  private static List<Match> matchEvents(
+      MutationReview review, SavedReceipts saved, MutationEvents.Evidence events) {
+    if (events == null) return List.of();
+    var matcher =
+        new ReceiptMatcher(
+            review,
+            byId(review.receiptStore().receipts()),
+            byId(saved.store().receipts()),
+            saved.usable());
+    var matches = new ArrayList<Match>();
+    for (var stage : events.reportedStages())
+      matches.add(
+          matcher.match(
+              new ReceiptEvent(
+                  stage.receiptId(), stage.rollsBack(), stage.stage(), stage.cells())));
+    var terminal = events.reportedTerminal();
+    if (terminal != null && terminal.receiptId() != null)
+      matches.add(
+          matcher.match(
+              new ReceiptEvent(
+                  terminal.receiptId(), terminal.rollsBack(), null, terminal.cells())));
+    return matches;
+  }
+
+  private static Status classify(
+      MutationReview review, MutationOutcome.Result outcome, boolean usable, List<Match> matches) {
+    if (matches.stream().anyMatch(match -> match.status() == Status.MISMATCH))
+      return Status.MISMATCH;
+    var events = outcome.reportedEvents();
+    if (usable
+        && outcome.status() == MutationOutcome.Status.REPORTED_SUCCESS
+        && events != null
+        && events.status() == MutationEvents.Status.COMPLETE_SUCCESS
+        && !matches.isEmpty()
+        && matches.stream().allMatch(match -> match.status() == Status.CONSISTENT))
+      return matchesScope(review, events) ? Status.CONSISTENT : Status.MISMATCH;
+    return Status.UNKNOWN;
+  }
+
+  private static String reason(Status status) {
+    return switch (status) {
+      case CONSISTENT ->
+          "The engine reported completion and its report matches the saved files. This does not prove the current world state or who created the files.";
+      case MISMATCH ->
+          "The engine report differs from the saved files. This does not prove the current world state or who created the files.";
+      case UNKNOWN ->
+          "Some saved results could not be read. They cannot prove the current world state or who created the files.";
+    };
   }
 
   private static boolean matchesScope(MutationReview review, MutationEvents.Evidence events) {
@@ -151,10 +190,7 @@ public final class MutationEvidence {
               stages.stream()
                   .map(MutationEvents.Stage::stage)
                   .toList()
-                  .equals(
-                      java.util.stream.LongStream.range(staged.pending(), staged.stages())
-                          .boxed()
-                          .toList());
+                  .equals(LongStream.range(staged.pending(), staged.stages()).boxed().toList());
           case DryRunScope.Unknown ignored -> false;
         };
       }
@@ -170,56 +206,85 @@ public final class MutationEvidence {
     };
   }
 
-  private static Match match(
+  private record ReceiptEvent(String id, String original, Long stage, Long cells) {
+    boolean agreesWithStage(ReceiptStoreInspection.Receipt stagedApply) {
+      return stage == null
+          || (stagedApply != null
+              && stagedApply.stage().isPresent()
+              && stagedApply.stage().getAsLong() == stage);
+    }
+  }
+
+  private record ReceiptExpectation(boolean apply, String plan, String server, String dimension) {
+    static ReceiptExpectation of(MutationReview review) {
+      if (review.mode() == MutationReview.Mode.APPLY)
+        return new ReceiptExpectation(
+            true,
+            review.artifact(),
+            review.server().name(),
+            review.planMetadata().orElseThrow().dimension());
+      var receipt = review.receiptMetadata().orElseThrow();
+      return new ReceiptExpectation(
+          false, receipt.planId(), review.server().name(), receipt.dimension());
+    }
+
+    boolean agreesWith(ReceiptStoreInspection.Receipt receipt, String original) {
+      return receipt.kind().equals(apply ? "apply" : "rollback")
+          && receipt.state().equals("done")
+          && receipt.hasIndex()
+          && receipt.planId().equals(plan)
+          && receipt.server().equals(server)
+          && receipt.dimension().equals(dimension)
+          && (apply || Objects.equals(original, receipt.rollsBack()));
+    }
+  }
+
+  private record ReceiptMatcher(
       MutationReview review,
       Map<String, ReceiptStoreInspection.Receipt> baseline,
       Map<String, ReceiptStoreInspection.Receipt> current,
-      boolean usable,
-      String id,
-      String original,
-      Long stage,
-      Long cells) {
-    if (!usable) return new Match(id, Status.UNKNOWN, "Store or index unavailable");
-    var receipt = current.get(id);
-    if (baseline.containsKey(id))
-      return new Match(id, Status.MISMATCH, "Receipt existed before the run");
-    if (receipt == null) return new Match(id, Status.MISMATCH, "Reported receipt is absent");
-    boolean apply = review.mode() == MutationReview.Mode.APPLY;
-    String plan = apply ? review.artifact() : review.receiptMetadata().orElseThrow().planId();
-    String dimension =
-        apply
-            ? review.planMetadata().orElseThrow().dimension()
-            : review.receiptMetadata().orElseThrow().dimension();
-    if (!receipt.kind().equals(apply ? "apply" : "rollback")
-        || !receipt.state().equals("done")
-        || !receipt.hasIndex()
-        || !receipt.planId().equals(plan)
-        || !receipt.server().equals(review.server().name())
-        || !receipt.dimension().equals(dimension)
-        || (!apply && !java.util.Objects.equals(original, receipt.rollsBack())))
-      return new Match(id, Status.MISMATCH, "Receipt metadata differs from the event or review");
-    if (stage != null) {
-      var staged = apply ? receipt : current.get(original);
-      if (staged == null || staged.stage().isEmpty() || staged.stage().getAsLong() != stage)
+      boolean usable) {
+    Match match(ReceiptEvent event) {
+      String id = event.id();
+      if (!usable) return new Match(id, Status.UNKNOWN, "Store or index unavailable");
+      var receipt = current.get(id);
+      if (baseline.containsKey(id))
+        return new Match(id, Status.MISMATCH, "Receipt existed before the run");
+      if (receipt == null) return new Match(id, Status.MISMATCH, "Reported receipt is absent");
+      var expected = ReceiptExpectation.of(review);
+      if (!expected.agreesWith(receipt, event.original()))
+        return new Match(id, Status.MISMATCH, "Receipt metadata differs from the event or review");
+      var original = expected.apply() ? null : current.get(event.original());
+      if (!event.agreesWithStage(expected.apply() ? receipt : original))
         return new Match(id, Status.MISMATCH, "Stage differs from the recorded apply");
-    }
-    if (!apply) {
-      var target = current.get(original);
-      if (target == null || !target.state().equals("rolled_back") || !target.hasIndex())
+      if (!expected.apply() && !isReversed(original))
         return new Match(
             id, Status.MISMATCH, "Original apply is not recorded as rolled back and indexed");
+      var metadata = MutationArtifactInspection.receipt(review.site(), id);
+      if (!metadata.available())
+        return new Match(id, Status.UNKNOWN, "Request cell count unavailable");
+      return matchCells(event, receipt, metadata.metadata());
     }
-    var metadata = MutationArtifactInspection.receipt(review.site(), id);
-    if (!metadata.available())
-      return new Match(id, Status.UNKNOWN, "Request cell count unavailable");
-    if (metadata.metadata().cells().isEmpty()) {
+
+    private static boolean isReversed(ReceiptStoreInspection.Receipt original) {
+      return original != null && original.state().equals("rolled_back") && original.hasIndex();
+    }
+  }
+
+  private static Match matchCells(
+      ReceiptEvent event,
+      ReceiptStoreInspection.Receipt receipt,
+      MutationArtifactInspection.Receipt metadata) {
+    String id = event.id();
+    Long cells = event.cells();
+    if (metadata.cells().isEmpty()) {
       if (!receipt.hasRequest() && cells != null && cells == 0)
         return new Match(id, Status.CONSISTENT, "Index-only receipt reports zero request cells");
       if (!receipt.hasRequest() && cells != null)
         return new Match(id, Status.MISMATCH, "Index-only receipt reports nonzero request cells");
       return new Match(id, Status.UNKNOWN, "Request cell count unavailable");
     }
-    if (cells == null || metadata.metadata().cells().getAsLong() != cells)
+    if (cells == null || metadata.cells().getAsLong() != cells)
       return new Match(id, Status.MISMATCH, "Request cell count differs from the event");
     return new Match(id, Status.CONSISTENT, "Event and local records agree");
   }
@@ -266,9 +331,8 @@ public final class MutationEvidence {
     if (depth > 64 || out.size() >= MAX_ENTRIES || Files.isSymbolicLink(path))
       throw new IOException();
     try {
-      Files.readAttributes(
-          path, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-    } catch (java.nio.file.NoSuchFileException e) {
+      Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    } catch (NoSuchFileException e) {
       return;
     }
     String key = root.relativize(path).toString();

@@ -55,85 +55,41 @@ public final class MutationOutcome {
     }
 
     var process = observation.process();
-    if (process.lifecycle().releaseBlocked()) {
-      String output;
-      OptionalInt exit;
-      if (process instanceof ProcessRunner.Completed completed) {
-        output = completed.stdout();
-        exit = OptionalInt.of(0);
-      } else if (process instanceof ProcessRunner.Nonzero nonzero) {
-        output = nonzero.stdout();
-        exit = OptionalInt.of(nonzero.exitCode());
-      } else {
-        var raw = CommandSupport.evidence(process);
-        output = validUtf8Prefix(raw.stdout());
-        exit = raw.exitCode();
-      }
-      return result(
-          Status.TERMINATION_UNCONFIRMED,
-          Completeness.PARTIAL,
-          parse(output, exit, false, mode, inputFullId, server));
-    }
     if (process instanceof ProcessRunner.StartupFailure) {
       return result(Status.STARTUP_FAILURE, Completeness.NONE, null);
     }
-    if (process instanceof ProcessRunner.Completed completed) {
-      return reported(
-          completed.stdout(), OptionalInt.of(0), true, Status.UNKNOWN, mode, inputFullId, server);
-    }
-    if (process instanceof ProcessRunner.Nonzero nonzero) {
-      return reported(
-          nonzero.stdout(),
-          OptionalInt.of(nonzero.exitCode()),
-          true,
-          Status.UNKNOWN,
-          mode,
-          inputFullId,
-          server);
-    }
-
-    ProcessRunner.Evidence raw;
-    Status failureStatus;
-    if (process instanceof ProcessRunner.InvalidUtf8 invalid) {
-      raw = invalid.evidence();
-      failureStatus = Status.INVALID_UTF8;
-    } else if (process instanceof ProcessRunner.Cancelled cancelled) {
-      raw = cancelled.evidence();
-      failureStatus = Status.INTERRUPTED;
-    } else if (process instanceof ProcessRunner.LimitExceeded limited) {
-      raw = limited.evidence();
-      failureStatus = Status.LIMITED;
-    } else if (process instanceof ProcessRunner.DrainTimeout timeout) {
-      raw = timeout.evidence();
-      failureStatus = Status.DRAIN_TIMEOUT;
-    } else if (process instanceof ProcessRunner.IoFailure io) {
-      raw = io.evidence();
-      failureStatus = Status.IO_FAILURE;
-    } else {
-      return result(Status.UNKNOWN, Completeness.NONE, null);
-    }
-
-    String prefix = validUtf8Prefix(raw.stdout());
-    MutationEvents.Evidence events =
-        parse(prefix, raw.exitCode(), false, mode, inputFullId, server);
-    return result(failureStatus, Completeness.PARTIAL, events);
+    var output = CapturedOutput.from(process);
+    if (process.lifecycle().releaseBlocked())
+      return result(
+          Status.TERMINATION_UNCONFIRMED,
+          Completeness.PARTIAL,
+          output.parse(mode, inputFullId, server, false));
+    if (process instanceof ProcessRunner.Completed || process instanceof ProcessRunner.Nonzero)
+      return reported(output.parse(mode, inputFullId, server, true), mode);
+    return result(
+        captureFailure(process),
+        Completeness.PARTIAL,
+        output.parse(mode, inputFullId, server, false));
   }
 
-  private static Result reported(
-      String stdout,
-      OptionalInt exit,
-      boolean captureComplete,
-      Status fallback,
-      MutationReview.Mode mode,
-      String inputFullId,
-      String server) {
-    var events = parse(stdout, exit, captureComplete, mode, inputFullId, server);
+  private static Status captureFailure(ProcessRunner.Result process) {
+    return switch (process) {
+      case ProcessRunner.InvalidUtf8 ignored -> Status.INVALID_UTF8;
+      case ProcessRunner.Cancelled ignored -> Status.INTERRUPTED;
+      case ProcessRunner.LimitExceeded ignored -> Status.LIMITED;
+      case ProcessRunner.DrainTimeout ignored -> Status.DRAIN_TIMEOUT;
+      case ProcessRunner.IoFailure ignored -> Status.IO_FAILURE;
+      default -> Status.UNKNOWN;
+    };
+  }
+
+  private static Result reported(MutationEvents.Evidence events, MutationReview.Mode mode) {
     Status status =
         switch (events.status()) {
           case COMPLETE_SUCCESS -> Status.REPORTED_SUCCESS;
           case REFUSED -> Status.REPORTED_REFUSAL;
           case FAULT -> Status.REPORTED_FAULT;
-          case INCOMPLETE -> fallback;
+          case INCOMPLETE -> Status.UNKNOWN;
         };
     var completeness =
         events.status() == MutationEvents.Status.INCOMPLETE
@@ -145,14 +101,24 @@ public final class MutationOutcome {
     return result(status, completeness, events);
   }
 
-  private static MutationEvents.Evidence parse(
-      String stdout,
-      OptionalInt exit,
-      boolean captureComplete,
-      MutationReview.Mode mode,
-      String inputFullId,
-      String server) {
-    return MutationEvents.parse(stdout, exit, mode, inputFullId, server, captureComplete);
+  private record CapturedOutput(String stdout, OptionalInt exit) {
+    static CapturedOutput from(ProcessRunner.Result process) {
+      return switch (process) {
+        case ProcessRunner.Completed completed ->
+            new CapturedOutput(completed.stdout(), OptionalInt.of(0));
+        case ProcessRunner.Nonzero nonzero ->
+            new CapturedOutput(nonzero.stdout(), OptionalInt.of(nonzero.exitCode()));
+        default -> {
+          var raw = CommandSupport.evidence(process);
+          yield new CapturedOutput(validUtf8Prefix(raw.stdout()), raw.exitCode());
+        }
+      };
+    }
+
+    MutationEvents.Evidence parse(
+        MutationReview.Mode mode, String inputFullId, String server, boolean complete) {
+      return MutationEvents.parse(stdout, exit, mode, inputFullId, server, complete);
+    }
   }
 
   private static String validUtf8Prefix(byte[] bytes) {

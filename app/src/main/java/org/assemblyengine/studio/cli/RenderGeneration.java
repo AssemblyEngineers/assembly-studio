@@ -2,6 +2,7 @@ package org.assemblyengine.studio.cli;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
 
@@ -9,7 +10,7 @@ import javax.swing.SwingUtilities;
 public final class RenderGeneration {
   public record Outcome(CommandReport report, boolean rendered) {
     public Outcome {
-      java.util.Objects.requireNonNull(report);
+      Objects.requireNonNull(report);
       if (rendered
           && (report.lifecycle().launch() != ProcessRunner.Launch.LAUNCHED
               || report.lifecycle().releaseBlocked()))
@@ -145,6 +146,10 @@ public final class RenderGeneration {
       throw new IllegalArgumentException("view must be a valid name.");
     if (image == null || !List.of("change", "before", "after").contains(image))
       throw new IllegalArgumentException("image must be change, before or after.");
+    validateArchivePath(assets);
+  }
+
+  private static void validateArchivePath(String assets) {
     // The engine resolves a relative path against the site and takes an absolute one as it is, so a
     // chosen archive outside the site needs no copy.
     if (assets == null

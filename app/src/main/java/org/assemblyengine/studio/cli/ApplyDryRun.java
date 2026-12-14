@@ -1,9 +1,11 @@
 package org.assemblyengine.studio.cli;
 
+import java.net.URI;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.OptionalInt;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.PlanInspection;
 
 /** Runs only the fixed apply dry-run command; it does not authorize apply. */
 public final class ApplyDryRun {
@@ -40,9 +42,17 @@ public final class ApplyDryRun {
   }
 
   public CommandReport run(Invocation invocation) {
+    String error = validateInvocation(invocation);
+    if (error != null) return invalid(error);
+    var args = invocation.arguments();
+    var observation = DryRunObservation.before(invocation.directory(), args.get(5), args.get(2));
+    return CommandSupport.report(runner.run(invocation), observation::report);
+  }
+
+  private static String validateInvocation(Invocation invocation) {
     if (SwingUtilities.isEventDispatchThread())
-      return invalid("run must not execute on the event dispatch thread.");
-    if (invocation == null) return invalid("Choose a command before running.");
+      return "run must not execute on the event dispatch thread.";
+    if (invocation == null) return "Choose a command before running.";
     var args = invocation.arguments();
     if (args.size() != 8
         || !args.get(0).equals("--json")
@@ -50,83 +60,90 @@ public final class ApplyDryRun {
         || !args.get(3).equals("--dry-run")
         || !args.get(4).equals("--server")
         || !args.get(6).equals("--servers"))
-      return invalid("arguments must match the fixed apply dry-run command.");
+      return "arguments must match the fixed apply dry-run command.";
     try {
       ApplyDryRunEvents.validatePlan(args.get(2));
       ApplyDryRunEvents.validateServer(args.get(5));
-      if (!Path.of(args.get(7)).isAbsolute())
-        return invalid("configuration path must be absolute.");
+      if (!Path.of(args.get(7)).isAbsolute()) return "configuration path must be absolute.";
     } catch (IllegalArgumentException e) {
-      return invalid("invalid plan prefix, server name, or configuration path.");
+      return "invalid plan prefix, server name, or configuration path.";
     }
-    String pathError = CommandSupport.validatePaths(invocation);
-    if (pathError != null) return invalid(pathError);
-    String requested = args.get(2);
-    String plan = requested;
-    if (requested.length() < 18) {
+    return CommandSupport.validatePaths(invocation);
+  }
+
+  private record DryRunObservation(
+      Path site, String server, String requestedPlan, String reviewedPlan, DryRunScope scope) {
+    static DryRunObservation before(Path site, String server, String requestedPlan) {
+      String plan = resolvePlan(site, requestedPlan);
+      return new DryRunObservation(
+          site, server, requestedPlan, plan, DryRunScope.of(site, plan, server));
+    }
+
+    private static String resolvePlan(Path site, String requested) {
+      if (requested.length() >= 18) return requested;
       var matches =
-          org.assemblyengine.studio.artifacts.PlanInspection.discover(invocation.directory())
-              .planIds()
-              .stream()
+          PlanInspection.discover(site).planIds().stream()
               .filter(id -> id.startsWith(requested))
               .limit(2)
               .toList();
-      plan = matches.size() == 1 ? matches.getFirst() : null;
+      return matches.size() == 1 ? matches.getFirst() : null;
     }
-    final String reviewedPlan = plan;
-    var before = DryRunScope.of(invocation.directory(), reviewedPlan, args.get(5));
-    var processResult = runner.run(invocation);
-    var report =
-        CommandSupport.report(
-            processResult,
-            (stdout, exit) -> {
-              var result = ApplyDryRunEvents.parse(stdout, exit, args.get(5), args.get(2));
-              var connectionFailure = connectionFailure(result);
-              String summary;
-              DryRunScope scope = null;
-              if (result instanceof ApplyDryRunEvents.Rehearsed done) {
-                var after = DryRunScope.of(invocation.directory(), done.planId(), args.get(5));
-                scope =
-                    done.planId().equals(reviewedPlan) && before.equals(after)
-                        ? before
-                        : new DryRunScope.Unknown();
-                summary = "Dry run completed: " + done.planId() + "; plan cells: " + done.cells();
-              } else if (result instanceof ApplyDryRunEvents.Refused refused) {
-                var text =
-                    new StringBuilder("Dry run refused: ")
-                        .append(refused.findings().size())
-                        .append(" findings.");
-                CommandSupport.appendFindings(text, refused.findings());
-                summary = text.toString();
-              } else if (result instanceof ApplyDryRunEvents.Failure failure)
-                summary = "Dry run failed (" + failure.kind() + "): " + failure.message();
-              else summary = "Invalid dry run event stream.";
-              return new CommandReport(
-                  summary + CommandSupport.exitSuffix(OptionalInt.of(exit)),
-                  stdout,
-                  "",
-                  ProcessRunner.Lifecycle.notLaunched(),
-                  result instanceof ApplyDryRunEvents.Rehearsed done
-                      ? new CommandReport.DryRun(done.cells())
-                      : connectionFailure,
-                  switch (result) {
-                    case ApplyDryRunEvents.Rehearsed done ->
-                        DryRunScope.passed(done.cells(), scope);
-                    case ApplyDryRunEvents.Refused ignored -> "The engine refused the dry run.";
-                    case ApplyDryRunEvents.Failure failure when connectionFailure != null ->
-                        connectionMessage(failure, args.get(5), connectionFailure);
-                    case ApplyDryRunEvents.Failure ignored -> "The dry run failed.";
-                    default -> "Studio could not read the dry run result.";
-                  });
-            });
-    return report;
+
+    CommandReport report(String stdout, int exit) {
+      var result = ApplyDryRunEvents.parse(stdout, exit, server, requestedPlan);
+      var connectionFailure = connectionFailure(result);
+      var summary = summary(result) + CommandSupport.exitSuffix(OptionalInt.of(exit));
+      return new CommandReport(
+          summary,
+          stdout,
+          "",
+          ProcessRunner.Lifecycle.notLaunched(),
+          result instanceof ApplyDryRunEvents.Rehearsed done
+              ? new CommandReport.DryRun(done.cells())
+              : connectionFailure,
+          switch (result) {
+            case ApplyDryRunEvents.Rehearsed done ->
+                DryRunScope.passed(done.cells(), confirmedScope(done));
+            case ApplyDryRunEvents.Refused ignored -> "The engine refused the dry run.";
+            case ApplyDryRunEvents.Failure failure when connectionFailure != null ->
+                connectionMessage(failure, server, connectionFailure);
+            case ApplyDryRunEvents.Failure ignored -> "The dry run failed.";
+            default -> "Studio could not read the dry run result.";
+          });
+    }
+
+    private DryRunScope confirmedScope(ApplyDryRunEvents.Rehearsed done) {
+      var after = DryRunScope.of(site, done.planId(), server);
+      // The stage claim is usable only when the resolved plan and its scope survived the run.
+      return done.planId().equals(reviewedPlan) && scope.equals(after)
+          ? scope
+          : new DryRunScope.Unknown();
+    }
+  }
+
+  private static String summary(ApplyDryRunEvents.Result result) {
+    return switch (result) {
+      case ApplyDryRunEvents.Rehearsed done ->
+          "Dry run completed: " + done.planId() + "; plan cells: " + done.cells();
+      case ApplyDryRunEvents.Refused refused -> {
+        var text =
+            new StringBuilder("Dry run refused: ")
+                .append(refused.findings().size())
+                .append(" findings.");
+        CommandSupport.appendFindings(text, refused.findings());
+        yield text.toString();
+      }
+      case ApplyDryRunEvents.Failure failure ->
+          "Dry run failed (" + failure.kind() + "): " + failure.message();
+      default -> "Invalid dry run event stream.";
+    };
   }
 
   private static String connectionMessage(
       ApplyDryRunEvents.Failure failure, String server, CommandReport.DryRunFailure reason) {
     String step = " during the dry run";
     try {
-      if ("/v1/info".equals(java.net.URI.create(failure.detail()).getPath()))
+      if ("/v1/info".equals(URI.create(failure.detail()).getPath()))
         step = " while getting server information";
     } catch (IllegalArgumentException ignored) {
       // The engine may report a file path instead of a URL.
