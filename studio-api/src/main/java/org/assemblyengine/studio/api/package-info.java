@@ -33,4 +33,7 @@
 /// ([Contributions.ElementPictures]), the kit file format behind Studio's grid editor
 /// ([Contributions.KitFormat]) and side on profiles ([ProfileSource#sideOn]). Each addition has a
 /// default, so a module built against 1.6.0 still loads.
+///
+/// Version 1.8.0 gives [Contributions.LevelRanges] the selected element's effective settings and a
+/// cancellation callback. Both methods have defaults for existing providers.
 package org.assemblyengine.studio.api;

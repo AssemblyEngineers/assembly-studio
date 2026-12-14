@@ -38,9 +38,9 @@ final class LockedModules {
   private static final int MAX_CONTENT = 64 << 20;
   private static final String STUDIO_ENTRY = "META-INF/assembly/studio.jar";
   private static final String SUPPORTED_API = StudioModule.API_VERSION;
-  // 1.7.0 only adds services with defaults, so a module built against 1.6.0 runs unchanged.
-  // Earlier versions changed what the host promised and are still refused.
-  private static final List<String> LOADABLE_APIS = List.of("1.6.0", SUPPORTED_API);
+  // The last two minor versions add default methods. A provider built against either
+  // earlier contract can keep answering the original callbacks.
+  private static final List<String> LOADABLE_APIS = List.of("1.6.0", "1.7.0", SUPPORTED_API);
   private static final String ID = "[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*";
   private static final String JAVA_NAME = "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*";
   private static final String LEVEL =

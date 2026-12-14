@@ -65,7 +65,7 @@ class TestExtensionContractTest {
       assertEquals("fixture.test.Entry", metadata.get("entry"));
       assertEquals(
           "fixture.test.authoring.Tools", Json.object(metadata.get("authoring")).get("entry"));
-      // The fixture stays on 1.6.0, which Studio 1.7.0 still loads, so it proves an older module
+      // The fixture stays on 1.6.0, which Studio still loads, so it proves an older module
       // runs.
       assertEquals(
           java.util.Map.of("api", "1.6.0", "entry", "fixture.test.studio.Studio"),

@@ -61,7 +61,7 @@ class LockedModulesTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"1.0.0", "1.1.0", "1.5.0", "1.8.0", "2.0.0"})
+  @ValueSource(strings = {"1.0.0", "1.1.0", "1.5.0", "1.9.0", "2.0.0"})
   void mismatchedApiHasNoExtractionAndReportsWhy(String version) throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Map<String, byte[]> entries = ExtensionFixtures.component(site);
@@ -75,12 +75,13 @@ class LockedModulesTest {
     var problem = result.notices().getFirst();
     assertFalse(problem.message().contains(version));
     assertTrue(problem.details().contains("Extension Studio API: " + version));
-    assertTrue(problem.details().contains("Studio supports: 1.6.0, " + StudioModule.API_VERSION));
+    assertTrue(
+        problem.details().contains("Studio supports: 1.6.0, 1.7.0, " + StudioModule.API_VERSION));
     assertFalse(Files.exists(temporary.resolve("cache")));
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"1.6.0", StudioModule.API_VERSION})
+  @ValueSource(strings = {"1.6.0", "1.7.0", StudioModule.API_VERSION})
   void aModuleBuiltAgainstAnAdditiveEarlierVersionStillLoads(String version) throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Map<String, byte[]> entries = ExtensionFixtures.component(site);

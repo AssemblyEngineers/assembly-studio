@@ -10,6 +10,7 @@ import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -20,9 +21,36 @@ import org.junit.jupiter.api.Test;
 
 class ApiContractTest {
   @Test
+  void levelSettingsKeepMembersAndSiteGroupsIndependentOfFurtherEdits() {
+    var values = new HashMap<>(Map.of("slope", "1/3"));
+    var groups = new HashMap<String, Map<String, String>>();
+    groups.put("terrain", values);
+    var settings = new Contributions.LevelSettings(Map.of("slope", "2"), groups);
+    values.clear();
+    groups.clear();
+    assertEquals(Map.of("slope", "2"), settings.members());
+    assertEquals(Map.of("slope", "1/3"), settings.groups().get("terrain"));
+    assertThrows(UnsupportedOperationException.class, settings.members()::clear);
+    assertThrows(UnsupportedOperationException.class, settings.groups().get("terrain")::clear);
+  }
+
+  @Test
+  void aLevelProviderCanStillAnswerTheOriginalCallback() {
+    Contributions.LevelRanges provider =
+        (address, footprint) -> Optional.of(new Contributions.LevelRange(4, 6));
+    var address =
+        new Jobs.Subject("path", "pads", java.util.OptionalInt.of(0), Optional.of("level"));
+    var settings = new Contributions.LevelSettings(Map.of(), Map.of());
+    assertEquals(
+        provider.levelRange(address, Optional.empty()),
+        provider.levelRange(address, Optional.empty(), settings));
+    provider.cancelLevelRange(address, Optional.empty());
+  }
+
+  @Test
   void levelOnePublishesNoWorldOrRawEngineCapabilities() throws Exception {
     assertEquals(1, StudioModule.API_LEVEL);
-    assertEquals("1.7.0", StudioModule.API_VERSION);
+    assertEquals("1.8.0", StudioModule.API_VERSION);
     List<Class<?>> published = publishedTypes();
     assertFalse(published.isEmpty());
     Set<String> forbidden =

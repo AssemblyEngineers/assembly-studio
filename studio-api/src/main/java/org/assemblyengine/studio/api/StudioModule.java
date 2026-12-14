@@ -7,7 +7,7 @@ public interface StudioModule extends AutoCloseable {
   int API_LEVEL = 1;
 
   /// The exact semantic version to declare as `studio.api` in `component.json`.
-  String API_VERSION = API_LEVEL + ".7.0";
+  String API_VERSION = API_LEVEL + ".8.0";
 
   void start(StudioContext context);
 

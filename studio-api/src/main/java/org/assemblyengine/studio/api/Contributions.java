@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.api;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Supplier;
 import javax.swing.JComponent;
@@ -95,6 +97,20 @@ public interface Contributions {
   /// The corners of a footprint not yet written to the design, at their lowest and highest X and Z.
   record Footprint(long minX, long minZ, long maxX, long maxZ) {}
 
+  /// Scalar values for one selected element and its component's site settings, from one Engine
+  /// revision. Members include explicit values, inherited values and defaults in that order of
+  /// precedence. Site groups are keyed first by group name, then by setting name. Integers use
+  /// decimal digits, numbers retain their exact spelling, and text values have no quotes. Missing
+  /// values and structured fields are omitted.
+  record LevelSettings(Map<String, String> members, Map<String, Map<String, String>> groups) {
+    public LevelSettings {
+      members = Map.copyOf(members);
+      var copy = new HashMap<String, Map<String, String>>();
+      groups.forEach((name, settings) -> copy.put(name, Map.copyOf(settings)));
+      groups = Map.copyOf(copy);
+    }
+  }
+
   /// Lets an extension say which levels a level setting can reach, so Studio refuses a pick outside
   /// them where it is made and says what is allowed. Studio asks on the EDT, so answer from what is
   /// already read and never wait. An ordinary level pick can briefly wait for a missing answer.
@@ -105,6 +121,18 @@ public interface Contributions {
     /// the check cannot be made. `address` is the level's own member and field; for a shape not yet
     /// written, its row is the one the shape will take and `footprint` holds its corners.
     Optional<ReachableLevels> levelRange(Jobs.Subject address, Optional<Footprint> footprint);
+
+    /// Answers with the effective settings for this selection. Studio calls the two-argument method
+    /// when it cannot establish a shared revision. A provider that requires settings can return
+    /// [UncheckedLevel] there. Schedule expensive work through [Background].
+    default Optional<ReachableLevels> levelRange(
+        Jobs.Subject address, Optional<Footprint> footprint, LevelSettings settings) {
+      return levelRange(address, footprint);
+    }
+
+    /// The picker stopped asking about this address and footprint. Drop any outstanding answer for
+    /// that request. A later pick can use the same coordinates.
+    default void cancelLevelRange(Jobs.Subject address, Optional<Footprint> footprint) {}
   }
 
   /// A palette action, optionally with a shortcut in Studio's portable key syntax. The unavailable

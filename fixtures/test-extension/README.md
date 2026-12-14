@@ -1,6 +1,6 @@
 # Test extension
 
-`fixture.test` exercises Inspector fields, settings, tool sessions and solvers. Its Studio module contributes a pane, toolbar, action, inspector section and overlay. The pane reports module start, action invocations and close. The checked-in component declares Studio API 1.6.0 and also loads in Studio 1.7.0.
+`fixture.test` exercises Inspector fields, settings, tool sessions and solvers. Its Studio module contributes a pane, toolbar, action, inspector section and overlay. The pane reports module start, action invocations and close. The checked-in component declares Studio API 1.6.0 and also loads in Studio 1.7.0 and 1.8.0.
 
 From the repository root, run `./gradlew :studio-testkit:check` to check the Studio module. To rebuild and relock, install the Engine runtime specified by `runtime.json` and run `./gradlew :app:testExtensionFixture`. Use `-PtestExtensionRuntime=/path/to/runtime` or set `AE_TEST_RUNTIME` to select the installation.
 
@@ -10,4 +10,4 @@ For a disposable rebuild, first run `./gradlew :studio-api:jar`, then use:
 python3 fixtures/test-extension/build.py --runtime /path/to/runtime --site /path/to/new-site
 ```
 
-The builder checks runtime hashes, compiles the three modules on separate classpaths and asks `ae component add` to write the lock. It defaults to Studio API 1.7.0. Use `--studio-api` to supply a matching 1.6.0 API when reproducing the checked-in component.
+The builder checks runtime hashes, compiles the three modules on separate classpaths and asks `ae component add` to write the lock. It defaults to Studio API 1.8.0. Use `--studio-api` to supply a matching 1.6.0 API when reproducing the checked-in component.

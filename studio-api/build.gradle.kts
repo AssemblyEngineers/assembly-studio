@@ -3,7 +3,7 @@ plugins {
     alias(libs.plugins.spotless)
 }
 
-version = "1.7.0"
+version = "1.8.0"
 description = "Assembly Studio interfaces for extension panels and tools"
 apply(from = rootProject.file("gradle/api-publication.gradle"))
 
