@@ -33,30 +33,44 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
   record EngineState(
       boolean running, boolean chosenInputs, boolean current, LanguageServer.CheckStop stop) {}
 
+  enum SavedText {
+    MATCHES,
+    CHANGED_FILE_DIFFERS,
+    OTHER_FILE_DIFFERS
+  }
+
+  /// Even an unchanged file can supply names the changed files depend on. Every design buffer must
+  /// agree with its saved input before a live check can describe the saved comparison.
+  static SavedText savedText(
+      Review review,
+      Map<String, FileDecision> decisions,
+      List<Path> dirtyDesign,
+      Function<Path, Optional<String>> buffer) {
+    var reviewed = new HashSet<Path>();
+    for (var file : review.files()) {
+      if (decisions.get(file.path()) == FileDecision.UNDONE) continue;
+      var path = Path.of(file.path());
+      if (buffer.apply(path).filter(text -> !text.equals(file.after())).isPresent())
+        return SavedText.CHANGED_FILE_DIFFERS;
+      reviewed.add(path);
+    }
+    return reviewed.containsAll(dirtyDesign) ? SavedText.MATCHES : SavedText.OTHER_FILE_DIFFERS;
+  }
+
   /// One observation supplies both the findings and the binding against which cells are judged.
   record Publication(
-      EngineState engine,
-      Optional<ReviewCompile> retained,
-      List<Finding> findings,
-      String unplaced) {
-    /// Even an unchanged file can supply names the proposed files depend on. The live check
-    /// describes the proposal only when every participating buffer agrees with its saved input.
+      EngineState engine, CheckStamp stamp, List<Finding> findings, String unplaced) {
     ProposedFileCheck assessFiles(
         Review review,
         Map<String, FileDecision> decisions,
         List<Path> dirtyDesign,
         Function<Path, Optional<String>> buffer,
         List<Finding> findingsInFiles) {
-      var proposed = new HashSet<Path>();
-      for (var file : review.files()) {
-        if (decisions.get(file.path()) == FileDecision.UNDONE) continue;
-        var path = Path.of(file.path());
-        if (buffer.apply(path).filter(text -> !text.equals(file.after())).isPresent())
-          return openEdits();
-        proposed.add(path);
-      }
-      if (!proposed.containsAll(dirtyDesign)) return mixedInputs();
-      return assess(findingsInFiles);
+      return switch (savedText(review, decisions, dirtyDesign, buffer)) {
+        case MATCHES -> assess(findingsInFiles);
+        case CHANGED_FILE_DIFFERS -> openEdits();
+        case OTHER_FILE_DIFFERS -> mixedInputs();
+      };
     }
 
     ProposedFileCheck assess(List<Finding> changedFiles) {
@@ -77,7 +91,15 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
     }
 
     boolean earlierCells(Optional<ReviewCompile> cells) {
-      return cells.isPresent() && !cells.equals(retained);
+      return cells.isPresent() && (stamp == null || !cells.equals(stamp.compile()));
+    }
+
+    boolean sameCheck(Publication previous) {
+      return stamp != null && previous != null && stamp.equals(previous.stamp);
+    }
+
+    boolean stillCurrent(LanguageServer server) {
+      return stamp != null && stamp.equals(CheckStamp.read(server));
     }
 
     Review caution(Review review, Optional<ReviewCompile> cells, boolean reopened) {
@@ -94,14 +116,20 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
   private record CheckStamp(
       long connection,
       long revision,
+      long source,
       Optional<LanguageServer.DesignCheck> completed,
-      Optional<String> retained) {
+      Optional<String> retained,
+      Optional<LanguageContext> context,
+      LanguageServer.State state) {
     static CheckStamp read(LanguageServer server) {
       return new CheckStamp(
           server.connectionGeneration(),
           server.designCheckRevision(),
+          server.designSourceRevision(),
           server.completedDesignCheck(),
-          server.elementsSnapshot());
+          server.elementsSnapshot(),
+          server.context(),
+          server.state());
     }
 
     Optional<ReviewCompile> compile() {
@@ -147,9 +175,8 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
     // Findings and the retained binding can be published on the reader thread during this read.
     // Wait for the next publication when we cannot attribute this observation to one check.
     if (!diagnostics.equals(server.diagnostics()) || !stamp.equals(CheckStamp.read(server)))
-      return new Publication(
-          new EngineState(true, false, false, null), Optional.empty(), findings, unplaced);
-    return new Publication(engine, stamp.compile(), findings, unplaced);
+      return new Publication(new EngineState(true, false, false, null), null, findings, unplaced);
+    return new Publication(engine, stamp, findings, unplaced);
   }
 
   static ProposedFileCheck evaluate(

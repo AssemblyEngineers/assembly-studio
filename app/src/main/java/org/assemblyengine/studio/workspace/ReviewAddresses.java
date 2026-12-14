@@ -100,7 +100,7 @@ final class ReviewAddresses {
   private record Answers(Map<String, Fact> facts, boolean complete) {}
 
   private static final Answers UNREAD = new Answers(Map.of(), false);
-  private static final int AGENT_CAPTURE_MILLIS = 4000;
+  private static final int CAPTURE_MILLIS = 4000;
   private static final int SAVED_CHECK_SECONDS = 30;
 
   private record Capture(
@@ -113,7 +113,7 @@ final class ReviewAddresses {
   private final Map<Long, Answers> before = new LinkedHashMap<>();
   private Capture pending;
   private Optional<String> readingBefore;
-  private final Timer captureDeadline = new Timer(AGENT_CAPTURE_MILLIS, event -> finish(UNREAD));
+  private final Timer captureDeadline = new Timer(CAPTURE_MILLIS, event -> finish(UNREAD));
 
   ReviewAddresses(
       Source source, boolean available, Function<LanguageContext, LanguageServer> openSavedEngine) {
@@ -156,13 +156,14 @@ final class ReviewAddresses {
     return saved != null && (saved.complete() || !saved.facts().isEmpty());
   }
 
-  /// Take the before state while the saved files still belong only to the builder. This never
-  /// delays Send indefinitely, and must not record answers from after the agent starts.
-  CompletableFuture<Void> captureAgent(long checkpoint, BooleanSupplier stillSaved) {
-    var completion = new CompletableFuture<Void>();
+  /// Capture the original members once the engine has bound the saved files. A new checkpoint or a
+  /// changed document retires a pending request. Neither can supply the earlier result.
+  CompletableFuture<Void> captureWhenCurrent(long checkpoint, BooleanSupplier stillSaved) {
     if (!available) return CompletableFuture.completedFuture(null);
+    if (pending != null) finish(UNREAD);
+    var completion = new CompletableFuture<Void>();
     pending = new Capture(checkpoint, stillSaved, completion);
-    captureDeadline.start();
+    captureDeadline.restart();
     languageChanged();
     return completion;
   }

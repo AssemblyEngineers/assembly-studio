@@ -2,7 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
+import java.util.function.Predicate;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.review.DesignChanges;
@@ -34,7 +34,7 @@ final class ReviewScene {
   private final LayeredScene layers;
   private final ReviewLayer layer;
   private final SceneMarks marks;
-  private Consumer<ChangeTree.Target> picked = target -> {};
+  private Predicate<ChangeTree.Target> picked = target -> true;
   private DesignChanges design;
   private List<ReviewLayer.Box> changeBoxes = List.of();
   private List<AddressChanges.Change> comparedAddresses = List.of();
@@ -52,7 +52,7 @@ final class ReviewScene {
   }
 
   /// Chooses how a click on drawn cells selects a row of the change list.
-  void onPick(Consumer<ChangeTree.Target> selector) {
+  void onPick(Predicate<ChangeTree.Target> selector) {
     picked = selector;
   }
 
@@ -103,12 +103,14 @@ final class ReviewScene {
   /// checkpoint or of today. A view with nothing to draw draws nothing, and says why.
   void show(ReviewView next, Review review) {
     if (closed) return;
+    if (review.after().isEmpty() && (view == ReviewView.AFTER || !changeBoxes.isEmpty()))
+      pane.pickNote(null);
     view = next;
     design = review.design().orElse(null);
     changeBoxes = boxes(design);
     switch (next) {
       case CHANGES -> {
-        layers.hideDesign(false);
+        layers.hideDesign(review.after().isEmpty());
         if (design == null) layer.clear();
         else layer.showChanges(changeBoxes);
       }
@@ -140,7 +142,10 @@ final class ReviewScene {
   private String readout(ReviewView next, Review review) {
     return switch (next) {
       case CHANGES -> {
-        if (design == null) yield "Review: the cells that changed are not known.";
+        if (design == null)
+          yield review.designNote().isBlank()
+              ? "Review: the cells that changed are not known."
+              : review.designNote();
         long added = 0;
         long removed = 0;
         long changed = 0;
@@ -255,8 +260,8 @@ final class ReviewScene {
         }
       }
     }
+    if (!picked.test(target)) return false;
     pane.pickNote(describe(box));
-    picked.accept(target);
     return true;
   }
 

@@ -479,16 +479,14 @@ final class ReviewPane extends ToolWindow {
             new AbstractAction() {
               @Override
               public void actionPerformed(java.awt.event.ActionEvent event) {
-                var picked = findingList.getSelectedValue();
-                if (picked != null) host.findingActivated(picked);
+                activateFinding(findingList.getSelectedValue());
               }
             });
     findingList.addMouseListener(
         new MouseAdapter() {
           @Override
           public void mouseClicked(MouseEvent event) {
-            var picked = findingList.getSelectedValue();
-            if (event.getClickCount() == 2 && picked != null) host.findingActivated(picked);
+            if (event.getClickCount() == 2) activateFinding(findingList.getSelectedValue());
           }
         });
     findingSelection.setOpaque(false);
@@ -511,6 +509,9 @@ final class ReviewPane extends ToolWindow {
     var message = Ui.small("No findings reported for these files.", "text-secondary");
     message.setName("reviewNoFindings");
     findings.add(new EmptyState("findings", Ui.heading("No findings"), message, null), "empty");
+    var unavailable = Ui.heading("Findings unavailable");
+    unavailable.setName("reviewFindingsUnavailable");
+    findings.add(new EmptyState("findings", unavailable, null, null), "unavailable");
     findingCards.show(findings, "empty");
     return findings;
   }
@@ -976,7 +977,9 @@ final class ReviewPane extends ToolWindow {
   private void showAvailableViews(Review next) {
     viewAvailability(ReviewView.BEFORE, next.before().isPresent(), "The checkpoint has no cells.");
     viewAvailability(
-        ReviewView.AFTER, next.after().isPresent(), "The engine has not provided cells yet.");
+        ReviewView.AFTER,
+        next.after().isPresent(),
+        next.designNote().isEmpty() ? "The engine has not provided cells yet." : next.designNote());
     if (!viewButtons.get(view).isEnabled()) view = ReviewView.CHANGES;
     viewButtons.get(view).setSelected(true);
   }
@@ -1037,7 +1040,16 @@ final class ReviewPane extends ToolWindow {
 
   /// Shows the current findings of the changed files, which the reviewer reads next to the changes.
   void setFindings(List<Finding> findings) {
+    setFindings(findings, true);
+  }
+
+  void setFindings(List<Finding> findings, boolean current) {
     findingModel.clear();
+    if (!current) {
+      findingCards.show(this.findings, "unavailable");
+      tabs.setTitleAt(2, "Findings");
+      return;
+    }
     for (var finding : findings) findingModel.addElement(finding);
     findingCards.show(this.findings, findings.isEmpty() ? "empty" : "list");
     // A pending solve is listed but is not a finding, so the tab does not count it.
@@ -1049,13 +1061,18 @@ final class ReviewPane extends ToolWindow {
     tabs.setTitleAt(2, counted == 0 ? "Findings" : "Findings " + counted);
   }
 
+  private void activateFinding(Finding finding) {
+    if (finding != null && findingModel.contains(finding)) host.findingActivated(finding);
+  }
+
   private void showSelectedFinding(Finding finding) {
     findingSelection.removeAll();
     findingSelection.setVisible(finding != null);
     if (finding != null) {
       var go = Buttons.secondary("Open finding", Buttons.Height.COMPACT);
+      go.setName("reviewOpenFinding");
       go.setActionCommand("finding.go-to-source");
-      go.addActionListener(event -> host.findingActivated(finding));
+      go.addActionListener(event -> activateFinding(finding));
       var detail = ProblemDetails.disclosure("reviewFindingDetails", FindingCopy.details(finding));
       findingSelection.add(Ui.column(StudioTheme.px("space-4"), Ui.row(0, go), detail));
     }

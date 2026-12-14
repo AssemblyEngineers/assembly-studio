@@ -102,6 +102,12 @@ final class ReviewSession {
     return true;
   }
 
+  /// Retires the live answer when its check can no longer describe the comparison.
+  void discardLiveAddresses() {
+    live = null;
+    changes = List.of();
+  }
+
   Optional<String> snapshotAsked() {
     return live == null ? Optional.empty() : live.snapshot();
   }

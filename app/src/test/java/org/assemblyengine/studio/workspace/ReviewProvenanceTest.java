@@ -5,25 +5,37 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Dimension;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.api.ProposedEdits;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.ReviewEngineReplies;
 import org.assemblyengine.studio.lsp.EngineWaits;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
+import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ReviewProvenanceTest {
   private static final Path DESIGN = Path.of("grade.ae");
@@ -118,9 +130,258 @@ class ReviewProvenanceTest {
     assertFalse(onEdt(this::hasVisibleFindings));
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void reviewWithholdsLiveEvidenceUntilTheBufferMatchesTheSavedDiff(boolean extension)
+      throws Exception {
+    makeSiteWithCheckpointCells();
+    var original = Files.readString(fixture.site().resolve(DESIGN));
+    open(null);
+    openFile(DESIGN);
+    var moved = moveArea(original);
+    var saved = moved + cells("platform", 2, "stone");
+    openSavedReview(extension, original, saved);
+    awaitCheckpointEvidence();
+    var findings = onEdt(this::checkpointFindingCount);
+    var addresses = onEdt(() -> view.proposals().pane().addresses().changes());
+
+    editWhileTheReviewWorkerWaits(moved + cells("platform", 4, "air"), saved);
+    EngineWaits.await(
+        engine,
+        () -> engine.designCurrent() && !platformFinding(),
+        "the live check to clear the finding in the open tab");
+    assertCheckpointEvidenceWithheld(saved);
+    if (!extension) captureWithheldFindings();
+
+    replaceOpenDesign(saved);
+    EngineWaits.await(engine, () -> engine.designCurrent() && platformFinding(), "the saved text");
+    awaitCheckpointEvidence();
+    assertEquals(findings, onEdt(this::checkpointFindingCount));
+    assertEquals(addresses, onEdt(() -> view.proposals().pane().addresses().changes()));
+  }
+
+  @Test
+  void anUnsavedDependencyRetiresAnAddressAnswerEvenAfterItsTextIsRestored() throws Exception {
+    makeSiteWithCheckpointCells();
+    open(null);
+    openFile(AUXILIARY);
+    openFile(DESIGN);
+    var replies = new AddressReplies(engine);
+    long number = onEdt(() -> view.proposals().proposal().nextNumber());
+    SwingUtilities.invokeAndWait(() -> {
+      view.proposals().addressesForTest(replies);
+      replies.checkingBefore = true;
+      view.run(ProposalController.SAVE_CHECKPOINT);
+    });
+    awaitState(() -> !view.proposals().busy(), "saving while the original files bind");
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(
+          view.proposals().addressesCapturedForTest(number),
+          "The original design has not finished binding");
+      replies.checkingBefore = false;
+      view.proposals().languageChanged();
+    });
+    awaitState(() -> view.proposals().addressesCapturedForTest(number), "the original addresses");
+    var saved =
+        moveArea(Files.readString(fixture.site().resolve(DESIGN))) + cells("platform", 2, "stone");
+
+    try (var earlier = onEdt(replies::hold)) {
+      saveAndOpenCheckpoint(saved);
+      awaitSavedFindingsAndCells();
+      earlier.answered().get(20, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> assertTrue(view.editorPanel().selectPath(AUXILIARY)));
+      replaceOpenDesign(AUXILIARY_SAVED + cells("extra", 4, "air"));
+      EngineWaits.await(
+          engine,
+          () ->
+              engine.designCurrent()
+                  && engine.elements().stream().anyMatch(e -> e.name().equals("extra")),
+          "the live check of the dependency");
+      assertEquals(AUXILIARY_SAVED, Files.readString(fixture.site().resolve(AUXILIARY)));
+      assertCheckpointEvidenceWithheld(saved);
+
+      try (var restored = onEdt(replies::hold)) {
+        replaceOpenDesign(AUXILIARY_SAVED);
+        awaitSavedFindingsAndCells();
+        restored.answered().get(20, TimeUnit.SECONDS);
+        earlier.deliver();
+        assertTrue(onEdt(() -> view.proposals().pane().addresses().changes().isEmpty()));
+      }
+    }
+    awaitCheckpointEvidence();
+  }
+
+  private void openFile(Path file) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+    awaitState(
+        () -> file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy(),
+        "the editor to open " + file);
+  }
+
+  private static String moveArea(String text) {
+    return text.replace("min = [4, -64, 4]", "min = [5, -64, 4]");
+  }
+
+  private void editWhileTheReviewWorkerWaits(String unsaved, String saved) throws Exception {
+    var release = new CompletableFuture<Void>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var pane = view.proposals().pane();
+        pane.selectElementQuietly("platform");
+        assertNull(view.unavailableReason(ProposalController.REVEAL_CHANGE));
+        pane.chooseView(ReviewView.AFTER);
+        pane.findingList().setSelectedIndex(0);
+        var openFinding = (AbstractButton) named(pane, "reviewOpenFinding");
+        assertNotNull(openFinding);
+        view.proposals().holdWorkerForTest(release);
+
+        var editor = view.editorPanel().selectedEditor().area();
+        editor.setText(unsaved);
+        editor.setCaretPosition(0);
+        openFinding.doClick(0);
+        assertEquals(0, editor.getCaretPosition());
+      });
+      assertCheckpointEvidenceWithheld(saved);
+    } finally {
+      release.complete(null);
+    }
+  }
+
+  private void captureWithheldFindings() throws Exception {
+    var pane = view.proposals().pane();
+    SwingUtilities.invokeAndWait(() -> pane.tabs().setSelectedIndex(2));
+    ReviewScreenshotTest.shootEveryTheme("review-unsaved-findings", pane, new Dimension(460, 640));
+  }
+
+  private void openSavedReview(boolean extension, String original, String saved) throws Exception {
+    if (extension) {
+      openExtensionReview(original, saved);
+    } else {
+      saveCheckpoint();
+      saveAndOpenCheckpoint(saved);
+    }
+    EngineWaits.await(
+        engine, () -> engine.designCurrent() && platformFinding(), "the saved finding");
+    refresh();
+  }
+
+  private void openExtensionReview(String original, String saved) throws Exception {
+    var change = new ProposedEdits.Replace(DESIGN.toString(), original, saved);
+    var proposal = new ProposedEdits.Proposal("Move grading area", List.of(change));
+    SwingUtilities.invokeAndWait(() -> {
+      var module = view.extensionSession().loadedModules().getFirst();
+      module.context().proposedEdits().review(proposal);
+    });
+    awaitState(
+        () -> !view.proposals().busy() && view.proposals().proposal().namedSource().isPresent(),
+        "the extension review to open",
+        20);
+    assertEquals(saved, Files.readString(fixture.site().resolve(DESIGN)));
+  }
+
+  private void saveCheckpoint() throws Exception {
+    var number = onEdt(() -> view.proposals().proposal().nextNumber());
+    SwingUtilities.invokeAndWait(() -> view.run(ProposalController.SAVE_CHECKPOINT));
+    awaitState(
+        () -> !view.proposals().busy() && view.proposals().addressesCapturedForTest(number),
+        "the checkpoint to save its addresses");
+  }
+
+  private void saveAndOpenCheckpoint(String saved) throws Exception {
+    replaceOpenDesign(saved);
+    SwingUtilities.invokeAndWait(() -> view.run("file.save"));
+    awaitState(() -> !view.editorPanel().currentDirty(), "the changed design to save");
+    EngineWaits.await(
+        engine, () -> engine.designCurrent() && platformFinding(), "the saved design to bind");
+    SwingUtilities.invokeAndWait(() -> view.run(ProposalController.REVIEW));
+  }
+
+  private void replaceOpenDesign(String text) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().setText(text));
+  }
+
+  private boolean platformFinding() {
+    return engine.diagnostics().stream().anyMatch(f -> "platform".equals(f.namedPart()));
+  }
+
+  private int checkpointFindingCount() {
+    return view.proposals().pane().findingList().getModel().getSize();
+  }
+
+  private AbstractButton afterView() {
+    return (AbstractButton) named(view, "reviewViewAfter");
+  }
+
+  private boolean checkpointReviewIsQualified() {
+    return view.proposals().pane().review().designNote().contains("unsaved edits");
+  }
+
+  private void awaitCheckpointEvidence() throws Exception {
+    awaitSavedFindingsAndCells();
+    awaitState(
+        () -> !view.proposals().pane().addresses().changes().isEmpty(),
+        "the saved address changes",
+        20);
+  }
+
+  private void awaitSavedFindingsAndCells() throws Exception {
+    awaitState(
+        () ->
+            cellsInReview("platform") == 2
+                && view.proposals()
+                    .pane()
+                    .review()
+                    .design()
+                    .filter(design -> design.outcome() == DesignChanges.Outcome.COMPARED)
+                    .isPresent()
+                && afterView().isEnabled()
+                && checkpointFindingCount() > 0,
+        "the saved findings and cell comparison",
+        20);
+  }
+
+  private void assertCheckpointEvidenceWithheld(String saved) throws Exception {
+    assertEquals(saved, Files.readString(fixture.site().resolve(DESIGN)));
+    onEdt(() -> {
+      var pane = view.proposals().pane();
+      var review = pane.review();
+      assertEquals(saved, review.files().getFirst().after());
+      assertTrue(
+          checkpointReviewIsQualified(),
+          () ->
+              "The saved diff was shown with "
+                  + cellsInReview("platform")
+                  + " live platform cells and "
+                  + checkpointFindingCount()
+                  + " findings. "
+                  + review.designNote());
+      assertEquals(0, checkpointFindingCount());
+      assertEquals("Findings", pane.tabs().getTitleAt(2));
+      assertTrue(review.design().isEmpty());
+      assertTrue(review.after().isEmpty());
+      assertFalse(afterView().isEnabled());
+      assertTrue(review.before().isPresent());
+      assertEquals(ReviewView.CHANGES, pane.view());
+      assertTrue(pane.changeTree().selected().isEmpty());
+      assertTrue(pane.addresses().changes().isEmpty());
+      assertTrue(view.sceneLayers().review().boxes().isEmpty());
+      assertTrue(view.sceneLayers().isDesignHidden());
+      assertTrue(view.view3dPane().readoutText().contains("unsaved edits"));
+      assertNotNull(view.unavailableReason(ProposalController.REVEAL_CHANGE));
+      assertNull(view.unavailableReason(ProposalController.REVIEW_FILES));
+      assertNull(view.unavailableReason(ProposalController.REFRESH));
+      return null;
+    });
+  }
+
   private void makeSite() throws Exception {
     fixture = EarthworksWorkspaceFixture.copy(temporary);
     write(AUXILIARY, AUXILIARY_SAVED);
+  }
+
+  private void makeSiteWithCheckpointCells() throws Exception {
+    makeSite();
+    write(PLATFORM, cells("reference", 1, "air"));
   }
 
   private void open(ReviewEngineReplies replies) throws Exception {
@@ -215,5 +476,67 @@ class ReviewProvenanceTest {
     }
     """
         .formatted(name, z, width - 1, z, block);
+  }
+
+  /// A single element makes an address response deliverable on demand, with no other member
+  /// requests still in flight when the test releases it.
+  private static final class AddressReplies implements ReviewAddresses.Source {
+    record Held(CompletableFuture<String> answered, CompletableFuture<Void> release)
+        implements AutoCloseable {
+      void deliver() {
+        release.complete(null);
+      }
+
+      @Override
+      public void close() {
+        deliver();
+      }
+    }
+
+    private final ReviewAddresses.Source live;
+    private boolean checkingBefore;
+    private Held held;
+
+    AddressReplies(LanguageServer engine) {
+      live = ReviewAddresses.Source.of(engine);
+    }
+
+    Held hold() {
+      held = new Held(new CompletableFuture<>(), new CompletableFuture<>());
+      return held;
+    }
+
+    @Override
+    public List<LanguageServer.Element> elements() {
+      return live.elements().stream().filter(element -> element.name().equals("grade")).toList();
+    }
+
+    @Override
+    public Optional<String> snapshot() {
+      return checkingBefore ? Optional.empty() : live.snapshot();
+    }
+
+    @Override
+    public boolean ready() {
+      return !checkingBefore && live.ready();
+    }
+
+    @Override
+    public boolean checking() {
+      return checkingBefore || live.checking();
+    }
+
+    @Override
+    public CompletableFuture<WorkspaceClient.Members> members(
+        LanguageServer.Element element, String snapshot) {
+      var answer = live.members(element, snapshot);
+      var waiting = held;
+      if (waiting == null) return answer;
+      return answer.thenCompose(found -> {
+        var release = waiting.release().thenApply(ignored -> found);
+        waiting.answered().complete(snapshot);
+        return release;
+      });
+    }
   }
 }
