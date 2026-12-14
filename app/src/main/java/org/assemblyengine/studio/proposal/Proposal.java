@@ -525,10 +525,14 @@ public final class Proposal {
   public synchronized Review review(Optional<DesignCellsFile> now, String note) throws IOException {
     var checkpoint = requireOpen();
     var files = new ArrayList<Review.FileDiff>();
+    Map<String, String> inputs;
     if (reopenedAcceptance == null) {
-      for (var change : store.changes()) files.add(diff(checkpoint, change));
+      var compared = store.compare();
+      inputs = compared.referencedData();
+      for (var change : compared.changes()) files.add(diff(checkpoint, change));
     } else {
       var accepted = reopenedAcceptance.files();
+      inputs = accepted.referencedData();
       for (var change : accepted.changes())
         files.add(diff(checkpoint, change, accepted.after().directory().resolve("files")));
       now = accepted.after().designCells();
@@ -565,7 +569,7 @@ public final class Proposal {
     return new Review(
         checkpoint.id(),
         checkpoint.created(),
-        files,
+        new Review.ComparedFiles(files, inputs),
         design,
         note,
         before,
@@ -618,7 +622,7 @@ public final class Proposal {
   public synchronized Restoration decide(List<Review.FileDiff> expected, boolean keep, boolean all)
       throws IOException {
     if (keep) {
-      keepReviewedFiles(currentId(), expected, all);
+      keepReviewedFiles(currentId(), Map.of(), expected, all);
       return new Restoration(List.of(), List.of());
     }
     var checkpoint = requireOpen();
@@ -632,17 +636,28 @@ public final class Proposal {
   /// A final file decision can advance the checkpoint only over the selected versions and the
   /// versions already kept. An undone file still shown from the archive stays at its baseline.
   public synchronized void keepReviewedFiles(
-      long reviewedCheckpoint, List<Review.FileDiff> selected, boolean all) throws IOException {
+      Review reviewed, List<Review.FileDiff> selected, boolean all) throws IOException {
+    if (!reviewed.files().containsAll(selected))
+      throw new StaleReview("The selected files are missing from this comparison.");
+    keepReviewedFiles(reviewed.checkpoint(), reviewed.compared().referencedData(), selected, all);
+  }
+
+  private void keepReviewedFiles(
+      long reviewedCheckpoint,
+      Map<String, String> inputs,
+      List<Review.FileDiff> selected,
+      boolean all)
+      throws IOException {
     var checkpoint = requireReviewCheckpoint(reviewedCheckpoint);
     // Preserve approved digests before the live comparison retires decisions for changed files.
     var priorDecisions = Map.copyOf(decisions);
     boolean last = checkReviewSelection(selected, all);
-    restorationFor(selected);
     if (!last) {
       rememberFileDecisions(selected, true, 0);
       return;
     }
     var expected = new LinkedHashMap<>(checkpoint.digests());
+    expected.putAll(inputs);
     priorDecisions.forEach((path, decision) -> {
       if (decision.kept()) applyReviewedDigest(expected, path, decision.kind(), decision.digest());
     });
@@ -655,6 +670,9 @@ public final class Proposal {
       throws IOException {
     if (!agentProposal() || expected.isEmpty())
       throw new IllegalStateException("No agent file selected.");
+    for (var file : expected)
+      if (file.path().startsWith(".ae/"))
+        throw new IOException("Review an extension store with the whole checkpoint.");
     var live =
         review(Optional.empty(), "").files().stream()
             .filter(file -> !decisions.containsKey(file.path()))
@@ -664,12 +682,10 @@ public final class Proposal {
     return expected.size() == live.size();
   }
 
-  private static Restoration restorationFor(List<Review.FileDiff> files) throws IOException {
+  private static Restoration restorationFor(List<Review.FileDiff> files) {
     var writes = new ArrayList<String>();
     var deletes = new ArrayList<String>();
     for (var file : files) {
-      if (file.path().startsWith(".ae/"))
-        throw new IOException("Restore an extension store with the whole checkpoint.");
       (file.kind() == FileChange.Kind.ADDED ? deletes : writes).add(file.path());
     }
     return new Restoration(writes, deletes);
@@ -796,6 +812,7 @@ public final class Proposal {
       throws IOException {
     var checkpoint = requireReviewCheckpoint(reviewed.checkpoint());
     var expected = new LinkedHashMap<>(checkpoint.digests());
+    expected.putAll(reviewed.compared().referencedData());
     for (var file : reviewed.files()) {
       var decision = decisions.get(file.path());
       if (decision == null || decision.kept() || !decision.digest().equals(file.digest()))

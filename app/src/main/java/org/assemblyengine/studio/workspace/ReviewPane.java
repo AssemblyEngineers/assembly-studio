@@ -943,8 +943,9 @@ final class ReviewPane extends ToolWindow {
         "Checkpoint " + next.checkpoint() + " · Saved " + Dates.format(next.created()));
     summary.setText(summaryText(next));
     checkpointLabel.setToolTipText(checkpointLabel.getText());
-    designNote.setText(next.designNote());
-    designNote.setVisible(!next.designNote().isEmpty());
+    var note = withReferences(next.designNote(), next);
+    designNote.setText(note);
+    designNote.setVisible(!note.isEmpty());
     var design = next.design();
     if (design.isPresent()) changes.setChanges(design.get());
     else changes.showMessage("Not compared", next.designNote());
@@ -984,6 +985,19 @@ final class ReviewPane extends ToolWindow {
     var button = viewButtons.get(side);
     button.setEnabled(available);
     button.setToolTipText(available ? null : reason);
+  }
+
+  static String withReferences(String message, Review review) {
+    var inputs = review.compared().referencedData();
+    if (inputs.isEmpty()) return message;
+    String paths = String.join(", ", new java.util.TreeSet<>(inputs.keySet()));
+    String note =
+        "This design now uses "
+            + paths
+            + ". Undo leaves "
+            + (inputs.size() == 1 ? "this existing file" : "these existing files")
+            + " in place.";
+    return message.isBlank() ? note : message + "\n" + note;
   }
 
   private static String summaryText(Review review) {

@@ -1957,9 +1957,9 @@ final class ProposalController implements AutoCloseable {
     boolean agent = proposal.agentReview();
     var named = scope.size() == 1 ? scope.getFirst().path() : count(scope.size(), "file");
     if (keep) {
-      long checkpoint = review().checkpoint();
+      var published = review();
       background(
-          () -> checkpoints.keepFiles(proposal, checkpoint, scope, all),
+          () -> checkpoints.keepFiles(proposal, published, scope, all),
           acceptance -> {
             finishKeptFiles(acceptance);
             decided(agent, all ? "Changes kept." : "Kept " + named + ".");

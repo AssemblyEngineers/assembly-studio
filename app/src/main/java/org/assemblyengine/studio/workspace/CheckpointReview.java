@@ -177,9 +177,9 @@ final class CheckpointReview {
   }
 
   Proposal.Acceptance keepFiles(
-      Proposal proposal, long checkpoint, List<Review.FileDiff> scope, boolean all)
+      Proposal proposal, Review reviewed, List<Review.FileDiff> scope, boolean all)
       throws IOException {
-    proposal.keepReviewedFiles(checkpoint, scope, all);
+    proposal.keepReviewedFiles(reviewed, scope, all);
     return proposal.isOpen() ? null : proposal.keepAcceptedProposal();
   }
 

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.proposal;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.review.DesignChanges;
@@ -12,7 +13,7 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 ///
 /// @param checkpoint the id of the checkpoint the changes are measured against
 /// @param created when that checkpoint was taken
-/// @param files the design, named data and extension store files that changed, by path
+/// @param compared changed files and previously unnamed inputs used by this revision
 /// @param design the changes by element and by cell, or empty when today's design cells are not
 ///   known
 /// @param designNote what to say about `design`: why it is empty, or a caution about the cells it
@@ -29,7 +30,7 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 public record Review(
     long checkpoint,
     Instant created,
-    List<FileDiff> files,
+    ComparedFiles compared,
     Optional<DesignChanges> design,
     String designNote,
     Optional<DesignCellsFile> before,
@@ -55,8 +56,20 @@ public record Review(
   /// @param retry whether Retry can read them again
   public record Again(String says, String detail, boolean retry) {}
 
+  /// A design can begin using an existing input without editing it. Accept checks the fingerprint
+  /// shown for that input. It does not become an edit that Undo can remove.
+  public record ComparedFiles(List<FileDiff> changes, Map<String, String> referencedData) {
+    public ComparedFiles {
+      changes = List.copyOf(changes);
+      referencedData = Map.copyOf(referencedData);
+    }
+  }
+
+  public List<FileDiff> files() {
+    return compared.changes();
+  }
+
   public Review {
-    files = List.copyOf(files);
     annotations = List.copyOf(annotations);
   }
 
@@ -73,7 +86,27 @@ public record Review(
     this(
         checkpoint,
         created,
-        files,
+        new ComparedFiles(files, Map.of()),
+        design,
+        designNote,
+        before,
+        after,
+        annotations);
+  }
+
+  public Review(
+      long checkpoint,
+      Instant created,
+      ComparedFiles compared,
+      Optional<DesignChanges> design,
+      String designNote,
+      Optional<DesignCellsFile> before,
+      Optional<DesignCellsFile> after,
+      List<Annotation> annotations) {
+    this(
+        checkpoint,
+        created,
+        compared,
         design,
         designNote,
         before,
@@ -90,7 +123,7 @@ public record Review(
     return new Review(
         checkpoint,
         created,
-        files,
+        compared,
         design,
         designNote,
         this.before,
@@ -108,7 +141,7 @@ public record Review(
     return new Review(
         checkpoint,
         created,
-        files,
+        compared,
         design,
         designNote,
         before,
@@ -126,7 +159,7 @@ public record Review(
     return new Review(
         checkpoint,
         created,
-        files,
+        compared,
         design,
         designNote,
         Optional.of(cells),
@@ -143,7 +176,7 @@ public record Review(
     return new Review(
         checkpoint,
         created,
-        files,
+        compared,
         design,
         designNote,
         before,
@@ -193,6 +226,6 @@ public record Review(
 
   /// Whether nothing differs: no file and no design cell.
   public boolean unchanged() {
-    return files.isEmpty() && design.map(DesignChanges::isEmpty).orElse(true);
+    return files().isEmpty() && design.map(DesignChanges::isEmpty).orElse(true);
   }
 }

@@ -380,6 +380,48 @@ class ProposalTest {
   }
 
   @Test
+  void acceptingANewReferenceNeverGivesUndoOwnershipOfAnExistingFile() throws Exception {
+    String name = "data/loose.bin";
+    write(name, "existing");
+    var proposal = open();
+    proposal.start(Optional.empty());
+    write("gate.ae", "road curve { source = \"loose.bin\" }\n");
+    var shown = proposal.review(Optional.empty(), "");
+    write(name, "updated after review");
+    assertThrows(StaleReview.class, () -> proposal.acceptForHistory(shown, Optional.empty()));
+
+    var fresh = proposal.review(Optional.empty(), "");
+    var accepted = proposal.acceptForHistory(fresh, Optional.empty());
+    assertEquals("updated after review", accepted.files().after().text(name));
+    assertEquals(
+        List.of("gate.ae"), accepted.files().changes().stream().map(FileChange::path).toList());
+    proposal.replayAcceptance(accepted, false);
+    assertEquals("updated after review", read(name));
+    write(name, "another edit");
+    assertThrows(IOException.class, () -> proposal.replayAcceptance(accepted, true));
+    assertEquals("another edit", read(name));
+    write(name, "updated after review");
+    proposal.replayAcceptance(accepted, true);
+    assertEquals("updated after review", read(name));
+  }
+
+  @Test
+  void aReviewedDataEditSurvivesTheRemovalOfItsLastReference() throws Exception {
+    var proposal = open();
+    proposal.start(Optional.empty());
+    write("plots/east.ae", "# road removed\n");
+    write("data/roads/curve.txt", "curve v2\n");
+    var shown = proposal.review(Optional.empty(), "");
+
+    var accepted = proposal.acceptForHistory(shown, Optional.empty());
+    assertEquals("curve v2\n", accepted.files().after().text("data/roads/curve.txt"));
+    proposal.replayAcceptance(accepted, false);
+    assertEquals("curve v1\n", read("data/roads/curve.txt"));
+    proposal.replayAcceptance(accepted, true);
+    assertEquals("curve v2\n", read("data/roads/curve.txt"));
+  }
+
+  @Test
   void finishingAgentReviewCannotSweepInAnUnreviewedDataFile() throws Exception {
     write("data/loose.bin", "existing outside checkpoint coverage");
     var proposal = open();
@@ -390,19 +432,24 @@ class ProposalTest {
     assertEquals(
         List.of("added.ae", "gate.ae"), shown.files().stream().map(Review.FileDiff::path).toList());
     assertFalse(before.contains("data/loose.bin"));
-    proposal.keepReviewedFiles(shown.checkpoint(), List.of(file(shown, "added.ae")), false);
+    proposal.keepReviewedFiles(shown, List.of(file(shown, "added.ae")), false);
     var remaining = List.of(file(shown, "gate.ae"));
+    assertTrue(shown.compared().referencedData().containsKey("data/loose.bin"));
+    write("data/loose.bin", "changed after the first Keep");
 
     var stale =
-        assertThrows(
-            StaleReview.class,
-            () -> proposal.keepReviewedFiles(shown.checkpoint(), remaining, false));
+        assertThrows(StaleReview.class, () -> proposal.keepReviewedFiles(shown, remaining, false));
     assertTrue(stale.getMessage().contains("data/loose.bin"));
-    assertThrows(
-        StaleReview.class, () -> proposal.keepReviewedFiles(shown.checkpoint(), remaining, true));
+    assertThrows(StaleReview.class, () -> proposal.keepReviewedFiles(shown, remaining, true));
     assertTrue(proposal.isOpen());
     assertEquals(before.id(), proposal.checkpoint().orElseThrow().id());
     assertEquals(Map.of("added.ae", Proposal.FileDecision.KEPT), proposal.decidedFiles());
+
+    var fresh = proposal.review(Optional.empty(), "");
+    proposal.keepReviewedFiles(fresh, remaining, true);
+    assertFalse(proposal.isOpen());
+    var accepted = proposal.keepAcceptedProposal();
+    assertEquals("changed after the first Keep", accepted.files().after().text("data/loose.bin"));
   }
 
   @Test
@@ -412,14 +459,13 @@ class ProposalTest {
     write("gate.ae", "initial agent version");
     write("added.ae", "one file still needs a decision");
     var shown = proposal.review(Optional.empty(), "");
-    proposal.keepReviewedFiles(shown.checkpoint(), List.of(file(shown, "gate.ae")), false);
+    proposal.keepReviewedFiles(shown, List.of(file(shown, "gate.ae")), false);
     write("gate.ae", "different saved version");
     write("unshown.ae", "external file");
 
     var selected = List.of(file(shown, "added.ae"));
-    assertThrows(
-        StaleReview.class, () -> proposal.keepReviewedFiles(shown.checkpoint(), selected, true));
-    proposal.keepReviewedFiles(shown.checkpoint(), selected, false);
+    assertThrows(StaleReview.class, () -> proposal.keepReviewedFiles(shown, selected, true));
+    proposal.keepReviewedFiles(shown, selected, false);
 
     assertTrue(proposal.isOpen());
     assertEquals(before.id(), proposal.checkpoint().orElseThrow().id());
@@ -438,11 +484,11 @@ class ProposalTest {
     write("gate.ae", "to undo");
     write("added.ae", "to keep");
     var shown = proposal.review(Optional.empty(), "");
-    proposal.keepReviewedFiles(shown.checkpoint(), List.of(file(shown, "remove.ae")), false);
+    proposal.keepReviewedFiles(shown, List.of(file(shown, "remove.ae")), false);
     proposal.decide(List.of(file(shown, "gate.ae")), false, false);
     assertEquals("to undo", file(proposal.review(Optional.empty(), ""), "gate.ae").after());
 
-    proposal.keepReviewedFiles(shown.checkpoint(), List.of(file(shown, "added.ae")), false);
+    proposal.keepReviewedFiles(shown, List.of(file(shown, "added.ae")), false);
 
     assertFalse(proposal.isOpen());
     var accepted = proposal.keepAcceptedProposal().files();

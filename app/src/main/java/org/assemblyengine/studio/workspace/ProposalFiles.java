@@ -422,11 +422,13 @@ final class ProposalFiles extends StudioPanel {
 
   private void showReviewSummary(Review next, int saved, boolean reopened, boolean cellsPending) {
     applied.setText(
-        reopened
-            ? "Not in your files now. Keep changes puts them back."
-            : "The agent saved these changes on disk. Checkpoint "
-                + next.checkpoint()
-                + " keeps the files from before the turn.");
+        ReviewPane.withReferences(
+            reopened
+                ? "Not in your files now. Keep changes puts them back."
+                : "The agent saved these changes on disk. Checkpoint "
+                    + next.checkpoint()
+                    + " keeps the files from before the turn.",
+            next));
     cellResult.setVisible(cellsPending);
     when.setText(
         "Saved "

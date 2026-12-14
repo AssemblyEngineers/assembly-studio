@@ -101,6 +101,16 @@ public final class CheckpointStore {
     public Replay {
       changes = List.copyOf(changes);
     }
+
+    /// Inputs that were already on disk but first named by the accepted design.
+    public Map<String, String> referencedData() {
+      var known = Set.copyOf(before.knownData());
+      var inputs = new TreeMap<String, String>();
+      for (var path : after.dataFiles())
+        if (known.contains(path) && !before.contains(path))
+          inputs.put(path, after.digests().get(path));
+      return Map.copyOf(inputs);
+    }
   }
 
   /// Only the one file the builder has agreed to discard may differ from the accepted checkpoint.
@@ -346,7 +356,8 @@ public final class CheckpointStore {
     if (current == null || current.id() != checkpoint)
       throw new StaleReview("The checkpoint for this comparison changed.");
     var taken =
-        snapshot(designCells, storePaths, List.of(), Optional.of(Map.copyOf(expectedDigests)));
+        snapshot(
+            designCells, storePaths, current.dataFiles(), Optional.of(Map.copyOf(expectedDigests)));
     commit(taken, current);
     return taken;
   }
@@ -649,10 +660,13 @@ public final class CheckpointStore {
 
   private static Replay replayBetween(Checkpoint before, Checkpoint after, Iterable<String> paths) {
     var changes = new ArrayList<FileChange>();
+    var existing = Set.copyOf(before.knownData());
     for (var path : paths) {
       String prior = before.digests().get(path);
       String accepted = after.digests().get(path);
-      if (Objects.equals(prior, accepted)) continue;
+      // A file first named by the accepted design may predate the edit. Undo removes
+      // that reference but must leave the original file in the builder's hands.
+      if (Objects.equals(prior, accepted) || prior == null && existing.contains(path)) continue;
       var kind =
           prior == null
               ? FileChange.Kind.ADDED
@@ -717,6 +731,10 @@ public final class CheckpointStore {
         || !current.directory().equals(from.directory())
         || !to.directory().equals(checkpoints.resolve(Long.toString(to.id()))))
       throw new IOException("The checkpoint changed. This acceptance cannot be replayed.");
+    if (redo) {
+      for (var dependency : decision.referencedData().entrySet())
+        checkDecisionFile(dependency.getKey(), dependency.getValue());
+    }
     var changed = new LinkedHashSet<String>();
     for (var change : decision.changes()) changed.add(change.path());
     if (discard != null) {
@@ -800,7 +818,26 @@ public final class CheckpointStore {
   /// @throws IllegalStateException if there is no checkpoint
   /// @throws IOException if a file cannot be read
   public synchronized List<FileChange> changes() throws IOException {
-    var plan = plan();
+    return changedFiles(plan());
+  }
+
+  /// Previously unnamed inputs are dependencies of Accept, never targets of Reject.
+  public record Comparison(List<FileChange> changes, Map<String, String> referencedData) {
+    public Comparison {
+      changes = List.copyOf(changes);
+      referencedData = Map.copyOf(referencedData);
+    }
+  }
+
+  public synchronized Comparison compare() throws IOException {
+    if (current == null) throw new IllegalStateException("There is no checkpoint to compare.");
+    var scope = inspect(current);
+    var inputs = new TreeMap<String, String>();
+    for (var path : scope.referencedData()) inputs.put(path, SiteFiles.digest(site, Path.of(path)));
+    return new Comparison(changedFiles(scope.plan()), inputs);
+  }
+
+  private List<FileChange> changedFiles(Restoration plan) throws IOException {
     var all = new ArrayList<FileChange>();
     for (var path : plan.written()) {
       var kind =
@@ -821,6 +858,12 @@ public final class CheckpointStore {
   }
 
   private Restoration plan(Checkpoint current) throws IOException {
+    return inspect(current).plan();
+  }
+
+  private record Scope(Restoration plan, List<String> referencedData) {}
+
+  private Scope inspect(Checkpoint current) throws IOException {
     var write = new ArrayList<String>();
     var stored = SiteFiles.storeFiles(site, current.storePaths());
     for (var group : List.of(current.designFiles(), current.dataFiles(), current.storeFiles())) {
@@ -835,10 +878,15 @@ public final class CheckpointStore {
     var design = SiteFiles.designFiles(site);
     for (var path : design) if (!current.contains(path)) delete.add(path);
     var data = SiteFiles.dataFiles(site);
-    for (var path : SiteFiles.namedData(site, design, data))
-      if (!current.contains(path) && !current.knownData().contains(path)) delete.add(path);
+    var known = Set.copyOf(current.knownData());
+    var inputs = new ArrayList<String>();
+    for (var path : SiteFiles.namedData(site, design, data)) {
+      if (current.contains(path)) continue;
+      if (known.contains(path)) inputs.add(path);
+      else delete.add(path);
+    }
     for (var path : stored) if (!current.contains(path)) delete.add(path);
-    return directoryPlan(current, write, delete, path -> true);
+    return new Scope(directoryPlan(current, write, delete, path -> true), inputs);
   }
 
   private Restoration directoryPlan(

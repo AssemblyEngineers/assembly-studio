@@ -489,7 +489,7 @@ class ReviewPaneTest {
           new Review(
               next.checkpoint() + 1,
               next.created(),
-              next.files(),
+              next.compared(),
               next.design(),
               next.designNote(),
               next.before(),
@@ -532,6 +532,39 @@ class ReviewPaneTest {
       }
     }
     return null;
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void newReferencesExplainWhatUndoLeavesAloneInBothReviews(Theme theme) throws Exception {
+    var sample = demoReview();
+    String path = "data/roads/existing.txt";
+    var inputs = new Review.ComparedFiles(sample.files(), Map.of(path, "a".repeat(64)));
+    var review =
+        new Review(
+            sample.checkpoint(),
+            sample.created(),
+            inputs,
+            sample.design(),
+            sample.designNote(),
+            sample.before(),
+            sample.after(),
+            sample.annotations());
+    var shown = new java.util.concurrent.atomic.AtomicReference<ReviewPane>();
+    onEdt(() -> {
+      StudioTheme.install(theme);
+      var pane = new ReviewPane(new Context(), new Heard());
+      pane.showReview(review, new ReviewPane.Source("Fit a road", "Paths"));
+      var note = (javax.swing.JTextArea) find(pane, "reviewDesignNote");
+      assertTrue(note.isVisible());
+      assertTrue(note.getText().contains(path));
+      pane.showAgent(review, 2, Map.of(), "No findings.", null, false, false);
+      var applied = (javax.swing.JTextArea) find(pane, "agentApplied");
+      assertTrue(applied.getText().contains(path));
+      assertTrue(applied.getText().contains("Undo leaves this existing file in place"));
+      shown.set(pane);
+    });
+    ReviewScreenshotTest.shoot("review-existing-data", theme, shown.get(), new Dimension(340, 760));
   }
 
   @Test
