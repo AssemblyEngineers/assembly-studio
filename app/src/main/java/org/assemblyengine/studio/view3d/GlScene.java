@@ -133,8 +133,14 @@ final class GlScene {
     PLAN,
     HIGHLIGHT,
     FINDING,
-    ANNOTATION
+    ANNOTATION;
+
+    boolean budgeted() {
+      return this == WORLD || this == DESIGN;
+    }
   }
+
+  private record TileUpload(Pass pass, TileMesh mesh) {}
 
   /// What the GPU holds for one tile.
   ///
@@ -478,12 +484,11 @@ final class GlScene {
   }
 
   /// Brings the GPU's copy in line with the source: the atlas when its fingerprint changed, and the
-  /// tiles by key. Tiles that are gone are freed at once. New and replaced tiles of the world and
-  /// design are sent nearest first, up to [#UPLOAD_BYTES_PER_SYNC] of them, and a replaced tile
-  /// stays as it was until its replacement is in, so nothing blinks out.
+  /// tiles by key. Missing tiles stop drawing immediately and are queued for deletion. Uploads are
+  /// considered in pass and source order, with a shared budget for world and design tiles. A
+  /// replaced tile stays drawable until its replacement is in, so nothing blinks out.
   ///
-  /// @return whether tiles are still waiting to be sent, so the caller syncs again with the next
-  ///   frame
+  /// @return whether more uploads or deletions need another sync
   boolean sync(
       TextureAtlas atlas,
       List<TileMesh> world,
@@ -494,15 +499,33 @@ final class GlScene {
       List<TileMesh> annotations,
       boolean throughTerrain) {
     annotationsThroughTerrain = throughTerrain;
-    if (atlas != null && !atlas.fingerprint().equals(atlasFingerprint)) {
-      long begun = System.nanoTime();
-      uploadAtlas(atlas);
-      stats.atlasNanos += System.nanoTime() - begun;
-    }
+    syncAtlas(atlas);
+    var wanted = wantedTiles(world, design, plan, highlight, findings, annotations);
+    retireMissingTiles(wanted);
 
+    long begun = System.nanoTime();
+    boolean waiting = uploadTiles(wanted, begun + UPLOAD_NANOS_PER_SYNC);
+    stats.uploadNanos += System.nanoTime() - begun;
+    freeRetiredTiles();
+    return waiting || !toFree.isEmpty();
+  }
+
+  private void syncAtlas(TextureAtlas atlas) {
+    if (atlas == null || atlas.fingerprint().equals(atlasFingerprint)) return;
+    long begun = System.nanoTime();
+    uploadAtlas(atlas);
+    stats.atlasNanos += System.nanoTime() - begun;
+  }
+
+  private static Map<String, TileUpload> wantedTiles(
+      List<TileMesh> world,
+      List<TileMesh> design,
+      List<TileMesh> plan,
+      List<TileMesh> highlight,
+      List<TileMesh> findings,
+      List<TileMesh> annotations) {
     // A key is held per pass, so the same tile in two passes is two buffers.
-    Map<String, TileMesh> wanted = new LinkedHashMap<>();
-    Map<String, Pass> passes = new HashMap<>();
+    Map<String, TileUpload> wanted = new LinkedHashMap<>();
     for (var pass : Pass.values()) {
       var meshes =
           switch (pass) {
@@ -513,12 +536,12 @@ final class GlScene {
             case FINDING -> findings;
             case ANNOTATION -> annotations;
           };
-      for (TileMesh mesh : meshes) {
-        wanted.put(pass + ":" + mesh.key(), mesh);
-        passes.put(pass + ":" + mesh.key(), pass);
-      }
+      for (TileMesh mesh : meshes) wanted.put(pass + ":" + mesh.key(), new TileUpload(pass, mesh));
     }
+    return wanted;
+  }
 
+  private void retireMissingTiles(Map<String, TileUpload> wanted) {
     var held = tiles.entrySet().iterator();
     while (held.hasNext()) {
       var entry = held.next();
@@ -527,88 +550,93 @@ final class GlScene {
         held.remove();
       }
     }
-    // A tile that was being sent and is not wanted any more, or is wanted as another mesh, is let
-    // go.
-    if (partial != null && wanted.get(partial.key) != partial.mesh) {
-      freeBuffers(partial.array, partial.buffer);
-      partial = null;
-    }
+    if (partial == null) return;
+    var request = wanted.get(partial.key);
+    if (request != null && request.mesh() == partial.mesh) return;
+    freeBuffers(partial.array, partial.buffer);
+    partial = null;
+  }
 
-    long begun = System.nanoTime();
-    long deadline = begun + UPLOAD_NANOS_PER_SYNC;
+  private boolean uploadTiles(Map<String, TileUpload> wanted, long deadline) {
     boolean waiting = false;
     boolean sent = false;
-    for (var mesh : wanted.entrySet()) {
-      var have = tiles.get(mesh.getKey());
-      // A replaced mesh is a different object under the same key.
-      if (have != null && have.source() == mesh.getValue()) continue;
-      Pass pass = passes.get(mesh.getKey());
-      // The marks are a few boxes, and they are sent whatever is waiting.
-      boolean heavy = pass == Pass.WORLD || pass == Pass.DESIGN;
-      if (heavy
+    for (var entry : wanted.entrySet()) {
+      String key = entry.getKey();
+      var request = entry.getValue();
+      var have = tiles.get(key);
+      if (have != null && have.source() == request.mesh()) continue;
+      boolean budgeted = request.pass().budgeted();
+      // Start at least one budgeted tile per sync. Marks bypass the budget when reached.
+      if (budgeted
           && sent
           && (System.nanoTime() >= deadline || stats.uploadBytes >= UPLOAD_BYTES_PER_SYNC)) {
-        waiting = true;
-        break;
+        return true;
       }
-      if (pass == Pass.WORLD && mesh.getValue().detail() == TilePlan.SKIN) {
-        long sentBefore = skins.sentBytes();
-        var slot = skins.add(mesh.getValue());
-        // What the arena sent, which is more than the skin when a buffer grew to take it: the
-        // frame's allowance is of bytes sent, and a grown buffer is all sent again.
-        stats.uploadBytes += skins.sentBytes() - sentBefore;
-        if (slot != null) {
-          var skin = mesh.getValue();
-          tiles.put(
-              mesh.getKey(),
-              new GpuTile(
-                  new WeakReference<>(skin),
-                  skin.bounds(),
-                  skin.quadCount(),
-                  skin.translucentQuads(),
-                  0,
-                  0,
-                  Pass.WORLD,
-                  null,
-                  slot));
-          stats.uploads++;
-          if (have != null) toFree.add(have);
-          sent = true;
-          continue;
-        }
-      }
-      Partial work;
-      if (heavy) {
-        // One tile at a time is in pieces, and the others wait for it.
-        if (partial != null && !partial.key.equals(mesh.getKey())) {
-          waiting = true;
-          continue;
-        }
-        if (partial == null) partial = begin(mesh.getKey(), mesh.getValue(), pass);
-        work = partial;
+      // Arena uploads are whole and can go ahead of a partial standalone upload.
+      if (tryUploadSkin(key, request)) {
         sent = true;
-      } else {
-        work = begin(mesh.getKey(), mesh.getValue(), pass);
+        continue;
       }
-      if (!send(work, heavy ? deadline : Long.MAX_VALUE, heavy)) {
+      if (budgeted && partial != null && !partial.key.equals(key)) {
         waiting = true;
-        break;
+        continue;
       }
-      tiles.put(mesh.getKey(), finish(work));
-      if (heavy) partial = null;
-      if (have != null) toFree.add(have);
+      if (!uploadStandalone(key, request, deadline)) return true;
+      sent |= budgeted;
     }
-    stats.uploadNanos += System.nanoTime() - begun;
-    if (partial != null) waiting = true;
-    // Deletes after the sends, and only so many, so that none of them is the frame that stutters.
+    return waiting || partial != null;
+  }
+
+  private boolean tryUploadSkin(String key, TileUpload request) {
+    var skin = request.mesh();
+    if (request.pass() != Pass.WORLD || skin.detail() != TilePlan.SKIN) return false;
+    long sentBefore = skins.sentBytes();
+    var slot = skins.add(skin);
+    // A grown arena sends its whole buffer again, which also counts against this frame's budget.
+    stats.uploadBytes += skins.sentBytes() - sentBefore;
+    if (slot == null) return false;
+    var previous =
+        tiles.put(
+            key,
+            new GpuTile(
+                new WeakReference<>(skin),
+                skin.bounds(),
+                skin.quadCount(),
+                skin.translucentQuads(),
+                0,
+                0,
+                Pass.WORLD,
+                null,
+                slot));
+    stats.uploads++;
+    if (previous != null) toFree.add(previous);
+    return true;
+  }
+
+  private boolean uploadStandalone(String key, TileUpload request, long deadline) {
+    boolean budgeted = request.pass().budgeted();
+    Partial work;
+    if (budgeted) {
+      if (partial == null) partial = begin(key, request.mesh(), request.pass());
+      work = partial;
+    } else {
+      work = begin(key, request.mesh(), request.pass());
+    }
+    if (!send(work, budgeted ? deadline : Long.MAX_VALUE, budgeted)) return false;
+    var previous = tiles.put(key, finish(work));
+    if (budgeted) partial = null;
+    if (previous != null) toFree.add(previous);
+    return true;
+  }
+
+  // Delete after uploads and cap the work, so a wave of retired tiles does not stall one frame.
+  private void freeRetiredTiles() {
     long freeBegun = System.nanoTime();
     for (int i = 0; i < FREES_PER_SYNC && !toFree.isEmpty(); i++) {
       free(toFree.poll());
       stats.frees++;
     }
     stats.freeNanos += System.nanoTime() - freeBegun;
-    if (!toFree.isEmpty()) waiting = true;
-    return waiting;
   }
 
   /// A tile on its way to the GPU: its buffer is made, and `done` of its bytes are in it.

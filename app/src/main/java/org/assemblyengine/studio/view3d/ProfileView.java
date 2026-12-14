@@ -174,92 +174,66 @@ final class ProfileView extends StudioPanel {
     }
 
     private void paintLines(Graphics2D g, List<Series> drawn, int top) {
-      double longest = 0;
-      double low = Double.MAX_VALUE;
-      double high = -Double.MAX_VALUE;
-      for (var entry : drawn) {
-        for (var line : entry.runs()) {
-          longest = Math.max(longest, line.points().getLast().distance());
-          for (var point : line.points()) {
-            low = Math.min(low, point.height());
-            high = Math.max(high, point.height());
-          }
-        }
-      }
-      longest = Math.max(longest, 1);
-      // Keep even distant outliers finite and leave room for padding without rounding it away.
-      double heightUnit = Math.max(1, Math.max(Math.abs(low), Math.abs(high)) / 1e12);
-      low /= heightUnit;
-      high /= heightUnit;
-      // A flat set of lines still gets a span to draw in.
-      if (high - low < 1) {
-        low -= 1;
-        high += 1;
-      }
-      double pad = (high - low) * 0.05;
-      low -= pad;
-      high += pad;
-      int width = getWidth() - LEFT - RIGHT;
-      int height = getHeight() - top - BOTTOM;
-      double scaleY = height / (high - low);
-      boolean sideOn = drawn.stream().allMatch(Series::sideOn) && heightUnit == 1;
-      if (sideOn) {
-        // One scale for both axes. The spare room goes to the axis that has more of it, so the
-        // drawing keeps its proportions and still fills the chart one way.
-        double scale = Math.min(width / longest, height / (high - low));
-        longest = width / scale;
-        double spare = height / scale - (high - low);
-        low -= spare / 2;
-        high += spare / 2;
-        scaleY = scale;
-      }
-
-      paintedScales = new double[] {width / longest, scaleY};
+      var plot = Plot.fit(drawn, getWidth() - LEFT - RIGHT, getHeight() - top - BOTTOM, top);
+      paintedScales = new double[] {plot.width() / plot.longest(), plot.scaleY()};
       var grid = StudioTheme.color("cad-grid-minor");
       var tickColor = StudioTheme.color("text-muted");
+      paintDistanceGrid(g, plot, grid, tickColor);
+      paintHeightGrid(g, plot, grid, tickColor);
+      g.setColor(StudioTheme.color("cad-grid-major"));
+      g.drawRect(LEFT, plot.top(), plot.width(), plot.height());
+      paintRuns(g, drawn, plot);
+    }
+
+    private void paintDistanceGrid(Graphics2D g, Plot plot, Color grid, Color tickColor) {
       var metrics = g.getFontMetrics();
-      double stepX = niceStep(longest, TARGET_TICKS);
+      double step = niceStep(plot.longest(), TARGET_TICKS);
       for (int i = 0; i <= TARGET_TICKS; i++) {
-        double d = i * stepX;
-        if (d > longest) break;
-        int x = LEFT + (int) Math.round(d / longest * width);
+        double distance = i * step;
+        if (distance > plot.longest()) break;
+        int x = LEFT + (int) Math.round(plot.distanceOffset(distance));
         g.setColor(grid);
-        g.drawLine(x, top, x, top + height);
+        g.drawLine(x, plot.top(), x, plot.bottom());
         g.setColor(tickColor);
-        var text = tick(d);
+        var text = tick(distance);
         g.drawString(
-            text, x - metrics.stringWidth(text) / 2, top + height + metrics.getAscent() + MARK);
+            text, x - metrics.stringWidth(text) / 2, plot.bottom() + metrics.getAscent() + MARK);
       }
-      double stepY = niceStep(high - low, TARGET_TICKS);
-      double firstY = Math.ceil(low / stepY) * stepY;
+    }
+
+    private void paintHeightGrid(Graphics2D g, Plot plot, Color grid, Color tickColor) {
+      var metrics = g.getFontMetrics();
+      double step = niceStep(plot.high() - plot.low(), TARGET_TICKS);
+      double first = Math.ceil(plot.low() / step) * step;
       for (int i = 0; i <= TARGET_TICKS; i++) {
-        double v = firstY + i * stepY;
-        if (v > high) break;
-        double actual = v * heightUnit;
+        double normalized = first + i * step;
+        if (normalized > plot.high()) break;
+        double actual = normalized * plot.heightUnit();
         if (!Double.isFinite(actual)) continue;
-        int y = top + height - (int) Math.round((v - low) * scaleY);
+        int y = plot.bottom() - (int) Math.round(plot.heightOffset(normalized));
         g.setColor(grid);
-        g.drawLine(LEFT, y, LEFT + width, y);
+        g.drawLine(LEFT, y, LEFT + plot.width(), y);
         g.setColor(tickColor);
         var text = tick(actual);
         g.drawString(
             text, LEFT - 2 * MARK - metrics.stringWidth(text), y + metrics.getAscent() / 2 - 1);
       }
-      g.setColor(StudioTheme.color("cad-grid-major"));
-      g.drawRect(LEFT, top, width, height);
+    }
 
+    private void paintRuns(Graphics2D g, List<Series> drawn, Plot plot) {
       var path = new Path2D.Double();
       g.setStroke(LINE_STROKE);
       for (int i = 0; i < drawn.size(); i++) {
-        g.setColor(lineColor(drawn.get(i), i));
+        var entry = drawn.get(i);
+        g.setColor(lineColor(entry, i));
         path.reset();
-        for (var line : drawn.get(i).runs()) {
+        for (var line : entry.runs()) {
           boolean first = true;
           for (var point : line.points()) {
-            double x = LEFT + point.distance() / longest * width;
-            double y = top + height - (point.height() / heightUnit - low) * scaleY;
+            double x = LEFT + plot.distanceOffset(point.distance());
+            double y = plot.bottom() - plot.heightOffset(point.height() / plot.heightUnit());
             // A side on drawing is an outline, where a mark on every corner would read as a part.
-            if (!sideOn)
+            if (!plot.sideOn())
               g.fillRect(
                   (int) Math.round(x) - MARK / 2, (int) Math.round(y) - MARK / 2, MARK, MARK);
             if (first) path.moveTo(x, y);
@@ -310,6 +284,70 @@ final class ProfileView extends StudioPanel {
       g.setColor(StudioTheme.color("text-muted"));
       g.drawString("Y ↑", MARK, top - MARK);
       return top;
+    }
+  }
+
+  /// Shared plot coordinates keep ticks and data on the same axes, even with normalized heights.
+  private record Plot(
+      int width,
+      int height,
+      int top,
+      double longest,
+      double low,
+      double high,
+      double heightUnit,
+      double scaleY,
+      boolean sideOn) {
+    static Plot fit(List<Series> drawn, int width, int height, int top) {
+      double longest = 0;
+      double low = Double.MAX_VALUE;
+      double high = -Double.MAX_VALUE;
+      for (var entry : drawn) {
+        for (var line : entry.runs()) {
+          longest = Math.max(longest, line.points().getLast().distance());
+          for (var point : line.points()) {
+            low = Math.min(low, point.height());
+            high = Math.max(high, point.height());
+          }
+        }
+      }
+      longest = Math.max(longest, 1);
+      // Keep even distant outliers finite and leave room for padding without rounding it away.
+      double heightUnit = Math.max(1, Math.max(Math.abs(low), Math.abs(high)) / 1e12);
+      low /= heightUnit;
+      high /= heightUnit;
+      if (high - low < 1) {
+        // A flat set of lines still needs a span.
+        low -= 1;
+        high += 1;
+      }
+      double pad = (high - low) * 0.05;
+      low -= pad;
+      high += pad;
+      double scaleY = height / (high - low);
+      boolean sideOn = drawn.stream().allMatch(Series::sideOn) && heightUnit == 1;
+      if (sideOn) {
+        // Use one scale on both axes and give any spare room to the shorter span.
+        double scale = Math.min(width / longest, height / (high - low));
+        longest = width / scale;
+        double spare = height / scale - (high - low);
+        low -= spare / 2;
+        high += spare / 2;
+        scaleY = scale;
+      }
+      return new Plot(width, height, top, longest, low, high, heightUnit, scaleY, sideOn);
+    }
+
+    int bottom() {
+      return top + height;
+    }
+
+    double distanceOffset(double distance) {
+      return distance / longest * width;
+    }
+
+    double heightOffset(double normalizedHeight) {
+      return (normalizedHeight - low) * scaleY;
     }
   }
 

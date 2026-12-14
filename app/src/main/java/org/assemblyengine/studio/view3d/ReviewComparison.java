@@ -178,16 +178,7 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
       before.selectAddress(selected);
       after.selectAddress(selected);
     }
-    if (!framingChanged
-        && review.before().equals(next.before())
-        && review.after().equals(next.after())
-        && review.design().equals(next.design())
-        && review.designNote().equals(next.designNote())
-        && review.beforeUnread().equals(next.beforeUnread())
-        && review.afterUnread().equals(next.afterUnread())
-        && review.beforeReadAgain() == next.beforeReadAgain()
-        && review.beforeAgain().equals(next.beforeAgain())
-        && cellsPending == pending) return;
+    if (!framingChanged && sameCellComparison(next, pending)) return;
     review = next;
     boxes = changes;
     marks = drawn;
@@ -199,12 +190,33 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
     // the cells never hides them, it is said under the side's title.
     var beforeBoxes = changes.stream().filter(b -> b.kind() != ReviewLayer.Kind.ADDED).toList();
     var afterBoxes = changes.stream().filter(b -> b.kind() != ReviewLayer.Kind.REMOVED).toList();
+    var again = next.beforeAgain();
+    showCheckpointCells(next, beforeBoxes, again);
+    boolean unread = showProposedCells(next, afterBoxes, pending);
+    retry.setVisible((unread || again.map(Review.Again::retry).orElse(false)) && retryRead != null);
+    showOutlines(drawn);
+    showCellCounts(next, pending);
+  }
+
+  private boolean sameCellComparison(Review next, boolean pending) {
+    return review.before().equals(next.before())
+        && review.after().equals(next.after())
+        && review.design().equals(next.design())
+        && review.designNote().equals(next.designNote())
+        && review.beforeUnread().equals(next.beforeUnread())
+        && review.afterUnread().equals(next.afterUnread())
+        && review.beforeReadAgain() == next.beforeReadAgain()
+        && review.beforeAgain().equals(next.beforeAgain())
+        && cellsPending == pending;
+  }
+
+  private void showCheckpointCells(
+      Review next, List<ReviewLayer.Box> beforeBoxes, Optional<Review.Again> again) {
     // A checkpoint keeps the cells read when it was saved. When none could be read then, they are
     // read again from its files once the inputs allow, and Before then says how that read stands
     // rather than why the checkpoint kept none, which is no longer the whole story.
     // Why cells are missing is said with the sentence that they are, and the exact answer behind
     // it is under Details, as other problems give it.
-    var again = next.beforeAgain();
     before.showCells(
         next.before(),
         beforeBoxes,
@@ -220,6 +232,10 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
         again.isPresent()
             ? again.map(a -> new Review.Unread(a.says(), a.detail()))
             : next.beforeUnread());
+  }
+
+  private boolean showProposedCells(
+      Review next, List<ReviewLayer.Box> afterBoxes, boolean pending) {
     boolean unread =
         !pending && next.after().isEmpty() && Review.CELLS_UNREAD.equals(next.designNote());
     after.showCells(
@@ -232,38 +248,50 @@ final class ReviewComparison extends StudioPanel implements AutoCloseable {
                 : unread ? withReason(next.designNote(), next.afterUnread()) : next.designNote(),
         pending ? "Some cells are from the last solve." : next.designNote(),
         unread ? next.afterUnread() : Optional.empty());
-    retry.setVisible((unread || again.map(Review.Again::retry).orElse(false)) && retryRead != null);
-    // Where the changed shapes were and are is outlined, dashed and solid, and named in the key.
+    return unread;
+  }
+
+  private void showOutlines(ReviewMarks drawn) {
     before.outlines = drawn.before();
     after.outlines = drawn.after();
     beforeKey.setVisible(!before.outlines.isEmpty());
     afterKey.setVisible(!after.outlines.isEmpty());
     before.repaint();
     after.repaint();
+  }
+
+  private void showCellCounts(Review next, boolean pending) {
     var design =
         pending || !next.designNote().isBlank()
             ? Optional.<DesignChanges>empty()
             : next.design().filter(d -> d.outcome() == DesignChanges.Outcome.COMPARED);
-    long plus = 0, minus = 0, modified = 0;
-    if (design.isPresent())
-      for (var e : design.get().elements()) {
-        plus += e.cellsAdded();
-        minus += e.cellsRemoved();
-        modified += e.cellsChanged();
-      }
-    boolean known = design.isPresent();
-    removed.setText(!known || minus == 0 ? "" : "−" + minus + " removed");
-    added.setText(!known || plus == 0 ? "" : "+" + plus + " added");
-    changed.setText(!known || modified == 0 ? "" : modified + " changed");
+    var counts = design.map(CellCounts::of).orElse(CellCounts.ZERO);
+    removed.setText(counts.removed() == 0 ? "" : "−" + counts.removed() + " removed");
+    added.setText(counts.added() == 0 ? "" : "+" + counts.added() + " added");
+    changed.setText(counts.changed() == 0 ? "" : counts.changed() + " changed");
     unknown.setText(
         pending
             ? "Cells pending a solve"
-            : !known
+            : design.isEmpty()
                 ? "Cell counts are not known yet"
-                : plus == 0 && minus == 0 && modified == 0 ? "No cell changes" : "");
+                : counts.equals(CellCounts.ZERO) ? "No cell changes" : "");
     // A count with nothing to say takes no place in the key.
     for (var count : List.of(removed, added, changed, unknown))
       count.setVisible(!count.getText().isEmpty());
+  }
+
+  private record CellCounts(long added, long removed, long changed) {
+    private static final CellCounts ZERO = new CellCounts(0, 0, 0);
+
+    static CellCounts of(DesignChanges design) {
+      long added = 0, removed = 0, changed = 0;
+      for (var element : design.elements()) {
+        added += element.cellsAdded();
+        removed += element.cellsRemoved();
+        changed += element.cellsChanged();
+      }
+      return new CellCounts(added, removed, changed);
+    }
   }
 
   /// The sentence that cells are missing, with why when that is known.

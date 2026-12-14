@@ -1,6 +1,9 @@
 package org.assemblyengine.studio.view3d;
 
+import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Optional;
+import java.util.function.BooleanSupplier;
 import org.assemblyengine.studio.serve.Point;
 
 /// Finds the cell of the world a ray reaches first, from the faces the scene already holds.
@@ -22,8 +25,8 @@ public final class WorldCellPick {
   ///   pointer and `y` is no cell's level.
   public record Hit(Point cell, double distance, boolean exact) {
     /// The cell as a hit to show, or nothing where the ray ended on no cell.
-    public java.util.Optional<Hit> named() {
-      return cell == null ? java.util.Optional.empty() : java.util.Optional.of(this);
+    public Optional<Hit> named() {
+      return cell == null ? Optional.empty() : Optional.of(this);
     }
   }
 
@@ -48,121 +51,129 @@ public final class WorldCellPick {
   /// As [#pick(Ray, Integer, List)], for a worker: `cancelled` is asked before each tile, and a
   /// cancelled pick answers null. A ray that grazes the ground reads every face of every tile it
   /// passes over, which is too long for the thread that paints.
-  public static Hit pick(
-      Ray ray, Integer cut, List<TileMesh> meshes, java.util.function.BooleanSupplier cancelled) {
-    double[] o = ray.origin();
-    double[] d = ray.direction();
-    // The view draws a point of a face unless it is above the top of the cut level (`GlScene`
-    // discards `y > cut + 1`). The pick keeps the same rule, point for point, so it passes
-    // through what the cut took away and stops at the first thing still drawn. That includes
-    // the underside of a block above the cut that has nothing under it: the eye sees it, and it
-    // is that block's face.
-    double ceiling = cut == null ? Double.POSITIVE_INFINITY : (double) cut + 1;
-    double best = Double.POSITIVE_INFINITY;
-    double[] bestNormal = null;
-    boolean bestExact = true;
-    boolean bestFloor = false;
-    int stride = TileMesh.VERTEX_BYTES;
-    double unit = 1.0 / VertexLayout.UNITS;
-    var corner = new double[4][3];
+  public static Hit pick(Ray ray, Integer cut, List<TileMesh> meshes, BooleanSupplier cancelled) {
+    var pick = new RayPick(ray, cut);
     for (var mesh : meshes) {
       if (cancelled.getAsBoolean()) return null;
+      pick.scan(mesh);
+    }
+    return pick.hit();
+  }
+
+  /// One ray's closest crossing and the corner storage reused while testing faces.
+  private static final class RayPick {
+    private static final double UNIT = 1.0 / VertexLayout.UNITS;
+    private final Ray ray;
+    private final double[] origin, direction;
+    private final double ceiling;
+    private final double[][] corners = new double[4][3];
+    private double best = Double.POSITIVE_INFINITY;
+    private double normalX, normalY, normalZ;
+    private boolean exact, floor;
+
+    RayPick(Ray ray, Integer cut) {
+      this.ray = ray;
+      origin = ray.origin();
+      direction = ray.direction();
+      // GlScene discards points above the cut block's top, so the underside of the block above
+      // the cut stays visible if reached.
+      ceiling = cut == null ? Double.POSITIVE_INFINITY : (double) cut + 1;
+    }
+
+    void scan(TileMesh mesh) {
       var bounds = mesh.bounds();
-      // A tile the ray never enters is passed over before any of its vertices is read. The floor
-      // under a tile is not in its bounds, and lies as far under them as the faces a shell leaves
-      // out go, so the box reaches down to the lowest height a vertex can have.
+      if (!canReach(bounds)) return;
+      var vertices = mesh.vertices();
+      int base = vertices.position();
+      for (int quad = 0; quad < mesh.quadCount(); quad++) {
+        int at = base + quad * 4 * TileMesh.VERTEX_BYTES;
+        readCorners(vertices, at, bounds);
+        intersect(vertices, at, mesh.detail() != TilePlan.SKIN);
+      }
+    }
+
+    private boolean canReach(Bounds bounds) {
+      // The backstop is below the tile's stated bounds, at a height the vertex format can hold.
       var crossing =
           ray.crossing(
-              new double[] {bounds.ox(), Short.MIN_VALUE * unit, bounds.oz()},
+              new double[] {bounds.ox(), Short.MIN_VALUE * UNIT, bounds.oz()},
               new double[] {
                 (double) bounds.ox() + TilePlan.TILE_BLOCKS,
                 Math.min(bounds.maxY() + 1.0, ceiling),
                 (double) bounds.oz() + TilePlan.TILE_BLOCKS
               });
-      if (crossing == null || crossing[0] >= best) continue;
-      var vertices = mesh.vertices();
-      int base = vertices.position();
-      for (int quad = 0; quad < mesh.quadCount(); quad++) {
-        int at = base + quad * 4 * stride;
-        for (int k = 0; k < 4; k++) {
-          int v = at + k * stride;
-          corner[k][0] = bounds.ox() + vertices.getShort(v) * unit;
-          corner[k][1] = vertices.getShort(v + 2) * unit;
-          corner[k][2] = bounds.oz() + vertices.getShort(v + 4) * unit;
-        }
-        // The plane of the face, from its first three corners. Counterclockwise corners face out.
-        double ax = corner[1][0] - corner[0][0];
-        double ay = corner[1][1] - corner[0][1];
-        double az = corner[1][2] - corner[0][2];
-        double bx = corner[2][0] - corner[0][0];
-        double by = corner[2][1] - corner[0][1];
-        double bz = corner[2][2] - corner[0][2];
-        double nx = ay * bz - az * by;
-        double ny = az * bx - ax * bz;
-        double nz = ax * by - ay * bx;
-        double facing = nx * d[0] + ny * d[1] + nz * d[2];
-        if (facing == 0) continue;
-        double t =
-            (nx * (corner[0][0] - o[0]) + ny * (corner[0][1] - o[1]) + nz * (corner[0][2] - o[2]))
-                / facing;
-        if (t < 0 || t >= best) continue;
-        double px = o[0] + t * d[0];
-        double py = o[1] + t * d[1];
-        double pz = o[2] + t * d[2];
-        if (py > ceiling) continue;
-        // Inside the face when the point is on the same side of all four edges.
-        boolean inside = true;
-        for (int k = 0; k < 4 && inside; k++) {
-          double[] from = corner[k];
-          double[] to = corner[(k + 1) % 4];
-          double ex = to[0] - from[0];
-          double ey = to[1] - from[1];
-          double ez = to[2] - from[2];
-          double qx = px - from[0];
-          double qy = py - from[1];
-          double qz = pz - from[2];
-          double side =
-              nx * (ey * qz - ez * qy) + ny * (ez * qx - ex * qz) + nz * (ex * qy - ey * qx);
-          inside = side >= 0;
-        }
-        if (!inside) continue;
-        best = t;
-        bestExact = mesh.detail() != TilePlan.SKIN;
-        bestFloor = VertexLayout.isBackstop(vertices, at);
-        double length = Math.sqrt(nx * nx + ny * ny + nz * nz);
-        // The walls a skin stands between its tops are the view's own and keep no order of
-        // corners: the wall on one side of a column looks out and the one on the other looks in.
-        // A skin is seen from outside the ground, so its face looks toward the eye, and the
-        // column behind it is the one it is the side of.
-        //
-        // Not so under a cutaway that opens the ground the wall is the side of: the wall is then
-        // seen from inside, and the column named is the one past it, one block across from the
-        // wall's own. It is left so. Nothing in a wall says which of its sides is the higher
-        // ground, a skin is drawn only from so far that a block is under a pixel, and the row
-        // already says of a skin that it names a place across and no cell (`exact` is false).
-        // `WorldCellPickTest` holds this case as it is.
-        if (!bestExact && facing > 0) length = -length;
-        bestNormal = new double[] {nx / length, ny / length, nz / length};
+      return crossing != null && !(crossing[0] >= best);
+    }
+
+    private void readCorners(ByteBuffer vertices, int at, Bounds bounds) {
+      for (int k = 0; k < 4; k++) {
+        int v = at + k * TileMesh.VERTEX_BYTES;
+        corners[k][0] = bounds.ox() + vertices.getShort(v) * UNIT;
+        corners[k][1] = vertices.getShort(v + 2) * UNIT;
+        corners[k][2] = bounds.oz() + vertices.getShort(v + 4) * UNIT;
       }
     }
-    if (bestNormal == null) return null;
-    if (bestFloor) return new Hit(null, best, false);
-    // A face lies on the edge of its cell, where rounding could name either neighbor. A step
-    // against the way the face looks is inside the block that owns it, from either side: the view
-    // draws both sides of a face, and the roof of a cave seen from inside the ground it was cut
-    // out of is still the roof's block.
-    //
-    // The way a face looks is read from the order of its corners, which the contract gives
-    // counterclockwise from outside. It also lets a model whose `from` is past its `to` reverse
-    // that order, and such a face on the edge of its cell names the cell beside
-    // it. Nothing in the face tells the two apart: stepping along the ray instead would be right
-    // for it and wrong for every face seen from behind, which a cutaway shows far more often.
-    return new Hit(
-        new Point(
-            (long) Math.floor(o[0] + best * d[0] - INSIDE * bestNormal[0]),
-            (long) Math.floor(o[1] + best * d[1] - INSIDE * bestNormal[1]),
-            (long) Math.floor(o[2] + best * d[2] - INSIDE * bestNormal[2])),
-        best,
-        bestExact);
+
+    private void intersect(ByteBuffer vertices, int at, boolean exactFace) {
+      var first = corners[0];
+      // The first three corners define the plane. Counterclockwise corners face out.
+      double ax = corners[1][0] - first[0], bx = corners[2][0] - first[0];
+      double ay = corners[1][1] - first[1], by = corners[2][1] - first[1];
+      double az = corners[1][2] - first[2], bz = corners[2][2] - first[2];
+      double nx = ay * bz - az * by;
+      double ny = az * bx - ax * bz;
+      double nz = ax * by - ay * bx;
+      double facing = nx * direction[0] + ny * direction[1] + nz * direction[2];
+      if (facing == 0) return;
+      double t =
+          (nx * (first[0] - origin[0]) + ny * (first[1] - origin[1]) + nz * (first[2] - origin[2]))
+              / facing;
+      // Equal crossings keep the first face in scene order.
+      if (t < 0 || t >= best) return;
+      double px = origin[0] + t * direction[0];
+      double py = origin[1] + t * direction[1];
+      double pz = origin[2] + t * direction[2];
+      if (py > ceiling || !contains(px, py, pz, nx, ny, nz)) return;
+
+      best = t;
+      exact = exactFace;
+      floor = VertexLayout.isBackstop(vertices, at);
+      double length = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      // Skin walls have no fixed winding. Orient them toward the eye, so the column behind
+      // the wall is picked. Under a cutaway this can name the column beyond the wall's own.
+      if (!exact && facing > 0) length = -length;
+      normalX = nx / length;
+      normalY = ny / length;
+      normalZ = nz / length;
+    }
+
+    private boolean contains(double px, double py, double pz, double nx, double ny, double nz) {
+      for (int k = 0; k < 4; k++) {
+        var from = corners[k];
+        var to = corners[(k + 1) % 4];
+        double ex = to[0] - from[0], qx = px - from[0];
+        double ey = to[1] - from[1], qy = py - from[1];
+        double ez = to[2] - from[2], qz = pz - from[2];
+        double side =
+            nx * (ey * qz - ez * qy) + ny * (ez * qx - ex * qz) + nz * (ex * qy - ey * qx);
+        if (!(side >= 0)) return false;
+      }
+      return true;
+    }
+
+    Hit hit() {
+      if (best == Double.POSITIVE_INFINITY) return null;
+      if (floor) return new Hit(null, best, false);
+      // Step behind the wound face before flooring, so viewing a block's face from inside a
+      // cave still names that block. If the model itself reverses winding, the face can name
+      // its neighbor. The mesh gives no way to distinguish that from a view of the back face.
+      return new Hit(
+          new Point(
+              (long) Math.floor(origin[0] + best * direction[0] - INSIDE * normalX),
+              (long) Math.floor(origin[1] + best * direction[1] - INSIDE * normalY),
+              (long) Math.floor(origin[2] + best * direction[2] - INSIDE * normalZ)),
+          best,
+          exact);
+    }
   }
 }

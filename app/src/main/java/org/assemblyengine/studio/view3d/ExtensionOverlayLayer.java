@@ -3,6 +3,7 @@ package org.assemblyengine.studio.view3d;
 import java.awt.AlphaComposite;
 import java.awt.BasicStroke;
 import java.awt.Dimension;
+import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
@@ -14,6 +15,7 @@ import java.awt.geom.Path2D;
 import java.awt.geom.Rectangle2D;
 import java.text.AttributedString;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -127,7 +129,7 @@ final class ExtensionOverlayLayer {
     requireEdt();
     if (width <= 0 || height <= 0) return;
     painter.prepare(camera, width, height);
-    paintEntries(graphics, scene, null, null, 0);
+    paintEntries(graphics, scene, null);
   }
 
   /// Whether an extension draws shaded cells anywhere, such as the last solve's ghosted ground.
@@ -181,14 +183,15 @@ final class ExtensionOverlayLayer {
     var g = (Graphics2D) graphics.create();
     try {
       g.clip(scene);
-      paintEntries(g, scene, transform, mode, at);
+      paintEntries(g, scene, transform == null ? null : new SliceView(transform, mode, at));
     } finally {
       g.dispose();
     }
   }
 
-  private void paintEntries(
-      Graphics2D graphics, Rectangle scene, AffineTransform transform, Mode mode, int at) {
+  private record SliceView(AffineTransform transform, Mode mode, int at) {}
+
+  private void paintEntries(Graphics2D graphics, Rectangle scene, SliceView slice) {
     keys.clear();
     if (closed || entries.isEmpty() || scene.isEmpty()) return;
     var shading =
@@ -196,50 +199,67 @@ final class ExtensionOverlayLayer {
     for (var entry : entries) {
       var snapshot = entry.snapshot;
       if (!entry.active || entry.paintFailed || snapshot == null) continue;
-      var g = (Graphics2D) graphics.create();
-      try {
-        var caption = snapshot.caption();
-        if (entry.disabled)
-          caption = caption.isEmpty() ? "Overlay out of date" : caption + " (out of date)";
-        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        if (transform != null) g.setComposite(shading);
-        boolean drawn = false;
-        var colors = snapshot.legend().isEmpty() ? null : new java.util.HashSet<String>();
-        for (var primitive : snapshot.primitives()) {
-          if (!entry.active) break;
-          boolean painted;
-          if (transform == null) painted = painter.paint(g, primitive, shading, scene);
-          else
-            painted =
-                primitive instanceof Viewport.ShadedColumn column
-                    && crosses(column, mode, at)
-                    && paintSliceColumn(g, transform, mode, column, scene);
-          if (!painted) continue;
-          drawn = true;
-          if (colors != null)
-            colors.add(
-                switch (primitive) {
-                  case Viewport.Line line -> line.colorToken();
-                  case Viewport.Shape shape -> shape.colorToken();
-                  case Viewport.ShadedColumn column -> column.colorToken();
-                });
-        }
-        if (entry.active && drawn) {
-          var visibleLegend =
-              colors == null
-                  ? List.<Viewport.LegendEntry>of()
-                  : snapshot.legend().stream()
-                      .filter(swatch -> colors.contains(swatch.colorToken()))
-                      .toList();
-          if (!visibleLegend.isEmpty() || !caption.isEmpty())
-            keys.add(new Key(entry, visibleLegend, caption));
-        }
-      } catch (Throwable cause) {
-        paintFailed(entry, cause);
-      } finally {
-        g.dispose();
-      }
+      paintEntry(graphics, scene, slice, shading, entry, snapshot);
     }
+  }
+
+  private void paintEntry(
+      Graphics2D graphics,
+      Rectangle scene,
+      SliceView slice,
+      AlphaComposite shading,
+      Entry entry,
+      Viewport.Overlay snapshot) {
+    var g = (Graphics2D) graphics.create();
+    try {
+      var caption = snapshot.caption();
+      if (entry.disabled)
+        caption = caption.isEmpty() ? "Overlay out of date" : caption + " (out of date)";
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      if (slice != null) g.setComposite(shading);
+      boolean drawn = false;
+      var colors = snapshot.legend().isEmpty() ? null : new HashSet<String>();
+      for (var primitive : snapshot.primitives()) {
+        if (!entry.active) break;
+        if (!paintPrimitive(g, scene, slice, shading, primitive)) continue;
+        drawn = true;
+        if (colors != null) colors.add(colorToken(primitive));
+      }
+      // The key describes only primitives that reached this view and still belong to it.
+      if (!entry.active || !drawn) return;
+      var visibleLegend =
+          colors == null
+              ? List.<Viewport.LegendEntry>of()
+              : snapshot.legend().stream()
+                  .filter(swatch -> colors.contains(swatch.colorToken()))
+                  .toList();
+      if (!visibleLegend.isEmpty() || !caption.isEmpty())
+        keys.add(new Key(entry, visibleLegend, caption));
+    } catch (Throwable cause) {
+      paintFailed(entry, cause);
+    } finally {
+      g.dispose();
+    }
+  }
+
+  private boolean paintPrimitive(
+      Graphics2D g,
+      Rectangle scene,
+      SliceView slice,
+      AlphaComposite shading,
+      Viewport.Primitive primitive) {
+    if (slice == null) return painter.paint(g, primitive, shading, scene);
+    return primitive instanceof Viewport.ShadedColumn column
+        && crosses(column, slice.mode(), slice.at())
+        && paintSliceColumn(g, slice.transform(), slice.mode(), column, scene);
+  }
+
+  private static String colorToken(Viewport.Primitive primitive) {
+    return switch (primitive) {
+      case Viewport.Line line -> line.colorToken();
+      case Viewport.Shape shape -> shape.colorToken();
+      case Viewport.ShadedColumn column -> column.colorToken();
+    };
   }
 
   private static boolean crosses(Viewport.ShadedColumn column, Mode mode, int at) {
@@ -413,22 +433,8 @@ final class ExtensionOverlayLayer {
       int row = Math.max(metrics.getHeight(), StudioTheme.px("space-8"));
       int maxRows = (maxHeight - 2 * padding) / row;
       if (maxRows <= 0) return 0;
-      var lines = new ArrayList<TextLayout>();
-      if (!key.caption().isEmpty()) {
-        String caption = key.caption();
-        if (shortenCaption(metrics, textWidth, caption)) caption = "Last solve";
-        if (metrics.stringWidth(caption) > textWidth && caption.equals("Last solve")) return 0;
-        for (String paragraph : caption.split("\\R")) {
-          if (paragraph.isBlank()) continue;
-          var title = new AttributedString(paragraph);
-          title.addAttribute(TextAttribute.FONT, g.getFont());
-          var breaker = new LineBreakMeasurer(title.getIterator(), g.getFontRenderContext());
-          while (breaker.getPosition() < paragraph.length()) {
-            if (lines.size() == maxRows) return 0;
-            lines.add(breaker.nextLayout(textWidth));
-          }
-        }
-      }
+      var lines = layoutCaption(g, metrics, key.caption(), textWidth, maxRows);
+      if (lines == null) return 0;
       int width = 0;
       for (var line : lines) width = Math.max(width, (int) Math.ceil(line.getAdvance()));
       int rows = Math.min(key.entries().size(), maxRows - lines.size());
@@ -445,7 +451,27 @@ final class ExtensionOverlayLayer {
     }
   }
 
-  private static boolean shortenCaption(java.awt.FontMetrics font, int width, String caption) {
+  /// Null indicates overflow. A caption is shown whole or the key is omitted.
+  private static List<TextLayout> layoutCaption(
+      Graphics2D g, FontMetrics metrics, String caption, int width, int maxRows) {
+    if (caption.isEmpty()) return List.of();
+    if (shortenCaption(metrics, width, caption)) caption = "Last solve";
+    if (metrics.stringWidth(caption) > width && caption.equals("Last solve")) return null;
+    var lines = new ArrayList<TextLayout>();
+    for (String paragraph : caption.split("\\R")) {
+      if (paragraph.isBlank()) continue;
+      var title = new AttributedString(paragraph);
+      title.addAttribute(TextAttribute.FONT, g.getFont());
+      var breaker = new LineBreakMeasurer(title.getIterator(), g.getFontRenderContext());
+      while (breaker.getPosition() < paragraph.length()) {
+        if (lines.size() == maxRows) return null;
+        lines.add(breaker.nextLayout(width));
+      }
+    }
+    return lines;
+  }
+
+  private static boolean shortenCaption(FontMetrics font, int width, String caption) {
     return caption.startsWith("Last solve") && font.stringWidth(caption) > 2 * width;
   }
 

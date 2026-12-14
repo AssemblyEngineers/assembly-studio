@@ -105,43 +105,17 @@ final class WorldSlices implements AutoCloseable {
     Cut cut = null;
     try {
       while (true) {
-        final Cut current;
         synchronized (this) {
           if (!dirty || closed) return;
           dirty = false;
-          cut = current = wanted;
+          cut = wanted;
         }
         if (cut == null) {
           cache.clear();
           cachedCut = null;
-          continue;
+        } else {
+          projectCut(cut);
         }
-        var meshes = source.meshes();
-        var atlas = meshes.isEmpty() ? null : source.atlas();
-        String fingerprint = atlas == null ? null : atlas.fingerprint();
-        boolean same = cut == cachedCut && Objects.equals(fingerprint, cachedAtlas);
-        if (same && meshes.size() == cache.size() && meshes.stream().allMatch(cache::containsKey))
-          continue;
-        if (!same) cache.clear();
-        cachedCut = cut;
-        cachedAtlas = fingerprint;
-        if (cut.mode() == Mode.ELEVATION) {
-          meshes = new ArrayList<>(meshes);
-          meshes.sort(Comparator.comparingInt(m -> m.bounds().oz()));
-        }
-        var next = new IdentityHashMap<TileMesh, WorldPatch>();
-        var patches = new ArrayList<WorldPatch>();
-        for (var mesh : meshes) {
-          if (wanted != cut) break;
-          var patch =
-              cache.containsKey(mesh)
-                  ? cache.get(mesh)
-                  : project(mesh, atlas, cut, () -> wanted != current);
-          next.put(mesh, patch);
-          if (patch != null) patches.add(patch);
-        }
-        cache = next;
-        if (wanted == cut) publish(cut, patches);
       }
     } catch (Throwable failure) {
       cache.clear();
@@ -155,6 +129,37 @@ final class WorldSlices implements AutoCloseable {
         else if (dirty) schedule();
       }
     }
+  }
+
+  private void projectCut(Cut cut) {
+    var meshes = source.meshes();
+    var atlas = meshes.isEmpty() ? null : source.atlas();
+    String fingerprint = atlas == null ? null : atlas.fingerprint();
+    // The cache follows the request instance, including when its coordinates match a prior cut.
+    boolean same = cut == cachedCut && Objects.equals(fingerprint, cachedAtlas);
+    if (same && meshes.size() == cache.size() && meshes.stream().allMatch(cache::containsKey))
+      return;
+    if (!same) cache.clear();
+    cachedCut = cut;
+    cachedAtlas = fingerprint;
+    if (cut.mode() == Mode.ELEVATION) {
+      meshes = new ArrayList<>(meshes);
+      meshes.sort(Comparator.comparingInt(m -> m.bounds().oz()));
+    }
+    var next = new IdentityHashMap<TileMesh, WorldPatch>();
+    var patches = new ArrayList<WorldPatch>();
+    for (var mesh : meshes) {
+      if (wanted != cut) break;
+      // A cached null means this mesh was projected and has no visible footprint.
+      var patch =
+          cache.containsKey(mesh)
+              ? cache.get(mesh)
+              : project(mesh, atlas, cut, () -> wanted != cut);
+      next.put(mesh, patch);
+      if (patch != null) patches.add(patch);
+    }
+    cache = next;
+    if (wanted == cut) publish(cut, patches);
   }
 
   private void publish(Cut cut, List<WorldPatch> patches) {
@@ -188,108 +193,145 @@ final class WorldSlices implements AutoCloseable {
     var bounds = mesh.bounds();
     boolean top = cut.mode() == Mode.PLAN;
     if (top ? bounds.minY() > (long) cut.at() + 1 : bounds.oz() > (long) cut.at() + 1) return null;
-    int side = TilePlan.TILE_BLOCKS;
-    int height = top ? side : bounds.maxY() - bounds.minY();
+    int height = top ? TilePlan.TILE_BLOCKS : bounds.maxY() - bounds.minY();
     if (height <= 0) return null;
-    var v = mesh.vertices();
-    int stride = TileMesh.VERTEX_BYTES;
-    int axis = top ? 2 : 4;
-    int vertical = top ? 4 : 2;
-    // Coordinates increase down a Top image and up a Side image.
-    int origin = top ? 0 : bounds.maxY() * VertexLayout.UNITS;
-    long cutUnits = ((long) cut.at() + 1 - (top ? 0 : bounds.oz())) * VertexLayout.UNITS;
-    BufferedImage image = null;
-    int[] depths = null;
-    int[] pixels = null;
-    int[] translucentDepths = null;
-    int[] translucentPixels = null;
-    int[] xs = new int[4], rows = new int[4];
+
+    var plane =
+        new SlicePlane(
+            top,
+            top ? 0 : bounds.maxY() * VertexLayout.UNITS,
+            ((long) cut.at() + 1 - (top ? 0 : bounds.oz())) * VertexLayout.UNITS);
+    var vertices = mesh.vertices();
+    var footprint = new QuadFootprint();
+    SliceRaster raster = null;
     for (int q = 0; q < mesh.quadCount(); q++) {
       if ((q & 255) == 0 && canceled.getAsBoolean()) return null;
-      int offset = v.position() + q * stride * 4;
-      int depth = v.getShort(offset + axis);
-      if (depth > cutUnits) continue;
-      int u = 0, t = 0;
-      boolean plane = true;
+      int offset = vertices.position() + q * TileMesh.VERTEX_BYTES * 4;
+      if (!footprint.read(vertices, offset, plane) || !footprint.clip(height)) continue;
+      int argb = color(vertices, offset, atlas, footprint.u, footprint.v, cut.neutral());
+      if (argb == 0) continue;
+      if (raster == null) raster = new SliceRaster(height);
+      boolean translucent =
+          (Short.toUnsignedInt(vertices.getShort(offset + 10)) & VertexLayout.FLAG_TRANSLUCENT)
+              != 0;
+      raster.paint(footprint, argb, translucent);
+    }
+    return raster == null ? null : raster.finish(bounds, top);
+  }
+
+  private record SlicePlane(boolean top, int origin, long cutUnits) {
+    int depthAxis() {
+      return top ? 2 : 4;
+    }
+
+    int row(ByteBuffer vertices, int offset) {
+      // World Z increases down a Top image, and world Y increases up a Side image.
+      return top ? vertices.getShort(offset + 4) : origin - vertices.getShort(offset + 2);
+    }
+  }
+
+  /// Reused for every quad. Its clipped rectangle is valid only after both read and clip succeed.
+  private static final class QuadFootprint {
+    private final int[] xs = new int[4], rows = new int[4];
+    private int depth, u, v;
+    private int x0, x1, y0, y1;
+
+    boolean read(ByteBuffer vertices, int offset, SlicePlane plane) {
+      int axis = plane.depthAxis();
+      depth = vertices.getShort(offset + axis);
+      if (depth > plane.cutUnits()) return false;
+      u = v = 0;
       for (int k = 0; k < 4; k++) {
-        int i = offset + k * stride;
-        if (v.getShort(i + axis) != depth) {
-          plane = false;
-          break;
-        }
-        xs[k] = v.getShort(i);
-        rows[k] = top ? v.getShort(i + vertical) : origin - v.getShort(i + vertical);
-        u += Short.toUnsignedInt(v.getShort(i + 6));
-        t += Short.toUnsignedInt(v.getShort(i + 8));
+        int at = offset + k * TileMesh.VERTEX_BYTES;
+        if (vertices.getShort(at + axis) != depth) return false;
+        xs[k] = vertices.getShort(at);
+        rows[k] = plane.row(vertices, at);
+        u += Short.toUnsignedInt(vertices.getShort(at + 6));
+        v += Short.toUnsignedInt(vertices.getShort(at + 8));
       }
-      if (!plane) continue;
+      return true;
+    }
+
+    boolean clip(int height) {
       long area = 0;
       int left = xs[0], right = left, first = rows[0], last = first;
-      boolean rectangle = true;
       for (int k = 0; k < 4; k++) {
-        int n = (k + 1) % 4;
-        if (xs[k] != xs[n] && rows[k] != rows[n]) {
-          rectangle = false;
-          break;
-        }
-        area += (long) xs[k] * rows[n] - (long) rows[k] * xs[n];
+        int next = (k + 1) % 4;
+        if (xs[k] != xs[next] && rows[k] != rows[next]) return false;
+        area += (long) xs[k] * rows[next] - (long) rows[k] * xs[next];
         left = Math.min(left, xs[k]);
         right = Math.max(right, xs[k]);
         first = Math.min(first, rows[k]);
         last = Math.max(last, rows[k]);
       }
-      if (!rectangle || area >= 0) continue;
-      int x0 = Math.max(0, Math.floorDiv(left, VertexLayout.UNITS));
-      int x1 = Math.min(side, Math.ceilDiv(right, VertexLayout.UNITS));
-      int y0 = Math.max(0, Math.floorDiv(first, VertexLayout.UNITS));
-      int y1 = Math.min(height, Math.ceilDiv(last, VertexLayout.UNITS));
-      if (x0 >= x1 || y0 >= y1) continue;
-      int rgb = color(v, offset, atlas, u, t, cut.neutral());
-      if (rgb == 0) continue;
-      if (image == null) {
-        image = new BufferedImage(side, height, BufferedImage.TYPE_INT_ARGB);
-        pixels = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
-        depths = new int[side * height];
-        Arrays.fill(depths, Integer.MIN_VALUE);
-      }
-      boolean translucent =
-          (Short.toUnsignedInt(v.getShort(offset + 10)) & VertexLayout.FLAG_TRANSLUCENT) != 0;
-      if (translucent && translucentDepths == null) {
-        translucentDepths = new int[side * height];
-        translucentPixels = new int[side * height];
-        Arrays.fill(translucentDepths, Integer.MIN_VALUE);
-      }
-      for (int y = y0; y < y1; y++) {
-        for (int x = x0; x < x1; x++) {
-          int pixel = y * side + x;
-          if (translucent) {
-            if (depth >= translucentDepths[pixel]) {
-              translucentDepths[pixel] = depth;
-              translucentPixels[pixel] = rgb;
-            }
-          } else if (depth >= depths[pixel]) {
-            depths[pixel] = depth;
-            pixels[pixel] = rgb;
+      // Only the visible winding of a nondegenerate rectangle contributes to a slice.
+      if (area >= 0) return false;
+      x0 = Math.max(0, Math.floorDiv(left, VertexLayout.UNITS));
+      x1 = Math.min(TilePlan.TILE_BLOCKS, Math.ceilDiv(right, VertexLayout.UNITS));
+      y0 = Math.max(0, Math.floorDiv(first, VertexLayout.UNITS));
+      y1 = Math.min(height, Math.ceilDiv(last, VertexLayout.UNITS));
+      return x0 < x1 && y0 < y1;
+    }
+  }
+
+  /// Tracks the nearest face separately for opaque and translucent pixels. Equal depths keep the
+  /// later quad in mesh order. Only the nearest translucent face can blend over the opaque layer.
+  private static final class SliceRaster {
+    private final BufferedImage image;
+    private final DepthLayer opaque;
+    private DepthLayer translucent;
+
+    SliceRaster(int height) {
+      image = new BufferedImage(TilePlan.TILE_BLOCKS, height, BufferedImage.TYPE_INT_ARGB);
+      opaque = new DepthLayer(((DataBufferInt) image.getRaster().getDataBuffer()).getData());
+    }
+
+    void paint(QuadFootprint face, int argb, boolean translucentFace) {
+      if (translucentFace && translucent == null)
+        translucent = new DepthLayer(new int[opaque.depths.length]);
+      var layer = translucentFace ? translucent : opaque;
+      for (int y = face.y0; y < face.y1; y++) {
+        for (int x = face.x0; x < face.x1; x++) {
+          int pixel = y * TilePlan.TILE_BLOCKS + x;
+          if (face.depth >= layer.depths[pixel]) {
+            layer.depths[pixel] = face.depth;
+            layer.pixels[pixel] = argb;
           }
         }
       }
     }
-    if (translucentDepths != null) {
-      for (int i = 0; i < depths.length; i++) {
-        if (translucentDepths[i] != Integer.MIN_VALUE && translucentDepths[i] >= depths[i]) {
-          pixels[i] = over(translucentPixels[i], pixels[i]);
-          depths[i] = translucentDepths[i];
+
+    WorldPatch finish(Bounds bounds, boolean top) {
+      if (translucent != null) blendTranslucent();
+      if (top) {
+        // Top patches use block levels to compare depth across tiles.
+        for (int i = 0; i < opaque.depths.length; i++)
+          if (opaque.depths[i] != Integer.MIN_VALUE)
+            opaque.depths[i] = Math.round((float) opaque.depths[i] / VertexLayout.UNITS);
+      }
+      return new WorldPatch(
+          bounds.ox(), top ? bounds.oz() : bounds.maxY() - 1, image, top ? opaque.depths : null);
+    }
+
+    private void blendTranslucent() {
+      for (int i = 0; i < opaque.depths.length; i++) {
+        int depth = translucent.depths[i];
+        if (depth != Integer.MIN_VALUE && depth >= opaque.depths[i]) {
+          opaque.pixels[i] = over(translucent.pixels[i], opaque.pixels[i]);
+          opaque.depths[i] = depth;
         }
       }
     }
-    if (top && depths != null)
-      for (int i = 0; i < depths.length; i++)
-        if (depths[i] != Integer.MIN_VALUE)
-          depths[i] = Math.round((float) depths[i] / VertexLayout.UNITS);
-    return image == null
-        ? null
-        : new WorldPatch(
-            bounds.ox(), top ? bounds.oz() : bounds.maxY() - 1, image, top ? depths : null);
+  }
+
+  private static final class DepthLayer {
+    private final int[] pixels, depths;
+
+    DepthLayer(int[] pixels) {
+      this.pixels = pixels;
+      depths = new int[pixels.length];
+      Arrays.fill(depths, Integer.MIN_VALUE);
+    }
   }
 
   private static int over(int front, int back) {

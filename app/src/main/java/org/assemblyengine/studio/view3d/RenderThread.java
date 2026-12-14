@@ -253,75 +253,7 @@ final class RenderThread implements AutoCloseable {
       frameBuffer.resize(params.width(), params.height());
       frameBuffer.bind();
       scene.warmUp();
-      while (true) {
-        boolean resync;
-        boolean drawing;
-        synchronized (lock) {
-          while (running && !dirty) {
-            if (frameBuffer.pending()) {
-              lock.wait(POLL_MILLIS);
-              break;
-            }
-            resting = true;
-            lock.notifyAll();
-            lock.wait();
-          }
-          resting = false;
-          if (!running) return;
-          drawing = dirty;
-          dirty = false;
-          resync = sceneChanged;
-          sceneChanged = false;
-        }
-        if (!drawing) {
-          deliver(frameBuffer);
-          continue;
-        }
-        var watcher = timing;
-        if (watcher != null) watcher.starting();
-        long started = System.nanoTime();
-        scene.stats.reset();
-        boolean more = false;
-        if (resync)
-          more =
-              scene.sync(
-                  source.atlas(),
-                  source.meshes(),
-                  source.designMeshes(),
-                  source.planMeshes(),
-                  source.highlightMeshes(),
-                  source.findingMeshes(),
-                  source.annotationMeshes(),
-                  source.annotationsThroughTerrain());
-        long synced = System.nanoTime();
-        draw(scene, frameBuffer, started);
-        turns++;
-        // Tiles that did not fit this frame's share of uploads go in the next frame, drawn in
-        // between, so a camera that needs many tiles at once never waits for all of them.
-        if (more) wake(true);
-        if (watcher != null && timing == watcher) {
-          var st = scene.stats;
-          watcher.parts(
-              new Parts(
-                  st.atlasNanos,
-                  st.uploadNanos,
-                  st.freeNanos,
-                  st.sortNanos,
-                  drawNanos,
-                  readNanos,
-                  st.gpuOpaqueNanos,
-                  st.gpuTranslucentNanos,
-                  st.uploads,
-                  st.uploadBytes,
-                  st.frees,
-                  st.sorts,
-                  st.tilesDrawn,
-                  st.opaqueQuads,
-                  st.translucentQuads,
-                  st.skinBufferBytes));
-          watcher.frame(synced - started, System.nanoTime() - started);
-        }
-      }
+      renderFrames(scene, frameBuffer);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     } catch (Throwable e) {
@@ -330,17 +262,8 @@ final class RenderThread implements AutoCloseable {
       var listener = sink;
       if (listener != null) listener.failed(e);
     } finally {
-      // Objects first, then the context they live in.
       try {
-        try {
-          if (frameBuffer != null) frameBuffer.release();
-        } finally {
-          try {
-            if (scene != null) scene.release();
-          } finally {
-            if (context != null) context.close();
-          }
-        }
+        releaseGraphics(frameBuffer, scene, context);
       } catch (Throwable cleanup) {
         stopped.completeExceptionally(cleanup);
         throw cleanup;
@@ -351,6 +274,107 @@ final class RenderThread implements AutoCloseable {
           ended = true;
           lock.notifyAll();
         }
+      }
+    }
+  }
+
+  private enum Turn {
+    STOP,
+    READBACK,
+    DRAW,
+    SYNC_AND_DRAW
+  }
+
+  private void renderFrames(GlScene scene, FrameBuffer frameBuffer) throws InterruptedException {
+    while (true) {
+      switch (awaitTurn(frameBuffer)) {
+        case STOP -> {
+          return;
+        }
+        case READBACK -> deliver(frameBuffer);
+        case DRAW -> render(scene, frameBuffer, false);
+        case SYNC_AND_DRAW -> render(scene, frameBuffer, true);
+      }
+    }
+  }
+
+  private Turn awaitTurn(FrameBuffer frameBuffer) throws InterruptedException {
+    synchronized (lock) {
+      while (running && !dirty) {
+        if (frameBuffer.pending()) {
+          lock.wait(POLL_MILLIS);
+          break;
+        }
+        resting = true;
+        lock.notifyAll();
+        lock.wait();
+      }
+      resting = false;
+      if (!running) return Turn.STOP;
+      // Consume both flags under the lock so a wake during rendering survives for the next turn.
+      Turn turn = !dirty ? Turn.READBACK : sceneChanged ? Turn.SYNC_AND_DRAW : Turn.DRAW;
+      dirty = false;
+      sceneChanged = false;
+      return turn;
+    }
+  }
+
+  private void render(GlScene scene, FrameBuffer frameBuffer, boolean resync) {
+    var watcher = timing;
+    if (watcher != null) watcher.starting();
+    long started = System.nanoTime();
+    scene.stats.reset();
+    boolean more =
+        resync
+            && scene.sync(
+                source.atlas(),
+                source.meshes(),
+                source.designMeshes(),
+                source.planMeshes(),
+                source.highlightMeshes(),
+                source.findingMeshes(),
+                source.annotationMeshes(),
+                source.annotationsThroughTerrain());
+    long synced = System.nanoTime();
+    draw(scene, frameBuffer, started);
+    turns++;
+    // Draw between upload batches so a camera change never waits for every tile.
+    if (more) wake(true);
+    if (watcher != null && timing == watcher) reportTiming(watcher, scene, started, synced);
+  }
+
+  private void reportTiming(Timing watcher, GlScene scene, long started, long synced) {
+    var st = scene.stats;
+    watcher.parts(
+        new Parts(
+            st.atlasNanos,
+            st.uploadNanos,
+            st.freeNanos,
+            st.sortNanos,
+            drawNanos,
+            readNanos,
+            st.gpuOpaqueNanos,
+            st.gpuTranslucentNanos,
+            st.uploads,
+            st.uploadBytes,
+            st.frees,
+            st.sorts,
+            st.tilesDrawn,
+            st.opaqueQuads,
+            st.translucentQuads,
+            st.skinBufferBytes));
+    watcher.frame(synced - started, System.nanoTime() - started);
+  }
+
+  private static void releaseGraphics(FrameBuffer frameBuffer, GlScene scene, GlContext context) {
+    // Even when deletion fails, release the remaining objects before closing their context.
+    try {
+      if (frameBuffer != null) frameBuffer.release();
+    } finally {
+      try {
+        if (scene != null) scene.release();
+      } finally {
+        if (context != null) context.close();
       }
     }
   }

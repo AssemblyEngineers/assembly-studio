@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.tools;
 
+import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ToolClient;
@@ -71,28 +72,45 @@ public final class MeasurementModel {
         || (points.isEmpty() && first != null)) {
       begin();
     }
+    refreshDrawing(points);
+    if (step == 3) validateTypedText();
+    publish();
+  }
+
+  private void refreshDrawing(List<Point> points) {
     if (points.isEmpty()) {
       first = null;
       step = 0;
       typedText = null;
       error = null;
-    } else {
-      first = points.getFirst();
-      if (step == 0) step = 1;
-      if (points.size() > 1 && step == 3) {
-        width = blocks(first.x(), points.getLast().x());
-        length = blocks(first.z(), points.getLast().z());
-      }
-      if (step == 1 && points.size() == 1 && typedText == null)
-        width = pointer == null ? width : blocks(first.x(), pointer.x());
-      if (step == 2 && pointer != null && typedText == null) {
-        length = blocks(first.z(), pointer.z());
-        error = session.boxDimensionsError(width, length);
-        if (error == null && points.size() == 2) session.setBoxDimensions(width, length);
-      }
+      return;
     }
-    if (step == 3) validateTypedText();
-    publish();
+    first = points.getFirst();
+    if (step == 0) step = 1;
+    switch (step) {
+      case 1 -> {
+        if (points.size() == 1 && pointer != null && typedText == null)
+          width = blocks(first.x(), pointer.x());
+      }
+      case 2 -> refreshLength(points);
+      case 3 -> {
+        if (points.size() > 1) readPlacedFootprint(points.getLast());
+      }
+      default -> {}
+    }
+  }
+
+  private void refreshLength(List<Point> points) {
+    if (pointer == null || typedText != null) return;
+    length = blocks(first.z(), pointer.z());
+    error = session.boxDimensionsError(width, length);
+    // Only a complete footprint can follow the cursor in the draft during length entry.
+    if (error == null && points.size() == 2) session.setBoxDimensions(width, length);
+  }
+
+  private void readPlacedFootprint(Point last) {
+    width = blocks(first.x(), last.x());
+    length = blocks(first.z(), last.z());
   }
 
   public void typedText(String text) {
@@ -197,8 +215,7 @@ public final class MeasurementModel {
     var points = session.drawing();
     if (points.size() > 1) {
       first = points.getFirst();
-      width = blocks(first.x(), points.getLast().x());
-      length = blocks(first.z(), points.getLast().z());
+      readPlacedFootprint(points.getLast());
       step = 3;
       typedText = null;
       error = null;
@@ -328,8 +345,8 @@ public final class MeasurementModel {
     var points = session.drawing();
     first = points.isEmpty() ? null : points.getFirst();
     step = points.isEmpty() ? 0 : points.size() > 1 ? 3 : 1;
-    width = points.size() > 1 ? blocks(points.getFirst().x(), points.getLast().x()) : 1;
-    length = points.size() > 1 ? blocks(points.getFirst().z(), points.getLast().z()) : 1;
+    width = length = 1;
+    if (step == 3) readPlacedFootprint(points.getLast());
     typedText = null;
     error = null;
   }
