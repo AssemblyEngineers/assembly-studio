@@ -828,21 +828,9 @@ public final class MemberForm extends StudioPanel {
   private boolean setupReady() {
     if (!staging() || pending || !setup.invalid.isEmpty()) return false;
     for (var member : setup.required) {
-      if (!complete(value(member))) return false;
+      if (!MemberCollections.complete(value(member))) return false;
     }
     return true;
-  }
-
-  private static boolean complete(MemberValue value) {
-    return switch (value) {
-      case null -> false;
-      case MemberValue.TextValue text -> !text.text().isBlank();
-      case MemberValue.ElementsValue refs -> refs.names().stream().noneMatch(String::isBlank);
-      case MemberValue.RecordsValue records ->
-          records.rows().stream()
-              .allMatch(row -> row.values().stream().allMatch(MemberForm::complete));
-      default -> true;
-    };
   }
 
   private void updateSetupActions() {
@@ -1435,17 +1423,9 @@ public final class MemberForm extends StudioPanel {
       if (stamp != revision) return;
       boolean unchecked = false;
       if (next != null && p.coordinate().filter("y"::equals).isPresent()) {
-        var outside = ShapeNumbers.outsideY(next, siteBounds);
-        if (outside == null && address != null && drawing != null && !staging()) {
-          var check =
-              drawing.reachableLevels(
-                  new LevelId(address.member(), address.row(), address.field()));
-          outside = LevelValidation.refusal(next, check.reach());
-          unchecked =
-              check.hasProvider()
-                  && (check.reach() == null
-                      || check.reach() instanceof Contributions.UncheckedLevel);
-        }
+        var validation = LevelConstraints.check(next, siteBounds, address, drawing, staging());
+        var outside = validation.refusal();
+        unchecked = validation.unchecked();
         if (outside != null) {
           if (input != null
               && input.getClientProperty("studio.numberField") instanceof NumberField number)
@@ -1797,36 +1777,13 @@ public final class MemberForm extends StudioPanel {
         && presentation.coordinate().filter("y"::equals).isPresent()) {
       Runnable reach =
           () -> {
-            long low = Long.MIN_VALUE;
-            long high = Long.MAX_VALUE;
-            boolean hasLow = false;
-            boolean hasHigh = false;
-            if (siteBounds != null) {
-              low = siteBounds.min().y();
-              high = siteBounds.max().y();
-              hasLow = true;
-              hasHigh = true;
-            }
-            if (presentation.minimum().orElse(null) instanceof MemberValue.IntegerValue min) {
-              low = Math.max(low, min.value());
-              hasLow = true;
-            }
-            if (presentation.maximum().orElse(null) instanceof MemberValue.IntegerValue max) {
-              high = Math.min(high, max.value());
-              hasHigh = true;
-            }
-            if (drawing != null && !staging()) {
-              var check =
-                  drawing.reachableLevels(
-                      new LevelId(address.member(), address.row(), address.field()));
-              if (check.reach() instanceof Contributions.LevelRange range) {
-                low = Math.max(low, range.lowest());
-                high = Math.min(high, range.highest());
-                hasLow = true;
-                hasHigh = true;
-              }
-            }
-            if (hasLow && hasHigh && low <= high) number.setRange(low, high);
+            var check =
+                drawing != null && !staging()
+                    ? drawing.reachableLevels(
+                        new LevelId(address.member(), address.row(), address.field()))
+                    : null;
+            var range = LevelConstraints.range(siteBounds, presentation, check);
+            if (range != null) number.setRange(range.low(), range.high());
             else number.clearRange();
           };
       reach.run();
@@ -2070,24 +2027,13 @@ public final class MemberForm extends StudioPanel {
     ValueControl.listenText(
         field,
         () -> {
-          MemberValue observed;
-          try {
-            observed =
-                type == MemberType.INTEGER
-                    ? new MemberValue.IntegerValue(Long.parseLong(field.getText()))
-                    : new MemberValue.NumberValue(field.getText());
-          } catch (IllegalArgumentException incomplete) {
-            return;
-          }
-          error(address, levelError(address, observed));
+          var observed = LevelConstraints.parseInput(type, field.getText());
+          if (observed != null) error(address, levelError(address, observed));
         });
   }
 
   private String levelError(ShapeId address, MemberValue value) {
-    var outside = ShapeNumbers.outsideY(value, siteBounds);
-    if (outside != null || address == null || drawing == null || staging()) return outside;
-    var id = new LevelId(address.member(), address.row(), address.field());
-    return LevelValidation.refusal(value, drawing.reachableLevels(id).reach());
+    return LevelConstraints.check(value, siteBounds, address, drawing, staging()).refusal();
   }
 
   private void saveRecordField(Member m, int index, String field, MemberValue next) {
@@ -2097,14 +2043,9 @@ public final class MemberForm extends StudioPanel {
   private void saveRecordField(
       Member m, int index, String field, MemberValue next, boolean unchecked) {
     var records = (MemberValue.RecordsValue) value(m);
-    var rows = new ArrayList<>(records.rows());
-    var record = new LinkedHashMap<>(rows.get(index));
-    if (next == null) record.remove(field);
-    else record.put(field, next);
-    rows.set(index, record);
     change(
         m,
-        new MemberValue.RecordsValue(rows),
+        MemberCollections.setField(records, index, field, next),
         shapeOf(m, index) != null
             || m.fields().stream().anyMatch(f -> p(m).field(f.name()).appliesWhen().isPresent())
             || p(m).field(field).inherits().isPresent()
@@ -2374,15 +2315,12 @@ public final class MemberForm extends StudioPanel {
       var editor = new CoordinateField(title, point.x(), point.y(), point.z());
       configureCoordinates(editor, title, footprint);
       editor.onCommit((axis, value) -> {
-        var next = new ArrayList<>(points);
-        next.set(
-            index,
-            new org.assemblyengine.studio.serve.Point(
-                axis == 0 ? value : point.x(),
-                axis == 1 ? value : point.y(),
-                axis == 2 ? value : point.z()));
         submitShape(
-            member, id, stamp, editor.axis(axis).input(), new MemberValue.PositionsValue(next));
+            member,
+            id,
+            stamp,
+            editor.axis(axis).input(),
+            MemberCollections.setCoordinate(points, index, axis, value));
       });
       var line = new FormRow("Point " + (i + 1), editor);
       if (canEditValues() && id.row() < 0) {
@@ -3305,28 +3243,12 @@ public final class MemberForm extends StudioPanel {
       change(m, p(m).initial(m.type(), m.words()), true);
       return;
     }
-    MemberValue next =
-        switch (value(m)) {
-          case MemberValue.RecordsValue v -> {
-            var rows = new ArrayList<>(v.rows());
-            if (add) rows.add(p(m).recordDefaults(m));
-            else rows.remove(activeRow);
-            yield new MemberValue.RecordsValue(rows);
-          }
-          case MemberValue.ElementsValue v -> {
-            var names = new ArrayList<>(v.names());
-            if (add) names.add(elements.isEmpty() ? "" : elements.getFirst());
-            else names.remove(activeRow);
-            yield new MemberValue.ElementsValue(names);
-          }
-          case MemberValue.PositionsValue v -> {
-            var points = new ArrayList<>(v.points());
-            if (add) points.add(new org.assemblyengine.studio.serve.Point(0, 0, 0));
-            else points.remove(activeRow);
-            yield new MemberValue.PositionsValue(points);
-          }
-          default -> throw new IllegalStateException("Not a list");
-        };
+    var current = value(m);
+    var defaults =
+        add && current instanceof MemberValue.RecordsValue
+            ? p(m).recordDefaults(m)
+            : Map.<String, MemberValue>of();
+    var next = MemberCollections.editRow(current, activeRow, add, defaults, elements);
     change(m, next, true);
   }
 
