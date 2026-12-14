@@ -68,8 +68,7 @@ class ServerConfigurationWorkflowTest {
                 written));
         return null;
       });
-      form.recover(
-          new ServerInputs.Recovery(null, CommandDefaults.Trouble.NO_FILE), site, settings);
+      form.recover(new ServerInputs.Recovery(null, ServerChoices.Trouble.NO_FILE), site, settings);
     });
     try {
       var review = proposed.get(5, TimeUnit.SECONDS);

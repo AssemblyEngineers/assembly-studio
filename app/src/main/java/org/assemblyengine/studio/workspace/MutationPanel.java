@@ -1177,11 +1177,11 @@ final class MutationPanel extends DialogScaffold {
       SiteState remembered)
       throws Exception {
     // A review reads server keys, so the server file must be outside the site.
-    var refusal = CommandDefaults.siteRefusal(site, configuration, false);
+    var refusal = ServerFileLocation.refusal(site, configuration, false);
     if (refusal != null) throw new SiteRefusal(refusal);
     var frozen = capture.capture(selected, engine, site, configuration, name, id);
     var serverNotice =
-        ServerInputs.changedSince(
+        ServerChoices.changedSince(
             remembered, frozen.config(), frozen.server().name(), facts(frozen));
     var snapshotAge =
         frozen.planMetadata().map(plan -> SnapshotAge.describe(site, plan.snapshot())).orElse("");

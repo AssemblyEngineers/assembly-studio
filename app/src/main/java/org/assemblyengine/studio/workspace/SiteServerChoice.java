@@ -40,7 +40,7 @@ final class SiteServerChoice {
   /// @param diskReads runs the check of where the file is, which must not be the event thread
   /// @param eventThread runs what follows the check, on the thread the choices are made on
   SiteServerChoice(SiteMemory memory, Path site, Executor diskReads, Executor eventThread) {
-    this(memory, site, diskReads, eventThread, CommandDefaults::inSite);
+    this(memory, site, diskReads, eventThread, ServerFileLocation::inSite);
   }
 
   /// @param inSite whether a file is in a site's folder, given the site and then the file, which a

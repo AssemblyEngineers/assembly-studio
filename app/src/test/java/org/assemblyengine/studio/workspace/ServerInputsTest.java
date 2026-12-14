@@ -111,8 +111,7 @@ class ServerInputsTest {
         form.refreshDefaults(noMatch);
         ((JButton) find(form, "mutationConfigurationRecovery")).doClick();
         assertEquals(
-            List.of(new ServerInputs.Recovery(file, CommandDefaults.Trouble.NOT_LISTED)),
-            recoveries);
+            List.of(new ServerInputs.Recovery(file, ServerChoices.Trouble.NOT_LISTED)), recoveries);
       } finally {
         form.close();
       }

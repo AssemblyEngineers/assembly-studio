@@ -284,23 +284,23 @@ class CommandDefaultsTest {
                 + ","
                 + entry("gamma", true, other.toString())
                 + "}");
-    var choices = CommandDefaults.readServers(site, file, null, null);
+    var choices = ServerChoices.fromFile(site, file, null, null);
     assertEquals(List.of("alpha", "beta"), choices.matching());
     assertEquals("", choices.preferred());
-    assertEquals("beta", CommandDefaults.readServers(site, file, "beta", "alpha").preferred());
-    assertEquals("alpha", CommandDefaults.readServers(site, file, "gamma", "alpha").preferred());
-    var noMatch = CommandDefaults.readServers(other.resolve("x"), file, "gamma", null);
-    assertEquals(CommandDefaults.Trouble.NOT_LISTED, noMatch.problem().kind());
+    assertEquals("beta", ServerChoices.fromFile(site, file, "beta", "alpha").preferred());
+    assertEquals("alpha", ServerChoices.fromFile(site, file, "gamma", "alpha").preferred());
+    var noMatch = ServerChoices.fromFile(other.resolve("x"), file, "gamma", null);
+    assertEquals(ServerChoices.Trouble.NOT_LISTED, noMatch.problem().kind());
     assertEquals(
         "No server in " + noMatch.configuration() + " lists this site.",
         noMatch.problem().message());
     assertEquals(file.toRealPath(), noMatch.configuration());
     assertEquals(List.of(), noMatch.matching());
     var single = servers("{" + entry("alpha", true, site.toString()) + "}");
-    assertEquals("alpha", CommandDefaults.readServers(site, single, null, null).preferred());
-    var missing = CommandDefaults.readServers(site, temp.resolve("absent.json"), "alpha", null);
+    assertEquals("alpha", ServerChoices.fromFile(site, single, null, null).preferred());
+    var missing = ServerChoices.fromFile(site, temp.resolve("absent.json"), "alpha", null);
     assertNull(missing.configuration());
-    assertEquals(CommandDefaults.Trouble.NO_FILE, missing.problem().kind());
+    assertEquals(ServerChoices.Trouble.NO_FILE, missing.problem().kind());
     assertEquals("No servers file found.", missing.problem().message());
   }
 
@@ -320,7 +320,7 @@ class CommandDefaultsTest {
     var file = directory.resolve("servers.json");
     Files.writeString(file, "{" + entry("alpha", true, site.toString()) + "}");
     var alias = Files.createSymbolicLink(root.resolve("alias"), directory);
-    var chosen = CommandDefaults.readServers(site, alias.resolve("servers.json"), null, null);
+    var chosen = ServerChoices.fromFile(site, alias.resolve("servers.json"), null, null);
     assertEquals(file, chosen.configuration());
     var exe = root.resolve("ae");
     Files.writeString(exe, "fake");

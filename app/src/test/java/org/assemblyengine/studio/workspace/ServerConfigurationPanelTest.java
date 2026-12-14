@@ -464,7 +464,7 @@ class ServerConfigurationPanelTest {
   private void recover(
       ServerConfigurationPanel panel,
       Path configuration,
-      CommandDefaults.Trouble trouble,
+      ServerChoices.Trouble trouble,
       Path folder)
       throws Exception {
     SwingUtilities.invokeAndWait(
@@ -481,7 +481,7 @@ class ServerConfigurationPanelTest {
     Files.writeString(file, OTHER);
     var edits = new java.util.concurrent.CopyOnWriteArrayList<String>();
     var panel = recovering(edits);
-    recover(panel, file, CommandDefaults.Trouble.SERVER_GONE, null);
+    recover(panel, file, ServerChoices.Trouble.SERVER_GONE, null);
     waitFor(() -> list(panel).getModel().getSize() == 2);
     assertEquals(java.util.List.of("ADD_SERVER " + file + " " + site()), edits);
     assertEquals(java.util.List.of("added", "other"), names(file));
@@ -495,8 +495,8 @@ class ServerConfigurationPanelTest {
     Path file = root.resolve("servers.json");
     Files.writeString(file, OTHER);
     var before = SiteState.empty().withServers(file, "sandbox", null);
-    var blocked = CommandDefaults.serverDefaults(site, null, before);
-    assertEquals(CommandDefaults.Trouble.SERVER_GONE, blocked.problem().kind());
+    var blocked = ServerChoices.initial(site, null, before);
+    assertEquals(ServerChoices.Trouble.SERVER_GONE, blocked.problem().kind());
 
     var panel = recovering(new java.util.concurrent.CopyOnWriteArrayList<>());
     SwingUtilities.invokeAndWait(() ->
@@ -512,7 +512,7 @@ class ServerConfigurationPanelTest {
       panel.close();
     });
     // What the site was told is what its next form starts with.
-    var after = CommandDefaults.serverDefaults(site, null, before.withServers(file, "added", null));
+    var after = ServerChoices.initial(site, null, before.withServers(file, "added", null));
     assertNull(after.problem());
     assertEquals("added", after.preferred());
   }
@@ -526,7 +526,7 @@ class ServerConfigurationPanelTest {
     Path gone = temporary.toRealPath().resolve("servers.json");
     var edits = new java.util.concurrent.CopyOnWriteArrayList<String>();
     var panel = recovering(edits);
-    recover(panel, gone, CommandDefaults.Trouble.FILE_GONE, null);
+    recover(panel, gone, ServerChoices.Trouble.FILE_GONE, null);
     waitFor(() -> list(panel).getModel().getSize() == 1);
     assertEquals(java.util.List.of("added"), names(gone));
     SwingUtilities.invokeAndWait(panel::close);
@@ -540,14 +540,14 @@ class ServerConfigurationPanelTest {
     Files.writeString(folder.resolve("servers.json"), OTHER);
     var edits = new java.util.concurrent.CopyOnWriteArrayList<String>();
     var panel = recovering(edits);
-    recover(panel, null, CommandDefaults.Trouble.NO_FILE, folder);
+    recover(panel, null, ServerChoices.Trouble.NO_FILE, folder);
     waitFor(() -> list(panel).getModel().getSize() == 2);
     assertEquals(java.util.List.of("added", "other"), names(folder.resolve("servers.json")));
     SwingUtilities.invokeAndWait(panel::close);
 
     // With no folder of Studio's to use, nothing is made, least of all in the site.
     var nowhere = recovering(edits);
-    recover(nowhere, null, CommandDefaults.Trouble.NO_FILE, null);
+    recover(nowhere, null, ServerChoices.Trouble.NO_FILE, null);
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("Choose a servers file to add the server to.", status(nowhere));
       nowhere.close();
@@ -575,11 +575,11 @@ class ServerConfigurationPanelTest {
 
     // A request that names a file in the site, as an older state could, makes nothing there.
     var panel = recovering(edits);
-    recover(panel, inside, CommandDefaults.Trouble.FILE_GONE, null);
+    recover(panel, inside, ServerChoices.Trouble.FILE_GONE, null);
     // Where the file would be is read off the event thread, so the answer comes a moment later.
     waitFor(() -> "Choose a servers file to add the server to.".equals(status(panel)));
     assertFalse(Files.exists(inside));
-    recover(panel, inside, CommandDefaults.Trouble.FILE_GONE, folder);
+    recover(panel, inside, ServerChoices.Trouble.FILE_GONE, folder);
     waitFor(() -> list(panel).getModel().getSize() == 1);
     assertFalse(Files.exists(inside));
     assertEquals(
@@ -588,7 +588,7 @@ class ServerConfigurationPanelTest {
     // One that is there is not read, whether a form asks or the person types its path.
     Files.writeString(inside, OTHER);
     for (var trouble :
-        java.util.List.of(CommandDefaults.Trouble.NOT_LISTED, CommandDefaults.Trouble.UNREADABLE)) {
+        java.util.List.of(ServerChoices.Trouble.NOT_LISTED, ServerChoices.Trouble.UNREADABLE)) {
       recover(panel, inside, trouble, folder);
       waitFor(() -> refusal.equals(status(panel)));
       assertEquals(0, list(panel).getModel().getSize());
@@ -625,7 +625,7 @@ class ServerConfigurationPanelTest {
     Files.writeString(file, OTHER);
     var edits = new java.util.concurrent.CopyOnWriteArrayList<String>();
     var panel = recovering(edits);
-    recover(panel, file, CommandDefaults.Trouble.NOT_LISTED, null);
+    recover(panel, file, ServerChoices.Trouble.NOT_LISTED, null);
     waitFor(() -> list(panel).getSelectedIndex() == 0);
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("Select a server, then choose Add site.", status(panel));
@@ -645,7 +645,7 @@ class ServerConfigurationPanelTest {
     Files.writeString(file, "not json");
     var edits = new java.util.concurrent.CopyOnWriteArrayList<String>();
     var panel = recovering(edits);
-    recover(panel, file, CommandDefaults.Trouble.UNREADABLE, null);
+    recover(panel, file, ServerChoices.Trouble.UNREADABLE, null);
     waitFor(() -> find(panel, "serverConfigurationReadDetails") != null);
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(status(panel).startsWith("Studio could not load the servers file."));

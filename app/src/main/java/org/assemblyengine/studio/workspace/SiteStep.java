@@ -188,7 +188,7 @@ final class SiteStep implements WizardStep {
           var errors = problems(folder, siteName);
           // The servers file was chosen first, so the site is what has to go elsewhere.
           if (errors.isEmpty()
-              && CommandDefaults.inSite(target(folder, siteName), journey.serversPath)) {
+              && ServerFileLocation.inSite(target(folder, siteName), journey.serversPath)) {
             errors.add(
                 "The servers file "
                     + journey.serversPath

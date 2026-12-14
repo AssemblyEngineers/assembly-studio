@@ -132,7 +132,7 @@ class SiteServersTest {
         // The second offer adds a server to the file Studio makes by default.
         ((JButton) form.find("ConfigurationRecovery")).doClick();
         assertEquals(
-            List.of(new ServerInputs.Recovery(null, CommandDefaults.Trouble.NO_FILE)), recoveries);
+            List.of(new ServerInputs.Recovery(null, ServerChoices.Trouble.NO_FILE)), recoveries);
         // The first offer reads a chosen file in place, and the form stays open.
         form.inputs().browser(choosing(file));
         ((JButton) form.find("ConfigurationChooseFile")).doClick();
@@ -160,10 +160,10 @@ class SiteServersTest {
     var state = SiteState.empty().withServers(file, "main", null);
     assertEquals(
         "No server in " + file + " lists this site.",
-        CommandDefaults.serverDefaults(site, null, state).problem().message());
+        ServerChoices.initial(site, null, state).problem().message());
     Files.writeString(file, "not json");
-    var unreadable = CommandDefaults.serverDefaults(site, null, state).problem();
-    assertEquals(CommandDefaults.Trouble.UNREADABLE, unreadable.kind());
+    var unreadable = ServerChoices.initial(site, null, state).problem();
+    assertEquals(ServerChoices.Trouble.UNREADABLE, unreadable.kind());
     assertEquals("Studio could not read the servers file " + file + ".", unreadable.message());
   }
 
@@ -173,8 +173,8 @@ class SiteServersTest {
     // The file holds keys and a site folder is shared, so one left there is not picked up.
     Files.writeString(site.resolve("servers.json"), listed(site));
     for (var preferences : new StudioPreferences[] {null, preferences()}) {
-      var choices = CommandDefaults.serverDefaults(site, preferences, SiteState.empty());
-      assertEquals(CommandDefaults.Trouble.NO_FILE, choices.problem().kind());
+      var choices = ServerChoices.initial(site, preferences, SiteState.empty());
+      assertEquals(ServerChoices.Trouble.NO_FILE, choices.problem().kind());
       assertNull(choices.configuration());
     }
   }
@@ -194,24 +194,24 @@ class SiteServersTest {
     var site = site();
     var inside = Files.writeString(site.resolve("servers.json"), listed(site));
     var outside = Files.writeString(temp.resolve("servers.json"), listed(site));
-    assertTrue(CommandDefaults.inSite(site, inside));
-    assertTrue(CommandDefaults.inSite(site, site.resolve("deep/not-made-yet.json")));
-    assertTrue(CommandDefaults.inSite(site, site.resolve("../site/servers.json")));
-    assertFalse(CommandDefaults.inSite(site, outside));
-    assertFalse(CommandDefaults.inSite(site, temp.resolve("site-beside/servers.json")));
-    assertFalse(CommandDefaults.inSite(site, null));
+    assertTrue(ServerFileLocation.inSite(site, inside));
+    assertTrue(ServerFileLocation.inSite(site, site.resolve("deep/not-made-yet.json")));
+    assertTrue(ServerFileLocation.inSite(site, site.resolve("../site/servers.json")));
+    assertFalse(ServerFileLocation.inSite(site, outside));
+    assertFalse(ServerFileLocation.inSite(site, temp.resolve("site-beside/servers.json")));
+    assertFalse(ServerFileLocation.inSite(site, null));
 
     // A link elsewhere to the file in the site still leaves the key in the site.
     var linkToInside = Files.createSymbolicLink(temp.resolve("link.json"), inside);
-    assertTrue(CommandDefaults.inSite(site, linkToInside));
+    assertTrue(ServerFileLocation.inSite(site, linkToInside));
     // A link in the site to a file elsewhere is in the folder that gets shared.
     var linkInside = Files.createSymbolicLink(site.resolve("linked.json"), outside);
-    assertTrue(CommandDefaults.inSite(site, linkInside));
+    assertTrue(ServerFileLocation.inSite(site, linkInside));
     // The site opened through a link, and the file named by its real path, and the other way.
     var alias = Files.createSymbolicLink(temp.resolve("alias"), site);
-    assertTrue(CommandDefaults.inSite(alias, inside));
-    assertTrue(CommandDefaults.inSite(site, alias.resolve("servers.json")));
-    assertTrue(CommandDefaults.inSite(alias, site.resolve("not-made-yet.json")));
+    assertTrue(ServerFileLocation.inSite(alias, inside));
+    assertTrue(ServerFileLocation.inSite(site, alias.resolve("servers.json")));
+    assertTrue(ServerFileLocation.inSite(alias, site.resolve("not-made-yet.json")));
   }
 
   @Test
@@ -224,9 +224,9 @@ class SiteServersTest {
     Files.createSymbolicLink(out.resolve("d"), site.resolve("deep"));
     var through = out.resolve("d").resolve("..").resolve("servers.json");
     assertEquals(inside, through.toRealPath());
-    assertTrue(CommandDefaults.inSite(site, through));
-    var choices = CommandDefaults.readServers(site, through, null, null);
-    assertEquals(CommandDefaults.Trouble.IN_SITE, choices.problem().kind());
+    assertTrue(ServerFileLocation.inSite(site, through));
+    var choices = ServerChoices.fromFile(site, through, null, null);
+    assertEquals(ServerChoices.Trouble.IN_SITE, choices.problem().kind());
     assertTrue(choices.matching().isEmpty(), "the file in the site is not read");
     assertEquals(
         "The servers file "
@@ -241,7 +241,7 @@ class SiteServersTest {
         choices.problem().message());
     // The same spelling where d is a plain folder stays outside.
     var plain = Files.createDirectories(temp.resolve("plain/d")).resolve("../servers.json");
-    assertFalse(CommandDefaults.inSite(site, plain));
+    assertFalse(ServerFileLocation.inSite(site, plain));
   }
 
   @Test
@@ -250,7 +250,7 @@ class SiteServersTest {
     var target = site.resolve("later.json");
     var dangling = Files.createSymbolicLink(temp.resolve("dangling.json"), target);
     assertFalse(Files.exists(dangling));
-    assertTrue(CommandDefaults.inSite(site, dangling));
+    assertTrue(ServerFileLocation.inSite(site, dangling));
     assertEquals(
         dangling
             + " leads to "
@@ -258,16 +258,16 @@ class SiteServersTest {
             + ", which would be in this site's folder."
             + RULE
             + " Choose a place outside the site.",
-        CommandDefaults.siteRefusal(site, dangling, false));
+        ServerFileLocation.refusal(site, dangling, false));
     // A link to a link, the first relative, ends in the same place.
     Files.createSymbolicLink(temp.resolve("second.json"), Path.of("dangling.json"));
-    assertTrue(CommandDefaults.inSite(site, temp.resolve("second.json")));
+    assertTrue(ServerFileLocation.inSite(site, temp.resolve("second.json")));
     // One that leads nowhere near the site, and one that loops, are not in it.
     Files.createSymbolicLink(temp.resolve("away.json"), temp.resolve("nowhere/servers.json"));
-    assertFalse(CommandDefaults.inSite(site, temp.resolve("away.json")));
+    assertFalse(ServerFileLocation.inSite(site, temp.resolve("away.json")));
     Files.createSymbolicLink(temp.resolve("a.json"), temp.resolve("b.json"));
     Files.createSymbolicLink(temp.resolve("b.json"), temp.resolve("a.json"));
-    assertFalse(CommandDefaults.inSite(site, temp.resolve("a.json")));
+    assertFalse(ServerFileLocation.inSite(site, temp.resolve("a.json")));
   }
 
   @Test
@@ -275,12 +275,12 @@ class SiteServersTest {
     var site = site();
     var inside = Files.writeString(site.resolve("servers.json"), listed(site));
     var outside = Files.writeString(temp.resolve("servers.json"), listed(site));
-    assertEquals(inSite(inside), CommandDefaults.siteRefusal(site, inside, false));
+    assertEquals(inSite(inside), ServerFileLocation.refusal(site, inside, false));
     // Not made yet, so there is nothing to move.
     var later = site.resolve("later.json");
     assertEquals(
         later + " would be in this site's folder." + RULE + " Choose a place outside the site.",
-        CommandDefaults.siteRefusal(site, later, false));
+        ServerFileLocation.refusal(site, later, false));
     // A link in the site whose file is elsewhere: the file is not in the site, the link is.
     var link = Files.createSymbolicLink(site.resolve("linked.json"), outside);
     assertEquals(
@@ -288,7 +288,7 @@ class SiteServersTest {
             + " is a link in this site's folder to a file elsewhere."
             + RULE
             + " Choose the file itself, by the path it really has.",
-        CommandDefaults.siteRefusal(site, link, false));
+        ServerFileLocation.refusal(site, link, false));
     // Where "this site" would not say which, the folder is named.
     assertEquals(
         "The servers file "
@@ -298,8 +298,8 @@ class SiteServersTest {
             + "."
             + RULE
             + " Move it out of the site, then choose it again.",
-        CommandDefaults.siteRefusal(site, inside, true));
-    assertNull(CommandDefaults.siteRefusal(site, outside, false));
+        ServerFileLocation.refusal(site, inside, true));
+    assertNull(ServerFileLocation.refusal(site, outside, false));
   }
 
   @Test
@@ -338,12 +338,12 @@ class SiteServersTest {
           preferences,
           defaults,
           said.get(file),
-          new ServerInputs.Recovery(null, CommandDefaults.Trouble.IN_SITE));
+          new ServerInputs.Recovery(null, ServerChoices.Trouble.IN_SITE));
     }
     // The file chosen in the Servers window is refused the same way.
     preferences.setServerSelection(inside, "main");
-    var chosen = CommandDefaults.serverDefaults(site, preferences, SiteState.empty());
-    assertEquals(CommandDefaults.Trouble.IN_SITE, chosen.problem().kind());
+    var chosen = ServerChoices.initial(site, preferences, SiteState.empty());
+    assertEquals(ServerChoices.Trouble.IN_SITE, chosen.problem().kind());
     assertNull(chosen.configuration());
     assertTrue(chosen.matching().isEmpty());
   }
@@ -493,14 +493,14 @@ class SiteServersTest {
     var gone = Files.createDirectories(temp.resolve("machine")).resolve("servers.json");
     var state = SiteState.empty().withServers(gone, "main", null);
     var defaults = CommandDefaults.load(site, preferences, null, null, null, state);
-    assertEquals(CommandDefaults.Trouble.FILE_GONE, defaults.serverChoices().problem().kind());
+    assertEquals(ServerChoices.Trouble.FILE_GONE, defaults.serverChoices().problem().kind());
 
     blockedEverywhere(
         site,
         preferences,
         defaults,
         "This site's servers file is no longer at " + gone + ".",
-        new ServerInputs.Recovery(gone, CommandDefaults.Trouble.FILE_GONE));
+        new ServerInputs.Recovery(gone, ServerChoices.Trouble.FILE_GONE));
 
     // With its folder gone too, a new server goes in the file Studio makes by default.
     Files.delete(gone.getParent());
@@ -520,7 +520,7 @@ class SiteServersTest {
     Files.writeString(file, entry("live", KEY, temp.resolve("elsewhere")));
     var state = SiteState.empty().withServers(file, "sandbox", null);
     var defaults = CommandDefaults.load(site, preferences, null, null, null, state);
-    assertEquals(CommandDefaults.Trouble.SERVER_GONE, defaults.serverChoices().problem().kind());
+    assertEquals(ServerChoices.Trouble.SERVER_GONE, defaults.serverChoices().problem().kind());
     assertEquals(List.of(), defaults.serverChoices().matching());
 
     blockedEverywhere(
@@ -528,7 +528,7 @@ class SiteServersTest {
         preferences,
         defaults,
         "The server sandbox is no longer in " + file + ".",
-        new ServerInputs.Recovery(file, CommandDefaults.Trouble.SERVER_GONE));
+        new ServerInputs.Recovery(file, ServerChoices.Trouble.SERVER_GONE));
   }
 
   @Test
@@ -580,8 +580,7 @@ class SiteServersTest {
             + body("live", KEY, site)
             + "}");
     var choices =
-        CommandDefaults.serverDefaults(
-            site, null, SiteState.empty().withServers(file, "sandbox", null));
+        ServerChoices.initial(site, null, SiteState.empty().withServers(file, "sandbox", null));
     assertNull(choices.problem());
     assertEquals(List.of("live"), choices.matching());
     assertEquals("", choices.preferred(), "the person chooses the other server");
@@ -597,7 +596,7 @@ class SiteServersTest {
     var file = Files.createDirectories(temp.resolve("machine")).resolve("servers.json");
     Files.writeString(file, entry("main", KEY, site));
     var state = SiteState.empty().withServers(file, "main", new SiteState.ServerFacts(true, 25575));
-    assertNull(CommandDefaults.serverDefaults(site, preferences, state).notice());
+    assertNull(ServerChoices.initial(site, preferences, state).notice());
 
     // Replaced at the same path: the same name, and no longer a sandbox.
     Files.writeString(file, "{" + body("main", KEY, site, false, 25575) + "}");
@@ -631,19 +630,18 @@ class SiteServersTest {
             + " now on port 25580, not 25575 in "
             + file
             + ". Check that it is still the server you mean before you run a command.",
-        CommandDefaults.serverDefaults(site, preferences, state).notice());
+        ServerChoices.initial(site, preferences, state).notice());
     var live = SiteState.empty().withServers(file, "main", new SiteState.ServerFacts(false, 25580));
-    assertNull(CommandDefaults.serverDefaults(site, preferences, live).notice());
+    assertNull(ServerChoices.initial(site, preferences, live).notice());
     Files.writeString(file, "{" + body("main", KEY, site, true, 25580) + "}");
     assertEquals(
         "Since this site last used it, the server main is now marked as a sandbox in "
             + file
             + ". Check that it is still the server you mean before you run a command.",
-        CommandDefaults.serverDefaults(site, preferences, live).notice());
+        ServerChoices.initial(site, preferences, live).notice());
     // A site from before Studio kept these has nothing to compare, and is not warned.
     assertNull(
-        CommandDefaults.serverDefaults(site, preferences, live.withServers(file, "main", null))
-            .notice());
+        ServerChoices.initial(site, preferences, live.withServers(file, "main", null)).notice());
   }
 
   @Test

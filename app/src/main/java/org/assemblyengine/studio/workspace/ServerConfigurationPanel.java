@@ -156,7 +156,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
   /// Whether the open site may be offered a server: only one whose entry lists it. The Engine
   /// refuses any other, so remembering one would block every command form of the site.
   private boolean offered(Server server) {
-    return siteServer != null && openSite != null && CommandDefaults.lists(openSite, server);
+    return siteServer != null && openSite != null && ServerChoices.lists(openSite, server);
   }
 
   // Counts the offers, so that the answer to one made before the latest is not what is shown.
@@ -388,7 +388,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
     worker =
         new SwingWorker<Boolean, Void>() {
           protected Boolean doInBackground() {
-            return CommandDefaults.inSite(site, asked);
+            return ServerFileLocation.inSite(site, asked);
           }
 
           protected void done() {
@@ -429,8 +429,8 @@ final class ServerConfigurationPanel extends DialogScaffold {
   private record LoadRequest(Path selected, Path openSite, Path siteToList, boolean readAsNew) {
     Loaded read(Reader reader) throws IOException, ServerConfiguration.ReadException, SiteRefusal {
       // All entry paths meet here. Refuse on either site's behalf before resolving or opening.
-      var refusal = CommandDefaults.siteRefusal(openSite, selected, true);
-      if (refusal == null) refusal = CommandDefaults.siteRefusal(siteToList, selected, true);
+      var refusal = ServerFileLocation.refusal(openSite, selected, true);
+      if (refusal == null) refusal = ServerFileLocation.refusal(siteToList, selected, true);
       if (refusal != null) throw new SiteRefusal(refusal);
       // Keep the reader's diagnostic for a missing file when creation was not requested.
       if (!readAsNew && !Files.exists(selected)) reader.read(selected);

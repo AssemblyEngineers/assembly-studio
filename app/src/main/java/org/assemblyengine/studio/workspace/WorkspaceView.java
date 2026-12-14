@@ -3923,8 +3923,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // The receipt names its server; the file is the one the site remembers.
     var state = memory == null ? SiteState.empty() : memory.state();
     var servers =
-        CommandDefaults.serverDefaults(
-            site.root(), preferences, state.withServer(receipt.server()));
+        ServerChoices.initial(site.root(), preferences, state.withServer(receipt.server()));
     if (!servers.matching().contains(receipt.server())) return Optional.empty();
     try {
       var review =
@@ -5535,7 +5534,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   void recoverServerInputs(ServerInputs.Recovery request) {
     // Seeing why a file does not read changes nothing, so it needs no more than the window does.
     var action =
-        request.trouble() == CommandDefaults.Trouble.UNREADABLE
+        request.trouble() == ServerChoices.Trouble.UNREADABLE
             ? "server.servers"
             : "servers.add-server";
     if (unavailableReason(action) != null) return;

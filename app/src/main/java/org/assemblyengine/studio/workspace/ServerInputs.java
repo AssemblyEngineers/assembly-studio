@@ -38,7 +38,7 @@ final class ServerInputs {
   ///
   /// @param configuration the file to act on, or null for the one Studio makes by default
   /// @param trouble what is wrong, which decides what the window does
-  record Recovery(Path configuration, CommandDefaults.Trouble trouble) {
+  record Recovery(Path configuration, ServerChoices.Trouble trouble) {
     String label() {
       return switch (trouble) {
         case NO_FILE, FILE_GONE, SERVER_GONE, IN_SITE -> "Add server…";
@@ -142,30 +142,6 @@ final class ServerInputs {
     return memory == null ? null : memory.state();
   }
 
-  /// What differs between a reviewed server and what the site remembers of that file and name, or
-  /// null. A server the site does not remember under that file has nothing to differ from. Reads
-  /// the disk, so not for the event thread.
-  ///
-  /// @param state what the site remembers, or null
-  /// @param file the reviewed servers file, by its real path
-  static String changedSince(SiteState state, Path file, String name, SiteState.ServerFacts now) {
-    return remembers(state, file, name)
-        ? CommandDefaults.changed(file, name, state.serverFacts(), now)
-        : null;
-  }
-
-  private static boolean remembers(SiteState state, Path file, String name) {
-    if (state == null || state.serversFile() == null || !name.equals(state.server())) return false;
-    Path remembered = state.serversFile();
-    try {
-      remembered = remembered.toRealPath();
-      file = file.toRealPath();
-    } catch (java.io.IOException | RuntimeException gone) {
-      // A file that cannot be resolved is compared by the path it was remembered under.
-    }
-    return remembered.equals(file);
-  }
-
   // Where the disk is read before a file is remembered. A test reads it where it stands, so what
   // the site remembers is settled by the time the event thread is next asked, with no waiting.
   private Executor diskReads =
@@ -189,9 +165,9 @@ final class ServerInputs {
     var selection = kept.beginServerUpdate();
     diskReads.execute(() -> {
       // Whatever led here, a file in the site is not one the site may come back to.
-      if (CommandDefaults.inSite(site, file)) return;
+      if (ServerFileLocation.inSite(site, file)) return;
       var known =
-          keepKnown && remembers(state, file, name) && state.serverFacts() != null
+          keepKnown && ServerChoices.remembers(state, file, name) && state.serverFacts() != null
               ? state.serverFacts()
               : now;
       SwingUtilities.invokeLater(() -> {
@@ -204,7 +180,7 @@ final class ServerInputs {
     return loading || request != null;
   }
 
-  void show(CommandDefaults.ServerChoices choices) {
+  void show(ServerChoices choices) {
     generation++;
     loading = false;
     var configuration = choices.configuration();
@@ -225,12 +201,12 @@ final class ServerInputs {
     changed.run();
   }
 
-  private void showPath(Path configuration, CommandDefaults.Problem problem) {
+  private void showPath(Path configuration, ServerChoices.Problem problem) {
     // A file that is not there is no input, so its path is said in the message and not kept in
     // the field a command is built from.
     var pathText =
         configuration == null
-                || (problem != null && problem.kind() == CommandDefaults.Trouble.FILE_GONE)
+                || (problem != null && problem.kind() == ServerChoices.Trouble.FILE_GONE)
             ? ""
             : configuration.toString();
     if (!path.getText().equals(pathText)) {
@@ -248,7 +224,7 @@ final class ServerInputs {
     recover.setEnabled(recovery != null);
     // Choosing a file comes first, since a person who has one should not be asked to describe a
     // server again. A file that only lacks this site is the exception: adding the site fixes it.
-    boolean addSite = recoveryRequest.trouble() == CommandDefaults.Trouble.NOT_LISTED;
+    boolean addSite = recoveryRequest.trouble() == ServerChoices.Trouble.NOT_LISTED;
     offers.removeAll();
     offers.add(addSite ? recover : chooseFile);
     offers.add(Box.createHorizontalStrut(StudioTheme.px("space-8")));
@@ -258,7 +234,7 @@ final class ServerInputs {
     DialogScaffold.refit(offers);
   }
 
-  private void showPicker(CommandDefaults.ServerChoices choices) {
+  private void showPicker(ServerChoices choices) {
     if (picker == null) {
       register.accept(
           CommandPickers.file(
@@ -305,7 +281,7 @@ final class ServerInputs {
     Thread.ofVirtual()
         .name("studio-command-servers")
         .start(() -> {
-          var choices = CommandDefaults.readServers(site, selected, null, null);
+          var choices = ServerChoices.fromFile(site, selected, null, null);
           SwingUtilities.invokeLater(() -> {
             if (editable.getAsBoolean() && ticket == generation) show(choices);
           });

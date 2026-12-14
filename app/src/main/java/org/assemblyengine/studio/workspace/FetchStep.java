@@ -323,7 +323,7 @@ final class FetchStep implements WizardStep {
     // Save only the sandbox and port so a later change to the server is noticed.
     var facts = entry == null ? null : new SiteState.ServerFacts(entry.sandbox(), entry.port());
     // Recheck containment before remembering the server, even after the site step checked it.
-    boolean outside = !CommandDefaults.inSite(site, servers);
+    boolean outside = !ServerFileLocation.inSite(site, servers);
     memory.update(state ->
         (outside ? state.withServers(servers, name, facts) : state)
             .withRegion(region)
