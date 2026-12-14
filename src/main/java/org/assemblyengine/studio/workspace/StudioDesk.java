@@ -13,6 +13,7 @@ import java.awt.CardLayout;
 import java.awt.EventQueue;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
+import java.awt.event.MouseEvent;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -35,6 +36,7 @@ import javax.swing.JSplitPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicSplitPaneDivider;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.actions.StudioAction;
@@ -123,17 +125,42 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
         SiteAction.of("studio.layouts", "Choose workspace layout", this::chooseLayout)
             .inMenu("View"));
     actions.register(
-        SiteAction.of(
-                "studio.source",
-                "Focus on source",
-                () -> {
-                  if (previewOnly) restoreWork();
-                  focusPane("editor");
-                  maximizePane("editor");
-                })
-            .inMenu("View"));
+        SiteAction.of("studio.source", "Focus on source", this::maximizeSource).inMenu("View"));
     layoutButton = command(owner, "studio.layouts", "Layout", "chevron-down");
     layoutButton.setHorizontalTextPosition(SwingConstants.LEFT);
+    registerArrangementActions(actions, prefs != null);
+    restore = command(owner, "studio.restore-work", "Restore work", "go-to");
+    restoreBar = bar(restore);
+    editHere = command(owner, "view.editor", "Source", "design-file");
+    previewHere = command(owner, DockActions.focusId("view3d"), "Preview", "axes");
+    surfaces = bar(editHere, previewHere);
+    mountToolbar();
+    configureToolActions(actions);
+    registerPlanActions(actions);
+    handoff = new NoteHandoff(owner, notes, () -> focusPane("agent"));
+    stopSelection = notes.onNoteSelection(this::scheduleRefresh);
+    registerExplore();
+    history = command(owner, "studio.plan-history", "View history", "receipt");
+    nextStep = command(owner, CommandFlow.PLAN, "Create plan…", "plan-again");
+    mountPlanHome();
+    warning =
+        bar(
+            cut,
+            Box.createHorizontalGlue(),
+            command(owner, "camera.cut-clear", "Show all heights", "close"));
+    mountPreviewChrome();
+    mountDock();
+    stopPanes = registry.subscribe(this);
+    stopActions = watchExtensionActions(actions);
+    stopAvailability = owner.onAvailabilityChanged(this::scheduleRefresh);
+    for (var split : List.of(body, tools, work, pair)) trackDivider(split);
+    rebuildRail();
+    sync();
+    layouts.reopen();
+    scheduleRefresh();
+  }
+
+  private void registerArrangementActions(SiteActions actions, boolean hasPreferences) {
     for (boolean saving : new boolean[] {true, false}) {
       actions.register(
           SiteAction.of(
@@ -142,7 +169,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
                   () -> layouts.choose(saving))
               .inMenu("View")
               .availableWhen(
-                  () -> prefs == null ? "This window has no preferences folder." : null));
+                  () -> hasPreferences ? null : "This window has no preferences folder."));
     }
     actions.register(
         SiteAction.of("studio.inspect", "Inspect beside preview", () -> inspect("inspector"))
@@ -153,21 +180,29 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     actions.register(
         SiteAction.of("studio.restore-work", "Restore work", this::restoreWork)
             .inMenu("View")
-            .availableWhen(() ->
-                maximized == null && !expanded && !previewOnly && !fullDrawer
-                    ? "The work area is already visible."
-                    : null));
-    restore = command(owner, "studio.restore-work", "Restore work", "go-to");
-    restoreBar = bar(restore);
+            .availableWhen(() -> canRestoreWork() ? null : "The work area is already visible."));
+  }
+
+  private void maximizeSource() {
+    if (previewOnly) restoreWork();
+    focusPane("editor");
+    maximizePane("editor");
+  }
+
+  private boolean canRestoreWork() {
+    return maximized != null || expanded || previewOnly || fullDrawer;
+  }
+
+  private void mountToolbar() {
     var top = surface(new BorderLayout(), "surface-panel");
     top.add(restoreBar, BorderLayout.NORTH);
-    editHere = command(owner, "view.editor", "Source", "design-file");
-    previewHere = command(owner, DockActions.focusId("view3d"), "Preview", "axes");
-    surfaces = bar(editHere, previewHere);
     surfaces.setVisible(false);
     top.add(surfaces);
     top.add(operations, BorderLayout.SOUTH);
     add(top, BorderLayout.NORTH);
+  }
+
+  private void configureToolActions(SiteActions actions) {
     actions.register(
         SiteAction.of(
                 "studio.expand-drawer",
@@ -219,6 +254,9 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     actions.register(
         SiteAction.of("studio.explore", "Explore tools and extensions", () -> togglePane("explore"))
             .inMenu("View"));
+  }
+
+  private void registerPlanActions(SiteActions actions) {
     actions.register(
         SiteAction.of(
                 "studio.plan-history",
@@ -239,8 +277,9 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
               historic = false;
               updatePlans();
             }));
-    handoff = new NoteHandoff(owner, notes, () -> focusPane("agent"));
-    stopSelection = notes.onNoteSelection(this::scheduleRefresh);
+  }
+
+  private void registerExplore() {
     registry.register(
         new PaneSpec(
             "explore",
@@ -252,8 +291,9 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
             false,
             "studio.explore",
             explore));
-    history = command(owner, "studio.plan-history", "View history", "receipt");
-    nextStep = command(owner, CommandFlow.PLAN, "Create plan…", "plan-again");
+  }
+
+  private void mountPlanHome() {
     int inset = px("space-16");
     planHome.setBorder(Ui.pad(inset, inset, inset, inset));
     planHome.add(
@@ -266,8 +306,9 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
             Ui.row(0, history)),
         BorderLayout.NORTH);
     planBook.add(planHome, "home");
-    var clear = command(owner, "camera.cut-clear", "Show all heights", "close");
-    warning = bar(cut, Box.createHorizontalGlue(), clear);
+  }
+
+  private void mountPreviewChrome() {
     StudioTheme.bg(warning, "warning-bg");
     var notices = surface(new BorderLayout(), "surface-panel");
     notices.add(warning, BorderLayout.NORTH);
@@ -288,58 +329,61 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     owner.view3dPane().onOptionChange(this::updateCut);
     owner.view3dPane().onModeChange(this::updateCut);
     updateCut();
+  }
+
+  private void mountDock() {
     rail.setLayout(new BoxLayout(rail, BoxLayout.Y_AXIS));
     int gutter = px("space-4");
     rail.setBorder(Ui.pad(gutter, gutter, gutter, gutter));
     add(sidebar(rail), BorderLayout.WEST);
     add(body);
     for (var pane : registry.panes()) mount(pane);
-    stopPanes = registry.subscribe(this);
-    stopActions =
-        actions.subscribe(
-            new SiteActions.Listener() {
-              public void added(StudioAction action) {
-                if (action.id().startsWith("extension.")) scheduleRefresh();
-              }
+  }
 
-              public void removed(StudioAction action) {
-                if (action.id().startsWith("extension.")) scheduleRefresh();
-              }
-            });
-    stopAvailability = owner.onAvailabilityChanged(this::scheduleRefresh);
-    for (var split : List.of(body, tools, work, pair)) {
-      split.addPropertyChangeListener(
-          JSplitPane.DIVIDER_LOCATION_PROPERTY,
-          event -> {
-            // Swing also moves a divider when it validates a window or installs a new UI.
-            // Only a builder's drag should replace the fitted or restored proportions.
-            if (!placing
-                && split.isShowing()
-                && split.getDividerSize() > 0
-                && EventQueue.getCurrentEvent() instanceof java.awt.event.MouseEvent mouse
-                && mouse.getSource() instanceof javax.swing.plaf.basic.BasicSplitPaneDivider divider
-                && divider.getParent() == split) remember(split);
-          });
-      split.putClientProperty(
-          Splitter.DEFAULT_LOCATION,
-          (Runnable)
-              () -> {
-                var fresh = PaneLayout.Sizes.defaults();
-                saved =
-                    new PaneLayout.Sizes(
-                        split == body ? fresh.left() : saved.left(),
-                        split == tools ? fresh.right() : saved.right(),
-                        split == pair ? fresh.editor() : saved.editor(),
-                        split == work ? fresh.bottom() : saved.bottom());
-                revision++;
-                revalidate();
-              });
-      split.putClientProperty(PaneResize.SAVE, (Runnable) () -> remember(split));
-    }
-    rebuildRail();
-    sync();
-    layouts.reopen();
-    scheduleRefresh();
+  private Runnable watchExtensionActions(SiteActions actions) {
+    return actions.subscribe(
+        new SiteActions.Listener() {
+          public void added(StudioAction action) {
+            if (action.id().startsWith("extension.")) scheduleRefresh();
+          }
+
+          public void removed(StudioAction action) {
+            if (action.id().startsWith("extension.")) scheduleRefresh();
+          }
+        });
+  }
+
+  private void trackDivider(Splitter split) {
+    split.addPropertyChangeListener(
+        JSplitPane.DIVIDER_LOCATION_PROPERTY,
+        event -> {
+          if (userMovedDivider(split)) remember(split);
+        });
+    split.putClientProperty(Splitter.DEFAULT_LOCATION, (Runnable) () -> resetDivider(split));
+    split.putClientProperty(PaneResize.SAVE, (Runnable) () -> remember(split));
+  }
+
+  private boolean userMovedDivider(Splitter split) {
+    // Swing also moves dividers during layout and UI installation. Those moves must not
+    // replace the proportions chosen by the builder.
+    return !placing
+        && split.isShowing()
+        && split.getDividerSize() > 0
+        && EventQueue.getCurrentEvent() instanceof MouseEvent mouse
+        && mouse.getSource() instanceof BasicSplitPaneDivider divider
+        && divider.getParent() == split;
+  }
+
+  private void resetDivider(Splitter split) {
+    var fresh = PaneLayout.Sizes.defaults();
+    saved =
+        new PaneLayout.Sizes(
+            split == body ? fresh.left() : saved.left(),
+            split == tools ? fresh.right() : saved.right(),
+            split == pair ? fresh.editor() : saved.editor(),
+            split == work ? fresh.bottom() : saved.bottom());
+    revision++;
+    revalidate();
   }
 
   private Command link(String id, String name, String icon) {
@@ -586,33 +630,45 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     boolean focused = maximized != null;
     boolean bottom = allowed(output);
     boolean zoom = bottom && (expanded || fullDrawer || focused);
-    boolean doc = allowed(document) && !zoom && (!previewOnly || focused || !previewOpen);
-    boolean scene = previewOpen && allowed("view3d") && !zoom && preview.getParent() == sceneDeck;
-    boolean single =
-        scene
-            && doc
-            && pair.getWidth() > 0
-            && pair.getWidth()
-                < px("dock-editor-min-width")
-                    + px("layout-preview-compact-min-width")
-                    + px("pane-gap");
-    surfaces.setVisible(single);
-    if (single) {
-      editHere.setSelected(!"view3d".equals(lastSurface));
-      previewHere.setSelected("view3d".equals(lastSurface));
-      if ("view3d".equals(lastSurface)) doc = false;
-      else scene = false;
+    var visible = workSurfaces(focused, zoom);
+    surfaces.setVisible(visible.switcher());
+    if (visible.switcher()) {
+      editHere.setSelected(visible.source());
+      previewHere.setSelected(visible.preview());
     }
     select(left, visibleTask() && allowed(active) ? active : null);
     select(right, allowed(pinned) ? pinned : null);
     select(drawer, bottom ? output : null);
-    select(source, doc ? document : null);
-    select(sceneDeck, scene ? "view3d" : null);
-    pair.setVisible(doc || scene);
+    select(source, visible.source() ? document : null);
+    select(sceneDeck, visible.preview() ? "view3d" : null);
+    pair.setVisible(visible.source() || visible.preview());
     work.setVisible(pair.isVisible() || bottom);
     tools.setVisible(work.isVisible() || right.isVisible());
     for (var entry : nav.entrySet()) entry.getValue().setSelected(isOpen(entry.getKey()));
-    restoreBar.setVisible(focused || previewOnly || zoom);
+    showRestore(focused, zoom);
+  }
+
+  private WorkSurfaces workSurfaces(boolean focused, boolean drawerTakesWorkArea) {
+    if (drawerTakesWorkArea) return new WorkSurfaces(false, false, false);
+    boolean doc = allowed(document) && (!previewOnly || focused || !previewOpen);
+    boolean scene = previewOpen && allowed("view3d") && preview.getParent() == sceneDeck;
+    int minimumPairWidth =
+        px("dock-editor-min-width") + px("layout-preview-compact-min-width") + px("pane-gap");
+    boolean compact = pair.getWidth() > 0 && pair.getWidth() < minimumPairWidth;
+    return WorkSurfaces.fit(doc, scene, compact, "view3d".equals(lastSurface));
+  }
+
+  private record WorkSurfaces(boolean source, boolean preview, boolean switcher) {
+    private static WorkSurfaces fit(
+        boolean source, boolean preview, boolean compact, boolean preferPreview) {
+      if (source && preview && compact)
+        return new WorkSurfaces(!preferPreview, preferPreview, true);
+      return new WorkSurfaces(source, preview, false);
+    }
+  }
+
+  private void showRestore(boolean focused, boolean drawerTakesWorkArea) {
+    restoreBar.setVisible(focused || previewOnly || drawerTakesWorkArea);
     String title = focused ? "Restore pane" : previewOnly ? "Return to editing" : "Restore work";
     if (!title.equals(restore.getText())) {
       restore.setText(title);

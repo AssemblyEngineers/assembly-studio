@@ -305,36 +305,44 @@ public final class WelcomePanel extends StudioPanel {
       recentsDeadline.stop();
     }
     if (sites.isEmpty()) {
-      checkAvailability(sites);
-      recentList.removeAll();
-      rowUpdates.clear();
-      firstRecentRow = null;
-      selectedRecent = null;
-      shownMissing = List.of();
-      missingToggle = null;
-      clearFilter = null;
-      missingExpanded = false;
-      filter.setText("");
-      showStartRoutes();
-      availabilityReady.complete(null);
+      clearRecents();
     } else {
-      if (!returning) {
-        returning = true;
-        headingText.setText("Recent sites");
-        while (stack.getComponentCount() > 4) stack.remove(4);
-        addRecents();
-        append(feedback);
-        refreshActions(engineMissing);
-      }
-      recentHelp.setVisible(true);
-      if (openSite.getParent() != recentRoutes) recentRoutes.add(openSite, 0);
-      if (sites.size() >= FILTER_THRESHOLD && filter.getParent() == null) addFilter();
+      showRecentRoutes(sites.size());
       checkAvailability(sites);
     }
     if (inList || openWasFocused) {
       var next = inList && missingToggle != null ? missingToggle : clearFilter;
       (next == null ? initialFocus() : next).requestFocusInWindow();
     }
+  }
+
+  private void clearRecents() {
+    checkAvailability(List.of());
+    recentList.removeAll();
+    rowUpdates.clear();
+    firstRecentRow = null;
+    selectedRecent = null;
+    shownMissing = List.of();
+    missingToggle = null;
+    clearFilter = null;
+    missingExpanded = false;
+    filter.setText("");
+    showStartRoutes();
+    availabilityReady.complete(null);
+  }
+
+  private void showRecentRoutes(int siteCount) {
+    if (!returning) {
+      returning = true;
+      headingText.setText("Recent sites");
+      while (stack.getComponentCount() > 4) stack.remove(4);
+      addRecents();
+      append(feedback);
+      refreshActions(engineMissing);
+    }
+    recentHelp.setVisible(true);
+    if (openSite.getParent() != recentRoutes) recentRoutes.add(openSite, 0);
+    if (siteCount >= FILTER_THRESHOLD && filter.getParent() == null) addFilter();
   }
 
   private void showStartRoutes() {
@@ -587,13 +595,7 @@ public final class WelcomePanel extends StudioPanel {
     var next = new ArrayList<RecentChoice>(sites.size());
     initialRemaining = 0;
     for (var site : sites) {
-      var choice = previous.remove(site.path());
-      if (choice == null) {
-        choice = new RecentChoice(site);
-      } else if (!choice.site().equals(site)) {
-        choice.site = site;
-        if (!choice.available() && !availability.containsKey(choice)) check(choice, false);
-      }
+      var choice = reconcileRecent(previous.remove(site.path()), site);
       if (choice.firstCheck) initialRemaining++;
       next.add(choice);
     }
@@ -608,6 +610,16 @@ public final class WelcomePanel extends StudioPanel {
     if (initialRemaining == 0 && !checked.isEmpty()) availabilityReady.complete(null);
     for (var choice : checked)
       if (choice.firstCheck && !availability.containsKey(choice)) check(choice);
+  }
+
+  private RecentChoice reconcileRecent(RecentChoice existing, RecentSite site) {
+    if (existing == null) return new RecentChoice(site);
+    if (!existing.site().equals(site)) {
+      // An in-flight check belongs to the folder, even if its history metadata changes.
+      existing.site = site;
+      if (!existing.available() && !availability.containsKey(existing)) check(existing, false);
+    }
+    return existing;
   }
 
   /// Rechecks just the selected folder, leaving every other row usable.
@@ -708,6 +720,7 @@ public final class WelcomePanel extends StudioPanel {
         Math.max(
             lastOpened.getPreferredSize().width,
             Ui.small(NO_OPEN_DATE, "text-secondary").getPreferredSize().width);
+    var widths = new RecentColumnWidths(statusWidth, dateWidth, actionWidth);
     lastOpened.setPreferredSize(new Dimension(dateWidth, lastOpened.getPreferredSize().height));
     layoutColumns(
         header,
@@ -729,13 +742,14 @@ public final class WelcomePanel extends StudioPanel {
     boolean group = hasMissingGroup();
     for (var choice : shown) {
       if (group && choice.missing()) continue;
-      addRecentRow(choice, statusWidth, dateWidth, actionWidth, false);
+      addRecentRow(choice, widths, false);
     }
     if (group) {
       recentList.add(Box.createVerticalStrut(SPACE_4));
       recentList.add(missingRow(shownMissing.size()));
       if (missingExpanded) {
-        for (var choice : shownMissing) addRecentRow(choice, 0, 0, actionWidth, true);
+        var groupedWidths = new RecentColumnWidths(0, 0, actionWidth);
+        for (var choice : shownMissing) addRecentRow(choice, groupedWidths, true);
       }
     }
     if (shown.isEmpty()) {
@@ -753,9 +767,13 @@ public final class WelcomePanel extends StudioPanel {
     repaint();
   }
 
-  private void addRecentRow(
-      RecentChoice choice, int statusWidth, int dateWidth, int actionWidth, boolean grouped) {
-    var row = recentRow(choice, statusWidth, dateWidth, actionWidth, grouped);
+  private record RecentColumnWidths(int status, int date, int action) {}
+
+  private void addRecentRow(RecentChoice choice, RecentColumnWidths widths, boolean grouped) {
+    var recent = new RecentRow(choice, widths, grouped);
+    rowUpdates.put(choice, recent::refresh);
+    recent.refresh();
+    var row = recent.row;
     if (firstRecentRow == null && !grouped) {
       firstRecentRow = row;
       selectedRecent = choice;
@@ -825,28 +843,7 @@ public final class WelcomePanel extends StudioPanel {
     return new EmptyState(icon, Ui.heading(title), label, action);
   }
 
-  private JPanel recentRow(
-      RecentChoice choice, int statusWidth, int dateWidth, int actionWidth, boolean grouped) {
-    var site = choice.site();
-    var path = site.path();
-    var name = path.getFileName() == null ? path.toString() : path.getFileName().toString();
-    var row = recentColumns();
-    row.setName("recentSiteRow");
-    row.setFocusable(true);
-    row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-    row.getAccessibleContext()
-        .setAccessibleName((choice.available() ? "Open " : "Unavailable site ") + path);
-    var icon = new JLabel(Icons.get("folder", StudioTheme.px("icon-md"), "text-secondary"));
-    var title = Ui.title("");
-    title.putClientProperty("html.disable", true);
-    title.setText(name);
-    if (!choice.available()) StudioTheme.fg(title, "text-secondary");
-    title.setToolTipText("Site: " + name);
-    var location = Ui.small(choice.missing() ? path.toString() : shortPath(path), "text-secondary");
-    location.setFont(StudioTheme.font("code-small"));
-    location.setToolTipText(path.toString());
-    location.getAccessibleContext().setAccessibleName(path.toString());
-    var names = Ui.column(StudioTheme.px("space-2"), title, location);
+  private static JLabel recentDate(RecentSite site, int dateWidth) {
     var date =
         Ui.small(
             site.lastOpened() == null ? NO_OPEN_DATE : Dates.day(site.lastOpened()),
@@ -858,142 +855,178 @@ public final class WelcomePanel extends StudioPanel {
     date.setToolTipText(fullDate);
     date.getAccessibleContext().setAccessibleName(fullDate);
     date.setPreferredSize(new Dimension(dateWidth, date.getPreferredSize().height));
-
-    var status = fixedCell(statusWidth, GridBagConstraints.WEST, null);
-    var open = Buttons.secondary("Open", Buttons.Height.COMPACT);
-    var locate = Buttons.link("Locate…", Buttons.Height.COMPACT);
-    var retry = Buttons.primary("Retry", Buttons.Height.COMPACT);
-    var remove = Buttons.secondary("Remove", Buttons.Height.COMPACT);
-    remove.setName("removeMissingSite");
-    remove.putClientProperty("studio.actionId", REMOVE_RECENT);
-    remove.getAccessibleContext().setAccessibleName("Remove missing site " + path);
-    remove.setToolTipText("Remove this site from recents. Its folder stays unchanged.");
-    remove.addActionListener(event -> runRecent(choice, REMOVE_RECENT));
-    open.setName("openRecentSite");
-    open.putClientProperty("studio.actionId", OPEN_RECENT);
-    open.getAccessibleContext().setAccessibleName("Open site " + name);
-    open.addActionListener(event -> runRecent(choice, OPEN_RECENT));
-    locate.setName("locateRecentSite");
-    locate.putClientProperty("studio.actionId", LOCATE_RECENT);
-    locate.getAccessibleContext().setAccessibleName("Locate " + name);
-    locate.setToolTipText("Open the site from its new folder");
-    locate.addActionListener(event -> runRecent(choice, LOCATE_RECENT));
-    retry.setName("retryRecentSite");
-    retry.putClientProperty("studio.actionId", RETRY_RECENT);
-    retry.getAccessibleContext().setAccessibleName("Retry checking the folder for " + name);
-    retry.addActionListener(event -> runRecent(choice, RETRY_RECENT));
-    var trailing = fixedCell(actionWidth, GridBagConstraints.EAST, null);
-    layoutColumns(row, icon, names, status, grouped ? space(0) : date, trailing);
-    installRecentInteraction(row, icon, title, location, choice, open, locate, retry, remove);
-    Runnable refresh =
-        () -> {
-          boolean showRetry =
-              choice.unreachable() || choice.checking() && choice.previousCheckFailed;
-          boolean available = choice.available();
-          row.getAccessibleContext()
-              .setAccessibleName((available ? "Open " : "Unavailable site ") + path);
-          StudioTheme.fg(title, available ? "text-primary" : "text-secondary");
-          JComponent badge =
-              switch (choice.state) {
-                case CHECKING -> new Chip("Checking site folder…", Chip.Kind.INFO);
-                case AVAILABLE -> site.demo() ? new Chip("Demo", Chip.Kind.INFO) : null;
-                case MISSING -> grouped ? null : new Chip("Site not found", Chip.Kind.WARN);
-                case UNREACHABLE -> new Chip("Can't reach this folder", Chip.Kind.WARN);
-              };
-          if (choice.unreachable()) badge.setToolTipText(unreachableReason(path));
-          else if (badge != null && choice.missing())
-            badge.setToolTipText("No readable site.ae was found at this location.");
-          status.removeAll();
-          if (badge != null) {
-            var constraints = new GridBagConstraints();
-            constraints.anchor = GridBagConstraints.WEST;
-            constraints.weightx = 1;
-            status.add(badge, constraints);
-          }
-          int width = Math.max(statusWidth, badge == null ? 0 : badge.getPreferredSize().width);
-          status.setPreferredSize(new Dimension(width, status.getPreferredSize().height));
-          boolean shiftFocus =
-              open.isFocusOwner()
-                  || locate.isFocusOwner()
-                  || retry.isFocusOwner()
-                  || remove.isFocusOwner();
-          retry.setEnabled(choice.unreachable());
-          retry.setToolTipText(choice.unreachable() ? null : "Checking this site folder.");
-          trailing.removeAll();
-          var controls =
-              switch (choice.state) {
-                case AVAILABLE -> open;
-                case MISSING -> Ui.row(SPACE_8, locate, remove);
-                case UNREACHABLE -> Ui.row(SPACE_8, locate, retry);
-                case CHECKING -> showRetry ? Ui.row(SPACE_8, locate, retry) : null;
-              };
-          if (controls != null) {
-            var trailingConstraints = new GridBagConstraints();
-            trailingConstraints.anchor = GridBagConstraints.EAST;
-            trailingConstraints.weightx = 1;
-            trailing.add(controls, trailingConstraints);
-          }
-          trailing.setPreferredSize(
-              new Dimension(
-                  Math.max(actionWidth, controls == null ? 0 : controls.getPreferredSize().width),
-                  trailing.getPreferredSize().height));
-          row.getInputMap(JComponent.WHEN_FOCUSED)
-              .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), recentAction(choice));
-          if (shiftFocus) row.requestFocusInWindow();
-          row.revalidate();
-          row.repaint();
-        };
-    rowUpdates.put(choice, refresh);
-    refresh.run();
-    return row;
+    return date;
   }
 
-  private void installRecentInteraction(
-      JPanel row,
-      JLabel icon,
-      JLabel title,
-      JLabel location,
-      RecentChoice choice,
-      JButton... buttons) {
-    var focus =
-        new FocusAdapter() {
-          @Override
-          public void focusGained(FocusEvent event) {
-            selectedRecent = choice;
-            StudioTheme.bg(row, "surface-selected-focus");
-            row.setBorder(rowBorder(true));
-            row.scrollRectToVisible(new Rectangle(row.getSize()));
-          }
+  private static void fillRecentCell(
+      JPanel cell, JComponent content, int anchor, int minimumWidth) {
+    int width = minimumWidth;
+    if (content != null) {
+      var constraints = new GridBagConstraints();
+      constraints.anchor = anchor;
+      constraints.weightx = 1;
+      cell.add(content, constraints);
+      width = Math.max(width, content.getPreferredSize().width);
+    }
+    cell.setPreferredSize(new Dimension(width, cell.getPreferredSize().height));
+  }
 
-          @Override
-          public void focusLost(FocusEvent event) {
-            row.setOpaque(false);
-            row.setBorder(rowBorder(false));
-          }
-        };
-    row.addFocusListener(focus);
-    for (var button : buttons) button.addFocusListener(focus);
-    var mouse =
-        new MouseAdapter() {
-          @Override
-          public void mouseClicked(MouseEvent event) {
-            if (!SwingUtilities.isLeftMouseButton(event)) return;
-            row.requestFocusInWindow();
-            selectedRecent = choice;
-            if (event.getClickCount() == 2) runRecent(choice);
-          }
-        };
-    for (var target : new JComponent[] {row, icon, title, location}) target.addMouseListener(mouse);
-    var activate =
-        new AbstractAction() {
-          @Override
-          public void actionPerformed(ActionEvent event) {
-            runRecent(choice);
-          }
-        };
-    row.getActionMap().put(OPEN_RECENT, activate);
-    row.getActionMap().put(LOCATE_RECENT, activate);
-    row.getActionMap().put(RETRY_RECENT, activate);
+  private final class RecentRow {
+    private final RecentChoice choice;
+    private final RecentColumnWidths widths;
+    private final boolean grouped;
+    private final JPanel row = recentColumns();
+    private final JLabel title = Ui.title("");
+    private final JPanel status;
+    private final JPanel trailing;
+    private final JButton open = Buttons.secondary("Open", Buttons.Height.COMPACT);
+    private final JButton locate = Buttons.link("Locate…", Buttons.Height.COMPACT);
+    private final JButton retry = Buttons.primary("Retry", Buttons.Height.COMPACT);
+    private final JButton remove = Buttons.secondary("Remove", Buttons.Height.COMPACT);
+
+    private RecentRow(RecentChoice choice, RecentColumnWidths widths, boolean grouped) {
+      this.choice = choice;
+      this.widths = widths;
+      this.grouped = grouped;
+      var site = choice.site();
+      var path = site.path();
+      var fileName = path.getFileName();
+      var name = fileName == null ? path.toString() : fileName.toString();
+      row.setName("recentSiteRow");
+      row.setFocusable(true);
+      row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+      applyRowAppearance();
+      var icon = new JLabel(Icons.get("folder", StudioTheme.px("icon-md"), "text-secondary"));
+      title.putClientProperty("html.disable", true);
+      title.setText(name);
+      title.setToolTipText("Site: " + name);
+      var location =
+          Ui.small(choice.missing() ? path.toString() : shortPath(path), "text-secondary");
+      location.setFont(StudioTheme.font("code-small"));
+      location.setToolTipText(path.toString());
+      location.getAccessibleContext().setAccessibleName(path.toString());
+      var names = Ui.column(StudioTheme.px("space-2"), title, location);
+      var date = grouped ? space(0) : recentDate(site, widths.date());
+      status = recentCell(widths.status());
+      trailing = recentCell(widths.action());
+      bindActions(name, path);
+      layoutColumns(row, icon, names, status, date, trailing);
+      installInteraction(icon, location);
+    }
+
+    private void bindActions(String name, Path path) {
+      bind(remove, REMOVE_RECENT, "removeMissingSite", "Remove missing site " + path);
+      remove.setToolTipText("Remove this site from recents. Its folder stays unchanged.");
+      bind(open, OPEN_RECENT, "openRecentSite", "Open site " + name);
+      bind(locate, LOCATE_RECENT, "locateRecentSite", "Locate " + name);
+      locate.setToolTipText("Open the site from its new folder");
+      bind(retry, RETRY_RECENT, "retryRecentSite", "Retry checking the folder for " + name);
+    }
+
+    private void bind(JButton button, String action, String name, String accessibleName) {
+      button.setName(name);
+      button.putClientProperty("studio.actionId", action);
+      button.getAccessibleContext().setAccessibleName(accessibleName);
+      button.addActionListener(event -> runRecent(choice, action));
+    }
+
+    private void applyRowAppearance() {
+      boolean available = choice.available();
+      row.getAccessibleContext()
+          .setAccessibleName((available ? "Open " : "Unavailable site ") + choice.site().path());
+      StudioTheme.fg(title, available ? "text-primary" : "text-secondary");
+    }
+
+    private JComponent badge() {
+      return switch (choice.state) {
+        case CHECKING -> new Chip("Checking site folder…", Chip.Kind.INFO);
+        case AVAILABLE -> choice.site().demo() ? new Chip("Demo", Chip.Kind.INFO) : null;
+        case MISSING ->
+            grouped
+                ? null
+                : warningBadge("Site not found", "No readable site.ae was found at this location.");
+        case UNREACHABLE ->
+            warningBadge("Can't reach this folder", unreachableReason(choice.site().path()));
+      };
+    }
+
+    private JComponent controls() {
+      return switch (choice.state) {
+        case AVAILABLE -> open;
+        case MISSING -> Ui.row(SPACE_8, locate, remove);
+        case UNREACHABLE -> Ui.row(SPACE_8, locate, retry);
+        case CHECKING -> choice.previousCheckFailed ? Ui.row(SPACE_8, locate, retry) : null;
+      };
+    }
+
+    private void refresh() {
+      applyRowAppearance();
+      status.removeAll();
+      fillRecentCell(status, badge(), GridBagConstraints.WEST, widths.status());
+      // Keep keyboard focus within this row when a check replaces the focused control.
+      boolean shiftFocus =
+          open.isFocusOwner()
+              || locate.isFocusOwner()
+              || retry.isFocusOwner()
+              || remove.isFocusOwner();
+      retry.setEnabled(choice.unreachable());
+      retry.setToolTipText(choice.unreachable() ? null : "Checking this site folder.");
+      trailing.removeAll();
+      fillRecentCell(trailing, controls(), GridBagConstraints.EAST, widths.action());
+      row.getInputMap(JComponent.WHEN_FOCUSED)
+          .put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), recentAction(choice));
+      if (shiftFocus) row.requestFocusInWindow();
+      row.revalidate();
+      row.repaint();
+    }
+
+    private void installInteraction(JLabel icon, JLabel location) {
+      var focus =
+          new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent event) {
+              selectedRecent = choice;
+              StudioTheme.bg(row, "surface-selected-focus");
+              row.setBorder(rowBorder(true));
+              row.scrollRectToVisible(new Rectangle(row.getSize()));
+            }
+
+            @Override
+            public void focusLost(FocusEvent event) {
+              row.setOpaque(false);
+              row.setBorder(rowBorder(false));
+            }
+          };
+      row.addFocusListener(focus);
+      for (var button : List.of(open, locate, retry, remove)) button.addFocusListener(focus);
+      var mouse =
+          new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent event) {
+              if (!SwingUtilities.isLeftMouseButton(event)) return;
+              row.requestFocusInWindow();
+              selectedRecent = choice;
+              if (event.getClickCount() == 2) runRecent(choice);
+            }
+          };
+      for (var target : List.of(row, icon, title, location)) target.addMouseListener(mouse);
+      var activate =
+          new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent event) {
+              runRecent(choice);
+            }
+          };
+      row.getActionMap().put(OPEN_RECENT, activate);
+      row.getActionMap().put(LOCATE_RECENT, activate);
+      row.getActionMap().put(RETRY_RECENT, activate);
+    }
+  }
+
+  private static Chip warningBadge(String text, String hint) {
+    var badge = new Chip(text, Chip.Kind.WARN);
+    badge.setToolTipText(hint);
+    return badge;
   }
 
   private static String recentAction(RecentChoice choice) {
@@ -1080,16 +1113,12 @@ public final class WelcomePanel extends StudioPanel {
     return (JComponent) Box.createHorizontalStrut(width);
   }
 
-  private static JPanel fixedCell(int width, int anchor, JComponent child) {
+  private static JPanel recentCell(int width) {
     var cell = new StudioPanel(new GridBagLayout());
     cell.setOpaque(false);
     int height = Buttons.Height.COMPACT.pixels();
     cell.setPreferredSize(new Dimension(width, height));
     cell.setMinimumSize(cell.getPreferredSize());
-    var constraints = new GridBagConstraints();
-    constraints.anchor = anchor;
-    constraints.weightx = 1;
-    if (child != null) cell.add(child, constraints);
     return cell;
   }
 

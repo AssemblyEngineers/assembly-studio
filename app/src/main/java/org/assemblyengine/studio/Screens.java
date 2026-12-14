@@ -3,6 +3,7 @@ package org.assemblyengine.studio;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.KeyboardFocusManager;
 import java.awt.Window;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
@@ -15,6 +16,7 @@ import java.util.TimerTask;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -77,7 +79,7 @@ public final class Screens {
   private final SessionOperations operations = new SessionOperations();
   private final Runnable exit;
   private final Runnable hardExit;
-  private final java.util.Set<Runnable> opening = new java.util.LinkedHashSet<>();
+  private final java.util.Set<SiteOpening> opening = new java.util.LinkedHashSet<>();
   private final java.util.Map<WorkspaceFrame, RecentSite> openSites =
       new java.util.LinkedHashMap<>();
   private final ReopenAfterQuit reopenAfterQuit;
@@ -293,7 +295,7 @@ public final class Screens {
       cancelled.run();
       return;
     }
-    List.copyOf(opening).forEach(Runnable::run);
+    List.copyOf(opening).forEach(SiteOpening::abandon);
     if (operations.pending()) {
       Messages.problem(
           null,
@@ -543,7 +545,7 @@ public final class Screens {
     }
     var operation = operations.beginRead();
     try {
-      openWorkspace(selection, previous, operation);
+      new SiteOpening(selection, previous, operation).start();
     } catch (RuntimeException | Error failure) {
       operation.workerExited();
       operation.published();
@@ -564,141 +566,168 @@ public final class Screens {
     return false;
   }
 
-  private void openWorkspace(
-      SiteSelection selection, JFrame previous, SessionOperations.Token operation) {
-    var site = selection.path();
-    var startup = starting && previous == null ? startupActivation : null;
-    var loading = openingPanel(site);
-    BooleanSupplier waiting = () -> loading.dialog() != null && loading.dialog().isDisplayable();
-    var unregister =
-        quit.register(done -> {
-          done.accept(new QuitCoordinator.PreparedClose(waiting, loading::dismiss));
-        });
-    Runnable abandon = loading::dismiss;
-    var worker =
-        new SiteOpenTask<>(
-            operation,
-            () -> {
-              var opened = selection.demo() ? DemoSite.open(site) : DemoSite.openLocal(site);
-              var memory =
-                  preferences == null || opened.isDemo()
-                      ? null
-                      : SiteMemory.prepare(preferences.siteStatesDirectory(), opened.root());
-              return new OpenedSite(opened, memory);
-            },
-            waiting,
-            (opened, finish) -> {
-              // An alias or another open underway can miss the initial check.
-              if (raiseOpenSite(opened.site().root(), selection, previous)) {
-                loading.dismiss();
-                finish.run();
-                return;
-              }
-              Runnable showOpened =
-                  () -> {
-                    try {
-                      if (raiseOpenSite(opened.site().root(), selection, previous)) return;
-                      var frame =
-                          new WorkspaceFrame(
-                              opened.site(),
-                              Screens.this::openAnother,
-                              Screens.this::saveTheme,
-                              quit,
-                              Screens.this::requestQuit,
-                              preferences,
-                              mutationRuns,
-                              localCommandRuns,
-                              operations,
-                              opened.memory(),
-                              this::pendingPreferences);
-                      frame.getRootPane().putClientProperty(WORKSPACE_SITE, opened.site().root());
-                      openSites.put(
-                          frame,
-                          new RecentSite(opened.site().root(), null, opened.site().isDemo()));
-                      frame.addWindowListener(
-                          new WindowAdapter() {
-                            @Override
-                            public void windowClosed(WindowEvent event) {
-                              openSites.remove(frame);
-                              if (welcomeFrame != null && welcomeFrame.isDisplayable())
-                                ((WelcomePanel) welcomeFrame.getContentPane())
-                                    .recheckClosedSite(opened.site().root());
-                              welcomeReturn.windowClosed();
-                            }
-                          });
-                      frame.place(previous);
-                      frame.setVisible(true);
-                      if (startup != null) startup.opened();
-                      raise(frame);
-                      SwingUtilities.invokeLater(() -> {
-                        if (!frame.isFocused()
-                            || java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
-                                    .getFocusOwner()
-                                != null) return;
-                        var initial = frame.getFocusTraversalPolicy().getDefaultComponent(frame);
-                        if (initial != null) initial.requestFocusInWindow();
-                      });
-                      StudioDiagnostics.windowPipeline(frame.getGraphicsConfiguration());
-                      rememberSite(
-                          opened.site().root(),
-                          opened.site().isDemo(),
-                          selection.previousLocation(),
-                          frame);
-                    } finally {
-                      finish.run();
-                    }
-                  };
-              if (previous instanceof WorkspaceFrame workspace) {
-                loading.dismiss();
-                workspace.requestClose(showOpened, finish);
-              } else {
-                if (previous != null) previous.dispose();
-                // Publish after the loading dialog's modal event loop has unwound.
-                SwingUtilities.invokeLater(showOpened);
-                loading.dismiss();
-              }
-            },
-            failure -> {
-              StudioDiagnostics.record(
-                  "site open failed type=" + failure.getClass().getSimpleName());
-              loading.dismiss();
-              boolean timedOut = failure instanceof java.util.concurrent.TimeoutException;
-              ProblemDetails.show(
-                  previous,
-                  "Open site",
-                  (timedOut ? "Studio couldn't finish reading " : "Studio couldn't open ")
-                      + site
-                      + ".",
-                  timedOut
-                      ? "Check that the folder is responding."
-                      : selection.demo()
-                          ? "Check that the recorded demo files are available."
-                          : "Check that you can read the folder and its site.ae file.",
-                  failure.toString(),
-                  "file.open-site",
-                  () -> openWorkspace(selection, previous));
-              SwingUtilities.invokeLater(() -> showWelcomeIfNoWindows(previous));
-            });
-    // The welcome screen waits until the window is gone, so it sees the windows that remain.
-    loading.onDismiss(() -> {
+  /// Owns one loading dialog and its read on the EDT. The task holds the operation through
+  /// publication, including any unsaved-work prompt after the loading dialog closes.
+  private final class SiteOpening {
+    private final SiteSelection selection;
+    private final JFrame previous;
+    private final StartupActivation startup;
+    private final DialogScaffold loading;
+    private final SiteOpenTask<OpenedSite> worker;
+
+    private SiteOpening(
+        SiteSelection selection, JFrame previous, SessionOperations.Token operation) {
+      this.selection = selection;
+      this.previous = previous;
+      startup = starting && previous == null ? startupActivation : null;
+      loading = openingPanel(selection.path());
+      worker =
+          new SiteOpenTask<>(
+              operation, this::readSite, this::isWaiting, this::siteRead, this::readFailed);
+    }
+
+    private void start() {
+      var unregister =
+          quit.register(done ->
+              done.accept(new QuitCoordinator.PreparedClose(this::isWaiting, this::abandon)));
+      loading.onDismiss(() -> loadingClosed(unregister));
+      opening.add(this);
+      if (startup != null) startup.starting();
+      try {
+        var dialog = loading.show(previous, "Open site");
+        StudioDiagnostics.windowPipeline(dialog.getGraphicsConfiguration());
+        worker.execute();
+      } catch (RuntimeException | Error failure) {
+        abandon();
+        throw failure;
+      }
+    }
+
+    private boolean isWaiting() {
+      return loading.dialog() != null && loading.dialog().isDisplayable();
+    }
+
+    private void abandon() {
+      loading.dismiss();
+    }
+
+    private void loadingClosed(Runnable unregister) {
       if (startup != null) SwingUtilities.invokeLater(startup::finished);
       worker.cancel();
-      opening.remove(abandon);
+      opening.remove(this);
       unregister.run();
+      // Check after disposal and after any workspace publication already queued on the EDT.
       SwingUtilities.invokeLater(() -> showWelcomeIfNoWindows(previous));
-    });
-    opening.add(abandon);
-    if (startup != null) startup.starting();
-    var dialog = loading.show(previous, "Open site");
-    StudioDiagnostics.windowPipeline(dialog.getGraphicsConfiguration());
-    dialog.addWindowListener(
+    }
+
+    private OpenedSite readSite() {
+      var site = selection.path();
+      var opened = selection.demo() ? DemoSite.open(site) : DemoSite.openLocal(site);
+      var memory =
+          preferences == null || opened.isDemo()
+              ? null
+              : SiteMemory.prepare(preferences.siteStatesDirectory(), opened.root());
+      return new OpenedSite(opened, memory);
+    }
+
+    private void siteRead(OpenedSite opened, Runnable publicationDone) {
+      // The canonical root may already be open even though the selected path did not match.
+      if (raiseOpenSite(opened.site().root(), selection, previous)) {
+        loading.dismiss();
+        publicationDone.run();
+        return;
+      }
+      Runnable publish =
+          () -> {
+            try {
+              // Closing the previous window can let another open publish this site first.
+              if (!raiseOpenSite(opened.site().root(), selection, previous)) showWorkspace(opened);
+            } finally {
+              publicationDone.run();
+            }
+          };
+      if (previous instanceof WorkspaceFrame workspace) {
+        loading.dismiss();
+        workspace.requestClose(publish, publicationDone);
+      } else {
+        if (previous != null) previous.dispose();
+        // Queue publication before dismissal queues the check for whether to show Welcome.
+        SwingUtilities.invokeLater(publish);
+        loading.dismiss();
+      }
+    }
+
+    private void showWorkspace(OpenedSite opened) {
+      var site = opened.site();
+      var frame =
+          new WorkspaceFrame(
+              site,
+              Screens.this::openAnother,
+              Screens.this::saveTheme,
+              quit,
+              Screens.this::requestQuit,
+              preferences,
+              mutationRuns,
+              localCommandRuns,
+              operations,
+              opened.memory(),
+              Screens.this::pendingPreferences);
+      trackWorkspaceWindow(frame, site);
+      frame.place(previous);
+      frame.setVisible(true);
+      if (startup != null) startup.opened();
+      raise(frame);
+      SwingUtilities.invokeLater(() -> focusWorkspace(frame));
+      StudioDiagnostics.windowPipeline(frame.getGraphicsConfiguration());
+      rememberSite(site.root(), site.isDemo(), selection.previousLocation(), frame);
+    }
+
+    private void readFailed(Throwable failure) {
+      StudioDiagnostics.record("site open failed type=" + failure.getClass().getSimpleName());
+      loading.dismiss();
+      boolean timedOut = failure instanceof TimeoutException;
+      ProblemDetails.show(
+          previous,
+          "Open site",
+          (timedOut ? "Studio couldn't finish reading " : "Studio couldn't open ")
+              + selection.path()
+              + ".",
+          readFailureAdvice(timedOut),
+          failure.toString(),
+          "file.open-site",
+          () -> openWorkspace(selection, previous));
+      SwingUtilities.invokeLater(() -> showWelcomeIfNoWindows(previous));
+    }
+
+    private String readFailureAdvice(boolean timedOut) {
+      if (timedOut) return "Check that the folder is responding.";
+      return selection.demo()
+          ? "Check that the recorded demo files are available."
+          : "Check that you can read the folder and its site.ae file.";
+    }
+  }
+
+  private void trackWorkspaceWindow(WorkspaceFrame frame, DemoSite site) {
+    var path = site.root();
+    frame.getRootPane().putClientProperty(WORKSPACE_SITE, path);
+    openSites.put(frame, new RecentSite(path, null, site.isDemo()));
+    frame.addWindowListener(
         new WindowAdapter() {
           @Override
           public void windowClosed(WindowEvent event) {
-            abandon.run();
+            openSites.remove(frame);
+            if (welcomeFrame != null && welcomeFrame.isDisplayable())
+              ((WelcomePanel) welcomeFrame.getContentPane()).recheckClosedSite(path);
+            welcomeReturn.windowClosed();
           }
         });
-    worker.execute();
+  }
+
+  private static void focusWorkspace(WorkspaceFrame frame) {
+    if (!frame.isFocused()
+        || KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner() != null) return;
+    var initial = frame.getFocusTraversalPolicy().getDefaultComponent(frame);
+    if (initial != null) initial.requestFocusInWindow();
   }
 
   /// The window shown while Studio reads a site. Cancel abandons the scan without waiting.

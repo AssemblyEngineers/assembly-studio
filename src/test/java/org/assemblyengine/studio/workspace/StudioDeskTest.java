@@ -11,14 +11,18 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
 import javax.swing.Icon;
@@ -252,99 +256,67 @@ class StudioDeskTest {
   }
 
   @Test
+  void compactWorkspaceKeepsItsChosenSurfaceThroughResizeAndDrawerRestore() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = open(Theme.DARK);
+      try {
+        var desk = owner.dockHost();
+        owner.setSize(640, 680);
+        layout(owner);
+        owner.run("view.editor");
+        assertTrue(desk.isOpen("editor"));
+        assertFalse(desk.isOpen("view3d"));
+        owner.run(DockActions.focusId("view3d"));
+        assertTrue(desk.isOpen("view3d"));
+        assertFalse(desk.isOpen("editor"));
+
+        owner.setSize(1440, 900);
+        layout(owner);
+        assertTrue(desk.isOpen("editor"));
+        assertTrue(desk.isOpen("view3d"));
+        owner.setSize(640, 680);
+        layout(owner);
+        assertFalse(desk.isOpen("editor"));
+        assertTrue(desk.isOpen("view3d"));
+
+        owner.run("view.runs");
+        owner.run("studio.expand-drawer");
+        assertTrue(desk.isOpen("run"));
+        assertFalse(desk.isOpen("view3d"));
+        owner.run("studio.restore-work");
+        assertTrue(desk.isOpen("run"));
+        assertTrue(desk.isOpen("view3d"));
+        assertFalse(desk.isOpen("editor"));
+      } finally {
+        owner.dispose();
+      }
+    });
+  }
+
+  @Test
   @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
       named = "java.awt.headless",
       matches = "false")
   void workspaceDialogsOpenFromRegisteredCommands(@org.junit.jupiter.api.io.TempDir Path settings)
       throws Exception {
     var preferences = new StudioPreferences(settings.resolve("preferences.properties"));
-    var create =
-        new java.util.concurrent.FutureTask<>(() -> {
-          StudioTheme.install(Theme.LIGHT);
-          var previous = WorkspaceView.hostFactory;
-          StudioDesk.install();
-          try {
-            var owner =
+    var frame =
+        showWorkspaceWindow(
+            "Workspace dialogs",
+            Theme.LIGHT,
+            new Dimension(1280, 800),
+            () ->
                 new WorkspaceView(
                     DemoSite.open(Path.of("demo/sites/neotrains-east").toAbsolutePath()),
                     path -> {},
                     StudioTheme::switchTo,
                     () -> {},
-                    preferences);
-            var frame = new JFrame("Workspace dialogs");
-            frame.setContentPane(owner);
-            frame.setSize(1280, 800);
-            frame.setVisible(true);
-            return frame;
-          } finally {
-            WorkspaceView.hostFactory = previous;
-          }
-        });
-    SwingUtilities.invokeAndWait(create);
-    var frame = create.get();
+                    preferences));
     var owner = (WorkspaceView) frame.getContentPane();
     try {
       await("workspace loaded", () -> !owner.loading());
-      SwingUtilities.invokeLater(() -> owner.run("studio.save-arrangement"));
-      var save = sheet(frame, "Save named layout");
-      SwingUtilities.invokeAndWait(() -> {
-        var combo = find(save, JComboBox.class, null);
-        combo.getEditor().setItem("Detail");
-        paint(save, "save-layout-light", save.getWidth(), save.getHeight());
-        save.primaryButton().doClick(0);
-      });
-      await(
-          "layout written",
-          () -> {
-            try (var files = Files.walk(settings)) {
-              return files.anyMatch(file ->
-                  file.getFileName().toString().contains(".desk-named-")
-                      && file.toString().endsWith(".xml"));
-            } catch (IOException e) {
-              throw new java.io.UncheckedIOException(e);
-            }
-          });
-      SwingUtilities.invokeLater(() -> owner.run("studio.save-arrangement"));
-      var again = sheet(frame, "Save named layout");
-      SwingUtilities.invokeAndWait(() -> {
-        find(again, JComboBox.class, null).getEditor().setItem("Detail");
-        again.primaryButton().doClick(0);
-      });
-      var replace = sheet(frame, "Replace saved layout");
-      SwingUtilities.invokeAndWait(() -> {
-        assertSame(replace.closeButton(), replace.defaultButton());
-        replace.closeButton().doClick(0);
-      });
-      SwingUtilities.invokeLater(() -> owner.run("studio.open-arrangement"));
-      var open = sheet(frame, "Open named layout");
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals("Detail", find(open, JComboBox.class, null).getSelectedItem());
-        open.closeButton().doClick(0);
-        var op =
-            new OperationFollowThrough.Operation(
-                true,
-                "example",
-                List.of(),
-                List.of("r-000000000001"),
-                Path.of("/bin/ae"),
-                settings);
-        owner
-            .dockHost()
-            .operationChanged(
-                new OperationFollowThrough.State(
-                    op,
-                    OperationFollowThrough.Phase.MATCH,
-                    "ab".repeat(32),
-                    List.of(),
-                    "Checked the receipt."));
-      });
-      SwingUtilities.invokeLater(() -> owner.run("studio.results"));
-      var results = sheet(frame, "World operation results");
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals("r-000000000001", find(results, JComboBox.class, null).getSelectedItem());
-        paint(results, "results-light", results.getWidth(), results.getHeight());
-        results.closeButton().doClick(0);
-      });
+      verifyNamedLayoutDialogs(frame, settings);
+      verifyOperationResultsDialog(frame, settings);
     } finally {
       SwingUtilities.invokeAndWait(() -> {
         frame.dispose();
@@ -352,6 +324,93 @@ class StudioDeskTest {
       });
       preferences.flushWrites().get(5, TimeUnit.SECONDS);
     }
+  }
+
+  private static JFrame showWorkspaceWindow(
+      String title, Theme theme, Dimension size, Supplier<WorkspaceView> createView)
+      throws Exception {
+    var open =
+        new FutureTask<>(() -> {
+          StudioTheme.install(theme);
+          var previous = WorkspaceView.hostFactory;
+          StudioDesk.install();
+          try {
+            var owner = createView.get();
+            var frame = new JFrame(title);
+            frame.setContentPane(owner);
+            frame.setSize(size);
+            frame.setVisible(true);
+            return frame;
+          } finally {
+            WorkspaceView.hostFactory = previous;
+          }
+        });
+    SwingUtilities.invokeAndWait(open);
+    return open.get();
+  }
+
+  private static void verifyNamedLayoutDialogs(JFrame frame, Path settings) throws Exception {
+    var owner = (WorkspaceView) frame.getContentPane();
+    SwingUtilities.invokeLater(() -> owner.run("studio.save-arrangement"));
+    var save = sheet(frame, "Save named layout");
+    SwingUtilities.invokeAndWait(() -> {
+      find(save, JComboBox.class, null).getEditor().setItem("Detail");
+      paint(save, "save-layout-light", save.getWidth(), save.getHeight());
+      save.primaryButton().doClick(0);
+    });
+    await(
+        "layout written",
+        () -> {
+          try (var files = Files.walk(settings)) {
+            return files.anyMatch(file ->
+                file.getFileName().toString().contains(".desk-named-")
+                    && file.toString().endsWith(".xml"));
+          } catch (IOException e) {
+            throw new UncheckedIOException(e);
+          }
+        });
+    SwingUtilities.invokeLater(() -> owner.run("studio.save-arrangement"));
+    var again = sheet(frame, "Save named layout");
+    SwingUtilities.invokeAndWait(() -> {
+      find(again, JComboBox.class, null).getEditor().setItem("Detail");
+      again.primaryButton().doClick(0);
+    });
+    var replace = sheet(frame, "Replace saved layout");
+    SwingUtilities.invokeAndWait(() -> {
+      assertSame(replace.closeButton(), replace.defaultButton());
+      replace.closeButton().doClick(0);
+    });
+    SwingUtilities.invokeLater(() -> owner.run("studio.open-arrangement"));
+    var open = sheet(frame, "Open named layout");
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("Detail", find(open, JComboBox.class, null).getSelectedItem());
+      open.closeButton().doClick(0);
+    });
+  }
+
+  private static void verifyOperationResultsDialog(JFrame frame, Path site) throws Exception {
+    var owner = (WorkspaceView) frame.getContentPane();
+    SwingUtilities.invokeAndWait(() -> {
+      var op =
+          new OperationFollowThrough.Operation(
+              true, "example", List.of(), List.of("r-000000000001"), Path.of("/bin/ae"), site);
+      owner
+          .dockHost()
+          .operationChanged(
+              new OperationFollowThrough.State(
+                  op,
+                  OperationFollowThrough.Phase.MATCH,
+                  "ab".repeat(32),
+                  List.of(),
+                  "Checked the receipt."));
+    });
+    SwingUtilities.invokeLater(() -> owner.run("studio.results"));
+    var results = sheet(frame, "World operation results");
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("r-000000000001", find(results, JComboBox.class, null).getSelectedItem());
+      paint(results, "results-light", results.getWidth(), results.getHeight());
+      results.closeButton().doClick(0);
+    });
   }
 
   private static DialogScaffold sheet(JFrame frame, String title) throws Exception {
@@ -562,23 +621,12 @@ class StudioDeskTest {
     String element = "platform_east_leg_nw";
     var model = DemoSite.openLocal(site);
     var session = (LanguageServerSession) model.lsp();
-    var open =
-        new java.util.concurrent.FutureTask<>(() -> {
-          StudioTheme.install(Theme.DARK);
-          var previous = WorkspaceView.hostFactory;
-          StudioDesk.install();
-          try {
-            var frame = new JFrame("Assembly Studio block edit");
-            frame.setContentPane(new WorkspaceView(model));
-            frame.setSize(1440, 900);
-            frame.setVisible(true);
-            return frame;
-          } finally {
-            WorkspaceView.hostFactory = previous;
-          }
-        });
-    SwingUtilities.invokeAndWait(open);
-    var frame = open.get();
+    var frame =
+        showWorkspaceWindow(
+            "Assembly Studio block edit",
+            Theme.DARK,
+            new Dimension(1440, 900),
+            () -> new WorkspaceView(model));
     var owner = (WorkspaceView) frame.getContentPane();
     try {
       await("site loaded", () -> !owner.loading());
@@ -598,102 +646,10 @@ class StudioDeskTest {
               owner.blockListFile() != null
                   && owner.unavailableReason("studio.choose-block") == null);
       captureInspector(owner, "before");
-      SwingUtilities.invokeAndWait(() -> {
-        find(owner.elementInspector(), JTextField.class, "field-block")
-            .setText("minecraft:gold_block");
-        owner.reveal("platform_east_leg_ne");
-      });
-      await(
-          "other support has its own block",
-          () ->
-              "platform_east_leg_ne".equals(owner.elementInspector().shownElement())
-                  && blockIs(owner, "minecraft:stone"));
-      SwingUtilities.invokeAndWait(() -> owner.reveal(element));
-      await("return to the uncommitted block", () -> blockIs(owner, "minecraft:gold_block"));
-      SwingUtilities.invokeAndWait(() -> {
-        var field = find(owner.elementInspector(), JTextField.class, "field-block");
-        var key = field.getInputMap().get(KeyStroke.getKeyStroke("ESCAPE"));
-        field
-            .getActionMap()
-            .get(key)
-            .actionPerformed(new java.awt.event.ActionEvent(field, 0, "revert"));
-        assertEquals("minecraft:stone", field.getText());
-      });
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals(original, owner.editorPanel().currentText());
-        find(owner, JButton.class, "studio.choose-block").doClick(0);
-      });
-      await(
-          "picker",
-          () -> {
-            for (var window : frame.getOwnedWindows()) {
-              if (!window.isShowing()) continue;
-              QuickPicker<?> picker = find(window, QuickPicker.class, null);
-              if (picker == null) continue;
-              picker.search().setText("glass");
-              assertEquals("minecraft:glass", picker.rows().getFirst());
-              picker.chooseSelected();
-              return true;
-            }
-            return false;
-          });
-      int start = original.indexOf("minecraft:stone", original.indexOf(element));
-      String changed =
-          original.substring(0, start)
-              + original.substring(start).replaceFirst("minecraft:stone", "minecraft:glass");
-      await("glass in source", () -> changed.equals(owner.editorPanel().currentText()));
-      await("glass in inspector", () -> blockIs(owner, "minecraft:glass"));
-      captureInspector(owner, "glass");
-      await("undo available", () -> owner.unavailableReason("edit.undo-workspace-edit") == null);
-      SwingUtilities.invokeAndWait(() -> owner.run("edit.undo-workspace-edit"));
-      await(
-          "original source and inspector",
-          () ->
-              original.equals(owner.editorPanel().currentText())
-                  && blockIs(owner, "minecraft:stone"));
-      SwingUtilities.invokeAndWait(() -> {
-        var lower = find(owner.elementInspector(), JTextField.class, "Box Min Y");
-        assertEquals("66", lower.getText());
-        lower.setText("65");
-        lower.postActionEvent();
-      });
-      await(
-          "longer leg",
-          () ->
-              owner.editorPanel().currentText().contains("min = [34, 65, 99]")
-                  && dimension(owner.elementInspector(), "1×5×1"));
-      captureInspector(owner, "lower");
-      SwingUtilities.invokeAndWait(() -> {
-        var field = find(owner.elementInspector(), JTextField.class, "Box Min Y");
-        assertTrue(owner.designUndoAt(field), "A committed number should undo the design edit");
-        var key = org.assemblyengine.studio.actions.Actions.get("edit.undo").keyStroke();
-        var binding = field.getInputMap().get(key);
-        assertNotNull(binding);
-        var action = field.getActionMap().get(binding);
-        assertNotNull(action);
-        action.actionPerformed(
-            new java.awt.event.ActionEvent(
-                field, java.awt.event.ActionEvent.ACTION_PERFORMED, binding.toString()));
-      });
-      await(
-          "original leg",
-          () ->
-              original.equals(owner.editorPanel().currentText())
-                  && dimension(owner.elementInspector(), "1×4×1"));
-      SwingUtilities.invokeAndWait(
-          () -> find(owner.elementInspector(), JButton.class, "addSetting").doClick(0));
-      await(
-          "adoption in design",
-          () ->
-              owner.editorPanel().currentText().contains("adopt = in_place")
-                  && owner.unavailableReason("edit.undo-workspace-edit") == null);
-      SwingUtilities.invokeAndWait(() -> owner.run("edit.undo-workspace-edit"));
-      await(
-          "adoption undone",
-          () ->
-              original.equals(owner.editorPanel().currentText())
-                  && find(owner.elementInspector(), JButton.class, "addSetting") != null
-                  && blockIs(owner, "minecraft:stone"));
+      verifyUncommittedBlock(owner, element);
+      verifyBlockPickerUndo(frame, original, element);
+      verifyBoundsEditUndo(owner, original);
+      verifyAdoptionUndo(owner, original);
       captureInspector(owner, "restored");
     } finally {
       SwingUtilities.invokeAndWait(() -> {
@@ -701,6 +657,116 @@ class StudioDeskTest {
         owner.dispose();
       });
     }
+  }
+
+  private static void verifyUncommittedBlock(WorkspaceView owner, String element) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      find(owner.elementInspector(), JTextField.class, "field-block")
+          .setText("minecraft:gold_block");
+      owner.reveal("platform_east_leg_ne");
+    });
+    await(
+        "other support has its own block",
+        () ->
+            "platform_east_leg_ne".equals(owner.elementInspector().shownElement())
+                && blockIs(owner, "minecraft:stone"));
+    SwingUtilities.invokeAndWait(() -> owner.reveal(element));
+    await("return to the uncommitted block", () -> blockIs(owner, "minecraft:gold_block"));
+    SwingUtilities.invokeAndWait(() -> {
+      var field = find(owner.elementInspector(), JTextField.class, "field-block");
+      var key = field.getInputMap().get(KeyStroke.getKeyStroke("ESCAPE"));
+      field
+          .getActionMap()
+          .get(key)
+          .actionPerformed(new java.awt.event.ActionEvent(field, 0, "revert"));
+      assertEquals("minecraft:stone", field.getText());
+    });
+  }
+
+  private static void verifyBlockPickerUndo(JFrame frame, String original, String element)
+      throws Exception {
+    var owner = (WorkspaceView) frame.getContentPane();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(original, owner.editorPanel().currentText());
+      find(owner, JButton.class, "studio.choose-block").doClick(0);
+    });
+    await(
+        "picker",
+        () -> {
+          for (var window : frame.getOwnedWindows()) {
+            if (!window.isShowing()) continue;
+            QuickPicker<?> picker = find(window, QuickPicker.class, null);
+            if (picker == null) continue;
+            picker.search().setText("glass");
+            assertEquals("minecraft:glass", picker.rows().getFirst());
+            picker.chooseSelected();
+            return true;
+          }
+          return false;
+        });
+    int start = original.indexOf("minecraft:stone", original.indexOf(element));
+    String changed =
+        original.substring(0, start)
+            + original.substring(start).replaceFirst("minecraft:stone", "minecraft:glass");
+    await("glass in source", () -> changed.equals(owner.editorPanel().currentText()));
+    await("glass in inspector", () -> blockIs(owner, "minecraft:glass"));
+    captureInspector(owner, "glass");
+    await("undo available", () -> owner.unavailableReason("edit.undo-workspace-edit") == null);
+    SwingUtilities.invokeAndWait(() -> owner.run("edit.undo-workspace-edit"));
+    await(
+        "original source and inspector",
+        () ->
+            original.equals(owner.editorPanel().currentText())
+                && blockIs(owner, "minecraft:stone"));
+  }
+
+  private static void verifyBoundsEditUndo(WorkspaceView owner, String original) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var lower = find(owner.elementInspector(), JTextField.class, "Box Min Y");
+      assertEquals("66", lower.getText());
+      lower.setText("65");
+      lower.postActionEvent();
+    });
+    await(
+        "longer leg",
+        () ->
+            owner.editorPanel().currentText().contains("min = [34, 65, 99]")
+                && dimension(owner.elementInspector(), "1×5×1"));
+    captureInspector(owner, "lower");
+    SwingUtilities.invokeAndWait(() -> {
+      var field = find(owner.elementInspector(), JTextField.class, "Box Min Y");
+      assertTrue(owner.designUndoAt(field), "A committed number should undo the design edit");
+      var key = org.assemblyengine.studio.actions.Actions.get("edit.undo").keyStroke();
+      var binding = field.getInputMap().get(key);
+      assertNotNull(binding);
+      var action = field.getActionMap().get(binding);
+      assertNotNull(action);
+      action.actionPerformed(
+          new java.awt.event.ActionEvent(
+              field, java.awt.event.ActionEvent.ACTION_PERFORMED, binding.toString()));
+    });
+    await(
+        "original leg",
+        () ->
+            original.equals(owner.editorPanel().currentText())
+                && dimension(owner.elementInspector(), "1×4×1"));
+  }
+
+  private static void verifyAdoptionUndo(WorkspaceView owner, String original) throws Exception {
+    SwingUtilities.invokeAndWait(
+        () -> find(owner.elementInspector(), JButton.class, "addSetting").doClick(0));
+    await(
+        "adoption in design",
+        () ->
+            owner.editorPanel().currentText().contains("adopt = in_place")
+                && owner.unavailableReason("edit.undo-workspace-edit") == null);
+    SwingUtilities.invokeAndWait(() -> owner.run("edit.undo-workspace-edit"));
+    await(
+        "adoption undone",
+        () ->
+            original.equals(owner.editorPanel().currentText())
+                && find(owner.elementInspector(), JButton.class, "addSetting") != null
+                && blockIs(owner, "minecraft:stone"));
   }
 
   private static boolean blockIs(WorkspaceView owner, String id) {
@@ -749,28 +815,18 @@ class StudioDeskTest {
 
   private static void verifyTools(Path fixture, String component, Path directory) throws Exception {
     var site = directory.toRealPath().resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var target = site.resolve(fixture.relativize(file));
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
+    copySiteFixture(fixture, site);
     var settings = directory.resolve("state");
     var preferences = new StudioPreferences(settings.resolve("preferences.properties"));
-    boolean live = component.equals("earthworks") && System.getenv("AE_TEST_RUNTIME") != null;
-    if (live)
-      preferences.setEnginePath(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae").toAbsolutePath());
+    var runtime = System.getenv("AE_TEST_RUNTIME");
+    boolean live = component.equals("earthworks") && runtime != null;
+    var engine = live ? Path.of(runtime, "ae") : null;
+    if (live) preferences.setEnginePath(engine.toAbsolutePath());
     preferences.setSiteTrust(site, live);
-    var components = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var digest = (String) components.get(component);
-    assertTrue(digest.matches("sha256:[0-9a-f]{64}"));
-    Files.createDirectories(settings.resolve("extension-consent"));
-    Files.writeString(
-        settings.resolve("extension-consent/" + digest.substring(7) + ".decision"), "allowed\n");
+    allowExtension(site, settings, component);
     var model = DemoSite.openLocal(site);
     var create =
-        new java.util.concurrent.FutureTask<>(() -> {
+        new FutureTask<>(() -> {
           StudioTheme.install(Theme.DARK);
           var previous = WorkspaceView.hostFactory;
           StudioDesk.install();
@@ -784,62 +840,9 @@ class StudioDeskTest {
     SwingUtilities.invokeAndWait(create);
     var owner = create.get();
     try {
-      var started =
-          new java.util.concurrent.FutureTask<>(() -> {
-            owner.run("studio.explore");
-            return owner.extensionSession().ready();
-          });
-      SwingUtilities.invokeAndWait(started);
-      started.get().get(10, TimeUnit.SECONDS);
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals(1, owner.extensionSession().loadedModules().size());
-        var explore = find(owner, Explore.class, null);
-        assertNotNull(explore);
-        var filter = find(explore, JTextField.class, null);
-        filter.setText("textures");
-        assertNotNull(find(explore, JButton.class, WorkspaceTextures.BUILD));
-        assertNotNull(find(explore, JButton.class, "scene.choose-assets"));
-        filter.setText("");
-        var registered =
-            owner.siteActions().actions().stream()
-                .map(action -> action.id())
-                .filter(id -> id.startsWith("extension." + component + "."))
-                .toList();
-        assertFalse(registered.isEmpty());
-        for (var id : registered) assertNotNull(find(explore, JButton.class, id), id);
-        if (component.equals("earthworks")) {
-          var search = find(explore, JTextField.class, null);
-          search.setText("earthworks");
-          String solve =
-              registered.stream().filter(id -> id.endsWith(".solve")).findFirst().orElseThrow();
-          assertEquals(
-              owner.unavailableReason(solve),
-              find(explore, JTextArea.class, solve + ".reason").getText());
-          paint(explore, "terrain-dark", 320, 810);
-        }
-      });
+      verifyExploreTools(owner, component);
       if (live) {
-        var engine = Path.of(System.getenv("AE_TEST_RUNTIME"), "ae");
-        var session = (LanguageServerSession) model.lsp();
-        await("workspace loaded", () -> !owner.loading());
-        await(
-            "Earthworks design bound",
-            () -> {
-              assertFalse(
-                  session.diagnostics().toString().contains("unsupported_api"),
-                  () -> engine + " cannot load this fixture: " + session.diagnostics());
-              return session.elements().stream()
-                  .anyMatch(item -> item.name().equals("grade") && item.kind().equals("earthwork"));
-            });
-        SwingUtilities.invokeAndWait(() -> owner.reveal("grade"));
-        await(
-            "Earthworks tools ready",
-            () -> {
-              var explore = find(owner, Explore.class, null);
-              return find(explore, JButton.class, "extension.earthworks.action.solve").isEnabled()
-                  && find(explore, JButton.class, "extension.earthworks.action.pad").isEnabled();
-            });
-        exerciseTerrain(owner);
+        verifyLiveTerrainTools(owner, (LanguageServerSession) model.lsp(), engine);
         preferences.flushWrites().get(5, TimeUnit.SECONDS);
         var saved = new StudioPreferences(settings.resolve("preferences.properties"));
         assertTrue(saved.sidebarLabels().workspace());
@@ -856,6 +859,86 @@ class StudioDeskTest {
       // Disposal schedules the last site-state write. Finish it before JUnit removes the site.
       preferences.flushWrites().get(5, TimeUnit.SECONDS);
     }
+  }
+
+  private static void copySiteFixture(Path fixture, Path site) throws IOException {
+    try (var files = Files.walk(fixture)) {
+      for (var file : files.toList()) {
+        var target = site.resolve(fixture.relativize(file));
+        if (Files.isDirectory(file)) Files.createDirectories(target);
+        else Files.copy(file, target);
+      }
+    }
+  }
+
+  private static void allowExtension(Path site, Path settings, String component)
+      throws IOException {
+    var components = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
+    var digest = (String) components.get(component);
+    assertTrue(digest.matches("sha256:[0-9a-f]{64}"));
+    Files.createDirectories(settings.resolve("extension-consent"));
+    Files.writeString(
+        settings.resolve("extension-consent/" + digest.substring(7) + ".decision"), "allowed\n");
+  }
+
+  private static void verifyExploreTools(WorkspaceView owner, String component) throws Exception {
+    var started =
+        new FutureTask<>(() -> {
+          owner.run("studio.explore");
+          return owner.extensionSession().ready();
+        });
+    SwingUtilities.invokeAndWait(started);
+    started.get().get(10, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(1, owner.extensionSession().loadedModules().size());
+      var explore = find(owner, Explore.class, null);
+      assertNotNull(explore);
+      var filter = find(explore, JTextField.class, null);
+      filter.setText("textures");
+      assertNotNull(find(explore, JButton.class, WorkspaceTextures.BUILD));
+      assertNotNull(find(explore, JButton.class, "scene.choose-assets"));
+      filter.setText("");
+      var registered =
+          owner.siteActions().actions().stream()
+              .map(action -> action.id())
+              .filter(id -> id.startsWith("extension." + component + "."))
+              .toList();
+      assertFalse(registered.isEmpty());
+      for (var id : registered) assertNotNull(find(explore, JButton.class, id), id);
+      if (component.equals("earthworks")) {
+        var search = find(explore, JTextField.class, null);
+        search.setText("earthworks");
+        String solve =
+            registered.stream().filter(id -> id.endsWith(".solve")).findFirst().orElseThrow();
+        assertEquals(
+            owner.unavailableReason(solve),
+            find(explore, JTextArea.class, solve + ".reason").getText());
+        paint(explore, "terrain-dark", 320, 810);
+      }
+    });
+  }
+
+  private static void verifyLiveTerrainTools(
+      WorkspaceView owner, LanguageServerSession session, Path engine) throws Exception {
+    await("workspace loaded", () -> !owner.loading());
+    await(
+        "Earthworks design bound",
+        () -> {
+          assertFalse(
+              session.diagnostics().toString().contains("unsupported_api"),
+              () -> engine + " cannot load this fixture: " + session.diagnostics());
+          return session.elements().stream()
+              .anyMatch(item -> item.name().equals("grade") && item.kind().equals("earthwork"));
+        });
+    SwingUtilities.invokeAndWait(() -> owner.reveal("grade"));
+    await(
+        "Earthworks tools ready",
+        () -> {
+          var explore = find(owner, Explore.class, null);
+          return find(explore, JButton.class, "extension.earthworks.action.solve").isEnabled()
+              && find(explore, JButton.class, "extension.earthworks.action.pad").isEnabled();
+        });
+    exerciseTerrain(owner);
   }
 
   @Test

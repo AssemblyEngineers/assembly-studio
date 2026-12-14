@@ -19,7 +19,9 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
@@ -286,6 +288,49 @@ final class WelcomePanelTest {
   }
 
   @Test
+  void replacingARecentFolderCheckIgnoresTheAbandonedResult() throws Exception {
+    var site = new RecentSite(directory.resolve("returning"), OPENED, false);
+    var obsolete = new CompletableFuture<Boolean>();
+    var replacement = new CompletableFuture<Boolean>();
+    var checks = new AtomicInteger();
+    var stops = new AtomicInteger();
+    var holder = new AtomicReference<WelcomePanel>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var panel =
+          new WelcomePanel(
+              List.of(site),
+              new Recording(),
+              path -> {
+                assertEquals(site.path(), path);
+                // A filesystem read can still report a result after its owner stops waiting.
+                var result = checks.getAndIncrement() == 0 ? obsolete : replacement;
+                return new WelcomePanel.FolderCheck(result, stops::incrementAndGet);
+              });
+      holder.set(panel);
+      panel.updateRecents(List.of());
+      panel.updateRecents(List.of(site));
+      assertEquals(2, checks.get());
+      assertEquals(1, stops.get());
+    });
+    var panel = holder.get();
+    obsolete.complete(false);
+    SwingUtilities.invokeAndWait(() -> {
+      var row = rows(panel).getFirst();
+      assertTrue(hasLabel(row, "Checking site folder…"));
+      assertNull(named(row, JButton.class, "locateRecentSite"));
+      assertFalse(panel.recentsReady().toCompletableFuture().isDone());
+    });
+    replacement.complete(true);
+    panel.recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      var row = rows(panel).getFirst();
+      assertEquals("Open " + site.path(), row.getAccessibleContext().getAccessibleName());
+      assertTrue(button(row, "openRecentSite").isEnabled());
+    });
+  }
+
+  @Test
   void unreadableRecentHistoryPutsOpenSiteBesideTheMessageAndAcceptsLateResults() throws Exception {
     var present = site("late");
     var actions = new Recording();
@@ -407,18 +452,7 @@ final class WelcomePanelTest {
         toggle.doClick();
         assertEquals(List.of("file.toggle-missing-sites"), actions.ran);
         panel.toggleMissingSites();
-        assertEquals(4, rows(panel).size());
-        for (var path : gone) {
-          assertTrue(hasLabel(panel, path.toString()));
-          var remove =
-              components(panel, JButton.class).stream()
-                  .filter(button ->
-                      ("Remove missing site " + path)
-                          .equals(button.getAccessibleContext().getAccessibleName()))
-                  .findFirst()
-                  .orElseThrow();
-          assertTrue(remove.isFocusable());
-        }
+        assertExpandedMissingRows(panel, gone);
         expanded.set(paintRecovery(panel));
         var removeOne = button(panel, "removeMissingSite");
         removeOne.doClick();
@@ -445,6 +479,21 @@ final class WelcomePanelTest {
           expanded.get(),
           "png",
           images.resolve("welcome-missing-sites-expanded-" + theme.id() + ".png").toFile());
+    }
+  }
+
+  private static void assertExpandedMissingRows(WelcomePanel panel, List<Path> gone) {
+    assertEquals(1 + gone.size(), rows(panel).size());
+    for (var path : gone) {
+      assertTrue(hasLabel(panel, path.toString()));
+      var remove =
+          components(panel, JButton.class).stream()
+              .filter(button ->
+                  ("Remove missing site " + path)
+                      .equals(button.getAccessibleContext().getAccessibleName()))
+              .findFirst()
+              .orElseThrow();
+      assertTrue(remove.isFocusable());
     }
   }
 

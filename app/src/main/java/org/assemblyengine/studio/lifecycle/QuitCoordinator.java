@@ -183,47 +183,18 @@ public final class QuitCoordinator {
   }
 
   private void finishQuit(List<Pending> accepted, Request request) {
-    var finished = new AtomicBoolean();
-    var cancelDeadline = new AtomicReference<Runnable>(() -> {});
-    StudioDiagnostics.record(
-        "quit approved pid="
-            + ProcessHandle.current().pid()
-            + " cleanupDeadlineMs="
-            + CLEANUP_TIMEOUT_MILLIS);
-    Runnable expire =
-        () -> {
-          if (request.hardExit() != null) {
-            try {
-              StudioDiagnostics.record("quit deadline expired");
-              children.killAll();
-            } finally {
-              request.hardExit().run();
-            }
-            return;
-          }
-          if (!finished.compareAndSet(false, true)) return;
-          cancelDeadline.get().run();
-          LOG.log(
-              System.Logger.Level.WARNING,
-              "Confirmed quit cleanup exceeded its deadline; completing exit");
-          request.completed().run();
-        };
-    Runnable complete =
-        () ->
-            eventThread.execute(() -> {
-              if (!finished.compareAndSet(false, true)) return;
-              // In the application, the hard deadline also covers a stuck native response or
-              // JVM hook.
-              if (request.hardExit() == null) cancelDeadline.get().run();
-              StudioDiagnostics.record("quit cleanup complete");
-              request.completed().run();
-            });
+    var completion = new QuitCompletion(request);
+    completion.startDeadline();
+    closeWindows(accepted, request.afterWindowsClose());
     try {
-      cancelDeadline.set(deadline.schedule(expire));
-      if (finished.get() && request.hardExit() == null) cancelDeadline.get().run();
+      background.execute(() -> cleanUpAfterClose(request, completion::complete));
     } catch (RuntimeException | Error failure) {
-      expire.run();
+      LOG.log(System.Logger.Level.ERROR, "Could not start quit cleanup; continuing exit", failure);
+      completion.complete();
     }
+  }
+
+  private static void closeWindows(List<Pending> accepted, Runnable closeAuxiliaryWindows) {
     for (var participant : accepted) {
       try {
         participant.close().commit().run();
@@ -233,36 +204,88 @@ public final class QuitCoordinator {
       }
     }
     try {
-      request.afterWindowsClose().run();
+      closeAuxiliaryWindows.run();
     } catch (RuntimeException | Error failure) {
       LOG.log(
           System.Logger.Level.ERROR, "Could not close auxiliary windows; continuing quit", failure);
     }
     StudioDiagnostics.record("quit windows closed");
+  }
+
+  private void cleanUpAfterClose(Request request, Runnable complete) {
+    if (request.hardExit() != null) {
+      var handedOff = new CompletableFuture<Void>();
+      // Start cleanup before handoff so a blocked process cannot prevent writes from draining.
+      startCleanup(request, () -> handedOff.thenRun(complete));
+      try {
+        stopChildren(children::handOffForQuit);
+      } finally {
+        handedOff.complete(null);
+      }
+    } else {
+      stopChildren(children::stopAll);
+      startCleanup(request, complete);
+    }
+  }
+
+  private static void stopChildren(Runnable stop) {
     try {
-      background.execute(() -> {
-        if (request.hardExit() != null) {
-          var handedOff = new CompletableFuture<Void>();
-          startCleanup(request, () -> handedOff.thenRun(complete));
-          try {
-            children.handOffForQuit();
-          } catch (RuntimeException | Error failure) {
-            LOG.log(System.Logger.Level.ERROR, "Child shutdown failed; continuing quit", failure);
-          } finally {
-            handedOff.complete(null);
-          }
-          return;
-        }
-        try {
-          children.stopAll();
-        } catch (RuntimeException | Error failure) {
-          LOG.log(System.Logger.Level.ERROR, "Child shutdown failed; continuing quit", failure);
-        }
-        startCleanup(request, complete);
-      });
+      stop.run();
     } catch (RuntimeException | Error failure) {
-      LOG.log(System.Logger.Level.ERROR, "Could not start quit cleanup; continuing exit", failure);
-      complete.run();
+      LOG.log(System.Logger.Level.ERROR, "Child shutdown failed; continuing quit", failure);
+    }
+  }
+
+  private final class QuitCompletion {
+    private final Request request;
+    private final AtomicBoolean finished = new AtomicBoolean();
+    private final AtomicReference<Runnable> cancelDeadline = new AtomicReference<>(() -> {});
+
+    private QuitCompletion(Request request) {
+      this.request = request;
+    }
+
+    private void startDeadline() {
+      StudioDiagnostics.record(
+          "quit approved pid="
+              + ProcessHandle.current().pid()
+              + " cleanupDeadlineMs="
+              + CLEANUP_TIMEOUT_MILLIS);
+      try {
+        cancelDeadline.set(deadline.schedule(this::expire));
+        // A deadline can expire before the scheduler returns its cancellation callback.
+        if (finished.get() && request.hardExit() == null) cancelDeadline.get().run();
+      } catch (RuntimeException | Error failure) {
+        expire();
+      }
+    }
+
+    private void expire() {
+      if (request.hardExit() != null) {
+        try {
+          StudioDiagnostics.record("quit deadline expired");
+          children.killAll();
+        } finally {
+          request.hardExit().run();
+        }
+        return;
+      }
+      if (!finished.compareAndSet(false, true)) return;
+      cancelDeadline.get().run();
+      LOG.log(
+          System.Logger.Level.WARNING,
+          "Confirmed quit cleanup exceeded its deadline; completing exit");
+      request.completed().run();
+    }
+
+    private void complete() {
+      eventThread.execute(() -> {
+        if (!finished.compareAndSet(false, true)) return;
+        // The hard deadline also covers a stuck native response or JVM hook after completion.
+        if (request.hardExit() == null) cancelDeadline.get().run();
+        StudioDiagnostics.record("quit cleanup complete");
+        request.completed().run();
+      });
     }
   }
 
