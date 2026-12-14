@@ -1476,27 +1476,36 @@ class LiveCameraTest {
                 + ": no finding for the block in site.ae: "
                 + live.engine().diagnostics());
     SwingUtilities.invokeAndWait(() -> view.view3dPane().moveTo(far));
+    // The finding can arrive before its buffer version is confirmed. Click the enabled
+    // action in the same event as the hit test so a new check cannot invalidate it.
     await(
         () ->
-            edt(() ->
-                named(view.view3dPane(), "designMessageAction") instanceof AbstractButton b
-                    && b.getText().startsWith("Move block")),
+            edt(() -> {
+              for (int pass = 0; pass < 3; pass++) layout(view);
+              return named(view.view3dPane(), "designMessageAction") instanceof AbstractButton b
+                  && DesignMessages.MOVE_BLOCK.equals(b.getActionCommand())
+                  && b.isEnabled()
+                  && clickIfReady(view, b);
+            }),
         () ->
             "Move "
                 + move
-                + ": no Move block button: "
+                + ": Move block was never ready: "
                 + edt(() ->
                     named(view.view3dPane(), "designMessageAction") instanceof AbstractButton b
-                        ? b.getText() + " visible=" + b.isVisible()
+                        ? b.getText()
+                            + " visible="
+                            + b.isVisible()
+                            + " enabled="
+                            + b.isEnabled()
+                            + " "
+                            + b.getToolTipText()
                         : "none")
                 + " / "
                 + edt(() -> shownTexts(view.view3dPane()))
                 + " / "
                 + live.engine().diagnostics());
-    SwingUtilities.invokeAndWait(() -> {
-      for (int pass = 0; pass < 3; pass++) layout(view);
-      ((AbstractButton) named(view.view3dPane(), "designMessageAction")).doClick();
-    });
+
     await(
         () -> "The new element marker is too far away to see".equals(outOfView(view)),
         () ->
