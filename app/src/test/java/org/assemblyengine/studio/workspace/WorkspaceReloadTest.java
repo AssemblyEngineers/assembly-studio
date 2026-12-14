@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -33,6 +34,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class WorkspaceReloadTest {
   @TempDir Path directory;
@@ -688,6 +690,60 @@ class WorkspaceReloadTest {
       });
       assertEquals("external", Files.readString(file));
       assertEquals("other", Files.readString(directory.resolve("other.ae")));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @ParameterizedTest(name = "Second external save is preserved (closing = {0})")
+  @ValueSource(booleans = {false, true})
+  void conflictOverwritePreservesASecondExternalSave(boolean closing) throws Exception {
+    Path file = directory.resolve("site.ae");
+    Files.writeString(file, "original");
+    var view = workspace();
+    var panel = view.editorPanel();
+    var deliveries = new LinkedBlockingQueue<Runnable>();
+    var prompts = new ArrayList<Path>();
+    var closeResult = new AtomicReference<Boolean>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        area(panel).setText("my edit");
+      });
+      Files.writeString(file, "version A");
+      SwingUtilities.invokeAndWait(() -> {
+        panel.saveDeliveryForTest(deliveries::add);
+        view.conflictTestHook(path -> {
+          prompts.add(path);
+          assertDoesNotThrow(() -> Files.writeString(file, "version B"));
+          return 0;
+        });
+        if (closing) {
+          view.closeDecisionForTest(() -> 0);
+          view.requestClose(() -> closeResult.set(true), () -> closeResult.set(false));
+        } else {
+          view.run("file.save");
+        }
+      });
+
+      var conflict = deliveries.poll(5, TimeUnit.SECONDS);
+      assertNotNull(conflict);
+      SwingUtilities.invokeAndWait(conflict);
+      var overwrite = deliveries.poll(5, TimeUnit.SECONDS);
+      assertNotNull(overwrite);
+      SwingUtilities.invokeAndWait(overwrite);
+
+      assertEquals("version B", Files.readString(file));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(List.of(Path.of("site.ae")), prompts);
+        assertEquals("my edit", area(panel).getText());
+        assertTrue(panel.currentDirty());
+        assertFalse(panel.isBusy());
+        if (closing) assertEquals(Boolean.FALSE, closeResult.get());
+        assertEquals(
+            "site.ae changed again on disk. Your edits are still open.",
+            view.statusBar().message());
+      });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }

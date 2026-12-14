@@ -15,6 +15,8 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class StudioDocumentTest {
   @TempDir Path directory;
@@ -112,9 +114,89 @@ class StudioDocumentTest {
     Files.delete(file);
     assertEquals(StudioDocument.SaveResult.CONFLICT, document.save());
     assertNoSaveTemporaryFiles();
-    document.overwrite();
+    var conflict = document.trySave().orElseThrow();
+    assertTrue(document.tryOverwrite(conflict).isEmpty());
     assertEquals("my edit", Files.readString(file));
     assertFalse(document.dirty());
+  }
+
+  @Test
+  void approvedOverwriteKeepsTheModeOfTheVersionItReplaces() throws IOException {
+    Path relative = Path.of("site.ae");
+    Path file = Files.writeString(directory.resolve(relative), "original");
+    var document = StudioDocument.openInSite(directory, relative);
+    document.setText("my edit");
+    Files.write(file, new byte[] {(byte) 0xff});
+    var permissions = Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
+    Files.setPosixFilePermissions(file, permissions);
+    var conflict = document.trySave().orElseThrow();
+
+    assertTrue(document.tryOverwrite(conflict).isEmpty());
+
+    assertEquals("my edit", Files.readString(file));
+    assertEquals(permissions, Files.getPosixFilePermissions(file));
+    assertFalse(document.dirty());
+    assertNoSaveTemporaryFiles();
+  }
+
+  @Test
+  void absenceAndAnEmptyFileRequireDifferentOverwriteDecisions() throws IOException {
+    Path relative = Path.of("site.ae");
+    Path file = Files.writeString(directory.resolve(relative), "original");
+    var document = StudioDocument.openInSite(directory, relative);
+    document.setText("my edit");
+    Files.delete(file);
+    var absent = document.trySave().orElseThrow();
+
+    Files.createFile(file);
+    var empty = document.tryOverwrite(absent).orElseThrow();
+    assertEquals(0, Files.size(file));
+    assertTrue(document.dirty());
+    assertNoSaveTemporaryFiles();
+
+    Files.delete(file);
+    var deleted = document.tryOverwrite(empty).orElseThrow();
+    assertTrue(Files.notExists(file));
+    assertTrue(document.dirty());
+
+    assertTrue(document.tryOverwrite(deleted).isEmpty());
+    assertEquals("my edit", Files.readString(file));
+    assertFalse(document.dirty());
+  }
+
+  @ParameterizedTest(name = "Dangling symlink is preserved (site document = {0})")
+  @ValueSource(booleans = {true, false})
+  void approvedDeletionCannotBeUsedToReplaceADanglingSymlink(boolean inSite) throws IOException {
+    Path relative = Path.of("site.ae");
+    Path file = Files.writeString(directory.resolve(relative), "original");
+    var document =
+        inSite ? StudioDocument.openInSite(directory, relative) : StudioDocument.open(file);
+    document.setText("my edit");
+    Files.delete(file);
+    var conflict = document.trySave().orElseThrow();
+
+    Path missing = directory.resolve("missing.ae");
+    Files.createSymbolicLink(file, missing);
+
+    assertThrows(IOException.class, () -> document.tryOverwrite(conflict));
+    assertEquals(missing, Files.readSymbolicLink(file));
+    assertTrue(Files.notExists(missing));
+    assertTrue(document.dirty());
+    assertNoSaveTemporaryFiles();
+  }
+
+  @Test
+  void overwriteDecisionBelongsToTheDocumentThatReportedIt() throws IOException {
+    Path file = Files.writeString(directory.resolve("site.ae"), "original");
+    var document = StudioDocument.open(file);
+    Files.writeString(file, "external version");
+    var conflict = document.trySave().orElseThrow();
+    var another = StudioDocument.open(file);
+    another.setText("my edit");
+
+    assertThrows(IllegalArgumentException.class, () -> another.tryOverwrite(conflict));
+    assertEquals("external version", Files.readString(file));
+    assertTrue(another.dirty());
   }
 
   private void assertNoSaveTemporaryFiles() throws IOException {
@@ -193,7 +275,8 @@ class StudioDocumentTest {
     var staged = document.readReload();
     assertThrows(IllegalArgumentException.class, () -> other.adoptReload(expected, staged));
     document.setText("saved update");
-    document.overwrite();
+    var conflict = document.trySave().orElseThrow();
+    assertTrue(document.tryOverwrite(conflict).isEmpty());
     assertFalse(document.adoptReload(expected, staged));
     assertEquals("saved update", document.text());
     assertFalse(document.dirty());
@@ -245,10 +328,12 @@ class StudioDocumentTest {
     Files.writeString(outsideFile, "original");
     var document = StudioDocument.openInSite(site, Path.of("designs/site.ae"));
     document.setText("my edit");
+    Files.writeString(parent.resolve("site.ae"), "another edit");
+    var conflict = document.trySave().orElseThrow();
     Files.move(parent, site.resolve("old-designs"));
     Files.createSymbolicLink(parent, outside);
     assertThrows(IOException.class, document::save);
-    assertThrows(IOException.class, document::overwrite);
+    assertThrows(IOException.class, () -> document.tryOverwrite(conflict));
     assertThrows(IOException.class, document::discardAndReload);
     assertEquals("original", Files.readString(outsideFile));
     assertEquals("my edit", document.text());
@@ -289,8 +374,9 @@ class StudioDocumentTest {
     var document = StudioDocument.open(file);
     document.setText("my edit");
     Files.delete(file);
+    var conflict = document.trySave().orElseThrow();
     Files.delete(directory);
-    assertThrows(IOException.class, document::overwrite);
+    assertThrows(IOException.class, () -> document.tryOverwrite(conflict));
     assertEquals("my edit", document.text());
     assertTrue(document.dirty());
 

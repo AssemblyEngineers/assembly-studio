@@ -291,6 +291,43 @@ class KitEditorTest {
     }
   }
 
+  @Test
+  void overwriteMustNotReplaceASecondSaveDuringTheKitPrompt() throws Exception {
+    try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
+      var file = fixture.site.resolve(KIT);
+      var original = Files.readString(file);
+      var later = original + "# second writer\n";
+      var editor = new KitEditor[1];
+      var asked = new ArrayList<Path>();
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        editor[0] = editor(fixture, format(fixture));
+        editor[0].chooseFill("leg");
+        editor[0].moveTo(0, 0);
+        editor[0].paintCell();
+        editor[0].onConflict(
+            path -> {
+              asked.add(path);
+              try {
+                Files.writeString(file, later);
+              } catch (java.io.IOException failure) {
+                throw new java.io.UncheckedIOException(failure);
+              }
+              return KitEditor.OVERWRITE;
+            },
+            () -> {});
+      });
+      Files.writeString(file, original + "# first writer\n");
+      var saved = new AtomicReference<CompletableFuture<Optional<String>>>();
+      SwingUtilities.invokeAndWait(() -> saved.set(editor[0].save()));
+      var result = saved.get().get(10, TimeUnit.SECONDS);
+      assertEquals(later, Files.readString(file));
+      assertEquals(1, asked.size());
+      assertTrue(result.orElseThrow().contains("changed again"));
+      SwingUtilities.invokeAndWait(() -> assertTrue(editor[0].changed()));
+    }
+  }
+
   private static KitEditor editor(SpanTypesFixture fixture, Contributions.KitFormat format) {
     try {
       return new KitEditor(StudioDocument.openInSite(fixture.site, Path.of(KIT)), KIT, format);

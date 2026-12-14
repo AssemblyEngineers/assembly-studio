@@ -319,42 +319,45 @@ public final class KitEditor extends StudioPanel {
   private CompletableFuture<Optional<String>> startWrite(SaveWrite pending) {
     pendingWrite = pending;
     updateStatus();
-    write(pending, false);
+    write(pending, null);
     return pending.done();
   }
 
-  private void write(SaveWrite pending, boolean overwrite) {
+  private void write(SaveWrite pending, StudioDocument.SaveConflict approved) {
     Thread.ofVirtual()
         .start(() -> {
-          StudioDocument.SaveResult result;
-          IOException error = null;
-          synchronized (document) {
-            try {
+          try {
+            Optional<StudioDocument.SaveConflict> blocked;
+            synchronized (document) {
               document.setText(pending.text());
-              if (overwrite) {
-                document.overwrite();
-                result = StudioDocument.SaveResult.SAVED;
-              } else result = document.save();
-            } catch (IOException failure) {
-              error = failure;
-              result = null;
+              blocked = approved == null ? document.trySave() : document.tryOverwrite(approved);
             }
+            SwingUtilities.invokeLater(
+                () -> written(pending, blocked.orElse(null), approved != null));
+          } catch (IOException failure) {
+            SwingUtilities.invokeLater(() -> {
+              pendingWrite = null;
+              pending
+                  .done()
+                  .complete(
+                      failed("Studio couldn't save " + shownPath + ". Nothing changed on disk."));
+            });
           }
-          var outcome = result;
-          var problem = error;
-          SwingUtilities.invokeLater(() -> written(pending, outcome, problem));
         });
   }
 
-  private void written(SaveWrite pending, StudioDocument.SaveResult result, IOException error) {
+  private void written(SaveWrite pending, StudioDocument.SaveConflict blocked, boolean retry) {
     var done = pending.done();
-    if (error != null) {
+    if (blocked != null && retry) {
       pendingWrite = null;
-      done.complete(failed("Studio couldn't save " + shownPath + ". Nothing changed on disk."));
-    } else if (result == StudioDocument.SaveResult.CONFLICT) {
+      done.complete(
+          failed(
+              shownPath
+                  + " changed again on disk. Your painting is still open. Save again to review the latest change."));
+    } else if (blocked != null) {
       int choice = conflict.applyAsInt(file);
       if (choice == OVERWRITE) {
-        write(pending, true);
+        write(pending, blocked);
         return;
       }
       pendingWrite = null;

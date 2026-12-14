@@ -54,7 +54,8 @@ class DesignFilesTest {
     var document = StudioDocument.openInSite(site, Path.of("pad.ae"));
     Files.delete(file);
     document.setText("after\n");
-    document.overwrite();
+    var conflict = document.trySave().orElseThrow();
+    assertEquals(java.util.Optional.empty(), document.tryOverwrite(conflict));
     assertEquals("after\n", Files.readString(file));
     assertEquals(usual, Files.getPosixFilePermissions(file));
   }

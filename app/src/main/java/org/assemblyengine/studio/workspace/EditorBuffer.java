@@ -2,9 +2,10 @@ package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.documents.StudioDocument;
-import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
+import org.assemblyengine.studio.documents.StudioDocument.SaveConflict;
 
 /// The event thread owns the live text and revision of one tab. A save can advance the saved text
 /// to an earlier revision while the live text keeps moving. The disk baseline belongs to the
@@ -151,11 +152,9 @@ final class EditorBuffer {
   /// The queue serializes the write for the same document. The captured text stays fixed until the
   /// write is published, even while document events advance the live revision.
   record SaveSnapshot(StudioDocument document, String text) {
-    SaveResult write(boolean overwrite) throws IOException {
+    Optional<SaveConflict> write(SaveConflict approved) throws IOException {
       document.setText(text);
-      if (!overwrite) return document.save();
-      document.overwrite();
-      return SaveResult.SAVED;
+      return approved == null ? document.trySave() : document.tryOverwrite(approved);
     }
   }
 

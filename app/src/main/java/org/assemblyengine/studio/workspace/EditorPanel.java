@@ -25,6 +25,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
@@ -378,7 +379,17 @@ final class EditorPanel extends ToolWindow {
       StudioDocument.SaveResult result,
       IOException error,
       String snapshot,
-      SaveCompletion completion) {
+      SaveCompletion completion,
+      StudioDocument.SaveConflict conflict) {
+    SaveOutcome(
+        Path path,
+        StudioDocument.SaveResult result,
+        IOException error,
+        String snapshot,
+        SaveCompletion completion) {
+      this(path, result, error, snapshot, completion, null);
+    }
+
     SaveOutcome(Path path, StudioDocument.SaveResult result, IOException error) {
       this(path, result, error, null, SaveCompletion.COMPLETE);
     }
@@ -2886,11 +2897,11 @@ final class EditorPanel extends ToolWindow {
   }
 
   void saveCurrent(Consumer<SaveOutcome> done) {
-    fileOperations.save(current(), false, done);
+    fileOperations.save(current(), null, done);
   }
 
-  void overwriteCurrent(Consumer<SaveOutcome> done) {
-    fileOperations.save(current(), true, done);
+  void overwriteCurrent(StudioDocument.SaveConflict approved, Consumer<SaveOutcome> done) {
+    fileOperations.save(current(), Objects.requireNonNull(approved), done);
   }
 
   void saveAll(Consumer<SaveOutcome> done) {

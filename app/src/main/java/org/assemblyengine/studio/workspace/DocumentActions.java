@@ -299,7 +299,8 @@ final class DocumentActions implements AutoCloseable {
     // A retry resumes the batch with its original close approval, including unvisited tabs.
     var remaining = request.resolvingConflict();
     switch (choice) {
-      case OVERWRITE -> editor.overwriteCurrent(retry -> completeSave(retry, remaining));
+      case OVERWRITE ->
+          editor.overwriteCurrent(outcome.conflict(), retry -> finishOverwrite(retry, remaining));
       case RELOAD ->
           editor.discardAndReloadCurrent(retry -> finishConflictReload(retry, remaining));
       case CANCEL -> request.cancel();
@@ -307,8 +308,30 @@ final class DocumentActions implements AutoCloseable {
   }
 
   private boolean conflictRevisionCurrent(EditorPanel.SaveOutcome outcome, SaveRequest request) {
-    return Objects.equals(outcome.snapshot(), editor.currentText())
-        && (request.approval() == null || request.approval().includes(editor.current()));
+    var tab = editor.current();
+    return tab != null
+        && outcome.conflict().belongsTo(tab.buffer.document())
+        && Objects.equals(outcome.snapshot(), editor.currentText())
+        && (request.approval() == null || request.approval().includes(tab));
+  }
+
+  private void finishOverwrite(EditorPanel.SaveOutcome outcome, SaveRequest request) {
+    if (outcome.result() != StudioDocument.SaveResult.CONFLICT) {
+      completeSave(outcome, request);
+      return;
+    }
+    if (!disposed) {
+      var file = outcome.path();
+      status.problem(
+          "file.save",
+          file + " changed again on disk. Your edits are still open.",
+          request.batch() ? "file.save-all" : "status.retry",
+          request.batch() ? "Save all" : "Save",
+          request.batch()
+              ? () -> run.accept("file.save-all")
+              : () -> retryFileAction("file.save", file));
+    }
+    request.cancel();
   }
 
   private void finishConflictReload(EditorPanel.SaveOutcome retry, SaveRequest request) {

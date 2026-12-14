@@ -15,6 +15,7 @@ import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.documents.StudioDocument.SaveConflict;
 import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.DiskCheck;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -85,7 +86,7 @@ final class EditorFileOperations {
     }
   }
 
-  void save(Tab tab, boolean overwrite, Consumer<SaveOutcome> done) {
+  void save(Tab tab, SaveConflict approved, Consumer<SaveOutcome> done) {
     if (tab == null || editor.fileOperationBlocked()) return;
     var snapshot = tab.buffer.captureSave();
     var file = tab.editor.file();
@@ -93,16 +94,22 @@ final class EditorFileOperations {
     tab.saving(true);
     editor.notifyStateChanged();
     queue.submit(
-        () -> write(file, snapshot, overwrite),
+        () -> write(file, snapshot, approved),
         saveDelivery,
         outcome -> finishSave(tab, snapshot.document(), outcome, done));
   }
 
   private static SaveOutcome write(
-      Path file, EditorBuffer.SaveSnapshot snapshot, boolean overwrite) {
+      Path file, EditorBuffer.SaveSnapshot snapshot, SaveConflict approved) {
     try {
+      var conflict = snapshot.write(approved).orElse(null);
       return new SaveOutcome(
-          file, snapshot.write(overwrite), null, snapshot.text(), SaveCompletion.COMPLETE);
+          file,
+          conflict == null ? SaveResult.SAVED : SaveResult.CONFLICT,
+          null,
+          snapshot.text(),
+          SaveCompletion.COMPLETE,
+          conflict);
     } catch (IOException error) {
       return new SaveOutcome(file, null, error, snapshot.text(), SaveCompletion.COMPLETE);
     }
@@ -157,7 +164,7 @@ final class EditorFileOperations {
     int following = next + 1;
     save(
         tab,
-        false,
+        null,
         outcome -> {
           if (outcome.error() != null || outcome.result() == SaveResult.CONFLICT)
             done.accept(outcome);

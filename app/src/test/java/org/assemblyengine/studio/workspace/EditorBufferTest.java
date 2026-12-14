@@ -10,7 +10,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicReference;
 import org.assemblyengine.studio.documents.StudioDocument;
-import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -25,7 +24,7 @@ class EditorBufferTest {
     var approved = file.buffer().snapshot();
     file.edit("newer edit");
 
-    assertEquals(SaveResult.SAVED, save.write(false));
+    assertTrue(save.write(null).isEmpty());
     file.buffer().saved(save.text());
 
     assertEquals("first edit", Files.readString(file.path()));
@@ -51,7 +50,7 @@ class EditorBufferTest {
     assertFalse(guard.appliesTo(buffer, 7));
     assertFalse(buffer.stillClean(clean.revision(), clean.text(), clean.savedText()));
     assertFalse(buffer.document().holds(staged));
-    assertEquals(SaveResult.CONFLICT, buffer.captureSave().write(false));
+    assertTrue(buffer.captureSave().write(null).isPresent());
   }
 
   @Test
@@ -87,7 +86,7 @@ class EditorBufferTest {
     assertTrue(buffer.dirty());
     assertTrue(buffer.keptOver("external version"));
     assertFalse(buffer.keptOver("another external change"));
-    assertEquals(SaveResult.CONFLICT, buffer.captureSave().write(false));
+    assertTrue(buffer.captureSave().write(null).isPresent());
   }
 
   private Fixture fixture() throws IOException {

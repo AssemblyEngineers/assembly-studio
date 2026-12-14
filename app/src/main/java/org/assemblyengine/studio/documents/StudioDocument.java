@@ -1,14 +1,22 @@
 package org.assemblyengine.studio.documents;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
+import java.util.HexFormat;
 import java.util.Objects;
+import java.util.Optional;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.SitePath;
 
@@ -18,6 +26,26 @@ public final class StudioDocument {
   public enum SaveResult {
     SAVED,
     CONFLICT
+  }
+
+  /// The disk version that prevented a save. An overwrite decision applies to this version of this
+  /// document, including when the file was absent.
+  public static final class SaveConflict {
+    private final StudioDocument owner;
+    private final DiskVersion disk;
+
+    private SaveConflict(StudioDocument owner, DiskVersion disk) {
+      this.owner = owner;
+      this.disk = disk;
+    }
+
+    public boolean belongsTo(StudioDocument document) {
+      return owner == document;
+    }
+  }
+
+  private record DiskVersion(String sha256) {
+    private static final DiskVersion MISSING = new DiskVersion(null);
   }
 
   public enum ReloadResult {
@@ -174,15 +202,23 @@ public final class StudioDocument {
 
   /// Checks the current bytes immediately before replacing the file, including external deletion.
   public SaveResult save() throws IOException {
-    return replace(baseline);
+    return trySave().isEmpty() ? SaveResult.SAVED : SaveResult.CONFLICT;
   }
 
-  /// Replaces an externally changed or deleted file after an explicit user decision.
-  public void overwrite() throws IOException {
-    replace(null);
+  /// Returns the disk version if it prevented the save, or empty if the file was saved.
+  public Optional<SaveConflict> trySave() throws IOException {
+    return replace(versionOf(newDigest().digest(baseline)));
   }
 
-  private SaveResult replace(byte[] expectedBytes) throws IOException {
+  /// Replaces the disk version approved in the conflict prompt. Returns a new conflict if the disk
+  /// version has changed again, or empty if the file was saved.
+  public Optional<SaveConflict> tryOverwrite(SaveConflict approved) throws IOException {
+    if (!approved.belongsTo(this))
+      throw new IllegalArgumentException("Conflict belongs to another document");
+    return replace(approved.disk);
+  }
+
+  private Optional<SaveConflict> replace(DiskVersion expected) throws IOException {
     checkSitePath();
     byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
     Path temporary = DesignFiles.temporaryBeside(path, ".studio-");
@@ -191,28 +227,9 @@ public final class StudioDocument {
       DesignFiles.keepMode(temporary, path);
       checkSitePath();
       // Prepare the replacement first so slow writes do not widen the conflict-check window.
-      // The final read and move are separate filesystem operations, not a compare-and-swap.
-      if (expectedBytes != null) {
-        try {
-          if (siteRoot == null) {
-            if (!Arrays.equals(expectedBytes, Files.readAllBytes(path))) return SaveResult.CONFLICT;
-          } else {
-            var current = SitePath.observe(siteRoot, siteRoot.relativize(path));
-            if (current == null) return SaveResult.CONFLICT;
-            // Only a regular file with other bytes is a conflict. A folder, or anything else that
-            // is not a file now, cannot be saved over at all.
-            if (!current.attributes().isRegularFile())
-              throw new SiteFileFailure(
-                  siteRoot.relativize(path)
-                      + " is no longer a regular file. Restore the design file.");
-            if (current.attributes().size() != expectedBytes.length
-                || !Arrays.equals(expectedBytes, current.readBytes(expectedBytes.length)))
-              return SaveResult.CONFLICT;
-          }
-        } catch (NoSuchFileException missing) {
-          return SaveResult.CONFLICT;
-        }
-      }
+      // The final comparison and atomic move are separate filesystem operations.
+      var current = readDiskVersion();
+      if (!current.equals(expected)) return Optional.of(new SaveConflict(this, current));
       Files.move(
           temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     } finally {
@@ -220,7 +237,52 @@ public final class StudioDocument {
     }
     baseline = bytes;
     savedText = text;
-    return SaveResult.SAVED;
+    return Optional.empty();
+  }
+
+  private DiskVersion readDiskVersion() throws IOException {
+    try {
+      if (siteRoot != null) return readSiteDiskVersion();
+      try (var input = Files.newInputStream(path)) {
+        return readVersion(input);
+      }
+    } catch (NoSuchFileException missing) {
+      if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return DiskVersion.MISSING;
+      throw missing;
+    }
+  }
+
+  private DiskVersion readSiteDiskVersion() throws IOException {
+    var relative = siteRoot.relativize(path);
+    var current = SitePath.observe(siteRoot, relative);
+    if (current == null) {
+      // An unobservable path (such as a reserved name with the wrong case) is not proof of absence.
+      if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) return DiskVersion.MISSING;
+      throw new SiteFileFailure("Cannot safely access " + relative + ". Refresh the site files.");
+    }
+    if (!current.attributes().isRegularFile())
+      throw new SiteFileFailure(
+          relative + " is no longer a regular file. Restore the design file.");
+    return current.read(StudioDocument::readVersion);
+  }
+
+  private static DiskVersion readVersion(InputStream input) throws IOException {
+    // Stream the hash because an external edit can be larger than the document buffer.
+    var digest = newDigest();
+    new DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream());
+    return versionOf(digest.digest());
+  }
+
+  private static DiskVersion versionOf(byte[] digest) {
+    return new DiskVersion(HexFormat.of().formatHex(digest));
+  }
+
+  private static MessageDigest newDigest() {
+    try {
+      return MessageDigest.getInstance("SHA-256");
+    } catch (NoSuchAlgorithmException error) {
+      throw new IllegalStateException("SHA-256 is unavailable", error);
+    }
   }
 
   public ReloadResult reload() throws IOException {
