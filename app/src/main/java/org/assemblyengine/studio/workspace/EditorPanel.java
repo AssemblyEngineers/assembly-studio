@@ -1266,6 +1266,7 @@ final class EditorPanel extends ToolWindow {
     boolean listed = false;
     for (var file : files) {
       if (gone.contains(file)) {
+        designHistory.replayedRevision(file, null);
         lsp.watchedFileChanged(file, LanguageServer.FileEvent.DELETED);
         listed = true;
       } else if (!site.designFiles().contains(file) && file.toString().endsWith(".ae")) {
@@ -2132,6 +2133,8 @@ final class EditorPanel extends ToolWindow {
       refreshTab(tab);
       lsp.saveDocument(file, tab.buffer.savedText());
     }
+    if (!initial)
+      documents.forEach((file, document) -> designHistory.replayedRevision(file, document.text()));
     if (initial) selectPath(undo.file());
     undo.select().accept(forward ? undo.newName() : undo.oldName(), undo.file());
     lsp.watchedFilesChanged();
@@ -2248,9 +2251,11 @@ final class EditorPanel extends ToolWindow {
               done.accept(problem);
               return;
             }
+            var deleted = result.deleted().stream().map(Path::of).toList();
+            deleted.forEach(file -> designHistory.replayedRevision(file, null));
             syncAfterRestore(
                 result.written().stream().map(Path::of).toList(),
-                result.deleted().stream().map(Path::of).toList(),
+                deleted,
                 true,
                 failures -> {
                   finishCheckpointReplay();

@@ -115,7 +115,8 @@ final class DesignHistory {
   private final LinkedHashSet<Step> order = new LinkedHashSet<>();
   private final LinkedHashSet<Step> applied = new LinkedHashSet<>();
   private final LinkedHashSet<Step> undone = new LinkedHashSet<>();
-  private boolean replaying;
+  // Present for one replay on the event thread. A null entry means that replay deleted the file.
+  private Map<Path, String> replayedRevisions;
   private boolean confirming;
 
   DesignHistory(
@@ -136,7 +137,13 @@ final class DesignHistory {
   }
 
   boolean replaying() {
-    return replaying;
+    return replayedRevisions != null;
+  }
+
+  /// Receives the exact text a replay wrote, or null for a deletion, before it reports success.
+  /// Reading the live file here could mistake a later writer's revision for our own.
+  void replayedRevision(Path file, String text) {
+    replayedRevisions.put(file, text);
   }
 
   void remember(Step step) {
@@ -165,10 +172,14 @@ final class DesignHistory {
   }
 
   private void captureSaved(Step step) {
+    captureSaved(step, Map.of());
+  }
+
+  private void captureSaved(Step step, Map<Path, String> published) {
     if (step.textOnly) return;
     var captured = new HashMap<Path, String>();
     for (Path file : step.files) {
-      var text = savedText.apply(file);
+      var text = published.containsKey(file) ? published.get(file) : savedText.apply(file);
       if (text != null) captured.put(file, text);
     }
     step.expectedSaved = captured;
@@ -272,7 +283,7 @@ final class DesignHistory {
   private String blocked(Step step, boolean redo, Discard discard) {
     if (step == null || !order.contains(step) || redo == applied.contains(step))
       return redo ? "No design edit to redo." : "No design edit to undo.";
-    if (replaying || confirming) return "Wait for the current edit to finish.";
+    if (replaying() || confirming) return "Wait for the current edit to finish.";
     var unavailable = busy.get();
     if (unavailable != null) return unavailable;
     if (step.textOnly) return null;
@@ -370,7 +381,7 @@ final class DesignHistory {
       Discard discard,
       List<Tail> tails,
       CompletableFuture<Optional<String>> result) {
-    replaying = true;
+    replayedRevisions = new HashMap<>();
     var typing = step.bundledTyping;
     var pendingBundle = redo ? typing : rewindTyping(typing, tails);
     step.replay.run(
@@ -378,22 +389,27 @@ final class DesignHistory {
         discard,
         problem -> {
           if (problem == null) {
-            recordReplay(step, redo, discard);
-            if (redo) {
-              applyTyping(typing, true);
-            } else if (!tails.isEmpty()) {
-              // Only a successful undo can move the typing out of the native redo stacks.
-              for (var tail : tails) tail.editor().discardRedoAfterHistoryStep(step);
-              step.bundledTyping = pendingBundle;
-            }
+            finishReplay(step, redo, discard, tails, pendingBundle);
           } else if (!redo) {
             applyTyping(typing, true);
             tails.forEach(tail -> tail.roll(true));
           }
-          replaying = false;
+          replayedRevisions = null;
           changed.run();
           result.complete(Optional.ofNullable(problem));
         });
+  }
+
+  private void finishReplay(
+      Step step, boolean redo, Discard discard, List<Tail> tails, Map<Path, Typing> bundle) {
+    recordReplay(step, redo, discard);
+    if (redo) {
+      applyTyping(bundle, true);
+    } else if (!tails.isEmpty()) {
+      // Only a successful undo can move the typing out of the native redo stacks.
+      for (var tail : tails) tail.editor().discardRedoAfterHistoryStep(step);
+      step.bundledTyping = bundle;
+    }
   }
 
   private Map<Path, Typing> rewindTyping(Map<Path, Typing> typing, List<Tail> tails) {
@@ -412,7 +428,13 @@ final class DesignHistory {
 
   private void recordReplay(Step step, boolean redo, Discard discard) {
     if (discard != null) closedSaved.remove(discard.file());
-    captureSaved(step);
+    // Older steps still expect their own revisions. Keep the shared observation current so they
+    // can distinguish the preceding replay from typing saved after the step.
+    replayedRevisions.forEach((file, text) -> {
+      if (text == null) closedSaved.remove(file);
+      else closedSaved.put(file, text);
+    });
+    captureSaved(step, replayedRevisions);
     (redo ? undone : applied).remove(step);
     (redo ? applied : undone).add(step);
     for (var file : step.files) {
