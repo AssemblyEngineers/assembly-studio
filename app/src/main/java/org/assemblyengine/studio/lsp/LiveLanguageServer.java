@@ -770,7 +770,6 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private void start(Transport target) {
-    long epoch = target.epoch;
     if (target.terminal) {
       target.ended.complete(null);
       return;
@@ -784,23 +783,7 @@ public final class LiveLanguageServer implements LanguageServer {
       }
       Process p = spawned = starter.start(builder);
       target.launchReturned = true;
-      // Registered so quitting Studio, or an abrupt exit, also ends the compile process and worker
-      // that ae serve starts. The polite step is the protocol's shutdown and exit, because only
-      // exit makes ae serve remove its job directories and its .ae/jobs/serve-<n> lock file; the
-      // registry escalates to killing the tree if that is not enough.
-      ChildProcesses.shared()
-          .register(
-              "language server",
-              p,
-              ignored -> {
-                synchronized (this) {
-                  retire(target, initialized && target == transport);
-                }
-              },
-              target.exitWritten);
-      ChildProcesses.shared()
-          .ended(p)
-          .whenComplete((ignored, failure) -> target.ended.complete(null));
+      registerChildProcess(p, target);
       synchronized (this) {
         if (closed || target != transport || target.terminal || target.startupExpired) {
           kill(p);
@@ -810,74 +793,104 @@ public final class LiveLanguageServer implements LanguageServer {
         process = p;
         exit = null;
       }
-      StudioDiagnostics.record("engine initialize generation=" + target.epoch + " pid=" + p.pid());
-      Thread.ofVirtual().start(() -> read(p, target));
-      Thread.ofVirtual().start(() -> stderr(p, epoch));
-      Thread.ofVirtual().start(() -> watchSite(p, epoch));
-      Thread.ofVirtual()
-          .start(() -> {
-            try {
-              int status = p.waitFor();
-              stopped(p, target, status);
-            } catch (InterruptedException e) {
-              Thread.currentThread().interrupt();
-            }
-          });
-      var init = new LinkedHashMap<String, Object>();
-      init.put("processId", ProcessHandle.current().pid());
-      init.put("rootUri", cwd.toUri().toString());
-      init.put(
-          "capabilities",
-          Map.of(
-              "general",
-              Map.of("positionEncodings", List.of("utf-16")),
-              // Without this the service sends no ae/status after a compile.
-              "experimental",
-              Map.of("ae", Map.of("status", true))));
-      init.put(
-          "initializationOptions",
-          Map.of("ae", Map.of("serve", Map.of("compileLimit", COMPILE_LIMIT_SECONDS))));
-      sendRequest(target, "initialize", init, null)
-          .whenComplete((result, failure) -> {
-            if (failure != null) {
-              startupFailed(target, INITIALIZE_FAILURE, failure);
-              return;
-            }
-            try {
-              if (!(result instanceof Map<?, ?> reply)
-                  || !(reply.get("capabilities") instanceof Map<?, ?>))
-                throw new IllegalArgumentException("Missing engine capabilities");
-              var capabilities = obj(reply.get("capabilities"));
-              Object encoding = capabilities.get("positionEncoding");
-              if (encoding != null && !encoding.equals("utf-16"))
-                throw new IllegalArgumentException("Unsupported position encoding");
-              var advertised = serveNamespaces(capabilities);
-              // Under the lock that changeDocument takes, so a change made meanwhile is either
-              // in the text opened here or queued after the open, never ahead of it.
-              synchronized (this) {
-                if (target != transport || target.terminal || closed) return;
-                target.cancelDeadline.run();
-                target.startup.close();
-                namespaces = advertised;
-                notifyMessage("initialized", Map.of());
-                initialized = true;
-                if (reselect != null) selectAgain(epoch);
-                docs.forEach((file, doc) -> sendOpen(file, doc));
-                state = State.READY;
-              }
-              StudioDiagnostics.record(
-                  "engine ready generation=" + target.epoch + " pid=" + p.pid());
-              changed();
-              refresh();
-            } catch (RuntimeException e) {
-              startupFailed(target, INITIALIZE_FAILURE, e);
-            }
-          });
+      startTransportWorkers(p, target);
+      sendRequest(target, "initialize", initializeParameters(), null)
+          .whenComplete((result, failure) -> completeInitialization(p, target, result, failure));
     } catch (IOException | RuntimeException e) {
       if (spawned == null) target.ended.complete(null);
       else if (target.process == null) kill(spawned);
       StudioDiagnostics.record("engine startup error type=" + e.getClass().getSimpleName());
       startupFailed(target, START_FAILURE, e);
+    }
+  }
+
+  private void registerChildProcess(Process p, Transport target) {
+    // Registered so quitting Studio, or an abrupt exit, also ends the compile process and worker
+    // that ae serve starts. The polite step is the protocol's shutdown and exit, because only
+    // exit makes ae serve remove its job directories and its .ae/jobs/serve-<n> lock file; the
+    // registry escalates to killing the tree if that is not enough.
+    ChildProcesses.shared()
+        .register(
+            "language server",
+            p,
+            ignored -> {
+              synchronized (this) {
+                retire(target, initialized && target == transport);
+              }
+            },
+            target.exitWritten);
+    ChildProcesses.shared()
+        .ended(p)
+        .whenComplete((ignored, failure) -> target.ended.complete(null));
+  }
+
+  private void startTransportWorkers(Process p, Transport target) {
+    long epoch = target.epoch;
+    StudioDiagnostics.record("engine initialize generation=" + target.epoch + " pid=" + p.pid());
+    Thread.ofVirtual().start(() -> read(p, target));
+    Thread.ofVirtual().start(() -> stderr(p, epoch));
+    Thread.ofVirtual().start(() -> watchSite(p, epoch));
+    Thread.ofVirtual()
+        .start(() -> {
+          try {
+            int status = p.waitFor();
+            stopped(p, target, status);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          }
+        });
+  }
+
+  private Map<String, Object> initializeParameters() {
+    var init = new LinkedHashMap<String, Object>();
+    init.put("processId", ProcessHandle.current().pid());
+    init.put("rootUri", cwd.toUri().toString());
+    init.put(
+        "capabilities",
+        Map.of(
+            "general",
+            Map.of("positionEncodings", List.of("utf-16")),
+            // Without this the service sends no ae/status after a compile.
+            "experimental",
+            Map.of("ae", Map.of("status", true))));
+    init.put(
+        "initializationOptions",
+        Map.of("ae", Map.of("serve", Map.of("compileLimit", COMPILE_LIMIT_SECONDS))));
+    return init;
+  }
+
+  private void completeInitialization(
+      Process p, Transport target, Object result, Throwable failure) {
+    if (failure != null) {
+      startupFailed(target, INITIALIZE_FAILURE, failure);
+      return;
+    }
+    try {
+      if (!(result instanceof Map<?, ?> reply) || !(reply.get("capabilities") instanceof Map<?, ?>))
+        throw new IllegalArgumentException("Missing engine capabilities");
+      var capabilities = obj(reply.get("capabilities"));
+      Object encoding = capabilities.get("positionEncoding");
+      if (encoding != null && !encoding.equals("utf-16"))
+        throw new IllegalArgumentException("Unsupported position encoding");
+      var advertised = serveNamespaces(capabilities);
+      // Under the lock that changeDocument takes, so a change made meanwhile is either
+      // in the text opened here or queued after the open, never ahead of it.
+      synchronized (this) {
+        if (target != transport || target.terminal || closed) return;
+        target.cancelDeadline.run();
+        target.startup.close();
+        namespaces = advertised;
+        notifyMessage("initialized", Map.of());
+        initialized = true;
+        if (reselect != null) selectAgain(target.epoch);
+        docs.forEach((file, doc) -> sendOpen(file, doc));
+        state = State.READY;
+      }
+      StudioDiagnostics.record("engine ready generation=" + target.epoch + " pid=" + p.pid());
+      changed();
+      refresh();
+    } catch (RuntimeException e) {
+      startupFailed(target, INITIALIZE_FAILURE, e);
     }
   }
 
@@ -934,21 +947,7 @@ public final class LiveLanguageServer implements LanguageServer {
       var active =
           new SiteWatcher(
               cwd,
-              reported -> {
-                if (epoch == generation && initialized && !closed) {
-                  if (reported.isEmpty()) {
-                    watchedFilesChanged();
-                    return;
-                  }
-                  // Studio's own save arrives from the watcher later; the engine was told at save.
-                  var changes = reported.stream().filter(change -> !ownWrite(change)).toList();
-                  if (changes.isEmpty()) return;
-                  boolean sourceChanged = changes.stream().anyMatch(this::designSourceEvent);
-                  if (sourceChanged) designSourceRevision.incrementAndGet();
-                  reportWatchedChanges(changes);
-                  if (sourceChanged) sourceListeners.forEach(Runnable::run);
-                }
-              },
+              reported -> watchedSiteChanges(reported, epoch),
               () -> {
                 if (epoch == generation && p.isAlive()) kill(p);
               },
@@ -968,6 +967,21 @@ public final class LiveLanguageServer implements LanguageServer {
     } catch (IOException e) {
       if (epoch == generation && p.isAlive() && !closed) kill(p);
     }
+  }
+
+  private void watchedSiteChanges(List<Map<String, Object>> reported, long epoch) {
+    if (epoch != generation || !initialized || closed) return;
+    if (reported.isEmpty()) {
+      watchedFilesChanged();
+      return;
+    }
+    // Studio's own save arrives from the watcher later; the engine was told at save.
+    var changes = reported.stream().filter(change -> !ownWrite(change)).toList();
+    if (changes.isEmpty()) return;
+    boolean sourceChanged = changes.stream().anyMatch(this::designSourceEvent);
+    if (sourceChanged) designSourceRevision.incrementAndGet();
+    reportWatchedChanges(changes);
+    if (sourceChanged) sourceListeners.forEach(Runnable::run);
   }
 
   private void stderr(Process p, long epoch) {
@@ -1111,9 +1125,7 @@ public final class LiveLanguageServer implements LanguageServer {
     return reselect == null;
   }
 
-  /// Whether `chosen` has a file for each input the last process had. Journey 11 review: after the
-  /// saved snapshot was refused, choosing another one left the block list unchosen on the new
-  /// process, and a check with no block list was taken as its word on every file.
+  /// A compile can replace inherited findings only after each saved input is chosen again.
   private boolean choosesEverySaved(LanguageContext chosen) {
     return unchosen(chosen) == null;
   }
@@ -1132,11 +1144,8 @@ public final class LiveLanguageServer implements LanguageServer {
     return chosen == null ? Optional.empty() : Optional.ofNullable(unchosen(chosen));
   }
 
-  /// The inputs to choose again in the next process: those the last one accepted, and for an input
-  /// it never had, the one still waiting to be chosen again. Journey 12 review: a second restart
-  /// after only the snapshot was chosen again forgot the block list, and a check without it was
-  /// taken as the engine's word on the file. An input the builder cleared is already gone from the
-  /// waiting ones.
+  /// Carry both accepted inputs and choices still pending into the next process. An input
+  /// explicitly cleared has already been removed from the pending choices.
   private static LanguageContext keptOver(LanguageContext accepted, LanguageContext waiting) {
     var kept =
         new LanguageContext(
@@ -1150,9 +1159,7 @@ public final class LiveLanguageServer implements LanguageServer {
     return kept.empty() ? null : kept;
   }
 
-  /// The inputs the last process had, less those the builder has cleared since: an input cleared on
-  /// purpose is not one still to be chosen again, and waiting for it would hold findings for good.
-  /// Journey 12 review.
+  /// An explicit clear removes that input from the pending choices, so future checks can publish.
   private static LanguageContext withoutCleared(
       LanguageContext saved, LanguageContext.Change snapshot, LanguageContext.Change registry) {
     if (saved == null) return null;
@@ -1269,6 +1276,18 @@ public final class LiveLanguageServer implements LanguageServer {
         });
   }
 
+  private record DiagnosticPublication(Path file, Object version, Doc source, Doc compiled) {
+    String path() {
+      return file.toString().replace('\\', '/');
+    }
+
+    boolean matchesCompiledVersion() {
+      return compiled != null
+          && version instanceof Number number
+          && number.intValue() == compiled.version();
+    }
+  }
+
   private void diagnosticsMessage(Map<String, Object> params, long epoch) {
     var target = transport;
     try {
@@ -1277,115 +1296,122 @@ public final class LiveLanguageServer implements LanguageServer {
               Path.of(URI.create((String) params.get("uri"))).toAbsolutePath().normalize());
       if (file.isAbsolute() || file.startsWith(".."))
         throw new IllegalArgumentException("Invalid diagnostic path");
-      Object version = params.get("version");
-      Doc source;
-      Doc compiled;
-      synchronized (this) {
-        if (epoch != generation) return;
-        source = docs.get(file);
-        // The text the publication is of: the open document's, or a closed one's last text when it
-        // names a version.
-        compiled = source != null || version == null ? source : closing.get(file);
-        if (version != null && compiled == null
-            || compiled != null
-                && (!(version instanceof Number number)
-                    || number.intValue() > compiled.version()
-                    || number.intValue() < compiled.version()
-                        && !arr(params.get("diagnostics")).isEmpty())) {
-          // Dropped, yet this process has now published the file, so it owes an empty list once
-          // the file comes clean. Its first status must not take the silence as clean
-          // and drop the earlier process's findings, which stay until this process's next list.
-          inherited.remove(file.toString().replace('\\', '/'));
-          return;
-        }
-      }
-      // The engine sends a file's non-empty list after every compile, but its empty list only once,
-      // after the compile that cleared it. It cancels a compile a newer change
-      // supersedes, yet one that finished before the change arrived is still
-      // published, for a version Studio has moved past. Its empty list is then the engine's last
-      // word on the file until a later compile finds something: kept back, an error the builder
-      // had fixed stayed until the next keystroke. An earlier version's findings are dropped,
-      // since their places are in text that is gone; the next compile sends the file's list again.
-      String path = file.toString().replace('\\', '/');
+      var publication =
+          diagnosticPublication(file, params.get("version"), params.get("diagnostics"), epoch);
+      if (publication == null) return;
+      var path = publication.path();
       var list = new ArrayList<Diagnostic>();
-      for (Object item : arr(params.get("diagnostics"))) {
-        var d = obj(item);
-        var range = obj(d.get("range"));
-        var start = obj(range.get("start"));
-        var end = obj(range.get("end"));
-        var data =
-            d.get("data") instanceof Map<?, ?> ? obj(d.get("data")) : Map.<String, Object>of();
-        int line = num(start.get("line"));
-        int column = num(start.get("character"));
-        int endLine = num(end.get("line"));
-        int endColumn = num(end.get("character"));
-        int severity = num(d.get("severity"));
-        if (line < 0
-            || column < 0
-            || endLine != line
-            || endColumn < column
-            || (severity != 1
-                && severity != 2
-                && (severity != 3 || !"pending".equals(data.get("standing"))))
-            || !(d.get("code") instanceof String)
-            || !(d.get("message") instanceof String))
-          throw new IllegalArgumentException("Invalid diagnostic");
-        Diagnostic.ChoiceSource choiceSource = null;
-        if (source != null && "unsupported_choice".equals(data.get("cause"))) {
-          var text = source.text();
-          int from = Diagnostic.sourceOffset(text, line, column, endColumn);
-          // The held value is the bare word the finding marks.
-          if (from >= 0 && endColumn - column >= 1)
-            choiceSource =
-                new Diagnostic.ChoiceSource(
-                    text.substring(from, from + endColumn - column), source.version());
-        }
-        list.add(
-            new Diagnostic(
-                path,
-                line,
-                column,
-                endColumn,
-                severity,
-                str(d.get("code")),
-                str(data.get("member")),
-                str(data.get("cause")),
-                str(d.get("message")),
-                FindingCells.parse(data.get("cells"), data.get("cellsOmitted")),
-                firstText(data.get("steps"), "text"),
-                fixTitle(data.get("fixes")),
-                str(data.get("name")),
-                data.containsKey("line")
-                    ? data.get("line") != null
-                    : line != 0 || column != 0 || endColumn != 0,
-                str(data.get("standing")),
-                choiceSource));
-      }
-      synchronized (this) {
-        if (target != transport
-            || epoch != generation
-            || target.terminal
-            || docs.get(file) != source
-            || source == null && version != null && closing.get(file) != compiled) return;
-        findings.put(path, List.copyOf(list));
-        inherited.remove(path);
-        boolean current =
-            compiled != null
-                && version instanceof Number number
-                && number.intValue() == compiled.version();
-        if (current) findingsSources.put(path, new FindingsSource(file, compiled));
-        else findingsSources.remove(path);
-        // Of a closed file, a check of its last text or of what is saved is the engine's word on
-        // it from now on.
-        if (source == null && (current || version == null) && closing.remove(file) != null)
-          edits.remove(file);
-        publishFindings();
-      }
+      for (Object item : arr(params.get("diagnostics")))
+        list.add(parseDiagnostic(path, publication.source(), obj(item)));
+      if (!publishDiagnostics(target, epoch, publication, list)) return;
       changed();
       refresh();
     } catch (RuntimeException malformed) {
       fail("Invalid diagnostic: " + malformed.getMessage());
     }
+  }
+
+  private synchronized DiagnosticPublication diagnosticPublication(
+      Path file, Object version, Object diagnostics, long epoch) {
+    if (epoch != generation) return null;
+    var source = docs.get(file);
+    // A versioned publication can still describe the last text of a file just closed.
+    var compiled = source != null || version == null ? source : closing.get(file);
+    var publication = new DiagnosticPublication(file, version, source, compiled);
+    if (acceptsDiagnosticVersion(publication, diagnostics)) return publication;
+    // Even a dropped list means this process now owes an empty list when the file comes clean.
+    // Its first status cannot use silence to clear the earlier process's findings for this file.
+    inherited.remove(publication.path());
+    return null;
+  }
+
+  private static boolean acceptsDiagnosticVersion(
+      DiagnosticPublication publication, Object diagnostics) {
+    var compiled = publication.compiled();
+    var version = publication.version();
+    if (compiled == null) return version == null;
+    if (!(version instanceof Number number) || number.intValue() > compiled.version()) return false;
+    // A late empty list still clears the previous findings. The engine only sends that list once.
+    return number.intValue() == compiled.version() || arr(diagnostics).isEmpty();
+  }
+
+  private static Diagnostic parseDiagnostic(String path, Doc source, Map<String, Object> d) {
+    var range = obj(d.get("range"));
+    var start = obj(range.get("start"));
+    var end = obj(range.get("end"));
+    var data = d.get("data") instanceof Map<?, ?> ? obj(d.get("data")) : Map.<String, Object>of();
+    int line = num(start.get("line"));
+    int column = num(start.get("character"));
+    int endLine = num(end.get("line"));
+    int endColumn = num(end.get("character"));
+    int severity = num(d.get("severity"));
+    if (line < 0
+        || column < 0
+        || endLine != line
+        || endColumn < column
+        || (severity != 1
+            && severity != 2
+            && (severity != 3 || !"pending".equals(data.get("standing"))))
+        || !(d.get("code") instanceof String)
+        || !(d.get("message") instanceof String))
+      throw new IllegalArgumentException("Invalid diagnostic");
+    var choiceSource = diagnosticChoiceSource(source, data, line, column, endColumn);
+    return new Diagnostic(
+        path,
+        line,
+        column,
+        endColumn,
+        severity,
+        str(d.get("code")),
+        str(data.get("member")),
+        str(data.get("cause")),
+        str(d.get("message")),
+        FindingCells.parse(data.get("cells"), data.get("cellsOmitted")),
+        firstText(data.get("steps"), "text"),
+        fixTitle(data.get("fixes")),
+        str(data.get("name")),
+        data.containsKey("line")
+            ? data.get("line") != null
+            : line != 0 || column != 0 || endColumn != 0,
+        str(data.get("standing")),
+        choiceSource);
+  }
+
+  private static Diagnostic.ChoiceSource diagnosticChoiceSource(
+      Doc source, Map<String, Object> data, int line, int column, int endColumn) {
+    if (source == null || !"unsupported_choice".equals(data.get("cause"))) return null;
+    var text = source.text();
+    int from = Diagnostic.sourceOffset(text, line, column, endColumn);
+    // The held value is the bare word the finding marks.
+    if (from < 0 || endColumn - column < 1) return null;
+    return new Diagnostic.ChoiceSource(
+        text.substring(from, from + endColumn - column), source.version());
+  }
+
+  private synchronized boolean publishDiagnostics(
+      Transport target, long epoch, DiagnosticPublication publication, List<Diagnostic> list) {
+    var file = publication.file();
+    var source = publication.source();
+    var version = publication.version();
+    var compiled = publication.compiled();
+    // Parsing runs outside this lock. A document opened, edited or closed meanwhile can make
+    // these positions invalid even when the engine generation still matches.
+    if (target != transport
+        || epoch != generation
+        || target.terminal
+        || docs.get(file) != source
+        || source == null && version != null && closing.get(file) != compiled) return false;
+    var path = publication.path();
+    findings.put(path, List.copyOf(list));
+    inherited.remove(path);
+    boolean current = publication.matchesCompiledVersion();
+    if (current) findingsSources.put(path, new FindingsSource(file, compiled));
+    else findingsSources.remove(path);
+    // A closed file now has findings for either its last open text or its saved text.
+    if (source == null && (current || version == null) && closing.remove(file) != null)
+      edits.remove(file);
+    publishFindings();
+    return true;
   }
 
   private static String fixTitle(Object values) {
@@ -1406,146 +1432,151 @@ public final class LiveLanguageServer implements LanguageServer {
     return "";
   }
 
+  private record RefreshStamp(long generation, long sequence, Map<String, Integer> versions) {}
+
   private void refresh() {
-    final long revision;
-    final long sequence;
-    final Map<String, Integer> versions;
+    final RefreshStamp stamp;
     final boolean beganChecking;
     final CompletableFuture<Object> query;
     synchronized (this) {
       if (!initialized || closed) return;
       boolean wasChecking = checkingDesign();
-      revision = generation;
-      sequence = refreshSequence.incrementAndGet();
-      versions = fileVersions();
+      stamp = new RefreshStamp(generation, refreshSequence.incrementAndGet(), fileVersions());
       beganChecking = !wasChecking && checkingDesign();
-      // The outbox replaces unsent queries in enqueue order. Do not let an older sequence enqueue
-      // after a newer one and remove the only query whose result can still be published.
+      // The outbox replaces unsent queries in enqueue order. Taking the stamp and enqueueing
+      // together prevents an older refresh from replacing the only one that can publish.
       query = sendRequest("ae/elements", null, REFRESH);
     }
-    query.whenComplete((result, failure) -> {
-      try {
-        if (failure != null) {
-          if (failure instanceof ServeRefusal refusal
-              && refusal.compileStopped()
-              && revision == generation
-              && sequence == refreshSequence.get()) {
-            // A blocked input is refused rather than compiled again, so this is the only
-            // place that says why the elements stay stale.
-            reportCompileStop(refusal.data().get("reason"), refusal.details());
-          }
-          return;
-        }
-        if (revision != generation
-            || sequence != refreshSequence.get()
-            || !versions.equals(fileVersions())) return;
-        try {
-          var root = obj(result);
-          var newElements = new ArrayList<Element>();
-          var newKeys = new ArrayList<ElementKey>();
-          String snap = str(root.get("snapshot"));
-          if (!(root.get("stale") instanceof Boolean)
-              || snap != null && !snap.matches("[0-9a-f]{64}"))
-            throw new IllegalArgumentException("Invalid snapshot");
-          if (snap == null
-              && (!Boolean.TRUE.equals(root.get("stale"))
-                  || !arr(root.get("elements")).isEmpty()
-                  || !obj(root.get("versions")).isEmpty()))
-            throw new IllegalArgumentException("Invalid empty snapshot");
-          var identities = new HashSet<ElementKey>();
-          for (Object item : arr(root.get("elements"))) {
-            var e = obj(item);
-            if (!(e.get("name") instanceof String)
-                || !(e.get("kind") instanceof String)
-                || !(e.get("component") instanceof String)
-                || !(e.get("path") instanceof String)
-                || !(e.get("lowered") instanceof Boolean))
-              throw new IllegalArgumentException("Invalid element");
-            Path elementPath = path(Path.of((String) e.get("path")));
-            if (!elementPath.toString().replace('\\', '/').equals(e.get("path")))
-              throw new IllegalArgumentException("Invalid path");
-            if (Boolean.FALSE.equals(e.get("lowered")) && e.containsKey("box"))
-              throw new IllegalArgumentException("Invalid box");
-            var range = obj(e.get("range"));
-            var start = obj(range.get("start"));
-            var end = obj(range.get("end"));
-            if (num(start.get("line")) < 0
-                || num(start.get("character")) < 0
-                || num(end.get("line")) < num(start.get("line"))
-                || num(end.get("character")) < 0
-                || (num(end.get("line")) == num(start.get("line"))
-                    && num(end.get("character")) < num(start.get("character"))))
-              throw new IllegalArgumentException("Invalid range");
-            Box box = null;
-            if (e.get("box") instanceof Map<?, ?>) {
-              var b = obj(e.get("box"));
-              var min = arr(b.get("min"));
-              var max = arr(b.get("max"));
-              if (min.size() != 3
-                  || max.size() != 3
-                  || num(min.get(0)) > num(max.get(0))
-                  || num(min.get(1)) > num(max.get(1))
-                  || num(min.get(2)) > num(max.get(2)))
-                throw new IllegalArgumentException("Invalid box");
-              box =
-                  new Box(
-                      num(min.get(0)),
-                      num(min.get(1)),
-                      num(min.get(2)),
-                      num(max.get(0)),
-                      num(max.get(1)),
-                      num(max.get(2)));
-            }
-            var element =
-                new Element(
-                    str(e.get("name")),
-                    str(e.get("kind")),
-                    str(e.get("component")),
-                    str(e.get("path")),
-                    num(start.get("line")),
-                    num(end.get("line")),
-                    box,
-                    num(start.get("character")),
-                    num(end.get("character")));
-            newElements.add(element);
-            newKeys.add(
-                new ElementKey(
-                    element.path(), num(start.get("line")), num(start.get("character")), snap));
-          }
-          identities.addAll(newKeys);
-          if (identities.size() != newKeys.size())
-            throw new IllegalArgumentException("Duplicate identity");
-          var vers = new LinkedHashMap<String, Integer>();
-          obj(root.get("versions")).forEach((k, v) -> vers.put(k, num(v)));
-          synchronized (this) {
-            if (revision != generation
-                || sequence != refreshSequence.get()
-                || !versions.equals(fileVersions())) return;
-            boolean isStale = Boolean.TRUE.equals(root.get("stale"));
-            if (!Objects.equals(elementView.snapshot(), snap)) cells = Map.of();
-            elementView =
-                new ElementView(
-                    List.copyOf(newElements),
-                    List.copyOf(newKeys),
-                    Map.copyOf(vers),
-                    isStale,
-                    snap);
-            state = isStale ? State.PAUSED : State.READY;
-            if (!isStale) compileNotice = null;
-          }
-          changed();
-        } catch (RuntimeException malformed) {
-          var p = process;
-          if (revision == generation && p != null)
-            fail("Invalid elements response: " + malformed.getMessage());
-        }
-      } finally {
-        boolean wasWaiting = checkingDesign();
-        settledRefresh.accumulateAndGet(sequence, Math::max);
-        if (wasWaiting && !checkingDesign()) changed();
-      }
-    });
+    query.whenComplete((result, failure) -> completeRefresh(stamp, result, failure));
     if (beganChecking && checkingDesign()) changed();
+  }
+
+  private void completeRefresh(RefreshStamp stamp, Object result, Throwable failure) {
+    try {
+      if (failure != null) {
+        if (failure instanceof ServeRefusal refusal
+            && refusal.compileStopped()
+            && stamp.generation() == generation
+            && stamp.sequence() == refreshSequence.get()) {
+          // A blocked input is refused without compiling again, so only the reply reports why
+          // the retained elements stay stale.
+          reportCompileStop(refusal.data().get("reason"), refusal.details());
+        }
+        return;
+      }
+      if (!currentRefresh(stamp)) return;
+      try {
+        var view = parseElementView(obj(result));
+        if (publishElementView(stamp, view)) changed();
+      } catch (RuntimeException malformed) {
+        var p = process;
+        if (stamp.generation() == generation && p != null)
+          fail("Invalid elements response: " + malformed.getMessage());
+      }
+    } finally {
+      boolean wasWaiting = checkingDesign();
+      settledRefresh.accumulateAndGet(stamp.sequence(), Math::max);
+      if (wasWaiting && !checkingDesign()) changed();
+    }
+  }
+
+  private boolean currentRefresh(RefreshStamp stamp) {
+    return stamp.generation() == generation
+        && stamp.sequence() == refreshSequence.get()
+        && stamp.versions().equals(fileVersions());
+  }
+
+  private synchronized boolean publishElementView(RefreshStamp stamp, ElementView view) {
+    if (!currentRefresh(stamp)) return false;
+    if (!Objects.equals(elementView.snapshot(), view.snapshot())) cells = Map.of();
+    elementView = view;
+    state = view.stale() ? State.PAUSED : State.READY;
+    if (!view.stale()) compileNotice = null;
+    return true;
+  }
+
+  private ElementView parseElementView(Map<String, Object> root) {
+    String snap = str(root.get("snapshot"));
+    if (!(root.get("stale") instanceof Boolean) || snap != null && !snap.matches("[0-9a-f]{64}"))
+      throw new IllegalArgumentException("Invalid snapshot");
+    if (snap == null
+        && (!Boolean.TRUE.equals(root.get("stale"))
+            || !arr(root.get("elements")).isEmpty()
+            || !obj(root.get("versions")).isEmpty()))
+      throw new IllegalArgumentException("Invalid empty snapshot");
+    var newElements = new ArrayList<Element>();
+    var newKeys = new ArrayList<ElementKey>();
+    for (Object item : arr(root.get("elements"))) {
+      var element = parseElement(obj(item));
+      newElements.add(element);
+      newKeys.add(new ElementKey(element.path(), element.first(), element.firstCharacter(), snap));
+    }
+    if (new HashSet<>(newKeys).size() != newKeys.size())
+      throw new IllegalArgumentException("Duplicate identity");
+    var vers = new LinkedHashMap<String, Integer>();
+    obj(root.get("versions")).forEach((k, v) -> vers.put(k, num(v)));
+    return new ElementView(
+        List.copyOf(newElements),
+        List.copyOf(newKeys),
+        Map.copyOf(vers),
+        Boolean.TRUE.equals(root.get("stale")),
+        snap);
+  }
+
+  private Element parseElement(Map<String, Object> e) {
+    if (!(e.get("name") instanceof String)
+        || !(e.get("kind") instanceof String)
+        || !(e.get("component") instanceof String)
+        || !(e.get("path") instanceof String)
+        || !(e.get("lowered") instanceof Boolean))
+      throw new IllegalArgumentException("Invalid element");
+    Path elementPath = path(Path.of((String) e.get("path")));
+    if (!elementPath.toString().replace('\\', '/').equals(e.get("path")))
+      throw new IllegalArgumentException("Invalid path");
+    if (Boolean.FALSE.equals(e.get("lowered")) && e.containsKey("box"))
+      throw new IllegalArgumentException("Invalid box");
+    var range = obj(e.get("range"));
+    var start = obj(range.get("start"));
+    var end = obj(range.get("end"));
+    validateElementRange(start, end);
+    Box box = e.get("box") instanceof Map<?, ?> b ? parseElementBox(obj(b)) : null;
+    return new Element(
+        str(e.get("name")),
+        str(e.get("kind")),
+        str(e.get("component")),
+        str(e.get("path")),
+        num(start.get("line")),
+        num(end.get("line")),
+        box,
+        num(start.get("character")),
+        num(end.get("character")));
+  }
+
+  private static void validateElementRange(Map<String, Object> start, Map<String, Object> end) {
+    if (num(start.get("line")) < 0
+        || num(start.get("character")) < 0
+        || num(end.get("line")) < num(start.get("line"))
+        || num(end.get("character")) < 0
+        || (num(end.get("line")) == num(start.get("line"))
+            && num(end.get("character")) < num(start.get("character"))))
+      throw new IllegalArgumentException("Invalid range");
+  }
+
+  private static Box parseElementBox(Map<String, Object> b) {
+    var min = arr(b.get("min"));
+    var max = arr(b.get("max"));
+    if (min.size() != 3
+        || max.size() != 3
+        || num(min.get(0)) > num(max.get(0))
+        || num(min.get(1)) > num(max.get(1))
+        || num(min.get(2)) > num(max.get(2))) throw new IllegalArgumentException("Invalid box");
+    return new Box(
+        num(min.get(0)),
+        num(min.get(1)),
+        num(min.get(2)),
+        num(max.get(0)),
+        num(max.get(1)),
+        num(max.get(2)));
   }
 
   /// Returns identities for the current elements snapshot in matching order.
@@ -1567,48 +1598,54 @@ public final class LiveLanguageServer implements LanguageServer {
                 Map.of("line", key.line(), "character", key.character()),
                 "snapshot",
                 key.snapshot()))
-        .thenApply(value -> {
-          var root = obj(value);
-          if (epoch != generation
-              || !Objects.equals(elementView.snapshot(), key.snapshot())
-              || !Objects.equals(root.get("snapshot"), key.snapshot()))
-            throw new CompletionException(ServeRefusal.superseded());
-          var runs = new ArrayList<Run>();
-          for (Object item : arr(root.get("runs"))) {
-            var r = obj(item);
-            String role = str(r.get("role"));
-            String block = str(r.get("block"));
-            if (num(r.get("length")) <= 0
-                || !("adopt".equals(role) && block == null
-                    || "clear".equals(role) && "minecraft:air".equals(block)
-                    || "write".equals(role) && block != null && !block.isEmpty()))
-              throw new IllegalArgumentException("Invalid cell run");
-            runs.add(
-                new Run(
-                    num(r.get("y")),
-                    num(r.get("z")),
-                    num(r.get("x")),
-                    num(r.get("length")),
-                    str(r.get("role")),
-                    str(r.get("block"))));
-          }
-          var versions = new LinkedHashMap<String, Integer>();
-          obj(root.get("versions")).forEach((k, v) -> versions.put(k, num(v)));
-          synchronized (this) {
-            if (epoch != generation || !Objects.equals(elementView.snapshot(), key.snapshot()))
-              throw new CompletionException(ServeRefusal.superseded());
-            int index = elementView.keys().indexOf(key);
-            if (index < 0) throw new CompletionException(ServeRefusal.superseded());
-            if (!versions.equals(elementView.versions()) || !(root.get("stale") instanceof Boolean))
-              throw new CompletionException(new IOException("Mismatched cell versions"));
-            var result = new ElementCells(elementView.elements().get(index).name(), versions, runs);
-            var copy = new HashMap<>(cells);
-            copy.put(key, result);
-            cells = Map.copyOf(copy);
-            changed();
-            return result;
-          }
-        });
+        .thenApply(value -> receiveElementCells(key, epoch, obj(value)));
+  }
+
+  private ElementCells receiveElementCells(ElementKey key, long epoch, Map<String, Object> root) {
+    if (epoch != generation
+        || !Objects.equals(elementView.snapshot(), key.snapshot())
+        || !Objects.equals(root.get("snapshot"), key.snapshot()))
+      throw new CompletionException(ServeRefusal.superseded());
+    var runs = parseCellRuns(root.get("runs"));
+    var versions = new LinkedHashMap<String, Integer>();
+    obj(root.get("versions")).forEach((k, v) -> versions.put(k, num(v)));
+    synchronized (this) {
+      if (epoch != generation || !Objects.equals(elementView.snapshot(), key.snapshot()))
+        throw new CompletionException(ServeRefusal.superseded());
+      int index = elementView.keys().indexOf(key);
+      if (index < 0) throw new CompletionException(ServeRefusal.superseded());
+      if (!versions.equals(elementView.versions()) || !(root.get("stale") instanceof Boolean))
+        throw new CompletionException(new IOException("Mismatched cell versions"));
+      var result = new ElementCells(elementView.elements().get(index).name(), versions, runs);
+      var copy = new HashMap<>(cells);
+      copy.put(key, result);
+      cells = Map.copyOf(copy);
+      changed();
+      return result;
+    }
+  }
+
+  private static List<Run> parseCellRuns(Object value) {
+    var runs = new ArrayList<Run>();
+    for (Object item : arr(value)) {
+      var r = obj(item);
+      String role = str(r.get("role"));
+      String block = str(r.get("block"));
+      if (num(r.get("length")) <= 0
+          || !("adopt".equals(role) && block == null
+              || "clear".equals(role) && "minecraft:air".equals(block)
+              || "write".equals(role) && block != null && !block.isEmpty()))
+        throw new IllegalArgumentException("Invalid cell run");
+      runs.add(
+          new Run(
+              num(r.get("y")),
+              num(r.get("z")),
+              num(r.get("x")),
+              num(r.get("length")),
+              str(r.get("role")),
+              str(r.get("block"))));
+    }
+    return runs;
   }
 
   private Path path(Path file) {
@@ -1656,12 +1693,8 @@ public final class LiveLanguageServer implements LanguageServer {
     if (diagnostics != before) changed();
   }
 
-  /// Makes the findings everyone reads from what the engine last said of each file, leaving out a
-  /// finding whose place the builder has since typed over. The engine says nothing of the new text
-  /// until its check ends, and a finding there describes text that is gone: journey 9 showed
-  /// "Expected } to close platform" beside the `}` just typed for the three seconds the check took.
-  /// A finding elsewhere in the file still describes text that is there, so it stays, and the
-  /// check's own list brings back any that still holds.
+  /// Until the next compile, keep findings outside edited text and hold back those whose source
+  /// text was overwritten. A fresh publication determines which findings still apply.
   private void publishFindings() {
     var current = new ArrayList<Diagnostic>();
     var outcomes = new ArrayList<Diagnostic>();
@@ -1694,10 +1727,8 @@ public final class LiveLanguageServer implements LanguageServer {
     return heldBackErrors;
   }
 
-  /// The places of `before`, the text of version `from`, that the edits up to version `to` changed,
-  /// each as the first and last offset of `before` it reaches, or null when the edits kept do not
-  /// lead from one to the other. Journey 9 review: two edits far apart held back every finding
-  /// between them, as the text between two changes counted as changed.
+  /// Maps each edit to its own range in the original text. Unchanged text between edits stays
+  /// outside those ranges. Returns null if the retained edits cannot connect the two versions.
   static List<int[]> touched(java.util.Collection<Edit> history, int from, int to) {
     if (history == null) return null;
     // The parts of the current text still as they were in `before`: start in the current text,
@@ -2117,7 +2148,14 @@ public final class LiveLanguageServer implements LanguageServer {
       return f;
     }
     // Initialize waits for the live process or a user stop; retirement bounds shutdown.
-    if (method.equals("initialize") || method.equals("shutdown")) return f;
+    if (!method.equals("initialize") && !method.equals("shutdown"))
+      armRequestTimeout(target, method, id, f);
+    return f;
+  }
+
+  private void armRequestTimeout(
+      Transport target, String method, long id, CompletableFuture<Object> f) {
+    var pending = target.pending;
     final Runnable timeout;
     try {
       timeout =
@@ -2140,14 +2178,13 @@ public final class LiveLanguageServer implements LanguageServer {
     } catch (RejectedExecutionException e) {
       pending.remove(id, f);
       f.completeExceptionally(e);
-      return f;
+      return;
     }
     f.whenComplete((v, e) -> {
       timeout.run();
       if (f.isCancelled() && pending.remove(id, f))
         send(target, notification("$/cancelRequest", Map.of("id", id)), null, () -> true, () -> {});
     });
-    return f;
   }
 
   private static Map<String, Object> notification(String method, Object params) {

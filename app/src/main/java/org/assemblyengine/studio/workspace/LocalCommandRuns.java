@@ -1,8 +1,10 @@
 package org.assemblyengine.studio.workspace;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -59,7 +61,7 @@ public final class LocalCommandRuns {
   }
 
   LocalCommandRuns(SiteCommandOwnership ownership, int historyLimit, long textLimit) {
-    this.ownership = java.util.Objects.requireNonNull(ownership);
+    this.ownership = Objects.requireNonNull(ownership);
     if (historyLimit < 1 || textLimit < 1)
       throw new IllegalArgumentException("Limits must be positive");
     this.historyLimit = historyLimit;
@@ -241,6 +243,7 @@ public final class LocalCommandRuns {
       return switch (report.observation()) {
         case CommandReport.Plan plan -> plan.result() instanceof PlanEvents.Finished;
         case CommandReport.DryRun ignored -> true;
+        case CommandReport.Fetch fetch -> fetch.stored();
         case CommandReport.Check check ->
             check.result() instanceof CheckEvents.Landed
                 || check.result() instanceof CheckEvents.Differs;
@@ -448,139 +451,45 @@ public final class LocalCommandRuns {
           ownership.end();
           pending = false;
           if (lease == null)
-            throw new java.io.IOException(
-                "Another command is using this site. Wait for it to finish.");
+            throw new IOException("Another command is using this site. Wait for it to finish.");
         } else if (!canonical.equals(reservedCanonical)
             || !ownership.owns(reservedLease, reservedCanonical)) {
-          throw new java.io.IOException(
-              "Formatting can no longer start. Review the command again.");
+          throw new IOException("Formatting can no longer start. Review the command again.");
         }
-        if (!canonical.equals(ownership.resolve(invocation.directory())))
-          throw new java.io.IOException("Site location changed.");
-        if (preflight != null) {
-          synchronized (this) {
-            if (cancellation)
-              throw new java.io.IOException("Cancellation was requested before command start.");
-          }
-          String refusal = preflight.get();
-          if (refusal != null) throw new java.io.IOException(refusal);
-        }
-        boolean cancelledBeforeStart;
-        synchronized (this) {
-          cancelledBeforeStart = cancellation;
-          if (!cancelledBeforeStart) {
-            launched = true;
-            started = true;
-          }
-        }
-        if (!cancelledBeforeStart) notifyHistoryListeners();
-        if (cancelledBeforeStart)
+        checkBeforeLaunch(canonical);
+        started = beginLaunch();
+        if (!started) {
           value = new CommandReport("Cancellation was requested before command start.", "", "");
-        else if (batch != null) {
-          batchValue = java.util.Objects.requireNonNull(batch.run(this));
-          if (!batchValue.children().stream()
-              .map(RenderBatch.Child::invocation)
-              .toList()
-              .equals(invocations)) {
-            batchValue = null;
-            throw new IllegalStateException("Batch result does not match previewed commands.");
-          }
+        } else if (batch != null) {
+          batchValue = runReviewedBatch();
         } else {
-          if (operation.equals("planGeneration")) {
-            try {
-              plannedDesign = DesignFingerprint.read(invocation.directory());
-            } catch (java.io.IOException | SecurityException unreadable) {
-              // The engine still reports its own input error; Studio cannot confirm this design.
-            }
-          }
+          if (operation.equals("planGeneration")) plannedDesign = designFingerprint();
           value = command.run(invocation);
           if (value == null) throw new IllegalStateException("Missing command report");
         }
-      } catch (java.io.IOException | SecurityException e) {
-        value =
-            new CommandReport(
-                started
-                    ? "Studio could not collect the command result: " + e
-                    : "Command was not started: " + e.getMessage(),
-                "",
-                "",
-                started ? ProcessRunner.Lifecycle.unknown() : ProcessRunner.Lifecycle.notLaunched(),
-                null,
-                started
-                    ? "Studio could not read the command result."
-                    : "The command did not start.");
-      } catch (Throwable e) {
-        value =
-            new CommandReport(
-                started
-                    ? "Studio could not collect the command result; local effects are uncertain. "
-                        + "Inspect local files before retrying. "
-                        + e
-                    : "Command was not started: " + e,
-                "",
-                "",
-                started ? ProcessRunner.Lifecycle.unknown() : ProcessRunner.Lifecycle.notLaunched(),
-                null,
-                started
-                    ? "Studio could not read the command result. Some files may already have changed."
-                    : "The command did not start.");
+      } catch (IOException | SecurityException failure) {
+        value = commandFailure(failure, started, false);
+      } catch (Throwable failure) {
+        value = commandFailure(failure, started, true);
       } finally {
         if (pending) ownership.end();
         if (alarm != null) alarm.cancel(false);
         if (timer != null) timer.shutdownNow();
       }
-      SiteState.Planned confirmed = null;
-      if (plannedDesign != null
-          && !cancellationRequested()
-          && !deadlineReached()
-          && value != null
-          && !value.lifecycle().releaseBlocked()
-          && value.observation() instanceof CommandReport.Plan plan
-          && plan.result() instanceof org.assemblyengine.studio.cli.PlanEvents.Finished finished) {
-        try {
-          if (plannedDesign.equals(DesignFingerprint.read(invocation.directory())))
-            confirmed =
-                new SiteState.Planned(
-                    finished.planId(),
-                    plannedDesign,
-                    System.currentTimeMillis(),
-                    namedFile(invocation.arguments(), "--snapshot"),
-                    namedFile(invocation.arguments(), "--registry"));
-        } catch (java.io.IOException | SecurityException unreadable) {
-          // A changed or unreadable design cannot be confirmed as the design the engine planned.
-        }
-      }
-      if (reconciliation != null) {
-        var observed = value;
-        List<Runnable> callbacks;
-        synchronized (this) {
-          reconciling = true;
-          callbacks = List.copyOf(listeners);
-        }
-        notifyListeners(callbacks);
-        try {
-          value =
-              java.util.Objects.requireNonNull(
-                  reconciliation.apply(observed).toCompletableFuture().join());
-          if (!value.lifecycle().equals(observed.lifecycle())
-              || !value.stdout().equals(observed.stdout())
-              || !value.stderr().equals(observed.stderr()))
-            throw new IllegalStateException("Updating editors changed the saved command result.");
-          if (!value.lifecycle().releaseBlocked()) reservedClaim.release();
-        } catch (Throwable failure) {
-          synchronized (this) {
-            reconciliationBlocked = true;
-          }
-          value =
-              new CommandReport(
-                  observed.summary()
-                      + "\nOpen editors could not be updated. This site stays blocked: "
-                      + failure,
-                  observed.stdout(),
-                  observed.stderr(),
-                  observed.lifecycle());
-        }
-      }
+
+      finishExecution(lease, started, plannedDesign, value, batchValue);
+    }
+
+    /// Reconcile editor content while the site is still owned. A command whose process may still be
+    /// running must keep the lease even after its report reaches history.
+    private void finishExecution(
+        SiteCommandOwnership.Lease lease,
+        boolean started,
+        String plannedDesign,
+        CommandReport value,
+        RenderBatch.Result batchValue) {
+      var confirmed = confirmPlan(plannedDesign, value);
+      if (reconciliation != null) value = reconcile(value);
       if (preflight != null && batchValue == null && !started) {
         batchValue =
             new RenderBatch.Result(
@@ -593,6 +502,126 @@ public final class LocalCommandRuns {
       if (lease != null
           && (value == null || !value.lifecycle().releaseBlocked())
           && (batchValue == null || !batchValue.releaseBlocked())) lease.release();
+      publishResult(value, batchValue, confirmed);
+    }
+
+    private void checkBeforeLaunch(Path canonical) throws IOException {
+      if (!canonical.equals(ownership.resolve(invocation.directory())))
+        throw new IOException("Site location changed.");
+      if (preflight != null) {
+        synchronized (this) {
+          if (cancellation)
+            throw new IOException("Cancellation was requested before command start.");
+        }
+        String refusal = preflight.get();
+        if (refusal != null) throw new IOException(refusal);
+      }
+    }
+
+    /// The cancellation path uses the same monitor to decide whether to signal a running process.
+    private boolean beginLaunch() {
+      synchronized (this) {
+        if (cancellation) return false;
+        launched = true;
+      }
+      notifyHistoryListeners();
+      return true;
+    }
+
+    private RenderBatch.Result runReviewedBatch() {
+      var result = Objects.requireNonNull(batch.run(this));
+      if (!result.children().stream()
+          .map(RenderBatch.Child::invocation)
+          .toList()
+          .equals(invocations))
+        throw new IllegalStateException("Batch result does not match previewed commands.");
+      return result;
+    }
+
+    private String designFingerprint() {
+      try {
+        return DesignFingerprint.read(invocation.directory());
+      } catch (IOException | SecurityException unreadable) {
+        // Engine can still diagnose unreadable inputs, but Studio cannot confirm their identity.
+        return null;
+      }
+    }
+
+    private static CommandReport commandFailure(
+        Throwable failure, boolean started, boolean unexpected) {
+      if (!started) {
+        var reason = unexpected ? failure.toString() : failure.getMessage();
+        return new CommandReport(
+            "Command was not started: " + reason,
+            "",
+            "",
+            ProcessRunner.Lifecycle.notLaunched(),
+            null,
+            "The command did not start.");
+      }
+      var summary =
+          unexpected
+              ? "Studio could not collect the command result; local effects are uncertain. "
+                  + "Inspect local files before retrying. "
+              : "Studio could not collect the command result: ";
+      var detail =
+          unexpected
+              ? "Studio could not read the command result. Some files may already have changed."
+              : "Studio could not read the command result.";
+      return new CommandReport(
+          summary + failure, "", "", ProcessRunner.Lifecycle.unknown(), null, detail);
+    }
+
+    private SiteState.Planned confirmPlan(String plannedDesign, CommandReport value) {
+      if (plannedDesign == null
+          || cancellationRequested()
+          || deadlineReached()
+          || value == null
+          || value.lifecycle().releaseBlocked()
+          || !(value.observation() instanceof CommandReport.Plan plan)
+          || !(plan.result() instanceof PlanEvents.Finished finished)) return null;
+      // Edits can continue while Engine plans. Only bind an unchanged design to this result.
+      if (!plannedDesign.equals(designFingerprint())) return null;
+      return new SiteState.Planned(
+          finished.planId(),
+          plannedDesign,
+          System.currentTimeMillis(),
+          namedFile(invocation.arguments(), "--snapshot"),
+          namedFile(invocation.arguments(), "--registry"));
+    }
+
+    private CommandReport reconcile(CommandReport observed) {
+      List<Runnable> callbacks;
+      synchronized (this) {
+        reconciling = true;
+        callbacks = List.copyOf(listeners);
+      }
+      notifyListeners(callbacks);
+      try {
+        var value =
+            Objects.requireNonNull(reconciliation.apply(observed).toCompletableFuture().join());
+        if (!value.lifecycle().equals(observed.lifecycle())
+            || !value.stdout().equals(observed.stdout())
+            || !value.stderr().equals(observed.stderr()))
+          throw new IllegalStateException("Updating editors changed the saved command result.");
+        if (!value.lifecycle().releaseBlocked()) reservedClaim.release();
+        return value;
+      } catch (Throwable failure) {
+        synchronized (this) {
+          reconciliationBlocked = true;
+        }
+        return new CommandReport(
+            observed.summary()
+                + "\nOpen editors could not be updated. This site stays blocked: "
+                + failure,
+            observed.stdout(),
+            observed.stderr(),
+            observed.lifecycle());
+      }
+    }
+
+    private void publishResult(
+        CommandReport value, RenderBatch.Result batchValue, SiteState.Planned confirmed) {
       List<Runnable> callbacks;
       synchronized (this) {
         report = value;
@@ -617,9 +646,9 @@ public final class LocalCommandRuns {
 
   synchronized Entry submit(
       String operation, Invocation invocation, LocalCommandPanel.Run command, int timeoutMillis) {
-    java.util.Objects.requireNonNull(operation);
-    java.util.Objects.requireNonNull(invocation);
-    java.util.Objects.requireNonNull(command);
+    Objects.requireNonNull(operation);
+    Objects.requireNonNull(invocation);
+    Objects.requireNonNull(command);
     return submitEntry(new Entry(operation, invocation, command), timeoutMillis);
   }
 
@@ -633,11 +662,11 @@ public final class LocalCommandRuns {
       java.util.function.Function<
               CommandReport, java.util.concurrent.CompletionStage<CommandReport>>
           reconciliation) {
-    java.util.Objects.requireNonNull(operation);
-    java.util.Objects.requireNonNull(invocation);
-    java.util.Objects.requireNonNull(command);
-    java.util.Objects.requireNonNull(canonical);
-    java.util.Objects.requireNonNull(reconciliation);
+    Objects.requireNonNull(operation);
+    Objects.requireNonNull(invocation);
+    Objects.requireNonNull(command);
+    Objects.requireNonNull(canonical);
+    Objects.requireNonNull(reconciliation);
     if (!ownership.owns(lease, canonical))
       throw new IllegalArgumentException("The reservation must own this site.");
     var entry = new Entry(operation, invocation, command);
@@ -659,9 +688,9 @@ public final class LocalCommandRuns {
       BatchRun batch,
       int timeoutMillis,
       Supplier<String> preflight) {
-    java.util.Objects.requireNonNull(operation);
-    java.util.Objects.requireNonNull(batch);
-    java.util.Objects.requireNonNull(preflight);
+    Objects.requireNonNull(operation);
+    Objects.requireNonNull(batch);
+    Objects.requireNonNull(preflight);
     var frozen = List.copyOf(invocations);
     if (operation.equals("fetchWorld")) org.assemblyengine.studio.cli.FetchWorld.validate(frozen);
     else new RenderBatch(frozen);
@@ -807,7 +836,7 @@ public final class LocalCommandRuns {
         switch (report.observation()) {
           case CommandReport.Plan p ->
               switch (p.result()) {
-                case org.assemblyengine.studio.cli.PlanEvents.Finished f -> f.findings().size();
+                case PlanEvents.Finished f -> f.findings().size();
                 case org.assemblyengine.studio.cli.PlanEvents.Refused f -> f.findings().size();
                 default -> 0;
               };

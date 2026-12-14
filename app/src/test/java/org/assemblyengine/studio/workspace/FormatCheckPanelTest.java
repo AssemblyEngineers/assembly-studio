@@ -32,11 +32,17 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class FormatCheckPanelTest {
   @TempDir Path temporary;
+
+  @BeforeEach
+  void installTheme() throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
+  }
 
   @Test
   void requiresAnExplicitRunAndCapturesExactInvocationAndSite() throws Exception {

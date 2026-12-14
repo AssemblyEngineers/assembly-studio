@@ -50,9 +50,7 @@ class StatusBarTest {
     });
   }
 
-  /// Journey 13: "Render finished" said where the views show, and was gone a few seconds later. A
-  /// command's result whose form has closed stays until another message replaces it or the builder
-  /// dismisses it; a short outcome still leaves by itself.
+  /// A result must outlive the command form so the builder can still find the output.
   @Test
   void aCommandsResultStaysUntilReplacedOrDismissed() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
@@ -73,9 +71,7 @@ class StatusBarTest {
     });
   }
 
-  /// Review of journey 13: a kept result outranked every problem, so a site watcher that failed
-  /// after "Render finished" never showed. A problem shows ahead of the result while it holds, with
-  /// its action, and the result is back once it clears.
+  /// A new problem takes precedence over a kept result until the problem clears.
   @Test
   void aProblemShowsAheadOfAKeptResult() throws Exception {
     SwingUtilities.invokeAndWait(() -> {

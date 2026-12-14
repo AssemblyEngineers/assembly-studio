@@ -2,25 +2,55 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.HeadlessException;
 import java.awt.KeyboardFocusManager;
+import java.awt.Rectangle;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.function.ToIntFunction;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import javax.swing.AbstractAction;
+import javax.swing.BoxLayout;
+import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
 import javax.swing.JPanel;
+import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPalette;
@@ -29,24 +59,38 @@ import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.SiteFiles;
+import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.FetchSnapshot;
+import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.contracts.DesignFiles;
+import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoScene;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.diff.DiffView;
+import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor.FindingMark;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.lifecycle.BackgroundRead;
+import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -55,7 +99,10 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.DesignAddress;
 import org.assemblyengine.studio.shapes.ElementShapes;
@@ -64,6 +111,7 @@ import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.FilePickers;
@@ -72,9 +120,11 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.ProblemDetails;
+import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.RecordedScene;
 import org.assemblyengine.studio.view3d.SliceSource;
@@ -90,8 +140,7 @@ import org.assemblyengine.studio.view3d.ViewMode;
 /// the parts (the language server's changes, the editor's caret and the preview's selection) and
 /// runs every action id the menus, the palette and the toolbar send it.
 public final class WorkspaceView extends StudioPanel implements ActionContext {
-  static java.util.function.BiFunction<PaneRegistry, WorkspaceView, DockHost> hostFactory =
-      DockHost::create;
+  static BiFunction<PaneRegistry, WorkspaceView, DockHost> hostFactory = DockHost::create;
 
   Path blockListFile() {
     var registry = usedInputs().registry();
@@ -153,7 +202,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       (site, preferences, runs, mode, plan) -> {
         var pending =
             new Runnable() {
-              private javax.swing.JDialog dialog;
+              private JDialog dialog;
               private boolean closed;
 
               void open(CommandDefaults defaults) {
@@ -199,7 +248,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         return pending;
       };
   private Runnable closeMutationReview = () -> {};
-  private javax.swing.JDialog mutationDialog;
+  private JDialog mutationDialog;
   // The form in that dialog, which is told when the site's files change. A closed one ignores it.
   private MutationPanel mutationForm;
   // The engine every command of this window runs with. A demo site has none and looks for none.
@@ -216,8 +265,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final FormatSession formatSession;
   // Read off the event thread too, as when Review starts a second engine.
   private volatile boolean disposed;
-  private final java.util.concurrent.atomic.AtomicBoolean serverUpdateQueued =
-      new java.util.concurrent.atomic.AtomicBoolean();
+  private final AtomicBoolean serverUpdateQueued = new AtomicBoolean();
   private final ExtensionWorkspace extensions;
   private KitPanes kitPanes;
   private final JPanel extensionNotices = new StudioPanel();
@@ -226,8 +274,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// second site never sees the first one's actions.
   private final SiteActions siteActions = new SiteActions();
 
-  private javax.swing.JDialog languageDialog;
-  private final java.util.List<CloseRequest> pendingCloseRequests = new java.util.ArrayList<>();
+  private JDialog languageDialog;
+  private final List<CloseRequest> pendingCloseRequests = new ArrayList<>();
 
   private final class CloseRequest {
     private final Runnable accepted;
@@ -247,13 +295,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  private javax.swing.SwingWorker<DemoSite.Listing, Void> fileRefresh;
+  private SwingWorker<DemoSite.Listing, Void> fileRefresh;
   private long fileRefreshGeneration;
-  private java.util.function.Supplier<DemoSite.Listing> fileDiscovery;
+  private Supplier<DemoSite.Listing> fileDiscovery;
   private Runnable fileRefreshFinished = () -> {};
-  private java.util.function.ToIntFunction<Path> reloadDecision = this::askReloadDecision;
-  private java.util.function.ToIntFunction<Path> conflictDecision = this::askConflictDecision;
-  private java.util.function.IntSupplier closeDecision;
+  private ToIntFunction<Path> reloadDecision = this::askReloadDecision;
+  private ToIntFunction<Path> conflictDecision = this::askConflictDecision;
+  private IntSupplier closeDecision;
   private java.util.function.BiConsumer<EditorPanel.SaveOutcome, Boolean> saveFailureReporter =
       this::showSaveFailure;
   private Consumer<EditorPanel.SaveOutcome> reloadFailureReporter = this::showReloadFailure;
@@ -281,11 +329,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private SiteServerChoice serverChoice;
   // The window's bounds and the screens, read when the site's state is saved; null until the
   // window has been placed, so a window that never opened saves no place for its site.
-  private java.util.function.Supplier<java.awt.Rectangle> windowBounds;
-  private java.util.function.Supplier<List<WindowPlacement.Screen>> screens;
+  private Supplier<Rectangle> windowBounds;
+  private Supplier<List<WindowPlacement.Screen>> screens;
   private long lastPlanConfirmationEntry;
   // Fetches whose stored files the engine has been told about, or that ended before this window.
-  private final Set<Long> followedFetches = new java.util.HashSet<>();
+  private final Set<Long> followedFetches = new HashSet<>();
   private SiteArtifacts.Snapshot siteArtifacts = new SiteArtifacts.Snapshot(List.of(), List.of());
   private final Set<String> verifiedExtensionReceipts = ConcurrentHashMap.newKeySet();
   private Map<String, ArtifactDate> artifactDates = Map.of();
@@ -295,7 +343,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private Runnable unsubscribeMutations = () -> {};
   private Runnable unsubscribeOperations = () -> {};
   private final Runnable localHistoryChanged = this::commandsChanged;
-  private javax.swing.SwingWorker<ArtifactState, Void> artifactRefresh;
+  private SwingWorker<ArtifactState, Void> artifactRefresh;
   private long artifactGeneration;
 
   /// The plan the status bar's kept result names, so the result is taken back once the plan is
@@ -305,25 +353,22 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   ///   the plan, so only a later read says what became of it
   /// @param modified when the plan was written, from the first read after the result, or null
   /// @param plans the site's plans in that read, or null before it
-  private record PlanResult(
-      String plan, long after, java.time.Instant modified, Set<String> plans) {
+  private record PlanResult(String plan, long after, Instant modified, Set<String> plans) {
     String key() {
       return "plan " + plan;
     }
   }
 
   private PlanResult planResult;
-  private javax.swing.SwingWorker<PlanDisplay, Void> planRefresh;
-  private javax.swing.SwingWorker<ReceiptInspection.Result, Void> receiptRefresh;
+  private SwingWorker<PlanDisplay, Void> planRefresh;
+  private SwingWorker<ReceiptInspection.Result, Void> receiptRefresh;
   private long planGeneration;
   private long receiptGeneration;
 
-  private record PlanDisplay(
-      PlanInspection.Result plan, java.time.Instant modified, String record) {}
+  private record PlanDisplay(PlanInspection.Result plan, Instant modified, String record) {}
 
   /// What the manifest of the plan in the Plan pane records it was made from.
-  private record PlanSnapshot(
-      String plan, java.time.Instant modified, String snapshot, String registry) {}
+  private record PlanSnapshot(String plan, Instant modified, String snapshot, String registry) {}
 
   private PlanSnapshot planSnapshot;
 
@@ -333,21 +378,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       CommandFlow.Facts facts,
       DemoSite.Listing designs,
       List<String> components,
-      java.util.Optional<SnapshotExtent.SiteBounds> bounds,
+      Optional<SnapshotExtent.SiteBounds> bounds,
       // The dates to save, worked out here since a receipt's identity reads its request file.
       Map<String, SiteState.Dated> remember,
       // The game tick of each world snapshot a plan was made from, by its digest.
       Map<String, SiteArtifacts.SnapshotFacts> ticks) {}
 
   private final View3dPane view3d;
-  private final org.assemblyengine.studio.view3d.HandleLayer handles;
+  private final HandleLayer handles;
   private final ToolPanel tools;
   private long solveOwnerRequest;
   private List<LanguageServer.Element> solveOwners = List.of();
   // Whether the Inspector found that the selected element declares no solve of its own.
   private boolean selectedHasNoSolve;
   // The run widget's standing for the selected element, whose Solve a Review out of date offers.
-  private org.assemblyengine.studio.api.Contributions.SolveStatus shownSolve;
+  private Contributions.SolveStatus shownSolve;
   // What Solve targets while no element is selected: the last element selected in this window that
   // has a solve, as a run configuration stays after the editor moves on.
   private SolveTarget solveTarget;
@@ -379,20 +424,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final RunLog runLog = new RunLog();
   private final RunPane runPane = new RunPane(runLog);
   private final DockHost dock;
-  private javax.swing.JDialog standalonePlanDialog;
-  private javax.swing.JDialog comparisonDialog;
+  private JDialog standalonePlanDialog;
+  private JDialog comparisonDialog;
   private long renderRequest;
-  private javax.swing.JDialog formatCheckDialog;
-  private javax.swing.JDialog formatRewriteDialog;
-  private javax.swing.JDialog checkEvidenceDialog;
-  private javax.swing.JDialog serversDialog;
-  private javax.swing.JDialog recoveryDialog;
-  private javax.swing.JDialog fetchWorldDialog;
-  private javax.swing.JDialog applyDryRunDialog;
-  private javax.swing.JDialog planGenerationDialog;
-  private javax.swing.JDialog renderAllDialog;
-  private javax.swing.JDialog receiptNoteDialog;
-  private javax.swing.JDialog elementDialog;
+  private JDialog formatCheckDialog;
+  private JDialog formatRewriteDialog;
+  private JDialog checkEvidenceDialog;
+  private JDialog serversDialog;
+  private JDialog recoveryDialog;
+  private JDialog fetchWorldDialog;
+  private JDialog applyDryRunDialog;
+  private JDialog planGenerationDialog;
+  private JDialog renderAllDialog;
+  private JDialog receiptNoteDialog;
+  private JDialog elementDialog;
 
   public WorkspaceView(DemoSite site) {
     this(site, path -> {}, StudioTheme::switchTo);
@@ -539,10 +584,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       WorkspaceEngine engines,
       SiteMemory.Prepared siteMemory) {
     super(new BorderLayout());
-    this.operations = java.util.Objects.requireNonNull(operations);
+    this.operations = Objects.requireNonNull(operations);
     this.formatSession = operations.formatSession(mutationRuns.ownership());
-    this.localCommandRuns = java.util.Objects.requireNonNull(localCommandRuns);
-    this.mutationRuns = java.util.Objects.requireNonNull(mutationRuns);
+    this.localCommandRuns = Objects.requireNonNull(localCommandRuns);
+    this.mutationRuns = Objects.requireNonNull(mutationRuns);
     this.preferences = preferences;
     this.openSite = openSite;
     this.changeTheme = changeTheme;
@@ -885,9 +930,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         selection,
         new org.assemblyengine.studio.serve.WorkspaceClient(
             site.isDemo()
-                ? new org.assemblyengine.studio.demo.RecordedServe(
-                    site.root().getParent().getParent().resolve("serve"))
-                : org.assemblyengine.studio.serve.ServeChannel.over(lsp)),
+                ? new RecordedServe(site.root().getParent().getParent().resolve("serve"))
+                : ServeChannel.over(lsp)),
         this::applyDesignEdit,
         this::run);
   }
@@ -900,11 +944,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector.onRecoveryNavigation(
         this::jumpTo,
         () -> editor.open(settingsFile),
-        () -> java.nio.file.Files.isRegularFile(site.root().resolve(settingsFile)));
+        () -> Files.isRegularFile(site.root().resolve(settingsFile)));
   }
 
-  private org.assemblyengine.studio.view3d.HandleLayer createDesignHandles() {
-    return new org.assemblyengine.studio.view3d.HandleLayer(
+  private HandleLayer createDesignHandles() {
+    return new HandleLayer(
         view3d,
         shapes,
         path ->
@@ -918,9 +962,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return new ToolPanel(
         lsp,
         site.isDemo()
-            ? new org.assemblyengine.studio.demo.RecordedServe(
-                site.root().getParent().getParent().resolve("serve"))
-            : org.assemblyengine.studio.serve.ServeChannel.over(lsp),
+            ? new RecordedServe(site.root().getParent().getParent().resolve("serve"))
+            : ServeChannel.over(lsp),
         siteActions,
         this,
         view3d,
@@ -937,10 +980,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 drawingHistoryName(),
                 outcome ->
                     done.accept(
-                        outcome
-                                instanceof
-                                org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused
-                                    refused
+                        outcome instanceof WorkspaceEditApplier.Refused refused
                             ? refused.message()
                             : null)));
   }
@@ -957,8 +997,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector.onPickReference((picked, cancelled) -> {
       var names =
           lsp.elements().stream()
-              .map(org.assemblyengine.studio.lsp.LanguageServer.Element::name)
-              .collect(java.util.stream.Collectors.toUnmodifiableSet());
+              .map(LanguageServer.Element::name)
+              .collect(Collectors.toUnmodifiableSet());
       return view3d.pickElement("Pick an element.", names::contains, picked, cancelled);
     });
     inspector.elementPictures(this::elementPictures);
@@ -992,8 +1032,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     tools.externalJobWaits(this::solveWaitsForCheck);
     tools.activeFile(() -> {
       var file = editor.currentFile();
-      if (file == null || !org.assemblyengine.studio.contracts.DesignFiles.acceptsElements(file))
-        file = lastElementDesignFile;
+      if (file == null || !DesignFiles.acceptsElements(file)) file = lastElementDesignFile;
       // Engine paths use forward slashes on every platform.
       return file == null
           ? null
@@ -1146,8 +1185,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     view3d.previewTools(dock.previewTools(toolbar));
     var header = new StudioPanel(new BorderLayout());
     header.add(toolbar, BorderLayout.NORTH);
-    extensionNotices.setLayout(
-        new javax.swing.BoxLayout(extensionNotices, javax.swing.BoxLayout.Y_AXIS));
+    extensionNotices.setLayout(new BoxLayout(extensionNotices, BoxLayout.Y_AXIS));
     StudioTheme.bg(extensionNotices, "warning-bg");
     extensionNotices.setVisible(false);
     FocusReturn.install(extensionNotices);
@@ -1249,14 +1287,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 unsubscribeArtifacts = opened.onChange(this::siteFilesChanged);
               }
             });
-          } catch (java.io.IOException failure) {
+          } catch (IOException failure) {
             SwingUtilities.invokeLater(() -> artifactWatchFailed(failure));
           }
         });
   }
 
-  org.assemblyengine.studio.api.Jobs.OwnedJob startExtensionJob(
-      ExtensionJobs jobs, org.assemblyengine.studio.api.Jobs.Request request) {
+  Jobs.OwnedJob startExtensionJob(ExtensionJobs jobs, Jobs.Request request) {
     var started = jobs.start(request);
     proposals.solveStarted();
     return started;
@@ -1309,7 +1346,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             agentFindings.stream()
                 .map(f -> f.severity() + " " + f.code() + " " + f.place() + ": " + f.message())
                 .toList(),
-            org.assemblyengine.studio.proposal.Annotations.file(site.root()).toString(),
+            Annotations.file(site.root()).toString(),
             // A fetch stores several snapshots, such as the whole site and its tiles. The agent is
             // told the one the site uses, so a plan it makes is made from what Studio checks.
             used.snapshot(),
@@ -1321,7 +1358,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private SiteState.Tabs existing(SiteState.Tabs saved) {
     var open =
         saved.open().stream()
-            .filter(tab -> java.nio.file.Files.isRegularFile(site.root().resolve(tab.file())))
+            .filter(tab -> Files.isRegularFile(site.root().resolve(tab.file())))
             .toList();
     return new SiteState.Tabs(open, saved.active());
   }
@@ -1497,15 +1534,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Where this site's window opens on `available` screens: where it last was, kept on the screen
   /// it was on, or null for the default placement when it has no saved place or that screen is
   /// gone.
-  java.awt.Rectangle savedWindowBounds(List<WindowPlacement.Screen> available) {
+  Rectangle savedWindowBounds(List<WindowPlacement.Screen> available) {
     return memory == null ? null : WindowPlacement.restored(memory.saved().window(), available);
   }
 
   /// From now on the site's state saves where the window is: `bounds` reads the window's bounds, or
   /// null while it has none to keep, such as while minimized, and `available` the screens.
-  void windowPlaced(
-      java.util.function.Supplier<java.awt.Rectangle> bounds,
-      java.util.function.Supplier<List<WindowPlacement.Screen>> available) {
+  void windowPlaced(Supplier<Rectangle> bounds, Supplier<List<WindowPlacement.Screen>> available) {
     windowBounds = bounds;
     screens = available;
     windowChanged();
@@ -1547,47 +1582,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// live source elements.
   private void linkSelection() {
     editor.onSelectedFileChanged(file -> {
-      if (file != null && org.assemblyengine.studio.contracts.DesignFiles.acceptsElements(file))
-        lastElementDesignFile = file;
+      if (file != null && DesignFiles.acceptsElements(file)) lastElementDesignFile = file;
       if (selection.current() == null) tree.selectFile(file);
       syncInlineFinding();
     });
-    editor.onElementAtCaret(name -> {
-      if (preview.isPlanShowing()) return;
-      var file = editor.currentFile();
-      if (siteSelectionToRestore != null) {
-        var saved = siteCaretToRestore;
-        if (editor.restoring()
-            || saved != null
-                && Path.of(saved.file()).equals(file)
-                && saved.line() == editor.caretLine()
-                && saved.column() == editor.caretColumn()) return;
-        siteSelectionToRestore = null;
-      }
-      if (name == null && file != null) name = tree.declarationAt(file, editor.caretLine() - 1);
-      // Keep the selection while editing its source if the retained element ranges cannot
-      // locate the caret. A different file or a closed tab is not a source repair.
-      if (name == null && file != null && file.equals(selection.file()) && sourceUnsettled(file))
-        return;
-      selection.select(name, name == null ? null : file);
-    });
-    selection.onChange(name -> {
-      if (siteSelectionToRestore != null
-          && (!siteSelectionToRestore.element().equals(name)
-              || !Path.of(siteSelectionToRestore.file()).equals(selection.file())))
-        siteSelectionToRestore = null;
-      if (memory != null) memory.changed();
-      clearSolveOwners();
-      shapes.clear();
-      var extent =
-          lsp.elements().stream()
-              .filter(e -> e.name().equals(name))
-              .map(LanguageServer.Element::box)
-              .filter(java.util.Objects::nonNull)
-              .findFirst()
-              .orElse(null);
-      view3d.selectElement(name, extent);
-    });
+    editor.onElementAtCaret(this::followCaret);
+    selection.onChange(this::showSelectedElement);
     selection.onChange(
         name -> tree.selectElement(name, name == null ? editor.currentFile() : selection.file()));
     view3d.onElementPick(name -> {
@@ -1599,6 +1599,44 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // Scene picks follow the same selection path as slice picks.
     if (localScene != null) localScene.bindSelection(selection, this::revealSelectedElement);
     selection.forExtension(lsp).listen(unused -> syncNeedsSolve());
+  }
+
+  private void followCaret(String name) {
+    if (preview.isPlanShowing()) return;
+    var file = editor.currentFile();
+    if (siteSelectionToRestore != null) {
+      var saved = siteCaretToRestore;
+      if (editor.restoring()
+          || saved != null
+              && Path.of(saved.file()).equals(file)
+              && saved.line() == editor.caretLine()
+              && saved.column() == editor.caretColumn()) return;
+      siteSelectionToRestore = null;
+    }
+    if (name == null && file != null) name = tree.declarationAt(file, editor.caretLine() - 1);
+    // Keep the selection while editing its source if the retained element ranges cannot
+    // locate the caret. A different file or a closed tab is not a source repair.
+    if (name == null && file != null && file.equals(selection.file()) && sourceUnsettled(file))
+      return;
+    selection.select(name, name == null ? null : file);
+  }
+
+  private void showSelectedElement(String name) {
+    if (siteSelectionToRestore != null
+        && (!siteSelectionToRestore.element().equals(name)
+            || !Path.of(siteSelectionToRestore.file()).equals(selection.file())))
+      siteSelectionToRestore = null;
+    if (memory != null) memory.changed();
+    clearSolveOwners();
+    shapes.clear();
+    var extent =
+        lsp.elements().stream()
+            .filter(e -> e.name().equals(name))
+            .map(LanguageServer.Element::box)
+            .filter(Objects::nonNull)
+            .findFirst()
+            .orElse(null);
+    view3d.selectElement(name, extent);
   }
 
   private void revealSelectedElement(String name) {
@@ -1628,7 +1666,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   @Override
-  public boolean isTextEditLocked(java.awt.Component focused) {
+  public boolean isTextEditLocked(Component focused) {
     var selected = editor.selectedEditor();
     return selected != null && selected.area() == focused && editor.isBusy();
   }
@@ -1679,7 +1717,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       editor.setSoftWrap(enabled);
       status.clearProblem("view.soft-wrap-source");
       arrangementChanged();
-    } catch (java.io.IOException failure) {
+    } catch (IOException failure) {
       showWorkspaceProblem(
           "view.soft-wrap-source",
           "Wrap source text",
@@ -1693,7 +1731,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     try {
       preferences.setReopenSitesAtStartup(!preferences.reopenSitesAtStartup());
       arrangementChanged();
-    } catch (java.io.IOException failure) {
+    } catch (IOException failure) {
       showWorkspaceProblem(
           "app.reopen-sites",
           "Reopen sites at startup",
@@ -1707,10 +1745,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var store = LayoutStore.forSite(preferences, site.root(), site.name());
     if (store.file() == null) return;
     var original = dock.sizes();
-    new org.assemblyengine.studio.lifecycle.BackgroundRead<>(
-            org.assemblyengine.studio.lifecycle.BackgroundRead.readers(),
-            java.time.Duration.ofSeconds(10),
-            store::readSizes)
+    new BackgroundRead<>(BackgroundRead.readers(), Duration.ofSeconds(10), store::readSizes)
         .result()
         .whenCompleteAsync(
             (sizes, failure) -> {
@@ -1850,10 +1885,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private static String newDesignFileFolder(Path folder) {
     if (folder == null) return "";
     var prefix = folder.toString().replace('\\', '/') + "/";
-    return org.assemblyengine.studio.documents.NewDesignFile.spelled(prefix + "name")
-            instanceof org.assemblyengine.studio.documents.NewDesignFile.Accepted
-        ? prefix
-        : "";
+    return NewDesignFile.spelled(prefix + "name") instanceof NewDesignFile.Accepted ? prefix : "";
   }
 
   /// Asks for the name of a new design file, creates it empty and opens it.
@@ -1872,13 +1904,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           var path = site.root().resolve(file);
           try {
             // Only the empty file just made is filled; one that gained text meanwhile is kept.
-            if (java.nio.file.Files.size(path) == 0)
-              java.nio.file.Files.writeString(
+            if (Files.size(path) == 0)
+              Files.writeString(
                   path,
                   exampleDesign(
                       SnapshotExtent.readSiteBounds(site.root()).orElse(null), view3d::surface),
                   java.nio.file.StandardOpenOption.WRITE);
-          } catch (java.io.IOException unwritten) {
+          } catch (IOException unwritten) {
             status.message(
                 "Studio made " + file + " but couldn't add the example. Write a design there.");
           }
@@ -1890,8 +1922,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// 5 floor in the middle of the site, resting on the ground where the 3D view has the world: the
   /// bottom of the site bounds is usually far below where anyone builds.
   static String exampleDesign(
-      SnapshotExtent.SiteBounds bounds,
-      java.util.function.BiFunction<Long, Long, Integer> surface) {
+      SnapshotExtent.SiteBounds bounds, BiFunction<Long, Long, Integer> surface) {
     long x = 0, y = 0, z = 0, maxX = 4, maxZ = 4;
     if (bounds != null) {
       x = Math.max(bounds.min().x(), Math.floorDiv(bounds.min().x() + bounds.max().x(), 2) - 2);
@@ -1999,7 +2030,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   interface MoveBlockAsk {
     void ask(
         MoveBlockRequest request,
-        java.util.function.Supplier<String> blocked,
+        Supplier<String> blocked,
         NewDesignFileDialog.Io io,
         NewDesignFileDialog.Mover mover);
   }
@@ -2008,7 +2039,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void showMoveBlock(
       MoveBlockRequest request,
-      java.util.function.Supplier<String> blocked,
+      Supplier<String> blocked,
       NewDesignFileDialog.Io io,
       NewDesignFileDialog.Mover mover) {
     var dialog =
@@ -2055,8 +2086,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         saveUnsaved,
         () ->
             seen.checking()
-                || !java.util.Objects.equals(
-                    seen.version(), lsp.fileVersions().get(finding.file())),
+                || !Objects.equals(seen.version(), lsp.fileVersions().get(finding.file())),
         reason -> refused.accept("Studio didn't move the block. " + reason),
         reason -> notSaved[0] = reason,
         outcome -> {
@@ -2107,7 +2137,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   interface NewDesignFileAsk {
     void ask(
         String suggested,
-        java.util.function.Supplier<String> blocked,
+        Supplier<String> blocked,
         NewDesignFileDialog.Io io,
         Consumer<Path> created);
   }
@@ -2120,7 +2150,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void askNewDesignFile(
       String suggested,
-      java.util.function.Supplier<String> blocked,
+      Supplier<String> blocked,
       NewDesignFileDialog.Io io,
       Consumer<Path> created) {
     var dialog =
@@ -2167,12 +2197,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void copySitePath(Path path) {
     try {
-      java.awt.Toolkit.getDefaultToolkit()
+      Toolkit.getDefaultToolkit()
           .getSystemClipboard()
-          .setContents(new java.awt.datatransfer.StringSelection(path.toString()), null);
+          .setContents(new StringSelection(path.toString()), null);
       status.clearProblem("file.copy-relative-path");
       status("Relative path copied.");
-    } catch (java.awt.HeadlessException | IllegalStateException unavailable) {
+    } catch (HeadlessException | IllegalStateException unavailable) {
       status.problem(
           "file.copy-relative-path",
           "The clipboard is unavailable.",
@@ -2237,110 +2267,123 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void renameElement() {
     var target = renameTarget();
-    if (target == null) return;
-    var pending = new boolean[1];
-    var dialog =
-        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY) {
-          @Override
-          protected boolean canDismiss() {
-            return !pending[0];
-          }
-        };
-    var file = Path.of(target.path());
-    var field = new javax.swing.JTextField(target.name());
-    field.setName("messageInput");
-    field.selectAll();
-    var form = FormLayout.form().field("New name", field, " ");
-    var hint = form.hintAt(0, 0);
-    var diagnostics = new StudioPanel(new BorderLayout());
-    diagnostics.setOpaque(false);
-    diagnostics.setVisible(false);
-    form.full(diagnostics);
-    // Shown for the builder to run in the site folder. Studio does not run it from here.
-    var convert = new org.assemblyengine.studio.ui.CommandBlock("renameConvert");
-    convert.setVisible(false);
-    form.full(convert);
-    dialog
-        .heading("What should " + target.name() + " be named?")
-        .intro("Updates references and moves any saved solve files and files the element owns.")
-        .body(form)
-        .closeLabel("Cancel")
-        .initialFocus(field);
-    var rename = dialog.primary("Rename");
-    rename.setActionCommand("edit.rename-element");
-    var go = Buttons.secondary("Go to element…");
-    go.setActionCommand("go.element");
-    go.addActionListener(event -> {
-      dialog.dismiss();
-      SwingUtilities.invokeLater(() -> run("go.element"));
-    });
-    dialog.secondary(go);
-    Runnable refresh =
-        () -> {
-          if (disposed || pending[0]) return;
-          boolean checking = lsp.checkingDesign();
-          boolean changed =
-              !checking
-                  && (!site.designFiles().contains(file)
-                      || !sameDeclaration(target, renameTarget(target.name(), file)));
-          rename.setEnabled(!checking && !changed);
-          go.setVisible(changed && unavailableReason("go.element") == null);
-          hint.setText(
-              checking
-                  ? "The engine is still checking the design."
-                  : changed ? target.name() + " changed or was removed." : " ");
-          dialog.fit();
-        };
-    rename.addActionListener(event -> {
-      refresh.run();
+    if (target != null) new RenameDialog(target).open();
+  }
+
+  /// The declaration can disappear while the dialog is open. Recheck it before submitting and keep
+  /// the dialog alive until the editor has finished moving the owned files.
+  private final class RenameDialog extends DialogScaffold {
+    private final LanguageServer.Element target;
+    private final Path file;
+    private final JTextField field;
+    private final Prose hint;
+    private final StudioPanel diagnostics = new StudioPanel(new BorderLayout());
+    private final CommandBlock convert = new CommandBlock("renameConvert");
+    private final JButton rename;
+    private final JButton go = Buttons.secondary("Go to element…");
+    private boolean pending;
+
+    RenameDialog(LanguageServer.Element target) {
+      super(Width.COMPACT, Risk.ORDINARY);
+      this.target = target;
+      file = Path.of(target.path());
+      field = new JTextField(target.name());
+      field.setName("messageInput");
+      field.selectAll();
+      var form = FormLayout.form().field("New name", field, " ");
+      hint = form.hintAt(0, 0);
+      diagnostics.setOpaque(false);
+      diagnostics.setVisible(false);
+      form.full(diagnostics);
+      // A conversion command is shown for the builder to run in the site folder.
+      convert.setVisible(false);
+      form.full(convert);
+      heading("What should " + target.name() + " be named?")
+          .intro("Updates references and moves any saved solve files and files the element owns.")
+          .body(form)
+          .closeLabel("Cancel")
+          .initialFocus(field);
+      rename = primary("Rename");
+      rename.setActionCommand("edit.rename-element");
+      rename.addActionListener(event -> submitRename());
+      go.setActionCommand("go.element");
+      go.addActionListener(event -> {
+        dismiss();
+        SwingUtilities.invokeLater(() -> run("go.element"));
+      });
+      secondary(go);
+    }
+
+    @Override
+    protected boolean canDismiss() {
+      return !pending;
+    }
+
+    void open() {
+      var unsubscribe = lsp.onChange(() -> SwingUtilities.invokeLater(this::refreshTarget));
+      try {
+        refreshTarget();
+        showModal(WorkspaceView.this, "Rename element");
+      } finally {
+        unsubscribe.run();
+      }
+    }
+
+    private void refreshTarget() {
+      if (disposed || pending) return;
+      boolean checking = lsp.checkingDesign();
+      boolean changed =
+          !checking
+              && (!site.designFiles().contains(file)
+                  || !sameDeclaration(target, renameTarget(target.name(), file)));
+      rename.setEnabled(!checking && !changed);
+      go.setVisible(changed && unavailableReason("go.element") == null);
+      hint.setText(
+          checking
+              ? "The engine is still checking the design."
+              : changed ? target.name() + " changed or was removed." : " ");
+      fit();
+    }
+
+    private void submitRename() {
+      refreshTarget();
       if (!rename.isEnabled()) return;
       var problem = renameOperationUnavailableReason();
       if (problem != null) {
         hint.setText(problem);
-        dialog.fit();
+        fit();
         return;
       }
-      pending[0] = true;
+      pending = true;
       diagnostics.removeAll();
       diagnostics.setVisible(false);
       convert.setVisible(false);
       rename.setEnabled(false);
       field.setEditable(false);
-      dialog.closeButton().setEnabled(false);
-      editor.renameElement(
-          target,
-          field.getText(),
-          selection::select,
-          result -> {
-            pending[0] = false;
-            if (result == null) {
-              dialog.dismiss();
-              return;
-            }
-            field.setEditable(true);
-            dialog.closeButton().setEnabled(true);
-            refresh.run();
-            if (rename.isEnabled()) hint.setText(result.message());
-            if (result.command() != null) {
-              convert.show(result.command());
-              convert.setVisible(true);
-            }
-            if (result.details() != null) {
-              diagnostics.add(
-                  org.assemblyengine.studio.ui.ProblemDetails.disclosure(
-                      "renameElementDetails", result.details()));
-              diagnostics.setVisible(true);
-            }
-            dialog.fit();
-            field.requestFocusInWindow();
-          });
-    });
-    var unsubscribe = lsp.onChange(() -> SwingUtilities.invokeLater(refresh));
-    try {
-      refresh.run();
-      dialog.showModal(this, "Rename element");
-    } finally {
-      unsubscribe.run();
+      closeButton().setEnabled(false);
+      editor.renameElement(target, field.getText(), selection::select, this::finished);
+    }
+
+    private void finished(WorkspaceEditApplier.Refused result) {
+      pending = false;
+      if (result == null) {
+        dismiss();
+        return;
+      }
+      field.setEditable(true);
+      closeButton().setEnabled(true);
+      refreshTarget();
+      if (rename.isEnabled()) hint.setText(result.message());
+      if (result.command() != null) {
+        convert.show(result.command());
+        convert.setVisible(true);
+      }
+      if (result.details() != null) {
+        diagnostics.add(ProblemDetails.disclosure("renameElementDetails", result.details()));
+        diagnostics.setVisible(true);
+      }
+      fit();
+      field.requestFocusInWindow();
     }
   }
 
@@ -2421,24 +2464,24 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The names of the elements the engine has reported since the site opened, or null before its
   /// first current check of the design.
-  private java.util.Set<String> knownElements;
+  private Set<String> knownElements;
 
   /// The files that held errors when the site's elements were first taken, by site path. The engine
   /// leaves out elements it could not read, so those of such a file were there all along and are
   /// not new when it reports them; once it reports the file without errors, its later elements are.
-  private final java.util.Set<Path> unreadAtOpen = new java.util.HashSet<>();
+  private final Set<Path> unreadAtOpen = new HashSet<>();
 
   /// The element the last report placed at each file and first line, so a renamed element is known
   /// by where it is and what it is rather than taken for a new one.
-  private java.util.Map<String, Placed> elementPlaces = java.util.Map.of();
+  private Map<String, Placed> elementPlaces = Map.of();
 
   /// What an element is, apart from its name: a renamed element keeps all of it, while a new one
   /// written where a deleted one started, as the agent does when it replaces a block, differs.
   private record Placed(String name, String kind, String component, LanguageServer.Box box) {
     boolean renamed(LanguageServer.Element element) {
-      return java.util.Objects.equals(kind, element.kind())
-          && java.util.Objects.equals(component, element.component())
-          && java.util.Objects.equals(box, element.box());
+      return Objects.equals(kind, element.kind())
+          && Objects.equals(component, element.component())
+          && Objects.equals(box, element.box());
     }
   }
 
@@ -2454,72 +2497,77 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // The first names are taken from a check of the files as they are: a check that failed keeps
     // an older binding, and its elements would make every old element new when it passes.
     if (knownElements == null && !lsp.designCurrent()) return;
-    var boxes = new java.util.HashMap<String, SliceSource.Extent>();
-    var paths = new java.util.HashMap<String, String>();
-    var places = new java.util.HashMap<String, Placed>();
-    var placeOf = new java.util.HashMap<String, String>();
-    var reported = new java.util.HashMap<String, LanguageServer.Element>();
-    for (var element : lsp.elements()) {
-      var box = element.box();
-      boxes.put(
-          element.name(),
-          box == null
-              ? null
-              : new SliceSource.Extent(
-                  box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ()));
-      paths.put(element.name(), element.path());
-      String place = sitePath(element.path()) + ":" + element.first();
-      places.put(
-          place, new Placed(element.name(), element.kind(), element.component(), element.box()));
-      placeOf.put(element.name(), place);
-      reported.put(element.name(), element);
-    }
-    var erring = new java.util.HashSet<Path>();
+    var elements = new CheckedElements();
+    var erring = new HashSet<Path>();
     for (var finding : lsp.diagnostics())
       if (finding.error() && finding.file() != null) erring.add(sitePath(finding.file()));
     var before = elementPlaces;
-    elementPlaces = places;
+    elementPlaces = elements.places;
     if (knownElements == null) {
-      knownElements = new java.util.HashSet<>(boxes.keySet());
+      knownElements = new HashSet<>(elements.boxes.keySet());
       unreadAtOpen.addAll(erring);
       return;
     }
     if (view3d == null) return;
-    // A check that failed leaves the engine's last good one, whose elements may be of a file that
-    // is gone since, as Undo of Move block removes the file the block went to.
-    boolean current = lsp.designCurrent();
-    java.util.function.Predicate<String> gone =
-        name ->
-            paths.containsKey(name)
-                && !java.nio.file.Files.exists(
-                    sitePath(paths.get(name)), java.nio.file.LinkOption.NOFOLLOW_LINKS);
-    view3d.elementCells(boxes, current, gone);
-    for (var entry : boxes.entrySet()) {
-      String name = entry.getKey();
-      Path file = sitePath(paths.get(name));
-      // An older check's element from a file that is gone says nothing of where it is now, so it
-      // is neither taken as known nor as the block Move block moved: a check of the file it was
-      // renamed or moved to tells it as new. Review of journey 13: it was marked known first, and
-      // never named again.
-      if (!current && gone.test(name)) continue;
-      // A block Move block put in another file keeps its name, so it may be known already; it is
-      // new all the same once the engine reports it where it went, as it is to the builder. It is
-      // told once: a report from before the engine read the file again leaves it to the next.
-      boolean moved = file.equals(movedBlocks.get(name));
-      if (moved) movedBlocks.remove(name);
-      if (!knownElements.add(name) && !moved) continue;
-      // An element of a file the engine could not read at first was there all along.
-      if (!moved && unreadAtOpen.contains(file)) continue;
-      // The element that stood here before is gone and this is the same thing: it is renamed.
-      var was = before.get(placeOf.get(name));
-      if (!moved
-          && was != null
-          && !boxes.containsKey(was.name())
-          && was.renamed(reported.get(name))) continue;
-      view3d.newElement(name, entry.getValue());
-    }
+    elements.showChanges(before, lsp.designCurrent());
     // A file the engine now reads without errors has given every element it has.
     unreadAtOpen.retainAll(erring);
+  }
+
+  /// One engine reply indexed by name for geometry and by declaration for rename detection. A known
+  /// name can still move to another file, and a new name can be an existing element.
+  private final class CheckedElements {
+    private final Map<String, SliceSource.Extent> boxes = new HashMap<>();
+    private final Map<String, Placed> places = new HashMap<>();
+    private final Map<String, LanguageServer.Element> byName = new HashMap<>();
+
+    CheckedElements() {
+      for (var element : lsp.elements()) {
+        var box = element.box();
+        boxes.put(
+            element.name(),
+            box == null
+                ? null
+                : new SliceSource.Extent(
+                    box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ()));
+        places.put(
+            location(element),
+            new Placed(element.name(), element.kind(), element.component(), box));
+        byName.put(element.name(), element);
+      }
+    }
+
+    private String location(LanguageServer.Element element) {
+      return sitePath(element.path()) + ":" + element.first();
+    }
+
+    private boolean missingSource(String name) {
+      var element = byName.get(name);
+      return element != null
+          && !Files.exists(sitePath(element.path()), java.nio.file.LinkOption.NOFOLLOW_LINKS);
+    }
+
+    void showChanges(Map<String, Placed> before, boolean current) {
+      view3d.elementCells(boxes, current, this::missingSource);
+      for (var entry : boxes.entrySet()) {
+        String name = entry.getKey();
+        // A failed check can still describe a file that Undo removed. Wait for the
+        // replacement declaration before marking its name as seen.
+        if (!current && missingSource(name)) continue;
+        var element = byName.get(name);
+        Path file = sitePath(element.path());
+        boolean moved = file.equals(movedBlocks.get(name));
+        if (moved) movedBlocks.remove(name);
+        if (!knownElements.add(name) && !moved) continue;
+        if (!moved && unreadAtOpen.contains(file)) continue;
+        var previous = before.get(location(element));
+        if (!moved
+            && previous != null
+            && !boxes.containsKey(previous.name())
+            && previous.renamed(element)) continue;
+        view3d.newElement(name, entry.getValue());
+      }
+    }
   }
 
   /// The name the block a finding is in declares, read from its first line as the editor holds it,
@@ -2533,12 +2581,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return declared.find() ? declared.group(1) : null;
   }
 
-  private static final java.util.regex.Pattern BLOCK_HEAD =
-      java.util.regex.Pattern.compile("^\\s*[a-z_]+\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{");
+  private static final Pattern BLOCK_HEAD =
+      Pattern.compile("^\\s*[a-z_]+\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{");
 
   /// The blocks Move block moved that the engine has not yet reported where they went, by name,
   /// with the file each went to.
-  private final java.util.Map<String, Path> movedBlocks = new java.util.HashMap<>();
+  private final Map<String, Path> movedBlocks = new HashMap<>();
 
   /// A file as one path whether it is given from the site's folder or in full.
   private Path sitePath(String file) {
@@ -2643,7 +2691,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public org.assemblyengine.studio.api.Registration showProposalOverlay(
-        org.assemblyengine.studio.api.Viewport.Overlay overlay) {
+        Viewport.Overlay overlay) {
       return view3d.showProposalOverlay(overlay);
     }
 
@@ -2656,7 +2704,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
 
     @Override
-    public LanguageServer openReviewEngine(org.assemblyengine.studio.lsp.LanguageContext context) {
+    public LanguageServer openReviewEngine(LanguageContext context) {
       if (disposed || !EngineReadiness.accepts(lsp.state())) return null;
       return engines
           .current()
@@ -2721,7 +2769,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   // Null opens the real window; a test replaces it to see which page a command asks for.
-  private java.util.function.Consumer<SettingsDialog.Page> settingsOpener;
+  private Consumer<SettingsDialog.Page> settingsOpener;
 
   private void showSettings(SettingsDialog.Page page) {
     if (settingsOpener != null) {
@@ -2737,7 +2785,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Replaces what opens the Settings window, so a test can see which page a command asks for.
-  void configureSettings(java.util.function.Consumer<SettingsDialog.Page> opener) {
+  void configureSettings(Consumer<SettingsDialog.Page> opener) {
     settingsOpener = opener;
   }
 
@@ -2793,19 +2841,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : next.stream().filter(id -> !id.equals(CommandFlow.PLAN)).toList();
   }
 
+  private String applyWaitReason(String id) {
+    if (!nextCommands().contains(id)) return null;
+    var newest = commandFacts.newestPlan();
+    // Until its files are read, Apply cannot tell whether a plan changes any cells.
+    return readingPlan(newest) ? READING_PLAN : planPane.contentReason(newest);
+  }
+
   @Override
   public String toolbarWaitReason(String id) {
-    // A demo has no plan to make, and a site with no engine is sent to the engine's settings by
-    // the plan form: neither has a step that waits here.
-    // Apply keeps its place, disabled, for a plan whose files say it can't be applied, with the
-    // reason the Plan pane's Apply gives. It offered to apply 0 writes and 0 clears.
-    if (id.equals(CommandFlow.APPLY)) {
-      if (site.isDemo() || engines.current().isEmpty() || !nextCommands().contains(id)) return null;
-      var newest = commandFacts.newestPlan();
-      // Until its files are read, Apply can't say whether the plan has anything to apply.
-      return readingPlan(newest) ? READING_PLAN : planPane.contentReason(newest);
-    }
-    if (!id.equals(CommandFlow.PLAN) || site.isDemo() || engines.current().isEmpty()) return null;
+    if (site.isDemo() || engines.current().isEmpty()) return null;
+    if (id.equals(CommandFlow.APPLY)) return applyWaitReason(id);
+    if (!id.equals(CommandFlow.PLAN)) return null;
     if (nextCommands().contains(id)) {
       var missing = designCheckMissing();
       return missing != null ? missing : lsp.holdingBackErrors() ? checkBeforePlan() : null;
@@ -2855,13 +2902,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       "The engine stopped before it checked your last change. Edit the design to check it again.";
 
   private String checkBeforePlan() {
-    // A restarted engine that could not choose the stored files again checks the design with
-    // none, and a check of no files says nothing of the error typed over: it stays held, and
-    // waiting does nothing until the files are chosen. Journey 11 review.
+    // A check after restart cannot clear earlier errors until the engine has reopened
+    // all the saved inputs. Point to the missing choice before suggesting a retry.
     var refused = lsp.selectingSavedInputs() ? null : lsp.savedInputFailure().orElse(null);
     if (refused != null) return savedInputsBeforePlan(refused);
-    // With only some of them chosen again, as after choosing another snapshot in place of a
-    // refused one, no check speaks for the error either, however many run. Journey 12 review.
     var unchosen = lsp.unchosenSavedInput().orElse(null);
     if (unchosen != null) return unchosenBeforePlan(unchosen);
     if (lsp.checkingDesign()) return CHECK_BEFORE_PLAN;
@@ -2923,7 +2967,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private boolean sourceUnsettled(Path file) {
     if (lsp.elementsSnapshot().isEmpty()) return false;
     var path = file.toString().replace('\\', '/');
-    return !java.util.Objects.equals(lsp.fileVersions().get(path), lsp.elementVersions().get(path))
+    return !Objects.equals(lsp.fileVersions().get(path), lsp.elementVersions().get(path))
         || lsp.diagnostics().stream()
             .anyMatch(d -> d.file().equals(path) && SolveStanding.designError(d));
   }
@@ -2989,10 +3033,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         lsp.diagnostics().stream()
             .filter(d -> SolveStanding.of(d).direct())
             .map(LanguageServer.Diagnostic::namedPart)
-            .filter(java.util.Objects::nonNull)
+            .filter(Objects::nonNull)
             .distinct()
             .toList();
-    String step = org.assemblyengine.studio.cli.PlanEvents.solveNextStep(names);
+    String step = PlanEvents.solveNextStep(names);
     if (names.isEmpty()) status.message(step);
     else status.message(step, "solve.for-plan", "Solve", () -> solveForPlan(names));
   }
@@ -3022,11 +3066,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       String member, int row, String field) {
     if (extensions == null || selection.current() == null) return null;
     var address =
-        new org.assemblyengine.studio.api.Jobs.Subject(
+        new Jobs.Subject(
             selection.current(),
             member,
-            row < 0 ? java.util.OptionalInt.empty() : java.util.OptionalInt.of(row),
-            java.util.Optional.ofNullable(field));
+            row < 0 ? OptionalInt.empty() : OptionalInt.of(row),
+            Optional.ofNullable(field));
     return extensions.levelReach(selectedComponent(), address);
   }
 
@@ -3078,7 +3122,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (view3d == null || lsp == null || site.isDemo()) return;
     view3d.designFacts(
         DesignState.site(lsp, PreviewData.updating(lsp))
-            .withStop(extensions == null ? java.util.Optional.empty() : extensions.anyStop())
+            .withStop(extensions == null ? Optional.empty() : extensions.anyStop())
             .withReview(proposals != null && proposals.isOpen())
             .withDrawingTools(toolbar != null && toolbar.hasDrawingTools()));
   }
@@ -3095,8 +3139,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     else if (solve == null) blocked = idleSolveReason();
     else
       blocked =
-          solve.state() == org.assemblyengine.studio.api.Contributions.SolveStanding.UNAVAILABLE
-                  && solve.solveAction().isEmpty()
+          solve.state() == Contributions.SolveStanding.UNAVAILABLE && solve.solveAction().isEmpty()
               ? new DesignState(DesignState.site(lsp, false)).runReason().orElse(null)
               : null;
     shownSolve = solve;
@@ -3104,7 +3147,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         solve, blocked, solveWaitsForCheck(), target == null ? null : target.name());
     if (localScene != null) localScene.solveStatus(solve);
     view3d.cellRoleNames(
-        extensions == null ? java.util.Map.of() : extensions.cellRoleNames(selectedComponent()));
+        extensions == null ? Map.of() : extensions.cellRoleNames(selectedComponent()));
     runPendingSolve(solve);
   }
 
@@ -3157,9 +3200,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   // A test reads what was copied here, where a headless run has no clipboard.
   private Consumer<String> clipboard =
       text ->
-          java.awt.Toolkit.getDefaultToolkit()
+          Toolkit.getDefaultToolkit()
               .getSystemClipboard()
-              .setContents(new java.awt.datatransfer.StringSelection(text), null);
+              .setContents(new StringSelection(text), null);
 
   void clipboard(Consumer<String> target) {
     clipboard = target;
@@ -3178,7 +3221,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       // The position is in the message so the builder sees which cell it was, since the pointer
       // has often left the view to reach the command.
       status("Copied " + text + ".");
-    } catch (java.awt.HeadlessException | IllegalStateException unavailable) {
+    } catch (HeadlessException | IllegalStateException unavailable) {
       status.problem(
           "view.copy-position",
           "The clipboard is unavailable.",
@@ -3235,7 +3278,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Starts the solve the run widget asked for once its target's own standing offers Solve. A
   /// different selection drops it, so it never solves an element the builder moved away from.
-  private void runPendingSolve(org.assemblyengine.studio.api.Contributions.SolveStatus solve) {
+  private void runPendingSolve(Contributions.SolveStatus solve) {
     var target = pendingSolve;
     if (target == null) return;
     if (!target.name().equals(selection.current())) {
@@ -3291,7 +3334,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Loader refusals persist above the workspace instead of disappearing with status messages.
-  void extensionNotices(List<? extends javax.swing.JComponent> notices) {
+  void extensionNotices(List<? extends JComponent> notices) {
     extensionNotices.removeAll();
     for (var notice : notices) extensionNotices.add(notice);
     extensionNotices.setVisible(!notices.isEmpty());
@@ -3345,7 +3388,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// What the Apply review says beside a plan's recorded snapshot when Create plan has since given
   /// the same plan for the snapshot the site uses as the review is made, or an empty text. A
   /// receipt's date as the Plan pane gives it: when Studio saw it recorded, or its file date.
-  String receiptDate(String receipt, java.time.Instant modified) {
+  String receiptDate(String receipt, Instant modified) {
     return ArtifactDate.label(artifactDates, receipt, modified);
   }
 
@@ -3399,10 +3442,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             && newest != null
             && !newest.equals(recorded.plan())
             && planCurrent(editor.hasUnsavedDesignFiles());
-    // The sentence says to create a new plan. With the engine stopped that cannot be done, and
-    // saying so with the command that starts it is the way on: with no button there was a
-    // sentence and nothing to do about it.
-    String blocked = covered || !made.differFrom(used) ? null : unavailableReason("plan.again");
+    boolean changed = made.differFrom(used);
+    String blocked = covered || !changed ? null : unavailableReason("plan.again");
     boolean stopped = PLAN_NEEDS_ENGINE.equals(blocked);
     // The newest plan's line says first what the row, the render and the 3D view say first: that
     // the design changed, when it did.
@@ -3419,15 +3460,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 toolbarSnapshot(used.snapshot()),
                 covered ? CommandDefaults.shortId(newest) : null)
             + (stopped ? " " + PLAN_NEEDS_ENGINE : ""),
-        covered
-            ? "go.newest-plan"
-            : !made.differFrom(used)
-                ? null
-                : blocked == null
-                    ? "plan.again"
-                    : stopped && unavailableReason("language.restart") == null
-                        ? "language.restart"
-                        : null);
+        planSnapshotAction(covered, changed, blocked));
+  }
+
+  private String planSnapshotAction(boolean covered, boolean changed, String blocked) {
+    if (covered) return "go.newest-plan";
+    if (!changed) return null;
+    if (blocked == null) return "plan.again";
+    if (PLAN_NEEDS_ENGINE.equals(blocked) && unavailableReason("language.restart") == null)
+      return "language.restart";
+    return null;
   }
 
   /// The world snapshot and block list the site uses ([#usedSelectors]), as a plan names them. A
@@ -3494,7 +3536,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   // What [#planLate] said of each plan since the last refresh of the Plan pane: a row asks on
   // every repaint, and each answer reads the site's plans and snapshots.
-  private final Map<String, Optional<PlanList.Late>> planLates = new java.util.HashMap<>();
+  private final Map<String, Optional<PlanList.Late>> planLates = new HashMap<>();
 
   /// Whether Apply would open for the plan `id` now, by the rule of the Plan pane's Apply.
   private boolean planApplicable(String id) {
@@ -3588,8 +3630,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (!(lsp instanceof LanguageServerSession session)) return;
     if (snapshotSelectionPending || !EngineReadiness.accepts(session.state())) return;
     snapshotSelectionPending = true;
-    var snapshot = org.assemblyengine.studio.lsp.LanguageContext.Change.select(file.digest());
-    var registry = org.assemblyengine.studio.lsp.LanguageContext.Change.KEEP;
+    var snapshot = LanguageContext.Change.select(file.digest());
+    var registry = LanguageContext.Change.KEEP;
     // Through the startup, which remembers the choice for the site, also when the file is the one
     // already in use.
     (startup != null ? startup.choose(snapshot, registry) : session.setContext(snapshot, registry))
@@ -3759,6 +3801,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       if (entry.running() || !followedFetches.add(entry.id)) continue;
       if (startup != null && entry.batchReport() != null) startup.fetched(entry.batchReport());
     }
+    rememberFinishedPlans();
+    if (artifactWatcher != null) artifactWatcher.refresh();
+    else refreshArtifacts();
+  }
+
+  private void rememberFinishedPlans() {
     for (var entry : localCommandRuns.history(site.root(), "planGeneration")) {
       if (entry.id <= lastPlanConfirmationEntry || entry.running()) continue;
       var planned = entry.planConfirmation();
@@ -3770,8 +3818,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         }
       }
     }
-    if (artifactWatcher != null) artifactWatcher.refresh();
-    else refreshArtifacts();
   }
 
   /// Runs on the EDT after the site's files changed on disk or a command finished. Open tabs follow
@@ -3824,7 +3870,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // named here for its tick to be read.
     var usedSnapshot = usedInputs().snapshot();
     artifactRefresh =
-        new javax.swing.SwingWorker<>() {
+        new SwingWorker<>() {
           @Override
           protected ArtifactState doInBackground() throws Exception {
             if (site.isDemo()) {
@@ -3865,56 +3911,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             if (disposed || isCancelled() || generation != artifactGeneration) return;
             artifactRefresh = null;
             try {
-              var state = get();
-              status.clearProblem("refresh-artifacts");
-              commandFacts = state.facts();
-              siteFilesLoaded = true;
-              var bounds =
-                  state
-                      .bounds()
-                      .map(b -> new org.assemblyengine.studio.serve.Span(b.min(), b.max()))
-                      .orElse(null);
-              tools.layer().siteBounds(bounds);
-              view3d.siteBounds(bounds);
-              inspector.setSiteBounds(bounds);
-              updateToolbarSnapshot();
-              siteArtifacts = state.artifacts();
-              followPlanResult(generation);
-              artifactDates = state.dates();
-              snapshotTicks = state.ticks();
-              ticksReadFor = usedSnapshot;
-              followUsedSnapshot();
-              // The Inspector says what the site's snapshot can, which a new receipt changes.
-              if (messages != null) messages.refresh();
-              if (memory != null && state.remember() != null) {
-                var keep = state.remember();
-                if (!keep.equals(memory.state().dates()))
-                  memory.update(saved -> saved.withDates(keep));
-              }
-              site.publishDesignFiles(state.designs());
-              tree.setDeclaredComponents(state.components());
-              tree.refresh();
-              if (planPane.isReceiptShowing() && selectedReceiptId != null) {
-                loadReceipt(selectedReceiptId, false);
-              }
-              if (languageDialog != null && languageDialog.isDisplayable())
-                ((LanguageConnectionPanel) languageDialog.getContentPane()).refreshStored();
-              planPane.refreshRenders();
-              view3d.renders().refresh();
-              var newest =
-                  siteArtifacts.plans().isEmpty() ? null : siteArtifacts.plans().getFirst().id();
-              // A plan read while it was being written reads as not valid. Its files have
-              // changed since, so until it is read whole it is read again, and a read under way
-              // may be of the files as they were.
-              if (newest != null
-                  && (!newest.equals(selectedPlanId) || !planPane.readWhole(newest))
-                  && !planPane.isReceiptShowing()
-                  && !inspectingPlan) showDefaultPlan(newest);
-              refreshCommandAvailability();
-              refreshOpenForms();
+              publishArtifacts(get(), generation, usedSnapshot);
             } catch (InterruptedException failure) {
               Thread.currentThread().interrupt();
-            } catch (java.util.concurrent.ExecutionException failure) {
+            } catch (ExecutionException failure) {
               showWorkspaceProblem(
                   "refresh-artifacts",
                   "Refresh saved site files",
@@ -3926,6 +3926,54 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           }
         };
     artifactRefresh.execute();
+  }
+
+  private void publishArtifacts(ArtifactState state, long generation, String usedSnapshot) {
+
+    status.clearProblem("refresh-artifacts");
+    commandFacts = state.facts();
+    siteFilesLoaded = true;
+    var bounds = state.bounds().map(b -> new Span(b.min(), b.max())).orElse(null);
+    tools.layer().siteBounds(bounds);
+    view3d.siteBounds(bounds);
+    inspector.setSiteBounds(bounds);
+    updateToolbarSnapshot();
+    siteArtifacts = state.artifacts();
+    followPlanResult(generation);
+    artifactDates = state.dates();
+    snapshotTicks = state.ticks();
+    ticksReadFor = usedSnapshot;
+    followUsedSnapshot();
+    // The Inspector says what the site's snapshot can, which a new receipt changes.
+    if (messages != null) messages.refresh();
+    if (memory != null && state.remember() != null) {
+      var keep = state.remember();
+      if (!keep.equals(memory.state().dates())) memory.update(saved -> saved.withDates(keep));
+    }
+    refreshArtifactViews(state);
+  }
+
+  private void refreshArtifactViews(ArtifactState state) {
+    site.publishDesignFiles(state.designs());
+    tree.setDeclaredComponents(state.components());
+    tree.refresh();
+    if (planPane.isReceiptShowing() && selectedReceiptId != null) {
+      loadReceipt(selectedReceiptId, false);
+    }
+    if (languageDialog != null && languageDialog.isDisplayable())
+      ((LanguageConnectionPanel) languageDialog.getContentPane()).refreshStored();
+    planPane.refreshRenders();
+    view3d.renders().refresh();
+    var newest = siteArtifacts.plans().isEmpty() ? null : siteArtifacts.plans().getFirst().id();
+    // A plan read while it was being written reads as not valid. Its files have
+    // changed since, so until it is read whole it is read again, and a read under way
+    // may be of the files as they were.
+    if (newest != null
+        && (!newest.equals(selectedPlanId) || !planPane.readWhole(newest))
+        && !planPane.isReceiptShowing()
+        && !inspectingPlan) showDefaultPlan(newest);
+    refreshCommandAvailability();
+    refreshOpenForms();
   }
 
   /// A default plan supplies the saved summary and render without overriding the 3D or Top mode.
@@ -3953,7 +4001,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (planRefresh != null) planRefresh.cancel(true);
     selectedPlanId = id;
     planRefresh =
-        new javax.swing.SwingWorker<>() {
+        new SwingWorker<>() {
           @Override
           protected PlanDisplay doInBackground() {
             var modified = SiteArtifacts.planModified(site.root(), id);
@@ -3997,7 +4045,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               stateChanged.run();
             } catch (InterruptedException failure) {
               Thread.currentThread().interrupt();
-            } catch (java.util.concurrent.ExecutionException failure) {
+            } catch (ExecutionException failure) {
               showWorkspaceProblem(
                   "read-plan",
                   "Open plan",
@@ -4021,8 +4069,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private boolean planInPlace(String id) {
     var date = artifactDates.get(id);
     if (date != null && date.inPlace()) return true;
-    return planFindings(id).stream()
-        .anyMatch(org.assemblyengine.studio.contracts.EngineFinding::alreadyInPlace);
+    return planFindings(id).stream().anyMatch(EngineFinding::alreadyInPlace);
   }
 
   /// Whether the world still holds a plan whose cells were all in place in its world snapshot.
@@ -4060,7 +4107,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       digests.add(CommandFlowFacts.lastMadeFrom(plan, confirmed).snapshot());
     for (var file : stored) if (!file.partOfFetch()) digests.add(file.digest());
     digests.add(used);
-    var ticks = new java.util.HashMap<String, SiteArtifacts.SnapshotFacts>();
+    var ticks = new HashMap<String, SiteArtifacts.SnapshotFacts>();
     for (var digest : digests) {
       if (digest == null) continue;
       var tick = SiteArtifacts.snapshotFacts(root, digest);
@@ -4110,7 +4157,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             if (used.equals(tickReading)) tickReading = null;
             if (disposed) return;
             if (facts != null) {
-              var ticks = new java.util.HashMap<>(snapshotTicks);
+              var ticks = new HashMap<>(snapshotTicks);
               ticks.put(used, facts);
               snapshotTicks = Map.copyOf(ticks);
             } else ticksReadFor = used;
@@ -4120,24 +4167,23 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         });
   }
 
-  private java.util.function.Supplier<PlanList.World> siteSnapshotWorldForTest;
-  private java.util.function.BooleanSupplier canFetchForTest;
+  private Supplier<PlanList.World> siteSnapshotWorldForTest;
+  private BooleanSupplier canFetchForTest;
 
   /// Stands in for receipts and a world snapshot on disk, and for a server to fetch from.
-  void siteSnapshotWorldForTest(
-      java.util.function.Supplier<PlanList.World> world, java.util.function.BooleanSupplier fetch) {
+  void siteSnapshotWorldForTest(Supplier<PlanList.World> world, BooleanSupplier fetch) {
     siteSnapshotWorldForTest = world;
     canFetchForTest = fetch;
     messages.refresh();
   }
 
   /// The findings of the run in this session that made a plan, newest first, or none.
-  private List<org.assemblyengine.studio.contracts.EngineFinding> planFindings(String id) {
+  private List<EngineFinding> planFindings(String id) {
     for (var entry : localCommandRuns.history(site.root(), "planGeneration").reversed()) {
       var report = entry.report();
       if (report != null
-          && report.observation() instanceof org.assemblyengine.studio.cli.CommandReport.Plan plan
-          && plan.result() instanceof org.assemblyengine.studio.cli.PlanEvents.Finished finished
+          && report.observation() instanceof CommandReport.Plan plan
+          && plan.result() instanceof PlanEvents.Finished finished
           && finished.planId().equals(id)) return finished.findings();
     }
     return List.of();
@@ -4150,10 +4196,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private OperationFollowThrough followThrough;
   // A deferred or failed refresh reads the server again, so the reads are shown once more and
   // confirmed; a check of saved files alone runs at once. A test answers in place of the dialog.
-  private java.util.function.Predicate<String> confirmFollowReads =
+  private Predicate<String> confirmFollowReads =
       text -> Messages.confirm(this, "Check completed operation", text, "Read world");
 
-  void confirmFollowReadsForTest(java.util.function.Predicate<String> confirm) {
+  void confirmFollowReadsForTest(Predicate<String> confirm) {
     confirmFollowReads = confirm;
   }
 
@@ -4175,8 +4221,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private OperationFollowThrough followThrough() {
-    if (followThrough == null)
-      followThrough = new OperationFollowThrough(followRunner(), this::operationChanged);
+    if (followThrough == null) {
+      var reader =
+          new OperationReadRunner(
+              localCommandRuns,
+              followedFetches::add,
+              (snapshot, registry) -> {
+                if (!disposed && startup != null) startup.fetched(snapshot, registry);
+              });
+      followThrough = new OperationFollowThrough(reader, this::operationChanged);
+    }
     return followThrough;
   }
 
@@ -4266,151 +4320,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     refreshCommandAvailability();
   }
 
-  /// Reads and checks through the site's command runs, so they show in Run like the same commands
-  /// started from their forms, and wait for the site as those do.
-  private OperationFollowThrough.Runner followRunner() {
-    return new OperationFollowThrough.Runner() {
-      public void read(
-          java.util.List<org.assemblyengine.studio.cli.Invocation> reads,
-          String staged,
-          java.util.function.Consumer<OperationFollowThrough.ReadResult> done) {
-        var fetch = new org.assemblyengine.studio.cli.FetchWorld(reads);
-        LocalCommandRuns.Entry entry;
-        try {
-          if (staged != null) {
-            entry =
-                localCommandRuns.submit(
-                    "fetchRegistry",
-                    reads.getLast(),
-                    new LocalCommandPanel.Run() {
-                      public org.assemblyengine.studio.cli.CommandReport run(
-                          org.assemblyengine.studio.cli.Invocation invocation) {
-                        return fetch.resumeRegistry(invocation);
-                      }
-
-                      public void cancel() {
-                        fetch.cancel();
-                      }
-                    },
-                    10 * 60_000);
-            whenFinished(
-                entry,
-                () -> {
-                  String registry = storedDigest(entry.report(), true);
-                  boolean complete = entry.succeeded() && registry != null;
-                  if (complete && !disposed && startup != null) startup.fetched(staged, registry);
-                  done.accept(new OperationFollowThrough.ReadResult(staged, complete));
-                });
-            return;
-          }
-          entry =
-              localCommandRuns.submitBatch(
-                  "fetchWorld",
-                  reads,
-                  new LocalCommandRuns.BatchRun() {
-                    public java.util.List<org.assemblyengine.studio.cli.Invocation> invocations() {
-                      return reads;
-                    }
-
-                    public org.assemblyengine.studio.cli.RenderBatch.Result run(
-                        LocalCommandRuns.Entry progress) {
-                      return fetch.run(progress::fetchProgress);
-                    }
-
-                    public void cancel() {
-                      fetch.cancel();
-                    }
-                  },
-                  10 * 60_000,
-                  () -> null);
-        } catch (RuntimeException refused) {
-          done.accept(new OperationFollowThrough.ReadResult(staged, false));
-          return;
-        }
-        // A partial operation refresh must not change the working pair.
-        followedFetches.add(entry.id);
-        whenFinished(
-            entry,
-            () -> {
-              var batch = entry.batchReport();
-              var children =
-                  batch == null
-                      ? List.<org.assemblyengine.studio.cli.RenderBatch.Child>of()
-                      : batch.children();
-              String snapshot =
-                  children.isEmpty() ? null : storedDigest(children.getFirst().report(), false);
-              String registry =
-                  children.size() == 2 ? storedDigest(children.getLast().report(), true) : null;
-              boolean complete = entry.succeeded() && snapshot != null && registry != null;
-              if (complete && !disposed && startup != null) startup.fetched(snapshot, registry);
-              done.accept(new OperationFollowThrough.ReadResult(snapshot, complete));
-            });
-      }
-
-      public void check(
-          org.assemblyengine.studio.cli.Invocation check,
-          java.util.function.Consumer<org.assemblyengine.studio.cli.CheckEvents.Result> done) {
-        var evidence = new org.assemblyengine.studio.cli.CheckEvidence();
-        LocalCommandRuns.Entry entry;
-        try {
-          entry =
-              localCommandRuns.submit(
-                  "checkEvidence",
-                  check,
-                  new CheckEvidencePanel.Run() {
-                    public org.assemblyengine.studio.cli.CommandReport run(
-                        org.assemblyengine.studio.cli.Invocation invocation) {
-                      return evidence.run(invocation);
-                    }
-
-                    public void cancel() {
-                      evidence.cancel();
-                    }
-                  },
-                  120_000);
-        } catch (RuntimeException refused) {
-          done.accept(null);
-          return;
-        }
-        whenFinished(
-            entry,
-            () ->
-                done.accept(
-                    entry.report() != null
-                            && entry.report().observation()
-                                instanceof org.assemblyengine.studio.cli.CommandReport.Check c
-                        ? c.result()
-                        : null));
-      }
-    };
-  }
-
-  private static String storedDigest(
-      org.assemblyengine.studio.cli.CommandReport report, boolean registry) {
-    if (report == null
-        || report.lifecycle().releaseBlocked()
-        || !(report.observation()
-            instanceof org.assemblyengine.studio.cli.CommandReport.Fetch fetch)
-        || !fetch.stored()
-        || fetch.path().startsWith(".ae/registry/") != registry) return null;
-    return org.assemblyengine.studio.cli.FetchTiles.digest(fetch.path());
-  }
-
-  /// Runs `then` once on the event thread when `entry` has stopped running.
-  private static void whenFinished(LocalCommandRuns.Entry entry, Runnable then) {
-    var fired = new java.util.concurrent.atomic.AtomicBoolean();
-    Runnable[] listener = new Runnable[1];
-    listener[0] =
-        () -> {
-          if (!entry.running() && fired.compareAndSet(false, true)) {
-            entry.unsubscribe(listener[0]);
-            SwingUtilities.invokeLater(then);
-          }
-        };
-    entry.subscribe(listener[0]);
-    listener[0].run();
-  }
-
   void openReceipt(String id) {
     if (planRefresh != null) planRefresh.cancel(true);
     planRefresh = null;
@@ -4465,8 +4374,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         siteArtifacts.receipts().stream()
             .filter(receipt -> receipt.id().equals(id))
             .findFirst()
-            .orElse(
-                new SiteArtifacts.Receipt(id, "", "", "unavailable", "", java.time.Instant.EPOCH));
+            .orElse(new SiteArtifacts.Receipt(id, "", "", "unavailable", "", Instant.EPOCH));
     cancelReceiptRead();
     long generation = receiptGeneration;
     if (focus) {
@@ -4476,7 +4384,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       dock.showPane("plan");
     }
     receiptRefresh =
-        new javax.swing.SwingWorker<>() {
+        new SwingWorker<>() {
           @Override
           protected ReceiptInspection.Result doInBackground() {
             return ReceiptInspection.inspect(site.root(), id);
@@ -4502,7 +4410,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               stateChanged.run();
             } catch (InterruptedException failure) {
               Thread.currentThread().interrupt();
-            } catch (java.util.concurrent.ExecutionException failure) {
+            } catch (ExecutionException failure) {
               showWorkspaceProblem(
                   "read-receipt",
                   "Open receipt",
@@ -4776,8 +4684,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Registers a module's namespaced activation action for one of its declared Engine tools.
-  public org.assemblyengine.studio.api.Viewport.ToolRegistration registerAuthoringTool(
-      String componentId, org.assemblyengine.studio.api.Viewport.Tool tool) {
+  public Viewport.ToolRegistration registerAuthoringTool(String componentId, Viewport.Tool tool) {
     if (disposed) throw new IllegalStateException("This workspace is closed.");
     return tools.registerAuthoringTool(componentId, tool);
   }
@@ -4813,8 +4720,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     showInspectedPlan(id, result, null);
   }
 
-  private void showInspectedPlan(
-      String id, PlanInspection.Result result, java.time.Instant modified) {
+  private void showInspectedPlan(String id, PlanInspection.Result result, Instant modified) {
     if (disposed) return;
     inspectingPlan = true;
     selectedPlanId = id;
@@ -4841,8 +4747,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     navigateFinding(DiagnosticLocation.from(diagnostic), revealEditor);
   }
 
-  private void navigateFinding(
-      java.util.Optional<DiagnosticLocation> location, boolean revealEditor) {
+  private void navigateFinding(Optional<DiagnosticLocation> location, boolean revealEditor) {
     if (location.isEmpty()) {
       status.message("This finding has no usable location in a design file.");
       return;
@@ -5032,8 +4937,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void showSelectionInPreview() {
-    // The notice's Show the new elements has its own command, so this frames only the selection:
-    // journey 10's plan opened in Top came from the two sharing one.
+    // New elements have their own framing command. Here the selected plan owns the camera.
     if (!planSelectedForPreview()) {
       var before = view3d.camera();
       camera(view3d::showSelectionInView);
@@ -5051,8 +4955,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     else selectStoredPlan(selectedPlanId, showPlan);
   }
 
-  private void showStopInView(
-      org.assemblyengine.studio.serve.Span span, org.assemblyengine.studio.serve.Span setting) {
+  private void showStopInView(Span span, Span setting) {
     if (span != null && !view3d.isShowing()) dock.revealPreview();
     view3d.showStop(span, setting);
     if (span != null && memory != null) memory.changed();
@@ -5093,14 +4996,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   @Override
-  public String paletteActionName(org.assemblyengine.studio.actions.StudioAction action) {
+  public String paletteActionName(StudioAction action) {
     if (action.id().equals("view.show-selection"))
       return action.name() + (planSelectedForPreview() ? ": plan" : ": selection");
     return actionName(action);
   }
 
   @Override
-  public String actionName(org.assemblyengine.studio.actions.StudioAction action) {
+  public String actionName(StudioAction action) {
     var recovery = status.actionLabel(action.id());
     if (recovery != null && action.id().startsWith("status.")) return recovery;
     if (action.id().equals("file.reload"))
@@ -5123,10 +5026,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case "edit.undo", "edit.redo" -> {
         return historyActionName(
             action.id().equals("edit.redo"),
-            java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner());
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner());
       }
       default -> {}
     }
+    return toolActionName(action);
+  }
+
+  private String toolActionName(StudioAction action) {
     if (tools != null && action.id().startsWith("tools.")) {
       var label = tools.drawingActionName(action.id());
       if (label != null) return label;
@@ -5137,25 +5044,22 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
     if (action.id().equals("inspector.pickLevel") && shapeDrawing != null) {
       var level = shapes.level(activeLevelId()).orElse(null);
-      if (level != null)
-        return org.assemblyengine.studio.shapes.MemberNames.pickLevel(level.name());
+      if (level != null) return MemberNames.pickLevel(level.name());
       var candidate = shapeDrawing.otherLevel();
-      if (candidate != null)
-        return org.assemblyengine.studio.shapes.MemberNames.pickLevel(candidate.label());
+      if (candidate != null) return MemberNames.pickLevel(candidate.label());
     }
     return action.name();
   }
 
-  java.util.concurrent.CompletableFuture<java.util.Optional<String>> undoDesignEdit() {
+  CompletableFuture<Optional<String>> undoDesignEdit() {
     return replayDesignEdit(false);
   }
 
-  java.util.concurrent.CompletableFuture<java.util.Optional<String>> redoDesignEdit() {
+  CompletableFuture<Optional<String>> redoDesignEdit() {
     return replayDesignEdit(true);
   }
 
-  private java.util.concurrent.CompletableFuture<java.util.Optional<String>> replayDesignEdit(
-      boolean redo) {
+  private CompletableFuture<Optional<String>> replayDesignEdit(boolean redo) {
     String name = editor.historyName(redo, true);
     int separator = name.indexOf(' ');
     String named = editor.historyOutcome(redo);
@@ -5222,28 +5126,87 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       status.message(reason);
       return;
     }
-    // The layer answers first. Built-in handlers stay in this switch until they move out one by
-    // one.
     if (siteActions.has(id)) {
       siteActions.run(id);
       return;
     }
+    switch (CommandDomain.of(id)) {
+      case SHELL -> runShellAction(id);
+      case MESSAGES -> runMessagesAction(id);
+      case SOLVE -> runSolveAction(id);
+      case FILES -> runFilesAction(id);
+      case EDITING -> runEditingAction(id);
+      case NAVIGATION -> runNavigationAction(id);
+      case PANES -> runPanesAction(id);
+      case SCENE -> runSceneAction(id);
+      case CAMERA -> runCameraAction(id);
+      case DRAWING -> runDrawingAction(id);
+      case INSPECTOR -> runInspectorAction(id);
+      case REVIEW -> runReviewAction(id);
+      case LANGUAGE -> runLanguageAction(id);
+      case SITE -> runSiteAction(id);
+      case ENGINE -> runEngineAction(id);
+      case PLANS -> runPlansAction(id, plan);
+      case RUNS -> runRunsAction(id);
+      case SERVER -> runServerAction(id, plan);
+      case OTHER -> showCommandOrExplain(id);
+    }
+  }
+
+  /// Site and extension actions resolve first. The remaining built-ins use the same domain for
+  /// availability and execution, including calls from the toolbar and command palette.
+  private enum CommandDomain {
+    SHELL,
+    MESSAGES,
+    SOLVE,
+    FILES,
+    EDITING,
+    NAVIGATION,
+    PANES,
+    SCENE,
+    CAMERA,
+    DRAWING,
+    INSPECTOR,
+    REVIEW,
+    LANGUAGE,
+    SITE,
+    ENGINE,
+    PLANS,
+    RUNS,
+    SERVER,
+    OTHER;
+
+    static CommandDomain of(String id) {
+      int separator = id.indexOf('.');
+      if (separator < 0) return OTHER;
+      return switch (id.substring(0, separator)) {
+        case "app", "help", "window" -> SHELL;
+        case "status", "design", "finding" -> MESSAGES;
+        case "solve" -> SOLVE;
+        case "file" -> FILES;
+        case "edit" -> EDITING;
+        case "go" -> NAVIGATION;
+        case "view" -> PANES;
+        case "scene", "slice", "annotations" -> SCENE;
+        case "camera" -> CAMERA;
+        case "tools", "handles" -> DRAWING;
+        case "inspector" -> INSPECTOR;
+        case "proposal", "job", "diff", "review", "checkpoint", "agent" -> REVIEW;
+        case "language" -> LANGUAGE;
+        case "site", "extensions", "demo" -> SITE;
+        case "engine" -> ENGINE;
+        case "plan" -> PLANS;
+        case "run", "operation", "receipt" -> RUNS;
+        case "server", "servers" -> SERVER;
+        default -> OTHER;
+      };
+    }
+  }
+
+  private static final String UNAVAILABLE_ACTION = "This action is unavailable in this workspace.";
+
+  private void runShellAction(String id) {
     switch (id) {
-      case "status.details",
-          "status.retry",
-          "status.dismiss",
-          "file.cancel-refresh",
-          "solve.for-plan" ->
-          status.runAction(id);
-      case "finding.go-to-setting", "finding.go-to-source", "solve.show-in-view" ->
-          messages.runPrimary(id);
-      case "inspector.retry-settings",
-          "inspector.retry-edit",
-          "inspector.open-blocking-finding",
-          "inspector.recover-setting",
-          "inspector.open-settings-file" ->
-          inspector.runRecovery(id);
-      case "design.message-details" -> messages.toggleDetails();
       case "window.close",
           "window.minimize",
           "window.zoom",
@@ -5252,46 +5215,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           "window.welcome",
           "window.next" ->
           MenuBars.runWindowAction(id, this);
-      case "edit.undo-workspace-edit" -> undoDesignEdit();
-      case "edit.redo-workspace-edit" -> redoDesignEdit();
-      case "inspector.addSetting",
-          "inspector.cancelSettingDraft",
-          "inspector.removeSetting",
-          "inspector.removeField",
-          "inspector.removeRow",
-          "inspector.addRow",
-          "inspector.addSiteSetting",
-          "inspector.removeSiteSetting",
-          "inspector.resetToSite",
-          "inspector.addReference",
-          "inspector.removeReference",
-          "inspector.pickReference",
-          "inspector.cancelPick",
-          "inspector.saveRequiredSiteSettings",
-          "inspector.cancelRequiredSiteSettings",
-          "inspector.addShape" ->
-          inspector.runFormAction(id);
-      case "inspector.redraw" -> shapeDrawing.redraw(activeShapeId());
-      case "inspector.changeHeight" -> {
-        if (tools.session().hasRedrawHeightOffer()) tools.changeRedrawnHeight();
-        else shapeDrawing.changeHeight(activeShapeId());
-      }
-      case "inspector.addPoint" -> shapeDrawing.addPoint(activeShapeId());
-      case "inspector.pickLevel" -> shapeDrawing.pickLevel(activeLevelId());
-      case "inspector.editWithKeys" -> camera(view3d::focusFirstGrip);
-      case "scene.next-shape", "scene.previous-shape" ->
-          shapes.cycle(id.equals("scene.next-shape") ? 1 : -1, this);
-      case "agent.start",
-          "agent.configure",
-          "agent.stop",
-          "agent.send",
-          "agent.attach-annotation",
-          "agent.remove-annotation",
-          "agent.check-receipts",
-          "agent.cancel",
-          "agent.allow",
-          "agent.reject" ->
-          agent.run(id);
       case "app.palette" -> CommandPalette.show(this, this);
       case "app.settings" -> showSettings(null);
       case "app.reopen-sites" -> toggleReopenSites();
@@ -5300,11 +5223,290 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case "help.findings" -> HelpDialogs.showFindingDocumentation(this);
       case "help.engine" -> HelpDialogs.showEngineDocumentation(this);
       case "help.about" -> HelpDialogs.showAbout(this);
+      case "window.reset-layout" -> {
+        if (paneResize != null) paneResize.finish(false);
+        dock.resetLayout();
+      }
+      case "window.resize-panes" -> {
+        if (paneResize == null || !paneResize.active())
+          paneResize = PaneResize.start(dock.component(), this::status, () -> paneResize = null);
+      }
+      case "app.quit" -> {
+        if (appQuit == null) closeWindow();
+        else appQuit.run();
+      }
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String shellActionReason(String id) {
+    return switch (id) {
+      case "window.close",
+          "window.minimize",
+          "window.zoom",
+          "window.full-screen",
+          "window.bring-all-to-front",
+          "window.welcome",
+          "window.next" ->
+          MenuBars.windowActionUnavailableReason(id, this);
+      case "app.reopen-sites" ->
+          preferences == null ? "Studio can't save preferences without its settings folder." : null;
+      case "app.palette",
+          "app.settings",
+          "help.keymap",
+          "help.view-controls",
+          "help.findings",
+          "help.engine",
+          "help.about",
+          "app.quit",
+          "window.reset-layout",
+          "window.resize-panes" ->
+          null;
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runMessagesAction(String id) {
+    switch (id) {
+      case "status.details", "status.retry", "status.dismiss" -> status.runAction(id);
+      case "finding.go-to-setting", "finding.go-to-source" -> messages.runPrimary(id);
+      case "design.message-details" -> messages.toggleDetails();
+      case "design.cancel-save" -> inspector.cancelSave();
+      case "finding.open-element" -> jumpTo(inspector.firstFinding());
+      case "finding.open-line" -> editor.openFindingAtAction();
+      case "finding.close" -> {
+        if (inlineEditor != null) inlineEditor.closeCard();
+      }
+      case "finding.fix" -> {
+        if (inlineFinding != null) editor.applyFindingFix(inlineFinding.diagnostic());
+      }
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String messagesActionReason(String id) {
+    return switch (id) {
+      case "status.details", "status.retry", "status.dismiss" ->
+          status.hasAction(id) ? null : "There is no status message with this action.";
+      case "design.cancel-save" -> inspector.cancelSaveUnavailable();
+      case "finding.open-element" ->
+          inspector.firstFinding() == null ? "The selected element has no finding." : null;
+      case "finding.open-line" ->
+          editor.isBusy()
+              ? "Wait for the current file operation."
+              : editor.hasFindingAtAction() ? null : "There is no finding on this line.";
+      case "finding.close", "finding.fix" ->
+          inlineEditor == null || !inlineEditor.cardOpen()
+              ? "No finding is open."
+              : !id.equals("finding.fix")
+                  ? null
+                  : inlineFinding.diagnostic().fixTitle().isBlank()
+                      ? "This finding has no fix."
+                      : editor.isBusy() ? "Wait for the current file operation." : null;
+      case "finding.go-to-setting", "finding.go-to-source", "design.message-details" ->
+          messages == null ? "This workspace is still opening." : messages.unavailable(id);
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runSolveAction(String id) {
+    switch (id) {
+      case "solve.for-plan" -> status.runAction(id);
+      case "solve.show-in-view" -> messages.runPrimary(id);
+      case "solve.last-element" -> solveLastTarget();
+      case "solve.out-of-date" -> solveOutOfDate();
+      case "solve.options" -> toolbar.showSolveMenu();
+      case "solve.cancel" -> {
+        if (proposals.staleSolveRunning()) proposals.cancelStaleSolve();
+        else if (extensions != null) extensions.cancelSolveWait();
+      }
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String solveActionReason(String id) {
+    return switch (id) {
+      case "solve.last-element" -> lastSolveUnavailable();
+      case "solve.out-of-date" -> solveOutOfDateUnavailable();
+      case "solve.for-plan" -> status.hasAction(id) ? null : "No plan is waiting for a solve.";
+      case "solve.options" ->
+          toolbar.hasSolveOptions()
+              ? null
+              : extensions == null
+                  ? "The engine is not ready."
+                  : extensions.missingSolveReason(false);
+      case "solve.cancel" ->
+          proposals.staleSolveRunning() || solveWaitsForCheck()
+              ? null
+              : "No solve is running or waiting for the design check.";
+      case "solve.show-in-view" ->
+          messages == null ? "This workspace is still opening." : messages.unavailable(id);
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runFilesAction(String id) {
+    switch (id) {
+      case "file.cancel-refresh" -> status.runAction(id);
+      case "file.open-plan" -> {
+        if (standalonePlanDialog != null && standalonePlanDialog.isDisplayable()) {
+          standalonePlanDialog.toFront();
+        } else {
+          standalonePlanDialog = PlanBrowser.chooseDirectory(this);
+          if (standalonePlanDialog != null)
+            ArtifactBrowser.attachActions(standalonePlanDialog, this);
+        }
+      }
+      case "file.start-from-server" -> StartFromServer.show(this, preferences, openSite);
+      case "file.open-site" -> chooseSite();
+      case "file.choose-recent-site" ->
+          toolbar.showSites(
+              preferences == null
+                  ? List.of(site.root())
+                  : preferences.recentSites().stream()
+                      .map(StudioPreferences.RecentSite::path)
+                      .toList(),
+              site.root(),
+              openSite);
+      case "file.refresh-site" -> refreshSiteFiles();
+      case NewDesignFileDialog.ACTION -> newDesignFile("");
+      case "file.add-example-design" -> addExampleDesign();
+      case "file.open-design", "file.copy-relative-path" -> tree.run(id);
+      case "file.save" -> {
+        // Save follows the keyboard: in a kit pane it saves the kit, not the open design file.
+        var kit = focusedKit();
+        if (kit != null) kitPanes.save(kit);
+        else editor.saveCurrent(outcome -> saved(outcome, () -> {}));
+      }
+      case "file.save-all" -> saveAll(() -> {});
+      case "file.reload" -> reloadCurrent();
+      case EditorPanel.RELOAD_FROM_DISK -> reloadFromDisk();
+      case EditorPanel.KEEP_MY_VERSION -> keepMyVersion();
+      case "file.close-tab" -> closeTab();
+      case "file.next-tab" -> editor.nextTab();
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String filesActionReason(String id) {
+    return switch (id) {
+      case "file.cancel-refresh" -> fileRefresh == null ? "No site file refresh is running." : null;
+      case "file.start-from-server" ->
+          preferences == null
+              ? "Studio settings are unavailable, so you can’t start a site from a server."
+              : null;
+      case "file.open-design", "file.copy-relative-path" -> tree.unavailableReason();
+      case NewDesignFileDialog.ACTION -> newDesignFileUnavailableReason();
+      case "file.add-example-design" -> newDesignFileUnavailableReason();
+      case "file.choose-recent-site" -> null;
+      case "file.open-recent-site", "file.locate-recent-site", "file.retry-recent-site" ->
+          "Choose a recent site from the welcome screen.";
+      case "file.toggle-missing-sites", "file.remove-missing-site", "file.remove-missing-sites" ->
+          "Manage missing sites from the welcome screen.";
+      case "file.open-site", "file.open-plan", "file.refresh-site" -> null;
+      case "file.save" -> {
+        var kit = focusedKit();
+        yield kit != null
+            ? kit.saving()
+                ? "Wait for the kit to finish saving."
+                : kit.changed() ? null : "The kit has no unsaved changes."
+            : editor.isBusy()
+                ? "Wait for the current file operation."
+                : editor.currentFile() == null ? "Open a file first." : null;
+      }
+      case "file.save-all", "file.reload", "file.close-tab" ->
+          editor.isBusy()
+              ? "Wait for the current file operation."
+              : editor.currentFile() == null ? "Open a file first." : null;
+      case EditorPanel.RELOAD_FROM_DISK, EditorPanel.KEEP_MY_VERSION ->
+          editor.isBusy()
+              ? "Wait for the current file operation."
+              : editor.currentChangedOnDisk() ? null : "The open file has not changed on disk.";
+      case "file.next-tab" -> editor.canNextTab() ? null : "Open another file first.";
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runEditingAction(String id) {
+    switch (id) {
+      case "edit.undo-workspace-edit" -> undoDesignEdit();
+      case "edit.redo-workspace-edit" -> redoDesignEdit();
+      case "edit.complete" -> editor.complete();
+      case "edit.format-document" -> editor.formatDocument();
+      case "edit.undo" -> editor.undoCurrent();
+      case "edit.redo" -> editor.redoCurrent();
+      case "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select-all" ->
+          editor.clipboardAction(id);
+      case "edit.toggle-comment" -> editor.toggleCommentCurrent();
+      case "edit.find" -> editor.showFind();
+      case "edit.replace" -> editor.showReplace();
+      case "edit.rename-element" -> renameElement();
+      case "edit.check-format" -> {
+        if (formatCheckDialog == null || !formatCheckDialog.isDisplayable()) {
+          formatCheckDialog = FormatCheckPanel.show(this, site.root(), localCommandRuns, engines);
+          LocalCommandPanel.attachActions(formatCheckDialog, this);
+        } else formatCheckDialog.toFront();
+      }
+      case "edit.format" -> {
+        if (formatRewriteDialog == null || !formatRewriteDialog.isDisplayable()) {
+          formatRewriteDialog =
+              FormatRewritePanel.show(this, site.root(), localCommandRuns, formatSession, engines);
+          LocalCommandPanel.attachActions(formatRewriteDialog, this);
+        } else formatRewriteDialog.toFront();
+      }
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String editingActionReason(String id) {
+    return switch (id) {
+      case "edit.undo" -> editor.canUndoCurrent() ? null : "No edit is available to undo.";
+      case "edit.redo" -> editor.canRedoCurrent() ? null : "No edit is available to redo.";
+      case "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select-all" ->
+          editor.clipboardUnavailableReason(id);
+      case "edit.toggle-comment" ->
+          editor.canToggleCommentCurrent() ? null : "Open an editable design file first.";
+      case "edit.find", "edit.replace" ->
+          editor.canSearch() ? null : "Open an editable file first.";
+      case "edit.rename-element" -> renameElementUnavailableReason();
+      case "edit.check-format" ->
+          site.isDemo()
+              ? "Formatting checks require a local site. Recorded demo files are not checked."
+              : null;
+      case "edit.format" ->
+          site.isDemo()
+              ? "Formatting requires a local site. Recorded demo files are not rewritten."
+              : operations.formatLocked()
+                  ? "Wait for formatting and reloading design files to finish."
+                  : null;
+      case "edit.undo-workspace-edit", "edit.redo-workspace-edit" ->
+          annotations.saving()
+              ? "Wait for the annotation to be saved."
+              : editor.designHistoryReason(id.equals("edit.redo-workspace-edit"));
+      case "edit.complete", "edit.format-document" -> editorServiceReason(id);
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private String editorServiceReason(String id) {
+    if (!editor.currentIsDesignFile()) return "Open a design file first.";
+    if (site.isDemo()) return "The demo does not include this engine action.";
+    if (!(lsp instanceof LanguageServerSession session) || !session.connected())
+      return "Start the engine to use this action.";
+    if (lsp.state() == LanguageServer.State.STOPPED)
+      return "The engine stopped. Restart it to use this action.";
+    if (lsp.state() == LanguageServer.State.UNAVAILABLE) return "The engine is starting.";
+    if (editor.isBusy()) return "Wait for the current file operation.";
+    if (id.equals("edit.format-document") && !editor.canFormatDocument())
+      return "Open an editable design file first.";
+    return null;
+  }
+
+  private void runNavigationAction(String id) {
+    switch (id) {
       case "go.back" -> editor.goBack();
       case "go.source-change" -> editor.revealSourceChange();
       case "go.forward" -> editor.goForward();
-      case "edit.complete" -> editor.complete();
-      case "edit.format-document" -> editor.formatDocument();
       case "go.definition" -> editor.definition();
       case "go.references" -> editor.references();
       case "go.hover" -> editor.hover();
@@ -5319,124 +5521,75 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                 dock.revealPreview();
                 inspector.showElementTab();
               });
-      case "engine.settings", "language.choose-engine" -> showSettings(SettingsDialog.Page.ENGINE);
-      case "language.use-default-engine" -> engines.useDefault();
-      case "engine.connection" -> openEngineSettings(null);
-      case "engine.details" -> {
-        var state = engineState();
-        serverStatus.show(
-            state == ServerStatus.State.READY ? engineInputs() : null,
-            state == ServerStatus.State.CHECKING ? ServerStatus.checkingFile(lsp) : null,
-            lsp.exit().orElse(null),
-            site.name(),
-            engines.searching());
-      }
-      case "engine.change-snapshot" ->
-          openEngineSettings(LanguageConnectionPanel.Input.WORLD_SNAPSHOT);
-      case "engine.change-block-list" ->
-          openEngineSettings(LanguageConnectionPanel.Input.BLOCK_LIST);
-      case "engine.output" -> showEngineOutput();
-      case "engine.keep-waiting" -> {
-        banners.keepWaiting();
-        editor.refresh(false);
-      }
-      case "language.disconnect" -> ((LanguageServerSession) lsp).disconnect();
-      case "language.trust" -> startup.trust();
-      case "language.forget-trust" -> startup.forgetTrust();
-      case "language.restart" -> restartEngine();
-      case "language.start" -> {
-        var panel = engineSettingsPanel();
-        if (panel != null && panel.canStart()) panel.startEngine();
-        else restartEngine();
-      }
-      case "language.problem-details" -> showEngineProblemDetails();
-      case "language.refresh-saved-files" -> engineSettingsPanel().refreshStored();
-      case "language.retry-selection" -> {
-        var panel = engineSettingsPanel();
-        if (panel != null && panel.canRetrySelection()) panel.retrySelection();
-        else if (rejectedSnapshot != null) chooseSnapshot(rejectedSnapshot);
-      }
-      case "language.retry-saved-files" -> {
-        if (startup != null && startup.canRetryContext()) startup.retryContext();
-        else ((LanguageServerSession) lsp).retrySavedInputs();
-      }
-      case "language.retry-design-checks" -> ((LanguageServerSession) lsp).retryDesignChecks();
-      case "language.retry-preferences" -> {
-        if (startup != null && startup.canRetryPreferences()) startup.retryPreferences();
-        else engines.retryPreferences();
-      }
-      case "scene.retry-preview" -> localScene.retry();
-      case "scene.cancel-loading", "scene.retry-loading", "scene.loading-details" ->
-          view3d.runPreviewProgress(id);
-      case "scene.retry-renders", "scene.render-details" -> view3d.renders().runRecovery(id);
-      case "scene.retry-overlay" -> view3d.retryOverlay();
-      case "scene.retry-edit" -> view3d.retryEdit();
-      case "design.cancel-save" -> inspector.cancelSave();
-      case "scene.finding-source" -> marks.goToFindingSource();
-      case "scene.open-blocking-finding" -> view3d.openBlockingFinding();
-      case "scene.go-to-solving-element" -> goToSolvingElement();
-      case "scene.plan-cell-details" -> view3d.showPlanCellDetails();
-      case "handles.open-design-file" -> handles.openDesignFile();
-      case "solve.last-element" -> solveLastTarget();
-      case "solve.out-of-date" -> solveOutOfDate();
-      case "solve.options" -> toolbar.showSolveMenu();
-      case "solve.cancel" -> {
-        if (proposals.staleSolveRunning()) proposals.cancelStaleSolve();
-        else if (extensions != null) extensions.cancelSolveWait();
-      }
-      case "view.theme-dark" -> changeTheme.accept(Theme.DARK);
-      case "view.theme-light" -> changeTheme.accept(Theme.LIGHT);
-      case "view.theme-hc" -> changeTheme.accept(Theme.HIGH_CONTRAST);
-      case "view.soft-wrap-source" -> toggleSourceSoftWrap();
-      case "view.site" -> dock.togglePane("site");
-      case "tools.select" -> {
-        if (tools.unavailableReason("tools.cancel") == null) tools.run("tools.cancel");
-        else dock.focusPane("view3d");
-      }
       case "go.newest-plan" -> {
         selectStoredPlan(siteArtifacts.plans().getFirst().id());
       }
       case "go.newest-receipt" -> {
         openReceipt(siteArtifacts.receipts().getFirst().id());
       }
-      case "file.open-plan" -> {
-        if (standalonePlanDialog != null && standalonePlanDialog.isDisplayable()) {
-          standalonePlanDialog.toFront();
-        } else {
-          standalonePlanDialog = PlanBrowser.chooseDirectory(this);
-          if (standalonePlanDialog != null)
-            ArtifactBrowser.attachActions(standalonePlanDialog, this);
+      case "go.next-finding" -> findings.navigate(1, inlineFinding);
+      case "go.prev-finding" -> findings.navigate(-1, inlineFinding);
+      case "go.file" -> filePicker().show(this);
+      case "go.element" -> {
+        if (elementDialog != null && elementDialog.isDisplayable()) elementDialog.toFront();
+        else {
+          elementDialog =
+              ElementNavigator.open(
+                  this,
+                  lsp.elements(),
+                  element -> {
+                    if (!disposed) selectTreeElement(element);
+                  },
+                  this);
         }
       }
-      case "file.start-from-server" -> StartFromServer.show(this, preferences, openSite);
+      case "go.line" -> goToLine();
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String navigationActionReason(String id) {
+    return switch (id) {
+      case "go.file" -> null;
+      case "go.newest-plan" ->
+          siteArtifacts.plans().isEmpty() ? "No saved plans in this site." : null;
+      case "go.newest-receipt" ->
+          siteArtifacts.receipts().isEmpty() ? "No saved receipts in this site." : null;
+      case "go.line" -> editor.canGoToLine() ? null : "Open a file first.";
+      case "go.back" -> editor.canGoBack() ? null : "No previous editor location.";
+      case "go.source-change" -> editor.sourceChangeUnavailableReason();
+      case "go.forward" -> editor.canGoForward() ? null : "No next editor location.";
+      case "go.select-element-in-preview" ->
+          editor.editorElementAtAction().isPresent() ? null : "Place the caret in an element.";
+      case "go.next-finding", "go.prev-finding" ->
+          editor.isBusy()
+              ? "Wait for the current file operation."
+              : findings.canNavigateFinding()
+                  ? null
+                  : findings.filterText().isEmpty()
+                      ? "No visible findings to navigate."
+                      : "No findings match the filter " + findings.filterText() + ".";
+      case "go.definition", "go.references", "go.hover" -> editorServiceReason(id);
+      case "go.element" ->
+          site.isDemo()
+                  || (lsp instanceof LanguageServerSession session
+                      && session.connected()
+                      && lsp.state() != LanguageServer.State.STOPPED)
+              ? null
+              : "Start the engine to find elements.";
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runPanesAction(String id) {
+    switch (id) {
+      case "view.theme-dark" -> changeTheme.accept(Theme.DARK);
+      case "view.theme-light" -> changeTheme.accept(Theme.LIGHT);
+      case "view.theme-hc" -> changeTheme.accept(Theme.HIGH_CONTRAST);
+      case "view.soft-wrap-source" -> toggleSourceSoftWrap();
+      case "view.site" -> dock.togglePane("site");
       case "view.plan" -> dock.togglePane("plan");
-      case "plan.compare" -> {
-        if (comparisonDialog == null || !comparisonDialog.isDisplayable()) {
-          comparisonDialog =
-              site.isDemo()
-                  ? PlanComparisonBrowser.showDemo(this)
-                  : PlanComparisonBrowser.showLocal(this, site.root());
-          PlanComparisonBrowser.attachActions(comparisonDialog, this);
-          var browser = (PlanComparisonBrowser) comparisonDialog.getContentPane();
-          var plans = siteArtifacts.plans().stream().map(SiteArtifacts.Plan::id).toList();
-          int at = plans.indexOf(plan);
-          if (at >= 0) browser.seed(at + 1 < plans.size() ? plans.get(at + 1) : null, plan);
-          browser.route(this::run, target -> planApplyReason(target, applyCommandReason()));
-        } else comparisonDialog.toFront();
-      }
-      case "plan.retry-read" -> selectStoredPlan(selectedPlanId);
-      case "plan.cancel-materials" -> planPane.material().cancel();
-      case "plan.retry-materials" -> planPane.material().retry();
-      case "receipt.retry-read" -> loadReceipt(selectedReceiptId, true);
       case "view.findings" -> findings.show(status);
-      case "finding.open-element" -> jumpTo(inspector.firstFinding());
-      case "finding.open-line" -> editor.openFindingAtAction();
-      case "finding.close" -> {
-        if (inlineEditor != null) inlineEditor.closeCard();
-      }
-      case "finding.fix" -> {
-        if (inlineFinding != null) editor.applyFindingFix(inlineFinding.diagnostic());
-      }
       case "view.runs" -> {
         // Focused through the host, not only shown, so a retry still putting focus back into a
         // pane that was just restored stops and does not take it from the list.
@@ -5444,10 +5597,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         SwingUtilities.invokeLater(runPane::focusList);
       }
       case "view.tasks" -> tasks.show();
-      case "run.cancel" -> runLog.cancelSelected();
-      case "plan.retry-renders" -> planPane.refreshRenders();
-      case "plan.stop-render" -> planPane.renders().stopRender();
-      case "run.clear-finished" -> runLog.clearFinished();
       case "view.material" -> showMaterial();
       case "view.inspector" -> dock.togglePane("inspector");
       case "view.pin-inspector" -> pinInspector(!inspectorPinned());
@@ -5461,6 +5610,287 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       case "view.review" -> {
         if ("review".equals(dock.focusedPane())) dock.togglePane("review");
         else proposals.focusReviewTab();
+      }
+      case "view.annotations" -> dock.togglePane("annotations");
+      case "view.copy-position" -> copyPosition();
+      case "view.zoom-in" -> camera(view3d::zoomIn);
+      case "view.zoom-out" -> camera(view3d::zoomOut);
+      case "view.zoom-reset" -> camera(view3d::zoomFit);
+      case "view.nearest-design-layer" -> camera(view3d::showNearestDesignLayer);
+      case "view.nearest-changed-layer" -> camera(view3d::showNearestChangedLayer);
+      case "view.show-selection" -> showSelectionInPreview();
+      case "view.reveal-selection" -> revealSelection();
+      case "view.restore-reveal" -> restoreReveal();
+      case "view.show-new-elements" -> camera(view3d::showNewElements);
+      case "view.dismiss-new-elements" -> view3d.dismissNewElements();
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String panesActionReason(String id) {
+    return switch (id) {
+      case "view.tasks" -> tasks.available() ? null : "No background tasks are running.";
+      case "view.theme-dark",
+          "view.theme-light",
+          "view.theme-hc",
+          "view.site",
+          "view.plan",
+          "view.pin-inspector",
+          "view.findings",
+          "view.inspector",
+          "view.3d",
+          "view.annotations",
+          "view.runs" ->
+          null;
+      case "view.material" ->
+          planPane.selectedPlanId() != null && !planPane.isReceiptShowing()
+              ? null
+              : "Select a plan in the Plan tab to view its material counts.";
+      case "view.zoom-in", "view.zoom-out", "view.zoom-reset", "view.soft-wrap-source" -> null;
+      case "view.copy-position" ->
+          view3d == null
+              ? "Point at a cell in the 3D, Top or Side view first."
+              : view3d.copyPositionUnavailable();
+      case "view.nearest-design-layer" ->
+          view3d != null && view3d.hasNearestDesignLayer()
+              ? null
+              : "The current layer or section does not need to move.";
+      case "view.nearest-changed-layer" ->
+          view3d != null && view3d.hasNearestChangedLayer()
+              ? null
+              : "Open a solve result, then move to a layer or section with no changes.";
+      case "view.show-selection" -> showSelectionUnavailable();
+      case "view.reveal-selection" ->
+          obstruction == null
+              ? "Nothing hides the selection. Show in view says when something does."
+              : null;
+      case "view.restore-reveal" -> revealed == null ? "Nothing was revealed to put back." : null;
+      case "view.show-new-elements" ->
+          view3d == null ? View3dPane.NO_NEW_ELEMENTS : view3d.newElementsUnavailable();
+      case "view.dismiss-new-elements" ->
+          view3d == null ? View3dPane.NO_NEW_ELEMENTS : view3d.dismissNewElementsUnavailable();
+      case "view.agent", "view.editor", "view.review" -> null;
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runSceneAction(String id) {
+    switch (id) {
+      case "scene.next-shape", "scene.previous-shape" ->
+          shapes.cycle(id.equals("scene.next-shape") ? 1 : -1, this);
+      case "scene.retry-preview" -> localScene.retry();
+      case "scene.cancel-loading", "scene.retry-loading", "scene.loading-details" ->
+          view3d.runPreviewProgress(id);
+      case "scene.retry-renders", "scene.render-details" -> view3d.renders().runRecovery(id);
+      case "scene.retry-overlay" -> view3d.retryOverlay();
+      case "scene.retry-edit" -> view3d.retryEdit();
+      case "scene.finding-source" -> marks.goToFindingSource();
+      case "scene.open-blocking-finding" -> view3d.openBlockingFinding();
+      case "scene.go-to-solving-element" -> goToSolvingElement();
+      case "scene.plan-cell-details" -> view3d.showPlanCellDetails();
+      case "scene.choose-assets" -> {
+        if (localScene != null) localScene.chooseArchive();
+      }
+      case "scene.dismiss-asset-hint" -> {
+        if (localScene != null) localScene.dismissAssetHint();
+      }
+      case "scene.clear-assets" -> {
+        if (localScene != null) localScene.clearArchive();
+      }
+      case "scene.toggle-world" -> {
+        if (localScene != null) camera(localScene::toggleWorld);
+      }
+      case "scene.toggle-design" -> {
+        if (localScene != null) camera(localScene::toggleDesign);
+      }
+      case "scene.toggle-outlines" -> camera(view3d::toggleOutlines);
+      case "slice.toggle-world",
+          "slice.toggle-write",
+          "slice.toggle-clear",
+          "slice.toggle-adopt",
+          "slice.toggle-held",
+          "slice.toggle-conflict",
+          "slice.toggle-below",
+          "slice.reset-filters" ->
+          camera(() -> view3d.runSliceFilter(id));
+      case "scene.mode-3d" -> camera(() -> view3d.setMode(ViewMode.SCENE));
+      case "scene.mode-plan" -> camera(() -> view3d.setMode(ViewMode.PLAN));
+      case "scene.mode-elevation" -> camera(() -> view3d.setMode(ViewMode.ELEVATION));
+      case "scene.mode-profile" -> camera(() -> view3d.setMode(ViewMode.PROFILE));
+      case "scene.mode-render" -> {
+        if (!view3d.isShowing()) dock.revealPreview();
+        view3d.setMode(ViewMode.RENDER);
+        if (memory != null) memory.changed();
+      }
+      case "scene.toggle-see-through" -> {
+        camera(() -> view3d.setSeeThrough(!view3d.isSeeThrough()));
+        arrangementChanged();
+      }
+      case "scene.toggle-plan" -> camera(marks::togglePlan);
+      case "scene.toggle-findings" -> camera(marks::toggleFindings);
+      case "scene.toggle-annotations",
+          "annotations.toggle-through-terrain",
+          "annotations.add-by-click" ->
+          camera(() -> annotations.run(id));
+      case "annotations.add-at",
+          "annotations.copy",
+          "annotations.edit",
+          "annotations.relink",
+          "annotations.remove",
+          "annotations.mark-done",
+          "annotations.reopen",
+          "annotations.refresh" ->
+          annotations.run(id);
+      case "scene.show-finding" ->
+          camera(() -> marks.showFinding(findings.selectedFinding(), status::message));
+      case "scene.select-at-target" -> {
+        if (localScene != null) camera(localScene::selectAtTarget);
+      }
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String sceneActionReason(String id) {
+    return switch (id) {
+      case "scene.cancel-loading", "scene.retry-loading", "scene.loading-details" ->
+          view3d.previewProgressUnavailable(id);
+      case "scene.retry-renders", "scene.render-details" ->
+          view3d.renders().recoveryUnavailable(id);
+      case "scene.retry-overlay" -> view3d.overlayRetryUnavailable();
+      case "scene.retry-edit" -> {
+        var blocked = shapeEditRefusal();
+        yield blocked != null ? blocked : view3d.editRetryUnavailable();
+      }
+      case "scene.finding-source" ->
+          marks == null ? "This workspace is still opening." : marks.findingSourceUnavailable();
+      case "scene.open-blocking-finding" -> view3d.blockingFindingUnavailable();
+      case "scene.go-to-solving-element" ->
+          solveOwners.isEmpty() ? "No solving element is known for the selection." : null;
+      case "scene.plan-cell-details" -> view3d.planCellDetailsUnavailable();
+      case "scene.retry-preview" ->
+          localScene == null ? "Open a local site to retry loading its preview." : null;
+      case "scene.choose-assets", "scene.clear-assets" ->
+          site.isDemo() ? "Choosing an asset archive requires a local site." : null;
+      case "scene.dismiss-asset-hint" ->
+          localScene != null && localScene.offeringAssets()
+              ? null
+              : "No asset archive hint is shown.";
+      // The plan and finding layers draw over any scene, and keep their state while the pane is
+      // hidden, so they are always available, for the same reason as the camera.
+      case "scene.toggle-outlines",
+          "scene.toggle-plan",
+          "scene.toggle-findings",
+          "slice.toggle-world",
+          "slice.toggle-write",
+          "slice.toggle-clear",
+          "slice.toggle-adopt",
+          "slice.toggle-held",
+          "slice.toggle-conflict",
+          "slice.toggle-below",
+          "slice.reset-filters",
+          "scene.show-finding" ->
+          null;
+      case "scene.toggle-annotations",
+          "annotations.toggle-through-terrain",
+          "annotations.add-at",
+          "annotations.add-by-click",
+          "annotations.copy",
+          "annotations.edit",
+          "annotations.relink",
+          "annotations.remove",
+          "annotations.reopen",
+          "annotations.refresh",
+          "annotations.mark-done" ->
+          annotations.unavailableReason(id);
+      case "scene.mode-profile" ->
+          site.isDemo() || view3d.hasExtensionProfiles()
+              ? null
+              : "No extension supplies a profile for this site.";
+      // The modes and see-through are the pane's own state, kept while it is hidden, so they are
+      // always available for the same reason as the camera.
+      case "scene.mode-3d",
+          "scene.mode-plan",
+          "scene.mode-elevation",
+          "scene.mode-render",
+          "scene.toggle-see-through" ->
+          null;
+      case "scene.toggle-world", "scene.toggle-design", "scene.select-at-target" ->
+          // Not tied to whether the 3D view is showing: the handler brings the view forward, as
+          // the camera actions do.
+          site.isDemo()
+              ? "Open a local site to use this preview action."
+              : localScene != null && localScene.hasScene()
+                  ? null
+                  : "The 3D view has no site to draw yet.";
+      case "scene.next-shape", "scene.previous-shape" ->
+          shapes.shapes().size() > 1 ? null : "Select an element with more than one shape.";
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runCameraAction(String id) {
+    switch (id) {
+      case "camera.orbit-left" -> camera(() -> view3d.orbitSteps(-1, 0));
+      case "camera.orbit-right" -> camera(() -> view3d.orbitSteps(1, 0));
+      case "camera.orbit-up" -> camera(() -> view3d.orbitSteps(0, 1));
+      case "camera.orbit-down" -> camera(() -> view3d.orbitSteps(0, -1));
+      case "camera.pan-left" -> camera(() -> view3d.panSteps(-1, 0));
+      case "camera.pan-right" -> camera(() -> view3d.panSteps(1, 0));
+      case "camera.pan-up" -> camera(() -> view3d.panSteps(0, 1));
+      case "camera.pan-down" -> camera(() -> view3d.panSteps(0, -1));
+      case "camera.zoom-in" -> camera(() -> view3d.zoomIn());
+      case "camera.zoom-out" -> camera(() -> view3d.zoomOut());
+      case "camera.fly-forward" -> camera(() -> view3d.flySteps(1, 0, 0));
+      case "camera.fly-back" -> camera(() -> view3d.flySteps(-1, 0, 0));
+      case "camera.fly-left" -> camera(() -> view3d.flySteps(0, -1, 0));
+      case "camera.fly-right" -> camera(() -> view3d.flySteps(0, 1, 0));
+      case "camera.fly-up" -> camera(() -> view3d.flySteps(0, 0, 1));
+      case "camera.fly-down" -> camera(() -> view3d.flySteps(0, 0, -1));
+      case "camera.go-to" -> camera(() -> view3d.promptGoTo());
+      case "camera.reset" -> camera(() -> view3d.resetCamera());
+      case "camera.cut-above" -> camera(() -> view3d.promptCut());
+      case "camera.cut-raise" -> camera(() -> view3d.stepCut(1));
+      case "camera.cut-lower" -> camera(() -> view3d.stepCut(-1));
+      case "camera.cut-clear" -> camera(() -> view3d.cutAbove(null));
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String cameraActionReason(String id) {
+    return switch (id) {
+      case "camera.orbit-left",
+          "camera.orbit-right",
+          "camera.orbit-up",
+          "camera.orbit-down",
+          "camera.pan-left",
+          "camera.pan-right",
+          "camera.pan-up",
+          "camera.pan-down",
+          "camera.zoom-in",
+          "camera.zoom-out",
+          "camera.fly-forward",
+          "camera.fly-back",
+          "camera.fly-left",
+          "camera.fly-right",
+          "camera.fly-up",
+          "camera.fly-down",
+          "camera.go-to",
+          "camera.reset",
+          "camera.cut-above",
+          "camera.cut-raise",
+          "camera.cut-lower",
+          "camera.cut-clear" ->
+          null;
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runDrawingAction(String id) {
+    switch (id) {
+      case "handles.open-design-file" -> handles.openDesignFile();
+      case "tools.select" -> {
+        if (tools.unavailableReason("tools.cancel") == null) tools.run("tools.cancel");
+        else dock.focusPane("view3d");
       }
       case "tools.scratch",
           "tools.coordinates",
@@ -5493,114 +5923,146 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           "handles.down",
           "handles.cancel" ->
           handles.run(id);
-      case "scene.choose-assets" -> {
-        if (localScene != null) localScene.chooseArchive();
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String drawingActionReason(String id) {
+    return switch (id) {
+      case "tools.scratch",
+          "tools.coordinates",
+          "tools.insert",
+          "tools.remove",
+          "tools.box",
+          "tools.pick",
+          "tools.pick-selected",
+          "tools.pick-remove",
+          "tools.range",
+          "tools.commit",
+          "tools.cancel",
+          "tools.draw",
+          "tools.draw-add",
+          "tools.draw-height",
+          "tools.draw-remove",
+          "tools.raise-box-top",
+          "tools.lower-box-top",
+          "tools.raise-box-bottom",
+          "tools.lower-box-bottom",
+          "tools.cancel-job" ->
+          tools == null ? "This workspace is still opening." : tools.unavailableReason(id);
+      case "handles.next",
+          "handles.previous",
+          "handles.left",
+          "handles.right",
+          "handles.forward",
+          "handles.back",
+          "handles.up",
+          "handles.down",
+          "handles.cancel" ->
+          handles == null ? "This workspace is still opening." : handles.unavailableReason(id);
+      case "tools.select" -> null;
+      case "handles.open-design-file" ->
+          handles == null
+              ? "This workspace is still opening."
+              : handles.openDesignFileUnavailable();
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runInspectorAction(String id) {
+    switch (id) {
+      case "inspector.retry-settings",
+          "inspector.retry-edit",
+          "inspector.open-blocking-finding",
+          "inspector.recover-setting",
+          "inspector.open-settings-file" ->
+          inspector.runRecovery(id);
+      case "inspector.addSetting",
+          "inspector.cancelSettingDraft",
+          "inspector.removeSetting",
+          "inspector.removeField",
+          "inspector.removeRow",
+          "inspector.addRow",
+          "inspector.addSiteSetting",
+          "inspector.removeSiteSetting",
+          "inspector.resetToSite",
+          "inspector.addReference",
+          "inspector.removeReference",
+          "inspector.pickReference",
+          "inspector.cancelPick",
+          "inspector.saveRequiredSiteSettings",
+          "inspector.cancelRequiredSiteSettings",
+          "inspector.addShape" ->
+          inspector.runFormAction(id);
+      case "inspector.redraw" -> shapeDrawing.redraw(activeShapeId());
+      case "inspector.changeHeight" -> {
+        if (tools.session().hasRedrawHeightOffer()) tools.changeRedrawnHeight();
+        else shapeDrawing.changeHeight(activeShapeId());
       }
-      case "scene.dismiss-asset-hint" -> {
-        if (localScene != null) localScene.dismissAssetHint();
+      case "inspector.addPoint" -> shapeDrawing.addPoint(activeShapeId());
+      case "inspector.pickLevel" -> shapeDrawing.pickLevel(activeLevelId());
+      case "inspector.editWithKeys" -> camera(view3d::focusFirstGrip);
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String inspectorActionReason(String id) {
+    return switch (id) {
+      case "inspector.retry-settings",
+          "inspector.retry-edit",
+          "inspector.open-blocking-finding",
+          "inspector.recover-setting",
+          "inspector.open-settings-file" ->
+          inspector == null
+              ? "This workspace is still opening."
+              : inspector.recoveryUnavailable(id);
+      case "inspector.addSetting",
+          "inspector.cancelSettingDraft",
+          "inspector.removeSetting",
+          "inspector.removeField",
+          "inspector.removeRow",
+          "inspector.addRow",
+          "inspector.addSiteSetting",
+          "inspector.removeSiteSetting",
+          "inspector.resetToSite",
+          "inspector.addReference",
+          "inspector.removeReference",
+          "inspector.pickReference",
+          "inspector.cancelPick",
+          "inspector.saveRequiredSiteSettings",
+          "inspector.cancelRequiredSiteSettings",
+          "inspector.addShape" ->
+          inspector != null && inspector.canRunFormAction(id)
+              ? null
+              : "Select a matching setting in the Inspector first.";
+      case "inspector.redraw" -> shapeDrawing.pickReason(activeShapeId());
+      case "inspector.changeHeight" ->
+          tools != null && tools.session().hasRedrawHeightOffer()
+              ? null
+              : shapeDrawing.changeHeightReason(activeShapeId());
+      case "inspector.addPoint" -> shapeDrawing.addPointReason(activeShapeId());
+      case "inspector.pickLevel" -> shapeDrawing.pickLevelReason(activeLevelId());
+      case "inspector.editWithKeys" -> {
+        var reason = previewGripUnavailable();
+        yield reason != null ? reason : view3d.selectedGripUnavailable();
       }
-      case "scene.clear-assets" -> {
-        if (localScene != null) localScene.clearArchive();
-      }
-      case "camera.orbit-left" -> camera(() -> view3d.orbitSteps(-1, 0));
-      case "camera.orbit-right" -> camera(() -> view3d.orbitSteps(1, 0));
-      case "camera.orbit-up" -> camera(() -> view3d.orbitSteps(0, 1));
-      case "camera.orbit-down" -> camera(() -> view3d.orbitSteps(0, -1));
-      case "camera.pan-left" -> camera(() -> view3d.panSteps(-1, 0));
-      case "camera.pan-right" -> camera(() -> view3d.panSteps(1, 0));
-      case "camera.pan-up" -> camera(() -> view3d.panSteps(0, 1));
-      case "camera.pan-down" -> camera(() -> view3d.panSteps(0, -1));
-      case "camera.zoom-in" -> camera(() -> view3d.zoomIn());
-      case "camera.zoom-out" -> camera(() -> view3d.zoomOut());
-      case "camera.fly-forward" -> camera(() -> view3d.flySteps(1, 0, 0));
-      case "camera.fly-back" -> camera(() -> view3d.flySteps(-1, 0, 0));
-      case "camera.fly-left" -> camera(() -> view3d.flySteps(0, -1, 0));
-      case "camera.fly-right" -> camera(() -> view3d.flySteps(0, 1, 0));
-      case "camera.fly-up" -> camera(() -> view3d.flySteps(0, 0, 1));
-      case "camera.fly-down" -> camera(() -> view3d.flySteps(0, 0, -1));
-      case "camera.go-to" -> camera(() -> view3d.promptGoTo());
-      case "camera.reset" -> camera(() -> view3d.resetCamera());
-      case "camera.cut-above" -> camera(() -> view3d.promptCut());
-      case "camera.cut-raise" -> camera(() -> view3d.stepCut(1));
-      case "camera.cut-lower" -> camera(() -> view3d.stepCut(-1));
-      case "camera.cut-clear" -> camera(() -> view3d.cutAbove(null));
-      case "scene.toggle-world" -> {
-        if (localScene != null) camera(localScene::toggleWorld);
-      }
-      case "scene.toggle-design" -> {
-        if (localScene != null) camera(localScene::toggleDesign);
-      }
-      case "scene.toggle-outlines" -> camera(view3d::toggleOutlines);
-      case "slice.toggle-world",
-          "slice.toggle-write",
-          "slice.toggle-clear",
-          "slice.toggle-adopt",
-          "slice.toggle-held",
-          "slice.toggle-conflict",
-          "slice.toggle-below",
-          "slice.reset-filters" ->
-          camera(() -> view3d.runSliceFilter(id));
-      case "scene.mode-3d" -> camera(() -> view3d.setMode(ViewMode.SCENE));
-      case "scene.mode-plan" -> camera(() -> view3d.setMode(ViewMode.PLAN));
-      case "scene.mode-elevation" -> camera(() -> view3d.setMode(ViewMode.ELEVATION));
-      case "scene.mode-profile" -> camera(() -> view3d.setMode(ViewMode.PROFILE));
-      case "scene.mode-render" -> {
-        if (!view3d.isShowing()) dock.revealPreview();
-        view3d.setMode(ViewMode.RENDER);
-        if (memory != null) memory.changed();
-      }
-      case "scene.toggle-see-through" -> {
-        camera(() -> view3d.setSeeThrough(!view3d.isSeeThrough()));
-        arrangementChanged();
-      }
-      case "scene.toggle-plan" -> camera(marks::togglePlan);
-      case "scene.toggle-findings" -> camera(marks::toggleFindings);
-      case "view.annotations" -> dock.togglePane("annotations");
-      case "scene.toggle-annotations",
-          "annotations.toggle-through-terrain",
-          "annotations.add-by-click" ->
-          camera(() -> annotations.run(id));
-      case "annotations.add-at",
-          "annotations.copy",
-          "annotations.edit",
-          "annotations.relink",
-          "annotations.remove",
-          "annotations.mark-done",
-          "annotations.reopen",
-          "annotations.refresh" ->
-          annotations.run(id);
-      case "scene.show-finding" ->
-          camera(() -> marks.showFinding(findings.selectedFinding(), status::message));
-      case "scene.select-at-target" -> {
-        if (localScene != null) camera(localScene::selectAtTarget);
-      }
-      case "view.copy-position" -> copyPosition();
-      case "view.zoom-in" -> camera(view3d::zoomIn);
-      case "view.zoom-out" -> camera(view3d::zoomOut);
-      case "view.zoom-reset" -> camera(view3d::zoomFit);
-      case "view.nearest-design-layer" -> camera(view3d::showNearestDesignLayer);
-      case "view.nearest-changed-layer" -> camera(view3d::showNearestChangedLayer);
-      case "view.show-selection" -> showSelectionInPreview();
-      case "view.reveal-selection" -> revealSelection();
-      case "view.restore-reveal" -> restoreReveal();
-      case "view.show-new-elements" -> camera(view3d::showNewElements);
-      case "view.dismiss-new-elements" -> view3d.dismissNewElements();
-      case "extensions.disable" -> disableExtension();
-      case "extensions.manage" -> manageExtensions();
-      case "window.reset-layout" -> {
-        if (paneResize != null) paneResize.finish(false);
-        dock.resetLayout();
-      }
-      case "window.resize-panes" -> {
-        if (paneResize == null || !paneResize.active())
-          paneResize = PaneResize.start(dock.component(), this::status, () -> paneResize = null);
-      }
-      case "demo.ready" -> serverState(LanguageServer.State.READY);
-      case "demo.paused" -> serverState(LanguageServer.State.PAUSED);
-      case "demo.reloading" -> serverState(LanguageServer.State.RELOADING);
-      case "demo.stopped" -> serverState(LanguageServer.State.STOPPED);
-      case "go.next-finding" -> findings.navigate(1, inlineFinding);
-      case "go.prev-finding" -> findings.navigate(-1, inlineFinding);
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runReviewAction(String id) {
+    switch (id) {
+      case "agent.start",
+          "agent.configure",
+          "agent.stop",
+          "agent.send",
+          "agent.attach-annotation",
+          "agent.remove-annotation",
+          "agent.check-receipts",
+          "agent.cancel",
+          "agent.allow",
+          "agent.reject" ->
+          agent.run(id);
       case "job.preview-result",
           "proposal.review",
           "proposal.review-files",
@@ -5629,22 +6091,196 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         var diff = DiffView.focused();
         if (diff != null) diff.previousChange();
       }
-      case "file.open-site" -> chooseSite();
-      case "file.choose-recent-site" ->
-          toolbar.showSites(
-              preferences == null
-                  ? List.of(site.root())
-                  : preferences.recentSites().stream()
-                      .map(StudioPreferences.RecentSite::path)
-                      .toList(),
-              site.root(),
-              openSite);
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String reviewActionReason(String id) {
+    return switch (id) {
+      case "job.preview-result",
+          "proposal.review",
+          "proposal.review-files",
+          "proposal.open-conflicting-file",
+          "proposal.refresh",
+          "proposal.accept",
+          "proposal.cancel-accept",
+          "proposal.accept-file",
+          "proposal.reject-file",
+          "checkpoint.save",
+          "proposal.send-back",
+          "proposal.reject",
+          "proposal.undo-accept",
+          "review.reveal-change",
+          "review.accept-change",
+          "review.reject-change",
+          "review.return-to-chat",
+          "checkpoint.recover" ->
+          proposals == null ? "This workspace is still opening." : proposals.unavailableReason(id);
+      case ProposalController.TOGGLE_PREVIEW ->
+          proposals == null ? "This workspace is still opening." : proposals.previewUnavailable();
+      case "diff.next-change" -> {
+        var diff = DiffView.focused();
+        yield diff == null
+            ? "Focus a file comparison to move between its changes."
+            : diff.canGoToNextChange() ? null : "No later change in this comparison.";
+      }
+      case "diff.prev-change" -> {
+        var diff = DiffView.focused();
+        yield diff == null
+            ? "Focus a file comparison to move between its changes."
+            : diff.canGoToPreviousChange() ? null : "No earlier change in this comparison.";
+      }
+      case "agent.start",
+          "agent.configure",
+          "agent.stop",
+          "agent.send",
+          "agent.attach-annotation",
+          "agent.remove-annotation",
+          "agent.check-receipts",
+          "agent.cancel",
+          "agent.allow",
+          "agent.reject" ->
+          agent == null ? "This workspace is still opening." : agent.unavailableReason(id);
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runLanguageAction(String id) {
+    switch (id) {
+      case "language.choose-engine" -> showSettings(SettingsDialog.Page.ENGINE);
+      case "language.use-default-engine" -> engines.useDefault();
+      case "language.disconnect" -> ((LanguageServerSession) lsp).disconnect();
+      case "language.trust" -> startup.trust();
+      case "language.forget-trust" -> startup.forgetTrust();
+      case "language.restart" -> restartEngine();
+      case "language.start" -> {
+        var panel = engineSettingsPanel();
+        if (panel != null && panel.canStart()) panel.startEngine();
+        else restartEngine();
+      }
+      case "language.problem-details" -> showEngineProblemDetails();
+      case "language.refresh-saved-files" -> engineSettingsPanel().refreshStored();
+      case "language.retry-selection" -> {
+        var panel = engineSettingsPanel();
+        if (panel != null && panel.canRetrySelection()) panel.retrySelection();
+        else if (rejectedSnapshot != null) chooseSnapshot(rejectedSnapshot);
+      }
+      case "language.retry-saved-files" -> {
+        if (startup != null && startup.canRetryContext()) startup.retryContext();
+        else ((LanguageServerSession) lsp).retrySavedInputs();
+      }
+      case "language.retry-design-checks" -> ((LanguageServerSession) lsp).retryDesignChecks();
+      case "language.retry-preferences" -> {
+        if (startup != null && startup.canRetryPreferences()) startup.retryPreferences();
+        else engines.retryPreferences();
+      }
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String languageActionReason(String id) {
+    return switch (id) {
+      case "language.start" -> languageStartReason();
+      case "language.problem-details" -> languageProblemReason();
+      case "language.refresh-saved-files" -> refreshSavedFilesReason();
+      case "language.retry-selection" -> retrySelectionReason(id);
+      case "language.retry-saved-files" ->
+          canRetrySavedInputs() ? null : "No automatic saved-file selection is ready to retry.";
+      case "language.retry-design-checks" ->
+          lsp instanceof LanguageServerSession session && session.canRetryDesignChecks()
+              ? null
+              : "No design check is ready to retry.";
+      case "language.retry-preferences" ->
+          (startup != null && startup.canRetryPreferences()) || engines.canRetryPreferences()
+              ? null
+              : "No engine preference write is ready to retry.";
+      case "language.restart" -> languageRestartReason();
+      case "language.disconnect" -> disconnectReason();
+      case "language.choose-engine" ->
+          site.isDemo() ? "The demo uses recorded replies and runs no engine." : null;
+      case "language.use-default-engine" ->
+          site.isDemo()
+              ? "The demo uses recorded replies and runs no engine."
+              : engines.defaultEngineUnavailable();
+      case "language.trust" ->
+          startup == null
+              ? "You can only change trust for a local site when Studio can save your settings."
+              : startup.trusted() ? "This site is already trusted." : null;
+      case "language.forget-trust" ->
+          startup == null
+              ? "You can only change trust for a local site when Studio can save your settings."
+              : startup.trusted() ? null : "This site is not trusted.";
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private String languageStartReason() {
+
+    if (site.isDemo()) return "The demo uses recorded replies and runs no engine.";
+    var panel = engineSettingsPanel();
+    if (panel != null && panel.canStart()) return null;
+    if (!(lsp instanceof LanguageServerSession session))
+      return "This site has no engine connection.";
+    if (session.connected()) return "The engine is already connected.";
+    if (startup != null && !startup.trusted()) return "Trust this site to start the engine.";
+    return engines.current().isPresent() ? null : "Choose an engine before starting it.";
+  }
+
+  private String retrySelectionReason(String id) {
+
+    var panel = engineSettingsPanel();
+    return (panel != null && panel.canRetrySelection()
+            || snapshotSelectionProblem != null
+                && !snapshotSelectionPending
+                && id.equals(snapshotSelectionProblem.actionId())
+                && EngineReadiness.accepts(lsp.state()))
+        ? null
+        : "No saved-file selection is ready to retry.";
+  }
+
+  private String languageRestartReason() {
+    return startup != null && !startup.trusted()
+        ? "Trust this site before starting its engine."
+        : lsp instanceof LanguageServerSession session
+                && (session.connected() || engines.current().isPresent())
+            ? null
+            : "Choose an engine to start it.";
+  }
+
+  private String disconnectReason() {
+    return lsp instanceof LanguageServerSession session
+            && session.connected()
+            && lsp.state() != LanguageServer.State.STOPPED
+        ? null
+        : "The engine is not running.";
+  }
+
+  private String languageProblemReason() {
+
+    var problem = engineProblem();
+    return problem != null && problem.details() != null ? null : "No engine problem has details.";
+  }
+
+  private String refreshSavedFilesReason() {
+
+    var panel = engineSettingsPanel();
+    if (panel == null) return "Open Engine settings to refresh saved files.";
+    return panel.canRefreshStored() ? null : "The list of saved files is already loading.";
+  }
+
+  private void runSiteAction(String id) {
+    switch (id) {
+      case "extensions.disable" -> disableExtension();
+      case "extensions.manage" -> manageExtensions();
+      case "demo.ready" -> serverState(LanguageServer.State.READY);
+      case "demo.paused" -> serverState(LanguageServer.State.PAUSED);
+      case "demo.reloading" -> serverState(LanguageServer.State.RELOADING);
+      case "demo.stopped" -> serverState(LanguageServer.State.STOPPED);
       case "site.snapshots" ->
           toolbar.showSnapshots(
               StoredInputs.choices(
                   commandFacts.snapshots(),
-                  org.assemblyengine.studio.artifacts.SiteArtifacts.digest(
-                      acceptedSnapshotSelector()),
+                  SiteArtifacts.digest(acceptedSnapshotSelector()),
                   startup == null ? null : startup.rememberedSnapshot()),
               acceptedSnapshotSelector(),
               this::chooseSnapshot);
@@ -5665,58 +6301,200 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             Actions.get("engine.change-snapshot").name(),
             canChange ? () -> run("engine.change-snapshot") : null);
       }
-      case "file.refresh-site" -> refreshSiteFiles();
-      case NewDesignFileDialog.ACTION -> newDesignFile("");
-      case "file.add-example-design" -> addExampleDesign();
-      case "file.open-design", "file.copy-relative-path" -> tree.run(id);
-      case "go.file" -> filePicker().show(this);
-      case "go.element" -> {
-        if (elementDialog != null && elementDialog.isDisplayable()) elementDialog.toFront();
-        else {
-          elementDialog =
-              ElementNavigator.open(
-                  this,
-                  lsp.elements(),
-                  element -> {
-                    if (!disposed) selectTreeElement(element);
-                  },
-                  this);
-        }
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String siteActionReason(String id) {
+    return switch (id) {
+      case "site.snapshots" ->
+          commandFacts.snapshots().isEmpty() && acceptedSnapshotSelector() == null
+              ? "Fetch a world snapshot first."
+              : null;
+      case "site.snapshot-details" ->
+          acceptedSnapshotSelector() == null ? "No world snapshot selected." : null;
+      case "demo.ready", "demo.paused", "demo.reloading", "demo.stopped" ->
+          site.isDemo() ? null : "Recorded engine states are available only in the demo.";
+      case "extensions.disable" ->
+          extensions == null || extensions.session().loadedModules().isEmpty()
+              ? "No loaded Studio extensions in this site."
+              : null;
+      case "extensions.manage" ->
+          extensions == null
+              ? "Open a local site with Studio settings available to change extension permissions."
+              : null;
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runEngineAction(String id) {
+    switch (id) {
+      case "engine.settings" -> showSettings(SettingsDialog.Page.ENGINE);
+      case "engine.connection" -> openEngineSettings(null);
+      case "engine.details" -> {
+        var state = engineState();
+        serverStatus.show(
+            state == ServerStatus.State.READY ? engineInputs() : null,
+            state == ServerStatus.State.CHECKING ? ServerStatus.checkingFile(lsp) : null,
+            lsp.exit().orElse(null),
+            site.name(),
+            engines.searching());
       }
-      case "go.line" -> goToLine();
-      case "file.save" -> {
-        // Save follows the keyboard: in a kit pane it saves the kit, not the open design file.
-        var kit = focusedKit();
-        if (kit != null) kitPanes.save(kit);
-        else editor.saveCurrent(outcome -> saved(outcome, () -> {}));
+      case "engine.change-snapshot" ->
+          openEngineSettings(LanguageConnectionPanel.Input.WORLD_SNAPSHOT);
+      case "engine.change-block-list" ->
+          openEngineSettings(LanguageConnectionPanel.Input.BLOCK_LIST);
+      case "engine.output" -> showEngineOutput();
+      case "engine.keep-waiting" -> {
+        banners.keepWaiting();
+        editor.refresh(false);
       }
-      case "file.save-all" -> saveAll(() -> {});
-      case "file.reload" -> reloadCurrent();
-      case EditorPanel.RELOAD_FROM_DISK -> reloadFromDisk();
-      case EditorPanel.KEEP_MY_VERSION -> keepMyVersion();
-      case "file.close-tab" -> closeTab();
-      case "file.next-tab" -> editor.nextTab();
-      case "edit.undo" -> editor.undoCurrent();
-      case "edit.redo" -> editor.redoCurrent();
-      case "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select-all" ->
-          editor.clipboardAction(id);
-      case "edit.toggle-comment" -> editor.toggleCommentCurrent();
-      case "edit.find" -> editor.showFind();
-      case "edit.replace" -> editor.showReplace();
-      case "edit.rename-element" -> renameElement();
-      case "edit.check-format" -> {
-        if (formatCheckDialog == null || !formatCheckDialog.isDisplayable()) {
-          formatCheckDialog = FormatCheckPanel.show(this, site.root(), localCommandRuns, engines);
-          LocalCommandPanel.attachActions(formatCheckDialog, this);
-        } else formatCheckDialog.toFront();
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String engineActionReason(String id) {
+    return switch (id) {
+      case "engine.settings", "engine.details" -> null;
+      case "engine.connection" ->
+          site.isDemo() ? "The demo uses recorded replies and runs no engine." : null;
+      case "engine.change-snapshot", "engine.change-block-list" ->
+          lsp instanceof LanguageServerSession session
+                  && session.connected()
+                  && (lsp.state() == LanguageServer.State.READY
+                      || lsp.state() == LanguageServer.State.PAUSED)
+              ? null
+              : "Start the engine to choose saved files.";
+      case "engine.output" ->
+          !site.isDemo() && lsp.exit().isPresent() ? null : "No engine output is available.";
+      case "engine.keep-waiting" ->
+          lsp.startingSlowly() ? null : "The engine is not taking longer than usual to start.";
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runPlansAction(String id, String plan) {
+    switch (id) {
+      case "plan.compare" -> {
+        if (comparisonDialog == null || !comparisonDialog.isDisplayable()) {
+          comparisonDialog =
+              site.isDemo()
+                  ? PlanComparisonBrowser.showDemo(this)
+                  : PlanComparisonBrowser.showLocal(this, site.root());
+          PlanComparisonBrowser.attachActions(comparisonDialog, this);
+          var browser = (PlanComparisonBrowser) comparisonDialog.getContentPane();
+          var plans = siteArtifacts.plans().stream().map(SiteArtifacts.Plan::id).toList();
+          int at = plans.indexOf(plan);
+          if (at >= 0) browser.seed(at + 1 < plans.size() ? plans.get(at + 1) : null, plan);
+          browser.route(this::run, target -> planApplyReason(target, applyCommandReason()));
+        } else comparisonDialog.toFront();
       }
-      case "edit.format" -> {
-        if (formatRewriteDialog == null || !formatRewriteDialog.isDisplayable()) {
-          formatRewriteDialog =
-              FormatRewritePanel.show(this, site.root(), localCommandRuns, formatSession, engines);
-          LocalCommandPanel.attachActions(formatRewriteDialog, this);
-        } else formatRewriteDialog.toFront();
+      case "plan.retry-read" -> selectStoredPlan(selectedPlanId);
+      case "plan.cancel-materials" -> planPane.material().cancel();
+      case "plan.retry-materials" -> planPane.material().retry();
+      case "plan.retry-renders" -> planPane.refreshRenders();
+      case "plan.stop-render" -> planPane.renders().stopRender();
+      case "plan.again" -> {
+        if (hasPendingSolve()) showPlanSolveStep();
+        else openForm(planGenerationDialog, defaults -> openPlanForm(defaults));
       }
+      case "plan.repeat" -> repeatPlan();
+      case "plan.render" ->
+          openForm(
+              renderAllDialog,
+              plan,
+              defaults ->
+                  renderAllDialog =
+                      RenderAllPanel.show(this, site.root(), localCommandRuns, engines, defaults));
+      case "plan.note" ->
+          openForm(
+              receiptNoteDialog,
+              defaults ->
+                  receiptNoteDialog =
+                      ReceiptNotePanel.show(
+                          this, site.root(), localCommandRuns, engines, defaults));
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String plansActionReason(String id) {
+    return switch (id) {
+      case "plan.retry-renders" ->
+          !planPane.isReceiptShowing() && planPane.renders().canRetrySavedRenders()
+              ? null
+              : "There are no saved renders to retry.";
+      case "plan.stop-render" ->
+          !planPane.isReceiptShowing() && planPane.renders().canStopRender()
+              ? null
+              : "No render can be stopped for the selected plan.";
+      case "plan.retry-read" ->
+          planRefresh == null && planPane.retryReadAvailable()
+              ? null
+              : "There is no plan to read again.";
+      case "plan.cancel-materials" ->
+          !planPane.isReceiptShowing() && planPane.material().canCancel()
+              ? null
+              : "No material count is running.";
+      case "plan.retry-materials" ->
+          !planPane.isReceiptShowing() && planPane.material().canRetry()
+              ? null
+              : "There is no material count to retry.";
+      case "plan.compare" ->
+          siteArtifacts.plans().size() >= 2 ? null : "Needs two plans in this site.";
+      case "plan.repeat" -> unavailableReason("plan.again");
+      case "plan.again" -> createPlanReason();
+      case "plan.render" ->
+          site.isDemo()
+              ? "Studio shows saved renders in the demo. Open a local site to create new renders."
+              : null;
+      case "plan.note" -> site.isDemo() ? "Adding a receipt note requires a local site." : null;
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private String createPlanReason() {
+    if (site.isDemo()) return "Creating a plan requires a local site.";
+    var missing = designCheckMissing();
+    if (missing != null) return missing;
+    if (hasDesignError()) return FIX_DESIGN_ERRORS;
+    // Editing a line hides its old error before the engine has checked the replacement.
+    if (lsp.holdingBackErrors()) return checkBeforePlan();
+    if (agent != null && agent.turnRunning()) return "Wait for the agent turn to finish.";
+    if (proposals != null && proposals.isOpen())
+      return "Finish the open review before creating a plan.";
+    return !hasPendingSolve() && planCurrent(editor.hasUnsavedDesignFiles())
+        ? planCurrentReason()
+        : null;
+  }
+
+  private void runRunsAction(String id) {
+    switch (id) {
+      case "receipt.retry-read" -> loadReceipt(selectedReceiptId, true);
+      case "run.cancel" -> runLog.cancelSelected();
+      case "run.clear-finished" -> runLog.clearFinished();
+      case "operation.verify" -> verifyOperation();
+      default -> showCommandOrExplain(id);
+    }
+  }
+
+  private String runsActionReason(String id) {
+    return switch (id) {
+      case "run.cancel" -> runLog.cancellable() ? null : "No command is running.";
+      case "run.clear-finished" -> runLog.hasFinished() ? null : "No finished runs to clear.";
+      case "receipt.retry-read" ->
+          planPane.isReceiptShowing() && receiptSummary.retryAvailable()
+              ? null
+              : "There is no receipt to read again.";
+      case "operation.verify" ->
+          site.isDemo()
+              ? "Open a local site to check a completed operation."
+              : followThrough().unavailableReason();
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
+  private void runServerAction(String id, String plan) {
+    switch (id) {
       case "server.apply", "server.rollback" -> {
         if (mutationDialog != null
             && mutationDialog.isDisplayable()
@@ -5787,36 +6565,36 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                   checkEvidenceDialog =
                       CheckEvidencePanel.show(
                           this, site.root(), localCommandRuns, engines, defaults));
-      case "plan.again" -> {
-        if (hasPendingSolve()) showPlanSolveStep();
-        else openForm(planGenerationDialog, defaults -> openPlanForm(defaults));
-      }
-      case "plan.repeat" -> repeatPlan();
-      case "operation.verify" -> verifyOperation();
-      case "plan.render" ->
-          openForm(
-              renderAllDialog,
-              plan,
-              defaults ->
-                  renderAllDialog =
-                      RenderAllPanel.show(this, site.root(), localCommandRuns, engines, defaults));
-      case "plan.note" ->
-          openForm(
-              receiptNoteDialog,
-              defaults ->
-                  receiptNoteDialog =
-                      ReceiptNotePanel.show(
-                          this, site.root(), localCommandRuns, engines, defaults));
-      case "app.quit" -> {
-        if (appQuit == null) closeWindow();
-        else appQuit.run();
-      }
       default -> showCommandOrExplain(id);
     }
   }
 
+  private String serverActionReason(String id) {
+    return switch (id) {
+      case "server.fetch-world" -> site.isDemo() ? "Fetching a world requires a local site." : null;
+      case "server.apply-dry-run" -> site.isDemo() ? "Apply dry run requires a local site." : null;
+      case "server.apply", "server.rollback" ->
+          site.isDemo()
+              ? "Reviewing a world change requires a local site."
+              : engines.current().isPresent()
+                  ? null
+                  : engines.searching()
+                      ? "Studio is still looking for the engine."
+                      : id.equals("server.rollback")
+                          ? "Choose an engine before rolling back changes."
+                          : "Choose an engine before applying changes.";
+      case "server.check" -> site.isDemo() ? "Checking a receipt requires a site folder." : null;
+      case "server.recovery" ->
+          site.isDemo() ? "Open a local site to inspect an interrupted world command." : null;
+      case "server.servers" -> null;
+      case "servers.add-server", "servers.edit-server", "servers.add-site" ->
+          site.isDemo() ? "Changing servers.json requires a local site." : null;
+      default -> UNAVAILABLE_ACTION;
+    };
+  }
+
   private void refreshOpenForms() {
-    var forms = new java.util.ArrayList<javax.swing.JDialog>();
+    var forms = new ArrayList<JDialog>();
     for (var dialog :
         java.util.Arrays.asList(
             planGenerationDialog,
@@ -5849,15 +6627,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (!entry.renderFindings().isEmpty()) {
       findings.showEarlier(entry, status);
     } else if (entry.report() != null
-        && entry.report().observation()
-            instanceof org.assemblyengine.studio.cli.CommandReport.Plan refusedPlan
-        && refusedPlan.result() instanceof org.assemblyengine.studio.cli.PlanEvents.Refused refused
+        && entry.report().observation() instanceof CommandReport.Plan refusedPlan
+        && refusedPlan.result() instanceof PlanEvents.Refused refused
         && refused.needsSolve()) {
       solveForPlan(refused.solveElements());
     } else if (entry.report() != null
-        && entry.report().observation()
-            instanceof org.assemblyengine.studio.cli.CommandReport.Plan plan
-        && plan.result() instanceof org.assemblyengine.studio.cli.PlanEvents.Finished finished) {
+        && entry.report().observation() instanceof CommandReport.Plan plan
+        && plan.result() instanceof PlanEvents.Finished finished) {
       selectStoredPlan(finished.planId());
       // The form has closed, so its result line no longer says the plan came with warnings.
       // Cells already in place are a result, not findings, and are said as one.
@@ -5870,7 +6646,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         planResult(finished.planId(), "Plan created. " + finished.counted());
     } else if (entry.operation.equals("renderAll")) {
       var arguments = entry.invocation.arguments();
-      // Journey 12: the form closes when the render finishes, and nothing on screen said so.
+      // The result must outlive the render form, which closes on completion.
       var said = renderFinished(entry.invocations);
       if (renderedPlan(entry.invocations) instanceof String plan) planResult(plan, said);
       else {
@@ -5888,8 +6664,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Keeps a result that names `plan` in the status bar until the builder dismisses it, another
-  /// message replaces it, or the plan is deleted or replaced. Review of journey 13: "Plan created
-  /// with 2 findings." stayed after that plan was deleted, and after a newer plan took its place.
+  /// message replaces it, or the plan is deleted or replaced.
   private void planResult(String plan, String text) {
     planResult = new PlanResult(plan, artifactGeneration, null, null);
     status.result(planResult.key(), text);
@@ -5904,11 +6679,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var plans =
         siteArtifacts.plans().stream()
             .map(SiteArtifacts.Plan::id)
-            .collect(java.util.stream.Collectors.toUnmodifiableSet());
+            .collect(Collectors.toUnmodifiableSet());
     boolean holds =
         plan.isPresent()
             && (kept.plans() == null
-                || (java.util.Objects.equals(plan.get().modified(), kept.modified())
+                || (Objects.equals(plan.get().modified(), kept.modified())
                     && kept.plans().containsAll(plans)));
     if (!holds) {
       planResult = null;
@@ -5918,14 +6693,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The plan a render's command names, or null for a command of another form.
-  private static String renderedPlan(List<org.assemblyengine.studio.cli.Invocation> renders) {
+  private static String renderedPlan(List<Invocation> renders) {
     var first = renders.getFirst().arguments();
     return first.size() == 9 ? first.get(2) : null;
   }
 
   /// What the status bar says once a render has finished and its form has closed: what was drawn,
   /// and where to see it.
-  static String renderFinished(List<org.assemblyengine.studio.cli.Invocation> renders) {
+  static String renderFinished(List<Invocation> renders) {
     var first = renders.getFirst().arguments();
     // Only a command of the form the selection beside reads names the plan and the view.
     if (first.size() != 9)
@@ -5982,16 +6757,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Loads the site's choices off the event thread, then opens the confirmation with them, so a
   /// field is a picker over what is on disk and the form never waits on the file system.
-  private void openForm(
-      javax.swing.JDialog existing,
-      java.util.function.Function<CommandDefaults, javax.swing.JDialog> open) {
+  private void openForm(JDialog existing, Function<CommandDefaults, JDialog> open) {
     openForm(existing, null, open);
   }
 
-  private void openForm(
-      javax.swing.JDialog existing,
-      String plan,
-      java.util.function.Function<CommandDefaults, javax.swing.JDialog> open) {
+  private void openForm(JDialog existing, String plan, Function<CommandDefaults, JDialog> open) {
     long request = plan == null ? 0 : ++renderRequest;
     if (existing != null && existing.isDisplayable()) {
       if (plan != null && existing.getContentPane() instanceof RenderAllPanel render) {
@@ -6036,19 +6806,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           });
   }
 
-  private void loadDefaults(java.util.function.Consumer<CommandDefaults> use) {
+  private void loadDefaults(Consumer<CommandDefaults> use) {
     loadDefaults(selectedPlanId, use);
   }
 
-  private void loadDefaults(String plan, java.util.function.Consumer<CommandDefaults> use) {
+  private void loadDefaults(String plan, Consumer<CommandDefaults> use) {
     loadDefaults(plan, selectedReceiptId, use);
   }
 
-  private void loadDefaults(
-      String plan, String receipt, java.util.function.Consumer<CommandDefaults> use) {
+  private void loadDefaults(String plan, String receipt, Consumer<CommandDefaults> use) {
     var accepted = lsp.context().orElse(null);
     var state = memory == null ? null : memory.state();
-    new javax.swing.SwingWorker<CommandDefaults, Void>() {
+    new SwingWorker<CommandDefaults, Void>() {
       @Override
       protected CommandDefaults doInBackground() throws Exception {
         return CommandDefaults.load(site.root(), preferences, accepted, plan, receipt, state);
@@ -6063,7 +6832,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           use.accept(defaults);
         } catch (InterruptedException failure) {
           Thread.currentThread().interrupt();
-        } catch (java.util.concurrent.ExecutionException failure) {
+        } catch (ExecutionException failure) {
           showWorkspaceProblem(
               "stored-files",
               "Read saved site files",
@@ -6082,591 +6851,26 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
     Actions.get(id);
     if (disposed) return "This site is closed.";
-    return switch (id) {
-      case "status.details", "status.retry", "status.dismiss" ->
-          status.hasAction(id) ? null : "There is no status message with this action.";
-      case "file.cancel-refresh" -> fileRefresh == null ? "No site file refresh is running." : null;
-      case "window.close",
-          "window.minimize",
-          "window.zoom",
-          "window.full-screen",
-          "window.bring-all-to-front",
-          "window.welcome",
-          "window.next" ->
-          MenuBars.windowActionUnavailableReason(id, this);
-      case "tools.scratch",
-          "tools.coordinates",
-          "tools.insert",
-          "tools.remove",
-          "tools.box",
-          "tools.pick",
-          "tools.pick-selected",
-          "tools.pick-remove",
-          "tools.range",
-          "tools.commit",
-          "tools.cancel",
-          "tools.draw",
-          "tools.draw-add",
-          "tools.draw-height",
-          "tools.draw-remove",
-          "tools.raise-box-top",
-          "tools.lower-box-top",
-          "tools.raise-box-bottom",
-          "tools.lower-box-bottom",
-          "tools.cancel-job" ->
-          tools == null ? "This workspace is still opening." : tools.unavailableReason(id);
-      case "handles.next",
-          "handles.previous",
-          "handles.left",
-          "handles.right",
-          "handles.forward",
-          "handles.back",
-          "handles.up",
-          "handles.down",
-          "handles.cancel" ->
-          handles == null ? "This workspace is still opening." : handles.unavailableReason(id);
-      case "file.start-from-server" ->
-          preferences == null
-              ? "Studio settings are unavailable, so you can’t start a site from a server."
-              : null;
-      case "file.open-design", "file.copy-relative-path" -> tree.unavailableReason();
-      case NewDesignFileDialog.ACTION -> newDesignFileUnavailableReason();
-      case "file.add-example-design" -> newDesignFileUnavailableReason();
-      case "file.choose-recent-site" -> null;
-      case "site.snapshots" ->
-          commandFacts.snapshots().isEmpty() && acceptedSnapshotSelector() == null
-              ? "Fetch a world snapshot first."
-              : null;
-      case "site.snapshot-details" ->
-          acceptedSnapshotSelector() == null ? "No world snapshot selected." : null;
-      case "file.open-recent-site", "file.locate-recent-site", "file.retry-recent-site" ->
-          "Choose a recent site from the welcome screen.";
-      case "file.toggle-missing-sites", "file.remove-missing-site", "file.remove-missing-sites" ->
-          "Manage missing sites from the welcome screen.";
-      case "app.reopen-sites" ->
-          preferences == null ? "Studio can't save preferences without its settings folder." : null;
-      case "view.tasks" -> tasks.available() ? null : "No background tasks are running.";
-      case "solve.last-element" -> lastSolveUnavailable();
-      case "solve.out-of-date" -> solveOutOfDateUnavailable();
-      case "solve.for-plan" -> status.hasAction(id) ? null : "No plan is waiting for a solve.";
-      case "solve.options" ->
-          toolbar.hasSolveOptions()
-              ? null
-              : extensions == null
-                  ? "The engine is not ready."
-                  : extensions.missingSolveReason(false);
-      case "solve.cancel" ->
-          proposals.staleSolveRunning() || solveWaitsForCheck()
-              ? null
-              : "No solve is running or waiting for the design check.";
-      case "app.palette",
-          "app.settings",
-          "help.keymap",
-          "help.view-controls",
-          "help.findings",
-          "help.engine",
-          "help.about",
-          "app.quit",
-          "file.open-site",
-          "file.open-plan",
-          "file.refresh-site",
-          "go.file",
-          "view.theme-dark",
-          "view.theme-light",
-          "view.theme-hc",
-          "view.site",
-          "view.plan",
-          "window.reset-layout",
-          "window.resize-panes",
-          "view.pin-inspector",
-          "view.findings",
-          "view.inspector",
-          "view.3d",
-          "tools.select",
-          "view.annotations",
-          "view.runs",
-          "camera.orbit-left",
-          "camera.orbit-right",
-          "camera.orbit-up",
-          "camera.orbit-down",
-          "camera.pan-left",
-          "camera.pan-right",
-          "camera.pan-up",
-          "camera.pan-down",
-          "camera.zoom-in",
-          "camera.zoom-out",
-          "camera.fly-forward",
-          "camera.fly-back",
-          "camera.fly-left",
-          "camera.fly-right",
-          "camera.fly-up",
-          "camera.fly-down",
-          "camera.go-to",
-          "camera.reset",
-          "camera.cut-above",
-          "camera.cut-raise",
-          "camera.cut-lower",
-          "camera.cut-clear" ->
-          null;
-      case "scene.cancel-loading", "scene.retry-loading", "scene.loading-details" ->
-          view3d.previewProgressUnavailable(id);
-      case "scene.retry-renders", "scene.render-details" ->
-          view3d.renders().recoveryUnavailable(id);
-      case "scene.retry-overlay" -> view3d.overlayRetryUnavailable();
-      case "design.cancel-save" -> inspector.cancelSaveUnavailable();
-      case "scene.retry-edit" -> {
-        var blocked = shapeEditRefusal();
-        yield blocked != null ? blocked : view3d.editRetryUnavailable();
-      }
-      case "scene.finding-source" ->
-          marks == null ? "This workspace is still opening." : marks.findingSourceUnavailable();
-      case "scene.open-blocking-finding" -> view3d.blockingFindingUnavailable();
-      case "scene.go-to-solving-element" ->
-          solveOwners.isEmpty() ? "No solving element is known for the selection." : null;
-      case "scene.plan-cell-details" -> view3d.planCellDetailsUnavailable();
-      case "handles.open-design-file" ->
-          handles == null
-              ? "This workspace is still opening."
-              : handles.openDesignFileUnavailable();
-      case "scene.retry-preview" ->
-          localScene == null ? "Open a local site to retry loading its preview." : null;
-      case "scene.choose-assets", "scene.clear-assets" ->
-          site.isDemo() ? "Choosing an asset archive requires a local site." : null;
-      case "scene.dismiss-asset-hint" ->
-          localScene != null && localScene.offeringAssets()
-              ? null
-              : "No asset archive hint is shown.";
-      // The plan and finding layers draw over any scene, and keep their state while the pane is
-      // hidden, so they are always available, for the same reason as the camera.
-      case "scene.toggle-outlines",
-          "scene.toggle-plan",
-          "scene.toggle-findings",
-          "slice.toggle-world",
-          "slice.toggle-write",
-          "slice.toggle-clear",
-          "slice.toggle-adopt",
-          "slice.toggle-held",
-          "slice.toggle-conflict",
-          "slice.toggle-below",
-          "slice.reset-filters",
-          "scene.show-finding" ->
-          null;
-      case "scene.toggle-annotations",
-          "annotations.toggle-through-terrain",
-          "annotations.add-at",
-          "annotations.add-by-click",
-          "annotations.copy",
-          "annotations.edit",
-          "annotations.relink",
-          "annotations.remove",
-          "annotations.reopen",
-          "annotations.refresh",
-          "annotations.mark-done" ->
-          annotations.unavailableReason(id);
-      case "scene.mode-profile" ->
-          site.isDemo() || view3d.hasExtensionProfiles()
-              ? null
-              : "No extension supplies a profile for this site.";
-      // The modes and see-through are the pane's own state, kept while it is hidden, so they are
-      // always available for the same reason as the camera.
-      case "scene.mode-3d",
-          "scene.mode-plan",
-          "scene.mode-elevation",
-          "scene.mode-render",
-          "scene.toggle-see-through" ->
-          null;
-      case "scene.toggle-world", "scene.toggle-design", "scene.select-at-target" ->
-          // Not tied to whether the 3D view is showing: the handler brings the view forward, as
-          // the camera actions do.
-          site.isDemo()
-              ? "Open a local site to use this preview action."
-              : localScene != null && localScene.hasScene()
-                  ? null
-                  : "The 3D view has no site to draw yet.";
-      case "run.cancel" -> runLog.cancellable() ? null : "No command is running.";
-      case "plan.retry-renders" ->
-          !planPane.isReceiptShowing() && planPane.renders().canRetrySavedRenders()
-              ? null
-              : "There are no saved renders to retry.";
-      case "plan.stop-render" ->
-          !planPane.isReceiptShowing() && planPane.renders().canStopRender()
-              ? null
-              : "No render can be stopped for the selected plan.";
-      case "run.clear-finished" -> runLog.hasFinished() ? null : "No finished runs to clear.";
-      case "go.newest-plan" ->
-          siteArtifacts.plans().isEmpty() ? "No saved plans in this site." : null;
-      case "go.newest-receipt" ->
-          siteArtifacts.receipts().isEmpty() ? "No saved receipts in this site." : null;
-      case "view.material" ->
-          planPane.selectedPlanId() != null && !planPane.isReceiptShowing()
-              ? null
-              : "Select a plan in the Plan tab to view its material counts.";
-      case "view.zoom-in", "view.zoom-out", "view.zoom-reset", "view.soft-wrap-source" -> null;
-      case "view.copy-position" ->
-          view3d == null
-              ? "Point at a cell in the 3D, Top or Side view first."
-              : view3d.copyPositionUnavailable();
-      case "view.nearest-design-layer" ->
-          view3d != null && view3d.hasNearestDesignLayer()
-              ? null
-              : "The current layer or section does not need to move.";
-      case "view.nearest-changed-layer" ->
-          view3d != null && view3d.hasNearestChangedLayer()
-              ? null
-              : "Open a solve result, then move to a layer or section with no changes.";
-      case "view.show-selection" -> showSelectionUnavailable();
-      case "view.reveal-selection" ->
-          obstruction == null
-              ? "Nothing hides the selection. Show in view says when something does."
-              : null;
-      case "view.restore-reveal" -> revealed == null ? "Nothing was revealed to put back." : null;
-      case "view.show-new-elements" ->
-          view3d == null ? View3dPane.NO_NEW_ELEMENTS : view3d.newElementsUnavailable();
-      case "view.dismiss-new-elements" ->
-          view3d == null ? View3dPane.NO_NEW_ELEMENTS : view3d.dismissNewElementsUnavailable();
-      case "file.save" -> {
-        var kit = focusedKit();
-        yield kit != null
-            ? kit.saving()
-                ? "Wait for the kit to finish saving."
-                : kit.changed() ? null : "The kit has no unsaved changes."
-            : editor.isBusy()
-                ? "Wait for the current file operation."
-                : editor.currentFile() == null ? "Open a file first." : null;
-      }
-      case "file.save-all", "file.reload", "file.close-tab" ->
-          editor.isBusy()
-              ? "Wait for the current file operation."
-              : editor.currentFile() == null ? "Open a file first." : null;
-      case EditorPanel.RELOAD_FROM_DISK, EditorPanel.KEEP_MY_VERSION ->
-          editor.isBusy()
-              ? "Wait for the current file operation."
-              : editor.currentChangedOnDisk() ? null : "The open file has not changed on disk.";
-      case "go.line" -> editor.canGoToLine() ? null : "Open a file first.";
-      case "go.back" -> editor.canGoBack() ? null : "No previous editor location.";
-      case "go.source-change" -> editor.sourceChangeUnavailableReason();
-      case "go.forward" -> editor.canGoForward() ? null : "No next editor location.";
-      case "file.next-tab" -> editor.canNextTab() ? null : "Open another file first.";
-      case "edit.undo" -> editor.canUndoCurrent() ? null : "No edit is available to undo.";
-      case "edit.redo" -> editor.canRedoCurrent() ? null : "No edit is available to redo.";
-      case "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select-all" ->
-          editor.clipboardUnavailableReason(id);
-      case "edit.toggle-comment" ->
-          editor.canToggleCommentCurrent() ? null : "Open an editable design file first.";
-      case "edit.find", "edit.replace" ->
-          editor.canSearch() ? null : "Open an editable file first.";
-      case "edit.rename-element" -> renameElementUnavailableReason();
-      case "edit.check-format" ->
-          site.isDemo()
-              ? "Formatting checks require a local site. Recorded demo files are not checked."
-              : null;
-      case "edit.format" ->
-          site.isDemo()
-              ? "Formatting requires a local site. Recorded demo files are not rewritten."
-              : operations.formatLocked()
-                  ? "Wait for formatting and reloading design files to finish."
-                  : null;
-      case "plan.retry-read" ->
-          planRefresh == null && planPane.retryReadAvailable()
-              ? null
-              : "There is no plan to read again.";
-      case "plan.cancel-materials" ->
-          !planPane.isReceiptShowing() && planPane.material().canCancel()
-              ? null
-              : "No material count is running.";
-      case "plan.retry-materials" ->
-          !planPane.isReceiptShowing() && planPane.material().canRetry()
-              ? null
-              : "There is no material count to retry.";
-      case "receipt.retry-read" ->
-          planPane.isReceiptShowing() && receiptSummary.retryAvailable()
-              ? null
-              : "There is no receipt to read again.";
-      case "plan.compare" ->
-          siteArtifacts.plans().size() >= 2 ? null : "Needs two plans in this site.";
-      case "plan.repeat" -> unavailableReason("plan.again");
-      case "operation.verify" ->
-          site.isDemo()
-              ? "Open a local site to check a completed operation."
-              : followThrough().unavailableReason();
-      case "plan.again" ->
-          site.isDemo()
-              ? "Creating a plan requires a local site."
-              : designCheckMissing() != null
-                  ? designCheckMissing()
-                  : hasDesignError()
-                      ? FIX_DESIGN_ERRORS
-                      // Journey 9 review: an error typed over is left out until the engine checks
-                      // the new text, and nothing yet says it is gone. A plan made meanwhile
-                      // could be of a design with that error, so it waits for the check, however
-                      // long it takes.
-                      : lsp.holdingBackErrors()
-                          ? checkBeforePlan()
-                          : agent != null && agent.turnRunning()
-                              ? "Wait for the agent turn to finish."
-                              : proposals != null && proposals.isOpen()
-                                  ? "Finish the open review before creating a plan."
-                                  : !hasPendingSolve()
-                                          && planCurrent(editor.hasUnsavedDesignFiles())
-                                      ? planCurrentReason()
-                                      : null;
-      case "finding.open-element" ->
-          inspector.firstFinding() == null ? "The selected element has no finding." : null;
-      case "finding.open-line" ->
-          editor.isBusy()
-              ? "Wait for the current file operation."
-              : editor.hasFindingAtAction() ? null : "There is no finding on this line.";
-      case "go.select-element-in-preview" ->
-          editor.editorElementAtAction().isPresent() ? null : "Place the caret in an element.";
-      case "finding.close", "finding.fix" ->
-          inlineEditor == null || !inlineEditor.cardOpen()
-              ? "No finding is open."
-              : !id.equals("finding.fix")
-                  ? null
-                  : inlineFinding.diagnostic().fixTitle().isBlank()
-                      ? "This finding has no fix."
-                      : editor.isBusy() ? "Wait for the current file operation." : null;
-      case "plan.render" ->
-          site.isDemo()
-              ? "Studio shows saved renders in the demo. Open a local site to create new renders."
-              : null;
-      case "plan.note" -> site.isDemo() ? "Adding a receipt note requires a local site." : null;
-      case "demo.ready", "demo.paused", "demo.reloading", "demo.stopped" ->
-          site.isDemo() ? null : "Recorded engine states are available only in the demo.";
-      case "go.next-finding", "go.prev-finding" ->
-          editor.isBusy()
-              ? "Wait for the current file operation."
-              : findings.canNavigateFinding()
-                  ? null
-                  : findings.filterText().isEmpty()
-                      ? "No visible findings to navigate."
-                      : "No findings match the filter " + findings.filterText() + ".";
-      case "job.preview-result",
-          "proposal.review",
-          "proposal.review-files",
-          "proposal.open-conflicting-file",
-          "proposal.refresh",
-          "proposal.accept",
-          "proposal.cancel-accept",
-          "proposal.accept-file",
-          "proposal.reject-file",
-          "checkpoint.save",
-          "proposal.send-back",
-          "proposal.reject",
-          "proposal.undo-accept",
-          "review.reveal-change",
-          "review.accept-change",
-          "review.reject-change",
-          "review.return-to-chat",
-          "checkpoint.recover" ->
-          proposals == null ? "This workspace is still opening." : proposals.unavailableReason(id);
-      case ProposalController.TOGGLE_PREVIEW ->
-          proposals == null ? "This workspace is still opening." : proposals.previewUnavailable();
-      case "diff.next-change" -> {
-        var diff = DiffView.focused();
-        yield diff == null
-            ? "Focus a file comparison to move between its changes."
-            : diff.canGoToNextChange() ? null : "No later change in this comparison.";
-      }
-      case "diff.prev-change" -> {
-        var diff = DiffView.focused();
-        yield diff == null
-            ? "Focus a file comparison to move between its changes."
-            : diff.canGoToPreviousChange() ? null : "No earlier change in this comparison.";
-      }
-      case "engine.settings", "engine.details" -> null;
-      case "engine.connection" ->
-          site.isDemo() ? "The demo uses recorded replies and runs no engine." : null;
-      case "engine.change-snapshot", "engine.change-block-list" ->
-          lsp instanceof LanguageServerSession session
-                  && session.connected()
-                  && (lsp.state() == LanguageServer.State.READY
-                      || lsp.state() == LanguageServer.State.PAUSED)
-              ? null
-              : "Start the engine to choose saved files.";
-      case "engine.output" ->
-          !site.isDemo() && lsp.exit().isPresent() ? null : "No engine output is available.";
-      case "engine.keep-waiting" ->
-          lsp.startingSlowly() ? null : "The engine is not taking longer than usual to start.";
-      case "language.start" -> {
-        if (site.isDemo()) yield "The demo uses recorded replies and runs no engine.";
-        var panel = engineSettingsPanel();
-        if (panel != null && panel.canStart()) yield null;
-        if (!(lsp instanceof LanguageServerSession session))
-          yield "This site has no engine connection.";
-        if (session.connected()) yield "The engine is already connected.";
-        if (startup != null && !startup.trusted()) yield "Trust this site to start the engine.";
-        yield engines.current().isPresent() ? null : "Choose an engine before starting it.";
-      }
-      case "language.problem-details" -> {
-        var problem = engineProblem();
-        yield problem != null && problem.details() != null
-            ? null
-            : "No engine problem has details.";
-      }
-      case "language.refresh-saved-files" -> {
-        var panel = engineSettingsPanel();
-        if (panel == null) yield "Open Engine settings to refresh saved files.";
-        yield panel.canRefreshStored() ? null : "The list of saved files is already loading.";
-      }
-      case "language.retry-selection" -> {
-        var panel = engineSettingsPanel();
-        yield (panel != null && panel.canRetrySelection()
-                || snapshotSelectionProblem != null
-                    && !snapshotSelectionPending
-                    && id.equals(snapshotSelectionProblem.actionId())
-                    && EngineReadiness.accepts(lsp.state()))
-            ? null
-            : "No saved-file selection is ready to retry.";
-      }
-      case "language.retry-saved-files" ->
-          canRetrySavedInputs() ? null : "No automatic saved-file selection is ready to retry.";
-      case "language.retry-design-checks" ->
-          lsp instanceof LanguageServerSession session && session.canRetryDesignChecks()
-              ? null
-              : "No design check is ready to retry.";
-      case "language.retry-preferences" ->
-          (startup != null && startup.canRetryPreferences()) || engines.canRetryPreferences()
-              ? null
-              : "No engine preference write is ready to retry.";
-      case "language.restart" ->
-          startup != null && !startup.trusted()
-              ? "Trust this site before starting its engine."
-              : lsp instanceof LanguageServerSession session
-                      && (session.connected() || engines.current().isPresent())
-                  ? null
-                  : "Choose an engine to start it.";
-      case "language.disconnect" ->
-          lsp instanceof LanguageServerSession session
-                  && session.connected()
-                  && lsp.state() != LanguageServer.State.STOPPED
-              ? null
-              : "The engine is not running.";
-      case "language.choose-engine" ->
-          site.isDemo() ? "The demo uses recorded replies and runs no engine." : null;
-      case "language.use-default-engine" ->
-          site.isDemo()
-              ? "The demo uses recorded replies and runs no engine."
-              : engines.defaultEngineUnavailable();
-      case "language.trust" ->
-          startup == null
-              ? "You can only change trust for a local site when Studio can save your settings."
-              : startup.trusted() ? "This site is already trusted." : null;
-      case "language.forget-trust" ->
-          startup == null
-              ? "You can only change trust for a local site when Studio can save your settings."
-              : startup.trusted() ? null : "This site is not trusted.";
-      case "edit.undo-workspace-edit", "edit.redo-workspace-edit" ->
-          annotations.saving()
-              ? "Wait for the annotation to be saved."
-              : editor.designHistoryReason(id.equals("edit.redo-workspace-edit"));
-      case "edit.complete", "edit.format-document", "go.definition", "go.references", "go.hover" ->
-          !editor.currentIsDesignFile()
-              ? "Open a design file first."
-              : site.isDemo()
-                  ? "The demo does not include this engine action."
-                  : !(lsp instanceof LanguageServerSession session) || !session.connected()
-                      ? "Start the engine to use this action."
-                      : lsp.state() == LanguageServer.State.STOPPED
-                          ? "The engine stopped. Restart it to use this action."
-                          : lsp.state() == LanguageServer.State.UNAVAILABLE
-                              ? "The engine is starting."
-                              : editor.isBusy()
-                                  ? "Wait for the current file operation."
-                                  : id.equals("edit.format-document") && !editor.canFormatDocument()
-                                      ? "Open an editable design file first."
-                                      : null;
-      case "go.element" ->
-          site.isDemo()
-                  || (lsp instanceof LanguageServerSession session
-                      && session.connected()
-                      && lsp.state() != LanguageServer.State.STOPPED)
-              ? null
-              : "Start the engine to find elements.";
-      case "view.agent", "view.editor", "view.review" -> null;
-      case "extensions.disable" ->
-          extensions == null || extensions.session().loadedModules().isEmpty()
-              ? "No loaded Studio extensions in this site."
-              : null;
-      case "extensions.manage" ->
-          extensions == null
-              ? "Open a local site with Studio settings available to change extension permissions."
-              : null;
-      case "finding.go-to-setting",
-          "finding.go-to-source",
-          "solve.show-in-view",
-          "design.message-details" ->
-          messages == null ? "This workspace is still opening." : messages.unavailable(id);
-      case "inspector.retry-settings",
-          "inspector.retry-edit",
-          "inspector.open-blocking-finding",
-          "inspector.recover-setting",
-          "inspector.open-settings-file" ->
-          inspector == null
-              ? "This workspace is still opening."
-              : inspector.recoveryUnavailable(id);
-      case "inspector.addSetting",
-          "inspector.cancelSettingDraft",
-          "inspector.removeSetting",
-          "inspector.removeField",
-          "inspector.removeRow",
-          "inspector.addRow",
-          "inspector.addSiteSetting",
-          "inspector.removeSiteSetting",
-          "inspector.resetToSite",
-          "inspector.addReference",
-          "inspector.removeReference",
-          "inspector.pickReference",
-          "inspector.cancelPick",
-          "inspector.saveRequiredSiteSettings",
-          "inspector.cancelRequiredSiteSettings",
-          "inspector.addShape" ->
-          inspector != null && inspector.canRunFormAction(id)
-              ? null
-              : "Select a matching setting in the Inspector first.";
-      case "inspector.redraw" -> shapeDrawing.pickReason(activeShapeId());
-      case "inspector.changeHeight" ->
-          tools != null && tools.session().hasRedrawHeightOffer()
-              ? null
-              : shapeDrawing.changeHeightReason(activeShapeId());
-      case "inspector.addPoint" -> shapeDrawing.addPointReason(activeShapeId());
-      case "inspector.pickLevel" -> shapeDrawing.pickLevelReason(activeLevelId());
-      case "inspector.editWithKeys" -> {
-        var reason = previewGripUnavailable();
-        yield reason != null ? reason : view3d.selectedGripUnavailable();
-      }
-      case "scene.next-shape", "scene.previous-shape" ->
-          shapes.shapes().size() > 1 ? null : "Select an element with more than one shape.";
-      case "agent.start",
-          "agent.configure",
-          "agent.stop",
-          "agent.send",
-          "agent.attach-annotation",
-          "agent.remove-annotation",
-          "agent.check-receipts",
-          "agent.cancel",
-          "agent.allow",
-          "agent.reject" ->
-          agent == null ? "This workspace is still opening." : agent.unavailableReason(id);
-      case "server.fetch-world" -> site.isDemo() ? "Fetching a world requires a local site." : null;
-      case "server.apply-dry-run" -> site.isDemo() ? "Apply dry run requires a local site." : null;
-      case "server.apply", "server.rollback" ->
-          site.isDemo()
-              ? "Reviewing a world change requires a local site."
-              : engines.current().isPresent()
-                  ? null
-                  : engines.searching()
-                      ? "Studio is still looking for the engine."
-                      : id.equals("server.rollback")
-                          ? "Choose an engine before rolling back changes."
-                          : "Choose an engine before applying changes.";
-      case "server.check" -> site.isDemo() ? "Checking a receipt requires a site folder." : null;
-      case "server.recovery" ->
-          site.isDemo() ? "Open a local site to inspect an interrupted world command." : null;
-      case "server.servers" -> null;
-      case "servers.add-server", "servers.edit-server", "servers.add-site" ->
-          site.isDemo() ? "Changing servers.json requires a local site." : null;
-      default -> "This action is unavailable in this workspace.";
+    return switch (CommandDomain.of(id)) {
+      case SHELL -> shellActionReason(id);
+      case MESSAGES -> messagesActionReason(id);
+      case SOLVE -> solveActionReason(id);
+      case FILES -> filesActionReason(id);
+      case EDITING -> editingActionReason(id);
+      case NAVIGATION -> navigationActionReason(id);
+      case PANES -> panesActionReason(id);
+      case SCENE -> sceneActionReason(id);
+      case CAMERA -> cameraActionReason(id);
+      case DRAWING -> drawingActionReason(id);
+      case INSPECTOR -> inspectorActionReason(id);
+      case REVIEW -> reviewActionReason(id);
+      case LANGUAGE -> languageActionReason(id);
+      case SITE -> siteActionReason(id);
+      case ENGINE -> engineActionReason(id);
+      case PLANS -> plansActionReason(id);
+      case RUNS -> runsActionReason(id);
+      case SERVER -> serverActionReason(id);
+      case OTHER -> UNAVAILABLE_ACTION;
     };
   }
 
@@ -6785,7 +6989,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           break;
         }
         var path = file.startsWith(root) ? root.relativize(file) : file;
-        text.append("\n").append(org.assemblyengine.studio.contracts.SitePath.slashed(path));
+        text.append("\n").append(SitePath.slashed(path));
       }
     }
     if (kits) text.append("\n\nA kit has unsaved painting.");
@@ -6833,7 +7037,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// The kit closes whatever the answer, so there is nothing to cancel: the question offers only
   /// Save and Don't save, and Escape or the close box leave it open until one is pressed. Save
   /// loses nothing, so it stays the default and Return saves.
-  static DialogScaffold unsavedKitChoice(String message, java.util.function.IntConsumer choose) {
+  static DialogScaffold unsavedKitChoice(String message, IntConsumer choose) {
     var answered = new boolean[1];
     var dialog =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.LOCAL_DESTRUCTIVE) {
@@ -6863,12 +7067,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// Save loses nothing, so it stays the default and Return saves; Discard changes is outlined.
-  static DialogScaffold unsavedChoice(
-      String message, String saveLabel, java.util.function.IntConsumer choose) {
+  static DialogScaffold unsavedChoice(String message, String saveLabel, IntConsumer choose) {
     return Messages.safeChoicePanel(message, List.of("Discard changes"), saveLabel, choose);
   }
 
-  void closeDecisionForTest(java.util.function.IntSupplier decision) {
+  void closeDecisionForTest(IntSupplier decision) {
     closeDecision = decision;
   }
 
@@ -6880,16 +7083,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     reloadFailureReporter = reporter;
   }
 
-  public void prepareQuit(
-      Consumer<org.assemblyengine.studio.lifecycle.QuitCoordinator.PreparedClose> done,
-      Runnable commit) {
+  public void prepareQuit(Consumer<QuitCoordinator.PreparedClose> done, Runnable commit) {
     requestClose(
         "Quit Assembly Studio",
         () -> {
           var snapshot = WorkspaceCloseSnapshot.capture(editor, kitPanes);
-          var prepared =
-              new org.assemblyengine.studio.lifecycle.QuitCoordinator.PreparedClose(
-                  () -> canCommitQuit(snapshot), commit);
+          var prepared = new QuitCoordinator.PreparedClose(() -> canCommitQuit(snapshot), commit);
           operations.whenIdle(() -> done.accept(prepared));
         },
         () -> done.accept(null));
@@ -6926,10 +7125,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void restoreInspectorPin() {
     var store = LayoutStore.forSite(preferences, site.root(), site.name());
     if (store.file() == null) return;
-    new org.assemblyengine.studio.lifecycle.BackgroundRead<>(
-            org.assemblyengine.studio.lifecycle.BackgroundRead.readers(),
-            java.time.Duration.ofSeconds(10),
-            store::readInspectorPin)
+    new BackgroundRead<>(BackgroundRead.readers(), Duration.ofSeconds(10), store::readInspectorPin)
         .result()
         .whenCompleteAsync(
             (pin, failure) -> {
@@ -6988,7 +7184,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private MadePlan lastPlan;
 
-  private javax.swing.JDialog openPlanForm(CommandDefaults defaults) {
+  private JDialog openPlanForm(CommandDefaults defaults) {
     planGenerationDialog =
         PlanGenerationPanel.show(this, site.root(), localCommandRuns, engines, defaults);
     if (planGenerationDialog != null
@@ -7071,7 +7267,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         .addPropertyChangeListener("permanentFocusOwner", noteWorkFocus);
     for (var spec : registry.drawerEntries()) {
       var pane = spec.component();
-      pane.getInputMap(javax.swing.JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+      pane.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
           .put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "studio.returnToWork");
       pane.getActionMap()
           .put(
@@ -7094,15 +7290,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     engines.cancelDiscovery();
     serverStatus.close();
     tasks.close();
-    unsubscribeArtifacts.run();
-    unsubscribeMutations.run();
-    unsubscribeOperations.run();
-    localCommandRuns.unsubscribeHistory(localHistoryChanged);
-    if (artifactWatcher != null) artifactWatcher.close();
-    if (artifactRefresh != null) artifactRefresh.cancel(true);
-    if (planRefresh != null) planRefresh.cancel(true);
-    cancelReceiptRead();
-    planPane.close();
+    stopArtifactUpdates();
     // Kit panes close first, so turning their extensions off doesn't ask about a closed window's
     // painting a second time.
     if (kitPanes != null) kitPanes.close();
@@ -7118,7 +7306,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     tree.dispose();
     selection.dispose();
     dock.dispose();
-    for (var request : java.util.List.copyOf(pendingCloseRequests)) request.finish(false);
+    for (var request : List.copyOf(pendingCloseRequests)) request.finish(false);
     fileRefreshGeneration++;
     if (fileRefresh != null) fileRefresh.cancel(true);
     status.clear();
@@ -7130,6 +7318,37 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     unsubscribe.run();
     unsubscribeEngine.run();
     if (startup != null) startup.close();
+    closeCommandDialogs();
+    // Cancels any streaming command and drops its listeners, so a late event changes nothing.
+    runPane.close();
+    runLog.dispose();
+    proposals.close();
+    // The streamer goes first, so nothing is asking for tiles of a pane that is closing.
+    if (localScene != null) localScene.close();
+    // Ends the render thread and its GL context, so neither outlives the window.
+    view3d.close();
+    if (recordedScene != null) recordedScene.close();
+    marks.close();
+    layers.close();
+    findings.close();
+    editor.dispose();
+    lsp.close();
+    formatSession.unregister(editor);
+  }
+
+  private void stopArtifactUpdates() {
+    unsubscribeArtifacts.run();
+    unsubscribeMutations.run();
+    unsubscribeOperations.run();
+    localCommandRuns.unsubscribeHistory(localHistoryChanged);
+    if (artifactWatcher != null) artifactWatcher.close();
+    if (artifactRefresh != null) artifactRefresh.cancel(true);
+    if (planRefresh != null) planRefresh.cancel(true);
+    cancelReceiptRead();
+    planPane.close();
+  }
+
+  private void closeCommandDialogs() {
     if (planGenerationDialog != null) {
       ((PlanGenerationPanel) planGenerationDialog.getContentPane()).close();
       planGenerationDialog.dispose();
@@ -7180,21 +7399,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       ((PlanComparisonBrowser) comparisonDialog.getContentPane()).close();
       comparisonDialog.dispose();
     }
-    // Cancels any streaming command and drops its listeners, so a late event changes nothing.
-    runPane.close();
-    runLog.dispose();
-    proposals.close();
-    // The streamer goes first, so nothing is asking for tiles of a pane that is closing.
-    if (localScene != null) localScene.close();
-    // Ends the render thread and its GL context, so neither outlives the window.
-    view3d.close();
-    if (recordedScene != null) recordedScene.close();
-    marks.close();
-    layers.close();
-    findings.close();
-    editor.dispose();
-    lsp.close();
-    formatSession.unregister(editor);
   }
 
   org.assemblyengine.studio.ui.QuickPicker<Path> filePicker() {
@@ -7213,7 +7417,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "Refreshing site files", "file.cancel-refresh", "Cancel", this::cancelFileRefresh);
     var discovery = fileDiscovery;
     fileRefresh =
-        new javax.swing.SwingWorker<>() {
+        new SwingWorker<>() {
           @Override
           protected DemoSite.Listing doInBackground() {
             return discovery.get();
@@ -7238,7 +7442,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                   "status.retry",
                   "Retry",
                   WorkspaceView.this::refreshSiteFiles);
-            } catch (java.util.concurrent.ExecutionException e) {
+            } catch (ExecutionException e) {
               showWorkspaceProblem(
                   "file.refresh-site",
                   "Refresh site files",
@@ -7264,7 +7468,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     fileRefreshFinished.run();
   }
 
-  void fileDiscoveryForTest(java.util.function.Supplier<List<Path>> discovery, Runnable finished) {
+  void fileDiscoveryForTest(Supplier<List<Path>> discovery, Runnable finished) {
     fileDiscovery = () -> site.discoverDesignFiles(discovery);
     fileRefreshFinished = finished;
   }
@@ -7317,8 +7521,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return askUnsaved("Reload file", "Save changes before reloading " + target + "?", "Save");
   }
 
-  void reloadTestHooks(
-      java.util.function.ToIntFunction<Path> decision, Consumer<Runnable> afterSave) {
+  void reloadTestHooks(ToIntFunction<Path> decision, Consumer<Runnable> afterSave) {
     reloadDecision = decision;
     reloadSaveContinuation = afterSave;
   }
@@ -7329,7 +7532,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return conflictDecision.applyAsInt(path);
   }
 
-  void conflictTestHook(java.util.function.ToIntFunction<Path> decision) {
+  void conflictTestHook(ToIntFunction<Path> decision) {
     conflictDecision = decision;
   }
 
@@ -7389,7 +7592,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Asks for a line or line:column and keeps invalid input available to correct.
   private void goToLine() {
     var target = editor.currentFile();
-    var field = new javax.swing.JTextField(lastGoToLine);
+    var field = new JTextField(lastGoToLine);
     field.setName("messageInput");
     field.selectAll();
     var form = FormLayout.form().field("Line or line:column", field, "For example: 12 or 12:4.");
@@ -7488,14 +7691,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         return;
       }
       long generation = editor.selectionGeneration();
-      if (!java.util.Objects.equals(outcome.snapshot(), editor.currentText())) {
+      if (!Objects.equals(outcome.snapshot(), editor.currentText())) {
         newerEditsBeforeSave(outcome.path(), false);
         cancelled.run();
         return;
       }
       var choice = conflictDecision.applyAsInt(outcome.path());
       if (!reloadTargetCurrent(outcome.path(), generation)
-          || !java.util.Objects.equals(outcome.snapshot(), editor.currentText())) {
+          || !Objects.equals(outcome.snapshot(), editor.currentText())) {
         cancelled.run();
         return;
       }
@@ -7583,7 +7786,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private static String shownPath(Path root, Path file) {
     var path = file.isAbsolute() && file.startsWith(root) ? root.relativize(file) : file;
-    return org.assemblyengine.studio.contracts.SitePath.slashed(path);
+    return SitePath.slashed(path);
   }
 
   private void showReloadFailure(EditorPanel.SaveOutcome outcome) {
@@ -7602,7 +7805,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return answer[0] < 0 ? 2 : answer[0];
   }
 
-  static DialogScaffold saveConflictChoice(Path path, java.util.function.IntConsumer choose) {
+  static DialogScaffold saveConflictChoice(Path path, IntConsumer choose) {
     return Messages.choicePanel(
         path + " changed on disk. Your edits are still open.",
         List.of("Overwrite disk file", "Reload from disk"),
@@ -7791,7 +7994,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return siteActions;
   }
 
-  org.assemblyengine.studio.extensions.ExtensionSession extensionSession() {
+  ExtensionSession extensionSession() {
     return extensions == null ? null : extensions.session();
   }
 
@@ -7951,11 +8154,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The pictures a loaded extension gives the setting `member` of a `kind` element, if any.
-  java.util.Optional<
-          java.util.function.Function<
-              String, java.util.Optional<org.assemblyengine.studio.api.Contributions.Picture>>>
-      elementPictures(String kind, String member) {
-    return extensions == null ? java.util.Optional.empty() : extensions.pictures(kind, member);
+  Optional<Function<String, Optional<Contributions.Picture>>> elementPictures(
+      String kind, String member) {
+    return extensions == null ? Optional.empty() : extensions.pictures(kind, member);
   }
 
   private org.assemblyengine.studio.kits.KitEditor focusedKit() {
@@ -7981,12 +8182,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   Map<String, Object> layoutView() {
-    return org.assemblyengine.studio.settings.SiteStateStore.layoutView(
-        withCurrentView(SiteState.empty()));
+    return SiteStateStore.layoutView(withCurrentView(SiteState.empty()));
   }
 
   void applyLayoutView(Map<String, Object> state) {
-    var saved = org.assemblyengine.studio.settings.SiteStateStore.readLayoutView(state);
+    var saved = SiteStateStore.readLayoutView(state);
     if (saved.view() != null) {
       restoreView(saved.view());
       restoreLayers(saved.layers());

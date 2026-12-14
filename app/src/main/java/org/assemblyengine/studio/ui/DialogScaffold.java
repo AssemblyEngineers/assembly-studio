@@ -461,21 +461,7 @@ public class DialogScaffold extends StudioPanel {
     if (sheet && owner != null) {
       window.getRootPane().putClientProperty("apple.awt.documentModalSheet", Boolean.TRUE);
     }
-    if (sheet && owner != null && SystemInfo.isMacOS) {
-      // Journey 12: on macOS a sheet's window is made without the title it was given, so window
-      // lists and switchers named Apply plan and Fetch world "". The title is sent again once the
-      // sheet is open; the same title again is not sent, so it is cleared first. Elsewhere the
-      // window has its title, and clearing it would only make it flicker.
-      String named = title;
-      window.addWindowListener(
-          new WindowAdapter() {
-            @Override
-            public void windowOpened(WindowEvent event) {
-              window.setTitle("");
-              window.setTitle(named);
-            }
-          });
-    }
+    restoreSheetTitle(window, title, sheet, owner);
     dialog = window;
     dismissed = false;
     window.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
@@ -532,6 +518,21 @@ public class DialogScaffold extends StudioPanel {
       window.setLocationRelativeTo(owner);
     }
     return window;
+  }
+
+  private static void restoreSheetTitle(JDialog window, String title, boolean sheet, Window owner) {
+    if (sheet && owner != null && SystemInfo.isMacOS) {
+      // macOS sheets can lose their title; clearing it first forces the native title to refresh.
+      String named = title;
+      window.addWindowListener(
+          new WindowAdapter() {
+            @Override
+            public void windowOpened(WindowEvent event) {
+              window.setTitle("");
+              window.setTitle(named);
+            }
+          });
+    }
   }
 
   private void showPrepared(JDialog window) {

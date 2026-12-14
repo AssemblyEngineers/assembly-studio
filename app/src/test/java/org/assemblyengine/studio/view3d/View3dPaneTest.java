@@ -160,9 +160,8 @@ public class View3dPaneTest {
     });
   }
 
-  /// Journey 9 review: the world loaded before the design's outlines, the first view was framed
-  /// without them, and it jumped when they came. The first frame waits for the outlines, with the
-  /// opening showing, and is the design's frame from the first.
+  /// A snapshot arriving before the outlines keeps the opening state until the design can be
+  /// framed.
   @Test
   void theFirstFrameWaitsForTheDesignsOutlines() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
@@ -193,11 +192,7 @@ public class View3dPaneTest {
     });
   }
 
-  /// Journey 10, under load: the outlines had come, but the design's frame could not be worked out
-  /// yet, and the frame of the world alone was placed. Once there are outlines, the first frame is
-  /// always the design's. Journey 11: the outlines came before the window was first laid out, a
-  /// rough frame of the design was placed and cut off the top of the work, and the layout fitted it
-  /// a moment later. The first frame waits for the layout and is the fitted one.
+  /// When outlines arrive before layout, the first frame waits for the fitted design view.
   @Test
   void theFirstFrameIsTheDesignsFittedOneWhenTheOutlinesComeBeforeTheLayout() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
@@ -228,9 +223,7 @@ public class View3dPaneTest {
     });
   }
 
-  /// Journey 12: a selection put back on opening read its own shapes before the design's outlines
-  /// came, and the first view framed that one element alone, with its west end under the tool
-  /// column. The first frame waits for the design and fits all of it beside the column.
+  /// A restored selection cannot replace the full design as the source of the initial frame.
   @Test
   void theFirstFrameIsTheWholeDesignBesideTheToolColumnWhenTheSelectionIsReadFirst()
       throws Exception {
@@ -260,10 +253,7 @@ public class View3dPaneTest {
     });
   }
 
-  /// Journey 12: the first frame was placed before the window had its final layout, and the pane
-  /// then became narrower than the frame was fitted for. The first frame is fitted again while the
-  /// builder has not moved the camera; a pane that grows, a changed design and a moved camera keep
-  /// the frame they have.
+  /// A narrower layout refits the original design only while the camera is still untouched.
   @Test
   void theFirstFrameIsFittedAgainOnlyWhenThePaneBecomesTooSmallForIt() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
@@ -308,10 +298,7 @@ public class View3dPaneTest {
     });
   }
 
-  /// Journey 13: the first view of a fresh site, with no design yet, was placed from the span of
-  /// its region alone, and in the narrow 3D pane both sides of the region were cut off. It fits the
-  /// region's ground beside the tool column, also when it was placed before the pane had a size,
-  /// and Fit to site comes back to that frame.
+  /// Layout fits the ground beside the tool column even if the initial frame predates layout.
   @Test
   void theFirstFrameOfASiteWithNoDesignFitsItsGroundInANarrowPane() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
@@ -346,9 +333,7 @@ public class View3dPaneTest {
     });
   }
 
-  /// Review of journey 13: a later frame of the site, as when the engine reports the design again,
-  /// set the pose Fit to site returns to from the region's span alone, and Fit to site cut off the
-  /// sides of the region again. It is fitted as the first frame is.
+  /// Later updates preserve a fitted ground frame for Fit to site.
   @Test
   void fitToSiteShowsTheWholeRegionAfterALaterFrameOfASiteWithNoDesign() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
@@ -788,22 +773,7 @@ public class View3dPaneTest {
       assertTrue(buttons.getFirst().isSelected());
       var toolsBounds =
           SwingUtilities.convertRectangle(tools.getParent(), tools.getBounds(), pane[0]);
-      int previousRight = 0;
-      for (var button : buttons) {
-        assertTrue(button.getWidth() >= button.getPreferredSize().width, button.getText());
-        assertTrue(button.getX() >= previousRight);
-        assertEquals(button.getText(), button.getAccessibleContext().getAccessibleName());
-        assertTrue(button.getX() + button.getWidth() <= modes.getWidth());
-        assertTrue(button.getY() >= 0 && button.getY() + button.getHeight() <= modes.getHeight());
-        var bounds =
-            SwingUtilities.convertRectangle(button.getParent(), button.getBounds(), pane[0]);
-        assertTrue(
-            bounds.y < toolsBounds.y + toolsBounds.height
-                && toolsBounds.y < bounds.y + bounds.height,
-            button.getText() + " shares one row with Tools");
-        assertTrue(bounds.x + bounds.width <= toolsBounds.x, button.getText());
-        previousRight = button.getX() + button.getWidth();
-      }
+      assertTabsShareRowWithTools(pane[0], modes, buttons, toolsBounds);
       pane[0].setMode(ViewMode.PROFILE);
       assertTrue(buttons.stream().noneMatch(javax.swing.JToggleButton::isSelected));
       pane[0].setMode(ViewMode.SCENE);
@@ -841,6 +811,27 @@ public class View3dPaneTest {
       });
     } finally {
       SwingUtilities.invokeAndWait(pane[0]::close);
+    }
+  }
+
+  private static void assertTabsShareRowWithTools(
+      View3dPane pane,
+      Container modes,
+      List<javax.swing.JToggleButton> buttons,
+      java.awt.Rectangle toolsBounds) {
+    int previousRight = 0;
+    for (var button : buttons) {
+      assertTrue(button.getWidth() >= button.getPreferredSize().width, button.getText());
+      assertTrue(button.getX() >= previousRight);
+      assertEquals(button.getText(), button.getAccessibleContext().getAccessibleName());
+      assertTrue(button.getX() + button.getWidth() <= modes.getWidth());
+      assertTrue(button.getY() >= 0 && button.getY() + button.getHeight() <= modes.getHeight());
+      var bounds = SwingUtilities.convertRectangle(button.getParent(), button.getBounds(), pane);
+      assertTrue(
+          bounds.y < toolsBounds.y + toolsBounds.height && toolsBounds.y < bounds.y + bounds.height,
+          button.getText() + " shares one row with Tools");
+      assertTrue(bounds.x + bounds.width <= toolsBounds.x, button.getText());
+      previousRight = button.getX() + button.getWidth();
     }
   }
 
@@ -1263,8 +1254,7 @@ public class View3dPaneTest {
     }
   }
 
-  /// Journey runs 1 and 2: a site with no extension has only Select on the rail, and the empty Top
-  /// view sent the builder to drawing tools that were not there.
+  /// The empty view only names drawing tools if the site supplies them.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void anEmptyTopOrSideNamesDrawingToolsOnlyWhenTheSiteHasThem(Theme theme) throws Exception {
@@ -1342,9 +1332,7 @@ public class View3dPaneTest {
     return true;
   }
 
-  /// Journey run 6: a plain scroll flew the camera into the ground. It zooms at the pointer toward
-  /// the ground found under it, which stays under the pointer, and the camera stops short of it,
-  /// even with its target below the ground, where a zoom toward the target's depth would go.
+  /// Scroll keeps the ground point under the pointer and stops the camera short of that point.
   @Test
   void scrollZoomsTowardTheGroundUnderThePointerAndStopsShortOfIt() throws Exception {
     // Flat ground whose top is at y 65, everywhere.
@@ -1423,8 +1411,7 @@ public class View3dPaneTest {
     return point;
   }
 
-  /// Journey runs 1 and 2: nothing in the view said that a right-drag or Option-drag orbits and
-  /// that the menu shortcut key and a scroll zoom. The view says so until either has been done.
+  /// Show the orbit and zoom hint until the builder uses either gesture.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void the3dViewSaysHowToOrbitAndZoomUntilTheBuilderHasDoneEither(Theme theme) throws Exception {
@@ -1767,9 +1754,7 @@ public class View3dPaneTest {
 
   // ---- helpers ----
 
-  /// Journey 10: the agent's elements were marked new while its review covered the view, and after
-  /// Keep nothing read the notice again, so it named none of them until the selection changed. It
-  /// names them as the review closes.
+  /// New elements marked during a proposal comparison are announced as the comparison closes.
   @Test
   void newElementsMarkedDuringAReviewAreNamedAsItCloses() throws Exception {
     var pane = new View3dPane[1];
@@ -1808,8 +1793,7 @@ public class View3dPaneTest {
         assertEquals("2 new elements are too far away to see", view.newElementsNotice());
         assertEquals(View3dPane.SHOW_NEW_ELEMENTS, view.showNewElementsName());
 
-        // Journey 11 review: a review opened over the notice hides it, and its Show did
-        // nothing while it said it could run. It waits for the review, and says so.
+        // While the comparison covers the scene, its new-element actions are unavailable.
         var before = view.camera();
         view.compareReview(review, List.of(), ReviewMarks.NONE, null, false);
         assertEquals(View3dPane.NEW_ELEMENTS_AFTER_REVIEW, view.newElementsUnavailable());
@@ -1857,10 +1841,7 @@ public class View3dPaneTest {
     }
   }
 
-  /// Journey 11: the notice that names new elements sat in the thin row under the view, where the
-  /// eye is not at Distance 4000. It sits over the top of the view, where the keyboard reaches its
-  /// buttons, and closes. Show in view frames the builder's selection and nothing else: only the
-  /// notice's own button frames the new elements.
+  /// The overlaid notice owns its Show action. The selection action frames only the selection.
   @Test
   void newElementsAreNamedOverTheViewAndOnlyItsButtonFramesThem() throws Exception {
     var pane = new View3dPane[1];

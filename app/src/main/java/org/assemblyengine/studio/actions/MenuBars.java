@@ -197,45 +197,7 @@ public final class MenuBars {
   }
 
   private static JMenuBar build(ActionContext context, Surface surface) {
-    var bar =
-        new JMenuBar() {
-          private Runnable unsubscribe = () -> {};
-          private final java.beans.PropertyChangeListener focusChanged = event -> refresh();
-
-          @Override
-          public void addNotify() {
-            super.addNotify();
-            unsubscribe.run();
-            unsubscribe = context.onAvailabilityChanged(this::refresh);
-            var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
-            keys.addPropertyChangeListener("focusedWindow", focusChanged);
-            keys.addPropertyChangeListener("focusOwner", focusChanged);
-            keys.addPropertyChangeListener("permanentFocusOwner", focusChanged);
-            if (NativeFullScreen.ACCESS != null
-                && SwingUtilities.getWindowAncestor(this) instanceof JFrame frame) {
-              NativeFullScreen.ACCESS.track(frame, this::refresh);
-            }
-            refresh();
-          }
-
-          private void refresh() {
-            for (int index = 0; index < getMenuCount(); index++) {
-              var menu = getMenu(index);
-              if (menu != null) refreshAvailability(menu, context, surface);
-            }
-          }
-
-          @Override
-          public void removeNotify() {
-            var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
-            keys.removePropertyChangeListener("focusedWindow", focusChanged);
-            keys.removePropertyChangeListener("focusOwner", focusChanged);
-            keys.removePropertyChangeListener("permanentFocusOwner", focusChanged);
-            unsubscribe.run();
-            unsubscribe = () -> {};
-            super.removeNotify();
-          }
-        };
+    var bar = availabilityBar(context, surface);
     bar.putClientProperty(ACTION_CONTEXT, context);
     bar.add(fileMenu(context, surface));
     bar.add(editMenu(context, surface));
@@ -288,6 +250,47 @@ public final class MenuBars {
     bar.add(helpMenu(context, surface));
 
     return bar;
+  }
+
+  private static JMenuBar availabilityBar(ActionContext context, Surface surface) {
+    return new JMenuBar() {
+      private Runnable unsubscribe = () -> {};
+      private final java.beans.PropertyChangeListener focusChanged = event -> refresh();
+
+      @Override
+      public void addNotify() {
+        super.addNotify();
+        unsubscribe.run();
+        unsubscribe = context.onAvailabilityChanged(this::refresh);
+        var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        keys.addPropertyChangeListener("focusedWindow", focusChanged);
+        keys.addPropertyChangeListener("focusOwner", focusChanged);
+        keys.addPropertyChangeListener("permanentFocusOwner", focusChanged);
+        if (NativeFullScreen.ACCESS != null
+            && SwingUtilities.getWindowAncestor(this) instanceof JFrame frame) {
+          NativeFullScreen.ACCESS.track(frame, this::refresh);
+        }
+        refresh();
+      }
+
+      private void refresh() {
+        for (int index = 0; index < getMenuCount(); index++) {
+          var menu = getMenu(index);
+          if (menu != null) refreshAvailability(menu, context, surface);
+        }
+      }
+
+      @Override
+      public void removeNotify() {
+        var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+        keys.removePropertyChangeListener("focusedWindow", focusChanged);
+        keys.removePropertyChangeListener("focusOwner", focusChanged);
+        keys.removePropertyChangeListener("permanentFocusOwner", focusChanged);
+        unsubscribe.run();
+        unsubscribe = () -> {};
+        super.removeNotify();
+      }
+    };
   }
 
   /// Uses the actual menu tree so nested menus and extension placements stay in sync.
@@ -455,39 +458,7 @@ public final class MenuBars {
             "scene.toggle-plan",
             "scene.toggle-findings",
             "scene.toggle-outlines"));
-    view.add(
-        menu(
-            "3D camera",
-            'C',
-            context,
-            surface,
-            "camera.orbit-left",
-            "camera.orbit-right",
-            "camera.orbit-up",
-            "camera.orbit-down",
-            SEPARATOR,
-            "camera.pan-left",
-            "camera.pan-right",
-            "camera.pan-up",
-            "camera.pan-down",
-            SEPARATOR,
-            "camera.zoom-in",
-            "camera.zoom-out",
-            SEPARATOR,
-            "camera.fly-forward",
-            "camera.fly-back",
-            "camera.fly-left",
-            "camera.fly-right",
-            "camera.fly-up",
-            "camera.fly-down",
-            SEPARATOR,
-            "camera.go-to",
-            "camera.reset",
-            SEPARATOR,
-            "camera.cut-above",
-            "camera.cut-raise",
-            "camera.cut-lower",
-            "camera.cut-clear"));
+    view.add(cameraMenu(context, surface));
     var themes =
         menu(
             "Theme", 'T', context, surface, "view.theme-dark", "view.theme-light", "view.theme-hc");
@@ -496,6 +467,41 @@ public final class MenuBars {
     view.addSeparator();
     view.add(item(TOGGLE_FULL_SCREEN, context, surface));
     return view;
+  }
+
+  private static JMenu cameraMenu(ActionContext context, Surface surface) {
+    return menu(
+        "3D camera",
+        'C',
+        context,
+        surface,
+        "camera.orbit-left",
+        "camera.orbit-right",
+        "camera.orbit-up",
+        "camera.orbit-down",
+        SEPARATOR,
+        "camera.pan-left",
+        "camera.pan-right",
+        "camera.pan-up",
+        "camera.pan-down",
+        SEPARATOR,
+        "camera.zoom-in",
+        "camera.zoom-out",
+        SEPARATOR,
+        "camera.fly-forward",
+        "camera.fly-back",
+        "camera.fly-left",
+        "camera.fly-right",
+        "camera.fly-up",
+        "camera.fly-down",
+        SEPARATOR,
+        "camera.go-to",
+        "camera.reset",
+        SEPARATOR,
+        "camera.cut-above",
+        "camera.cut-raise",
+        "camera.cut-lower",
+        "camera.cut-clear");
   }
 
   private static int paneOrder(String id) {
@@ -1051,6 +1057,19 @@ public final class MenuBars {
     }
     boolean focusedEdit = surface.windowBar() && isFocusedTextAction(id);
     var reason = actionReasonAtFocus(context, id, focusOwner, focusedEdit);
+    updateActionTitle(item, context, action, focusOwner);
+    item.setEnabled(reason == null);
+    item.setToolTipText(reason);
+    if (item instanceof JCheckBoxMenuItem || item instanceof JRadioButtonMenuItem) {
+      item.setSelected(selected(id, context));
+    }
+    updateFullScreenTitle(item, context, action);
+    updateAccelerator(item, context, surface, id, reason, focusedEdit);
+  }
+
+  private static void updateActionTitle(
+      JMenuItem item, ActionContext context, StudioAction action, Component focusOwner) {
+    var id = action.id();
     if (id.equals("edit.undo") || id.equals("edit.redo")) {
       String title = context.historyActionName(id.equals("edit.redo"), focusOwner);
       item.setText(title);
@@ -1058,17 +1077,17 @@ public final class MenuBars {
     } else if (id.equals("file.reload")
         || id.equals("scene.toggle-see-through")
         || id.equals("inspector.addShape")
-        // Journey 13: the menu said Show the new elements while the notice named one.
+        // The dynamic label must agree with the number of elements in the notice.
         || id.equals("view.show-new-elements")) {
       String title = context.actionName(action);
       item.setText(title);
       item.getAccessibleContext().setAccessibleName(title);
     }
-    item.setEnabled(reason == null);
-    item.setToolTipText(reason);
-    if (item instanceof JCheckBoxMenuItem || item instanceof JRadioButtonMenuItem) {
-      item.setSelected(selected(id, context));
-    }
+  }
+
+  private static void updateFullScreenTitle(
+      JMenuItem item, ActionContext context, StudioAction action) {
+    var id = action.id();
     if (id.equals(TOGGLE_FULL_SCREEN)) {
       var frame = studioFrame(actionWindow(context));
       var title =
@@ -1078,7 +1097,15 @@ public final class MenuBars {
       item.setText(title);
       item.getAccessibleContext().setAccessibleName(title);
     }
+  }
 
+  private static void updateAccelerator(
+      JMenuItem item,
+      ActionContext context,
+      Surface surface,
+      String id,
+      String reason,
+      boolean focusedEdit) {
     var accelerator = (KeyStroke) item.getClientProperty(KeyStroke.class);
     if (surface.windowBar()) {
       if (id.equals(CLOSE_WINDOW)) {
@@ -1150,21 +1177,29 @@ public final class MenuBars {
     if (!(focusOwner instanceof JTextComponent text) || !text.isEnabled()) {
       return "Focus a text field or editor first.";
     }
-    if ((id.equals("edit.cut") || id.equals("edit.copy"))
+    if (copiesText(id)
         && text instanceof JPasswordField
         && text.getClientProperty("JPasswordField.cutCopyAllowed") != Boolean.TRUE)
       return "Protected text cannot be copied to the clipboard.";
-    if ((id.equals("edit.cut")
-            || id.equals("edit.paste")
-            || id.equals("edit.delete")
-            || id.equals("edit.undo")
-            || id.equals("edit.redo"))
+    if (editsText(id)
         && (!text.isEditable() || (context != null && context.isTextEditLocked(text))))
       return "This text cannot be edited.";
-    if ((id.equals("edit.cut") || id.equals("edit.copy") || id.equals("edit.delete"))
+    if ((copiesText(id) || id.equals("edit.delete"))
         && text.getSelectionStart() == text.getSelectionEnd()) return "Select text first.";
     if (id.equals("edit.undo") || id.equals("edit.redo")) return undoUnavailable(id, text);
     return null;
+  }
+
+  private static boolean copiesText(String id) {
+    return id.equals("edit.cut") || id.equals("edit.copy");
+  }
+
+  private static boolean editsText(String id) {
+    return id.equals("edit.cut")
+        || id.equals("edit.paste")
+        || id.equals("edit.delete")
+        || id.equals("edit.undo")
+        || id.equals("edit.redo");
   }
 
   private static void editText(String id, JTextComponent text) {

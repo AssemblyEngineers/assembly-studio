@@ -403,8 +403,7 @@ class LanguageStartupTest {
     assertTrue(preferences.siteContext(site).isEmpty());
   }
 
-  /// Journey 7: a site the wizard had just fetched said "No world snapshot yet" while Studio read
-  /// its saved files. Until the read and the choice are done, the startup says it is choosing.
+  /// A pending lookup must not report an empty site before the saved snapshot is selected.
   @Test
   void theSnapshotIsBeingChosenUntilTheSavedFilesAreReadAndTheEngineHasOne() throws Exception {
     installRuntime("one");

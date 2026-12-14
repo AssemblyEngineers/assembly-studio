@@ -207,8 +207,8 @@ class InlineSourceAreaTest {
     assertEquals(SOURCE, area.getText());
   }
 
-  /// Journey 7: End on the third line put the typed text after the file's last brace, because the
-  /// library sends Home and End to the ends of the document on macOS.
+  /// On macOS the library maps Home and End to the document boundaries. Editing needs line
+  /// boundaries.
   @Test
   void homeAndEndMoveAlongTheLineAndCommandWithTheArrowsKeepsItsMacMeaning() throws Exception {
     SwingUtilities.invokeAndWait(() -> {

@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -136,15 +137,7 @@ class FindingSurfacesTest {
         Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
         "Build the Earthworks fixture using its pinned engine to read the real finding");
     var site = root.toRealPath().resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
+    copyEarthworksDesign(fixture, site);
     var model = DemoSite.openLocal(site);
     var engine = (LanguageServerSession) model.lsp();
     var state = Files.createDirectories(root.resolve("state"));
@@ -209,6 +202,19 @@ class FindingSurfacesTest {
       assertSyntaxCopy(view, closingMessage, closingMessage, "grade.ae:" + (diagnostic.line() + 1));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  /// Copies the design and its inputs without carrying over jobs or plans from the fixture.
+  private static void copyEarthworksDesign(Path fixture, Path site) throws IOException {
+    try (var files = Files.walk(fixture)) {
+      for (var file : files.toList()) {
+        var relative = fixture.relativize(file);
+        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
+        var target = site.resolve(relative);
+        if (Files.isDirectory(file)) Files.createDirectories(target);
+        else Files.copy(file, target);
+      }
     }
   }
 
@@ -419,8 +425,7 @@ class FindingSurfacesTest {
     surface.await(() -> surface.editor.caretLine() == 12);
   }
 
-  /// Journey runs 1 and 2: the tools beside the preview are an extension's, and a site without one
-  /// was told to draw with them. The workspace says what its own rail holds.
+  /// The empty view names drawing tools only when an extension adds them to the rail.
   @Test
   void theEmptyTopViewNamesDrawingToolsOnlyOnceTheRailHasThem() throws Exception {
     try (var surface = new Surface(Theme.DARK, "", false)) {
@@ -570,10 +575,8 @@ class FindingSurfacesTest {
     }
   }
 
-  /// Journey 12 review: the engine says when an element's cells are all in place, and its silence
-  /// says nothing about them. An element that adopts its cells never gets that word, and a plan the
-  /// engine refuses for the whole site drops it from every element, so in neither case may the
-  /// Inspector claim the cells are not in place, however current the check and the snapshot.
+  /// Only an explicit engine outcome confirms cells are in place. Adopted cells and site-wide
+  /// refusals can both omit that outcome.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void theEngineSilenceAboutCellsMakesNoClaimAboutTheWorld(Theme theme) throws Exception {
@@ -639,8 +642,7 @@ class FindingSurfacesTest {
       surface.language.fire();
       surface.await(() -> "The cells are already in place".equals(stateNote(surface)));
 
-      // Journey 12 review: the word is of an earlier check while the text or snapshot it was of
-      // has changed, so it is no claim about the cells now.
+      // A check of earlier text or snapshot cannot confirm the cells are still in place.
       surface.language.current = false;
       surface.language.fire();
       surface.await(() -> stateNote(surface) == null);
@@ -655,9 +657,7 @@ class FindingSurfacesTest {
         : null;
   }
 
-  /// Journey 11 review: when Studio can't read when the site's world snapshot was fetched, the Plan
-  /// pane withholds "in world", and the Inspector still said the cells were in place. It says what
-  /// Studio can't tell, and while the snapshot is still being read it says nothing of the cells.
+  /// The Inspector withholds the in-place outcome while snapshot freshness is unread or unknown.
   @Test
   void cellsInPlaceInASnapshotWhoseTickCantBeReadAreNotSaidToBeInPlace() throws Exception {
     try (var surface = new Surface(Theme.DARK, "", true)) {
@@ -712,10 +712,7 @@ class FindingSurfacesTest {
     }
   }
 
-  /// Journey 11 review: the site's world snapshot may be a tile of a whole-site fetch, which the
-  /// snapshot choosers leave out, and its tick was never read, so Studio could not tell whether a
-  /// run came after it. A snapshot the site comes to use is read, and the engine's word stands once
-  /// nothing came after it.
+  /// A selected tile still supplies freshness evidence even when snapshot choosers leave it out.
   @Test
   void theTileTheSiteUsesIsReadToTellWhetherItsCellsAreInPlace() throws Exception {
     var tile = "7b".repeat(32);

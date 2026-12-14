@@ -152,8 +152,7 @@ final class LocalScene implements AutoCloseable {
   ///   longer than the engine's answer, as against waiting for the engine
   private record Opening(OpeningStage stage, int completed, int total, boolean reading) {}
 
-  // A far view reads gigabytes of tile files after the engine answers. A journey waited 25 s on
-  // "Loading the world" with no word of which part was slow.
+  // Reading tile files can outlast the Engine request, especially when the view spans many tiles.
   static final String READING_WORLD = "Reading the world's tiles";
 
   private static final ThreadPoolExecutor EXTENTS = previewWorkers(2, "studio-scene-extent-");
@@ -238,8 +237,7 @@ final class LocalScene implements AutoCloseable {
 
   private Optional<Path> usableArchive = Optional.empty();
   private Optional<Path> archive = Optional.empty();
-  // The archives Studio knows by game version. Journey 10: a second site on 1.20.1 opened
-  // untextured and asked for an archive Studio had built for the first.
+  // A site without its own archive can reuse an archive for the same game version.
   private final GameAssets games;
   // Whether the archive is the one known for the game of the site's block list, rather than one
   // the builder chose for this site.
@@ -966,8 +964,7 @@ final class LocalScene implements AutoCloseable {
   /// Brings the streamer in line with the service, the snapshot and the archive. Cheap when nothing
   /// they hold has changed, so the workspace calls it on every change of the service.
   void reconcile() {
-    if (closed) return;
-    if (abandoned) return;
+    if (closed || abandoned) return;
     var engine = Gate.engine(lsp, trusted.getAsBoolean());
     if (engine != null && engine.kind() == Kind.UNTRUSTED) {
       pane.updating(false);
@@ -985,28 +982,32 @@ final class LocalScene implements AutoCloseable {
     if (pending && active != null && gate.kind() == Kind.STARTING) return;
     showAssetHint(gate.kind() == Kind.READY && gate.archive().isEmpty());
     if (gate.kind() != Kind.READY) {
-      if (!pending) pane.updating(false);
-      if (gate.kind() == Kind.STARTING) {
-        pane.showEmpty(gate.title(), gate.text());
-        return;
-      }
-      end();
-      if (gate.kind() == Kind.NO_SNAPSHOT && choosingSnapshot.getAsBoolean()) {
-        pane.showEmpty(READING_SNAPSHOT, "");
-      } else if (gate.kind() == Kind.NO_SNAPSHOT) {
-        pane.noWorldSnapshot(gate.text(), this::requestSnapshot);
-      } else {
-        String id = EngineReadiness.stopped(lsp) ? "language.restart" : "language.choose-engine";
-        pane.showEmpty(
-            gate.title(), gate.text(), Actions.get(id).name(), id, () -> requestEngine(id));
-      }
+      showUnavailableScene(gate, pending);
       return;
     }
-    if (!archiveReady) {
-      opening(OpeningStage.ARCHIVE, 0, 0);
+    reconcileReadyScene(gate, pending);
+  }
+
+  private void showUnavailableScene(Gate gate, boolean pending) {
+    if (!pending) pane.updating(false);
+    if (gate.kind() == Kind.STARTING) {
+      pane.showEmpty(gate.title(), gate.text());
       return;
     }
-    if (lookUpGameArchive()) {
+    end();
+    if (gate.kind() == Kind.NO_SNAPSHOT) {
+      if (choosingSnapshot.getAsBoolean()) pane.showEmpty(READING_SNAPSHOT, "");
+      else pane.noWorldSnapshot(gate.text(), this::requestSnapshot);
+    } else {
+      String id = EngineReadiness.stopped(lsp) ? "language.restart" : "language.choose-engine";
+      pane.showEmpty(
+          gate.title(), gate.text(), Actions.get(id).name(), id, () -> requestEngine(id));
+    }
+  }
+
+  /// Reuses streamed tiles while the snapshot and archive still identify the same scene.
+  private void reconcileReadyScene(Gate gate, boolean pending) {
+    if (!archiveReady || lookUpGameArchive()) {
       opening(OpeningStage.ARCHIVE, 0, 0);
       return;
     }
@@ -1019,6 +1020,10 @@ final class LocalScene implements AutoCloseable {
       meshesChanged(active);
       return;
     }
+    startScene(gate, pending);
+  }
+
+  private void startScene(Gate gate, boolean pending) {
     end();
     pane.updating(pending);
     pane.notice(null);
@@ -1188,11 +1193,7 @@ final class LocalScene implements AutoCloseable {
     if (closed || active != from) return;
     tilesChanged.run();
     var meshes = from.streamer.meshes();
-    if (!from.receivedTiles
-        && (!meshes.isEmpty() || (!worldShown && !from.streamer.designMeshes().isEmpty()))) {
-      from.receivedTiles = true;
-      pane.waitingForScene(false);
-    }
+    revealFirstTiles(from, meshes);
     updateOpening(from);
     if (meshes.isEmpty()) return;
     boolean ready = lsp.designCurrent();
@@ -1203,6 +1204,14 @@ final class LocalScene implements AutoCloseable {
     if (from.framed && ready) pane.awaitingCameraHome();
     framingRequested.set(new FramingRequest(from, target.get(), meshes, elements, ready));
     enqueueFraming();
+  }
+
+  /// Design meshes can finish the wait on their own when the world layer is hidden.
+  private void revealFirstTiles(Active from, List<TileMesh> meshes) {
+    if (from.receivedTiles) return;
+    if (meshes.isEmpty() && (worldShown || from.streamer.designMeshes().isEmpty())) return;
+    from.receivedTiles = true;
+    pane.waitingForScene(false);
   }
 
   private void enqueueFraming() {
@@ -1302,15 +1311,7 @@ final class LocalScene implements AutoCloseable {
     var world = from.streamer.worldProgress();
     showLeftOut(world);
     if (world.loading()) {
-      if (opening == null && from.worldLoaded && !loadingNoticeDue) {
-        if (!loadingNotice.isRunning()) loadingNotice.start();
-        return;
-      }
-      opening(
-          OpeningStage.WORLD,
-          world.completed(),
-          world.total(),
-          from.streamer.worldStage() == TileStreamer.WorldStage.FILES);
+      showWorldLoading(from, world);
       return;
     }
     loadingNotice.stop();
@@ -1335,22 +1336,39 @@ final class LocalScene implements AutoCloseable {
     }
     if (PreviewData.updating(lsp)) {
       opening(OpeningStage.DESIGN, 0, 0);
-    } else {
-      from.opening = false;
-      from.streamer.onWorldSettled(null);
-      opening(null, 0, 0);
-      // Terrain that is left out for want of room is there, and the note says why it is not drawn.
-      if (!from.receivedTiles && worldShown && world.leftOut() == 0)
-        pane.showEmpty(
-            "No terrain at this position",
-            "Choose a position inside the saved world snapshot.",
-            "Go to coordinates…",
-            "camera.go-to",
-            () -> {
-              if (actions != null) MenuBars.dispatch(actions, "camera.go-to");
-              else pane.promptGoTo();
-            });
+      return;
     }
+    finishOpening(from, world);
+  }
+
+  /// Brief tile loads after the first view should leave the current preview undisturbed.
+  private void showWorldLoading(Active from, TileStreamer.WorldProgress world) {
+    if (opening == null && from.worldLoaded && !loadingNoticeDue) {
+      if (!loadingNotice.isRunning()) loadingNotice.start();
+      return;
+    }
+    opening(
+        OpeningStage.WORLD,
+        world.completed(),
+        world.total(),
+        from.streamer.worldStage() == TileStreamer.WorldStage.FILES);
+  }
+
+  private void finishOpening(Active from, TileStreamer.WorldProgress world) {
+    from.opening = false;
+    from.streamer.onWorldSettled(null);
+    opening(null, 0, 0);
+    // The tile budget notice already explains terrain that exists but could not be drawn.
+    if (!from.receivedTiles && worldShown && world.leftOut() == 0)
+      pane.showEmpty(
+          "No terrain at this position",
+          "Choose a position inside the saved world snapshot.",
+          "Go to coordinates…",
+          "camera.go-to",
+          () -> {
+            if (actions != null) MenuBars.dispatch(actions, "camera.go-to");
+            else pane.promptGoTo();
+          });
   }
 
   private Optional<SnapshotExtent> targetExtent(Active from) {

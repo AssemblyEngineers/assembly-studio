@@ -10,9 +10,8 @@ import javax.swing.JButton;
 import org.junit.jupiter.api.Test;
 
 class FocusTipsTest {
-  /// Journey 13: when the Create plan and Render forms closed, focus went back to the control that
-  /// had it, and its tip showed in a window with no title that flashed up in window lists. A tip
-  /// follows focus only when the builder moved it with the keyboard.
+  /// Closing a form restores focus without a key press. Showing a tip then would open a second
+  /// window.
   @Test
   void aTipFollowsFocusOnlyWhenTheKeyboardMovedIt() {
     var button = new JButton("Create plan…");

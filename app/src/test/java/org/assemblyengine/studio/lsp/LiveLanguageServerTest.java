@@ -106,7 +106,6 @@ class LiveLanguageServerTest {
   }
 
   @Test
-  @SuppressWarnings("try")
   void restartShutsDownAndReopensDocuments() throws Exception {
     Path log = dir.resolve("events");
     Path script = dir.resolve("restart.py");
@@ -141,7 +140,7 @@ class LiveLanguageServerTest {
           elif method=='shutdown': send({'jsonrpc':'2.0','id':i,'result':None})
           elif method=='exit': sys.exit()
         """);
-    try (var server =
+    var server =
         servers.track(
             new LiveLanguageServer(
                 List.of(
@@ -150,31 +149,30 @@ class LiveLanguageServerTest {
                     log.toString(),
                     checking.toString(),
                     finishCheck.toString()),
-                dir))) {
-      server.openDocument(Path.of("test.ae"), "😀");
-      await(() -> server.state() == LanguageServer.State.PAUSED);
-      await(() -> !server.checkingDesign());
-      server.changeDocument(Path.of("test.ae"), "😀 edit");
-      await(() -> Files.exists(checking));
-      assertEquals(LanguageServer.State.PAUSED, server.state());
-      assertTrue(server.checkingDesign());
-      Files.createFile(finishCheck);
-      await(() -> !server.checkingDesign());
-      assertTrue(server.elementsStale());
-      server.restart();
-      await(() -> {
-        try {
-          return Files.readString(log).split("textDocument/didOpen", -1).length >= 3;
-        } catch (java.io.IOException e) {
-          return false;
-        }
-      });
-      String events = Files.readString(log);
-      assertTrue(events.indexOf("shutdown") < events.indexOf("exit"));
-      assertEquals("😀 edit", server.buffer(Path.of("test.ae")).orElseThrow());
-      server.close();
-      await(() -> server.state() == LanguageServer.State.STOPPED);
-    }
+                dir));
+    server.openDocument(Path.of("test.ae"), "😀");
+    await(() -> server.state() == LanguageServer.State.PAUSED);
+    await(() -> !server.checkingDesign());
+    server.changeDocument(Path.of("test.ae"), "😀 edit");
+    await(() -> Files.exists(checking));
+    assertEquals(LanguageServer.State.PAUSED, server.state());
+    assertTrue(server.checkingDesign());
+    Files.createFile(finishCheck);
+    await(() -> !server.checkingDesign());
+    assertTrue(server.elementsStale());
+    server.restart();
+    await(() -> {
+      try {
+        return Files.readString(log).split("textDocument/didOpen", -1).length >= 3;
+      } catch (java.io.IOException e) {
+        return false;
+      }
+    });
+    String events = Files.readString(log);
+    assertTrue(events.indexOf("shutdown") < events.indexOf("exit"));
+    assertEquals("😀 edit", server.buffer(Path.of("test.ae")).orElseThrow());
+    server.close();
+    await(() -> server.state() == LanguageServer.State.STOPPED);
   }
 
   @Test
@@ -410,10 +408,8 @@ class LiveLanguageServerTest {
     }
   }
 
-  /// Journey 9: "Expected } to close platform" stayed beside the `}` just typed for the three
-  /// seconds the engine took to check the new text. A finding at text the builder has since typed
-  /// over is left out until the engine says what it makes of the new text; one elsewhere in the
-  /// file stays, and the check of the new text brings back one that still holds.
+  /// The old finding is hidden where its text was overwritten. Findings elsewhere stay visible
+  /// until the next compile replaces the list.
   @Test
   void aFindingWhoseTextWasTypedOverWaitsForTheCheckOfTheNewText() throws Exception {
     Path script = dir.resolve("placed.py");
@@ -474,9 +470,7 @@ class LiveLanguageServerTest {
     }
   }
 
-  /// Journey 9 review: two edits far apart held back every finding between them until the check
-  /// came back, as if the text between had been typed over too. Only a finding where the builder
-  /// typed waits.
+  /// Separate edits leave findings between the changed ranges visible.
   @Test
   void onlyTheFindingsWhereTheBuilderTypedWaitForTheCheck() throws Exception {
     Path script = dir.resolve("placed.py");
@@ -509,10 +503,8 @@ class LiveLanguageServerTest {
     }
   }
 
-  /// Journey 10 review: an error typed over just before the engine restarted stayed held back for
-  /// good, and Create plan with it, since the new process sends nothing for a file it finds clean.
-  /// Until the new process's first check is over, the old findings stay as they were; then what it
-  /// did not find is gone.
+  /// A restarted engine can clear an inherited finding by omitting the file from its first compile
+  /// of the current text and inputs.
   @Test
   void aRestartedEnginesFirstCheckClearsWhatItDidNotFind() throws Exception {
     Path script = dir.resolve("placed.py");
@@ -576,10 +568,8 @@ class LiveLanguageServerTest {
     }
   }
 
-  /// Journey 10 review, round 2: a restarted engine whose first list for a file was of an older
-  /// text, and so dropped, had still published the file. Its first status then took the file as
-  /// clean and dropped the earlier process's error, showing nothing while the error was still in
-  /// the text.
+  /// Even a dropped diagnostic list counts as a publication. The restarted engine must send another
+  /// list for that file before its inherited findings can be cleared.
   @Test
   void aRestartedEnginesDroppedListStillKeepsTheOldFindingsPastItsFirstStatus() throws Exception {
     Path script = dir.resolve("placed.py");
@@ -635,10 +625,7 @@ class LiveLanguageServerTest {
     }
   }
 
-  /// Journey 10 review, round 2: the first status of a restarted engine was taken as its word on
-  /// every file, though its compile may be of text Studio has since changed, or may have run before
-  /// the stored files were chosen again. Its silence on a file then says nothing of the file as it
-  /// is, so the earlier process's findings stay until a status of the text and files Studio holds.
+  /// A compile for older text or different inputs cannot clear inherited findings by omission.
   @Test
   void aRestartedEnginesFirstStatusOfOtherTextOrFilesKeepsTheOldFindings() throws Exception {
     Path script = dir.resolve("placed.py");
@@ -691,10 +678,8 @@ class LiveLanguageServerTest {
     }
   }
 
-  /// Journey 11 review, round 2: after a restarted engine refused the saved world snapshot,
-  /// choosing another snapshot left the block list unchosen in the new process, and the first
-  /// status of a check with no block list was taken as its word on every file and dropped a held
-  /// error. A status counts only once every file the last process had is chosen again.
+  /// Replacing a refused snapshot leaves the block list pending. A compile without that list cannot
+  /// clear inherited findings.
   @Test
   void aCheckWithoutEverySavedFileChosenAgainKeepsTheOldFindings() throws Exception {
     Path script = dir.resolve("placed.py");
@@ -757,8 +742,7 @@ class LiveLanguageServerTest {
     }
   }
 
-  /// Journey 12 review: a block list the builder cleared on purpose after a restart is not one
-  /// still to be chosen again. Waiting for it held the error typed over for good.
+  /// Explicitly clearing a saved block list removes it from the inputs the next compile needs.
   @Test
   void aSavedInputTheBuilderClearsIsNoLongerWaitedFor() throws Exception {
     Path script = dir.resolve("placed.py");
@@ -811,9 +795,7 @@ class LiveLanguageServerTest {
     }
   }
 
-  /// Journey 12 review: after a restart that refused the snapshot, the builder chose another and
-  /// not the block list. A second restart then chose only that snapshot again, and forgot the block
-  /// list still waiting to be chosen, so a check without it could clear a held error.
+  /// A block list still pending after partial input selection survives another restart.
   @Test
   void aSecondRestartStillChoosesTheBlockListAgain() throws Exception {
     Path script = dir.resolve("placed.py");
@@ -855,10 +837,8 @@ class LiveLanguageServerTest {
     }
   }
 
-  /// Journey 10 review: a design file closed with an error typed over, before its check came back,
-  /// kept Create plan waiting, as the check of its last text was dropped for a file no longer open;
-  /// and the next findings published showed the old error as current. The error stays held until
-  /// the engine says what it makes of the file, which may be in the check of the last text.
+  /// Closing a file preserves the hold on overwritten findings until the engine checks its last
+  /// open text or its saved text.
   @Test
   void anErrorTypedOverInAFileClosedBeforeItsCheckWaitsForThatCheck() throws Exception {
     Path script = dir.resolve("placed.py");

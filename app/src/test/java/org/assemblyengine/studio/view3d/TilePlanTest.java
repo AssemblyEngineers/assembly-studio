@@ -58,9 +58,7 @@ class TilePlanTest {
     }
   }
 
-  /// Journey 9: a site of 4 by 4 tiles seen from Distance 4000 asked for 1,024 world tiles, and the
-  /// world took 14.5 s to load. Only the snapshot's tiles have ground, so only they are wanted of
-  /// the world, nearest the point the camera looks at first. The design is not bound by them.
+  /// Limit tile requests to the captured area even when the camera sees far beyond it.
   @Test
   void aFarViewWantsOnlyTheSnapshotsWorldTilesAndEveryDesignTile() {
     TilePlan.Tiles snapshot = (tx, tz) -> tx >= 0 && tx < 4 && tz >= 0 && tz < 4;

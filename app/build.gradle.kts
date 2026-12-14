@@ -544,6 +544,7 @@ tasks.register<Test>("offlineTest") {
         includeTestsMatching("*PendingOperationStoreTest")
         includeTestsMatching("*DesignStateTest")
         includeTestsMatching("*OperationFollowThroughTest")
+        includeTestsMatching("*OperationReadRunnerTest")
         includeTestsMatching("*WorkspaceQuitTest")
         includeTestsMatching("*DynamicPaneTest")
         includeTestsMatching("*FrozenReviewSiteChangeTest")

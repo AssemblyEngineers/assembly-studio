@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,6 +19,8 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
+import javax.swing.JList;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -348,15 +351,7 @@ class PlanSnapshotLineTest {
   /// says nothing of it.
   @Test
   void aPlanGivenAgainForALaterSnapshotKeepsItsManifestsSnapshotInTheSummary() throws Exception {
-    Path site = Files.createDirectory(temporary.toRealPath().resolve("site"));
-    Path source = Path.of("src/test/resources/contracts/plan-directory/one-box");
-    try (var paths = Files.walk(source)) {
-      for (Path path : paths.toList()) {
-        Path target = site.resolve(source.relativize(path).toString());
-        if (Files.isDirectory(path)) Files.createDirectories(target);
-        else Files.copy(path, target);
-      }
-    }
+    Path site = copyOneBoxSite();
     Path manifest = site.resolve(".ae/plans").resolve(PLAN).resolve("manifest.json");
     var written = Instant.now().plus(1, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.SECONDS);
     Files.setLastModifiedTime(manifest, FileTime.from(written));
@@ -439,15 +434,7 @@ class PlanSnapshotLineTest {
 
   @Test
   void thePlanSummaryFollowsTheSnapshotTheSiteUses() throws Exception {
-    Path site = Files.createDirectory(temporary.toRealPath().resolve("site"));
-    Path source = Path.of("src/test/resources/contracts/plan-directory/one-box");
-    try (var paths = Files.walk(source)) {
-      for (Path path : paths.toList()) {
-        Path target = site.resolve(source.relativize(path).toString());
-        if (Files.isDirectory(path)) Files.createDirectories(target);
-        else Files.copy(path, target);
-      }
-    }
+    Path site = copyOneBoxSite();
     // The copy dates every file now, in no set order. The plan was made after the design was saved.
     Files.setLastModifiedTime(
         site.resolve(".ae/plans").resolve(PLAN).resolve("manifest.json"),
@@ -486,32 +473,7 @@ class PlanSnapshotLineTest {
               + Dates.format(late)
               + "."
               + PLAN_AGAIN);
-      SwingUtilities.invokeAndWait(() -> {
-        assertNull(view[0].unavailableReason("plan.again"), "the plan can be made again");
-        var rows = (javax.swing.JList<?>) find(view[0], "planRecords");
-        assertTrue(
-            rows.getAccessibleContext()
-                .getAccessibleChild(0)
-                .getAccessibleContext()
-                .getAccessibleName()
-                .endsWith(
-                    ". This plan was made from an older world snapshot than the site uses now."),
-            "the plan's row says what is out of date");
-        assertEquals(List.of("plan.again"), view[0].toolbarCommands());
-        assertTrue(view[0].primaryCommand("plan.again"));
-        var again = (javax.swing.JButton) find(view[0], "selectedPlanAgain");
-        assertTrue(again.getParent().isVisible() && again.isEnabled());
-        assertEquals("Create plan…", again.getText());
-        // The engine checks the server itself, so the older plan can still be applied.
-        assertNull(view[0].unavailableReason("server.apply"));
-        var warning = find(view[0].view3dPane().renders(), "renderPlanWarning");
-        assertTrue(warning.isVisible());
-        assertTrue(
-            says(
-                warning, "This plan was made from an older world snapshot than the site uses now."),
-            "the render says what changed, and it is not the design");
-        assertFalse(says(warning, "The design changed"));
-      });
+      SwingUtilities.invokeAndWait(() -> assertOlderSnapshotActions(view[0]));
 
       awaitNote(view[0], "p-49bcd844 · World snapshot changed");
 
@@ -520,35 +482,7 @@ class PlanSnapshotLineTest {
       state.set(LanguageServer.State.STOPPED);
       listeners.forEach(Runnable::run);
       awaitAgain(view[0], false);
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals(WorkspaceView.PLAN_NEEDS_ENGINE, view[0].unavailableReason("plan.again"));
-        // A stopped engine has no context, and the plan is no less out of date for it: the
-        // site still uses the later snapshot, which the next engine selects. The toolbar keeps
-        // Create plan, waiting, and does not offer Apply in its place.
-        assertEquals(List.of(), view[0].toolbarCommands());
-        assertEquals(WorkspaceView.PLAN_NEEDS_ENGINE, view[0].toolbarWaitReason("plan.again"));
-        var rows = (javax.swing.JList<?>) find(view[0], "planRecords");
-        assertTrue(
-            rows.getAccessibleContext()
-                .getAccessibleChild(0)
-                .getAccessibleContext()
-                .getAccessibleName()
-                .endsWith(
-                    ". This plan was made from an older world snapshot than the site uses now."),
-            "the plan's row still says what is out of date");
-        assertTrue(
-            ((JTextComponent) find(view[0], "selectedPlanSnapshotLine"))
-                .getText()
-                .contains("The site now uses a newer world snapshot"),
-            "and so does its summary");
-        assertTrue(
-            ((JTextComponent) find(view[0], "selectedPlanSnapshotLine"))
-                .getText()
-                .endsWith(PLAN_AGAIN + " " + WorkspaceView.PLAN_NEEDS_ENGINE),
-            "which says why the plan cannot be made now");
-        // This site has no engine to start, so no button offers to.
-        assertTrue(view[0].unavailableReason("language.restart") != null);
-      });
+      SwingUtilities.invokeAndWait(() -> assertOlderSnapshotWaitsForEngine(view[0]));
       state.set(LanguageServer.State.READY);
       listeners.forEach(Runnable::run);
       awaitAgain(view[0], true);
@@ -590,6 +524,65 @@ class PlanSnapshotLineTest {
     } finally {
       SwingUtilities.invokeAndWait(view[0]::dispose);
     }
+  }
+
+  /// Each case modifies an independent copy of the plan and its stored inputs.
+  private Path copyOneBoxSite() throws IOException {
+    Path site = Files.createDirectory(temporary.toRealPath().resolve("site"));
+    Path source = Path.of("src/test/resources/contracts/plan-directory/one-box");
+    try (var paths = Files.walk(source)) {
+      for (Path path : paths.toList()) {
+        Path target = site.resolve(source.relativize(path).toString());
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target);
+      }
+    }
+    return site;
+  }
+
+  /// All surfaces agree that the snapshot changed, while Apply can still check the server.
+  private static void assertOlderSnapshotActions(WorkspaceView view) {
+    assertNull(view.unavailableReason("plan.again"), "the plan can be made again");
+    assertOlderSnapshotRow(view);
+    assertEquals(List.of("plan.again"), view.toolbarCommands());
+    assertTrue(view.primaryCommand("plan.again"));
+    var again = (JButton) find(view, "selectedPlanAgain");
+    assertTrue(again.getParent().isVisible() && again.isEnabled());
+    assertEquals("Create plan…", again.getText());
+    assertNull(view.unavailableReason("server.apply"));
+    var warning = find(view.view3dPane().renders(), "renderPlanWarning");
+    assertTrue(warning.isVisible());
+    assertTrue(
+        says(warning, "This plan was made from an older world snapshot than the site uses now."),
+        "the render identifies the changed snapshot");
+    assertFalse(says(warning, "The design changed"));
+  }
+
+  /// A stopped engine leaves the selected snapshot in place and Create plan waiting.
+  private static void assertOlderSnapshotWaitsForEngine(WorkspaceView view) {
+    assertEquals(WorkspaceView.PLAN_NEEDS_ENGINE, view.unavailableReason("plan.again"));
+    assertEquals(List.of(), view.toolbarCommands());
+    assertEquals(WorkspaceView.PLAN_NEEDS_ENGINE, view.toolbarWaitReason("plan.again"));
+    assertOlderSnapshotRow(view);
+    var line = ((JTextComponent) find(view, "selectedPlanSnapshotLine")).getText();
+    assertTrue(line.contains("The site now uses a newer world snapshot"));
+    assertTrue(
+        line.endsWith(PLAN_AGAIN + " " + WorkspaceView.PLAN_NEEDS_ENGINE),
+        "the summary explains why the plan cannot be made now");
+    // This site has no engine to start, so no button offers to.
+    assertTrue(view.unavailableReason("language.restart") != null);
+  }
+
+  /// The accessible row identifies the snapshot discrepancy even when its marker must be short.
+  private static void assertOlderSnapshotRow(WorkspaceView view) {
+    var rows = (JList<?>) find(view, "planRecords");
+    assertTrue(
+        rows.getAccessibleContext()
+            .getAccessibleChild(0)
+            .getAccessibleContext()
+            .getAccessibleName()
+            .endsWith(". This plan was made from an older world snapshot than the site uses now."),
+        "the plan's row says what is out of date");
   }
 
   /// An older plan stays out of date whatever is made now. When the site's newest plan was made
@@ -744,8 +737,7 @@ class PlanSnapshotLineTest {
           "The site now uses another world snapshot, file modified "
               + Dates.format(when)
               + ". The newest plan, p-49bcd844, was made from it.");
-      // Journey 7: the older plan's render lost its warning once a newer plan was made, while its
-      // Apply stayed on offer. It says what its summary says.
+      // The older plan's render keeps the same warning as its summary when a newer plan exists.
       SwingUtilities.invokeAndWait(() -> view.view3dPane().renders().showPlan(older));
       // The design files were saved after this plan was made, so the design is named first.
       awaitWarning(
@@ -772,10 +764,7 @@ class PlanSnapshotLineTest {
     }
   }
 
-  /// Journey 8: a plan's row said "Rolled back" while its render said the design changed. Out of
-  /// date comes first in the row whenever it is true, as it does in the render, here for a newest
-  /// plan whose design files were saved after it was made, whose row said only that its design
-  /// match was not checked.
+  /// The row and render both give a newer design precedence over the recorded rollback.
   @Test
   void aPlanRowSaysOutOfDateWhenTheDesignChanged() throws Exception {
     Path site = Files.createDirectory(temporary.toRealPath().resolve("site"));

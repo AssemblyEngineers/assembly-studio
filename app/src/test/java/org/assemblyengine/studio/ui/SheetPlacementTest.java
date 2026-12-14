@@ -152,8 +152,7 @@ class SheetPlacementTest {
     }
   }
 
-  /// Journey 12: on macOS a sheet's window is made without its title, and window lists named the
-  /// Apply plan and Fetch world sheets "". The title is sent to the window again once it is open.
+  /// On macOS a sheet can lose its title at creation. Window lists need the title after opening.
   @Test
   void aSheetSendsItsTitleToTheWindowOnceItIsOpen() throws Exception {
     assumeFalse(GraphicsEnvironment.isHeadless(), "needs a display");

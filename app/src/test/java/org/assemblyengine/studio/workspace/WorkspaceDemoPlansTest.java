@@ -63,25 +63,7 @@ class WorkspaceDemoPlansTest {
             var editorTabs = component(editor, JTabbedPane.class);
             var buffer = component(editorTabs.getSelectedComponent(), RSyntaxTextArea.class);
             buffer.append("\nlocal unsaved edit while inspecting plans");
-            assertNull(component(view, PlanBrowser.class));
-            assertTrue(
-                Actions.all().stream()
-                    .noneMatch(action -> {
-                      var id = action.id();
-                      return id.equals("view.plans") || id.equals("view.receipts");
-                    }));
-            var menuBar = MenuBars.build(view);
-            for (int i = 0; i < menuBar.getMenuCount(); i++) {
-              var menu = menuBar.getMenu(i);
-              if (menu.getText().equals("View")) {
-                assertTrue(
-                    Arrays.stream(menu.getMenuComponents())
-                        .filter(JMenuItem.class::isInstance)
-                        .map(JMenuItem.class::cast)
-                        .noneMatch(item ->
-                            "Receipts".equals(item.getText()) || "Plans".equals(item.getText())));
-              }
-            }
+            assertPlanRecordsHaveOneEntryPoint(view);
             view.run("view.plan");
             select(records, PLAN);
             return buffer.getText();
@@ -132,6 +114,29 @@ class WorkspaceDemoPlansTest {
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  /// Records share the Plan pane, so the View menu and action registry need no separate entries.
+  private static void assertPlanRecordsHaveOneEntryPoint(WorkspaceView view) {
+    assertNull(component(view, PlanBrowser.class));
+    assertTrue(
+        Actions.all().stream()
+            .noneMatch(action -> {
+              var id = action.id();
+              return id.equals("view.plans") || id.equals("view.receipts");
+            }));
+    var menuBar = MenuBars.build(view);
+    for (int i = 0; i < menuBar.getMenuCount(); i++) {
+      var menu = menuBar.getMenu(i);
+      if (menu.getText().equals("View")) {
+        assertTrue(
+            Arrays.stream(menu.getMenuComponents())
+                .filter(JMenuItem.class::isInstance)
+                .map(JMenuItem.class::cast)
+                .noneMatch(
+                    item -> "Receipts".equals(item.getText()) || "Plans".equals(item.getText())));
+      }
     }
   }
 
@@ -213,8 +218,7 @@ class WorkspaceDemoPlansTest {
         WorkspaceView.renderFinished(java.util.List.of(other, other)));
   }
 
-  /// Journey 12: the Render form closed when the render finished, and nothing on screen said so.
-  /// The status bar says what was drawn and where to see it, until the builder dismisses it.
+  /// The status bar identifies the finished render after the Render form closes.
   @Test
   void aFinishedRenderSaysWhatItDrewAndWhereItShows() throws Exception {
     var view =
@@ -264,7 +268,7 @@ class WorkspaceDemoPlansTest {
         await(() -> !entry.running());
         SwingUtilities.invokeAndWait(() -> view.commandResultAction(entry));
         await(() -> statusTexts(view.statusBar()).contains(said.get(commands)));
-        // Journey 13: it was gone within seconds. It stays until replaced or dismissed.
+        // Completion stays visible until another result replaces it or the builder dismisses it.
         assertTrue(onEdt(() -> view.statusBar().hasAction("status.dismiss")));
       }
     } finally {
@@ -272,9 +276,7 @@ class WorkspaceDemoPlansTest {
     }
   }
 
-  /// Review of journey 13: "Render finished: … plan p-…" and "Plan created with 2 findings." stayed
-  /// after the plan they name was deleted or replaced. The result holds while the plan does, and is
-  /// taken back once it is deleted, written again, or a newer plan has come.
+  /// A completion message belongs to one plan version and clears when that version is superseded.
   @Test
   void aResultNamingAPlanLeavesOnceThePlanIsDeletedOrReplaced(@TempDir Path temp) throws Exception {
     var copy = WorkspaceTestSupport.copyDemoSite(temp, "neotrains-east");

@@ -1393,42 +1393,7 @@ public final class MemberForm extends StudioPanel {
       boolean enabled) {
     int stamp = revision;
     var at = address == null ? new ShapeId(m.name(), -1, null) : address;
-    BiConsumer<javax.swing.JTextField, MemberValue> save =
-        (input, next) -> {
-          if (stamp != revision) return;
-          boolean unchecked = false;
-          if (next != null && p.coordinate().filter("y"::equals).isPresent()) {
-            var outside = ShapeNumbers.outsideY(next, siteBounds);
-            if (outside == null && address != null && drawing != null && !staging()) {
-              var check =
-                  drawing.reachableLevels(
-                      new LevelId(address.member(), address.row(), address.field()));
-              outside = LevelValidation.refusal(next, check.reach());
-              unchecked =
-                  check.hasProvider()
-                      && (check.reach() == null
-                          || check.reach() instanceof Contributions.UncheckedLevel);
-            }
-            if (outside != null) {
-              if (input != null
-                  && input.getClientProperty("studio.numberField") instanceof NumberField number)
-                number.setInvalidMessage(outside);
-              ValueControl.refused(input);
-              error(at, outside);
-              return;
-            }
-          }
-          if (staging()) setup.invalid.remove(name);
-          submittingInput = input;
-          submittingAddress = at;
-          try {
-            commit.accept(next, unchecked);
-          } finally {
-            submittingInput = null;
-            submittingAddress = null;
-          }
-          if (staging()) updateSetupActions();
-        };
+    var save = controlSubmission(stamp, name, p, address, at, commit);
     Consumer<String> refuse =
         reason -> {
           if (stamp != revision) return;
@@ -1459,6 +1424,50 @@ public final class MemberForm extends StudioPanel {
     return field;
   }
 
+  private BiConsumer<javax.swing.JTextField, MemberValue> controlSubmission(
+      int stamp,
+      String name,
+      MemberPresentation p,
+      ShapeId address,
+      ShapeId at,
+      BiConsumer<MemberValue, Boolean> commit) {
+    return (input, next) -> {
+      if (stamp != revision) return;
+      boolean unchecked = false;
+      if (next != null && p.coordinate().filter("y"::equals).isPresent()) {
+        var outside = ShapeNumbers.outsideY(next, siteBounds);
+        if (outside == null && address != null && drawing != null && !staging()) {
+          var check =
+              drawing.reachableLevels(
+                  new LevelId(address.member(), address.row(), address.field()));
+          outside = LevelValidation.refusal(next, check.reach());
+          unchecked =
+              check.hasProvider()
+                  && (check.reach() == null
+                      || check.reach() instanceof Contributions.UncheckedLevel);
+        }
+        if (outside != null) {
+          if (input != null
+              && input.getClientProperty("studio.numberField") instanceof NumberField number)
+            number.setInvalidMessage(outside);
+          ValueControl.refused(input);
+          error(at, outside);
+          return;
+        }
+      }
+      if (staging()) setup.invalid.remove(name);
+      submittingInput = input;
+      submittingAddress = at;
+      try {
+        commit.accept(next, unchecked);
+      } finally {
+        submittingInput = null;
+        submittingAddress = null;
+      }
+      if (staging()) updateSetupActions();
+    };
+  }
+
   private JComponent choiceControl(
       Member member,
       String name,
@@ -1486,55 +1495,68 @@ public final class MemberForm extends StudioPanel {
         choices.size() >= 2
             && choices.size() <= 3
             && width <= StudioTheme.px("inspector-label-max-width");
-    JComponent result;
+    return shortChoices
+        ? segmentedChoice(name, presentation, choices, selected, enabled, save)
+        : describedChoice(name, presentation, choices, selected, enabled, save);
+  }
 
-    if (shortChoices) {
-      var options =
-          choices.stream()
-              .map(word ->
-                  new SegmentedChoice.Option<>(
-                      word,
-                      presentation.choiceLabel(word),
-                      presentation
-                          .choice(word)
-                          .flatMap(MemberPresentation.Choice::description)
-                          .orElse("")))
-              .toList();
-      var choice =
-          new SegmentedChoice<>(
-              presentation.label(), options, selected == null ? choices.getFirst() : selected);
-      choice.setName(name);
-      if (selected == null) choice.setUnset();
-      if (!canEditValues() || !enabled)
-        choice.setDisabledReason(
-            readOnly == null ? "This setting cannot be edited now." : readOnly);
-      choice.onCommit(value -> submitChoice(choice, value, save));
-      result = choice;
-    } else {
-      var options =
-          choices.stream()
-              .map(word ->
-                  new DescribedMenu.Option<>(
-                      word,
-                      presentation.choiceLabel(word),
-                      presentation
-                          .choice(word)
-                          .flatMap(MemberPresentation.Choice::description)
-                          .orElse("")))
-              .toList();
-      var choice =
-          new DescribedMenu<>(
-              presentation.label(), options, selected == null ? choices.getFirst() : selected);
-      choice.setName(name);
-      choice.combo().setName(name);
-      if (selected == null) choice.setUnset();
-      if (!canEditValues() || !enabled)
-        choice.setDisabledReason(
-            readOnly == null ? "This setting cannot be edited now." : readOnly);
-      choice.onCommit(value -> submitChoice(choice, value, save));
-      result = choice;
-    }
-    return result;
+  private JComponent segmentedChoice(
+      String name,
+      MemberPresentation presentation,
+      List<String> choices,
+      String selected,
+      boolean enabled,
+      BiConsumer<javax.swing.JTextField, MemberValue> save) {
+    var options =
+        choices.stream()
+            .map(word ->
+                new SegmentedChoice.Option<>(
+                    word,
+                    presentation.choiceLabel(word),
+                    presentation
+                        .choice(word)
+                        .flatMap(MemberPresentation.Choice::description)
+                        .orElse("")))
+            .toList();
+    var choice =
+        new SegmentedChoice<>(
+            presentation.label(), options, selected == null ? choices.getFirst() : selected);
+    choice.setName(name);
+    if (selected == null) choice.setUnset();
+    if (!canEditValues() || !enabled)
+      choice.setDisabledReason(readOnly == null ? "This setting cannot be edited now." : readOnly);
+    choice.onCommit(value -> submitChoice(choice, value, save));
+    return choice;
+  }
+
+  private JComponent describedChoice(
+      String name,
+      MemberPresentation presentation,
+      List<String> choices,
+      String selected,
+      boolean enabled,
+      BiConsumer<javax.swing.JTextField, MemberValue> save) {
+    var options =
+        choices.stream()
+            .map(word ->
+                new DescribedMenu.Option<>(
+                    word,
+                    presentation.choiceLabel(word),
+                    presentation
+                        .choice(word)
+                        .flatMap(MemberPresentation.Choice::description)
+                        .orElse("")))
+            .toList();
+    var choice =
+        new DescribedMenu<>(
+            presentation.label(), options, selected == null ? choices.getFirst() : selected);
+    choice.setName(name);
+    choice.combo().setName(name);
+    if (selected == null) choice.setUnset();
+    if (!canEditValues() || !enabled)
+      choice.setDisabledReason(readOnly == null ? "This setting cannot be edited now." : readOnly);
+    choice.onCommit(value -> submitChoice(choice, value, save));
+    return choice;
   }
 
   private void submitChoice(
@@ -1659,21 +1681,7 @@ public final class MemberForm extends StudioPanel {
         submittingAddress = null;
       }
     });
-    references.onPick(active -> {
-      if (!active) {
-        if (referencePick != null) referencePick.close();
-        referencePick = null;
-      } else if (pickReference != null) {
-        referencePick =
-            pickReference.apply(
-                picked -> {
-                  if (!disposed) references.acceptPicked(reference(picked));
-                },
-                () -> {
-                  if (!disposed) references.setPicking(false);
-                });
-      }
-    });
+    references.onPick(active -> setReferencePicking(references, active));
     trackTree(
         references,
         member,
@@ -1683,6 +1691,22 @@ public final class MemberForm extends StudioPanel {
         null);
     trackReference(references, references);
     return references;
+  }
+
+  private void setReferencePicking(ReferenceList references, boolean active) {
+    if (!active) {
+      if (referencePick != null) referencePick.close();
+      referencePick = null;
+    } else if (pickReference != null) {
+      referencePick =
+          pickReference.apply(
+              picked -> {
+                if (!disposed) references.acceptPicked(reference(picked));
+              },
+              () -> {
+                if (!disposed) references.setPicking(false);
+              });
+    }
   }
 
   private ReferenceList.Reference reference(String name) {
@@ -2283,23 +2307,34 @@ public final class MemberForm extends StudioPanel {
     row.add(editor);
     row.add(refusalRow(id, true));
     trackTree(row, m, id.row(), id, p(m).help(), null);
-    if (id.row() >= 0) {
-      var recordGrid = new FormLine.Grid();
-      for (var field : m.fields()) {
-        var inactive = unusedWhen(m, field, record);
-        if (inactive != null && !record.containsKey(field.name())) continue;
-        if (field.type() == MemberType.BOX
-            || field.type() == MemberType.POSITIONS
-            || (!canEditValues()
-                && !record.containsKey(field.name())
-                && inherited(p(m).field(field.name()), null).isEmpty())) continue;
-        fieldRows(
-            row::add, m, id.row(), field, record.get(field.name()), inactive, recordGrid, false);
-      }
-    }
+    addShapeRecordFields(row, m, id, record);
     shapeRows.put(id, row);
     addressTargets.put(id, row);
     return row;
+  }
+
+  private void addShapeRecordFields(
+      JPanel row, Member member, ShapeId shape, Map<String, MemberValue> record) {
+    if (shape.row() < 0) return;
+    var recordGrid = new FormLine.Grid();
+    for (var field : member.fields()) {
+      var inactive = unusedWhen(member, field, record);
+      if (inactive != null && !record.containsKey(field.name())) continue;
+      if (field.type() == MemberType.BOX
+          || field.type() == MemberType.POSITIONS
+          || (!canEditValues()
+              && !record.containsKey(field.name())
+              && inherited(p(member).field(field.name()), null).isEmpty())) continue;
+      fieldRows(
+          row::add,
+          member,
+          shape.row(),
+          field,
+          record.get(field.name()),
+          inactive,
+          recordGrid,
+          false);
+    }
   }
 
   private JComponent shapeEditor(
@@ -2664,18 +2699,7 @@ public final class MemberForm extends StudioPanel {
     boolean recordLevel = levelAt(address) != null;
     for (var shape : shapes.shapes()) {
       var id = shape.id();
-      // A grip on one vertex addresses that point; its strip is the point list's.
-      boolean vertex =
-          shape.kind() == ElementShapes.ShapeKind.POINTS
-              && id.row() < 0
-              && address.row() >= 0
-              && address.field() == null
-              && id.member().equals(address.member());
-      if (!id.equals(address)
-          && !vertex
-          && (id.row() != address.row()
-              || !id.member().equals(address.member())
-              || address.field() != null && !recordLevel)) continue;
+      if (!matchesShapeAddress(shape, address, recordLevel)) continue;
       if (id.field() != null) {
         var field =
             m.fields().stream().filter(f -> f.name().equals(id.field())).findFirst().orElse(null);
@@ -2686,6 +2710,23 @@ public final class MemberForm extends StudioPanel {
           || geometry instanceof MemberValue.PositionsValue) return shape;
     }
     return null;
+  }
+
+  private static boolean matchesShapeAddress(
+      ElementShapes.Shape shape, ShapeId address, boolean recordLevel) {
+    var id = shape.id();
+    // A grip on one vertex addresses that point; its strip is the point list's.
+    boolean vertex =
+        shape.kind() == ElementShapes.ShapeKind.POINTS
+            && id.row() < 0
+            && address.row() >= 0
+            && address.field() == null
+            && id.member().equals(address.member());
+    return id.equals(address)
+        || vertex
+        || (id.row() == address.row()
+            && id.member().equals(address.member())
+            && (address.field() == null || recordLevel));
   }
 
   private boolean selectAddress(ShapeId id) {
@@ -3331,29 +3372,36 @@ public final class MemberForm extends StudioPanel {
       showPicker();
       picker.search.setText(previous.picker.search.getText());
     } else {
-      JComponent target = focusName == null ? null : named(this, focusName);
-      if (previous.requestedFocus != null) {
-        requestedFocus = previous.requestedFocus;
-        selectOnFocus = previous.selectOnFocus;
-        if (selectOnFocus == null || values.containsKey(selectOnFocus))
-          target = focusTargets.getOrDefault(requestedFocus, target);
-      }
-      if (target != null) {
-        if (owner instanceof javax.swing.JTextField from
-            && target instanceof javax.swing.JTextField to
-            && active != null
-            && selectOnFocus == null
-            && Objects.equals(value(active), previous.value(previous.active))) {
-          to.setText(from.getText());
-          for (var refused : previous.errors.entrySet()) {
-            var shown = errors.get(refused.getKey());
-            if (shown != null
-                && refused.getKey().member().equals(active.name())
-                && refused.getValue().row().isVisible())
-              shown.show(refused.getValue().text().getText());
-          }
-        }
-        focusAfterLayout(target);
+      restoreFocus(previous, owner, focusName);
+    }
+  }
+
+  private void restoreFocus(MemberForm previous, Component owner, String focusName) {
+    JComponent target = focusName == null ? null : named(this, focusName);
+    if (previous.requestedFocus != null) {
+      requestedFocus = previous.requestedFocus;
+      selectOnFocus = previous.selectOnFocus;
+      if (selectOnFocus == null || values.containsKey(selectOnFocus))
+        target = focusTargets.getOrDefault(requestedFocus, target);
+    }
+    if (target == null) return;
+    restoreFocusedDraft(previous, owner, target);
+    focusAfterLayout(target);
+  }
+
+  private void restoreFocusedDraft(MemberForm previous, Component owner, JComponent target) {
+    if (owner instanceof javax.swing.JTextField from
+        && target instanceof javax.swing.JTextField to
+        && active != null
+        && selectOnFocus == null
+        && Objects.equals(value(active), previous.value(previous.active))) {
+      to.setText(from.getText());
+      for (var refused : previous.errors.entrySet()) {
+        var shown = errors.get(refused.getKey());
+        if (shown != null
+            && refused.getKey().member().equals(active.name())
+            && refused.getValue().row().isVisible())
+          shown.show(refused.getValue().text().getText());
       }
     }
   }

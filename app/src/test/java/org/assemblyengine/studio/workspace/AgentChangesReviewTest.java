@@ -797,8 +797,7 @@ class AgentChangesReviewTest {
     until(() -> !view.proposals().isOpen() && !view.proposals().busy());
 
     assertTrue(statusText().contains("Changes kept."), statusText());
-    // Journey 8: the status bar's word had gone by the time the builder looked, and the Agent pane,
-    // where the changes were asked for, said nothing of the Keep.
+    // Keep the decision in the conversation after the status message expires.
     assertTrue(ui(() -> showsText(view.agentPanelForTest(), "Changes kept.")));
     assertEquals("gate", ui(view::selectedElementForTest));
     assertEquals(new DesignAddress("gate", AREA), ui(view::shownAddressForTest));

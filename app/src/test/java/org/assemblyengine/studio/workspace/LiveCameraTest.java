@@ -19,6 +19,7 @@ import java.awt.Container;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
+import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
@@ -47,14 +48,14 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// The camera is the builder's (principle P-B): the real workspace on the real engine, with the
-/// events a builder sends. Each case projects fixed world points before and after and asserts they
-/// stand on the same pixels, so a view that reframes, re-pans or resizes under the pointer fails.
+/// The builder controls the camera. Projecting fixed world points before and after an edit detects
+/// any unexpected reframing, panning or resize under the pointer.
 class LiveCameraTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
 
@@ -547,34 +548,9 @@ class LiveCameraTest {
       });
       var positioned = frame(view);
       var target = edt(() -> drawingCanvasPoint(view));
-      SwingUtilities.invokeAndWait(() -> {
-        var at = target;
-        var stripBefore =
-            SwingUtilities.convertRectangle(prompt.getParent(), prompt.getBounds(), slice);
-        var inPreview = SwingUtilities.convertPoint(slice, at, preview);
-        assertSame(slice, SwingUtilities.getDeepestComponentAt(preview, inPreview.x, inPreview.y));
-        assertNotNull(slice.placementCell(at.x, at.y));
-        assertTrue(slice.contains(at), "The point is in the drawable component.");
-        var stripInPreview =
-            SwingUtilities.convertRectangle(prompt.getParent(), prompt.getBounds(), preview);
-        assertFalse(stripInPreview.contains(inPreview), "The point is not under the strip.");
-        slice.dispatchEvent(
-            new MouseEvent(slice, MouseEvent.MOUSE_MOVED, 1, 0, at.x, at.y, 0, false));
-        var after = SwingUtilities.convertRectangle(prompt.getParent(), prompt.getBounds(), slice);
-        assertEquals(stripBefore, after, "The reserved strip stays anchored at the bottom.");
-        int moved = prompt.getY();
-        var cancel = find(prompt, AbstractButton.class, "tools.cancel");
-        var overCancel =
-            SwingUtilities.convertPoint(
-                cancel, cancel.getWidth() / 2, cancel.getHeight() / 2, preview);
-        assertSame(
-            cancel, SwingUtilities.getDeepestComponentAt(preview, overCancel.x, overCancel.y));
-        cancel.dispatchEvent(
-            new MouseEvent(cancel, MouseEvent.MOUSE_ENTERED, 1, 0, 2, 2, 0, false));
-        assertEquals(moved, prompt.getY(), "Cancel does not move on hover.");
-      });
+      assertDrawingStripStaysReserved(view, prompt, target);
       holds(view, positioned, "The reserved drawing strip stays put");
-      ReviewScreenshotTest.shootEveryTheme("r9-drawing-strip-reserved", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("camera-drawing-strip-reserved", view, WINDOW);
       var placed =
           edt(() -> {
             var at = target;
@@ -588,7 +564,7 @@ class LiveCameraTest {
             return cell;
           });
       holds(view, positioned, "The first corner was placed in the drawable view");
-      ReviewScreenshotTest.shootEveryTheme("r9-drawing-strip-placed", view, WINDOW);
+      ReviewScreenshotTest.shootEveryTheme("camera-drawing-strip-placed", view, WINDOW);
       SwingUtilities.invokeAndWait(() -> clickCell(view, 11, slice.layerY(), 11));
       holds(view, positioned, "Second corner placed");
       ReviewScreenshotTest.shootEveryTheme("camera-add-area-height", view, WINDOW);
@@ -624,6 +600,36 @@ class LiveCameraTest {
     } finally {
       live.close();
     }
+  }
+
+  private static void assertDrawingStripStaysReserved(
+      WorkspaceView view, DrawingPrompt prompt, Point target) throws Exception {
+    var preview = view.view3dPane();
+    var slice = preview.sliceView();
+    SwingUtilities.invokeAndWait(() -> {
+      var at = target;
+      var stripBefore =
+          SwingUtilities.convertRectangle(prompt.getParent(), prompt.getBounds(), slice);
+      var inPreview = SwingUtilities.convertPoint(slice, at, preview);
+      assertSame(slice, SwingUtilities.getDeepestComponentAt(preview, inPreview.x, inPreview.y));
+      assertNotNull(slice.placementCell(at.x, at.y));
+      assertTrue(slice.contains(at), "The point is in the drawable component.");
+      var stripInPreview =
+          SwingUtilities.convertRectangle(prompt.getParent(), prompt.getBounds(), preview);
+      assertFalse(stripInPreview.contains(inPreview), "The point is not under the strip.");
+      slice.dispatchEvent(
+          new MouseEvent(slice, MouseEvent.MOUSE_MOVED, 1, 0, at.x, at.y, 0, false));
+      var after = SwingUtilities.convertRectangle(prompt.getParent(), prompt.getBounds(), slice);
+      assertEquals(stripBefore, after, "The reserved strip stays anchored at the bottom.");
+      int moved = prompt.getY();
+      var cancel = find(prompt, AbstractButton.class, "tools.cancel");
+      var overCancel =
+          SwingUtilities.convertPoint(
+              cancel, cancel.getWidth() / 2, cancel.getHeight() / 2, preview);
+      assertSame(cancel, SwingUtilities.getDeepestComponentAt(preview, overCancel.x, overCancel.y));
+      cancel.dispatchEvent(new MouseEvent(cancel, MouseEvent.MOUSE_ENTERED, 1, 0, 2, 2, 0, false));
+      assertEquals(moved, prompt.getY(), "Cancel does not move on hover.");
+    });
   }
 
   @Test
@@ -875,25 +881,7 @@ class LiveCameraTest {
                 return members != null && members.members().element().name().equals("marker");
               }),
           () -> "Marker was not selected: " + outOfView(view));
-      // Journey 8: Move block made an element at Distance 4000, inside the frame but too small to
-      // see, and nothing said where it was. The notice names it, with the same button.
-      SwingUtilities.invokeAndWait(
-          () -> view.view3dPane().moveTo(new Camera(3, -64, 3, 2, 0.5, 4000)));
-      await(
-          () -> "The new element marker is too far away to see".equals(outOfView(view)),
-          () ->
-              "No notice for a new element too small to see: "
-                  + outOfView(view)
-                  + " / "
-                  + edt(view.view3dPane()::camera));
-      SwingUtilities.invokeAndWait(() ->
-          assertEquals(
-              org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENT,
-              ((AbstractButton) named(view.view3dPane(), "previewShowNewElements")).getText()));
-      SwingUtilities.invokeAndWait(() -> {
-        for (int pass = 0; pass < 6; pass++) layout(view);
-      });
-      ReviewScreenshotTest.shootEveryTheme("camera-new-element-too-far", view, WINDOW);
+      assertDistantMarkerHasShowAction(view);
       SwingUtilities.invokeAndWait(
           () -> view.view3dPane().moveTo(new Camera(400, 0, 400, AWAY_FROM_SITE, 0.5, 20)));
       await(
@@ -921,8 +909,7 @@ class LiveCameraTest {
         var button = (AbstractButton) named(view.view3dPane(), "previewShowNewElements");
         assertEquals(
             org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENT, button.getText());
-        // Journey 11 review: the menu and the command palette name the command as the button
-        // does, by how many elements the notice names.
+        // The menu, palette and button agree on the singular action label.
         var command = org.assemblyengine.studio.actions.Actions.get("view.show-new-elements");
         assertEquals(button.getText(), view.actionName(command));
         assertEquals(button.getText(), view.paletteActionName(command));
@@ -951,6 +938,27 @@ class LiveCameraTest {
     }
   }
 
+  private static void assertDistantMarkerHasShowAction(WorkspaceView view) throws Exception {
+    // A new element can be inside the camera frame and still be too small to see.
+    SwingUtilities.invokeAndWait(
+        () -> view.view3dPane().moveTo(new Camera(3, -64, 3, 2, 0.5, 4000)));
+    await(
+        () -> "The new element marker is too far away to see".equals(outOfView(view)),
+        () ->
+            "No notice for a new element too small to see: "
+                + outOfView(view)
+                + " / "
+                + edt(view.view3dPane()::camera));
+    SwingUtilities.invokeAndWait(() ->
+        assertEquals(
+            org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENT,
+            ((AbstractButton) named(view.view3dPane(), "previewShowNewElements")).getText()));
+    SwingUtilities.invokeAndWait(() -> {
+      for (int pass = 0; pass < 6; pass++) layout(view);
+    });
+    ReviewScreenshotTest.shootEveryTheme("camera-new-element-too-far", view, WINDOW);
+  }
+
   private static final String MARKER =
       """
 
@@ -960,10 +968,7 @@ class LiveCameraTest {
       }
       """;
 
-  /// Journey 9: at Distance 4000, Show the new element only hid the notice, a second Move block of
-  /// the same block said nothing, and the agent's new elements were never named. Each time a block
-  /// is moved it is new again, the agent's elements are named though nobody selected them, and the
-  /// button brings what it names close enough to see.
+  /// A repeated Move block and unselected agent additions each get a notice that frames them.
   @Test
   void everyMovedBlockAndTheAgentsNewElementsAreNamedAndShownFromFarAway() throws Exception {
     var fixture = fixture();
@@ -971,27 +976,7 @@ class LiveCameraTest {
     var view = live.view();
     var far = new Camera(3, -64, 3, 2, 0.5, 4000);
     try {
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
-      layoutWindow(view);
-      await(() -> edt(view.view3dPane()::cameraFramed));
-      SwingUtilities.invokeAndWait(() -> {
-        view.moveBlockAskForTest((request, blocked, io, mover) -> {
-          var dialog =
-              NewDesignFileDialog.moveScaffold(
-                  fixture.site(),
-                  request.suggested(),
-                  request.existing(),
-                  request.unsaved(),
-                  request.problem(),
-                  blocked,
-                  io,
-                  mover);
-          dialog.primaryButton().doClick();
-        });
-        view.editorPanel().open(Path.of("site.ae"));
-      });
-      await(() -> edt(() -> view.caretPlace().startsWith("site.ae:")));
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append(MARKER));
+      prepareMarkerMove(live, fixture);
       for (int move = 1; move <= 2; move++) {
         int which = move;
         moveTheMarkerFromFarAway(live, far, which);
@@ -1022,69 +1007,16 @@ class LiveCameraTest {
         }
       }
 
-      // The agent adds two elements in a file of its own while the camera is far out.
       SwingUtilities.invokeAndWait(() -> view.view3dPane().moveTo(far));
-      await(
-          () -> edt(() -> view.proposals().agentTurnUnavailableReason()) == null,
-          () ->
-              "The workspace never allowed an agent turn: "
-                  + edt(() -> view.proposals().agentTurnUnavailableReason()));
-      var turn = edt(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
-      Files.writeString(
-          fixture.site().resolve("posts.ae"),
-          """
-          cells east_post {
-            box = { min = [12, -64, 2] max = [12, -62, 2] }
-            block = "minecraft:stone"
-          }
-
-          cells west_post {
-            box = { min = [12, -64, 12] max = [12, -62, 12] }
-            block = "minecraft:stone"
-          }
-          """);
-      // As the agent of journey 10 did, it makes a plan of the design, which Studio then selects.
-      makePlan(fixture);
-      edt(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
-      await(
-          () -> edt(() -> view.proposals().isOpen()),
-          () -> "The agent's changes were not opened for review");
-      // As in journey 10, the engine reports the agent's elements and their cells while the
-      // review is open, and nothing changes after Keep.
-      await(
-          () ->
-              live.engine().designCurrent()
-                  && live.engine().elements().stream()
-                          .filter(e -> e.name().endsWith("_post") && e.box() != null)
-                          .count()
-                      == 2,
-          () -> "The engine did not report the posts: " + live.engine().elements());
-      // The posts' outlines and the agent's plan arrive during the review too, so nothing that
-      // comes after Keep reads the notice again.
-      await(
-          () ->
-              edt(() ->
-                  view.view3dPane().outlinesExtent() != null
-                      && view.view3dPane().outlinesExtent().maxX() >= 12
-                      && view.selectedPlanId() != null),
-          () ->
-              "The posts' outlines or the plan did not arrive: "
-                  + edt(view.view3dPane()::outlinesExtent)
-                  + " / "
-                  + edt(view::selectedPlanId));
-      SwingUtilities.invokeAndWait(() -> {});
-      SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
-      await(
-          () -> edt(() -> !view.proposals().isOpen() && !view.proposals().busy()),
-          () -> "Keep did not finish");
-      // Journey 10: the moved block stayed selected and nothing moved the camera after Keep, and
-      // nothing named the agent's elements.
+      openAgentPosts(view, fixture, true);
+      awaitAgentPlan(live);
+      keepAgentPosts(view);
+      // Keep preserves the selection and reports the agent's unseen elements.
       assertEquals("marker", edt(view::selectedElementForTest));
       await(
           () -> "2 new elements are too far away to see".equals(outOfView(view)),
           () -> "The agent's new elements were not named: " + outOfView(view));
-      // With no element selected the agent's plan is what Show in view would show, as in journey
-      // 10. The editor goes to site.ae first, since an element under its caret is selected again.
+      // Move the caret away from marker before clearing its selection so the plan stands alone.
       SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("site.ae")));
       await(() -> edt(() -> view.caretPlace().startsWith("site.ae:")));
       SwingUtilities.invokeAndWait(() -> view.selectElementForTest(null));
@@ -1098,48 +1030,136 @@ class LiveCameraTest {
       await(
           () -> "2 new elements are too far away to see".equals(outOfView(view)),
           () -> "The agent's new elements were not named with a plan selected: " + outOfView(view));
-      // Show in view is for the selection, here the plan, and says so; only the notice's own
-      // command frames the new elements.
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals(
-            "Show in view: plan",
-            view.paletteActionName(
-                org.assemblyengine.studio.actions.Actions.get("view.show-selection")));
-        assertNull(view.unavailableReason("view.show-new-elements"));
-        assertEquals(
-            org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENTS,
-            view.paletteActionName(
-                org.assemblyengine.studio.actions.Actions.get("view.show-new-elements")));
-      });
-      SwingUtilities.invokeAndWait(() -> {
-        for (int pass = 0; pass < 6; pass++) layout(view);
-      });
-      ReviewScreenshotTest.shootEveryTheme("camera-agent-new-elements-too-far", view, WINDOW);
-      pressNotice(view, org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENTS);
-      // The button frames the posts in the 3D view; it does not open the plan in Top.
-      await(
-          () -> edt(() -> view.view3dPane().camera().distance()) < 100,
-          () ->
-              "Show the new elements left the camera at "
-                  + edt(view.view3dPane()::camera)
-                  + " in "
-                  + edt(view.view3dPane()::mode));
-      assertEquals(ViewMode.SCENE, edt(view.view3dPane()::mode));
-      assertBoxInView(view, 12, -64, 2, 12, -62, 2, "east_post");
-      assertBoxInView(view, 12, -64, 12, 12, -62, 12, "west_post");
-      await(() -> outOfView(view) == null, () -> "Still named once shown: " + outOfView(view));
-      // Once seen, they are elements like the others, however far the builder goes.
-      SwingUtilities.invokeAndWait(() -> view.view3dPane().moveTo(far));
-      await(() -> outOfView(view) == null, () -> "Seen elements named again: " + outOfView(view));
+      showAgentPostsFromFarAway(view, far);
     } finally {
       live.close();
     }
   }
 
-  /// Journey 13: after Undo of Move block the engine kept its last good check, which still held the
-  /// block in the file Undo removed. The notice went on naming an element that was gone, and the
-  /// agent's kept elements were counted with it. The View menu also called its command Show the new
-  /// elements for one. Undo ends the notice, and Keep names only the agent's elements.
+  private static void showAgentPostsFromFarAway(WorkspaceView view, Camera far) throws Exception {
+    // Show in view is for the selection, here the plan, and says so; only the notice's own
+    // command frames the new elements.
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(
+          "Show in view: plan",
+          view.paletteActionName(
+              org.assemblyengine.studio.actions.Actions.get("view.show-selection")));
+      assertNull(view.unavailableReason("view.show-new-elements"));
+      assertEquals(
+          org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENTS,
+          view.paletteActionName(
+              org.assemblyengine.studio.actions.Actions.get("view.show-new-elements")));
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      for (int pass = 0; pass < 6; pass++) layout(view);
+    });
+    ReviewScreenshotTest.shootEveryTheme("camera-agent-new-elements-too-far", view, WINDOW);
+    pressNotice(view, org.assemblyengine.studio.view3d.View3dPane.SHOW_NEW_ELEMENTS);
+    // The button frames the posts in the 3D view; it does not open the plan in Top.
+    await(
+        () -> edt(() -> view.view3dPane().camera().distance()) < 100,
+        () ->
+            "Show the new elements left the camera at "
+                + edt(view.view3dPane()::camera)
+                + " in "
+                + edt(view.view3dPane()::mode));
+    assertEquals(ViewMode.SCENE, edt(view.view3dPane()::mode));
+    assertBoxInView(view, 12, -64, 2, 12, -62, 2, "east_post");
+    assertBoxInView(view, 12, -64, 12, 12, -62, 12, "west_post");
+    await(() -> outOfView(view) == null, () -> "Still named once shown: " + outOfView(view));
+    // Once seen, they are elements like the others, however far the builder goes.
+    SwingUtilities.invokeAndWait(() -> view.view3dPane().moveTo(far));
+    await(() -> outOfView(view) == null, () -> "Seen elements named again: " + outOfView(view));
+  }
+
+  private static void prepareMarkerMove(Earthwork live, Fixture fixture) throws Exception {
+    var view = live.view();
+    SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
+    layoutWindow(view);
+    await(() -> edt(view.view3dPane()::cameraFramed));
+    SwingUtilities.invokeAndWait(() -> {
+      view.moveBlockAskForTest((request, blocked, io, mover) ->
+          NewDesignFileDialog.moveScaffold(
+                  fixture.site(),
+                  request.suggested(),
+                  request.existing(),
+                  request.unsaved(),
+                  request.problem(),
+                  blocked,
+                  io,
+                  mover)
+              .primaryButton()
+              .doClick());
+      view.editorPanel().open(Path.of("site.ae"));
+    });
+    await(() -> edt(() -> view.caretPlace().startsWith("site.ae:")));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append(MARKER));
+  }
+
+  private static void openAgentPosts(WorkspaceView view, Fixture fixture, boolean createPlan)
+      throws Exception {
+    await(
+        () -> edt(() -> view.proposals().agentTurnUnavailableReason()) == null,
+        () ->
+            "The workspace never allowed an agent turn: "
+                + edt(() -> view.proposals().agentTurnUnavailableReason()));
+    var turn = edt(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    Files.writeString(
+        fixture.site().resolve("posts.ae"),
+        """
+        cells east_post {
+          box = { min = [12, -64, 2] max = [12, -62, 2] }
+          block = "minecraft:stone"
+        }
+
+        cells west_post {
+          box = { min = [12, -64, 12] max = [12, -62, 12] }
+          block = "minecraft:stone"
+        }
+        """);
+    if (createPlan) {
+      makePlan(fixture);
+    }
+    edt(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    await(
+        () -> edt(() -> view.proposals().isOpen()),
+        () -> "The agent's changes were not opened for review");
+  }
+
+  private static void awaitAgentPlan(Earthwork live) throws Exception {
+    var view = live.view();
+    // Let the engine report the posts and the selected plan settle during review.
+    await(
+        () ->
+            live.engine().designCurrent()
+                && live.engine().elements().stream()
+                        .filter(e -> e.name().endsWith("_post") && e.box() != null)
+                        .count()
+                    == 2,
+        () -> "The engine did not report the posts: " + live.engine().elements());
+    await(
+        () ->
+            edt(() ->
+                view.view3dPane().outlinesExtent() != null
+                    && view.view3dPane().outlinesExtent().maxX() >= 12
+                    && view.selectedPlanId() != null),
+        () ->
+            "The posts' outlines or the plan did not arrive: "
+                + edt(view.view3dPane()::outlinesExtent)
+                + " / "
+                + edt(view::selectedPlanId));
+    SwingUtilities.invokeAndWait(() -> {});
+  }
+
+  private static void keepAgentPosts(WorkspaceView view) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
+    await(
+        () -> edt(() -> !view.proposals().isOpen() && !view.proposals().busy()),
+        () -> "Keep did not finish");
+  }
+
+  /// Undo clears the moved block's notice even while the engine still holds its last good check.
+  /// Keeping an agent proposal then counts only the agent's additions.
   @Test
   void undoOfMoveBlockEndsItsNoticeAndKeepCountsOnlyTheAgentsElements() throws Exception {
     var fixture = fixture();
@@ -1147,26 +1167,7 @@ class LiveCameraTest {
     var view = live.view();
     var far = new Camera(3, -64, 3, 2, 0.5, 4000);
     try {
-      SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
-      layoutWindow(view);
-      await(() -> edt(view.view3dPane()::cameraFramed));
-      SwingUtilities.invokeAndWait(() -> {
-        view.moveBlockAskForTest((request, blocked, io, mover) ->
-            NewDesignFileDialog.moveScaffold(
-                    fixture.site(),
-                    request.suggested(),
-                    request.existing(),
-                    request.unsaved(),
-                    request.problem(),
-                    blocked,
-                    io,
-                    mover)
-                .primaryButton()
-                .doClick());
-        view.editorPanel().open(Path.of("site.ae"));
-      });
-      await(() -> edt(() -> view.caretPlace().startsWith("site.ae:")));
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append(MARKER));
+      prepareMarkerMove(live, fixture);
       moveTheMarkerFromFarAway(live, far, 1);
       SwingUtilities.invokeAndWait(() -> {
         javax.swing.JMenu viewMenu = null;
@@ -1197,8 +1198,7 @@ class LiveCameraTest {
                   + " / current "
                   + live.engine().designCurrent());
 
-      // Redo moves the block back out, as the builder of journey 13 did before asking the agent.
-      // The builder put it there and was told of it once, so it is not named again.
+      // Redo puts back an element the builder already saw, so it stays out of the notice.
       var redone = edt(() -> view.editorPanel().replayDesign(true)).get(20, TimeUnit.SECONDS);
       assertEquals(java.util.Optional.empty(), redone);
       awaitReported(live, List.of("grade", "marker"), List.of());
@@ -1209,34 +1209,8 @@ class LiveCameraTest {
       awaitReported(live, List.of("grade", "marker"), List.of());
       assertNull(outOfView(view), "Redo named the block again");
 
-      // The agent adds two elements in a file of its own while the camera is far out.
-      await(
-          () -> edt(() -> view.proposals().agentTurnUnavailableReason()) == null,
-          () ->
-              "The workspace never allowed an agent turn: "
-                  + edt(() -> view.proposals().agentTurnUnavailableReason()));
-      var turn = edt(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
-      Files.writeString(
-          fixture.site().resolve("posts.ae"),
-          """
-          cells east_post {
-            box = { min = [12, -64, 2] max = [12, -62, 2] }
-            block = "minecraft:stone"
-          }
-
-          cells west_post {
-            box = { min = [12, -64, 12] max = [12, -62, 12] }
-            block = "minecraft:stone"
-          }
-          """);
-      edt(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
-      await(
-          () -> edt(() -> view.proposals().isOpen()),
-          () -> "The agent's changes were not opened for review");
-      SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
-      await(
-          () -> edt(() -> !view.proposals().isOpen() && !view.proposals().busy()),
-          () -> "Keep did not finish");
+      openAgentPosts(view, fixture, false);
+      keepAgentPosts(view);
       await(
           () -> "2 new elements are too far away to see".equals(outOfView(view)),
           () -> "Keep did not name only the agent's 2 elements: " + outOfView(view));
@@ -1245,9 +1219,8 @@ class LiveCameraTest {
     }
   }
 
-  /// Journey 9 review: the names of the site's elements were taken from its first report, so an
-  /// element of a file the engine could not read at open, or one the builder renamed, was named as
-  /// new once the engine reported it. Only an element that was not there before is new.
+  /// Repairing a file the engine could not read at open or renaming an existing element preserves
+  /// its identity for new-element notices.
   @org.junit.jupiter.api.Test
   void elementsThereAtOpenAreNotNewAfterAFileInErrorIsFixedOrOneIsRenamed() throws Exception {
     var fixture = fixture();
@@ -1328,9 +1301,7 @@ class LiveCameraTest {
     SwingUtilities.invokeAndWait(() -> {});
   }
 
-  /// Journey 9: quick drags at Distance 4000 took the camera off the site and the view went blank,
-  /// with no word of why. The camera stays where the builder put it, but the notice says the site
-  /// is out of view, and its button is Fit to site, which brings the site back.
+  /// Panning off site preserves the builder's camera until Fit to site brings the site back.
   @Test
   void aViewTakenOffTheSiteSaysSoAndFitsTheSiteBack() throws Exception {
     var live = openWorkspace(Theme.DARK, fixture());
@@ -1353,8 +1324,7 @@ class LiveCameraTest {
         for (int pass = 0; pass < 6; pass++) layout(view);
       });
       ReviewScreenshotTest.shootEveryTheme("camera-site-out-of-view", view, WINDOW);
-      // Journey 10: in the thin row under the blank view it was easy to miss. It is said in the
-      // middle of the view, with Fit to site under it, and the row keeps the camera's distance.
+      // The empty view offers Fit to site while the status row keeps the camera distance.
       assertFalse(
           edt(() ->
               named(view.view3dPane(), "previewOutOfView") instanceof javax.swing.JLabel row
@@ -1695,46 +1665,8 @@ class LiveCameraTest {
       await(() -> area.equals(edt(inspector::currentAddress)));
       assertView(view, top, camera, -56, 8, area, "Select grade again");
 
-      pickMember(live, pad);
-      SwingUtilities.invokeAndWait(() -> view.run("inspector.pickLevel"));
-      await(() -> edt(() -> view.unavailableReason("tools.cancel") == null));
-      assertView(view, top, camera, -56, 8, pad, "Start Pick pad level");
-      show(view, ViewMode.ELEVATION);
-      assertView(view, side, camera, -56, 8, pad, "Top to Side during the pick");
-      show(view, ViewMode.PLAN);
-      assertView(view, top, camera, -56, 8, pad, "Side to Top during the pick");
-      show(view, ViewMode.ELEVATION);
-      SwingUtilities.invokeAndWait(() -> clickCell(view, 5, -61, 8));
-      awaitLevel(view, -61);
-      assertView(view, side, camera, -56, 8, pad, "Finish the level pick");
-      show(view, ViewMode.PLAN);
-      assertView(view, top, camera, -56, 8, pad, "Top after the pick");
-
-      SwingUtilities.invokeAndWait(() -> {
-        var level = assertInstanceOf(JTextField.class, named(inspector, "field-pads-0-level"));
-        live.window().grant(level);
-        level.setText("-60");
-        level.postActionEvent();
-      });
-      awaitLevel(view, -60);
-      assertView(view, top, camera, -56, 8, pad, "Pad level edit");
-
-      var edit = edt(() -> MenuBars.build(view).getMenu(1));
-      var canvas = preview.sliceView();
-      SwingUtilities.invokeAndWait(() -> live.window().grant(canvas));
-      for (var redo : List.of(false, true)) {
-        var action = redo ? "edit.redo" : "edit.undo";
-        SwingUtilities.invokeAndWait(() -> {
-          for (var listener : edit.getMenuListeners()) listener.menuSelected(new MenuEvent(edit));
-          var item = find(edit.getPopupMenu(), AbstractButton.class, action);
-          assertNotNull(item);
-          assertTrue(item.isEnabled(), item::getToolTipText);
-          item.doClick(0);
-        });
-        awaitLevel(view, redo ? -60 : -61);
-        assertView(view, top, camera, -56, 8, pad, action);
-        assertSame(canvas, edt(live.window()::getFocusOwner), action + " returns to the preview");
-      }
+      var frames = new NavigationFrames(top, side, scene, camera);
+      editPadWithoutReframing(live, frames, pad);
 
       SwingUtilities.invokeAndWait(() -> click(view, named(inspector, "add-areas")));
       await(() -> edt(() -> view.unavailableReason("tools.cancel") == null));
@@ -1748,54 +1680,117 @@ class LiveCameraTest {
       assertView(view, top, camera, -56, 8, added, "Finish Add area");
       ReviewScreenshotTest.shootEveryTheme("view-invariant-after-drawing", view, WINDOW);
 
-      // Move Pad 1 to the edge of Area 1, which makes the real solver stop on that address.
-      SwingUtilities.invokeAndWait(() -> {
-        var source = ExtensionUiFixture.currentEditor(view.editorPanel());
-        var from = "[6, -64, 6]";
-        int at = source.getText().indexOf(from);
-        assertTrue(at >= 0);
-        source.replaceRange("[4, -64, 6]", at, at + from.length());
-        view.reveal("grade");
-      });
-      pickMember(live, area);
-      var solve = "extension.earthworks.action.solve";
-      await(() -> edt(() -> view.unavailableReason(solve) == null));
-      SwingUtilities.invokeAndWait(() -> view.run(solve));
-      await(() ->
-          edt(() ->
-              pad.equals(inspector.currentAddress())
-                  && named(inspector, "designMessageSecondary") instanceof AbstractButton));
-      SwingUtilities.invokeAndWait(() -> {
-        preview.sliceView().panBy(300, 0);
-        var showStop = named(inspector, "designMessageSecondary");
-        assertNotNull(showStop);
-        live.window().grant(showStop);
-        click(view, showStop);
-        // The native UI can return focus to the previous row after acting on a notice.
-        var priorFocus = named(inspector, "shape-areas-0-box");
-        assertNotNull(priorFocus);
-        live.window().grant(priorFocus, FocusEvent.Cause.ACTIVATION);
-      });
-      int shownY = edt(preview.sliceView()::layerY);
-      assertEquals(-60, shownY, "Show in view brings the stop to its layer");
-      var shown = frame(view);
-      assertNotEquals(top.pixels().getFirst()[0], shown.pixels().getFirst()[0]);
-      assertView(view, shown, camera, shownY, 8, pad, "Show stop in view");
-      ReviewScreenshotTest.shootEveryTheme("view-invariant-show-stop", view, WINDOW);
-      show(view, ViewMode.ELEVATION);
-      assertView(view, side, camera, shownY, 8, pad, "Side after a stop shown in Top");
-      show(view, ViewMode.SCENE);
-      assertView(view, scene, camera, shownY, 8, pad, "3D after a stop shown in Top");
-      show(view, ViewMode.PLAN);
-      assertView(view, shown, camera, shownY, 8, pad, "Top retains the frame requested");
+      showSolveStopInView(live, frames, area, pad);
     } finally {
       live.close();
     }
   }
 
-  /// The round 17 report: a fresh fixture opens on 3D and grade is selected. The fixture's berm
-  /// writes its three points at Y 0 over ground at -61, which the engine ignores, and the first
-  /// view framed that sky, leaving the work small at the bottom of a tall, empty view.
+  private record NavigationFrames(Frame top, Frame side, Frame scene, Camera camera) {}
+
+  private static void editPadWithoutReframing(Earthwork live, NavigationFrames frames, ShapeId pad)
+      throws Exception {
+    var view = live.view();
+    var inspector = view.elementInspector();
+    var preview = view.view3dPane();
+    var top = frames.top();
+    var side = frames.side();
+    var camera = frames.camera();
+    pickMember(live, pad);
+    SwingUtilities.invokeAndWait(() -> view.run("inspector.pickLevel"));
+    await(() -> edt(() -> view.unavailableReason("tools.cancel") == null));
+    assertView(view, top, camera, -56, 8, pad, "Start Pick pad level");
+    show(view, ViewMode.ELEVATION);
+    assertView(view, side, camera, -56, 8, pad, "Top to Side during the pick");
+    show(view, ViewMode.PLAN);
+    assertView(view, top, camera, -56, 8, pad, "Side to Top during the pick");
+    show(view, ViewMode.ELEVATION);
+    SwingUtilities.invokeAndWait(() -> clickCell(view, 5, -61, 8));
+    awaitLevel(view, -61);
+    assertView(view, side, camera, -56, 8, pad, "Finish the level pick");
+    show(view, ViewMode.PLAN);
+    assertView(view, top, camera, -56, 8, pad, "Top after the pick");
+
+    SwingUtilities.invokeAndWait(() -> {
+      var level = assertInstanceOf(JTextField.class, named(inspector, "field-pads-0-level"));
+      live.window().grant(level);
+      level.setText("-60");
+      level.postActionEvent();
+    });
+    awaitLevel(view, -60);
+    assertView(view, top, camera, -56, 8, pad, "Pad level edit");
+
+    var edit = edt(() -> MenuBars.build(view).getMenu(1));
+    var canvas = preview.sliceView();
+    SwingUtilities.invokeAndWait(() -> live.window().grant(canvas));
+    for (var redo : List.of(false, true)) {
+      var action = redo ? "edit.redo" : "edit.undo";
+      SwingUtilities.invokeAndWait(() -> {
+        for (var listener : edit.getMenuListeners()) listener.menuSelected(new MenuEvent(edit));
+        var item = find(edit.getPopupMenu(), AbstractButton.class, action);
+        assertNotNull(item);
+        assertTrue(item.isEnabled(), item::getToolTipText);
+        item.doClick(0);
+      });
+      awaitLevel(view, redo ? -60 : -61);
+      assertView(view, top, camera, -56, 8, pad, action);
+      assertSame(canvas, edt(live.window()::getFocusOwner), action + " returns to the preview");
+    }
+  }
+
+  private static void showSolveStopInView(
+      Earthwork live, NavigationFrames frames, ShapeId area, ShapeId pad) throws Exception {
+    var view = live.view();
+    var inspector = view.elementInspector();
+    var preview = view.view3dPane();
+    var top = frames.top();
+    var side = frames.side();
+    var scene = frames.scene();
+    var camera = frames.camera();
+    // Move Pad 1 to the edge of Area 1, which makes the real solver stop on that address.
+    SwingUtilities.invokeAndWait(() -> {
+      var source = ExtensionUiFixture.currentEditor(view.editorPanel());
+      var from = "[6, -64, 6]";
+      int at = source.getText().indexOf(from);
+      assertTrue(at >= 0);
+      source.replaceRange("[4, -64, 6]", at, at + from.length());
+      view.reveal("grade");
+    });
+    pickMember(live, area);
+    var solve = "extension.earthworks.action.solve";
+    await(() -> edt(() -> view.unavailableReason(solve) == null));
+    SwingUtilities.invokeAndWait(() -> view.run(solve));
+    await(() ->
+        edt(() ->
+            pad.equals(inspector.currentAddress())
+                && named(inspector, "designMessageSecondary") instanceof AbstractButton));
+    SwingUtilities.invokeAndWait(() -> {
+      preview.sliceView().panBy(300, 0);
+      var showStop = named(inspector, "designMessageSecondary");
+      assertNotNull(showStop);
+      live.window().grant(showStop);
+      click(view, showStop);
+      // The native UI can return focus to the previous row after acting on a notice.
+      var priorFocus = named(inspector, "shape-areas-0-box");
+      assertNotNull(priorFocus);
+      live.window().grant(priorFocus, FocusEvent.Cause.ACTIVATION);
+    });
+    int shownY = edt(preview.sliceView()::layerY);
+    assertEquals(-60, shownY, "Show in view brings the stop to its layer");
+    var shown = frame(view);
+    assertNotEquals(top.pixels().getFirst()[0], shown.pixels().getFirst()[0]);
+    assertView(view, shown, camera, shownY, 8, pad, "Show stop in view");
+    ReviewScreenshotTest.shootEveryTheme("view-invariant-show-stop", view, WINDOW);
+    show(view, ViewMode.ELEVATION);
+    assertView(view, side, camera, shownY, 8, pad, "Side after a stop shown in Top");
+    show(view, ViewMode.SCENE);
+    assertView(view, scene, camera, shownY, 8, pad, "3D after a stop shown in Top");
+    show(view, ViewMode.PLAN);
+    assertView(view, shown, camera, shownY, 8, pad, "Top retains the frame requested");
+  }
+
+  /// The initial camera fits the grade to the visible pane even when a berm has unbound points high
+  /// above the surveyed ground.
   @Test
   void theFirst3DViewOfTheUntouchedFixtureFillsTheFrame() throws Exception {
     // Every camera the 3D view takes, from the moment the window is built, with whether the
@@ -1817,9 +1812,7 @@ class LiveCameraTest {
                     }));
     var view = live.view();
     try {
-      // Journey 11: when the outlines came before the window was first laid out, a rough frame of
-      // the design was placed with no room to fit it, and it cut off the top of the work until the
-      // layout fitted it. That order came only now and then, so the test waits for it.
+      // Outlines may arrive before layout. Wait for that order so an early rough fit fails here.
       await(() -> edt(view.view3dPane()::outlinesExtent) != null);
       layoutWindow(view);
       assertEquals(ViewMode.SCENE, edt(view.view3dPane()::mode), "A new site opens on 3D");
@@ -1828,9 +1821,7 @@ class LiveCameraTest {
           () -> edt(() -> view.localScene().previewProgress() == null),
           () -> "World preview did not settle: " + edt(() -> view.localScene().previewProgress()));
       await(() -> edt(view.view3dPane()::outlinesExtent) != null);
-      // Journey 9 review: the world of a small snapshot loaded before the design's outlines, and
-      // the view framed the site and then jumped to the design. The first framing waits for the
-      // outlines, and every camera the view took shows the work large.
+      // A small snapshot can arrive first. With a design, every initial fit uses the outlines.
       assertEquals(List.of(), withoutOutlines, "the view was framed before the design's outlines");
       assertFalse(cameras.isEmpty(), "the view was never framed");
       for (var camera : cameras) assertAreaFilled(view, camera, "at " + camera);
@@ -2008,9 +1999,7 @@ class LiveCameraTest {
     }
   }
 
-  /// Journey 12: a site reopened with its selection and no saved camera framed only the selection,
-  /// and its west end was hidden under the tool column of the narrow 3D pane. The first view frames
-  /// the whole design inside the part of the pane that shows it, and the selection stays.
+  /// Restoring a selection without a saved camera fits the whole design inside the usable pane.
   @Test
   void aSelectionPutBackWithNoSavedCameraFramesTheWholeDesign() throws Exception {
     var fixture = fixture();
@@ -2062,50 +2051,17 @@ class LiveCameraTest {
         for (int pass = 0; pass < 6; pass++) layout(view);
       });
       assertFalse(edt(view.view3dPane()::cameraMoved), "The first view was placed as a move");
-      SwingUtilities.invokeAndWait(() -> {
-        var pane = view.view3dPane();
-        int w = pane.getWidth(), h = pane.getHeight();
-        assertTrue(w < h, "The 3D pane should be narrow for this case: " + w + " by " + h);
-        var shown = pane.editBounds();
-        int margin = StudioTheme.px("space-8");
-        shown.grow(-margin, -margin);
-        var m = pane.camera().viewProjection((double) w / h);
-        // Area 1 of grade and the whole of east.
-        for (var box : new int[][] {{4, -64, 4, 11, -55, 11}, {13, -60, 13, 16, -59, 16}})
-          for (int corner = 0; corner < 8; corner++) {
-            int x = box[(corner & 1) == 0 ? 0 : 3];
-            int y = box[(corner & 2) == 0 ? 1 : 4];
-            int z = box[(corner & 4) == 0 ? 2 : 5];
-            double depth = m[3] * x + m[7] * y + m[11] * z + m[15];
-            double px = (1 + (m[0] * x + m[4] * y + m[8] * z + m[12]) / depth) * w / 2;
-            double py = (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / depth) * h / 2;
-            assertTrue(
-                depth > 0 && shown.contains(px, py),
-                "Corner "
-                    + x
-                    + ", "
-                    + y
-                    + ", "
-                    + z
-                    + " is at "
-                    + px
-                    + ", "
-                    + py
-                    + ", outside "
-                    + shown
-                    + " at "
-                    + pane.camera());
-          }
-      });
+      assertNarrowPreviewContains(
+          view,
+          new PreviewExtent(4, -64, 4, 11, -55, 11),
+          new PreviewExtent(13, -60, 13, 16, -59, 16));
       ReviewScreenshotTest.shootEveryTheme("view-first-3d-restored-selection", view, narrow);
     } finally {
       live.close();
     }
   }
 
-  /// Journey 13: the first view of a fresh site, with no design yet, was placed from the span of
-  /// its region alone, and in the narrow 3D pane both sides of the region were cut off. The first
-  /// view fits the whole region's ground in the part of the pane that shows it.
+  /// With an empty design, the first camera fits the whole snapshot in the usable preview.
   @Test
   void theFirstViewOfAFreshSiteShowsItsWholeRegion() throws Exception {
     var fixture = fixture();
@@ -2155,19 +2111,33 @@ class LiveCameraTest {
         for (int pass = 0; pass < 6; pass++) layout(view);
       });
       assertFalse(edt(view.view3dPane()::cameraMoved), "The first view was placed as a move");
-      SwingUtilities.invokeAndWait(() -> {
-        var pane = view.view3dPane();
-        int w = pane.getWidth(), h = pane.getHeight();
-        assertTrue(w < h, "The 3D pane should be narrow for this case: " + w + " by " + h);
-        var shown = pane.editBounds();
-        int margin = StudioTheme.px("space-8");
-        shown.grow(-margin, -margin);
-        var m = pane.camera().viewProjection((double) w / h);
-        // The snapshot's one chunk, at the top of its dirt.
-        for (int corner = 0; corner < 4; corner++) {
-          int x = (corner & 1) == 0 ? 0 : 16;
-          int z = (corner & 2) == 0 ? 0 : 16;
-          int y = -60;
+      assertNarrowPreviewContains(view, new PreviewExtent(0, -60, 0, 16, -60, 16));
+      ReviewScreenshotTest.shootEveryTheme("view-first-3d-fresh-site", view, narrow);
+    } finally {
+      live.close();
+    }
+  }
+
+  /// World coordinates of a design extent, or of the ground plane when both heights match.
+  private record PreviewExtent(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {}
+
+  private static void assertNarrowPreviewContains(WorkspaceView view, PreviewExtent... boxes)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var pane = view.view3dPane();
+      int w = pane.getWidth(), h = pane.getHeight();
+      assertTrue(w < h, "The 3D pane should be narrow for this case: " + w + " by " + h);
+      var shown = pane.editBounds();
+      int margin = StudioTheme.px("space-8");
+      shown.grow(-margin, -margin);
+      var m = pane.camera().viewProjection((double) w / h);
+      for (var box : boxes) {
+        for (int corner = 0; corner < 8; corner++) {
+          boolean upper = (corner & 2) != 0;
+          if (upper && box.minY() == box.maxY()) continue;
+          int x = (corner & 1) == 0 ? box.minX() : box.maxX();
+          int y = upper ? box.maxY() : box.minY();
+          int z = (corner & 4) == 0 ? box.minZ() : box.maxZ();
           double depth = m[3] * x + m[7] * y + m[11] * z + m[15];
           double px = (1 + (m[0] * x + m[4] * y + m[8] * z + m[12]) / depth) * w / 2;
           double py = (1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / depth) * h / 2;
@@ -2175,6 +2145,8 @@ class LiveCameraTest {
               depth > 0 && shown.contains(px, py),
               "Corner "
                   + x
+                  + ", "
+                  + y
                   + ", "
                   + z
                   + " is at "
@@ -2186,11 +2158,8 @@ class LiveCameraTest {
                   + " at "
                   + pane.camera());
         }
-      });
-      ReviewScreenshotTest.shootEveryTheme("view-first-3d-fresh-site", view, narrow);
-    } finally {
-      live.close();
-    }
+      }
+    });
   }
 
   private static final String SECOND_AREA =

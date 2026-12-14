@@ -47,6 +47,40 @@ class WorkspaceFlowTest {
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
     Files.setLastModifiedTime(
         site.resolve("site.ae"), FileTime.from(Instant.parse("2020-01-01T00:00:00Z")));
+    var view = openLocalWorkspaceWithEngine();
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      awaitNext(view, "workspaceFetchWorld");
+      assertFalse(button(view, "workspacePlanAgain").isVisible());
+      assertFalse(button(view, "workspaceRender").isVisible());
+      assertFalse(button(view, "workspaceApply").isVisible());
+
+      Files.createDirectories(site.resolve(".ae/manifests"));
+      Files.writeString(site.resolve(".ae/manifests/" + DIGEST + ".json"), "{}");
+      Files.createDirectories(site.resolve(".ae/registry"));
+      Files.writeString(site.resolve(".ae/registry/" + DIGEST + ".json"), "{}");
+      awaitNext(view, "workspacePlanAgain");
+
+      var plan = applicablePlan();
+      awaitNext(view, "workspaceApply");
+      assertTrue(button(view, "workspaceRender").isVisible());
+      await(() -> APPLICABLE.equals(view.selectedPlanId()));
+      assertToolbarReviewsPlanWithoutNavigating(view, plan);
+
+      var receipt = Files.createDirectories(site.resolve("receipts/r-000000000001"));
+      Files.writeString(
+          receipt.resolve("receipt.json"),
+          "{\"dimension\":\"minecraft:overworld\",\"kind\":\"apply\",\"plan_id\":\""
+              + APPLICABLE
+              + "\",\"receipt_id\":\"r-000000000001\",\"server\":\"sandbox\",\"state\":\"done\"}");
+      assertAppliedPlanOffersRollback(view);
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  /// Opens with a selectable local engine while leaving file changes to the test.
+  private WorkspaceView openLocalWorkspaceWithEngine() throws Exception {
     var engines = WorkspaceEngine.none();
     var runs = new MutationRuns();
     var created = new AtomicReference<WorkspaceView>();
@@ -66,92 +100,71 @@ class WorkspaceFlowTest {
               engines));
       engines.use(new Engine(site.resolve("ae")));
     });
-    var view = created.get();
-    try {
-      WorkspaceTestSupport.awaitLoaded(view);
-      awaitNext(view, "workspaceFetchWorld");
-      assertFalse(button(view, "workspacePlanAgain").isVisible());
-      assertFalse(button(view, "workspaceRender").isVisible());
-      assertFalse(button(view, "workspaceApply").isVisible());
+    return created.get();
+  }
 
-      Files.createDirectories(site.resolve(".ae/manifests"));
-      Files.writeString(site.resolve(".ae/manifests/" + DIGEST + ".json"), "{}");
-      Files.createDirectories(site.resolve(".ae/registry"));
-      Files.writeString(site.resolve(".ae/registry/" + DIGEST + ".json"), "{}");
-      awaitNext(view, "workspacePlanAgain");
-
-      // A plan Studio can read and apply: the Apply step follows what its files say.
-      var plan = applicablePlan();
-      awaitNext(view, "workspaceApply");
-      assertTrue(button(view, "workspaceRender").isVisible());
-      // The newest plan is shown without the builder choosing it.
-      await(() -> APPLICABLE.equals(view.selectedPlanId()));
-
-      var renders = Files.createDirectories(plan.resolve("renders"));
-      ImageIO.write(
-          new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB),
-          "png",
-          renders.resolve("iso.change.png").toFile());
-      Files.writeString(renders.resolve("renders.json"), index());
-      awaitNext(view, "workspaceApply");
-      // Apply is open once the plan's files are read, and that is read off the event thread.
-      await(() -> button(view, "workspaceApply").isEnabled());
-      SwingUtilities.invokeAndWait(() -> {
-        view.clearInspectedPlan();
-        var target = new AtomicReference<String>();
-        view.configureMutationReview((root, prefs, owner, mode, id) -> {
-          target.set(id);
-          return () -> {};
-        });
-        button(view, "workspaceApply").doClick(0);
-        assertEquals(APPLICABLE, target.get());
-        assertNull(view.selectedPlanId(), "Toolbar review does not navigate the Plan tab");
+  /// Apply targets the recorded plan from the toolbar without selecting it in the Plan pane.
+  private static void assertToolbarReviewsPlanWithoutNavigating(WorkspaceView view, Path plan)
+      throws Exception {
+    var renders = Files.createDirectories(plan.resolve("renders"));
+    ImageIO.write(
+        new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB),
+        "png",
+        renders.resolve("iso.change.png").toFile());
+    Files.writeString(renders.resolve("renders.json"), index());
+    awaitNext(view, "workspaceApply");
+    // Apply is open once the plan's files are read, and that is read off the event thread.
+    await(() -> button(view, "workspaceApply").isEnabled());
+    SwingUtilities.invokeAndWait(() -> {
+      view.clearInspectedPlan();
+      var target = new AtomicReference<String>();
+      view.configureMutationReview((root, prefs, owner, mode, id) -> {
+        target.set(id);
+        return () -> {};
       });
+      button(view, "workspaceApply").doClick(0);
+      assertEquals(APPLICABLE, target.get());
+      assertNull(view.selectedPlanId(), "Toolbar review does not navigate the Plan tab");
+    });
+  }
 
-      var receipt = Files.createDirectories(site.resolve("receipts/r-000000000001"));
-      Files.writeString(
-          receipt.resolve("receipt.json"),
-          "{\"dimension\":\"minecraft:overworld\",\"kind\":\"apply\",\"plan_id\":\""
-              + APPLICABLE
-              + "\",\"receipt_id\":\"r-000000000001\",\"server\":\"sandbox\",\"state\":\"done\"}");
-      // The Plan pane learns of the Apply from the same read as the toolbar, so in the turn the
-      // toolbar's Apply goes, the pane's is off for that plan too.
-      var applied = PlanPane.applied("r-000000000001");
-      await(() -> {
-        if (primaryCount(view) != 0) return false;
-        var pane = view.planPane();
-        if (APPLICABLE.equals(pane.selectedPlanId()))
-          assertFalse(find(view, "applyPlan").isEnabled(), "Apply is not offered again");
-        assertEquals(applied, pane.applyReason(APPLICABLE, null));
-        return true;
+  /// The toolbar and Plan pane share the Apply receipt, which becomes the rollback target.
+  private static void assertAppliedPlanOffersRollback(WorkspaceView view) throws Exception {
+    // The Plan pane learns of the Apply from the same read as the toolbar, so in the turn the
+    // toolbar's Apply goes, the pane's is off for that plan too.
+    var applied = PlanPane.applied("r-000000000001");
+    await(() -> {
+      if (primaryCount(view) != 0) return false;
+      var pane = view.planPane();
+      if (APPLICABLE.equals(pane.selectedPlanId()))
+        assertFalse(find(view, "applyPlan").isEnabled(), "Apply is not offered again");
+      assertEquals(applied, pane.applyReason(APPLICABLE, null));
+      return true;
+    });
+    assertFalse(button(view, "workspacePlanAgain").isVisible());
+    assertTrue(button(view, "workspaceRender").isVisible());
+    await(() -> APPLICABLE.equals(view.planPane().selectedPlanId()));
+    var reviewed = new AtomicReference<MutationReview.Mode>();
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(find(view, "applyPlan").isEnabled());
+      assertEquals(applied, find(view, "applyPlan").getToolTipText());
+      // Apply by the menu is refused with the same words.
+      view.configureMutationReview((root, prefs, owner, mode, id) -> {
+        reviewed.set(mode);
+        return () -> {};
       });
-      assertFalse(button(view, "workspacePlanAgain").isVisible());
-      assertTrue(button(view, "workspaceRender").isVisible());
-      await(() -> APPLICABLE.equals(view.planPane().selectedPlanId()));
-      var reviewed = new AtomicReference<MutationReview.Mode>();
-      SwingUtilities.invokeAndWait(() -> {
-        assertFalse(find(view, "applyPlan").isEnabled());
-        assertEquals(applied, find(view, "applyPlan").getToolTipText());
-        // Apply by the menu is refused with the same words.
-        view.configureMutationReview((root, prefs, owner, mode, id) -> {
-          reviewed.set(mode);
-          return () -> {};
-        });
-        view.run(CommandFlow.APPLY);
-        assertNull(reviewed.get());
-        // The next step it offers is to roll the Apply back.
-        var next = find(view, "selectedPlanNext");
-        assertTrue(next.getParent().isVisible());
-        assertEquals("Roll back…", next.getText());
-        next.doClick(0);
-      });
-      await(() -> reviewed.get() != null);
-      assertEquals(MutationReview.Mode.ROLLBACK, reviewed.get());
-      // Of the receipt of the Apply that holds the plan.
-      SwingUtilities.invokeAndWait(() -> assertEquals("r-000000000001", view.selectedReceiptId()));
-    } finally {
-      SwingUtilities.invokeAndWait(view::dispose);
-    }
+      view.run(CommandFlow.APPLY);
+      assertNull(reviewed.get());
+      // The next step it offers is to roll the Apply back.
+      var next = find(view, "selectedPlanNext");
+      assertTrue(next.getParent().isVisible());
+      assertEquals("Roll back…", next.getText());
+      next.doClick(0);
+    });
+    await(() -> reviewed.get() != null);
+    assertEquals(MutationReview.Mode.ROLLBACK, reviewed.get());
+    // Of the receipt of the Apply that holds the plan.
+    SwingUtilities.invokeAndWait(() -> assertEquals("r-000000000001", view.selectedReceiptId()));
   }
 
   @Test
@@ -305,11 +318,8 @@ class WorkspaceFlowTest {
     }
   }
 
-  /// Journey 9 review: an error typed over is left out of the findings until the engine checks the
-  /// new text, and Create plan was offered meanwhile. It waits for that check. Journey 10 review:
-  /// an engine that stopped and started again before the check never mentioned the file it then
-  /// found clean, and Create plan waited until the site was opened again. The new engine's first
-  /// check is its word on every file.
+  /// Editing hides a stale finding before the new check completes. The restarted engine's first
+  /// check settles every file, including clean files it omits from diagnostics.
   @Test
   void createPlanWaitsForTheCheckOfAnErrorTypedOverThroughARestart() throws Exception {
     try (var live = typedOver()) {
@@ -342,8 +352,7 @@ class WorkspaceFlowTest {
     }
   }
 
-  /// Journey 10 review, round 2: after a restart whose first check stopped, Create plan asked the
-  /// builder to wait for a check that no longer runs. It says what starts one.
+  /// A stopped check leaves Create plan waiting for the action that starts another check.
   @Test
   void createPlanSaysWhatStartsACheckWhenTheCheckOfTheLastChangeStopped() throws Exception {
     try (var live = typedOver()) {
@@ -375,10 +384,8 @@ class WorkspaceFlowTest {
     }
   }
 
-  /// Journey 11 review: a restarted engine that refused the stored world snapshot checks the design
-  /// with no files, so its silence never clears the error typed over, and Create plan said to wait
-  /// for a check that would never come. It names the refusal and the command that chooses a world
-  /// snapshot, the only way on once the file has gone.
+  /// If a restarted engine refuses the snapshot, its check cannot settle planning evidence. Create
+  /// plan names the refusal and the action that chooses a new snapshot.
   @Test
   void createPlanNamesTheWayOnWhenARestartedEngineRefusedTheStoredFiles() throws Exception {
     try (var live = typedOver()) {
@@ -421,10 +428,8 @@ class WorkspaceFlowTest {
     }
   }
 
-  /// Journey 12 review: after a restarted engine refused the stored world snapshot and the builder
-  /// chose another, the block list stayed unchosen, no check could speak for the error typed over,
-  /// and Create plan said to wait for one for good. It names the block list and the command that
-  /// chooses it, and once it is chosen the next check clears the hold.
+  /// Choosing a replacement snapshot still leaves planning blocked until a block list is chosen and
+  /// a check completes with both inputs.
   @Test
   void createPlanNamesTheInputStillToBeChosenAgain() throws Exception {
     try (var live = typedOver()) {
@@ -486,9 +491,7 @@ class WorkspaceFlowTest {
     }
   }
 
-  /// Journey 10 review: the builder typed the fix, saved and closed the tab before the check came
-  /// back, and Create plan waited for good, as the check of the last text was dropped for a file no
-  /// longer open.
+  /// The check of saved text can settle planning even after the editor tab closes.
   @Test
   void createPlanWaitsForTheCheckOfAnErrorTypedOverInAFileClosedSince() throws Exception {
     try (var live = typedOver()) {
@@ -738,26 +741,7 @@ class WorkspaceFlowTest {
             + "\"properties\":{}},\"traits\":{\"block_entity\":false,\"sturdy\":[{\"faces\":[\"down\","
             + "\"up\",\"north\",\"south\",\"west\",\"east\"],\"when\":{}}]}}},\"game\":\"1.20.1\","
             + "\"mods\":{\"minecraft\":\"1.20.1\"}}");
-    var engines = WorkspaceEngine.none();
-    var runs = new MutationRuns();
-    var created = new AtomicReference<WorkspaceView>();
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(Theme.DARK);
-      created.set(
-          new WorkspaceView(
-              DemoSite.openLocal(site),
-              path -> {},
-              theme -> {},
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              engines));
-      engines.use(new Engine(site.resolve("ae")));
-    });
-    var view = created.get();
+    var view = openLocalWorkspaceWithEngine();
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       await(() -> id.equals(view.selectedPlanId()));

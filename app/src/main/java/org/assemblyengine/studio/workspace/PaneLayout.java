@@ -10,11 +10,8 @@ record PaneLayout(
     List<PaneSpec> bottom,
     List<PaneSpec> right,
     PaneSpec preview) {
-  /// The share of the centre the preview starts with. Journey 12: at half the centre, beside a wide
-  /// Inspector, the 3D view was a portrait strip about 400 pixels across in a 1440 pixel window,
-  /// and every frame of the design was tight in it. The design and the 3D view are the main work,
-  /// so the preview takes the larger part, the same whether or not a shape is selected so selecting
-  /// one does not move the divider.
+  /// The preview takes the larger share so it remains useful beside a wide Inspector. The share is
+  /// independent of selection so selecting a shape does not move the divider.
   static double previewShare(boolean selectedShape) {
     return 0.6;
   }

@@ -208,8 +208,7 @@ class PlanWorldTest {
     // A tile of the same fetch is not read for the chooser's sake.
     var tile = List.of(new StoredInputs.Stored(MADE, "snapshot", AT, true));
     assertEquals(Map.of(), WorkspaceView.snapshotTicks(site, receipts(), null, tile, null));
-    // Journey 11 review: but a tile the site uses is read, or the Inspector could not tell
-    // whether a run came after it.
+    // The Inspector needs the selected tile’s tick to compare it with a later run.
     assertEquals(
         Map.of(MADE, at(2_577_096L)),
         WorkspaceView.snapshotTicks(site, receipts(), null, tile, MADE));

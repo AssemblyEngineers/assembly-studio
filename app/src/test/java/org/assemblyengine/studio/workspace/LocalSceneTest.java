@@ -930,9 +930,8 @@ class LocalSceneTest {
     assertTrue(camera().distance() >= 0.9 * 48);
   }
 
-  /// Review of journey 13: a later frame of a site with no design, as when the engine reports its
-  /// elements again, set the pose Fit to site returns to from the region's span alone, and in a
-  /// narrow 3D pane Fit to site cut off the sides of the region again.
+  /// Fit to site must still account for the viewport shape when the engine refreshes an empty
+  /// design.
   @Test
   void fitToSiteShowsTheWholeRegionAfterALaterFrameOfASiteWithNoDesign() throws Exception {
     context.set(selected(SNAPSHOT));
@@ -1705,9 +1704,7 @@ class LocalSceneTest {
 
   private static final String REGISTRY = "ab".repeat(32);
 
-  /// Journey 10: site9, on 1.20.1 like site10, opened untextured and asked for an archive though
-  /// Studio had built one for 1.20.1. A site with no archive of its own draws with the one built
-  /// for the game of its block list, from its first streamer.
+  /// Sites on the same game version can share an archive unless the site selects its own.
   @Test
   void aSiteWithNoArchiveDrawsWithTheArchiveBuiltForItsGame() throws Exception {
     var known = archiveFor("1.20.1");
@@ -1722,9 +1719,7 @@ class LocalSceneTest {
     assertFalse(Files.exists(temp.resolve("config/site.txt")));
   }
 
-  /// Journey 10 review: a block list chosen on the command line or in the initialization options
-  /// may be named by a prefix of its digest, which the engine resolves; the archive for its game
-  /// was never found, as only a whole digest was read.
+  /// Resolve a block list digest prefix before choosing the archive for its game version.
   @Test
   void aBlockListNamedByAPrefixOfItsDigestFindsTheArchiveForItsGame() throws Exception {
     var known = archiveFor("1.20.1");

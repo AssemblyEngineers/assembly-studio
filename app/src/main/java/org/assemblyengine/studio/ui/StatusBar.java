@@ -221,8 +221,7 @@ public final class StatusBar extends StudioPanel {
 
   /// The result of a command whose form has closed, which stays until another message replaces it
   /// or the builder dismisses it. A form keeps its own result until it is closed, and a result the
-  /// form handed here is kept as long. Journey 13: "Render finished" said where the views show and
-  /// was gone a few seconds later, while the builder may have been looking away.
+  /// form handed here is kept as long, so the builder can read it after looking elsewhere.
   ///
   /// A problem, kept or not, shows ahead of the result for as long as it holds, and the result
   /// shows again once it clears: the problem needs the builder now, and the result is still true.

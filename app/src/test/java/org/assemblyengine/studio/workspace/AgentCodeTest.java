@@ -62,8 +62,7 @@ class AgentCodeTest {
     });
   }
 
-  /// Journey 7: the builder's own message in the conversation hung its second and later rows in
-  /// from the first, as if it were the agent's code.
+  /// Only code blocks indent continuation lines. User messages keep their left margin.
   @Test
   void theBuildersOwnMessageWrapsToTheLeftEdge() throws Exception {
     var made = new AgentThread[1];

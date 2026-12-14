@@ -71,10 +71,8 @@ final class FocusTips {
   }
 
   /// Whether the builder moved focus with the keyboard: by Tab and the other traversal keys, or by
-  /// another key in the same window, as a pane shortcut does. Journey 13: a form that closed gave
-  /// focus back to the control that had it, and a window that opened focused its first control, and
-  /// each showed that control's tip in a window with no title, which flashed up in window lists
-  /// after Create plan and Render.
+  /// another key in the same window, as a pane shortcut does. Programmatic focus restoration and
+  /// initial window focus must not show a tip unless a keyboard action caused the change.
   ///
   /// @param afterKey whether a key was pressed since the last mouse press or the last time a window
   ///   gained focus

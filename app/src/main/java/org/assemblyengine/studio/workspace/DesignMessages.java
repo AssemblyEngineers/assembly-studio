@@ -134,8 +134,30 @@ final class DesignMessages {
 
   private record AddressedMessage(DesignAddress address, Object source) {}
 
+  private record ElementFindings(Diagnostic error, Diagnostic warning) {}
+
+  /// Keeps transient feedback ahead of findings for the current selection.
   void refresh() {
     if (selectingAddress) return;
+    clearExpiredFeedback();
+    if (refusal != null) {
+      publish(
+          new DesignMessage(DesignMessage.Kind.WARNING, refusal.text(), "", null), null, refusal);
+      inspector.stateNote(null);
+      return;
+    }
+    if (refreshSelection()) return;
+    var outside = outsideError();
+    if (outside != null) {
+      var finding = Findings.fromDiagnostic(outside);
+      publish(outsideMessage(finding), null, outside);
+      return;
+    }
+    publish(null, null, null);
+  }
+
+  /// A stop or refusal only belongs to the state that produced it.
+  private void clearExpiredFeedback() {
     if (markedElement != null
         && stops.apply(markedElement.element()).stream()
             .noneMatch(stop -> stop.value().equals(markedStop))) {
@@ -146,14 +168,11 @@ final class DesignMessages {
     if (refusal != null
         && (!refusal.versions().equals(lsp.fileVersions())
             || !Objects.equals(refusal.element(), selection.current()))) refusal = null;
-    if (refusal != null) {
-      publish(
-          new DesignMessage(DesignMessage.Kind.WARNING, refusal.text(), "", null), null, refusal);
-      inspector.stateNote(null);
-      return;
-    }
+  }
+
+  /// Shows the selected element's feedback before any error outside the selection.
+  private boolean refreshSelection() {
     String selected = selection.current();
-    String quiet = null;
     if (selected != null) {
       var members = members(selected);
       var element =
@@ -163,81 +182,86 @@ final class DesignMessages {
                       && (selection.file() == null || selection.file().toString().equals(e.path())))
               .findFirst()
               .orElse(null);
-      if (element != null) {
-        Diagnostic warning = null;
-        Diagnostic error = null;
-        for (var diagnostic : lsp.diagnostics()) {
-          if (SolveStanding.of(diagnostic).needed() || !belongsTo(element, diagnostic)) continue;
-          if (diagnostic.error()) {
-            if (error == null || inSelectionStrip(address(diagnostic))) error = diagnostic;
-          } else if (warning == null || inSelectionStrip(address(diagnostic))) warning = diagnostic;
-        }
-        if (error != null) {
-          inspector.stateNote(null);
-          publishFinding(error);
-          return;
-        }
-        var reported = stops.apply(selected);
-        if (!reported.isEmpty()) {
-          var stop = reported.getFirst();
-          var address = stopAddress(selected, members, stop.value());
-          for (var candidate : reported) {
-            var place = stopAddress(selected, members, candidate.value());
-            if (inSelectionStrip(place)) {
-              stop = candidate;
-              address = place;
-              break;
-            }
-          }
-          inspector.stateNote(null);
-          publish(stop(members, address, stop), address, stop);
-          return;
-        }
-        if (warning != null) {
-          inspector.stateNote(null);
-          publishFinding(warning);
-          return;
-        }
-        // Only the engine's word that the cells are in place says anything of the world. Its
-        // silence is no claim that they are not: an element that adopts its cells never gets that
-        // word, and a plan refused for the whole site drops it from every element.
-        for (var outcome : lsp.outcomes())
-          if (belongsTo(element, outcome)) {
-            var world = snapshotWorld.get();
-            // Still reading when the site's snapshot was fetched: nothing yet says the cells
-            // are in place now.
-            if (world == null) break;
-            if (world.kind() != PlanList.World.Kind.CURRENT) {
-              // The engine read "in place" off the site's world snapshot, and a run has written
-              // to the world since it was fetched, or Studio can't tell whether one has: the Plan
-              // pane withholds "in world" then too.
-              inspector.stateNote(null);
-              publish(olderSnapshot(world), null, world, false);
-              return;
-            }
-            // The word must come from a check of the text as it is against the snapshot chosen
-            // now. Journey 12 review: after an edit, or a fetch while the new check ran or after
-            // it stopped, an earlier check's "in place" stood for cells that had changed.
-            if (lsp.designCurrent() && lsp.checkedWithChosenInputs() && !lsp.holdingBackErrors())
-              quiet = FindingCopy.title(Findings.fromDiagnostic(outcome));
-            break;
-          }
+      if (element != null) return publishElementFeedback(element, members);
+    }
+    inspector.stateNote(null);
+    return false;
+  }
+
+  /// A design error takes precedence over a solver stop, then a warning or a quiet outcome.
+  private boolean publishElementFeedback(LanguageServer.Element element, Members members) {
+    var findings = elementFindings(element);
+    if (findings.error() != null) {
+      inspector.stateNote(null);
+      publishFinding(findings.error());
+      return true;
+    }
+    if (publishSelectedStop(element.name(), members)) return true;
+    if (findings.warning() != null) {
+      inspector.stateNote(null);
+      publishFinding(findings.warning());
+      return true;
+    }
+    return publishSnapshotOutcome(element);
+  }
+
+  /// A finding in the selection strip takes precedence within each severity.
+  private ElementFindings elementFindings(LanguageServer.Element element) {
+    Diagnostic warning = null;
+    Diagnostic error = null;
+    for (var diagnostic : lsp.diagnostics()) {
+      if (SolveStanding.of(diagnostic).needed() || !belongsTo(element, diagnostic)) continue;
+      if (diagnostic.error()) {
+        if (error == null || inSelectionStrip(address(diagnostic))) error = diagnostic;
+      } else if (warning == null || inSelectionStrip(address(diagnostic))) warning = diagnostic;
+    }
+    return new ElementFindings(error, warning);
+  }
+
+  /// Uses the first stop in the selection strip, or the first reported stop if none is there.
+  private boolean publishSelectedStop(String element, Members members) {
+    var reported = stops.apply(element);
+    if (reported.isEmpty()) return false;
+    var stop = reported.getFirst();
+    var address = stopAddress(element, members, stop.value());
+    for (var candidate : reported) {
+      var place = stopAddress(element, members, candidate.value());
+      if (inSelectionStrip(place)) {
+        stop = candidate;
+        address = place;
+        break;
       }
     }
-    inspector.stateNote(quiet);
-    var outside = outsideError(selected);
-    if (outside != null) {
-      var finding = Findings.fromDiagnostic(outside);
-      publish(outsideMessage(finding), null, outside);
-      return;
+    inspector.stateNote(null);
+    publish(stop(members, address, stop), address, stop);
+    return true;
+  }
+
+  /// Only a completed check of the current text and chosen inputs can confirm cells are in place. A
+  /// missing outcome proves nothing, including when a plan adopts cells or the site is refused.
+  private boolean publishSnapshotOutcome(LanguageServer.Element element) {
+    String note = null;
+    for (var outcome : lsp.outcomes()) {
+      if (!belongsTo(element, outcome)) continue;
+      var world = snapshotWorld.get();
+      if (world == null) break;
+      if (world.kind() != PlanList.World.Kind.CURRENT) {
+        inspector.stateNote(null);
+        publish(olderSnapshot(world), null, world, false);
+        return true;
+      }
+      if (lsp.designCurrent() && lsp.checkedWithChosenInputs() && !lsp.holdingBackErrors())
+        note = FindingCopy.title(Findings.fromDiagnostic(outcome));
+      break;
     }
-    publish(null, null, null);
+    inspector.stateNote(note);
+    return false;
   }
 
   /// The first error the engine reports in a design file that no element contains, preferring the
   /// file the builder is looking at. A stale element list never claims a position it no longer
   /// covers, so what is left over really is outside every element.
-  private Diagnostic outsideError(String selected) {
+  private Diagnostic outsideError() {
     var current = selection.file();
     Diagnostic any = null;
     for (var diagnostic : lsp.diagnostics()) {
@@ -349,16 +373,23 @@ final class DesignMessages {
     inspectorPanel = message == null ? null : new DesignMessagePanel(message);
     inspector.choiceRepair(choiceRepair(source, address));
     inspector.showDesignMessage(inspectorPanel, inStrip);
-    var notice = message == null ? null : new DesignMessagePanel(message);
-    if (notice != null
-        && source instanceof ExtensionJobs.ReportedStop stop
+    var notice = viewportNotice(message, address, source);
+    viewport.accept(inView ? notice : null);
+  }
+
+  /// A builder-facing stop reason gets a separate hint naming the affected setting.
+  private DesignMessagePanel viewportNotice(
+      DesignMessage message, DesignAddress address, Object source) {
+    if (message == null) return null;
+    var notice = new DesignMessagePanel(message);
+    if (source instanceof ExtensionJobs.ReportedStop stop
         && stop.builderReason()
         && !stop.value().reason().isBlank()) {
       notice.addressHint(name(members(address.element()), address));
     }
-    if (notice != null && message.kind() == DesignMessage.Kind.FINDING)
+    if (message.kind() == DesignMessage.Kind.FINDING)
       notice.putClientProperty(View3dPane.FINDING_NOTICE, Boolean.TRUE);
-    viewport.accept(inView ? notice : null);
+    return notice;
   }
 
   private void selectMessageAddress(DesignMessage message, DesignAddress address, Object source) {
@@ -407,35 +438,7 @@ final class DesignMessages {
         pending
             ? DesignMessage.Kind.STATE
             : finding.isError() ? DesignMessage.Kind.FINDING : DesignMessage.Kind.WARNING;
-    DesignMessage.Action action = null;
-    if (!pending) {
-      if (FindingCopy.syntax(finding)) {
-        // A syntax error is in the text, never in a setting, so the only way back is the source.
-        if (DiagnosticLocation.from(finding.diagnostic()).isPresent())
-          action =
-              new DesignMessage.Action(
-                  GO_TO_SOURCE, "Go to source", () -> openFinding.accept(finding));
-      } else if (address != null && address.part() != null) {
-        var diagnostic = finding.diagnostic();
-        if (diagnostic != null
-            && diagnostic.choiceSource() != null
-            && staleChoiceSource(members, diagnostic)) {
-          action =
-              new DesignMessage.Action(
-                  GO_TO_SETTING,
-                  "Go to setting",
-                  () -> {
-                    if (currentChoice(diagnostic, address.part().member()))
-                      runAt.accept(address, GO_TO_SETTING);
-                    else openFinding.accept(finding);
-                  });
-        } else action = action(address, GO_TO_SETTING, "Go to setting");
-      } else if (DiagnosticLocation.from(finding.diagnostic()).isPresent()) {
-        action =
-            new DesignMessage.Action(
-                GO_TO_SOURCE, "Go to source", () -> openFinding.accept(finding));
-      }
-    }
+    var action = pending ? null : findingNavigation(finding, address, members);
     DesignMessage.Action spatial =
         pending || finding.cells().isEmpty() || showFinding == null
             ? null
@@ -450,6 +453,30 @@ final class DesignMessages {
       return new DesignMessage(kind, titled(name, finding), FindingCopy.details(finding), spatial);
     return new DesignMessage(
         kind, titled(name, finding), FindingCopy.details(finding), action, spatial);
+  }
+
+  /// Syntax findings lead to the text, and a stale choice falls back to the text if still stale.
+  private DesignMessage.Action findingNavigation(
+      Findings.Finding finding, DesignAddress address, Members members) {
+    var diagnostic = finding.diagnostic();
+    if (FindingCopy.syntax(finding) || address == null || address.part() == null) {
+      return DiagnosticLocation.from(diagnostic).isPresent()
+          ? new DesignMessage.Action(
+              GO_TO_SOURCE, "Go to source", () -> openFinding.accept(finding))
+          : null;
+    }
+    if (diagnostic == null
+        || diagnostic.choiceSource() == null
+        || !staleChoiceSource(members, diagnostic))
+      return action(address, GO_TO_SETTING, "Go to setting");
+    return new DesignMessage.Action(
+        GO_TO_SETTING,
+        "Go to setting",
+        () -> {
+          if (currentChoice(diagnostic, address.part().member()))
+            runAt.accept(address, GO_TO_SETTING);
+          else openFinding.accept(finding);
+        });
   }
 
   /// The repair for a block that `site.ae` cannot hold, or null when the finding is another one or

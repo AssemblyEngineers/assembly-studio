@@ -134,7 +134,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JButton emptyAction = Buttons.secondary("", Buttons.Height.COMPACT);
   private final EmptyState emptyState = new EmptyState("axes", emptyTitle, emptyText, emptyAction);
   // Says in the middle of the view, as an empty state does, that none of the site is in the frame.
-  // Journey 10: in the thin row under a blank view it was easy to miss.
+  // The message sits where the scene would be so it stays visible when the view is blank.
   private final JButton offSiteAction =
       Buttons.secondary(Actions.get("view.zoom-reset").name(), Buttons.Height.COMPACT);
   private final EmptyState offSiteState =
@@ -156,9 +156,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final JPanel outOfViewRow =
       new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
   private final PaneContent outOfViewBar = PaneContent.bar(outOfViewRow);
-  // Names the new elements the builder has not seen, over the top of the 3D view. Journey 11: at
-  // Distance 4000 the eye is on the empty view, not on the row under it, and the world is still
-  // drawn, so this is a notice over it rather than an empty state in its place.
+  // Keep the notice over the scene so it stays near the work even when the camera is far away.
   private final JLabel newElementsText = Ui.small("", "text-primary");
   private final JButton newElementsAction =
       Buttons.secondary(SHOW_NEW_ELEMENTS, Buttons.Height.COMPACT);
@@ -436,12 +434,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private SliceSource.Extent firstFrameBox;
 
-  /// Fits the design's first frame again when the pane has become too small to show the whole
-  /// design in it, while the builder has not moved the camera. Journey 12: the first frame was
-  /// placed before the window had its final layout, and a frame fitted to one size of the pane cut
-  /// the design off at another. A pane that grows keeps its frame, so a selection that widens the
-  /// view never moves it, and a design that has changed since is not chased: what is new in it is
-  /// named by the notice.
+  /// Refits only when a smaller layout clips the initial frame and the builder has not moved the
+  /// camera. A wider pane or a design change keeps the current frame.
   private void refitFirstFrame() {
     if (firstFrame == null
         || !sceneArrived
@@ -491,9 +485,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// As [#fitInView(SliceSource.Extent)], from the direction of `from`.
   private Camera fitInView(Camera from, SliceSource.Extent box) {
-    // The renderer and camera projection span the pane, and the tool column covers its left edge.
-    // Journey 12: the frame used that edge, and the west end of the design was hidden under the
-    // column.
+    // Fit to the unobstructed area because the tool column covers part of the projection.
     var area = editBounds();
     int pad = StudioTheme.px("space-8");
     area.grow(-pad, -pad);
@@ -514,9 +506,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private boolean groundFitted;
 
-  /// Places the first view of a site with no design: its ground, fitted to the part of the pane
-  /// that shows it. Journey 13: the frame came from the area's span alone, and in the narrow 3D
-  /// pane both sides of a fresh site's region were cut off.
+  /// Fits the ground of a site with no design into the unobstructed part of the pane.
   private void frameGround(Camera rough) {
     var fitted = mode == ViewMode.SCENE ? fitInView(groundBox) : null;
     var framing = fitted == null ? rough : fitted;
@@ -1169,8 +1159,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return name.isEmpty() ? name : Character.toLowerCase(name.charAt(0)) + name.substring(1);
   }
 
-  /// Why the notice's close command can't run now, or null when it can, for the same reasons as its
-  /// Show. Journey 11 review: its reason spoke of seeing the new elements.
+  /// Dismissal and Show wait for the same conditions, with a message specific to each action.
   public String dismissNewElementsUnavailable() {
     var reason = newElementsUnavailable();
     return NEW_ELEMENTS_AFTER_REVIEW.equals(reason) ? DISMISS_AFTER_REVIEW : reason;
@@ -1237,6 +1226,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             box.maxX() + 1.0,
             box.maxY() + 1.0,
             box.maxZ() + 1.0)) return Sight.OUT;
+    return projectedSight(box, rect, m, w, h);
+  }
+
+  private static Sight projectedSight(
+      SliceSource.Extent box, Rectangle rect, float[] m, int w, int h) {
     double low = Double.MAX_VALUE, left = Double.MAX_VALUE, high = -Double.MAX_VALUE;
     double right = -Double.MAX_VALUE;
     int behind = 0;
@@ -1284,9 +1278,20 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       if (outside != null) text = outside;
     }
     String button = Actions.get("view.show-selection").name();
-    // New elements the builder did not select, such as the agent's, are named whatever is
-    // selected: nothing else says where they went. Journey 10: Move block left platform selected,
-    // and the agent's five elements went unnamed until the builder clicked empty space.
+    refreshNewElementsNotice(sight, fresh);
+    String actionId = "view.show-selection";
+    if (name == null && siteOutOfView()) {
+      // Preserve the builder's camera position and offer a way back when the site is offscreen.
+      name = SITE_OUT_OF_VIEW;
+      text = SITE_OUT_OF_VIEW;
+      actionId = "view.zoom-reset";
+      button = Actions.get(actionId).name();
+    }
+    updateOutOfViewNotice(name, text, actionId, button);
+  }
+
+  private void refreshNewElementsNotice(Sight sight, boolean fresh) {
+    // Keep unseen new elements visible in the notice independently of the builder's selection.
     var away = new ArrayList<String>();
     boolean allTooSmall = true;
     if (fresh) {
@@ -1311,17 +1316,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     // looks again when it is laid out.
     if (!sightUnknown) sightRechecks = 0;
     else if (sightRechecks++ < 25) sightRecheck.restart();
-    String actionId = "view.show-selection";
-    if (name == null && siteOutOfView()) {
-      // Journey 9: a few quick drags at Distance 4000 took the camera off the site, and the view
-      // went blank with nothing to say why or how back. The camera stays where the builder put
-      // it, since a site can be far bigger than this one, but the notice says so and offers the
-      // way back.
-      name = SITE_OUT_OF_VIEW;
-      text = SITE_OUT_OF_VIEW;
-      actionId = "view.zoom-reset";
-      button = Actions.get(actionId).name();
-    }
+  }
+
+  private void updateOutOfViewNotice(String name, String text, String actionId, String button) {
     if (java.util.Objects.equals(name, outOfViewName)
         && text.equals(outOfViewText.getText())
         && button.equals(outOfViewAction.getText())) return;
@@ -1384,8 +1381,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// The new elements other than the selection that lie out of the 3D view or too small in it to
   /// make out, each with which. One the view shows plainly has been seen, so it is new no longer.
   private List<java.util.Map.Entry<String, Sight>> unseenNewElements() {
-    // A selected plan's cells replace the design's only in Top and Side, so the 3D view names new
-    // elements while one is shown. Journey 10: the notice went for good once the plan was shown.
+    // Plan cells replace the design only in Top and Side. The 3D view still names new elements.
     if (mode != ViewMode.SCENE || closed || comparison != null || hasToolSession())
       return List.of();
     var away = new ArrayList<java.util.Map.Entry<String, Sight>>();
@@ -1427,12 +1423,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     refreshOutOfView();
   }
 
-  /// Takes the cells the engine now gives each element, so a new element the builder has not seen
-  /// yet is looked for where it is now. One a report of an older check leaves out has no cells to
-  /// look for until the engine reports it: a report between two checks can leave it out for a
-  /// moment. One that no longer exists is new no longer. Journey 13: after Undo of Move block the
-  /// engine kept its last good check, which still held the block in the file Undo removed, and the
-  /// notice named an element that was gone, and counted it again after the agent's were kept.
+  /// Updates the cells used to locate unseen elements. If an older report omits an element, keep
+  /// tracking it until a current report settles its status, unless its source file is already gone.
   ///
   /// @param current whether `boxes` are of the design as it is now, so an element they leave out no
   ///   longer exists
@@ -1593,6 +1585,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (reviewNotice != null) return reviewNotice;
     // The site out of view is said in the middle of the view, where the scene would be, and the
     // row keeps the readout, whose distance says how far away the camera went.
+    var selection = outOfViewNotice(sliced);
+    if (selection != null) return selection;
+    if (showSolveOwnerNotice()) return solveOwnerBar;
+    if (showNoticeBar()) return noticeBar;
+    return tools != null && !gripReadout.isVisible() && sliced ? slices.sliceNotice() : null;
+  }
+
+  private Component outOfViewNotice(boolean sliced) {
     if (outOfViewName != null && !SITE_OUT_OF_VIEW.equals(outOfViewName)) {
       if (sliced && slices.selectionOutsideSlice(outOfViewName) != null) {
         // A selected outline can be above the cut even when its cells come from another element.
@@ -1602,9 +1602,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       }
       return outOfViewBar;
     }
-    if (showSolveOwnerNotice()) return solveOwnerBar;
-    if (showNoticeBar()) return noticeBar;
-    return tools != null && !gripReadout.isVisible() && sliced ? slices.sliceNotice() : null;
+    return null;
   }
 
   private boolean showSolveOwnerNotice() {
@@ -1859,6 +1857,53 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     setPreferredSize(new java.awt.Dimension(0, 0));
     StudioTheme.bg(this, "surface-canvas");
 
+    var sceneCard = buildSceneCard();
+    slices =
+        new SlicePane(
+            text -> {
+              sliceNote = text;
+              showReadout();
+            },
+            this::sliceModeChanged);
+    slices.outlines(outlines, this::toggleOutlines);
+    slices.overlays(extensionOverlays);
+    terrain = new WorldSlices(source, this::worldSlicePainted, this::worldSliceFailed);
+    center.setOpaque(false);
+    center.add(sceneCard, SCENE_CARD);
+    mountPreviewCards();
+    header = modeBar();
+    add(header, BorderLayout.NORTH);
+    bindSliceInteractions();
+    mountReadout();
+    bindEditSaveButtons();
+    mountFooterNotices();
+    add(footer, BorderLayout.SOUTH);
+    // The footer's rows come and go as the design's state changes. The drawing's frame includes the
+    // footer's height, so a row appearing over the bottom of Top or Side never shifts the grid.
+    sliceView().overlaidBottom(footer::getHeight);
+    sliceView().drawingInsetBottom(this::drawingPromptInset);
+    sliceView().onPan(this::refreshOutOfView);
+    showEmpty(
+        "No scene yet",
+        "Switch to Top to inspect the design without 3D graphics.",
+        "Show Top",
+        "scene.mode-plan",
+        () -> setMode(ViewMode.PLAN));
+    showReadout();
+
+    bindCameraInput();
+    unsubscribeTheme =
+        StudioTheme.onSwitch(() -> {
+          push();
+          syncTerrain();
+          showReadout();
+          repaint();
+        });
+    getAccessibleContext().setAccessibleName("3D view");
+    source.onChange(this::sceneSourceChanged);
+  }
+
+  private StudioPanel buildSceneCard() {
     emptyAction.setVisible(false);
     emptyAction.addActionListener(event -> emptyCallback.run());
     // The empty state sits on a card of its own: a card layout shows and hides its cards, and the
@@ -1928,18 +1973,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     sceneStates.add(opening, "opening");
     sceneStates.add(PaneContent.fill(offSiteState), "off-site");
     sceneCard.add(sceneStates, BorderLayout.CENTER);
-    slices =
-        new SlicePane(
-            text -> {
-              sliceNote = text;
-              showReadout();
-            },
-            this::sliceModeChanged);
-    slices.outlines(outlines, this::toggleOutlines);
-    slices.overlays(extensionOverlays);
-    terrain = new WorldSlices(source, this::worldSlicePainted, this::worldSliceFailed);
-    center.setOpaque(false);
-    center.add(sceneCard, SCENE_CARD);
+    return sceneCard;
+  }
+
+  private void mountPreviewCards() {
     var sliceCard = new StudioPanel(new BorderLayout());
     sliceCard.setOpaque(false);
     sourceRow.setOpaque(false);
@@ -1973,8 +2010,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     canvas.add(legendTooltip, javax.swing.JLayeredPane.PALETTE_LAYER);
     mountElementPickBanner();
     add(canvas, BorderLayout.CENTER);
-    header = modeBar();
-    add(header, BorderLayout.NORTH);
+  }
+
+  private void bindSliceInteractions() {
     // The slice reads again only when the design's cells are showing, and says so then. A selected
     // plan's cells are not read, so the readout follows the layer and section on its own.
     slices
@@ -2010,7 +2048,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       var current = elementPick;
       if (current != null) current.hover(name, null);
     });
+  }
 
+  private void mountReadout() {
     StudioTheme.bg(footer, "surface-header");
     coordinates.setOpaque(false);
     coordinates.setName("previewPointerCoordinates");
@@ -2062,6 +2102,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             StudioTheme.px("space-4"),
             PaneContent.inset()));
     footer.add(footerReadout, BorderLayout.NORTH);
+  }
+
+  private void bindEditSaveButtons() {
     editSaveText.setName("previewSavingEdit");
     editSaveText.setFocusable(false);
     editSaveRetry.setName("previewRetryEdit");
@@ -2079,6 +2122,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     editSaveCancel.addActionListener(event -> {
       if (actions != null) MenuBars.dispatch(actions, "design.cancel-save");
     });
+  }
+
+  private void mountFooterNotices() {
     noticeBanner.setOpaque(false);
     noticeText.putClientProperty("html.disable", true);
     noticeAction.setVisible(false);
@@ -2127,20 +2173,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     bindLoadingButton(retryLoading, "scene.retry-loading");
     bindLoadingButton(loadingDetails, "scene.loading-details");
     bindLoadingButton(noticeDetails, "scene.loading-details");
-    add(footer, BorderLayout.SOUTH);
-    // The footer's rows come and go as the design's state changes. The drawing's frame includes the
-    // footer's height, so a row appearing over the bottom of Top or Side never shifts the grid.
-    sliceView().overlaidBottom(footer::getHeight);
-    sliceView().drawingInsetBottom(this::drawingPromptInset);
-    sliceView().onPan(this::refreshOutOfView);
-    showEmpty(
-        "No scene yet",
-        "Switch to Top to inspect the design without 3D graphics.",
-        "Show Top",
-        "scene.mode-plan",
-        () -> setMode(ViewMode.PLAN));
-    showReadout();
+  }
 
+  private void bindCameraInput() {
     var mouse = new CameraMouse(this);
     addMouseListener(mouse);
     addMouseMotionListener(mouse);
@@ -2160,23 +2195,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     addHierarchyListener(e -> {
       if ((e.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && isShowing()) start();
     });
-    unsubscribeTheme =
-        StudioTheme.onSwitch(() -> {
-          push();
-          syncTerrain();
-          showReadout();
-          repaint();
-        });
-    getAccessibleContext().setAccessibleName("3D view");
-    source.onChange(() -> {
-      var pair = comparison;
-      if (pair != null) pair.worldChanged();
-      if (captionQueued.compareAndSet(false, true))
-        SwingUtilities.invokeLater(() -> {
-          captionQueued.set(false);
-          if (!closed) refreshSceneCaption();
-        });
-    });
+  }
+
+  private void sceneSourceChanged() {
+    var pair = comparison;
+    if (pair != null) pair.worldChanged();
+    if (captionQueued.compareAndSet(false, true))
+      SwingUtilities.invokeLater(() -> {
+        captionQueued.set(false);
+        if (!closed) refreshSceneCaption();
+      });
   }
 
   // ---- lifecycle ----
@@ -2197,9 +2225,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         add(footer, BorderLayout.SOUTH);
         revalidate();
         repaint();
-        // The review hid the notice and kept it from naming anything. Journey 10: after Keep
-        // nothing read it again, and the agent's new elements went unnamed until the selection
-        // changed.
+        // Announce any new elements now that the comparison has returned to the scene.
         refreshOutOfView();
       }
       return;
@@ -2419,9 +2445,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       releaseHeldFrame(false);
       return;
     }
-    // Journey 9 review: the world of a small snapshot could load before the design's outlines, and
-    // the first view was framed without them and then jumped when they came. The first frame
-    // waits for them, with the opening still showing, for a few seconds at most.
+    // Wait briefly for outlines so a world snapshot arriving first does not cause a camera jump.
     if (outlinesComing && !cameraMoved && !cameraFramed) {
       home = framing;
       homeFramed = true;
@@ -2470,9 +2494,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
   }
 
-  /// Frames the design from its outlines, if there are any and the builder has not placed the
-  /// camera. Journey 10 under load: a frame of the world alone was placed after the outlines had
-  /// come, because the design's own frame could not be worked out yet, and the view jumped.
+  /// Once design outlines arrive, they take precedence over a world-only frame.
   private boolean frameFromOutlines() {
     var extent = outlines.framingExtent();
     if (cameraMoved || extent == null) return false;
@@ -2482,11 +2504,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return true;
   }
 
-  /// Places a first frame of the design from its extent alone, where the pane has no fit of its
-  /// own. Journey 11: the outlines came before the window was first laid out, and this rough frame
-  /// was placed in 3D, cutting off the top of the work, until the layout fitted the design a moment
-  /// later. In 3D the pane's first layout fits the design, so nothing is placed before it; a frame
-  /// already placed is never replaced by this rougher one.
+  /// Uses a rough extent only when there is no fitted frame. In 3D, the initial layout supplies the
+  /// fitted frame, and an existing frame is never replaced by a rough one.
   private void frameDesignUnfitted(SliceSource.Extent extent) {
     if (sceneArrived || cameraFramed || cameraMoved || mode == ViewMode.SCENE) return;
     frameCamera(framing(extent));
@@ -2505,8 +2524,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// As [#frameCameraHome(Camera)], fitted as the first frame is: to `ground` for a site with no
   /// design, or else to the design and its ground, in the part of the pane that shows the scene.
-  /// Review of journey 13: a later frame of the site set the pose Fit to site returns to from the
-  /// span alone, and Fit to site cut off the sides of the region again.
+  /// For a site with no design, keep the fitted ground as the reset pose after later updates.
   ///
   /// @param ground the site's area at its ground, or null when the site has a design
   public void frameCameraHome(Camera framing, SliceSource.Extent ground) {
@@ -4523,6 +4541,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       extensionOverlays.clearChrome((Graphics2D) graphics, getSize(), this::repaint);
       return;
     }
+    paintSceneExtensions(graphics);
+    paintSceneOutlines(graphics);
+    paintEditingOverlay(graphics);
+    paintSceneMarkers(graphics);
+    paintOverlayChrome((Graphics2D) graphics);
+  }
+
+  private void paintSceneExtensions(Graphics graphics) {
     if (mode == ViewMode.SCENE) {
       var g = (Graphics2D) graphics.create();
       try {
@@ -4533,6 +4559,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         g.dispose();
       }
     }
+  }
+
+  private void paintSceneOutlines(Graphics graphics) {
     if (comparison == null && mode == ViewMode.SCENE && failure == null && outlines.visible()) {
       var g = (Graphics2D) graphics.create();
       try {
@@ -4557,6 +4586,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         g.dispose();
       }
     }
+  }
+
+  private void paintEditingOverlay(Graphics graphics) {
     boolean drawing = hasToolSession();
     if (drawing || handles != null && mode == ViewMode.SCENE) {
       var g = (Graphics2D) graphics.create();
@@ -4581,6 +4613,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       else handles.paint(g);
       g.dispose();
     }
+  }
+
+  private void paintSceneMarkers(Graphics graphics) {
     if (mode == ViewMode.SCENE && shownStop != null) {
       var g = (Graphics2D) graphics.create();
       try {
@@ -4605,7 +4640,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         g.dispose();
       }
     }
-    paintOverlayChrome((Graphics2D) graphics);
   }
 
   private void paintOverlayChrome(Graphics2D graphics) {
@@ -4619,42 +4653,56 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     ExtensionOverlayLayer.LegendNote legendNote = null;
     if ((scene || slice)
         && (!key.isEmpty() || (scene || !slices.isPlanShowing()) && extensionOverlays.hasKeys())) {
-      var drawing = scene ? editBounds() : sliceView().drawingBounds();
-      var shape = new java.awt.Rectangle(0, 0, -1, -1);
-      if (scene ? comparison == null && failure == null : sliceView().hasOutlineInSlice())
-        outlines.includeCurrentBounds(shape);
-      if (handles != null && !hasToolSession()) handles.includePaintedBounds(shape);
-      if (slice) {
-        drawing = SwingUtilities.convertRectangle(sliceView(), drawing, this);
-        shape = SwingUtilities.convertRectangle(sliceView(), shape, this);
-      }
-      var floating = new java.util.ArrayList<java.awt.Rectangle>(3);
-      if (toolPrompt != null && toolPrompt.isVisible()) {
-        floating.add(SwingUtilities.convertRectangle(canvas, toolPrompt.getBounds(), this));
-      }
-      if (toolInset != null && toolInset.isVisible())
-        floating.add(SwingUtilities.convertRectangle(canvas, toolInset.getBounds(), this));
-      if (gripHint.getParent() == canvas && gripHint.isVisible())
-        floating.add(SwingUtilities.convertRectangle(canvas, gripHint.getBounds(), this));
-      if (cameraHint.isVisible())
-        floating.add(SwingUtilities.convertRectangle(canvas, cameraHint.getBounds(), this));
-      var shelf = new java.awt.Rectangle();
-      if (overlayShelf.isVisible() && statusRow.getParent().isVisible())
-        shelf = SwingUtilities.convertRectangle(statusRow, overlayShelf.getBounds(), this);
-      desired =
-          extensionOverlays.paintChrome(
-              graphics,
-              drawing,
-              shape,
-              floating,
-              shelf,
-              getSize(),
-              key,
-              tools != null,
-              scene || !slices.isPlanShowing(),
-              this::repaint);
+      desired = paintLegend(graphics, scene, slice, key);
       legendNote = extensionOverlays.legendNote();
     } else extensionOverlays.clearChrome(graphics, getSize(), this::repaint);
+    syncLegendTooltip(legendNote);
+    syncLegendShelf(desired);
+  }
+
+  private Dimension paintLegend(
+      Graphics2D graphics, boolean scene, boolean slice, List<Viewport.LegendEntry> key) {
+    var drawing = scene ? editBounds() : sliceView().drawingBounds();
+    var shape = new java.awt.Rectangle(0, 0, -1, -1);
+    if (scene ? comparison == null && failure == null : sliceView().hasOutlineInSlice())
+      outlines.includeCurrentBounds(shape);
+    if (handles != null && !hasToolSession()) handles.includePaintedBounds(shape);
+    if (slice) {
+      drawing = SwingUtilities.convertRectangle(sliceView(), drawing, this);
+      shape = SwingUtilities.convertRectangle(sliceView(), shape, this);
+    }
+    var floating = overlayObstructions();
+    var shelf = new java.awt.Rectangle();
+    if (overlayShelf.isVisible() && statusRow.getParent().isVisible())
+      shelf = SwingUtilities.convertRectangle(statusRow, overlayShelf.getBounds(), this);
+    return extensionOverlays.paintChrome(
+        graphics,
+        drawing,
+        shape,
+        floating,
+        shelf,
+        getSize(),
+        key,
+        tools != null,
+        scene || !slices.isPlanShowing(),
+        this::repaint);
+  }
+
+  private List<Rectangle> overlayObstructions() {
+    var floating = new java.util.ArrayList<java.awt.Rectangle>(3);
+    if (toolPrompt != null && toolPrompt.isVisible()) {
+      floating.add(SwingUtilities.convertRectangle(canvas, toolPrompt.getBounds(), this));
+    }
+    if (toolInset != null && toolInset.isVisible())
+      floating.add(SwingUtilities.convertRectangle(canvas, toolInset.getBounds(), this));
+    if (gripHint.getParent() == canvas && gripHint.isVisible())
+      floating.add(SwingUtilities.convertRectangle(canvas, gripHint.getBounds(), this));
+    if (cameraHint.isVisible())
+      floating.add(SwingUtilities.convertRectangle(canvas, cameraHint.getBounds(), this));
+    return floating;
+  }
+
+  private void syncLegendTooltip(ExtensionOverlayLayer.LegendNote legendNote) {
     if (legendNote != null) {
       var hit = SwingUtilities.convertRectangle(this, legendNote.bounds(), canvas);
       boolean floatingNote = hit.intersects(new java.awt.Rectangle(canvas.getSize()));
@@ -4669,6 +4717,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       legendTooltip.setVisible(false);
       setLegendShelfTooltip(null);
     }
+  }
+
+  private void syncLegendShelf(Dimension desired) {
     boolean showShelf = desired.width > 0;
     if (overlayShelf.isVisible() != showShelf
         || (showShelf && !desired.equals(overlayShelf.getPreferredSize()))) {
@@ -4715,18 +4766,22 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     var ray = rayAt(x, y);
     var picking = elementPick;
     if (picking != null) {
-      var cell = sceneElementAt.apply(ray).orElse(null);
-      if (cell != null)
-        for (var name : cell.elements())
-          if (picking.accepts.test(name)) {
-            picking.choose(name);
-            break;
-          }
+      pickSceneReference(ray, picking);
       return;
     }
     for (var claim : pickClaims) if (claim.test(ray)) return;
     if (scenePick != null)
       scenePick.accept(ray, !hasToolSession() && outlines.protectsScene(x, y, ray));
+  }
+
+  private void pickSceneReference(Ray ray, ElementPick picking) {
+    var cell = sceneElementAt.apply(ray).orElse(null);
+    if (cell != null)
+      for (var name : cell.elements())
+        if (picking.accepts.test(name)) {
+          picking.choose(name);
+          break;
+        }
   }
 
   private Ray rayAt(int x, int y) {
@@ -4819,22 +4874,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void refreshEmptyState() {
-    boolean holding = updating && shown != null && !shown.isEmpty();
-    boolean blank =
-        failure != null
-            || (previewProgress == null
-                && !outlines.visible()
-                && !drawingActive
-                && !holding
-                && (waitingForScene || sceneEmpty));
+    boolean blank = sceneIsBlank();
     var cards = opening.getParent();
-    boolean showOpening =
-        openingRequested
-            || (opening.isVisible() && !waitingForScene && sceneEmpty && failure == null);
-    String card =
-        showOpening
-            ? "opening"
-            : engineStartingSlowly && actions != null && failure == null ? "slow-engine" : "empty";
+    String card = sceneStateCard();
     boolean offSite = !blank && SITE_OUT_OF_VIEW.equals(outOfViewName);
     if (offSite) card = "off-site";
     ((CardLayout) cards.getLayout()).show(cards, card);
@@ -4850,6 +4892,25 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     syncReadoutVisibility();
     syncCameraHint();
     repaint();
+  }
+
+  private boolean sceneIsBlank() {
+    boolean holding = updating && shown != null && !shown.isEmpty();
+    return failure != null
+        || (previewProgress == null
+            && !outlines.visible()
+            && !drawingActive
+            && !holding
+            && (waitingForScene || sceneEmpty));
+  }
+
+  private String sceneStateCard() {
+    boolean showOpening =
+        openingRequested
+            || (opening.isVisible() && !waitingForScene && sceneEmpty && failure == null);
+    return showOpening
+        ? "opening"
+        : engineStartingSlowly && actions != null && failure == null ? "slow-engine" : "empty";
   }
 
   private void openEngineDetails() {
@@ -4920,12 +4981,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private void showReadout() {
     boolean canEdit = showGripHint();
     boolean leads = noticeLeads();
-    String grip = canEdit && !leads ? handles.focusedReadout() : "";
-    if (!grip.isEmpty()) usedGripKeys = true;
-    syncGripHint(canEdit);
+    String grip = updateGripReadout(canEdit, leads);
     boolean showGrip = !grip.isEmpty();
-    if (!grip.equals(gripReadout.getText())) gripReadout.setText(grip);
-    ((CardLayout) readoutCard.getLayout()).show(readoutCard, showGrip ? "grip" : "regular");
     boolean scene = mode == ViewMode.SCENE;
     coordinates.setVisible(
         !showGrip
@@ -4938,44 +4995,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     String coordinateName = pointing ? "Pointer" : "3D";
     if (!coordinateName.equals(coordinateMode.getText())) coordinateMode.setText(coordinateName);
     syncReadoutVisibility();
-    readoutParts =
-        switch (mode) {
-          case SCENE -> sceneNote();
-          case PLAN, ELEVATION -> sliceReadout();
-          case RENDER -> new String[] {"Render: saved images for the selected plan."};
-          case PROFILE -> {
-            int lineCount = profile.series().size();
-            String description =
-                profile.showsEmpty()
-                    ? "No profile lines."
-                    : lineCount == 1 ? "1 profile line." : lineCount + " profile lines.";
-            yield new String[] {description, notice};
-          }
-        };
-    if (leads) {
-      var first = new java.util.ArrayList<String>(List.of(notice));
-      for (var part : readoutParts) if (!part.equals(notice)) first.add(part);
-      readoutParts = first.toArray(String[]::new);
-    }
+    readoutParts = readoutParts(leads);
     String note = join(readoutParts);
-    if (drawingPointer != null && (scene || mode == ViewMode.PLAN || mode == ViewMode.ELEVATION)) {
-      xValue.setText(Long.toString(drawingPointer.x()));
-      yValue.setText(Long.toString(drawingPointer.y()));
-      zValue.setText(Long.toString(drawingPointer.z()));
-      readoutCamera = null;
-    } else if (pointing) {
-      showLevel(pointed.exact());
-      xValue.setText(Long.toString(pointed.cell().x()));
-      yValue.setText(Long.toString(pointed.cell().y()));
-      zValue.setText(Long.toString(pointed.cell().z()));
-      readoutCamera = null;
-    } else if (scene && camera != readoutCamera) {
-      readoutCamera = camera;
-      xValue.setText(String.format(Locale.ROOT, "%.1f", camera.x()));
-      yValue.setText(String.format(Locale.ROOT, "%.1f", camera.y()));
-      zValue.setText(String.format(Locale.ROOT, "%.1f", camera.z()));
-      distance.setText("Distance " + Math.round(camera.distance()));
-    }
+    updateReadoutCoordinates(scene, pointing);
     readoutText =
         showGrip
             ? join(grip, note)
@@ -5004,6 +5026,60 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     gripReadout.getAccessibleContext().setAccessibleName(grip);
     readoutCard.revalidate();
     sceneNumbers.getAccessibleContext().setAccessibleName(details);
+  }
+
+  private String updateGripReadout(boolean canEdit, boolean leads) {
+    String grip = canEdit && !leads ? handles.focusedReadout() : "";
+    if (!grip.isEmpty()) usedGripKeys = true;
+    syncGripHint(canEdit);
+    boolean showGrip = !grip.isEmpty();
+    if (!grip.equals(gripReadout.getText())) gripReadout.setText(grip);
+    ((CardLayout) readoutCard.getLayout()).show(readoutCard, showGrip ? "grip" : "regular");
+    return grip;
+  }
+
+  private String[] readoutParts(boolean leads) {
+    var parts =
+        switch (mode) {
+          case SCENE -> sceneNote();
+          case PLAN, ELEVATION -> sliceReadout();
+          case RENDER -> new String[] {"Render: saved images for the selected plan."};
+          case PROFILE -> {
+            int lineCount = profile.series().size();
+            String description =
+                profile.showsEmpty()
+                    ? "No profile lines."
+                    : lineCount == 1 ? "1 profile line." : lineCount + " profile lines.";
+            yield new String[] {description, notice};
+          }
+        };
+    if (leads) {
+      var first = new java.util.ArrayList<String>(List.of(notice));
+      for (var part : parts) if (!part.equals(notice)) first.add(part);
+      return first.toArray(String[]::new);
+    }
+    return parts;
+  }
+
+  private void updateReadoutCoordinates(boolean scene, boolean pointing) {
+    if (drawingPointer != null && (scene || mode == ViewMode.PLAN || mode == ViewMode.ELEVATION)) {
+      xValue.setText(Long.toString(drawingPointer.x()));
+      yValue.setText(Long.toString(drawingPointer.y()));
+      zValue.setText(Long.toString(drawingPointer.z()));
+      readoutCamera = null;
+    } else if (pointing) {
+      showLevel(pointed.exact());
+      xValue.setText(Long.toString(pointed.cell().x()));
+      yValue.setText(Long.toString(pointed.cell().y()));
+      zValue.setText(Long.toString(pointed.cell().z()));
+      readoutCamera = null;
+    } else if (scene && camera != readoutCamera) {
+      readoutCamera = camera;
+      xValue.setText(String.format(Locale.ROOT, "%.1f", camera.x()));
+      yValue.setText(String.format(Locale.ROOT, "%.1f", camera.y()));
+      zValue.setText(String.format(Locale.ROOT, "%.1f", camera.z()));
+      distance.setText("Distance " + Math.round(camera.distance()));
+    }
   }
 
   /// Keep complete phrases. The full readout remains available to assistive technology and on

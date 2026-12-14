@@ -128,9 +128,7 @@ final class PlanList extends StudioPanel {
 
     static final World NO_SNAPSHOT = new World(Kind.NO_SNAPSHOT, null);
 
-    /// What the Inspector says, for [Kind#NO_SNAPSHOT], in place of the engine's word that an
-    /// element's cells are already in place. Journey 11 review: with the saved snapshot refused, it
-    /// said Studio couldn't read when the snapshot was fetched, though none was chosen.
+    /// A refused selection leaves no chosen snapshot for the Inspector to assess.
     static final String NO_SNAPSHOT_CHOSEN =
         "No world snapshot is chosen, so Studio can't tell whether these cells are in place.";
 
@@ -546,6 +544,7 @@ final class PlanList extends StudioPanel {
     return outOfDate.apply(id);
   }
 
+  /// Recorded actions and stale inputs take precedence over the plan's cell evidence.
   private String planStatus(Row row) {
     if (row.applied()) return CommandDefaults.APPLY_RECORDED;
     var late = late(row.id());
@@ -553,26 +552,15 @@ final class PlanList extends StudioPanel {
     if (rollbacks.containsKey(row.id()))
       return applicable.test(row.id()) && row.unblocked() ? ROLLED_BACK_AGAIN : ROLLED_BACK;
     if (!row.unblocked()) return "Plan needs attention";
+    return cellStatus(row);
+  }
+
+  /// Cell evidence belongs to one version of the plan files, identified by their modified time.
+  private String cellStatus(Row row) {
     var evidence = inspected.get(row.id());
     boolean known = evidence != null && evidence.modified().equals(row.modified());
     if (known && evidence.state() == CellState.EMPTY) return "No cells";
-    if (known && evidence.state() == CellState.IN_WORLD) {
-      var world = this.world.apply(row.id());
-      switch (world.kind()) {
-        case CURRENT -> {
-          return IN_WORLD;
-        }
-        case CHANGED -> {
-          return WORLD_CHANGED;
-        }
-        case OTHER_SNAPSHOT -> {
-          return OUT_OF_DATE;
-        }
-        case UNKNOWN, NO_SNAPSHOT -> {
-          return "No cells";
-        }
-      }
-    }
+    if (known && evidence.state() == CellState.IN_WORLD) return snapshotStatus(row.id());
     if (!row.id().equals(shownCurrent)) return "Design match not checked";
     if (!known) return "Cells not read";
     return switch (evidence.state()) {
@@ -580,6 +568,16 @@ final class PlanList extends StudioPanel {
       case UNKNOWN -> "Plan cells unavailable";
       case CHANGES -> "Has block changes";
       case EMPTY, IN_WORLD -> throw new AssertionError("Plan without cells handled above");
+    };
+  }
+
+  /// An empty plan only confirms cells are in place while its snapshot still applies.
+  private String snapshotStatus(String id) {
+    return switch (world.apply(id).kind()) {
+      case CURRENT -> IN_WORLD;
+      case CHANGED -> WORLD_CHANGED;
+      case OTHER_SNAPSHOT -> OUT_OF_DATE;
+      case UNKNOWN, NO_SNAPSHOT -> "No cells";
     };
   }
 
@@ -644,35 +642,35 @@ final class PlanList extends StudioPanel {
             ? Ui.small(row.receiptDetail(), "text-secondary")
             : new Chip(planStatus(row), Chip.Kind.PLAIN);
     cell.add(detail, BorderLayout.EAST);
-    if (hasDate && owner.getWidth() > 0 && cell.getPreferredSize().width > owner.getWidth())
-      date.setText(Dates.day(row.time()));
-    // A pane too narrow for the marker of a plan made from another snapshot says the plan is out
-    // of date, which fits, in place of a marker cut short. The tooltip gives the reason whole.
-    var late = row.receipt() ? null : late(row.id());
-    if (late != null
-        && detail.getText().equals(late.row())
-        && owner.getWidth() > 0
-        && cell.getPreferredSize().width > owner.getWidth()) detail.setText(OUT_OF_DATE);
-    // The same for a plan that was applied: its tooltip says "Apply recorded" whole.
-    if (!row.receipt()
-        && detail.getText().equals(CommandDefaults.APPLY_RECORDED)
-        && owner.getWidth() > 0
-        && cell.getPreferredSize().width > owner.getWidth()) detail.setText(APPLIED);
-    if (!row.receipt()
-        && SHORT.containsKey(detail.getText())
-        && owner.getWidth() > 0
-        && cell.getPreferredSize().width > owner.getWidth())
-      detail.setText(SHORT.get(detail.getText()));
-    if (owner.getWidth() > 0) {
-      int overflow = cell.getPreferredSize().width - owner.getWidth();
-      if (overflow > 0) {
-        var size = detail.getPreferredSize();
-        detail.setPreferredSize(new Dimension(Math.max(0, size.width - overflow), size.height));
-      }
-    }
+    fitRow(cell, owner.getWidth(), row, date, detail, hasDate);
     cell.getAccessibleContext()
         .setAccessibleName(
             row.description() + (row.receipt() ? ", " + row.server() : statusInFull(row)));
     return cell;
+  }
+
+  /// Shortens the date and plan marker before clipping the label, keeping the full accessible text.
+  private void fitRow(
+      StudioPanel cell, int width, Row row, JLabel date, JLabel detail, boolean hasDate) {
+    if (width <= 0) return;
+    if (hasDate && cell.getPreferredSize().width > width) date.setText(Dates.day(row.time()));
+    if (!row.receipt()) shortenPlanMarker(cell, width, row.id(), detail);
+    int overflow = cell.getPreferredSize().width - width;
+    if (overflow > 0) {
+      var size = detail.getPreferredSize();
+      detail.setPreferredSize(new Dimension(Math.max(0, size.width - overflow), size.height));
+    }
+  }
+
+  /// Prefer a shorter accurate marker when the full explanation will only fit in the tooltip.
+  private void shortenPlanMarker(StudioPanel cell, int width, String id, JLabel detail) {
+    var late = late(id);
+    if (late != null
+        && detail.getText().equals(late.row())
+        && cell.getPreferredSize().width > width) detail.setText(OUT_OF_DATE);
+    if (detail.getText().equals(CommandDefaults.APPLY_RECORDED)
+        && cell.getPreferredSize().width > width) detail.setText(APPLIED);
+    var shortMarker = SHORT.get(detail.getText());
+    if (shortMarker != null && cell.getPreferredSize().width > width) detail.setText(shortMarker);
   }
 }

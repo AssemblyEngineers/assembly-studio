@@ -18,9 +18,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class NewElementTrackingTest {
-  /// Review of journey 13: a check that failed leaves the engine's last good one, and a new element
-  /// it read from a file renamed since was dropped as gone, but marked known first. Once the engine
-  /// read the file under its new name the element was not new any more, and it was never named.
+  /// A stale check can name a file that has moved. Marking it as seen would hide the first valid
+  /// report from its new path.
   @Test
   void aNewElementOfARenamedFileIsNamedOnceTheEngineReadsItWhereItIs(@TempDir Path temp)
       throws Exception {
