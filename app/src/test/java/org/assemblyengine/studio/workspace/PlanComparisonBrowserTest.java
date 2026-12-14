@@ -1,10 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -15,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -397,138 +400,185 @@ class PlanComparisonBrowserTest {
 
   @Test
   void refreshRetainsPairOnFailureAndReinspectsUntilRemoval() throws Exception {
-    var state = new java.util.concurrent.atomic.AtomicInteger();
-    var scans = new java.util.concurrent.atomic.AtomicInteger();
-    var inspections = new java.util.concurrent.atomic.AtomicInteger();
-    var ref = new AtomicReference<PlanComparisonBrowser>();
-    SwingUtilities.invokeAndWait(() ->
-        ref.set(
-            new PlanComparisonBrowser(
-                new PlanComparisonBrowser.Backend() {
-                  public PlanInspection.Discovery discover() {
-                    scans.incrementAndGet();
-                    if (state.get() == 1)
-                      throw new IllegalStateException("read failed\n/path/to/plans");
-                    return new PlanInspection.Discovery(
-                        PlanInspection.DiscoveryStatus.AVAILABLE,
-                        "Available",
-                        state.get() == 3 ? List.of(A) : List.of(A, B));
-                  }
-
-                  public PlanInspection.Result inspect(String id) {
-                    inspections.incrementAndGet();
-                    if (id.equals(B) && state.get() == 4)
-                      return new PlanInspection.Result(
-                          PlanInspection.Status.ABSENT, "Manifest is missing", null);
-                    if (id.equals(B) && state.get() == 5)
-                      return new PlanInspection.Result(
-                          PlanInspection.Status.UNREADABLE,
-                          "Cannot read plan: java.io.IOException: temporary read error\nsecond line",
-                          null);
-                    if (id.equals(B) && state.get() == 6)
-                      throw new IllegalArgumentException("Unexpected read error\nsecond line");
-                    return new PlanInspection.Result(
-                        PlanInspection.Status.UNVERIFIED,
-                        "Saved details only",
-                        new PlanInspection.Manifest(
-                            id,
-                            false,
-                            id.equals(B) ? 3 : 1,
-                            new PlanInspection.Provenance("design-" + id, "snapshot", "build"),
-                            List.of("iso")));
-                  }
-                })));
+    var backend = new ComparisonCatalog();
+    var browser = onEdt(() -> new PlanComparisonBrowser(backend));
     try {
-      await(() -> combo(ref.get(), "planComparisonA").getItemCount() == 3);
-      state.set(1);
-      refresh(ref.get());
-      await(() -> details(ref.get()).getText().startsWith("Studio couldn't list"));
-      SwingUtilities.invokeAndWait(
-          () -> assertFalse(details(ref.get()).getText().contains("Showing the last comparison")));
-      state.set(0);
-      refresh(ref.get());
-      await(() -> details(ref.get()).getText().startsWith("Select two"));
-      SwingUtilities.invokeAndWait(() -> {
-        combo(ref.get(), "planComparisonA").setSelectedItem(A);
-        combo(ref.get(), "planComparisonB").setSelectedItem(B);
-      });
-      await(() -> details(ref.get()).getText().contains("Element count: different"));
-      state.set(1);
-      refresh(ref.get());
-      await(() -> details(ref.get()).getText().startsWith("Studio couldn't list"));
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals(A, combo(ref.get(), "planComparisonA").getSelectedItem());
-        assertEquals(B, combo(ref.get(), "planComparisonB").getSelectedItem());
-        assertEquals("Retry", readButton(ref.get()).getText());
-        var text = details(ref.get()).getText();
-        assertTrue(text.contains("Showing the last comparison."));
-        assertTrue(text.contains("Element count: different"));
-        assertFalse(text.contains("IllegalStateException"));
-        assertTrue(
-            rawDetails(ref.get())
-                .getText()
-                .startsWith("java.lang.IllegalStateException: read failed\n/path/to/plans"));
-      });
-      var failedText = new AtomicReference<String>();
-      SwingUtilities.invokeAndWait(() -> failedText.set(details(ref.get()).getText()));
-      refresh(ref.get());
-      await(() -> details(ref.get()).getText().startsWith("Studio couldn't list"));
-      SwingUtilities.invokeAndWait(
-          () -> assertEquals(failedText.get(), details(ref.get()).getText()));
-      screenshots(ref.get(), "refresh-failure");
-      SwingUtilities.invokeAndWait(() -> {
-        ((JToggleButton) find(ref.get(), "planComparisonRawDetails")).doClick();
-        var copy = (JButton) find(ref.get(), "planComparisonRawDetailsCopy");
-        assertTrue(copy.isFocusable());
-        assertEquals("edit.copy", copy.getActionCommand());
-        copy.doClick();
-        var raw = rawDetails(ref.get());
-        assertEquals(raw.getText(), raw.getSelectedText());
-        raw.select(0, 0);
-      });
-      screenshots(ref.get(), "refresh-details");
-      int before = inspections.get();
-      state.set(2);
-      refresh(ref.get());
-      await(() ->
-          inspections.get() >= before + 2
-              && readButton(ref.get()).getText().equals("Refresh")
-              && details(ref.get()).getText().contains("Element count: different"));
-      state.set(4);
-      refresh(ref.get());
-      await(() -> details(ref.get()).getText().contains("Saved plan is missing files."));
-      SwingUtilities.invokeAndWait(
-          () -> assertTrue(details(ref.get()).getText().contains("Element count: different")));
-      state.set(5);
-      refresh(ref.get());
-      await(() -> readButton(ref.get()).getText().equals("Retry"));
-      int scansBeforeRetry = scans.get();
-      state.set(2);
-      refresh(ref.get());
-      await(() -> readButton(ref.get()).getText().equals("Refresh"));
-      assertEquals(scansBeforeRetry, scans.get());
-      state.set(6);
-      refresh(ref.get());
-      await(() -> readButton(ref.get()).getText().equals("Retry"));
-      SwingUtilities.invokeAndWait(() -> {
-        assertFalse(details(ref.get()).getText().contains("Unexpected read error"));
-        assertTrue(
-            rawDetails(ref.get())
-                .getText()
-                .contains(
-                    "java.lang.IllegalArgumentException: Unexpected read error\nsecond line"));
-      });
-      state.set(2);
-      refresh(ref.get());
-      await(() -> readButton(ref.get()).getText().equals("Refresh"));
-      state.set(3);
-      refresh(ref.get());
-      await(() -> combo(ref.get(), "planComparisonB").getSelectedItem() == null);
-      SwingUtilities.invokeAndWait(
-          () -> assertEquals(A, combo(ref.get(), "planComparisonA").getSelectedItem()));
+      awaitState(
+          () -> combo(browser, "planComparisonA").getItemCount() == 3, "both saved plan IDs");
+      assertFailureBeforeSelection(browser, backend);
+      assertFailedRefreshKeepsComparison(browser, backend);
+      assertInspectionRetryAndRemoval(browser, backend);
     } finally {
-      SwingUtilities.invokeAndWait(() -> ref.get().close());
+      SwingUtilities.invokeAndWait(browser::close);
     }
+  }
+
+  private enum CatalogState {
+    AVAILABLE,
+    LISTING_FAILED,
+    PLAN_REMOVED,
+    MANIFEST_MISSING,
+    MANIFEST_UNREADABLE,
+    INSPECTION_THROWN
+  }
+
+  private static final class ComparisonCatalog implements PlanComparisonBrowser.Backend {
+    private volatile CatalogState state = CatalogState.AVAILABLE;
+    private final AtomicInteger scans = new AtomicInteger();
+    private final AtomicInteger inspections = new AtomicInteger();
+
+    public PlanInspection.Discovery discover() {
+      scans.incrementAndGet();
+      var current = state;
+      if (current == CatalogState.LISTING_FAILED)
+        throw new IllegalStateException("read failed\n/path/to/plans");
+      return new PlanInspection.Discovery(
+          PlanInspection.DiscoveryStatus.AVAILABLE,
+          "Available",
+          current == CatalogState.PLAN_REMOVED ? List.of(A) : List.of(A, B));
+    }
+
+    public PlanInspection.Result inspect(String id) {
+      inspections.incrementAndGet();
+      return switch (id.equals(B) ? state : CatalogState.AVAILABLE) {
+        case MANIFEST_MISSING ->
+            new PlanInspection.Result(PlanInspection.Status.ABSENT, "Manifest is missing", null);
+        case MANIFEST_UNREADABLE ->
+            new PlanInspection.Result(
+                PlanInspection.Status.UNREADABLE,
+                "Cannot read plan: java.io.IOException: temporary read error\nsecond line",
+                null);
+        case INSPECTION_THROWN ->
+            throw new IllegalArgumentException("Unexpected read error\nsecond line");
+        default ->
+            new PlanInspection.Result(
+                PlanInspection.Status.UNVERIFIED,
+                "Saved details only",
+                new PlanInspection.Manifest(
+                    id,
+                    false,
+                    id.equals(B) ? 3 : 1,
+                    new PlanInspection.Provenance("design-" + id, "snapshot", "build"),
+                    List.of("iso")));
+      };
+    }
+  }
+
+  private static void assertFailureBeforeSelection(
+      PlanComparisonBrowser browser, ComparisonCatalog backend) throws Exception {
+    backend.state = CatalogState.LISTING_FAILED;
+    refreshUntilDetailsStartWith(browser, "Studio couldn't list");
+    SwingUtilities.invokeAndWait(
+        () -> assertFalse(details(browser).getText().contains("Showing the last comparison")));
+    backend.state = CatalogState.AVAILABLE;
+    refreshUntilDetailsStartWith(browser, "Select two");
+    awaitText(
+        onEdt(() -> details(browser)),
+        text -> text.contains("Element count: different"),
+        () -> {
+          combo(browser, "planComparisonA").setSelectedItem(A);
+          combo(browser, "planComparisonB").setSelectedItem(B);
+        },
+        "comparison of the selected plans");
+  }
+
+  private static void assertFailedRefreshKeepsComparison(
+      PlanComparisonBrowser browser, ComparisonCatalog backend) throws Exception {
+    backend.state = CatalogState.LISTING_FAILED;
+    refreshUntilDetailsStartWith(browser, "Studio couldn't list");
+    String failedText =
+        onEdt(() -> {
+          assertEquals(A, combo(browser, "planComparisonA").getSelectedItem());
+          assertEquals(B, combo(browser, "planComparisonB").getSelectedItem());
+          assertEquals("Retry", readButton(browser).getText());
+          var text = details(browser).getText();
+          assertTrue(text.contains("Showing the last comparison."), text);
+          assertTrue(text.contains("Element count: different"), text);
+          assertFalse(text.contains("IllegalStateException"), text);
+          assertTrue(
+              rawDetails(browser)
+                  .getText()
+                  .startsWith("java.lang.IllegalStateException: read failed\n/path/to/plans"));
+          return text;
+        });
+    refreshUntilDetailsStartWith(browser, "Studio couldn't list");
+    assertEquals(failedText, onEdt(() -> details(browser).getText()));
+    screenshots(browser, "refresh-failure");
+    SwingUtilities.invokeAndWait(() -> {
+      ((JToggleButton) find(browser, "planComparisonRawDetails")).doClick();
+      var copy = (JButton) find(browser, "planComparisonRawDetailsCopy");
+      assertTrue(copy.isFocusable());
+      assertEquals("edit.copy", copy.getActionCommand());
+      copy.doClick();
+      var raw = rawDetails(browser);
+      assertEquals(raw.getText(), raw.getSelectedText());
+      raw.select(0, 0);
+    });
+    screenshots(browser, "refresh-details");
+  }
+
+  private static void assertInspectionRetryAndRemoval(
+      PlanComparisonBrowser browser, ComparisonCatalog backend) throws Exception {
+    int before = backend.inspections.get();
+    backend.state = CatalogState.AVAILABLE;
+    refresh(browser);
+    awaitState(
+        () ->
+            backend.inspections.get() >= before + 2
+                && readButton(browser).getText().equals("Refresh")
+                && details(browser).getText().contains("Element count: different"),
+        "a fresh inspection of both plans");
+
+    backend.state = CatalogState.MANIFEST_MISSING;
+    awaitText(
+        onEdt(() -> details(browser)),
+        text -> text.contains("Saved plan is missing files."),
+        () -> readButton(browser).doClick(),
+        "the missing manifest message");
+    SwingUtilities.invokeAndWait(
+        () -> assertTrue(details(browser).getText().contains("Element count: different")));
+
+    backend.state = CatalogState.MANIFEST_UNREADABLE;
+    refreshUntilReadLabel(browser, "Retry");
+    int scansBeforeRetry = backend.scans.get();
+    backend.state = CatalogState.AVAILABLE;
+    refreshUntilReadLabel(browser, "Refresh");
+    assertEquals(scansBeforeRetry, backend.scans.get(), "Retry only reinspects the selected pair");
+
+    backend.state = CatalogState.INSPECTION_THROWN;
+    refreshUntilReadLabel(browser, "Retry");
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(details(browser).getText().contains("Unexpected read error"));
+      assertTrue(
+          rawDetails(browser)
+              .getText()
+              .contains("java.lang.IllegalArgumentException: Unexpected read error\nsecond line"));
+    });
+    backend.state = CatalogState.AVAILABLE;
+    refreshUntilReadLabel(browser, "Refresh");
+
+    backend.state = CatalogState.PLAN_REMOVED;
+    refresh(browser);
+    awaitState(
+        () -> combo(browser, "planComparisonB").getSelectedItem() == null,
+        "the removed plan to clear from the comparison");
+    SwingUtilities.invokeAndWait(
+        () -> assertEquals(A, combo(browser, "planComparisonA").getSelectedItem()));
+  }
+
+  private static void refreshUntilDetailsStartWith(PlanComparisonBrowser browser, String expected)
+      throws Exception {
+    awaitText(
+        onEdt(() -> details(browser)),
+        text -> text.startsWith(expected),
+        () -> readButton(browser).doClick(),
+        expected);
+  }
+
+  private static void refreshUntilReadLabel(PlanComparisonBrowser browser, String expected)
+      throws Exception {
+    refresh(browser);
+    awaitState(() -> readButton(browser).getText().equals(expected), "read button " + expected);
   }
 
   private static void refresh(Container root) throws Exception {
@@ -544,14 +594,7 @@ class PlanComparisonBrowserTest {
   }
 
   private static void await(java.util.function.BooleanSupplier condition) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    while (System.nanoTime() < deadline) {
-      var matched = new AtomicBoolean();
-      SwingUtilities.invokeAndWait(() -> matched.set(condition.getAsBoolean()));
-      if (matched.get()) return;
-      Thread.sleep(10);
-    }
-    fail("Timed out waiting for browser state");
+    awaitState(condition, "comparison browser state");
   }
 
   @Test

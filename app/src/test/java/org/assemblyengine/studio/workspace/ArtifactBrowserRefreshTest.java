@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ArtifactBrowserTest.named;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -9,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -22,9 +25,8 @@ import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JList;
 import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -256,116 +258,117 @@ class ArtifactBrowserRefreshTest {
   @EnumSource(Theme.class)
   void refreshRetainsContextReinspectsSelectionAndRecoversFromFailure(Theme theme)
       throws Exception {
-    SwingUtilities.invokeAndWait(() -> StudioTheme.install(theme));
-    var scans = new AtomicInteger();
-    var inspections = new AtomicInteger();
-    var refreshStarted = new CountDownLatch(1);
-    var releaseRefresh = new CountDownLatch(1);
-    var browser = new AtomicReference<ArtifactBrowser>();
-    SwingUtilities.invokeAndWait(() ->
-        browser.set(
-            new ArtifactBrowser(
-                "Plan",
-                new ArtifactBrowser.Backend() {
-                  public ArtifactBrowser.Listing discover() {
-                    return switch (scans.incrementAndGet()) {
-                      case 1 ->
-                          new ArtifactBrowser.Listing(List.of("alpha", "beta"), "Initial IDs");
-                      case 2 -> {
-                        refreshStarted.countDown();
-                        try {
-                          if (!releaseRefresh.await(5, TimeUnit.SECONDS))
-                            throw new AssertionError("Refresh not released");
-                        } catch (InterruptedException e) {
-                          Thread.currentThread().interrupt();
-                          throw new AssertionError(e);
-                        }
-                        yield new ArtifactBrowser.Listing(
-                            List.of("beta", "gamma"), "Refreshed IDs");
-                      }
-                      case 3 ->
-                          throw new UncheckedIOException(
-                              new java.io.IOException("Folder unavailable"));
-                      case 4 -> new ArtifactBrowser.Listing(List.of("beta", "gamma"), "Recovered");
-                      default ->
-                          new ArtifactBrowser.Listing(
-                              List.of("gamma"), "Selected plan was removed");
-                    };
-                  }
-
-                  public String inspect(String id) {
-                    return "Evidence " + id + " read " + inspections.incrementAndGet();
-                  }
-                },
-                () -> {})));
+    var backend = new RefreshSequence();
+    var browser =
+        onEdt(() -> {
+          StudioTheme.install(theme);
+          return new ArtifactBrowser("Plan", backend, () -> {});
+        });
     try {
-      awaitDetails(browser.get(), text -> text.equals("Initial IDs"), () -> {});
+      awaitDetails(browser, "Initial IDs"::equals, () -> {});
       awaitDetails(
-          browser.get(),
-          text -> text.equals("Evidence beta read 1"),
-          () -> ids(browser.get()).setSelectedValue("beta", true));
-      SwingUtilities.invokeAndWait(() -> refresh(browser.get()).doClick());
-      assertTrue(refreshStarted.await(5, TimeUnit.SECONDS));
+          browser,
+          "Evidence beta read 1"::equals,
+          () -> ids(browser).setSelectedValue("beta", true));
+      assertRefreshKeepsSelection(browser, backend, theme);
+      assertFailedRefreshKeepsEvidence(browser, theme);
+      awaitDetails(browser, "Evidence beta read 3"::equals, () -> refresh(browser).doClick());
+      awaitDetails(browser, "Selected plan was removed"::equals, () -> refresh(browser).doClick());
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(List.of("alpha", "beta"), values(ids(browser.get())));
-        assertEquals("beta", ids(browser.get()).getSelectedValue());
-        assertTrue(details(browser.get()).getText().startsWith("Loading"));
-        assertEquals("Cancel", refresh(browser.get()).getText());
-        assertTrue(refresh(browser.get()).isFocusable());
-        assertTrue(details(browser.get()).getText().contains("Evidence beta read 1"));
-        assertTrue(details(browser.get()).getText().contains("may be out of date"));
-      });
-      capture(browser.get(), theme, "progress");
-      awaitDetails(
-          browser.get(), text -> text.equals("Evidence beta read 2"), releaseRefresh::countDown);
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals(List.of("beta", "gamma"), values(ids(browser.get())));
-        assertEquals("beta", ids(browser.get()).getSelectedValue());
-      });
-      awaitDetails(
-          browser.get(),
-          text -> text.startsWith("Studio couldn't read the plan folder."),
-          () -> refresh(browser.get()).doClick());
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals(List.of("beta", "gamma"), values(ids(browser.get())));
-        assertEquals("beta", ids(browser.get()).getSelectedValue());
-        assertTrue(details(browser.get()).getText().contains("may be out of date"));
-        assertTrue(details(browser.get()).getText().contains("Evidence beta read 2"));
-        assertEquals("Retry", refresh(browser.get()).getText());
-        assertFalse(details(browser.get()).getText().contains("Folder unavailable"));
-      });
-      capture(browser.get(), theme, "refresh-failure");
-      SwingUtilities.invokeAndWait(() -> {
-        var toggle = named(browser.get(), javax.swing.JToggleButton.class, "planBrowserRawDetails");
-        toggle.doClick();
-        var copy = named(browser.get(), JButton.class, "planBrowserRawDetailsCopy");
-        assertEquals("edit.copy", copy.getActionCommand());
-        assertTrue(copy.isFocusable());
-        copy.doClick();
-        var raw = named(browser.get(), JTextArea.class, "planBrowserRawDetailsOutput");
-        assertEquals(
-            "java.io.UncheckedIOException: java.io.IOException: Folder unavailable",
-            raw.getSelectedText());
-      });
-      capture(browser.get(), theme, "refresh-details");
-      awaitDetails(
-          browser.get(),
-          text -> text.equals("Evidence beta read 3"),
-          () -> refresh(browser.get()).doClick());
-      awaitDetails(
-          browser.get(),
-          text -> text.equals("Selected plan was removed"),
-          () -> refresh(browser.get()).doClick());
-      SwingUtilities.invokeAndWait(() -> {
-        assertEquals(List.of("gamma"), values(ids(browser.get())));
-        assertNull(ids(browser.get()).getSelectedValue());
-        assertFalse(details(browser.get()).getText().contains("Evidence beta"));
-        assertEquals(3, inspections.get());
+        assertEquals(List.of("gamma"), values(ids(browser)));
+        assertNull(ids(browser).getSelectedValue());
+        assertFalse(details(browser).getText().contains("Evidence beta"));
+        assertEquals(3, backend.inspections.get());
       });
     } finally {
-      releaseRefresh.countDown();
-      SwingUtilities.invokeAndWait(() -> browser.get().close());
+      backend.releaseRefresh.countDown();
+      SwingUtilities.invokeAndWait(browser::close);
     }
+  }
+
+  private static final class RefreshSequence implements ArtifactBrowser.Backend {
+    private final AtomicInteger scans = new AtomicInteger();
+    private final AtomicInteger inspections = new AtomicInteger();
+    private final CountDownLatch refreshStarted = new CountDownLatch(1);
+    private final CountDownLatch releaseRefresh = new CountDownLatch(1);
+
+    public ArtifactBrowser.Listing discover() {
+      return switch (scans.incrementAndGet()) {
+        case 1 -> new ArtifactBrowser.Listing(List.of("alpha", "beta"), "Initial IDs");
+        case 2 -> heldRefresh();
+        case 3 -> throw new UncheckedIOException(new IOException("Folder unavailable"));
+        case 4 -> new ArtifactBrowser.Listing(List.of("beta", "gamma"), "Recovered");
+        case 5 -> new ArtifactBrowser.Listing(List.of("gamma"), "Selected plan was removed");
+        default -> throw new AssertionError("Unexpected plan discovery after removal");
+      };
+    }
+
+    private ArtifactBrowser.Listing heldRefresh() {
+      refreshStarted.countDown();
+      try {
+        assertTrue(releaseRefresh.await(5, TimeUnit.SECONDS), "Refresh not released");
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError(e);
+      }
+      return new ArtifactBrowser.Listing(List.of("beta", "gamma"), "Refreshed IDs");
+    }
+
+    public String inspect(String id) {
+      return "Evidence " + id + " read " + inspections.incrementAndGet();
+    }
+  }
+
+  private static void assertRefreshKeepsSelection(
+      ArtifactBrowser browser, RefreshSequence backend, Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> refresh(browser).doClick());
+    assertTrue(backend.refreshStarted.await(5, TimeUnit.SECONDS), "Refresh did not start");
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(List.of("alpha", "beta"), values(ids(browser)));
+      assertEquals("beta", ids(browser).getSelectedValue());
+      String text = details(browser).getText();
+      assertTrue(text.startsWith("Loading"), text);
+      assertEquals("Cancel", refresh(browser).getText());
+      assertTrue(refresh(browser).isFocusable());
+      assertTrue(text.contains("Evidence beta read 1"), text);
+      assertTrue(text.contains("may be out of date"), text);
+    });
+    capture(browser, theme, "progress");
+    awaitDetails(browser, "Evidence beta read 2"::equals, backend.releaseRefresh::countDown);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(List.of("beta", "gamma"), values(ids(browser)));
+      assertEquals("beta", ids(browser).getSelectedValue());
+    });
+  }
+
+  private static void assertFailedRefreshKeepsEvidence(ArtifactBrowser browser, Theme theme)
+      throws Exception {
+    awaitDetails(
+        browser,
+        text -> text.startsWith("Studio couldn't read the plan folder."),
+        () -> refresh(browser).doClick());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(List.of("beta", "gamma"), values(ids(browser)));
+      assertEquals("beta", ids(browser).getSelectedValue());
+      String text = details(browser).getText();
+      assertTrue(text.contains("may be out of date"), text);
+      assertTrue(text.contains("Evidence beta read 2"), text);
+      assertEquals("Retry", refresh(browser).getText());
+      assertFalse(text.contains("Folder unavailable"), text);
+    });
+    capture(browser, theme, "refresh-failure");
+    SwingUtilities.invokeAndWait(() -> {
+      named(browser, JToggleButton.class, "planBrowserRawDetails").doClick();
+      var copy = named(browser, JButton.class, "planBrowserRawDetailsCopy");
+      assertEquals("edit.copy", copy.getActionCommand());
+      assertTrue(copy.isFocusable());
+      copy.doClick();
+      var raw = named(browser, JTextArea.class, "planBrowserRawDetailsOutput");
+      assertEquals(
+          "java.io.UncheckedIOException: java.io.IOException: Folder unavailable",
+          raw.getSelectedText());
+    });
+    capture(browser, theme, "refresh-details");
   }
 
   static void capture(ArtifactBrowser browser, Theme theme, String state) throws Exception {
@@ -402,36 +405,7 @@ class ArtifactBrowserRefreshTest {
 
   private static void awaitDetails(
       ArtifactBrowser browser, Predicate<String> expected, Runnable action) throws Exception {
-    var ready = new CountDownLatch(1);
-    DocumentListener listener =
-        new DocumentListener() {
-          private void check() {
-            if (expected.test(details(browser).getText())) ready.countDown();
-          }
-
-          public void insertUpdate(DocumentEvent event) {
-            check();
-          }
-
-          public void removeUpdate(DocumentEvent event) {
-            check();
-          }
-
-          public void changedUpdate(DocumentEvent event) {
-            check();
-          }
-        };
-    SwingUtilities.invokeAndWait(() -> {
-      details(browser).getDocument().addDocumentListener(listener);
-      action.run();
-      if (expected.test(details(browser).getText())) ready.countDown();
-    });
-    try {
-      assertTrue(ready.await(5, TimeUnit.SECONDS), "Expected details were not published");
-    } finally {
-      SwingUtilities.invokeAndWait(
-          () -> details(browser).getDocument().removeDocumentListener(listener));
-    }
+    awaitText(onEdt(() -> details(browser)), expected, action, "the requested browser details");
   }
 
   private static List<String> values(JList<?> list) {

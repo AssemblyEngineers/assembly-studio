@@ -1,12 +1,13 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -16,7 +17,6 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
@@ -113,6 +113,21 @@ class CompactCommandConfirmationTest {
   @Test
   void populatedFormsUseTheirContentSizeAndFriendlyClosedIdentitiesInEveryTheme() throws Exception {
     var defaults = defaults();
+    assertFriendlyDefaultLabels(defaults);
+    for (var theme : Theme.values()) {
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        capturePlanConfirmation(defaults, theme);
+        captureDryRunAndEvidenceCheck(defaults, theme);
+        captureReceiptNote(defaults, theme);
+        captureFetchConfirmation(defaults, theme);
+        captureMutationConfirmations(defaults, theme);
+      });
+      captureRenderConfirmation(defaults, theme);
+    }
+  }
+
+  private static void assertFriendlyDefaultLabels(CommandDefaults defaults) {
     assertEquals(List.of("iso", "top"), defaults.views().get(PLAN));
     assertTrue(defaults.labels().get(SNAPSHOT).contains("Whole site"));
     assertTrue(defaults.labels().get(SNAPSHOT).contains("17 Nov 2026"));
@@ -123,95 +138,112 @@ class CompactCommandConfirmationTest {
     assertNotEquals(
         CommandDefaults.shortId("r-000000000001"), CommandDefaults.shortId("r-000000000002"));
     assertTrue(defaults.labels().values().stream().anyMatch(label -> label.contains("Tile")));
-    for (var theme : Theme.values()) {
-      var render = new AtomicReference<RenderAllPanel>();
-      SwingUtilities.invokeAndWait(() -> {
-        StudioTheme.install(theme);
-        var plan = prepared(new PlanGenerationPanel(defaults.site(), () -> {}), defaults);
-        @SuppressWarnings("unchecked")
-        var picker = (JComboBox<String>) named(plan, "planGenerationSnapshotPicker");
-        assertFalse(picker.isEditable());
-        assertEquals(SNAPSHOT, picker.getSelectedItem());
-        assertEquals(SNAPSHOT, picker.getToolTipText());
-        var rendered =
-            (JLabel)
-                picker
-                    .getRenderer()
-                    .getListCellRendererComponent(
-                        new JList<String>(), (String) picker.getSelectedItem(), -1, false, false);
-        assertTrue(rendered.getText().contains("Whole site"));
-        assertFalse(rendered.getText().contains(SNAPSHOT));
-        assertTrue(area(plan, "planGenerationPreview").getText().contains(SNAPSHOT));
-        assertTrue(area(plan, "planGenerationArguments").getText().contains("Environment:"));
-        assertFalse(visible(named(plan, "planGenerationArguments"), plan));
-        assertFalse(visible(named(plan, "planGenerationResult"), plan));
-        assertTrue(plan.getPreferredSize().height < 520);
-        screenshot(plan, "plan", theme);
-        plan.close();
-        var dry = prepared(new ApplyDryRunPanel(defaults.site(), null, () -> {}), defaults);
-        screenshot(dry, "dry-run", theme);
-        dry.close();
-        var check = prepared(new CheckEvidencePanel(defaults.site(), () -> {}), defaults);
-        assertEquals("r-000000000001", field(check, "checkEvidenceReceipt").getText());
-        assertTrue(((JButton) named(check, "checkEvidenceRun")).isEnabled());
-        screenshot(check, "check", theme);
-        check.close();
-        var note = prepared(new ReceiptNotePanel(defaults.site(), () -> {}), defaults);
-        assertEquals(System.getProperty("user.name", ""), field(note, "receiptNoteBy").getText());
-        assertTrue(((JComboBox<?>) named(note, "receiptNoteByPicker")).isEditable());
-        assertFalse(((JButton) named(note, "receiptNoteRun")).isEnabled());
-        screenshot(note, "note", theme);
-        var inspected = (JList<?>) named(note, "receiptNoteAvailableRenders");
-        assertEquals(2, inspected.getModel().getSize());
-        assertTrue(inspected.isSelectionEmpty());
-        field(note, "receiptNoteBy").setText("inspector");
-        inspected.setSelectionInterval(0, 1);
-        assertTrue(((JButton) named(note, "receiptNoteRun")).isEnabled());
-        screenshot(note, "note-ready", theme);
-        note.close();
-        var fetch =
-            prepared(
-                new FetchWorldPanel(
-                    defaults.site(),
-                    null,
-                    () -> {},
-                    frozen -> {
-                      throw new AssertionError("A screenshot must not fetch");
-                    }),
-                defaults);
-        screenshot(fetch, "fetch", theme);
-        fetch.close();
-        for (var mode : List.of(MutationReview.Mode.APPLY, MutationReview.Mode.ROLLBACK)) {
-          var mutation =
-              new MutationPanel(
-                  defaults.site(),
-                  null,
-                  new MutationRuns(),
-                  mode,
-                  engines(),
-                  MutationReview::capture);
-          mutation.refreshDefaults(defaults);
-          assertFalse(((JComboBox<?>) named(mutation, "mutationArtifactPicker")).isEditable());
-          assertEquals(
-              mode == MutationReview.Mode.APPLY ? PLAN : "r-000000000001",
-              field(mutation, "mutationArtifact").getText());
-          assertFalse(visible(named(mutation, "mutationHistory"), mutation));
-          assertFalse(visible(named(mutation, "mutationArguments"), mutation));
-          screenshot(mutation, mode == MutationReview.Mode.APPLY ? "apply" : "rollback", theme);
-          mutation.close();
-        }
-        render.set(prepared(new RenderAllPanel(defaults.site(), () -> {}), defaults));
-      });
-      await(() -> ((JButton) named(render.get(), "renderAllRun")).isEnabled());
-      SwingUtilities.invokeAndWait(() -> {
-        assertTrue(render.get().getPreferredSize().height < 650);
-        screenshot(render.get(), "render", theme);
-        field(render.get(), "renderAllAssets").setText("");
-        assertFalse(((JButton) named(render.get(), "renderAllRun")).isEnabled());
-        screenshot(render.get(), "render-missing-archive", theme);
-        render.get().close();
-      });
+  }
+
+  private void capturePlanConfirmation(CommandDefaults defaults, Theme theme) {
+    var plan = prepared(new PlanGenerationPanel(defaults.site(), () -> {}), defaults);
+    assertClosedSnapshotPicker((JComboBox<?>) named(plan, "planGenerationSnapshotPicker"));
+    assertTrue(area(plan, "planGenerationPreview").getText().contains(SNAPSHOT));
+    assertTrue(area(plan, "planGenerationArguments").getText().contains("Environment:"));
+    assertFalse(visible(named(plan, "planGenerationArguments"), plan));
+    assertFalse(visible(named(plan, "planGenerationResult"), plan));
+    assertTrue(plan.getPreferredSize().height < 520);
+    screenshot(plan, "plan", theme);
+    plan.close();
+  }
+
+  private static <E> void assertClosedSnapshotPicker(JComboBox<E> picker) {
+    assertFalse(picker.isEditable());
+    assertEquals(SNAPSHOT, picker.getSelectedItem());
+    assertEquals(SNAPSHOT, picker.getToolTipText());
+    E snapshot = picker.getItemAt(picker.getSelectedIndex());
+    var rendered =
+        (JLabel)
+            picker
+                .getRenderer()
+                .getListCellRendererComponent(new JList<E>(), snapshot, -1, false, false);
+    assertTrue(rendered.getText().contains("Whole site"));
+    assertFalse(rendered.getText().contains(SNAPSHOT));
+  }
+
+  private void captureDryRunAndEvidenceCheck(CommandDefaults defaults, Theme theme) {
+    var dry = prepared(new ApplyDryRunPanel(defaults.site(), null, () -> {}), defaults);
+    screenshot(dry, "dry-run", theme);
+    dry.close();
+    var check = prepared(new CheckEvidencePanel(defaults.site(), () -> {}), defaults);
+    assertEquals("r-000000000001", field(check, "checkEvidenceReceipt").getText());
+    assertTrue(((JButton) named(check, "checkEvidenceRun")).isEnabled());
+    screenshot(check, "check", theme);
+    check.close();
+  }
+
+  private void captureReceiptNote(CommandDefaults defaults, Theme theme) {
+    var note = prepared(new ReceiptNotePanel(defaults.site(), () -> {}), defaults);
+    assertEquals(System.getProperty("user.name", ""), field(note, "receiptNoteBy").getText());
+    assertTrue(((JComboBox<?>) named(note, "receiptNoteByPicker")).isEditable());
+    assertFalse(((JButton) named(note, "receiptNoteRun")).isEnabled());
+    screenshot(note, "note", theme);
+    var inspected = (JList<?>) named(note, "receiptNoteAvailableRenders");
+    assertEquals(2, inspected.getModel().getSize());
+    assertTrue(inspected.isSelectionEmpty());
+    field(note, "receiptNoteBy").setText("inspector");
+    inspected.setSelectionInterval(0, 1);
+    assertTrue(((JButton) named(note, "receiptNoteRun")).isEnabled());
+    screenshot(note, "note-ready", theme);
+    note.close();
+  }
+
+  private void captureFetchConfirmation(CommandDefaults defaults, Theme theme) {
+    var fetch =
+        prepared(
+            new FetchWorldPanel(
+                defaults.site(),
+                null,
+                () -> {},
+                frozen -> {
+                  throw new AssertionError("A screenshot must not fetch");
+                }),
+            defaults);
+    screenshot(fetch, "fetch", theme);
+    fetch.close();
+  }
+
+  private void captureMutationConfirmations(CommandDefaults defaults, Theme theme) {
+    for (var mode : List.of(MutationReview.Mode.APPLY, MutationReview.Mode.ROLLBACK)) {
+      var mutation =
+          new MutationPanel(
+              defaults.site(), null, new MutationRuns(), mode, engines(), MutationReview::capture);
+      mutation.refreshDefaults(defaults);
+      assertFalse(((JComboBox<?>) named(mutation, "mutationArtifactPicker")).isEditable());
+      assertEquals(
+          mode == MutationReview.Mode.APPLY ? PLAN : "r-000000000001",
+          field(mutation, "mutationArtifact").getText());
+      assertFalse(visible(named(mutation, "mutationHistory"), mutation));
+      assertFalse(visible(named(mutation, "mutationArguments"), mutation));
+      screenshot(mutation, mode == MutationReview.Mode.APPLY ? "apply" : "rollback", theme);
+      mutation.close();
     }
+  }
+
+  private void captureRenderConfirmation(CommandDefaults defaults, Theme theme) throws Exception {
+    var render = onEdt(() -> prepared(new RenderAllPanel(defaults.site(), () -> {}), defaults));
+    try {
+      awaitState(
+          () -> button(render, "renderAllRun").isEnabled(), "render confirmation to be ready");
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(render.getPreferredSize().height < 650);
+        screenshot(render, "render", theme);
+        field(render, "renderAllAssets").setText("");
+        assertFalse(button(render, "renderAllRun").isEnabled());
+        screenshot(render, "render-missing-archive", theme);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(render::close);
+    }
+  }
+
+  private static JButton button(Container root, String name) {
+    return (JButton) named(root, name);
   }
 
   @Test
@@ -477,13 +509,6 @@ class CompactCommandConfirmationTest {
   }
 
   private static void await(java.util.function.BooleanSupplier condition) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-    while (System.nanoTime() < deadline) {
-      var satisfied = new AtomicBoolean();
-      SwingUtilities.invokeAndWait(() -> satisfied.set(condition.getAsBoolean()));
-      if (satisfied.get()) return;
-      Thread.sleep(10);
-    }
-    fail("Timed out waiting for command result");
+    awaitState(condition, "command result", 10);
   }
 }

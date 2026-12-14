@@ -1,5 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitCompletion;
+import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitHistoryChange;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -25,7 +29,6 @@ import javax.swing.JComponent;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
-import javax.swing.Timer;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
@@ -251,7 +254,7 @@ class PlanGenerationPanelTest {
         assertFalse(button(panel.get(), "Run").isEnabled());
       });
       release.countDown();
-      waitFor(() -> area(panel.get(), "Result").getText().contains("captured stderr"));
+      awaitPlanResult(panel.get(), "captured stderr");
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Snapshot", "Registry", "Stage"))
           assertTrue(field(panel.get(), name).isEnabled(), name);
@@ -308,8 +311,7 @@ class PlanGenerationPanelTest {
       button(panel.get(), "Run").doClick();
     });
     assertTrue(entered.await(5, TimeUnit.SECONDS));
-    waitFor(
-        () -> area(panel.get(), "Result").getText().contains("The command may still be running"));
+    awaitPlanResult(panel.get(), "The command may still be running");
     SwingUtilities.invokeAndWait(() -> {
       String result = area(panel.get(), "Result").getText();
       assertTrue(result.contains("This site stays blocked in this Studio session."));
@@ -348,91 +350,108 @@ class PlanGenerationPanelTest {
 
   @Test
   void cancellationRunsOffEdtOnceAndCloseSuppressesLateResult() throws Exception {
-    var entered = new CountDownLatch(1);
-    var release = new CountDownLatch(1);
-    var cancelEntered = new CountDownLatch(1);
-    var releaseCancel = new CountDownLatch(1);
-    var returned = new CountDownLatch(1);
-    var calls = new AtomicInteger();
-    var cancelOnEdt = new AtomicBoolean();
-    var panel = new AtomicReference<PlanGenerationPanel>();
+    var command = new LatePlanRun();
     var owner = new LocalCommandRuns();
-    SwingUtilities.invokeAndWait(() -> {
-      panel.set(
-          new PlanGenerationPanel(
-              temporary,
-              () ->
-                  new PlanGenerationPanel.Run() {
-                    public CommandReport run(Invocation invocation) {
-                      entered.countDown();
-                      await(release);
-                      returned.countDown();
-                      return new CommandReport("late report", "late output", "late error");
-                    }
-
-                    public void cancel() {
-                      cancelOnEdt.set(SwingUtilities.isEventDispatchThread());
-                      calls.incrementAndGet();
-                      cancelEntered.countDown();
-                      await(releaseCancel);
-                    }
-                  },
-              () -> {}));
-      panel.get().attachOwner(owner);
-      setEngine(panel.get(), temporary.resolve("ae"));
-      field(panel.get(), "Snapshot").setText("abc");
-      field(panel.get(), "Registry").setText("def");
-      button(panel.get(), "Run").doClick();
-    });
+    var panel =
+        onEdt(() -> {
+          var planning = new PlanGenerationPanel(temporary, () -> command, () -> {});
+          planning.attachOwner(owner);
+          setValidInputs(planning, temporary);
+          button(planning, "Run").doClick();
+          return planning;
+        });
     try {
-      assertTrue(entered.await(5, TimeUnit.SECONDS));
-      SwingUtilities.invokeAndWait(() -> button(panel.get(), "Cancel").doClick());
-      assertTrue(cancelEntered.await(5, TimeUnit.SECONDS));
+      assertTrue(command.entered.await(5, TimeUnit.SECONDS), "Plan did not start");
+      SwingUtilities.invokeAndWait(() -> button(panel, "Cancel").doClick());
+      assertTrue(command.cancelEntered.await(5, TimeUnit.SECONDS), "Cancellation did not start");
       SwingUtilities.invokeAndWait(() -> {
         for (String name : List.of("Snapshot", "Registry", "Stage"))
-          assertFalse(field(panel.get(), name).isEnabled(), name);
-        assertFalse(button(panel.get(), "Run").isEnabled());
-        panel.get().close();
+          assertFalse(field(panel, name).isEnabled(), name);
+        assertFalse(button(panel, "Run").isEnabled());
+        panel.close();
       });
-      assertFalse(cancelOnEdt.get());
-      assertEquals(1, calls.get());
-      var observing = new AtomicReference<PlanGenerationPanel>();
-      SwingUtilities.invokeAndWait(() -> {
-        observing.set(new PlanGenerationPanel(temporary, () -> {}));
-        setEngine(observing.get(), temporary.resolve("ae"));
-        observing.get().attachOwner(owner);
-        assertTrue(area(observing.get(), "Result").getText().contains("Running."));
-        assertFalse(button(observing.get(), "Run").isEnabled());
-        assertFalse(button(observing.get(), "ChooseEngine").isEnabled());
-      });
-      release.countDown();
-      assertTrue(returned.await(5, TimeUnit.SECONDS));
-      waitFor(() -> area(observing.get(), "Result").getText().contains("late report"));
-      SwingUtilities.invokeAndWait(() -> observing.get().close());
-      waitFor(() -> !owner.history(temporary, "planGeneration").get(0).running());
-      var retained = owner.history(temporary, "planGeneration").get(0);
+      assertFalse(command.cancelOnEdt.get());
+      assertEquals(1, command.cancellations.get());
+      assertEquals(0, owner.historyListenerCount(), "Closing detaches the original form");
+
+      assertReopeningWhileCancellationIsPending(command, owner);
+      var retained = owner.history(temporary, "planGeneration").getFirst();
+      assertFalse(retained.running());
       assertTrue(retained.cancellationRequested());
       assertEquals("late output", retained.report().stdout());
       SwingUtilities.invokeAndWait(() -> {
-        var reopened = new PlanGenerationPanel(temporary, () -> {});
-        setEngine(reopened, temporary.resolve("ae"));
-        reopened.attachOwner(owner);
-        assertTrue(area(reopened, "Result").getText().contains("late report"));
-        assertTrue(area(reopened, "Result").getText().contains("Cancellation was requested"));
-        reopened.close();
+        assertReopenedPlanShowsCancelledResult(owner);
+        var original = area(panel, "Result").getText();
+        assertFalse(original.contains("late report"), original);
+        assertFalse(original.contains("late output"), original);
+        assertFalse(button(panel, "Run").isEnabled());
       });
-      // Allow any queued UI callbacks to be dispatched.
-      waitForSwingWorkerCallbacks();
-      SwingUtilities.invokeAndWait(() -> {
-        assertFalse(area(panel.get(), "Result").getText().contains("late report"));
-        assertFalse(area(panel.get(), "Result").getText().contains("late output"));
-        assertFalse(button(panel.get(), "Run").isEnabled());
-      });
+      assertEquals(1, command.cancellations.get(), "Reopening must not cancel the run again");
     } finally {
-      release.countDown();
-      releaseCancel.countDown();
-      SwingUtilities.invokeAndWait(() -> panel.get().close());
+      command.release.countDown();
+      command.releaseCancel.countDown();
+      SwingUtilities.invokeAndWait(panel::close);
     }
+  }
+
+  private static final class LatePlanRun implements PlanGenerationPanel.Run {
+    private final CountDownLatch entered = new CountDownLatch(1);
+    private final CountDownLatch release = new CountDownLatch(1);
+    private final CountDownLatch cancelEntered = new CountDownLatch(1);
+    private final CountDownLatch releaseCancel = new CountDownLatch(1);
+    private final AtomicInteger cancellations = new AtomicInteger();
+    private final AtomicBoolean cancelOnEdt = new AtomicBoolean();
+
+    public CommandReport run(Invocation invocation) {
+      entered.countDown();
+      await(release);
+      return new CommandReport("late report", "late output", "late error");
+    }
+
+    public void cancel() {
+      cancelOnEdt.set(SwingUtilities.isEventDispatchThread());
+      cancellations.incrementAndGet();
+      cancelEntered.countDown();
+      await(releaseCancel);
+    }
+  }
+
+  private void assertReopeningWhileCancellationIsPending(
+      LatePlanRun command, LocalCommandRuns owner) throws Exception {
+    var observing = onEdt(() -> reopenPlan(owner));
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(area(observing, "Result").getText().contains("Running."));
+        assertFalse(button(observing, "Run").isEnabled());
+        assertFalse(button(observing, "ChooseEngine").isEnabled());
+      });
+      // Publication to the open observer is later than the worker returning its report.
+      awaitText(
+          onEdt(() -> area(observing, "Result")),
+          text -> text.contains("late report"),
+          command.release::countDown,
+          "the late plan report");
+    } finally {
+      SwingUtilities.invokeAndWait(observing::close);
+    }
+  }
+
+  private void assertReopenedPlanShowsCancelledResult(LocalCommandRuns owner) {
+    var reopened = reopenPlan(owner);
+    try {
+      var result = area(reopened, "Result").getText();
+      assertTrue(result.contains("late report"), result);
+      assertTrue(result.contains("Cancellation was requested"), result);
+    } finally {
+      reopened.close();
+    }
+  }
+
+  private PlanGenerationPanel reopenPlan(LocalCommandRuns owner) {
+    var panel = new PlanGenerationPanel(temporary, () -> {});
+    setEngine(panel, temporary.resolve("ae"));
+    panel.attachOwner(owner);
+    return panel;
   }
 
   @Test
@@ -501,7 +520,7 @@ class PlanGenerationPanelTest {
           public void cancel() {}
         };
     var entry = firstOwner.submit("planGeneration", invocation, first, 10000);
-    waitFor(() -> !entry.running());
+    awaitCompletion(entry);
     var panel = new AtomicReference<PlanGenerationPanel>();
     SwingUtilities.invokeAndWait(() -> {
       panel.set(new PlanGenerationPanel(temporary, () -> {}));
@@ -510,14 +529,10 @@ class PlanGenerationPanelTest {
       assertTrue(area(panel.get(), "Result").getText().contains("old observation"));
     });
     Files.createDirectories(temporary.resolve("other"));
-    var other =
-        firstOwner.submit(
-            "other",
-            new Invocation(Path.of("/ae"), temporary.resolve("other"), List.of("check")),
-            first,
-            10000);
-    waitFor(() -> !other.running());
-    waitFor(() -> area(panel.get(), "Result").getText().contains("no longer listed"));
+    Path otherSite = temporary.resolve("other");
+    firstOwner.submit(
+        "other", new Invocation(Path.of("/ae"), otherSite, List.of("check")), first, 10000);
+    awaitPlanResult(panel.get(), "no longer listed");
     for (Theme theme : Theme.values()) {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
@@ -538,7 +553,7 @@ class PlanGenerationPanelTest {
           public void cancel() {}
         };
     var secondEntry = secondOwner.submit("planGeneration", invocation, second, 10000);
-    waitFor(() -> !secondEntry.running());
+    awaitCompletion(secondEntry);
     SwingUtilities.invokeAndWait(() -> {
       var combo = (JComboBox<?>) find(panel.get(), "planGenerationHistory");
       assertEquals(0, combo.getItemCount());
@@ -547,15 +562,16 @@ class PlanGenerationPanelTest {
       assertEquals(1, secondOwner.historyListenerCount());
       assertTrue(area(panel.get(), "Result").getText().contains("second owner report"));
     });
-    Files.createDirectories(temporary.resolve("third"));
-    var replacement =
-        firstOwner.submit(
-            "other",
-            new Invocation(Path.of("/ae"), temporary.resolve("third"), List.of("check")),
-            first,
-            10000);
-    waitFor(() -> !replacement.running());
-    waitForSwingWorkerCallbacks();
+    Path thirdSite = Files.createDirectories(temporary.resolve("third"));
+    awaitHistoryChange(
+        firstOwner,
+        () ->
+            firstOwner.history(otherSite, "other").isEmpty()
+                && firstOwner.history(thirdSite, "other").stream().anyMatch(run -> !run.running()),
+        () ->
+            firstOwner.submit(
+                "other", new Invocation(Path.of("/ae"), thirdSite, List.of("check")), first, 10000),
+        "eviction from the previous owner");
     SwingUtilities.invokeAndWait(() -> {
       assertTrue(area(panel.get(), "Result").getText().contains("second owner report"));
       assertEquals(1, ((JComboBox<?>) find(panel.get(), "planGenerationHistory")).getItemCount());
@@ -564,15 +580,9 @@ class PlanGenerationPanelTest {
     });
   }
 
-  private static void waitFor(java.util.function.BooleanSupplier condition) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    while (System.nanoTime() < deadline) {
-      var satisfied = new AtomicBoolean();
-      SwingUtilities.invokeAndWait(() -> satisfied.set(condition.getAsBoolean()));
-      if (satisfied.get()) return;
-      Thread.sleep(10);
-    }
-    fail("Timed out waiting for Swing completion");
+  private static void awaitPlanResult(PlanGenerationPanel panel, String expected) throws Exception {
+    awaitText(
+        onEdt(() -> area(panel, "Result")), text -> text.contains(expected), () -> {}, expected);
   }
 
   private static void setValidInputs(PlanGenerationPanel panel, Path site) {
@@ -584,17 +594,6 @@ class PlanGenerationPanelTest {
   private static void setEngine(PlanGenerationPanel panel, Path executable) {
     LocalCommandPanel.withEngine(
         panel, WorkspaceEngine.fixed(new Engine(executable.toAbsolutePath().normalize())));
-  }
-
-  private static void waitForSwingWorkerCallbacks() throws Exception {
-    var timerFired = new CountDownLatch(1);
-    SwingUtilities.invokeAndWait(() -> {
-      var timer = new Timer(150, event -> timerFired.countDown());
-      timer.setRepeats(false);
-      timer.start();
-    });
-    assertTrue(timerFired.await(5, TimeUnit.SECONDS));
-    SwingUtilities.invokeAndWait(() -> {});
   }
 
   private static void settle(JComponent panel) {

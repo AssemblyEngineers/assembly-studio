@@ -1,6 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.ArtifactBrowserTest.named;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitListSize;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -15,6 +18,7 @@ import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
@@ -28,12 +32,18 @@ import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class PlanBrowserTest {
+  @BeforeEach
+  void installTheme() throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
+  }
+
   private static final String PLAN = "p-5160af9d302b9546";
   private static final InspectionRecordInspection.Result RECORD =
       new InspectionRecordInspection.Result(
@@ -265,109 +275,98 @@ class PlanBrowserTest {
 
   @Test
   void selectionShowsUnverifiedEvidenceAndIgnoresLateResult() throws Exception {
-    var firstStarted = new CountDownLatch(1);
-    var releaseFirst = new CountDownLatch(1);
-    var secondShown = new CountDownLatch(1);
-    var firstFinished = new CountDownLatch(1);
-    var browser = new AtomicReference<PlanBrowser>();
-    var selected = new AtomicReference<String>();
-    var delivered = new java.util.concurrent.atomic.AtomicInteger();
-    SwingUtilities.invokeAndWait(() -> {
-      var panel =
-          new PlanBrowser(
-              new PlanBrowser.Backend() {
-                @Override
-                public PlanInspection.Discovery discover() {
-                  return new PlanInspection.Discovery(
-                      PlanInspection.DiscoveryStatus.AVAILABLE,
-                      "Available",
-                      List.of("p-0000000000000001", "p-0000000000000002"));
-                }
-
-                @Override
-                public PlanInspection.Result inspect(String id) {
-                  if (id.endsWith("1")) {
-                    firstStarted.countDown();
-                    while (releaseFirst.getCount() != 0) {
-                      try {
-                        releaseFirst.await();
-                      } catch (InterruptedException ignored) {
-                      }
-                    }
-                  }
-                  if (id.endsWith("1")) firstFinished.countDown();
-                  return new PlanInspection.Result(
-                      PlanInspection.Status.UNVERIFIED,
-                      "Saved plan read. It may no longer match the design or world.",
-                      new PlanInspection.Manifest(
-                          id,
-                          false,
-                          2,
-                          new PlanInspection.Provenance(
-                              "sha256:" + "1".repeat(64),
-                              "sha256:" + "2".repeat(64),
-                              "sha256:" + "3".repeat(64)),
-                          java.util.List.of("iso", "top")));
-                }
-              },
-              () -> {},
-              new PlanBrowser.Selection() {
-                public void clear() {
-                  selected.set(null);
-                }
-
-                public void inspected(String id, PlanInspection.Result result) {
-                  assertTrue(SwingUtilities.isEventDispatchThread());
-                  selected.set(id);
-                  delivered.incrementAndGet();
-                }
-              });
-      browser.set(panel);
-      details(panel)
-          .getDocument()
-          .addDocumentListener(
-              listener(() -> {
-                if (details(panel).getText().contains("Saved plan p-0000000000000002"))
-                  secondShown.countDown();
-              }));
-    });
-    var discovery = new CountDownLatch(1);
-    SwingUtilities.invokeAndWait(() -> {
-      var list = plans(browser.get());
-      if (list.getModel().getSize() == 2) discovery.countDown();
-      else
-        list.getModel()
-            .addListDataListener(
-                new javax.swing.event.ListDataListener() {
-                  @Override
-                  public void intervalAdded(javax.swing.event.ListDataEvent e) {
-                    if (list.getModel().getSize() == 2) discovery.countDown();
-                  }
-
-                  @Override
-                  public void intervalRemoved(javax.swing.event.ListDataEvent e) {}
-
-                  @Override
-                  public void contentsChanged(javax.swing.event.ListDataEvent e) {}
-                });
-    });
-    assertTrue(discovery.await(5, TimeUnit.SECONDS));
-    assertEquals(0, delivered.get());
-    SwingUtilities.invokeAndWait(() -> plans(browser.get()).setSelectedIndex(0));
-    assertTrue(firstStarted.await(5, TimeUnit.SECONDS));
-    SwingUtilities.invokeAndWait(() -> plans(browser.get()).setSelectedIndex(1));
-    assertTrue(secondShown.await(5, TimeUnit.SECONDS));
-    SwingUtilities.invokeAndWait(() -> assertEquals("p-0000000000000002", selected.get()));
-    releaseFirst.countDown();
-    assertTrue(firstFinished.await(5, TimeUnit.SECONDS));
-    SwingUtilities.invokeAndWait(() -> {
-      assertTrue(details(browser.get()).getText().contains("Saved plan p-0000000000000002"));
+    var backend = new DelayedFirstInspection();
+    var selection = new ObservedSelection();
+    var browser = onEdt(() -> new PlanBrowser(backend, () -> {}, selection));
+    try {
+      var list = onEdt(() -> plans(browser));
+      awaitListSize(onEdt(list::getModel), 2);
+      assertEquals(0, selection.deliveries.get());
+      SwingUtilities.invokeAndWait(() -> list.setSelectedIndex(0));
+      assertTrue(backend.firstStarted.await(5, TimeUnit.SECONDS), "First inspection did not start");
+      awaitText(
+          onEdt(() -> details(browser)),
+          text -> text.contains("Saved plan " + DelayedFirstInspection.SECOND),
+          () -> list.setSelectedIndex(1),
+          "unverified evidence for the second plan");
+      assertEquals(DelayedFirstInspection.SECOND, selection.id.get());
       assertTrue(
-          details(browser.get()).getText().contains("may no longer match the design or world"));
-      assertEquals(1, delivered.get());
-      browser.get().close();
-      assertNull(selected.get());
-    });
+          backend.firstInterrupted.await(5, TimeUnit.SECONDS),
+          "Changing the selection did not cancel the first inspection");
+      backend.releaseFirst.countDown();
+      assertTrue(
+          backend.firstFinished.await(5, TimeUnit.SECONDS), "First inspection did not return");
+      SwingUtilities.invokeAndWait(() -> {
+        String text = details(browser).getText();
+        assertTrue(text.contains("Saved plan " + DelayedFirstInspection.SECOND), text);
+        assertTrue(text.contains("may no longer match the design or world"), text);
+        assertEquals(1, selection.deliveries.get());
+      });
+    } finally {
+      backend.releaseFirst.countDown();
+      SwingUtilities.invokeAndWait(browser::close);
+    }
+    assertNull(selection.id.get());
+  }
+
+  private static final class DelayedFirstInspection implements PlanBrowser.Backend {
+    private static final String FIRST = "p-0000000000000001";
+    private static final String SECOND = "p-0000000000000002";
+    private final CountDownLatch firstStarted = new CountDownLatch(1);
+    private final CountDownLatch firstInterrupted = new CountDownLatch(1);
+    private final CountDownLatch releaseFirst = new CountDownLatch(1);
+    private final CountDownLatch firstFinished = new CountDownLatch(1);
+
+    public PlanInspection.Discovery discover() {
+      return new PlanInspection.Discovery(
+          PlanInspection.DiscoveryStatus.AVAILABLE, "Available", List.of(FIRST, SECOND));
+    }
+
+    public PlanInspection.Result inspect(String id) {
+      if (!id.equals(FIRST)) return savedEvidence(id);
+      firstStarted.countDown();
+      // A read can return after interruption, so hold the first result until the second is shown.
+      while (releaseFirst.getCount() != 0) {
+        try {
+          releaseFirst.await();
+        } catch (InterruptedException ignored) {
+          firstInterrupted.countDown();
+        }
+      }
+      var result = savedEvidence(id);
+      firstFinished.countDown();
+      return result;
+    }
+
+    private static PlanInspection.Result savedEvidence(String id) {
+      return new PlanInspection.Result(
+          PlanInspection.Status.UNVERIFIED,
+          "Saved plan read. It may no longer match the design or world.",
+          new PlanInspection.Manifest(
+              id,
+              false,
+              2,
+              new PlanInspection.Provenance(
+                  "sha256:" + "1".repeat(64),
+                  "sha256:" + "2".repeat(64),
+                  "sha256:" + "3".repeat(64)),
+              List.of("iso", "top")));
+    }
+  }
+
+  private static final class ObservedSelection implements PlanBrowser.Selection {
+    private final AtomicReference<String> id = new AtomicReference<>();
+    private final AtomicInteger deliveries = new AtomicInteger();
+
+    public void clear() {
+      id.set(null);
+    }
+
+    public void inspected(String planId, PlanInspection.Result result) {
+      assertTrue(SwingUtilities.isEventDispatchThread());
+      id.set(planId);
+      deliveries.incrementAndGet();
+    }
   }
 
   @Test

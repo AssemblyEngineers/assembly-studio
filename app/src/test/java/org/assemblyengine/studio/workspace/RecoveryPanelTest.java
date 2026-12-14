@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitText;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -9,6 +11,7 @@ import java.awt.Container;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -19,8 +22,14 @@ import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.MutationOutcome;
+import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.MutationTestRuns;
+import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
+import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.RecoveryInspection;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -170,152 +179,157 @@ class RecoveryPanelTest {
 
   @Test
   void reopeningObservesActiveRunWithoutCancellingIt(@TempDir Path temporary) throws Exception {
-    Path temp = temporary.toRealPath(), site = Files.createDirectory(temp.resolve("site"));
+    var review = applyReview(temporary.toRealPath());
+    Path site = review.site();
+    var command = new StagedRefusal();
+    var runs = MutationTestRuns.create(() -> command, Duration.ofMinutes(1));
+    var run = runs.submit(review);
+    try {
+      assertTrue(command.started.await(5, TimeUnit.SECONDS), "Apply did not start");
+      var panel =
+          onEdt(() -> {
+            StudioTheme.install(Theme.DARK);
+            new RecoveryPanel(site, runs, RecoveryInspection::inspect).close();
+            return new RecoveryPanel(site, runs, RecoveryInspection::inspect);
+          });
+      try {
+        var details = onEdt(() -> runDetails(panel));
+        assertTrue(onEdt(details::getText).contains("Running"));
+        assertFalse(command.cancelled.get());
+        changingSelectionRejectsInspection(site, runs);
+        awaitText(
+            details,
+            value -> value.contains("Saved local results read at"),
+            command.release::countDown,
+            "saved results from the observed Apply");
+        run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(() -> assertRefusalDetails(runDetails(panel).getText()));
+      } finally {
+        SwingUtilities.invokeAndWait(panel::close);
+      }
+      SwingUtilities.invokeAndWait(() -> assertReopenedRefusal(site, runs));
+      assertFalse(command.cancelled.get());
+    } finally {
+      command.release.countDown();
+    }
+  }
+
+  private static MutationReview applyReview(Path temporary) throws Exception {
+    Path site = Files.createDirectory(temporary.resolve("site"));
     Path source = Path.of("src/test/resources/contracts/plan-directory/one-box/.ae");
     try (var paths = Files.walk(source)) {
       for (Path path : paths.toList()) {
-        Path target = site.resolve(".ae").resolve(source.relativize(path).toString());
+        Path target = site.resolve(".ae").resolve(source.relativize(path));
         if (Files.isDirectory(path)) Files.createDirectories(target);
         else Files.copy(path, target);
       }
     }
-    Path exe = temp.resolve("exe"), config = temp.resolve("config");
-    Files.writeString(exe, "fake");
-    assertTrue(exe.toFile().setExecutable(true));
+    Path executable = temporary.resolve("exe");
+    Path config = temporary.resolve("config");
+    Files.writeString(executable, "fake");
+    assertTrue(executable.toFile().setExecutable(true));
     Files.writeString(
         config,
         "{\"sandbox\":{\"key\":\"private\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
-    var review =
-        org.assemblyengine.studio.cli.MutationReview.capture(
-            org.assemblyengine.studio.cli.MutationReview.Mode.APPLY,
-            exe,
-            site,
-            config,
-            "sandbox",
-            "p-49bcd844612d72ac");
-    var started = new CountDownLatch(1);
-    var release = new CountDownLatch(1);
-    var cancelled = new AtomicBoolean();
-    var runs =
-        org.assemblyengine.studio.cli.MutationTestRuns.create(
-            () ->
-                new MutationRuns.Command() {
-                  public org.assemblyengine.studio.cli.ProcessRunner.Result run(
-                      org.assemblyengine.studio.cli.Invocation invocation) {
-                    started.countDown();
-                    try {
-                      release.await();
-                    } catch (InterruptedException e) {
-                      Thread.currentThread().interrupt();
-                    }
-                    return new org.assemblyengine.studio.cli.ProcessRunner.Nonzero(
-                        1,
-                        stagedRefusal(),
-                        "private credential",
-                        org.assemblyengine.studio.cli.ProcessLifecycleFixtures.exited());
-                  }
+    return MutationReview.capture(
+        MutationReview.Mode.APPLY, executable, site, config, "sandbox", "p-49bcd844612d72ac");
+  }
 
-                  public void cancel() {
-                    cancelled.set(true);
-                  }
-                },
-            java.time.Duration.ofMinutes(1));
-    var run = runs.submit(review);
-    assertTrue(started.await(5, TimeUnit.SECONDS));
-    var rendered = new CountDownLatch(1);
-    var panel = new RecoveryPanel[1];
-    SwingUtilities.invokeAndWait(() -> {
-      var first = new RecoveryPanel(site, runs, RecoveryInspection::inspect);
-      first.close();
-      panel[0] = new RecoveryPanel(site, runs, RecoveryInspection::inspect);
-      var details = (JTextArea) named(panel[0], "recoveryRunDetails");
-      assertTrue(details.getText().contains("Running"));
-      details
-          .getDocument()
-          .addDocumentListener(
-              new DocumentListener() {
-                public void insertUpdate(DocumentEvent e) {
-                  if (details.getText().contains("Saved local results read at"))
-                    rendered.countDown();
-                }
+  private static final class StagedRefusal implements MutationRuns.Command {
+    private final CountDownLatch started = new CountDownLatch(1);
+    private final CountDownLatch release = new CountDownLatch(1);
+    private final AtomicBoolean cancelled = new AtomicBoolean();
 
-                public void removeUpdate(DocumentEvent e) {}
+    public ProcessRunner.Result run(Invocation invocation) {
+      started.countDown();
+      try {
+        release.await();
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+      }
+      return new ProcessRunner.Nonzero(
+          1, stagedRefusal(), "private credential", ProcessLifecycleFixtures.exited());
+    }
 
-                public void changedUpdate(DocumentEvent e) {}
-              });
-    });
-    assertFalse(cancelled.get());
+    public void cancel() {
+      cancelled.set(true);
+    }
+  }
+
+  private static void changingSelectionRejectsInspection(Path site, MutationRuns runs)
+      throws Exception {
     var inspectionStarted = new CountDownLatch(1);
     var inspectionRelease = new CountDownLatch(1);
     var inspectionFinished = new CountDownLatch(1);
-    var selectionPanel = new RecoveryPanel[1];
-    SwingUtilities.invokeAndWait(() -> {
-      selectionPanel[0] =
-          new RecoveryPanel(
-              site,
-              runs,
-              path -> {
-                inspectionStarted.countDown();
-                while (true) {
-                  try {
-                    inspectionRelease.await();
-                    break;
-                  } catch (InterruptedException ignored) {
+    var panel =
+        onEdt(() ->
+            new RecoveryPanel(
+                site,
+                runs,
+                path -> {
+                  inspectionStarted.countDown();
+                  // Simulate a read that returns even after the selection cancels it.
+                  while (inspectionRelease.getCount() != 0) {
+                    try {
+                      inspectionRelease.await();
+                    } catch (InterruptedException ignored) {
+                    }
                   }
-                }
-                try {
-                  return RecoveryInspection.inspect(path);
-                } finally {
-                  inspectionFinished.countDown();
-                }
-              });
-      ((JButton) named(selectionPanel[0], "recoveryInspect")).doClick();
-    });
-    assertTrue(inspectionStarted.await(5, TimeUnit.SECONDS));
-    SwingUtilities.invokeAndWait(() ->
-        ((javax.swing.JList<?>) named(selectionPanel[0], "recoveryHistory")).clearSelection());
-    inspectionRelease.countDown();
-    assertTrue(inspectionFinished.await(5, TimeUnit.SECONDS));
-    SwingUtilities.invokeAndWait(() -> {
-      assertTrue(
-          ((JTextArea) named(selectionPanel[0], "recoveryRecords"))
-              .getText()
-              .contains("selection changed"));
-      assertTrue(((JButton) named(selectionPanel[0], "recoveryInspect")).isEnabled());
-      selectionPanel[0].close();
-    });
-    release.countDown();
-    run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
-    assertTrue(rendered.await(5, TimeUnit.SECONDS));
-    SwingUtilities.invokeAndWait(() -> {
-      assertTrue(
-          ((JTextArea) named(panel[0], "recoveryRunDetails"))
-              .getText()
-              .contains("Saved local results read at"));
-      String text = ((JTextArea) named(panel[0], "recoveryRunDetails")).getText();
-      assertTrue(text.contains("Reported stage 1: receipt r-000000000001"));
-      assertTrue(text.contains("Finding code: AE6007"));
-      assertFalse(text.contains("private credential"));
-      assertFalse(text.contains("receipt null"));
-      panel[0].close();
-      var reopened = new RecoveryPanel(site, runs, RecoveryInspection::inspect);
-      assertTrue(
-          ((JTextArea) named(reopened, "recoveryRunDetails"))
-              .getText()
-              .contains("Finding code: AE6007"));
-      @SuppressWarnings("unchecked")
-      var history = (JList<MutationRuns.Run>) named(reopened, "recoveryHistory");
-      var row =
-          history
-              .getCellRenderer()
-              .getListCellRendererComponent(
-                  history, history.getModel().getElementAt(0), 0, false, false);
-      assertEquals(
-          "Apply p-49bcd844612d72ac | Reported refusal",
-          org.assemblyengine.studio.WorkspaceTestSupport.component(row, JLabel.class).getText());
+                  try {
+                    return RecoveryInspection.inspect(path);
+                  } finally {
+                    inspectionFinished.countDown();
+                  }
+                }));
+    try {
+      SwingUtilities.invokeAndWait(() -> ((JButton) named(panel, "recoveryInspect")).doClick());
+      assertTrue(inspectionStarted.await(5, TimeUnit.SECONDS), "Inspection did not start");
+      SwingUtilities.invokeAndWait(
+          () -> ((JList<?>) named(panel, "recoveryHistory")).clearSelection());
+      inspectionRelease.countDown();
+      assertTrue(inspectionFinished.await(5, TimeUnit.SECONDS), "Inspection did not finish");
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(
+            ((JTextArea) named(panel, "recoveryRecords")).getText().contains("selection changed"));
+        assertTrue(((JButton) named(panel, "recoveryInspect")).isEnabled());
+      });
+    } finally {
+      inspectionRelease.countDown();
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  private static JTextArea runDetails(RecoveryPanel panel) {
+    return (JTextArea) named(panel, "recoveryRunDetails");
+  }
+
+  private static void assertRefusalDetails(String text) {
+    assertTrue(text.contains("Saved local results read at"));
+    assertTrue(text.contains("Reported stage 1: receipt r-000000000001"));
+    assertTrue(text.contains("Finding code: AE6007"));
+    assertFalse(text.contains("private credential"));
+    assertFalse(text.contains("receipt null"));
+  }
+
+  private static void assertReopenedRefusal(Path site, MutationRuns runs) {
+    var reopened = new RecoveryPanel(site, runs, RecoveryInspection::inspect);
+    try {
+      assertTrue(runDetails(reopened).getText().contains("Finding code: AE6007"));
+      assertRetainedRefusalRow((JList<?>) named(reopened, "recoveryHistory"));
+    } finally {
       reopened.close();
-    });
-    assertFalse(cancelled.get());
+    }
+  }
+
+  private static <E> void assertRetainedRefusalRow(JList<E> history) {
+    var row =
+        history
+            .getCellRenderer()
+            .getListCellRendererComponent(
+                history, history.getModel().getElementAt(0), 0, false, false);
+    assertEquals(
+        "Apply p-49bcd844612d72ac | Reported refusal",
+        WorkspaceTestSupport.component(row, JLabel.class).getText());
   }
 
   @Test
