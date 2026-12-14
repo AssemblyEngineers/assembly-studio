@@ -12,11 +12,13 @@ import java.awt.image.BufferedImage;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
@@ -42,109 +44,7 @@ final class ServerBannersTest {
 
     for (var theme : Theme.values()) {
       var imagesRef = new AtomicReference<Map<String, BufferedImage>>();
-      SwingUtilities.invokeAndWait(() -> {
-        StudioTheme.install(theme);
-        var pausedCapture = new AtomicReference<LanguageServer.Diagnostic>();
-        var pausedPath =
-            "designs/"
-                + "unbroken-design-file-name-that-must-wrap-even-without-spaces-".repeat(5)
-                + "0123456789abcdefghijklmnopqrstuvwxyz.ae";
-        var diagnostic =
-            new LanguageServer.Diagnostic(
-                pausedPath, 41, 0, 1, 1, "AE1001", "Syntax", "parse", "Syntax error");
-        var paused =
-            banner(
-                LanguageServer.State.PAUSED, List.of(diagnostic), Optional.empty(), pausedCapture);
-        var locationText = pausedPath + ":42";
-        var location = findArea(paused, "Finding location");
-        var locationPane = findScrollPane(paused, "findingLocationScroll");
-        var goTo = findButton(paused, "Go to " + Path.of(pausedPath).getFileName() + ":42");
-        assertNotNull(location);
-        assertNotNull(locationPane);
-        assertNotNull(goTo);
-        assertEquals("Go to " + Path.of(pausedPath).getFileName() + ":42", goTo.getToolTipText());
-
-        var stderr =
-            IntStream.range(0, 19)
-                .mapToObj(line ->
-                    "could not load /very/long/unbroken/path/"
-                        + "stderr-segment-that-must-wrap-".repeat(5)
-                        + line
-                        + "-0123456789abcdefghijklmnopqrstuvwxyz.so")
-                .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
-        stderr.add("decoder reported <invalid> & unbound input");
-        stderr.add("last stderr line remains reachable");
-        var command =
-            "ae lsp --site /Volumes/work/"
-                + "very-long-command-site-path-segment-".repeat(4)
-                + "assembly-studio";
-        var cwd =
-            "/Volumes/work/"
-                + "very-long-working-directory-path-segment-".repeat(4)
-                + "assembly-studio";
-        var exit = new LanguageServer.Exit(command, cwd, 17, stderr);
-        var restarts = new int[1];
-        var stopped =
-            banner(
-                LanguageServer.State.STOPPED,
-                List.of(),
-                Optional.of(exit),
-                new AtomicReference<>(),
-                () -> restarts[0]++);
-        var detailsText = String.join("\n", stderr) + "\n\n" + command + " · in " + cwd;
-        var details = findArea(stopped, "Engine details");
-        var detailsPane = findScrollPane(stopped, "languageServiceDetailsScroll");
-        var restart = findButton(stopped, "Restart engine");
-        assertNotNull(details);
-        assertNotNull(detailsPane);
-        assertNotNull(restart);
-        var images = new LinkedHashMap<String, BufferedImage>();
-
-        for (var width : WIDTHS) {
-          verifyLayout(paused, width);
-          verifyArea(paused, location, locationText);
-          assertTrue(location.getWidth() <= locationPane.getViewport().getWidth());
-          assertTrue(
-              locationPane.getHeight()
-                  <= location.getFontMetrics(location.getFont()).getHeight() * 3);
-          var locationVertical = locationPane.getVerticalScrollBar();
-          assertTrue(locationVertical.getMaximum() > locationVertical.getVisibleAmount());
-          locationVertical.setValue(locationVertical.getMaximum());
-          assertEquals(
-              locationVertical.getMaximum(),
-              locationVertical.getValue() + locationVertical.getVisibleAmount());
-          assertBounds(paused, locationPane);
-          assertBounds(paused, goTo);
-          assertEquals(Buttons.Height.COMPACT.pixels(), goTo.getHeight());
-          if (width == 320) assertTrue(paused.getHeight() < width);
-          var pausedImage = capture(paused, width);
-          images.put("paused-" + width, pausedImage);
-
-          verifyLayout(stopped, width);
-          verifyArea(stopped, details, detailsText);
-          assertTrue(details.getWidth() <= detailsPane.getViewport().getWidth());
-          assertTrue(
-              detailsPane.getHeight() <= details.getFontMetrics(details.getFont()).getHeight() * 5);
-          var vertical = detailsPane.getVerticalScrollBar();
-          assertTrue(vertical.getMaximum() > vertical.getVisibleAmount());
-          vertical.setValue(vertical.getMaximum());
-          assertEquals(vertical.getMaximum(), vertical.getValue() + vertical.getVisibleAmount());
-          details.setCaretPosition(details.getDocument().getLength());
-          assertTrue(details.getCaretPosition() == details.getDocument().getLength());
-          assertBounds(stopped, restart);
-          assertEquals(Buttons.Height.COMPACT.pixels(), restart.getHeight());
-          assertBounds(stopped, detailsPane);
-          var stoppedImage = capture(stopped, width);
-          images.put("stopped-" + width, stoppedImage);
-        }
-
-        goTo.doClick();
-        assertEquals(diagnostic, pausedCapture.get());
-        restart.doClick();
-        assertEquals(1, restarts[0]);
-        imagesRef.set(images);
-      });
-
+      SwingUtilities.invokeAndWait(() -> imagesRef.set(verifyBanners(theme)));
       for (var state : List.of("paused", "stopped")) {
         for (var width : new int[] {320, 580, 1000}) {
           var image = imagesRef.get().get(state + "-" + width);
@@ -161,6 +61,122 @@ final class ServerBannersTest {
           assertTrue(Files.size(file) > 0);
         }
       }
+    }
+  }
+
+  private static Map<String, BufferedImage> verifyBanners(Theme theme) {
+    StudioTheme.install(theme);
+    var pausedCapture = new AtomicReference<LanguageServer.Diagnostic>();
+    var pausedPath =
+        "designs/"
+            + "unbroken-design-file-name-that-must-wrap-even-without-spaces-".repeat(5)
+            + "0123456789abcdefghijklmnopqrstuvwxyz.ae";
+    var diagnostic =
+        new LanguageServer.Diagnostic(
+            pausedPath, 41, 0, 1, 1, "AE1001", "Syntax", "parse", "Syntax error");
+    var pausedBanner =
+        banner(LanguageServer.State.PAUSED, List.of(diagnostic), Optional.empty(), pausedCapture);
+    var goToLabel = "Go to " + Path.of(pausedPath).getFileName() + ":42";
+    var paused =
+        new ScrollableBanner(
+            pausedBanner,
+            "Finding location",
+            "findingLocationScroll",
+            goToLabel,
+            pausedPath + ":42");
+    assertEquals(goToLabel, paused.action().getToolTipText());
+
+    var exit = longEngineExit();
+    var restarts = new int[1];
+    var stoppedBanner =
+        banner(
+            LanguageServer.State.STOPPED,
+            List.of(),
+            Optional.of(exit),
+            new AtomicReference<>(),
+            () -> restarts[0]++);
+    var stopped =
+        new ScrollableBanner(
+            stoppedBanner,
+            "Engine details",
+            "languageServiceDetailsScroll",
+            "Restart engine",
+            String.join("\n", exit.stderr()) + "\n\n" + exit.command() + " · in " + exit.cwd());
+
+    var images = new LinkedHashMap<String, BufferedImage>();
+    for (var width : WIDTHS) {
+      paused.verify(width, 3);
+      if (width == 320) assertTrue(pausedBanner.getHeight() < width);
+      images.put("paused-" + width, capture(pausedBanner, width));
+
+      stopped.verify(width, 5);
+      var details = stopped.text();
+      details.setCaretPosition(details.getDocument().getLength());
+      assertEquals(details.getDocument().getLength(), details.getCaretPosition());
+      images.put("stopped-" + width, capture(stoppedBanner, width));
+    }
+
+    paused.action().doClick();
+    assertEquals(diagnostic, pausedCapture.get());
+    stopped.action().doClick();
+    assertEquals(1, restarts[0]);
+    return images;
+  }
+
+  private static LanguageServer.Exit longEngineExit() {
+    var stderr =
+        IntStream.range(0, 19)
+            .mapToObj(line ->
+                "could not load /very/long/unbroken/path/"
+                    + "stderr-segment-that-must-wrap-".repeat(5)
+                    + line
+                    + "-0123456789abcdefghijklmnopqrstuvwxyz.so")
+            .collect(Collectors.toCollection(ArrayList::new));
+    stderr.add("decoder reported <invalid> & unbound input");
+    stderr.add("last stderr line remains reachable");
+    var command =
+        "ae lsp --site /Volumes/work/"
+            + "very-long-command-site-path-segment-".repeat(4)
+            + "assembly-studio";
+    var cwd =
+        "/Volumes/work/"
+            + "very-long-working-directory-path-segment-".repeat(4)
+            + "assembly-studio";
+    return new LanguageServer.Exit(command, cwd, 17, stderr);
+  }
+
+  private record ScrollableBanner(
+      Banner banner, JTextArea text, JScrollPane scroll, JButton action, String expectedText) {
+    ScrollableBanner(
+        Banner banner,
+        String areaName,
+        String scrollName,
+        String actionLabel,
+        String expectedText) {
+      this(
+          banner,
+          findArea(banner, areaName),
+          findScrollPane(banner, scrollName),
+          findButton(banner, actionLabel),
+          expectedText);
+      assertNotNull(text);
+      assertNotNull(scroll);
+      assertNotNull(action);
+    }
+
+    void verify(int width, int maxVisibleLines) {
+      verifyLayout(banner, width);
+      verifyArea(banner, text, expectedText);
+      assertTrue(text.getWidth() <= scroll.getViewport().getWidth());
+      assertTrue(
+          scroll.getHeight() <= text.getFontMetrics(text.getFont()).getHeight() * maxVisibleLines);
+      var vertical = scroll.getVerticalScrollBar();
+      assertTrue(vertical.getMaximum() > vertical.getVisibleAmount());
+      vertical.setValue(vertical.getMaximum());
+      assertEquals(vertical.getMaximum(), vertical.getValue() + vertical.getVisibleAmount());
+      assertBounds(banner, scroll);
+      assertBounds(banner, action);
+      assertEquals(Buttons.Height.COMPACT.pixels(), action.getHeight());
     }
   }
 

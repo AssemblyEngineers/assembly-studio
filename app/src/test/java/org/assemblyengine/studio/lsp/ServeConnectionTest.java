@@ -26,6 +26,86 @@ import org.junit.jupiter.api.io.TempDir;
 /// serve contract says it may.
 class ServeConnectionTest {
   private static final String FULL = "a".repeat(64);
+  private static final String WIRE =
+      """
+      import sys,json
+      from pathlib import Path
+      log=sys.argv[1]
+      def send(v):
+        b=json.dumps(v).encode(); sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b); sys.stdout.buffer.flush()
+      def recv():
+        h={}
+        while True:
+          l=sys.stdin.buffer.readline()
+          if not l: sys.stderr.write('stdin closed\\n'); sys.exit(0)
+          if l in (b'\\r\\n',b'\\n'): break
+          k,v=l.decode().split(':',1); h[k.lower()]=v.strip()
+        return json.loads(sys.stdin.buffer.read(int(h['content-length'])))
+      """;
+  private static final String HANDLERS =
+      """
+      ctx={'generation':0,'snapshot':None,'registry':None}
+      published=False
+      replay=False
+      versions={}
+      output_number=0
+      def outputs():
+        global output_number
+        output_number+=1
+        for name in ('.ae/jobs/serve-1/compile.json','.ae/scene/tiles/tile.json','.ae/studio/annotations.json'):
+          path=Path(name)
+          path.parent.mkdir(parents=True,exist_ok=True)
+          path.write_text(json.dumps({'output':output_number}))
+      def status(compile):
+        send({'jsonrpc':'2.0','method':'ae/status','params':{'compile':compile,'context':ctx['generation'],'versions':versions,'checks':[{'name':'source','state':'passed'},{'name':'world','state':'passed'}]}})
+      def error(i,code,message,data=None):
+        e={'code':code,'message':message}
+        if data is not None: e['data']=data
+        send({'jsonrpc':'2.0','id':i,'error':e})
+      while True:
+        m=recv(); method=m.get('method'); i=m.get('id'); p=m.get('params') or {}
+        with open(log,'a') as f: f.write(json.dumps(m)+'\\n')
+        if method=='initialize':
+          send({'jsonrpc':'2.0','id':i,'result':{'capabilities':{'positionEncoding':'utf-16','experimental':{'ae':{'protocol':1,'status':True,'serve':{'namespaces':['job','scene','tool','workspace'],'protocol':1}}}}}})
+        elif method=='ae/setContext':
+          if p.get('snapshot')=='dead':
+            error(i,-32803,'Context rejected',{'problems':[{'input':'snapshot','selector':'dead','cause':'no_stored_file','candidates':[]}]})
+          elif p.get('snapshot')=='a'*64 and Path('refuse-reselection').exists():
+            error(i,-32000,'Saved selection not available right now')
+          else:
+            for name in ('snapshot','registry'):
+              if name in p: ctx[name]=None if p[name] is None else {'selector':p[name].ljust(64,p[name][0]),'origin':'client'}
+            ctx['generation']+=1
+            send({'jsonrpc':'2.0','id':i,'result':ctx})
+        elif method=='ae/elements':
+          send({'jsonrpc':'2.0','id':i,'result':{'elements':[],'versions':versions if published else {},'stale':not published,'snapshot':'a'*64 if published else None}})
+        elif method=='test/published':
+          published=True
+          send({'jsonrpc':'2.0','method':'ae/status','params':{'compile':1,'context':ctx['generation'],'checks':[]}})
+          send({'jsonrpc':'2.0','id':i,'result':None})
+        elif method=='textDocument/didOpen':
+          document=p['textDocument']
+          versions[Path(document['uri']).name]=document['version']
+        elif method=='workspace/didChangeWatchedFiles' and replay:
+          outputs()
+          status(output_number+2)
+        elif method=='test/real-published':
+          replay=True
+          status(1)
+          published=True
+          outputs()
+          status(2)
+          send({'jsonrpc':'2.0','id':i,'result':None})
+        elif method=='test/emit':
+          send({'jsonrpc':'2.0','method':'ae/unknown/notification','params':{}})
+          send({'jsonrpc':'2.0','id':900,'method':'workspace/applyEdit','params':{}})
+          send({'jsonrpc':'2.0','method':p['kind'],'params':p['params']})
+          send({'jsonrpc':'2.0','id':i,'result':None})
+        elif method=='test/refuse': error(i,-32803,'Compile stopped',{'reason':'overflow'})
+        elif method=='shutdown': send({'jsonrpc':'2.0','id':i,'result':None})
+        elif method=='exit': sys.exit(0)
+      """;
+
   @RegisterExtension final FakeServers servers = new FakeServers();
   @TempDir Path dir;
   private Path script;
@@ -35,83 +115,7 @@ class ServeConnectionTest {
   void standIn() throws Exception {
     log = dir.resolve("received.jsonl");
     script = dir.resolve("serve.py");
-    Files.writeString(
-        script,
-        """
-        import sys,json
-        from pathlib import Path
-        log=sys.argv[1]
-        def send(v):
-          b=json.dumps(v).encode(); sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b); sys.stdout.buffer.flush()
-        def recv():
-          h={}
-          while True:
-            l=sys.stdin.buffer.readline()
-            if not l: sys.stderr.write('stdin closed\\n'); sys.exit(0)
-            if l in (b'\\r\\n',b'\\n'): break
-            k,v=l.decode().split(':',1); h[k.lower()]=v.strip()
-          return json.loads(sys.stdin.buffer.read(int(h['content-length'])))
-        ctx={'generation':0,'snapshot':None,'registry':None}
-        published=False
-        replay=False
-        versions={}
-        output_number=0
-        def outputs():
-          global output_number
-          output_number+=1
-          for name in ('.ae/jobs/serve-1/compile.json','.ae/scene/tiles/tile.json','.ae/studio/annotations.json'):
-            path=Path(name)
-            path.parent.mkdir(parents=True,exist_ok=True)
-            path.write_text(json.dumps({'output':output_number}))
-        def status(compile):
-          send({'jsonrpc':'2.0','method':'ae/status','params':{'compile':compile,'context':ctx['generation'],'versions':versions,'checks':[{'name':'source','state':'passed'},{'name':'world','state':'passed'}]}})
-        def error(i,code,message,data=None):
-          e={'code':code,'message':message}
-          if data is not None: e['data']=data
-          send({'jsonrpc':'2.0','id':i,'error':e})
-        while True:
-          m=recv(); method=m.get('method'); i=m.get('id'); p=m.get('params') or {}
-          with open(log,'a') as f: f.write(json.dumps(m)+'\\n')
-          if method=='initialize':
-            send({'jsonrpc':'2.0','id':i,'result':{'capabilities':{'positionEncoding':'utf-16','experimental':{'ae':{'protocol':1,'status':True,'serve':{'namespaces':['job','scene','tool','workspace'],'protocol':1}}}}}})
-          elif method=='ae/setContext':
-            if p.get('snapshot')=='dead':
-              error(i,-32803,'Context rejected',{'problems':[{'input':'snapshot','selector':'dead','cause':'no_stored_file','candidates':[]}]})
-            elif p.get('snapshot')=='a'*64 and Path('refuse-reselection').exists():
-              error(i,-32000,'Saved selection not available right now')
-            else:
-              for name in ('snapshot','registry'):
-                if name in p: ctx[name]=None if p[name] is None else {'selector':p[name].ljust(64,p[name][0]),'origin':'client'}
-              ctx['generation']+=1
-              send({'jsonrpc':'2.0','id':i,'result':ctx})
-          elif method=='ae/elements':
-            send({'jsonrpc':'2.0','id':i,'result':{'elements':[],'versions':versions if published else {},'stale':not published,'snapshot':'a'*64 if published else None}})
-          elif method=='test/published':
-            published=True
-            send({'jsonrpc':'2.0','method':'ae/status','params':{'compile':1,'context':ctx['generation'],'checks':[]}})
-            send({'jsonrpc':'2.0','id':i,'result':None})
-          elif method=='textDocument/didOpen':
-            document=p['textDocument']
-            versions[Path(document['uri']).name]=document['version']
-          elif method=='workspace/didChangeWatchedFiles' and replay:
-            outputs()
-            status(output_number+2)
-          elif method=='test/real-published':
-            replay=True
-            status(1)
-            published=True
-            outputs()
-            status(2)
-            send({'jsonrpc':'2.0','id':i,'result':None})
-          elif method=='test/emit':
-            send({'jsonrpc':'2.0','method':'ae/unknown/notification','params':{}})
-            send({'jsonrpc':'2.0','id':900,'method':'workspace/applyEdit','params':{}})
-            send({'jsonrpc':'2.0','method':p['kind'],'params':p['params']})
-            send({'jsonrpc':'2.0','id':i,'result':None})
-          elif method=='test/refuse': error(i,-32803,'Compile stopped',{'reason':'overflow'})
-          elif method=='shutdown': send({'jsonrpc':'2.0','id':i,'result':None})
-          elif method=='exit': sys.exit(0)
-        """);
+    Files.writeString(script, WIRE + HANDLERS);
   }
 
   private LiveLanguageServer connect() {

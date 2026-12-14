@@ -10,6 +10,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
@@ -212,65 +213,76 @@ public final class WorkspaceEngine implements EngineChoice {
         .whenComplete((result, failure) -> {
           try {
             foreground.execute(() -> {
-              if (discovery != attempt) return;
-              discovery = null;
-              searching = false;
+              if (!finishDiscovery(attempt)) return;
               if (failure == null && result.isPresent()) {
                 var located = result.orElseThrow();
-                var engine = located.engine();
-                if (chosen != null) {
-                  use(engine);
-                } else {
-                  current = engine;
-                  searchProblem = null;
-                  if (useDefault) {
-                    observePreferenceWrite(preferences.setEnginePathObserved(null));
-                  } else if (located.remembered() != null
-                      && !located.remembered().equals(engine.executable())
-                      && preferences
-                          .enginePath()
-                          .filter(located.remembered()::equals)
-                          .isPresent()) {
-                    // Migrate the existing override, but never turn a found default into
-                    // one.
-                    observePreferenceWrite(preferences.setEnginePathObserved(engine.executable()));
-                  }
-                  changed();
-                }
-                applied.accept(engine);
-              } else if (chosen != null) {
-                changed();
-                showRefusal(chosen, failure);
-              } else if (useDefault) {
-                String text =
-                    "Studio couldn’t find the default engine. Your chosen engine is still set.";
-                searchProblem =
-                    new Problem(
-                        text, null, null, "language.use-default-engine", "Use default engine");
-                changed();
-                report.accept(text);
+                applyDiscovered(located, chosen != null, useDefault);
+                applied.accept(located.engine());
               } else {
-                searchProblem =
-                    failure == null
-                        ? null
-                        : new Problem(
-                            "Studio couldn’t finish looking for the engine.",
-                            null,
-                            LanguageConnectionPanel.failureDetails(failure),
-                            "language.choose-engine",
-                            "Choose engine…");
-                changed();
-                if (searchProblem != null && settings == null)
-                  showChoiceProblem(searchProblem, this::choose);
+                reportDiscoveryFailure(chosen, useDefault, failure);
               }
             });
-          } catch (java.util.concurrent.RejectedExecutionException rejected) {
-            if (discovery == attempt) {
-              discovery = null;
-              searching = false;
-            }
+          } catch (RejectedExecutionException rejected) {
+            finishDiscovery(attempt);
           }
         });
+  }
+
+  private boolean finishDiscovery(BackgroundRead<Optional<Located>> attempt) {
+    // A cancelled read can finish after its replacement began, including during dispatch.
+    if (discovery != attempt) return false;
+    discovery = null;
+    searching = false;
+    return true;
+  }
+
+  private void applyDiscovered(Located located, boolean explicitlyChosen, boolean useDefault) {
+    var engine = located.engine();
+    if (explicitlyChosen) {
+      use(engine);
+      return;
+    }
+    current = engine;
+    searchProblem = null;
+    if (useDefault) {
+      observePreferenceWrite(preferences.setEnginePathObserved(null));
+    } else if (migratesOverride(located)) {
+      observePreferenceWrite(preferences.setEnginePathObserved(engine.executable()));
+    }
+    changed();
+  }
+
+  private boolean migratesOverride(Located located) {
+    // The lookup may have resolved an old override to a new path. Only migrate that same override.
+    var remembered = located.remembered();
+    return remembered != null
+        && !remembered.equals(located.engine().executable())
+        && preferences.enginePath().filter(remembered::equals).isPresent();
+  }
+
+  private void reportDiscoveryFailure(Path chosen, boolean useDefault, Throwable failure) {
+    if (chosen != null) {
+      changed();
+      showRefusal(chosen, failure);
+    } else if (useDefault) {
+      String text = "Studio couldn’t find the default engine. Your chosen engine is still set.";
+      searchProblem =
+          new Problem(text, null, null, "language.use-default-engine", "Use default engine");
+      changed();
+      report.accept(text);
+    } else {
+      searchProblem =
+          failure == null
+              ? null
+              : new Problem(
+                  "Studio couldn’t finish looking for the engine.",
+                  null,
+                  LanguageConnectionPanel.failureDetails(failure),
+                  "language.choose-engine",
+                  "Choose engine…");
+      changed();
+      if (searchProblem != null && settings == null) showChoiceProblem(searchProblem, this::choose);
+    }
   }
 
   private void showRefusal(Path chosen, Throwable failure) {
@@ -354,7 +366,7 @@ public final class WorkspaceEngine implements EngineChoice {
           try {
             foreground.execute(
                 () -> found.accept(failure == null ? result : Optional.<Engine>empty()));
-          } catch (java.util.concurrent.RejectedExecutionException closed) {
+          } catch (RejectedExecutionException closed) {
             // The window went away before the search ended.
           }
         });
@@ -381,7 +393,7 @@ public final class WorkspaceEngine implements EngineChoice {
               use(engine);
               done.accept(Optional.empty());
             });
-          } catch (java.util.concurrent.RejectedExecutionException closed) {
+          } catch (RejectedExecutionException closed) {
             // The window went away before the choice was checked.
           }
         });
@@ -394,13 +406,13 @@ public final class WorkspaceEngine implements EngineChoice {
           var result = EngineCheck.run(engine);
           try {
             foreground.execute(() -> done.accept(result));
-          } catch (java.util.concurrent.RejectedExecutionException closed) {
+          } catch (RejectedExecutionException closed) {
             // The window went away before the check ended.
           }
         };
     try {
       background.execute(run);
-    } catch (java.util.concurrent.RejectedExecutionException busy) {
+    } catch (RejectedExecutionException busy) {
       Thread.ofVirtual().name("studio-check-engine").start(run);
     }
   }

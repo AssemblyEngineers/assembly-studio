@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
@@ -26,6 +27,7 @@ import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.settings.StudioPreferences.SiteContext;
 
 /// Starts the language service for a site the user trusts, with nothing to set up.
 ///
@@ -39,6 +41,8 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 /// Everything here runs on the `foreground` executor, which is the event thread in the app. The
 /// file system runs on `background`.
 final class LanguageStartup {
+  private static final SiteContext NO_SELECTION = new SiteContext(null, null);
+
   /// How far the start has got, for the banner and the status bar.
   enum Phase {
     /// The site is not trusted, so nothing starts.
@@ -90,7 +94,7 @@ final class LanguageStartup {
   private volatile boolean savingPreferences;
   private volatile boolean applyingDefaults;
   private boolean defaultReadFailed;
-  private StudioPreferences.SiteContext failedDefaults;
+  private SiteContext failedDefaults;
   private volatile boolean nothingStored;
   private String snapshotSummary = "Date unavailable";
   private long snapshotRequest;
@@ -98,24 +102,35 @@ final class LanguageStartup {
   // the next connection itself, so choosing defaults again would race with that.
   private boolean observedContext;
   private long defaultsFor = -1;
-  private volatile BackgroundRead<StudioPreferences.SiteContext> defaultsRead;
+  private volatile BackgroundRead<SiteContext> defaultsRead;
   private BackgroundRead<String> snapshotRead;
   // The last context seen, so one that is only handed over again, as after a restart, is not news.
   private LanguageContext seen;
   // What a fetch stored and the service has not been told about yet. It waits here for a running
   // service, or for a choice of defaults already under way to finish.
-  private StudioPreferences.SiteContext fetched;
+  private FetchedInputs fetched = FetchedInputs.NONE;
   // Choices the user made that the engine has not answered yet. A fetch waits for them rather than
   // overrule one. Counted where the user's choices are sent, on the foreground, so nothing has to
   // be told apart from the requests this class sends itself.
   private int userRequests;
-  // A fetch the engine has been asked to use and has not answered for. The session still gives the
-  // files of before, and the fetch is no longer waiting, so without this there is a moment after
-  // a restart when neither says what the site is about to use.
-  private StudioPreferences.SiteContext sending;
+  // Track each input independently: two fetches can be in flight together and store different
+  // files. Only the newest request for an input can carry that input across a restart.
+  private SentInput sendingSnapshot;
+  private SentInput sendingRegistry;
   private WorkspaceEngine.Problem fetchedProblem;
   // The connection that refused the fetched files. Another engine has not refused them.
   private long fetchedProblemFor = -1;
+
+  private record SentInput(
+      String selector, long connection, CompletableFuture<LanguageContext> answer) {
+    boolean retired(long activeConnection) {
+      return connection != activeConnection;
+    }
+
+    String unaccepted() {
+      return answer.state() == Future.State.SUCCESS ? null : selector;
+    }
+  }
 
   LanguageStartup(
       Path site,
@@ -370,45 +385,58 @@ final class LanguageStartup {
   private void sessionChanged() {
     if (closed) return;
     var connection = session.connectionGeneration();
+    restoreInterruptedFetches(connection);
+    clearObsoleteProblems(connection);
+    var context = session.context();
+    if (context.isPresent()) {
+      acceptContext(context.orElseThrow());
+    } else if (needsDefaults(connection)) {
+      defaultsFor = connection;
+      chooseDefaults(connection);
+      return;
+    } else if (!observedContext) {
+      return;
+    }
+    // A restarted engine can refuse its inherited files. A waiting fetch can still be used.
+    if (!fetched.empty()) selectFetched();
+  }
+
+  private void clearObsoleteProblems(long connection) {
     if (fetchedProblem != null && fetchedProblemFor != connection) {
       fetchedProblem = null;
       changed();
     }
-    if (defaultsFor != connection) {
-      cancelDefaults();
-      applyingDefaults = false;
-      if (contextProblem != null) {
-        contextProblem = null;
-        defaultReadFailed = false;
-        failedDefaults = null;
-        changed();
-      }
+    if (defaultsFor == connection) return;
+    cancelDefaults();
+    applyingDefaults = false;
+    if (contextProblem != null) {
+      clearContextProblem();
+      changed();
     }
-    var context = session.context();
-    if (context.isPresent()) {
-      cancelDefaults();
-      observedContext = true;
-      if (nothingStored || contextProblem != null) {
-        nothingStored = false;
-        contextProblem = null;
-        defaultReadFailed = false;
-        failedDefaults = null;
-        changed();
-      }
-      noticed(context.get());
-      if (fetched != null) selectFetched();
-    } else if (!observedContext
+  }
+
+  private boolean needsDefaults(long connection) {
+    return !observedContext
+        && defaultsFor != connection
         && session.connected()
-        && (session.state() == LanguageServer.State.READY
-            || session.state() == LanguageServer.State.PAUSED)
-        && defaultsFor != connection) {
-      defaultsFor = connection;
-      chooseDefaults(defaultsFor);
-    } else if (observedContext && fetched != null) {
-      // A restarted engine that was refused the files the last one had has no context to hand
-      // over, so the fetch cannot wait for one.
-      selectFetched();
+        && EngineReadiness.accepts(session.state());
+  }
+
+  private void acceptContext(LanguageContext context) {
+    cancelDefaults();
+    observedContext = true;
+    if (nothingStored || contextProblem != null) {
+      nothingStored = false;
+      clearContextProblem();
+      changed();
     }
+    noticed(context);
+  }
+
+  private void clearContextProblem() {
+    contextProblem = null;
+    defaultReadFailed = false;
+    failedDefaults = null;
   }
 
   private void noticed(LanguageContext context) {
@@ -457,7 +485,7 @@ final class LanguageStartup {
                   pinned(registry, accepted.registry(), memory == null ? null : memory.registry()));
             }
             // A fetch that ended meanwhile waited for this answer, refused or not.
-            if (fetched != null) selectFetched();
+            if (!fetched.empty()) selectFetched();
           }
           settle.run();
         });
@@ -545,8 +573,8 @@ final class LanguageStartup {
         });
   }
 
-  private static StudioPreferences.SiteContext selection(LanguageContext context) {
-    return new StudioPreferences.SiteContext(
+  private static SiteContext selection(LanguageContext context) {
+    return new SiteContext(
         context.snapshot() == null ? null : context.snapshot().selector(),
         context.registry() == null ? null : context.registry().selector());
   }
@@ -585,15 +613,11 @@ final class LanguageStartup {
   /// @param registry the digest of the registry dump stored, or null when none was
   void fetched(String snapshot, String registry) {
     if (closed || snapshot == null && registry == null) return;
-    var earlier = fetched;
-    fetched =
-        new StudioPreferences.SiteContext(
-            snapshot != null ? snapshot : earlier == null ? null : earlier.snapshot(),
-            registry != null ? registry : earlier == null ? null : earlier.registry());
+    fetched = new FetchedInputs(snapshot, registry).over(fetched);
     selectFetched();
     // Left waiting for an engine, the fetch already changes what the site will use, which the
     // window says of its plans: there is no change of the session's to tell it.
-    if (fetched != null) changed();
+    if (!fetched.empty()) changed();
   }
 
   /// What the site uses once the fetch that waits for an engine is put to use, by the rule
@@ -608,27 +632,33 @@ final class LanguageStartup {
   /// @return the same with the fetched files in place. An input is null when it is not known: none
   ///   is chosen and the user remembered one, which the next engine uses only if it is still
   ///   stored.
-  StudioPreferences.SiteContext afterPendingFetch(StudioPreferences.SiteContext chosen) {
-    var wanted = fetched;
+  SiteContext afterPendingFetch(SiteContext chosen) {
     // One the engine is being asked for counts until it answers. A later fetch that waits is the
     // newer word for the inputs it stored.
-    if (wanted == null) wanted = sending;
-    else if (sending != null)
-      wanted =
-          new StudioPreferences.SiteContext(
-              wanted.snapshot() != null ? wanted.snapshot() : sending.snapshot(),
-              wanted.registry() != null ? wanted.registry() : sending.registry());
-    if (closed || wanted == null) return chosen;
-    var memory = preferences.siteContext(site).orElse(null);
-    return new StudioPreferences.SiteContext(
-        pending(wanted.snapshot(), memory == null ? null : memory.snapshot(), chosen.snapshot()),
-        pending(wanted.registry(), memory == null ? null : memory.registry(), chosen.registry()));
+    var inFlight =
+        new FetchedInputs(
+            sendingSnapshot == null ? null : sendingSnapshot.selector(),
+            sendingRegistry == null ? null : sendingRegistry.selector());
+    var wanted = fetched.over(inFlight);
+    if (closed || wanted.empty()) return chosen;
+    return wanted.projected(preferences.siteContext(site).orElse(NO_SELECTION), chosen);
   }
 
-  private static String pending(String fetched, String remembered, String current) {
-    if (fetched == null) return current;
-    if (current == null && remembered != null) return null;
-    return follow(fetched, remembered, current);
+  private void restoreInterruptedFetches(long connection) {
+    String snapshot = null;
+    if (sendingSnapshot != null && sendingSnapshot.retired(connection)) {
+      snapshot = sendingSnapshot.unaccepted();
+      sendingSnapshot = null;
+    }
+    String registry = null;
+    if (sendingRegistry != null && sendingRegistry.retired(connection)) {
+      registry = sendingRegistry.unaccepted();
+      sendingRegistry = null;
+    }
+    // Transfer ownership before sending to the new engine, even if the old completion is queued.
+    if (snapshot != null || registry != null) {
+      fetched = fetched.over(new FetchedInputs(snapshot, registry));
+    }
   }
 
   /// Puts to use what a finished **Fetch world** stored, which may be only the snapshot when the
@@ -648,9 +678,11 @@ final class LanguageStartup {
   }
 
   private void selectFetched() {
+    if (closed) return;
+    long connection = session.connectionGeneration();
+    restoreInterruptedFetches(connection);
     var wanted = fetched;
-    if (closed
-        || wanted == null
+    if (wanted.empty()
         || !session.connected()
         || !EngineReadiness.accepts(session.state())
         || applyingDefaults
@@ -658,7 +690,6 @@ final class LanguageStartup {
     var context = session.context();
     if (context.isEmpty() && !observedContext) {
       // Nothing is chosen yet, so choose again as opening the site does, with the fetch in view.
-      var connection = session.connectionGeneration();
       cancelDefaults();
       defaultsFor = connection;
       chooseDefaults(connection);
@@ -667,96 +698,77 @@ final class LanguageStartup {
     // A restarted engine is choosing again what the last one had. Its answer arrives with a change
     // of the session's, and this runs again then.
     if (context.isEmpty() && session.selectingSavedInputs()) return;
-    fetched = null;
-    var memory = preferences.siteContext(site).orElse(null);
-    var none = new StudioPreferences.SiteContext(null, null);
-    var inUse = context.map(LanguageStartup::selection).orElse(none);
-    // With nothing in use, the restarted engine refused the files the last one had or had none to
-    // choose. The fetch is used all the same. Only after a refusal is an input the fetch did not
-    // store asked for again, since with none to choose the session may still hold files of an
-    // earlier connection that the user has cleared since. The input the refusal names is left
-    // out, or the engine would refuse the fetched file along with it.
-    var base = inUse;
-    var refusal = context.isPresent() ? null : session.savedInputFailure().orElse(null);
-    if (refusal != null) {
-      var last = session.chosenContext().map(LanguageStartup::selection).orElse(none);
-      var refused = LanguageConnectionPanel.failedInput(refusal);
-      base =
-          new StudioPreferences.SiteContext(
-              "snapshot".equals(refused) ? null : last.snapshot(),
-              "registry".equals(refused) ? null : last.registry());
-    }
-    var snapshot =
-        wanted.snapshot() == null
-            ? base.snapshot()
-            : follow(
-                wanted.snapshot(), memory == null ? null : memory.snapshot(), inUse.snapshot());
-    var registry =
-        wanted.registry() == null
-            ? base.registry()
-            : follow(
-                wanted.registry(), memory == null ? null : memory.registry(), inUse.registry());
-    if (java.util.Objects.equals(snapshot, inUse.snapshot())
-        && java.util.Objects.equals(registry, inUse.registry())) return;
-    long connection = session.connectionGeneration();
-    sending = wanted;
-    // An input kept as it is is not sent, so a choice the user makes meanwhile is not undone.
-    session
-        .setContext(
-            java.util.Objects.equals(snapshot, inUse.snapshot())
-                ? LanguageContext.Change.KEEP
-                : change(snapshot),
-            java.util.Objects.equals(registry, inUse.registry())
-                ? LanguageContext.Change.KEEP
-                : change(registry))
-        .whenComplete((accepted, failure) -> finishFetched(connection, wanted, failure));
+    fetched = FetchedInputs.NONE;
+    var memory = preferences.siteContext(site).orElse(NO_SELECTION);
+    var inUse = context.map(LanguageStartup::selection).orElse(NO_SELECTION);
+    var fallback = context.isPresent() ? inUse : fallbackAfterRefusal();
+    var changes = wanted.changes(memory, inUse, fallback);
+    if (!changes.empty()) sendFetched(connection, wanted, changes);
   }
 
-  /// The file to use for one input after a fetch: the user's choice while it is the one in use,
-  /// otherwise the file fetched.
-  private static String follow(String fetched, String remembered, String current) {
-    if (remembered != null && remembered.equals(current)) return current;
-    return fetched;
+  private SiteContext fallbackAfterRefusal() {
+    // Inherited files are a fallback only after a refusal. Otherwise they may belong to a
+    // connection whose inputs the user already cleared. Exclude the refused input so it cannot
+    // cause the new request to fail again.
+    var refusal = session.savedInputFailure().orElse(null);
+    if (refusal == null) return NO_SELECTION;
+    var last = session.chosenContext().map(LanguageStartup::selection).orElse(NO_SELECTION);
+    var refused = LanguageConnectionPanel.failedInput(refusal);
+    return new SiteContext(
+        "snapshot".equals(refused) ? null : last.snapshot(),
+        "registry".equals(refused) ? null : last.registry());
+  }
+
+  private void sendFetched(long connection, FetchedInputs wanted, FetchedInputs.Changes changes) {
+    var answer = session.setContext(changes.snapshot(), changes.registry());
+    if (wanted.snapshot() != null) {
+      sendingSnapshot = new SentInput(wanted.snapshot(), connection, answer);
+    }
+    if (wanted.registry() != null) {
+      sendingRegistry = new SentInput(wanted.registry(), connection, answer);
+    }
+    answer.whenComplete((accepted, failure) -> finishFetched(connection, answer, failure));
   }
 
   private void finishFetched(
-      long connection, StudioPreferences.SiteContext wanted, Throwable failure) {
+      long connection, CompletableFuture<LanguageContext> answer, Throwable failure) {
     try {
       foreground.execute(() -> {
-        // Answered, or never to be: the session says what is in use from here, or the fetch
-        // waits again below.
-        boolean waited = sending == wanted;
-        if (waited) sending = null;
-        if (closed) return;
+        if (closed || connection != session.connectionGeneration()) return;
+        boolean waited = settleFetched(answer);
         if (failure == null) {
           if (waited) changed();
           return;
         }
-        if (connection != session.connectionGeneration()) {
-          // The engine restarted before it answered, so the fetch goes to the next one, unless
-          // a later fetch is already waiting for it.
-          if (fetched == null) fetched = wanted;
-          selectFetched();
-          return;
-        }
-        var input = LanguageConnectionPanel.failedInput(failure);
-        boolean registry = "registry".equals(input);
-        fetchedProblemFor = connection;
-        fetchedProblem =
-            new WorkspaceEngine.Problem(
-                input == null
-                    ? "Studio couldn’t show the fetched world snapshot."
-                    : LanguageConnectionPanel.describe(failure),
-                "The fetched files are saved. Choose one to use it.",
-                LanguageConnectionPanel.failureDetails(failure),
-                registry ? "engine.change-block-list" : "engine.change-snapshot",
-                Actions.get(registry ? "engine.change-block-list" : "engine.change-snapshot")
-                    .name());
-        changed();
+        reportFetchedFailure(connection, failure);
       });
     } catch (RejectedExecutionException rejected) {
       // The window is closing, so there is nobody to tell.
     }
+  }
+
+  private boolean settleFetched(CompletableFuture<LanguageContext> answer) {
+    boolean snapshotSettled = sendingSnapshot != null && sendingSnapshot.answer() == answer;
+    boolean registrySettled = sendingRegistry != null && sendingRegistry.answer() == answer;
+    if (snapshotSettled) sendingSnapshot = null;
+    if (registrySettled) sendingRegistry = null;
+    return snapshotSettled || registrySettled;
+  }
+
+  private void reportFetchedFailure(long connection, Throwable failure) {
+    var input = LanguageConnectionPanel.failedInput(failure);
+    var action = "registry".equals(input) ? "engine.change-block-list" : "engine.change-snapshot";
+    fetchedProblemFor = connection;
+    fetchedProblem =
+        new WorkspaceEngine.Problem(
+            input == null
+                ? "Studio couldn’t show the fetched world snapshot."
+                : LanguageConnectionPanel.describe(failure),
+            "The fetched files are saved. Choose one to use it.",
+            LanguageConnectionPanel.failureDetails(failure),
+            action,
+            Actions.get(action).name());
+    changed();
   }
 
   /// Chooses, for each input, the file remembered for this site if it is still stored, then the
@@ -770,15 +782,15 @@ final class LanguageStartup {
             () -> {
               var stored = StoredInputs.list(site);
               var memory = preferences.siteContext(site).orElse(null);
-              return new StudioPreferences.SiteContext(
+              return new SiteContext(
                   pick(
                       memory == null ? null : memory.snapshot(),
-                      wanted == null ? null : wanted.snapshot(),
+                      wanted.snapshot(),
                       stored.snapshots(),
                       stored.newestSnapshot()),
                   pick(
                       memory == null ? null : memory.registry(),
-                      wanted == null ? null : wanted.registry(),
+                      wanted.registry(),
                       stored.registries(),
                       stored.newestRegistry()));
             });
@@ -795,7 +807,7 @@ final class LanguageStartup {
               if (failure != null) {
                 reportDefaultsFailure(failure);
               } else {
-                if (fetched == wanted) fetched = null;
+                if (fetched == wanted) fetched = FetchedInputs.NONE;
                 applyDefaults(connection, selected.snapshot(), selected.registry());
               }
             });
@@ -847,7 +859,7 @@ final class LanguageStartup {
       changed();
       return;
     }
-    var selected = new StudioPreferences.SiteContext(snapshot, registry);
+    var selected = new SiteContext(snapshot, registry);
     applyingDefaults = true;
     if (contextProblem != null) changed();
     session
@@ -855,8 +867,7 @@ final class LanguageStartup {
         .whenComplete((accepted, failure) -> finishDefaults(connection, selected, failure));
   }
 
-  private void finishDefaults(
-      long connection, StudioPreferences.SiteContext selected, Throwable failure) {
+  private void finishDefaults(long connection, SiteContext selected, Throwable failure) {
     try {
       foreground.execute(() -> {
         if (closed || connection != session.connectionGeneration()) return;
@@ -883,7 +894,7 @@ final class LanguageStartup {
                   });
         }
         // A fetch that finished while these were sent waited for them.
-        if (fetched != null) selectFetched();
+        if (!fetched.empty()) selectFetched();
         changed();
       });
     } catch (RejectedExecutionException rejected) {
@@ -949,7 +960,7 @@ final class LanguageStartup {
       return false;
     if (session.selectingSavedInputs()) return true;
     // A restarted engine that was refused the last one's files has none until a fetch is chosen.
-    if (observedContext) return sending != null;
+    if (observedContext) return sendingSnapshot != null || sendingRegistry != null;
     return !nothingStored;
   }
 

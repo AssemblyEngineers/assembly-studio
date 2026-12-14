@@ -168,10 +168,19 @@ final class EnginePage {
   void refresh() {
     var engine = engines.current().orElse(null);
     boolean demo = context.demo();
-    var choice = demo ? "The demo uses recorded replies and runs no engine." : null;
-    var unavailable = choice != null ? choice : context.unavailableReason("language.choose-engine");
+    var unavailable =
+        demo
+            ? "The demo uses recorded replies and runs no engine."
+            : context.unavailableReason("language.choose-engine");
     choose.setEnabled(unavailable == null);
     choose.setToolTipText(unavailable);
+    refreshEngineState(engine, demo);
+    refreshAlternatives(engine, demo, unavailable);
+    refreshSaveProblem();
+    repaintPage();
+  }
+
+  private void refreshEngineState(Engine engine, boolean demo) {
     if (demo) {
       show(
           "Recorded engine replies",
@@ -182,38 +191,49 @@ final class EnginePage {
           null,
           null);
     } else if (engine == null) {
-      checked = null;
-      result = null;
-      check++;
-      show(
-          engines.searching() ? "Looking for the engine…" : "No engine chosen",
-          false,
-          null,
-          engines.searching() ? "Looking for the engine…" : "No engine yet.",
-          "text-secondary",
-          engines.searching() ? null : "Choose the ae program of an installed engine.",
-          null);
+      showNoEngine();
     } else if (!engine.equals(checked)) {
       result = null;
       showChecking(engine);
-      // A page nobody is looking at does not run the engine; it checks when it is attached.
-      if (attached) {
-        checked = engine;
-        long mine = ++check;
-        engines.check(
-            engine,
-            outcome -> {
-              if (mine != check || !attached) return;
-              result = outcome;
-              showResult(engine);
-              repaintPage();
-            });
-      }
+      checkEngine(engine);
     } else if (result != null) {
       showResult(engine);
     } else {
       showChecking(engine);
     }
+  }
+
+  private void showNoEngine() {
+    checked = null;
+    result = null;
+    check++;
+    boolean searching = engines.searching();
+    show(
+        searching ? "Looking for the engine…" : "No engine chosen",
+        false,
+        null,
+        searching ? "Looking for the engine…" : "No engine yet.",
+        "text-secondary",
+        searching ? null : "Choose the ae program of an installed engine.",
+        null);
+  }
+
+  private void checkEngine(Engine engine) {
+    // Only an attached page may run a check, and its result belongs to that engine and attachment.
+    if (!attached) return;
+    checked = engine;
+    long mine = ++check;
+    engines.check(
+        engine,
+        outcome -> {
+          if (mine != check || !attached) return;
+          result = outcome;
+          showResult(engine);
+          repaintPage();
+        });
+  }
+
+  private void refreshAlternatives(Engine engine, boolean demo, String unavailable) {
     var foundNow = found.filter(candidate -> !candidate.equals(engine));
     boolean overridesDefault = !demo && engines.hasEngineOverride();
     useDefault.setVisible(overridesDefault);
@@ -233,11 +253,13 @@ final class EnginePage {
                     .orElse(null));
     foundNote.setVisible(!demo && note != null);
     if (note != null) setText(foundNote, note);
+  }
+
+  private void refreshSaveProblem() {
     var saved = engines.saveProblem();
     saveProblem.setVisible(saved.isPresent());
     retrySave.setVisible(saved.isPresent());
     saved.ifPresent(saveProblem::setText);
-    repaintPage();
   }
 
   private void showChecking(Engine engine) {

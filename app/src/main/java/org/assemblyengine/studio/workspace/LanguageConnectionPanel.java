@@ -205,15 +205,35 @@ final class LanguageConnectionPanel extends DialogScaffold {
     this.assets = assets;
     this.trust = trust;
     this.actions = actions;
+    var change = prepareEngineField();
+    var chooseArchive = prepareArchiveField();
+    prepareDetails();
+    prepareIntroduction();
+
+    selectionRow = FormLayout.inline(selectionStatus, recoverSelection);
+    selectionRow.setName("languageSelectionRow");
+    contextControls = savedFileFields();
+    buildForm(change, chooseArchive);
+    bindActions();
+
+    unsubscribeActions =
+        actions == null ? () -> {} : actions.onAvailabilityChanged(this::updateState);
+    unsubscribe = session.onChange(() -> SwingUtilities.invokeLater(this::updateState));
+    unsubscribeEngine = engines.onChange(this::engineChanged);
+    updatePreview();
+    listStored();
+  }
+
+  private JButton prepareEngineField() {
     engineInUse.setName("languageEngine");
     engineInUse.getAccessibleContext().setAccessibleName("Engine in use");
-    snapshot.getAccessibleContext().setAccessibleName("World snapshot");
-    registry.getAccessibleContext().setAccessibleName("Block list");
-    fill(snapshot, List.of());
-    fill(registry, List.of());
     var change = Buttons.secondary(Actions.get("engine.settings").name());
     change.putClientProperty("studio.actionId", "engine.settings");
     change.addActionListener(event -> changeInSettings());
+    return change;
+  }
+
+  private JButton prepareArchiveField() {
     archive.setEditable(false);
     archive.setName("engineAssetArchive");
     archive.getAccessibleContext().setAccessibleName("Asset archive");
@@ -229,24 +249,32 @@ final class LanguageConnectionPanel extends DialogScaffold {
       updateArchive();
     });
     updateArchive();
+    return chooseArchive;
+  }
+
+  private void prepareDetails() {
     engineCommand.withDetails("Full arguments and environment");
     engineCommand.area().getAccessibleContext().setAccessibleName("Engine command");
     engineCommand.details().getAccessibleContext().setAccessibleName("Engine command preview");
     retryChecks.putClientProperty("studio.actionId", "language.retry-design-checks");
     retryChecks.addActionListener(event -> session.retryDesignChecks());
-    recoverSelection.addActionListener(event -> {
-      var failure = selectionFailure();
-      if (failure == null) return;
-      var input = failedInput(failure);
-      if (input != null) {
-        focusInput("registry".equals(input) ? Input.BLOCK_LIST : Input.WORLD_SNAPSHOT);
-      } else if (contextFailure != null) {
-        retrySelection();
-      } else {
-        session.retrySavedInputs();
-      }
-    });
+    recoverSelection.addActionListener(event -> recoverSelection());
+  }
 
+  private void recoverSelection() {
+    var failure = selectionFailure();
+    if (failure == null) return;
+    var input = failedInput(failure);
+    if (input != null) {
+      focusInput("registry".equals(input) ? Input.BLOCK_LIST : Input.WORLD_SNAPSHOT);
+    } else if (contextFailure != null) {
+      retrySelection();
+    } else {
+      session.retrySavedInputs();
+    }
+  }
+
+  private void prepareIntroduction() {
     intro(
         "The engine checks designs and builds the preview. It receives unsaved edits and "
             + "can run code from this site's extensions. Trust only engines and sites you know.");
@@ -255,20 +283,24 @@ final class LanguageConnectionPanel extends DialogScaffold {
     // Assistive tools set an area's text without asking whether it is editable, so the document
     // refuses every change as well.
     ((AbstractDocument) about.getDocument()).setDocumentFilter(new Frozen());
+  }
 
-    fetchWorld.putClientProperty("studio.actionId", "server.fetch-world");
-    if (actions != null) fetchWorld.addActionListener(event -> actions.run("server.fetch-world"));
-    fetchWorld.setVisible(actions != null);
+  private FormLayout.Form savedFileFields() {
+    snapshot.getAccessibleContext().setAccessibleName("World snapshot");
+    registry.getAccessibleContext().setAccessibleName("Block list");
+    fill(snapshot, List.of());
+    fill(registry, List.of());
     // The filler keeps Use selected files aligned with the dialog's right edge.
-    selectionRow = FormLayout.inline(selectionStatus, recoverSelection);
-    selectionRow.setName("languageSelectionRow");
     var filler = new StudioPanel();
     filler.setOpaque(false);
-    contextControls =
-        FormLayout.form()
-            .field("World snapshot", snapshot)
-            .field("Block list", registry)
-            .full(FormLayout.inline(filler, setContext));
+    return FormLayout.form()
+        .field("World snapshot", snapshot)
+        .field("Block list", registry)
+        .full(FormLayout.inline(filler, setContext));
+  }
+
+  private void buildForm(JButton change, JButton chooseArchive) {
+    fetchWorld.setVisible(actions != null);
     var form =
         FormLayout.form()
             .field("Engine in use", FormLayout.inline(engineInUse, change))
@@ -295,7 +327,11 @@ final class LanguageConnectionPanel extends DialogScaffold {
     startReason.setName("languageEngineStartReason");
     body(form);
     acknowledgement(startReason);
+  }
 
+  private void bindActions() {
+    fetchWorld.putClientProperty("studio.actionId", "server.fetch-world");
+    if (actions != null) fetchWorld.addActionListener(event -> actions.run("server.fetch-world"));
     trustSite.addActionListener(event -> {
       if (actions != null) actions.run("language.trust");
       else trust.request().run();
@@ -322,12 +358,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
       else connect();
     });
     restart.putClientProperty("studio.actionId", "language.restart");
-    unsubscribeActions =
-        actions == null ? () -> {} : actions.onAvailabilityChanged(this::updateState);
-    unsubscribe = session.onChange(() -> SwingUtilities.invokeLater(this::updateState));
-    unsubscribeEngine = engines.onChange(this::engineChanged);
-    updatePreview();
-    listStored();
+    refreshStored.putClientProperty("studio.actionId", "language.refresh-saved-files");
   }
 
   private void updateArchive() {
@@ -635,43 +666,48 @@ final class LanguageConnectionPanel extends DialogScaffold {
   private void updateState() {
     if (closed) return;
     boolean connected = session.connected();
-    boolean canStop = connected && session.state() != LanguageServer.State.STOPPED;
+    var state = session.state();
+    updateConnectionActions(connected, state);
+    updateSavedFiles(EngineReadiness.accepts(state));
+    updateSelectionRecovery();
+    updateEngineStatus(connected, state);
+    showCommand(connected);
+    showPhase(phase(connected, state));
+    fit();
+  }
+
+  private void updateConnectionActions(boolean connected, LanguageServer.State state) {
+    boolean canStop = connected && state != LanguageServer.State.STOPPED;
     disconnect.setVisible(canStop);
     unavailable(disconnect, canStop ? null : "The engine is not running.");
+    boolean trusted = trust.trusted().getAsBoolean();
     String restartReason =
-        !trust.trusted().getAsBoolean()
+        !trusted
             ? "Trust this site before restarting the engine."
             : session.command().isEmpty() ? "Start the engine first." : null;
     restart.setVisible(connected && restartReason == null);
     unavailable(restart, restartReason);
-    trustSite.setVisible(!trust.trusted().getAsBoolean());
+    trustSite.setVisible(!trusted);
     if (actions != null) {
       var reason = actions.unavailableReason("server.fetch-world");
       fetchWorld.setEnabled(reason == null);
       fetchWorld.setToolTipText(reason);
     }
-    boolean running =
-        session.state() == LanguageServer.State.READY
-            || session.state() == LanguageServer.State.PAUSED;
+  }
+
+  private void updateSavedFiles(boolean running) {
     String inputReason =
         !running
             ? "Start the engine to choose saved files."
             : applyingInputsOn >= 0 ? "Wait for the engine to accept the selected files." : null;
-    var snapshotChoice = (Choice) snapshot.getSelectedItem();
-    var registryChoice = (Choice) registry.getSelectedItem();
-    boolean unchanged =
-        snapshotChoice == null
-            || registryChoice == null
-            || snapshotChoice == KEEP && registryChoice == KEEP;
     contextControls.setVisible(running);
     unavailable(
         setContext,
         inputReason != null
             ? inputReason
-            : unchanged ? "Choose a world snapshot or block list to change." : null);
+            : hasInputChange() ? null : "Choose a world snapshot or block list to change.");
     refreshStored.setText(storedFailure != null ? "Retry" : "Refresh list");
     refreshStored.setVisible(running || storedFailure != null);
-    refreshStored.putClientProperty("studio.actionId", "language.refresh-saved-files");
     unavailable(refreshStored, listingStored ? "Wait for the list to finish loading." : null);
     for (var chooser : List.of(snapshot, registry)) {
       chooser.setEnabled(inputReason == null);
@@ -687,6 +723,17 @@ final class LanguageConnectionPanel extends DialogScaffold {
         storedDetails,
         "savedWorldListDetails",
         storedFailure == null ? null : failureDetails(storedFailure));
+  }
+
+  private boolean hasInputChange() {
+    var snapshotChoice = snapshot.getSelectedItem();
+    var registryChoice = registry.getSelectedItem();
+    return snapshotChoice != null
+        && registryChoice != null
+        && (snapshotChoice != KEEP || registryChoice != KEEP);
+  }
+
+  private void updateSelectionRecovery() {
     var failure = selectionFailure();
     if (failure == null) {
       selectionRow.setVisible(false);
@@ -716,33 +763,31 @@ final class LanguageConnectionPanel extends DialogScaffold {
               ? canApplyInputs()
               : contextFailure != null ? canRetrySelection() : session.canRetrySavedInputs());
     }
+  }
+
+  private void updateEngineStatus(boolean connected, LanguageServer.State state) {
     retryChecks.setVisible(session.canRetryDesignChecks());
-    var notice = session.notice();
-    String state =
-        notice.orElseGet(() ->
-            connected
-                ? switch (session.state()) {
-                  case READY -> "";
-                  case PAUSED -> "Design checks are paused.";
-                  case RELOADING ->
-                      session.startingSlowly()
-                          ? DesignState.SLOW_ENGINE_START + "."
-                          : EngineReadiness.STARTING;
-                  case UNAVAILABLE -> "The engine is starting.";
-                  case STOPPED -> "The engine stopped.";
-                }
-                : "The engine is stopped.");
-    say(status, state);
-    status.setVisible(!state.isEmpty());
+    var message = session.notice().orElseGet(() -> engineStatus(connected, state));
+    say(status, message);
+    status.setVisible(!message.isEmpty());
     unavailable(connect, executableProblem);
     say(startReason, executableProblem == null ? "" : executableProblem);
     startReason.setVisible(!connected && executableProblem != null);
     var engineOutput = session.exit().map(exit -> String.join("\n", exit.stderr())).orElse(null);
     showDetails(
         engineDetails, "engineProblemDetails", session.noticeDetails().orElse(engineOutput));
-    showCommand(connected);
-    showPhase(phase(session.connected(), session.state()));
-    fit();
+  }
+
+  private String engineStatus(boolean connected, LanguageServer.State state) {
+    if (!connected) return "The engine is stopped.";
+    return switch (state) {
+      case READY -> "";
+      case PAUSED -> "Design checks are paused.";
+      case RELOADING ->
+          session.startingSlowly() ? DesignState.SLOW_ENGINE_START + "." : EngineReadiness.STARTING;
+      case UNAVAILABLE -> EngineReadiness.STARTING;
+      case STOPPED -> "The engine stopped.";
+    };
   }
 
   private static void unavailable(JButton button, String reason) {

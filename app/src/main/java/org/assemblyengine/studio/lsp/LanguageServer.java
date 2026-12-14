@@ -380,14 +380,22 @@ public interface LanguageServer extends AutoCloseable {
       String literal = choiceSource.literal();
       int at = sourceOffset(text, line, start, end);
       if (at < 0 || literal.length() != end - start || !text.startsWith(literal, at)) return false;
-      int cursor = at - 1;
-      while (cursor >= 0 && Character.isWhitespace(text.charAt(cursor))) cursor--;
-      if (cursor < 0 || text.charAt(cursor--) != '=') return false;
-      while (cursor >= 0 && Character.isWhitespace(text.charAt(cursor))) cursor--;
-      int key = cursor + 1 - member.length();
+      return assignedTo(text, member, at);
+    }
+
+    private static boolean assignedTo(String text, String member, int valueOffset) {
+      int equals = previousNonWhitespace(text, valueOffset);
+      if (equals < 0 || text.charAt(equals) != '=') return false;
+      int key = previousNonWhitespace(text, equals) + 1 - member.length();
       return key >= 0
           && text.startsWith(member, key)
           && (key == 0 || !Character.isJavaIdentifierPart(text.charAt(key - 1)));
+    }
+
+    private static int previousNonWhitespace(String text, int offset) {
+      int cursor = offset - 1;
+      while (cursor >= 0 && Character.isWhitespace(text.charAt(cursor))) cursor--;
+      return cursor;
     }
 
     /// Whether the severity is the LSP error level, 1.

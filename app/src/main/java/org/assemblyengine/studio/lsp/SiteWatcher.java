@@ -76,42 +76,61 @@ public final class SiteWatcher implements AutoCloseable {
         var key = service.take();
         var dir = directories.get(key);
         if (dir == null) continue;
-        var batch = new ArrayList<Map<String, Object>>();
-        boolean lost = false;
-        boolean namespaceChanged = false;
-        for (var event : key.pollEvents()) {
-          if (event.kind() == StandardWatchEventKinds.OVERFLOW) {
-            lost = true;
-            continue;
-          }
-          Path file = dir.resolve((Path) event.context());
-          if (file.startsWith(cwd)) {
-            var relative = cwd.relativize(file);
-            if (SitePath.caseVariant(relative)) {
-              int namespaceDepth = relative.startsWith("data") ? 2 : 1;
-              namespaceChanged |= relative.getNameCount() == namespaceDepth;
-              continue;
-            }
-          }
-          if (folderEvent(event.kind(), file)) continue;
-          int type =
-              event.kind() == StandardWatchEventKinds.ENTRY_CREATE
-                  ? 1
-                  : event.kind() == StandardWatchEventKinds.ENTRY_DELETE ? 3 : 2;
-          if (relevant(file) || watchWorkspaceFiles && workspaceFile(file))
-            batch.add(Map.of("uri", file.toUri().toString(), "type", type));
-        }
+        var batch = collect(dir, key.pollEvents());
         if (!key.reset()) directories.remove(key);
         registerExternalComponents(service, directories);
-        if (lost) overflow.run();
-        if (namespaceChanged) changes.accept(List.of());
-        if (!batch.isEmpty()) changes.accept(List.copyOf(batch));
+        publish(batch);
       }
     } catch (ClosedWatchServiceException ignored) {
     } catch (IOException | InterruptedException | RuntimeException e) {
       if (e instanceof InterruptedException) Thread.currentThread().interrupt();
       failure.accept(e);
     }
+  }
+
+  private record Batch(
+      boolean lostEvents, boolean namespaceChanged, List<Map<String, Object>> files) {}
+
+  private Batch collect(Path directory, List<WatchEvent<?>> events) throws IOException {
+    var files = new ArrayList<Map<String, Object>>();
+    boolean lostEvents = false;
+    boolean namespaceChanged = false;
+    for (var event : events) {
+      var kind = event.kind();
+      if (kind == StandardWatchEventKinds.OVERFLOW) {
+        lostEvents = true;
+        continue;
+      }
+      var file = directory.resolve((Path) event.context());
+      var relative = file.startsWith(cwd) ? cwd.relativize(file) : null;
+      if (relative != null && SitePath.caseVariant(relative)) {
+        namespaceChanged |= namespaceRoot(relative);
+        continue;
+      }
+      if (folderEvent(kind, file)) continue;
+      if (relevant(file) || watchWorkspaceFiles && workspaceFile(file)) {
+        files.add(Map.of("uri", file.toUri().toString(), "type", changeType(kind)));
+      }
+    }
+    return new Batch(lostEvents, namespaceChanged, files);
+  }
+
+  private static boolean namespaceRoot(Path relative) {
+    return relative.getNameCount() == (relative.startsWith("data") ? 2 : 1);
+  }
+
+  // These are LSP FileChangeType values, independent of the watch service's event kinds.
+  private static int changeType(WatchEvent.Kind<?> kind) {
+    if (kind == StandardWatchEventKinds.ENTRY_CREATE) return 1;
+    if (kind == StandardWatchEventKinds.ENTRY_DELETE) return 3;
+    return 2;
+  }
+
+  private void publish(Batch batch) {
+    // Invalidate before reporting specific files so callers can re-read incomplete state first.
+    if (batch.lostEvents()) overflow.run();
+    if (batch.namespaceChanged()) changes.accept(List.of());
+    if (!batch.files().isEmpty()) changes.accept(List.copyOf(batch.files()));
   }
 
   /// Follows an event about a folder, and says whether that is all there is to it.

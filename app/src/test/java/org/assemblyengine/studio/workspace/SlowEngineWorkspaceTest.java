@@ -83,65 +83,12 @@ class SlowEngineWorkspaceTest {
     try {
       stop = open(fixture, engine, "stop", clock);
       acknowledge = open(fixture, engine, "keep-waiting", clock);
-      var session = workspace.session();
       for (var each : List.of(workspace, stop, acknowledge)) await(each.session()::connected, 45);
-      assertEquals("Starting", edt(() -> engineState(settings)));
-      clock.advanceTo(Duration.ofSeconds(14));
-      assertFalse(session.startingSlowly(), "Slow before fifteen seconds");
-      clock.advanceTo(Duration.ofSeconds(15));
-      await(session::startingSlowly, 10);
-      long generation = session.connectionGeneration();
-      clock.advanceTo(Duration.ofSeconds(64));
-      assertTrue(session.startingSlowly());
-      assertEquals(LanguageServer.State.RELOADING, session.state());
-      assertEquals("Starting slowly", edt(() -> engineState(settings)));
-      ReviewScreenshotTest.shootEveryTheme(
-          "r9-engine-settings-starting-slowly", settings, new Dimension(640, 420));
-      var banner = workspace.view().editorPanel();
-      edt(() -> {
-        assertEquals("Keep waiting", assertButton(button(banner, "engine.keep-waiting")).getText());
-        assertEquals("Stop engine", assertButton(button(banner, "language.disconnect")).getText());
-        var preview = workspace.view().view3dPane();
-        assertNull(button(preview, "language.disconnect"));
-        assertNull(visibleNamed(preview, "previewUpdating"));
-        assertEquals(
-            "Engine is starting slowly",
-            ((AbstractButton) visibleNamed(workspace.view().statusBar(), "engineStatus"))
-                .getText());
-        return null;
-      });
-      ReviewScreenshotTest.shootEveryTheme("r8-engine-waiting", workspace.view(), WINDOW);
-      ReviewScreenshotTest.shootEveryTheme("r8-engine-waiting-compact", workspace.view(), COMPACT);
-      edt(() -> {
-        var link = assertButton(button(workspace.view().view3dPane(), "engine.details"));
-        assertEquals("Engine is starting slowly", link.getText());
-        assertTrue(
-            link.getWidth() >= link.getPreferredSize().width, "Compact preview clips the link");
-        return null;
-      });
+      long generation = verifySlowStart(workspace.session(), settings, clock);
+      verifyWaitingWorkspace(workspace);
       stopEngine(stop, clock);
       acknowledgeStart(acknowledge);
-
-      // Ninety seconds in, nothing has given up on the engine or asked the builder to act.
-      clock.advanceTo(Duration.ofSeconds(90));
-      assertTrue(session.startingSlowly());
-      assertEquals(LanguageServer.State.RELOADING, session.state());
-      assertEquals(generation, session.connectionGeneration());
-      Files.createFile(workspace.site().resolve("release-initialize"));
-
-      await(
-          () ->
-              session.designCurrent()
-                  && session.elements().stream().anyMatch(e -> e.name().equals("grade")),
-          90);
-      assertEquals(generation, session.connectionGeneration());
-      assertFalse(session.startingSlowly());
-      assertNull(edt(() -> button(banner, "engine.keep-waiting")));
-      assertEquals("Ready", edt(() -> engineState(settings)));
-      ReviewScreenshotTest.shootEveryTheme("r8-engine-ready", workspace.view(), WINDOW);
-      SwingUtilities.invokeAndWait(() -> workspace.view().run("language.disconnect"));
-      await(() -> !session.connected(), 10);
-      assertEquals("Stopped", edt(() -> engineState(settings)));
+      verifyReadyAfterNinetySeconds(workspace, settings, clock, generation);
     } finally {
       SwingUtilities.invokeAndWait(settings::removeNotify);
       try {
@@ -151,6 +98,75 @@ class SlowEngineWorkspaceTest {
         close(workspace, clock);
       }
     }
+  }
+
+  private static long verifySlowStart(
+      LanguageServerSession session, Component settings, ManualEngineTimer clock) throws Exception {
+    assertEquals("Starting", edt(() -> engineState(settings)));
+    clock.advanceTo(Duration.ofSeconds(14));
+    assertFalse(session.startingSlowly(), "Slow before fifteen seconds");
+    clock.advanceTo(Duration.ofSeconds(15));
+    await(session::startingSlowly, 10);
+    long generation = session.connectionGeneration();
+    clock.advanceTo(Duration.ofSeconds(64));
+    assertTrue(session.startingSlowly());
+    assertEquals(LanguageServer.State.RELOADING, session.state());
+    assertEquals("Starting slowly", edt(() -> engineState(settings)));
+    ReviewScreenshotTest.shootEveryTheme(
+        "r9-engine-settings-starting-slowly", settings, new Dimension(640, 420));
+    return generation;
+  }
+
+  private static void verifyWaitingWorkspace(Workspace workspace) throws Exception {
+    var view = workspace.view();
+    edt(() -> {
+      var banner = view.editorPanel();
+      assertEquals("Keep waiting", assertButton(button(banner, "engine.keep-waiting")).getText());
+      assertEquals("Stop engine", assertButton(button(banner, "language.disconnect")).getText());
+      var preview = view.view3dPane();
+      assertNull(button(preview, "language.disconnect"));
+      assertNull(visibleNamed(preview, "previewUpdating"));
+      assertEquals(
+          "Engine is starting slowly",
+          ((AbstractButton) visibleNamed(view.statusBar(), "engineStatus")).getText());
+      return null;
+    });
+    ReviewScreenshotTest.shootEveryTheme("r8-engine-waiting", view, WINDOW);
+    ReviewScreenshotTest.shootEveryTheme("r8-engine-waiting-compact", view, COMPACT);
+    edt(() -> {
+      var link = assertButton(button(view.view3dPane(), "engine.details"));
+      assertEquals("Engine is starting slowly", link.getText());
+      assertTrue(
+          link.getWidth() >= link.getPreferredSize().width, "Compact preview clips the link");
+      return null;
+    });
+  }
+
+  private static void verifyReadyAfterNinetySeconds(
+      Workspace workspace, Component settings, ManualEngineTimer clock, long generation)
+      throws Exception {
+    var session = workspace.session();
+    var view = workspace.view();
+    // Ninety seconds in, the same process can still finish starting without user action.
+    clock.advanceTo(Duration.ofSeconds(90));
+    assertTrue(session.startingSlowly());
+    assertEquals(LanguageServer.State.RELOADING, session.state());
+    assertEquals(generation, session.connectionGeneration());
+    Files.createFile(workspace.site().resolve("release-initialize"));
+
+    await(
+        () ->
+            session.designCurrent()
+                && session.elements().stream().anyMatch(e -> e.name().equals("grade")),
+        90);
+    assertEquals(generation, session.connectionGeneration());
+    assertFalse(session.startingSlowly());
+    assertNull(edt(() -> button(view.editorPanel(), "engine.keep-waiting")));
+    assertEquals("Ready", edt(() -> engineState(settings)));
+    ReviewScreenshotTest.shootEveryTheme("r8-engine-ready", view, WINDOW);
+    SwingUtilities.invokeAndWait(() -> view.run("language.disconnect"));
+    await(() -> !session.connected(), 10);
+    assertEquals("Stopped", edt(() -> engineState(settings)));
   }
 
   private Path slowProxy(Path ae) throws Exception {
