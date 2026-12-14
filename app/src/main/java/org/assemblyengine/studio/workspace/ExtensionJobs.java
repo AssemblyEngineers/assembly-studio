@@ -876,7 +876,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
       return switch (result.outcome()) {
         case DONE ->
             preview
-                ? "Opening the solve result for review."
+                ? "Solve complete."
                 : result.edit().isPresent()
                     ? "Studio requested a stop and didn’t open the solve result for review."
                     : noReview(result);

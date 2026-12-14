@@ -1,16 +1,24 @@
 package org.assemblyengine.studio;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.Point;
+import java.awt.Rectangle;
 import java.awt.event.FocusEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -19,21 +27,33 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Stream;
 import javax.imageio.ImageIO;
+import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JLayeredPane;
+import javax.swing.JList;
 import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
+import javax.swing.text.BadLocationException;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.HelpDialogs;
 import org.assemblyengine.studio.actions.SettingsDialog;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
+import org.assemblyengine.studio.forms.EarthworkFixture;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.lsp.LanguageServer.State;
 import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
 import org.assemblyengine.studio.shell.WelcomePanel;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.kit.ValueSource;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.assemblyengine.studio.workspace.WorkspaceView;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -82,107 +102,116 @@ class ScreenshotTest {
             screens ->
                 org.assemblyengine.studio.workspace.ElementInspectorTest.earthworkExample(state),
             0,
-            panel -> {
-              var form = (MemberForm) named(panel, "memberForm");
-              org.junit.jupiter.api.Assertions.assertNotNull(form, "Earthwork members loaded");
-              if (state.equals("inline")) {
-                for (String control : List.of("Area 1 Max X", "field-pads-0-level")) {
-                  var component = (JComponent) named(panel, control);
-                  org.junit.jupiter.api.Assertions.assertNotNull(component, control);
-                  assertTrue(component.getWidth() > 0, control);
-                }
-              } else if (state.equals("picker")) {
-                clickInspectorControl(panel, named(panel, "addSetting"));
-                layout(panel);
-                var list = (javax.swing.JList<?>) named(panel, "unsetSettings");
-                org.junit.jupiter.api.Assertions.assertEquals(13, list.getModel().getSize());
-                ((javax.swing.JTextField) named(panel, "settingSearch")).setText("must leave");
-                layout(panel);
-                org.junit.jupiter.api.Assertions.assertEquals(1, list.getModel().getSize());
-                var description = pickerDescription(list);
-                org.junit.jupiter.api.Assertions.assertEquals(
-                    org.assemblyengine.studio.forms.EarthworkFixture.KEEP_HELP,
-                    description.getText());
-                org.junit.jupiter.api.Assertions.assertEquals(145, description.getText().length());
-                try {
-                  var end = description.modelToView2D(description.getText().length());
-                  assertTrue(end.getMaxY() <= description.getHeight(), "The last word fits");
-                  assertTrue(end.getY() > 0, "The description wraps in the row");
-                } catch (javax.swing.text.BadLocationException impossible) {
-                  throw new AssertionError(impossible);
-                }
-              } else if (state.equals("override")) {
-                clickInspectorControl(panel, named(panel, "addSetting"));
-                ((javax.swing.JTextField) named(panel, "settingSearch")).setText("bench interval");
-                layout(panel);
-                verifyOverrideTag((javax.swing.JList<?>) named(panel, "unsetSettings"));
-              } else if (state.equals("empty")) {
-                var slope = (javax.swing.JTextField) named(panel, "field-cut_slope");
-                org.junit.jupiter.api.Assertions.assertEquals(
-                    "1/4", slope.getText(), "The default is shown in the field.");
-              } else if (state.equals("locked")) {
-                org.junit.jupiter.api.Assertions.assertNull(named(panel, "pick-pads-0"));
-              } else if (state.equals("help")) {
-                var pointX = (JComponent) named(panel, "Points Point 1 X");
-                org.junit.jupiter.api.Assertions.assertNotNull(pointX);
-                layout(panel);
-                assertTrue(pointX.getWidth() > 0, "Point coordinates are inline");
-                var hint = (javax.swing.JTextArea) named(panel, "inspectorSettingHelp");
-                var row = named(panel, "shape-points--1-null");
-                layout(panel);
-                var before = hint.getBounds();
-                row.dispatchEvent(
-                    new java.awt.event.MouseEvent(
-                        row, java.awt.event.MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false));
-                layout(panel);
-                org.junit.jupiter.api.Assertions.assertEquals(
-                    before, hint.getBounds(), "Hover must not move the form");
-                org.junit.jupiter.api.Assertions.assertEquals(
-                    org.assemblyengine.studio.forms.EarthworkFixture.POINTS_HELP, hint.getText());
-                org.junit.jupiter.api.Assertions.assertEquals(
-                    hint.getText(), hint.getToolTipText());
-              } else if (state.equals("hover") || state.equals("focus")) {
-                var pad = named(panel, "shape-pads-0-box");
-                if (state.equals("hover"))
-                  pad.dispatchEvent(
-                      new java.awt.event.MouseEvent(
-                          pad, java.awt.event.MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false));
-                else
-                  for (var listener : pad.getFocusListeners())
-                    listener.focusGained(new FocusEvent(pad, FocusEvent.FOCUS_GAINED));
-              } else {
-                layout(panel);
-                var slope = named(panel, "field-cut_slope");
-                var limit = (JComponent) named(panel, "field-max_change");
-                var lastRowControl = named(panel, "field-pads-0-level");
-                int sx = SwingUtilities.convertPoint(slope, 0, 0, panel).x;
-                int lx = SwingUtilities.convertPoint(limit, 0, 0, panel).x;
-                int end =
-                    SwingUtilities.convertPoint(lastRowControl, lastRowControl.getWidth(), 0, panel)
-                        .x;
-                assertTrue(
-                    end <= panel.getWidth(), "The dock keeps the last coordinate field visible");
-                if (size.width == 420) assertTrue(sx < end && lx < end, "Docked groups stack");
-                else assertTrue(end < lx && lx < sx, "Wide groups flow across three columns");
-                if (state.equals("summary")) {
-                  for (String control : List.of("add-areas", "add-pads", "field-pads-0-level")) {
-                    var component = (JComponent) named(panel, control);
-                    assertTrue(component != null, control);
-                    assertTrue(component.getWidth() > 0, control);
-                    assertTrue(component.getWidth() >= component.getPreferredSize().width, control);
-                  }
-                  var earthworks =
-                      (JComponent) named(panel, "extension-inspector-earthworks-form-fixture");
-                  assertTrue(earthworks.getVisibleRect().height >= earthworks.getHeight());
-                  var name = named(panel, "inspectorElementName");
-                  assertTrue(
-                      name.getWidth() >= name.getPreferredSize().width, "The name fits the dock");
-                }
-              }
-            },
+            panel -> prepareEarthworkForm(panel, state, size.width),
             size);
       }
     }
+  }
+
+  private static void prepareEarthworkForm(JComponent panel, String state, int width) {
+    assertInstanceOf(MemberForm.class, named(panel, "memberForm"), "Earthwork members loaded");
+    switch (state) {
+      case "inline" -> assertInlineCoordinates(panel);
+      case "picker" -> checkLongPickerDescription(panel);
+      case "override" -> {
+        clickInspectorControl(panel, named(panel, "addSetting"));
+        ((JTextField) named(panel, "settingSearch")).setText("bench interval");
+        layout(panel);
+        verifyOverrideTag((JList<?>) named(panel, "unsetSettings"));
+      }
+      case "empty" -> {
+        var slope = (JTextField) named(panel, "field-cut_slope");
+        assertEquals("1/4", slope.getText(), "The default is shown in the field.");
+      }
+      case "locked" -> assertNull(named(panel, "pick-pads-0"));
+      case "help" -> checkPointHelpOnHover(panel);
+      case "hover" -> hover(named(panel, "shape-pads-0-box"));
+      case "focus" -> {
+        var pad = named(panel, "shape-pads-0-box");
+        for (var listener : pad.getFocusListeners())
+          listener.focusGained(new FocusEvent(pad, FocusEvent.FOCUS_GAINED));
+      }
+      case "summary" -> {
+        assertEarthworkColumns(panel, width);
+        assertSummaryControlsFit(panel);
+      }
+      default -> throw new AssertionError("Unknown inspector state: " + state);
+    }
+  }
+
+  private static void assertInlineCoordinates(JComponent panel) {
+    for (String control : List.of("Area 1 Max X", "field-pads-0-level")) {
+      var component = (JComponent) named(panel, control);
+      assertNotNull(component, control);
+      assertTrue(component.getWidth() > 0, control);
+    }
+  }
+
+  private static void checkLongPickerDescription(JComponent panel) {
+    clickInspectorControl(panel, named(panel, "addSetting"));
+    layout(panel);
+    var list = (JList<?>) named(panel, "unsetSettings");
+    assertEquals(13, list.getModel().getSize());
+    ((JTextField) named(panel, "settingSearch")).setText("must leave");
+    layout(panel);
+    assertEquals(1, list.getModel().getSize());
+    var description = pickerDescription(list);
+    assertEquals(EarthworkFixture.KEEP_HELP, description.getText());
+    assertEquals(145, description.getText().length());
+    try {
+      var end = description.modelToView2D(description.getText().length());
+      assertTrue(end.getMaxY() <= description.getHeight(), "The last word fits");
+      assertTrue(end.getY() > 0, "The description wraps in the row");
+    } catch (BadLocationException impossible) {
+      throw new AssertionError(impossible);
+    }
+  }
+
+  private static void checkPointHelpOnHover(JComponent panel) {
+    var pointX = (JComponent) named(panel, "Points Point 1 X");
+    assertNotNull(pointX);
+    layout(panel);
+    assertTrue(pointX.getWidth() > 0, "Point coordinates are inline");
+    var hint = (JTextArea) named(panel, "inspectorSettingHelp");
+    var row = named(panel, "shape-points--1-null");
+    layout(panel);
+    var before = hint.getBounds();
+    hover(row);
+    layout(panel);
+    assertEquals(before, hint.getBounds(), "Hover must not move the form");
+    assertEquals(EarthworkFixture.POINTS_HELP, hint.getText());
+    assertEquals(hint.getText(), hint.getToolTipText());
+  }
+
+  private static void hover(Component component) {
+    component.dispatchEvent(
+        new MouseEvent(component, MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false));
+  }
+
+  private static void assertEarthworkColumns(JComponent panel, int width) {
+    layout(panel);
+    var slope = named(panel, "field-cut_slope");
+    var limit = (JComponent) named(panel, "field-max_change");
+    var lastRowControl = named(panel, "field-pads-0-level");
+    int sx = SwingUtilities.convertPoint(slope, 0, 0, panel).x;
+    int lx = SwingUtilities.convertPoint(limit, 0, 0, panel).x;
+    int end = SwingUtilities.convertPoint(lastRowControl, lastRowControl.getWidth(), 0, panel).x;
+    assertTrue(end <= panel.getWidth(), "The dock keeps the last coordinate field visible");
+    if (width == 420) assertTrue(sx < end && lx < end, "Docked groups stack");
+    else assertTrue(end < lx && lx < sx, "Wide groups flow across three columns");
+  }
+
+  private static void assertSummaryControlsFit(JComponent panel) {
+    for (String control : List.of("add-areas", "add-pads", "field-pads-0-level")) {
+      var component = (JComponent) named(panel, control);
+      assertTrue(component != null, control);
+      assertTrue(component.getWidth() > 0, control);
+      assertTrue(component.getWidth() >= component.getPreferredSize().width, control);
+    }
+    var earthworks = (JComponent) named(panel, "extension-inspector-earthworks-form-fixture");
+    assertTrue(earthworks.getVisibleRect().height >= earthworks.getHeight());
+    var name = named(panel, "inspectorElementName");
+    assertTrue(name.getWidth() >= name.getPreferredSize().width, "The name fits the dock");
   }
 
   @ParameterizedTest
@@ -335,83 +364,91 @@ class ScreenshotTest {
               org.assemblyengine.studio.workspace.ElementInspectorTest.earthworkExample(
                   "strip-" + state),
           0,
-          panel -> {
-            layout(panel);
-            var fixed = (JComponent) named(panel, "inspectorFixedRegion");
-            var selectedRegion = (JComponent) named(fixed, "inspectorSelectedRegion");
-            org.junit.jupiter.api.Assertions.assertEquals(
-                StudioTheme.color("surface-panel"), selectedRegion.getBackground());
-            var strip = (JComponent) named(fixed, "inspectorSelectionStrip");
-            var message = (JComponent) named(fixed, "inspectorMessage");
-            var form = named(panel, "memberForm");
-            if (state.equals("none")) {
-              assertTrue(strip.isVisible());
-            } else {
-              assertFalse(strip.isVisible(), state);
-              var name = (javax.swing.JLabel) named(fixed, "inspectorElementName");
-              var source = (javax.swing.JLabel) named(fixed, "inspectorElementSource");
-              var solveState = (JComponent) named(fixed, "inspectorStateLine");
-              assertTrue(name.isVisible() && !name.getText().isBlank());
-              assertTrue(source.isVisible() && source.getText().contains("grade.ae:"));
-              assertTrue(solveState.isVisible() && solveState.getComponentCount() > 0);
-            }
-            if (state.equals("points") && size.width <= 340) {
-              var row = (JComponent) named(form, "shape-facts-points--1");
-              assertShapeSummaryWrapped(row);
-            }
-            if (state.equals("pad") || state.equals("stop")) {
-              var areaRemove = named(panel, "remove-areas-0");
-              assertTrue(!areaRemove.isVisible(), "Remove is quiet away from the current row");
-              assertTrue(named(panel, "remove-pads-0").isVisible());
-              assertTrue(
-                  named(panel, "pick-pads-0") == null && named(panel, "height-pads-0") == null);
-            }
-            if (state.equals("stop")) {
-              assertTrue(named(strip, "selection-pickLevel") == null);
-              org.junit.jupiter.api.Assertions.assertEquals(
-                  "Pick pad level",
-                  ((javax.swing.JButton) named(message, "designMessageAction")).getText());
-              assertTrue(
-                  message.getHeight() > 0
-                      && message.getHeight() == message.getVisibleRect().height);
-              assertTrue(SwingUtilities.isDescendingFrom(message, fixed));
-              var viewport =
-                  (javax.swing.JViewport)
-                      SwingUtilities.getAncestorOfClass(javax.swing.JViewport.class, form);
-              var before = SwingUtilities.convertPoint(message, 0, 0, panel);
-              int scroll = viewport.getViewSize().height - viewport.getExtentSize().height;
-              if (size.width == 420) assertTrue(scroll > 0);
-              if (scroll > 0) {
-                viewport.setViewPosition(new java.awt.Point(0, scroll));
-                layout(panel);
-                assertTrue(viewport.getViewPosition().y > 0);
-                org.junit.jupiter.api.Assertions.assertEquals(
-                    before, SwingUtilities.convertPoint(message, 0, 0, panel));
-                viewport.setViewPosition(new java.awt.Point());
-              }
-            } else if (state.equals("override")) {
-              var valueSource =
-                  (org.assemblyengine.studio.ui.kit.ValueSource)
-                      named(panel, "source-cut_slope--1-null");
-              var reset =
-                  java.util.Arrays.stream(valueSource.getComponents())
-                      .filter(javax.swing.JButton.class::isInstance)
-                      .map(javax.swing.JButton.class::cast)
-                      .findFirst()
-                      .orElseThrow();
-              var resetName = reset.getAccessibleContext().getAccessibleName();
-              assertTrue(resetName.startsWith("Reset to site value "), resetName);
-              assertTrue(
-                  "inspector.resetToSite".equals(reset.getActionCommand()),
-                  reset.getActionCommand());
-              reset.scrollRectToVisible(new java.awt.Rectangle(reset.getSize()));
-              layout(panel);
-              org.junit.jupiter.api.Assertions.assertEquals(
-                  reset.getSize(), reset.getVisibleRect().getSize());
-            }
-          },
+          panel -> checkFixedHeader(panel, state, size.width),
           size);
     }
+  }
+
+  private static void checkFixedHeader(JComponent panel, String state, int width) {
+    layout(panel);
+    var fixed = (JComponent) named(panel, "inspectorFixedRegion");
+    var selectedRegion = (JComponent) named(fixed, "inspectorSelectedRegion");
+    assertEquals(StudioTheme.color("surface-panel"), selectedRegion.getBackground());
+    var strip = (JComponent) named(fixed, "inspectorSelectionStrip");
+    if (state.equals("none")) {
+      assertTrue(strip.isVisible());
+      return;
+    }
+    assertFalse(strip.isVisible(), state);
+    assertSelectedHeader(fixed);
+    switch (state) {
+      case "box" -> {} // Its selection only exercises the common fixed header.
+      case "points" -> {
+        if (width <= 340) {
+          assertShapeSummaryWrapped((JComponent) named(panel, "shape-facts-points--1"));
+        }
+      }
+      case "pad" -> assertPadRowControls(panel);
+      case "stop" -> {
+        assertPadRowControls(panel);
+        assertStopStaysInFixedHeader(panel, fixed, strip, width);
+      }
+      case "override" -> assertResetCanScrollIntoView(panel);
+      default -> throw new AssertionError("Unknown inspector header state: " + state);
+    }
+  }
+
+  private static void assertSelectedHeader(JComponent fixed) {
+    var name = (JLabel) named(fixed, "inspectorElementName");
+    var source = (JLabel) named(fixed, "inspectorElementSource");
+    var solveState = (JComponent) named(fixed, "inspectorStateLine");
+    assertTrue(name.isVisible() && !name.getText().isBlank());
+    assertTrue(source.isVisible() && source.getText().contains("grade.ae:"));
+    assertTrue(solveState.isVisible() && solveState.getComponentCount() > 0);
+  }
+
+  private static void assertPadRowControls(JComponent panel) {
+    var areaRemove = named(panel, "remove-areas-0");
+    assertFalse(areaRemove.isVisible(), "Remove is quiet away from the current row");
+    assertTrue(named(panel, "remove-pads-0").isVisible());
+    assertTrue(named(panel, "pick-pads-0") == null && named(panel, "height-pads-0") == null);
+  }
+
+  private static void assertStopStaysInFixedHeader(
+      JComponent panel, JComponent fixed, JComponent strip, int width) {
+    var message = (JComponent) named(fixed, "inspectorMessage");
+    var form = named(panel, "memberForm");
+    assertTrue(named(strip, "selection-pickLevel") == null);
+    assertEquals("Pick pad level", ((JButton) named(message, "designMessageAction")).getText());
+    assertTrue(message.getHeight() > 0 && message.getHeight() == message.getVisibleRect().height);
+    assertTrue(SwingUtilities.isDescendingFrom(message, fixed));
+    var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, form);
+    var before = SwingUtilities.convertPoint(message, 0, 0, panel);
+    int scroll = viewport.getViewSize().height - viewport.getExtentSize().height;
+    if (width == 420) assertTrue(scroll > 0);
+    if (scroll > 0) {
+      viewport.setViewPosition(new Point(0, scroll));
+      layout(panel);
+      assertTrue(viewport.getViewPosition().y > 0);
+      assertEquals(before, SwingUtilities.convertPoint(message, 0, 0, panel));
+      viewport.setViewPosition(new Point());
+    }
+  }
+
+  private static void assertResetCanScrollIntoView(JComponent panel) {
+    var valueSource = (ValueSource) named(panel, "source-cut_slope--1-null");
+    var reset =
+        Arrays.stream(valueSource.getComponents())
+            .filter(JButton.class::isInstance)
+            .map(JButton.class::cast)
+            .findFirst()
+            .orElseThrow();
+    var resetName = reset.getAccessibleContext().getAccessibleName();
+    assertTrue(resetName.startsWith("Reset to site value "), resetName);
+    assertEquals("inspector.resetToSite", reset.getActionCommand());
+    reset.scrollRectToVisible(new Rectangle(reset.getSize()));
+    layout(panel);
+    assertEquals(reset.getSize(), reset.getVisibleRect().getSize());
   }
 
   private static void assertShapeSummaryWrapped(JComponent scope) {
@@ -936,86 +973,103 @@ class ScreenshotTest {
       Function<Screens, JComponent> build,
       int editorCount,
       Consumer<JComponent> afterLoad,
-      java.awt.Dimension requestedSize)
+      Dimension requestedSize)
       throws Exception {
-    var image = new BufferedImage[1];
     var screen = new JComponent[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       screen[0] = build.apply(new Screens(ROOT));
     });
+    var root = screen[0];
     try {
-      if (screen[0] instanceof WorkspaceView view) WorkspaceTestSupport.awaitLoaded(view);
-      if (screen[0] instanceof WelcomePanel panel) {
-        panel.recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
-      }
-      SwingUtilities.invokeAndWait(() -> {
-        if (screen[0] instanceof WorkspaceView view) {
-          assertTrue(loadedEditors(view) >= editorCount, "workspace has populated editor tabs");
-        }
-        var size =
-            requestedSize != null
-                ? requestedSize
-                : screen[0] instanceof org.assemblyengine.studio.ui.DialogScaffold
-                    ? screen[0].getPreferredSize()
-                    : new java.awt.Dimension(WIDTH, HEIGHT);
-        screen[0].setSize(size);
-        layout(screen[0]);
-        afterLoad.accept(screen[0]);
-        layout(screen[0]);
-        layout(screen[0]);
-        if (screen[0] instanceof WorkspaceView) {
-          org.assemblyengine.studio.view3d.View3dPaneTest.startHeadless(
-              (org.assemblyengine.studio.view3d.View3dPane) named(screen[0], "view3d"));
-        }
-      });
-      if (screen[0] instanceof WorkspaceView) {
-        org.assemblyengine.studio.view3d.View3dPaneTest.awaitFrame(
-            (org.assemblyengine.studio.view3d.View3dPane) named(screen[0], "view3d"));
-      }
-      SwingUtilities.invokeAndWait(() -> {
-        var size = screen[0].getSize();
-        if (screen[0] instanceof WorkspaceView && size.equals(MINIMUM)) {
-          checkNoHorizontalScrollOrOverlap(screen[0]);
-        }
-        if (name.equals("workspace-minimum")) {
-          assertTrue(
-              named(screen[0], "editor").getWidth() >= 200,
-              "minimum workspace keeps editor usable");
-          var preview = named(screen[0], "view3d");
-          assertTrue(
-              preview.getWidth() >= 200 && preview.getHeight() >= 64,
-              "minimum workspace keeps the preview usable");
-          var site = named(screen[0], "Site");
-          while (site != screen[0] && site.isVisible()) site = site.getParent();
-          assertFalse(site.isVisible(), "the Site tree starts folded at the minimum size");
-        }
-        if (name.startsWith("minimum-")) {
-          provePaneIsVisible(screen[0], name);
-        }
-        if (name.equals("agent-session")) {
-          var transcript = (javax.swing.JTextArea) named(screen[0], "agentTranscript");
-          assertTrue(
-              transcript.getVisibleRect().height
-                  >= transcript.getFontMetrics(transcript.getFont()).getHeight(),
-              "the authoring pane shows the recorded transcript before scrolling");
-          assertTrue(transcript.getText().contains("Rejected once"));
-        }
+      awaitScreenReady(root);
+      var preview = new View3dPane[1];
+      SwingUtilities.invokeAndWait(
+          () -> preview[0] = prepareCapture(root, editorCount, afterLoad, requestedSize));
+      if (preview[0] != null) View3dPaneTest.awaitFrame(preview[0]);
 
-        image[0] = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_RGB);
-        var graphics = image[0].createGraphics();
-        screen[0].printAll(graphics);
-        graphics.dispose();
+      var image = new BufferedImage[1];
+      SwingUtilities.invokeAndWait(() -> {
+        checkCapture(root, name);
+        image[0] = paintScreen(root);
       });
-
       Files.createDirectories(OUT);
       ImageIO.write(image[0], "png", OUT.resolve(name + "-" + theme.id() + ".png").toFile());
       assertTrue(
           distinctColors(image[0]) > MIN_DISTINCT_COLORS,
           name + " in " + theme.id() + " painted almost nothing");
     } finally {
-      if (screen[0] instanceof WorkspaceView view) SwingUtilities.invokeAndWait(view::dispose);
+      if (root instanceof WorkspaceView view) SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private static void awaitScreenReady(JComponent screen) throws Exception {
+    if (screen instanceof WorkspaceView view) WorkspaceTestSupport.awaitLoaded(view);
+    if (screen instanceof WelcomePanel panel) {
+      panel.recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    }
+  }
+
+  private static View3dPane prepareCapture(
+      JComponent screen, int editorCount, Consumer<JComponent> afterLoad, Dimension requestedSize) {
+    if (screen instanceof WorkspaceView view) {
+      assertTrue(loadedEditors(view) >= editorCount, "workspace has populated editor tabs");
+    }
+    screen.setSize(captureSize(screen, requestedSize));
+    layout(screen);
+    afterLoad.accept(screen);
+    // The interaction can change preferred sizes before the final layout.
+    layout(screen);
+    layout(screen);
+    if (!(screen instanceof WorkspaceView)) return null;
+    var preview = (View3dPane) named(screen, "view3d");
+    View3dPaneTest.startHeadless(preview);
+    return preview;
+  }
+
+  private static Dimension captureSize(JComponent screen, Dimension requestedSize) {
+    if (requestedSize != null) return requestedSize;
+    if (screen instanceof DialogScaffold) return screen.getPreferredSize();
+    return new Dimension(WIDTH, HEIGHT);
+  }
+
+  private static void checkCapture(JComponent screen, String name) {
+    if (screen instanceof WorkspaceView && screen.getSize().equals(MINIMUM)) {
+      checkNoHorizontalScrollOrOverlap(screen);
+    }
+    if (name.equals("workspace-minimum")) assertMinimumWorkspaceUsable(screen);
+    if (name.startsWith("minimum-")) provePaneIsVisible(screen, name);
+    if (name.equals("agent-session")) {
+      var transcript = (JTextArea) named(screen, "agentTranscript");
+      assertTrue(
+          transcript.getVisibleRect().height
+              >= transcript.getFontMetrics(transcript.getFont()).getHeight(),
+          "the authoring pane shows the recorded transcript before scrolling");
+      assertTrue(transcript.getText().contains("Rejected once"));
+    }
+  }
+
+  private static void assertMinimumWorkspaceUsable(JComponent screen) {
+    assertTrue(named(screen, "editor").getWidth() >= 200, "minimum workspace keeps editor usable");
+    var preview = named(screen, "view3d");
+    assertTrue(
+        preview.getWidth() >= 200 && preview.getHeight() >= 64,
+        "minimum workspace keeps the preview usable");
+    var site = named(screen, "Site");
+    while (site != screen && site.isVisible()) site = site.getParent();
+    assertFalse(site.isVisible(), "the Site tree starts folded at the minimum size");
+  }
+
+  private static BufferedImage paintScreen(JComponent screen) {
+    var size = screen.getSize();
+    var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    try {
+      screen.printAll(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    return image;
   }
 
   private static void provePaneIsVisible(JComponent workspace, String capture) {

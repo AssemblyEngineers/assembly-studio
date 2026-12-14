@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -17,9 +16,11 @@ import java.awt.Dimension;
 import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -28,15 +29,11 @@ import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
-import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
-import org.assemblyengine.studio.lsp.LanguageContext;
-import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Tabs;
@@ -50,7 +47,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// that does not compile and back.
 class R7WordsLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   @TempDir Path temporary;
 
   private interface Condition {
@@ -72,70 +68,65 @@ class R7WordsLiveTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   void everySurfaceSaysWhatIsTrueOfTheDesign(Theme theme) throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to read the real workspace");
-    var site = temporary.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    site = site.toRealPath();
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var model = DemoSite.openLocal(site);
-    var engine = (LanguageServerSession) model.lsp();
-    var state = Files.createDirectories(temporary.resolve("state"));
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(site, true);
-    preferences.setEnginePath(ae);
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var model = DemoSite.openLocal(fixture.site());
     var view =
         edt(() -> {
           StudioTheme.install(theme);
-          return new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+          return new WorkspaceView(model, path -> {}, t -> {}, null, fixture.preferences());
         });
+    var scenario =
+        new DesignWords(theme, fixture.site(), view, (LanguageServerSession) model.lsp());
     try {
+      scenario.openSolvedDesign(fixture.savedInputs());
+      int editorWidth = scenario.checkSolvedDesign();
+      int highestLayer = scenario.checkCurrentEmptyLayer();
+      var saved = scenario.changePadLevel();
+      scenario.checkStaleEmptyLayer(highestLayer);
+      scenario.checkReviewLayers();
+      scenario.checkReviewSection();
+      scenario.acceptAndUndo(saved);
+      scenario.checkBrokenSource(saved.original());
+      scenario.restoreSource(saved.original(), editorWidth);
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private record LastSolve(String original, Path solvedFile, byte[] bytes) {}
+
+  private record DesignWords(
+      Theme theme, Path site, WorkspaceView view, LanguageServerSession engine) {
+    private static final String NEAREST_CHANGE = "Show nearest changed layer";
+    private static final String LAST_SOLVE_NOTICE =
+        "Cells are from the last solve; solve to update them.";
+
+    void openSolvedDesign(EarthworksWorkspaceFixture.Inputs inputs) throws Exception {
       WorkspaceTestSupport.awaitLoaded(view);
       edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
-      await(
-          () ->
-              engine.state() == LanguageServer.State.READY
-                  || engine.state() == LanguageServer.State.PAUSED,
-          () -> "The engine did not start: " + engine.state());
-      engine
-          .setContext(
-              LanguageContext.Change.select(selector(site.resolve(".ae/snapshots"))),
-              LanguageContext.Change.select(selector(site.resolve(".ae/registry"))))
-          .get(60, TimeUnit.SECONDS);
-      await(
-          () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
-          () -> "The engine did not publish grade: " + engine.diagnostics());
+      SwingUtilities.invokeAndWait(
+          () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+      EngineWaits.awaitResponsive(engine, 60);
+      inputs.select(engine);
+      EarthworksWorkspaceFixture.awaitGrade(engine, 60);
       SwingUtilities.invokeAndWait(() -> {
         view.reveal("grade");
         view.view3dPane().setMode(ViewMode.PLAN);
+        view.setSize(WINDOW);
       });
-      await(
-          () -> edt(() -> "Solved".equals(text(view, "earthworks-solve-state"))),
-          () -> "Inspector: " + edt(() -> text(view, "earthworks-solve-state")));
+      awaitInspector("Solved");
       SwingUtilities.invokeAndWait(() -> view.view3dPane().sliceView().setLayerY(-60));
-      settle(view);
+      SwingTestSignals.awaitState(
+          () ->
+              view.view3dPane().sliceView().layerY() == -60
+                  && view.view3dPane().sliceView().visible().stream()
+                      .anyMatch(mark -> "grade".equals(mark.element())),
+          "grade's solved cells on layer Y -60",
+          60);
+      layoutWorkspace();
+    }
 
+    int checkSolvedDesign() throws Exception {
       // Solved and current: the preview has nothing to add, and no surface asks for a solve.
       var solved = edt(() -> surfaces(view, engine));
       assertEquals(List.of(), solved.preview(), solved.toString());
@@ -145,15 +136,18 @@ class R7WordsLiveTest {
       assertTrue(solved.run().startsWith("Solved"), solved.toString());
       assertTrue(solved.lastCheck().endsWith("no findings"), solved.toString());
       ReviewScreenshotTest.shoot("r7-words-solved", theme, view, WINDOW);
-      int editorWidth = edt(() -> DockAreaTest.boundsIn(view.editorPanel(), view).width);
-      int[] range = edt(() -> view.view3dPane().sliceView().yRange());
+      return edt(() -> DockAreaTest.boundsIn(view.editorPanel(), view).width);
+    }
+
+    int checkCurrentEmptyLayer() throws Exception {
+      int highestLayer = edt(() -> view.view3dPane().sliceView().yRange()[1]);
       SwingUtilities.invokeAndWait(() -> {
-        view.view3dPane().sliceView().setLayerY(range[1]);
+        view.view3dPane().sliceView().setLayerY(highestLayer);
         Tabs.focusUnderline(view.view3dPane().paneHeader(), true);
       });
-      settle(view);
+      awaitPreview(List.of("No design cells at Y " + highestLayer + "."));
       assertEquals(
-          List.of("No design cells at Y " + range[1] + "."),
+          List.of("No design cells at Y " + highestLayer + "."),
           edt(() -> previewSentences(view.view3dPane())));
       var recovery = (JButton) edt(() -> button(view.view3dPane(), "Show nearest design layer"));
       assertNotNull(recovery, "The empty layer offers a jump to occupied cells");
@@ -163,24 +157,28 @@ class R7WordsLiveTest {
         Tabs.focusUnderline(view.view3dPane().paneHeader(), false);
         view.view3dPane().sliceView().setLayerY(-60);
       });
+      return highestLayer;
+    }
 
+    LastSolve changePadLevel() throws Exception {
       // An edit leaves the cells of the last solve on screen, and every surface says one thing.
-      var original = Files.readString(site.resolve("grade.ae"));
+      var original = Files.readString(site.resolve(EarthworksWorkspaceFixture.DESIGN));
       // Matching the ground removes the fill from Y -60 but leaves Top at Y -62 unchanged.
       edit(view, "level = -60", "level = -61");
       var solvedFile = site.resolve("data/solved/grade.solved");
       byte[] lastSolve = Files.readAllBytes(solvedFile);
-      await(
+      EngineWaits.await(
+          engine,
           () -> engine.diagnostics().stream().anyMatch(d -> SolveStanding.of(d).needed()),
+          Duration.ofSeconds(60),
           () -> "The engine did not report the edit: " + engine.diagnostics());
+      awaitInspector("Needs solve");
       await(
-          () -> edt(() -> "Needs solve".equals(text(view, "earthworks-solve-state"))),
-          () -> "Inspector: " + edt(() -> text(view, "earthworks-solve-state")));
-      settle(view);
+          () -> edt(() -> previewSentences(view.view3dPane()).contains(LAST_SOLVE_NOTICE)),
+          () -> "Preview: " + edt(() -> previewSentences(view.view3dPane())));
+      layoutWorkspace();
       var stale = edt(() -> surfaces(view, engine));
-      assertTrue(
-          stale.preview().contains("Cells are from the last solve; solve to update them."),
-          stale.toString());
+      assertTrue(stale.preview().contains(LAST_SOLVE_NOTICE), stale.toString());
       assertFalse(stale.preview().contains("Draw with the tools on the left."), stale.toString());
       assertEquals("Needs solve", stale.inspector(), stale.toString());
       assertEquals("1 element to solve", stale.statusBar(), stale.toString());
@@ -189,18 +187,21 @@ class R7WordsLiveTest {
       assertTrue(stale.lastCheck().endsWith("1 element to solve"), stale.toString());
       for (var line : stale.everything())
         assertFalse(
-            line.toLowerCase().contains("finding") && !line.toLowerCase().contains("no finding"),
+            line.toLowerCase(Locale.ROOT).contains("finding")
+                && !line.toLowerCase(Locale.ROOT).contains("no finding"),
             "a pending solve is not a finding: " + line + " in " + stale);
       ReviewScreenshotTest.shoot("r7-words-needs-solve", theme, view, WINDOW);
+      return new LastSolve(original, solvedFile, lastSolve);
+    }
 
+    void checkStaleEmptyLayer(int highestLayer) throws Exception {
       // A layer with no cells while the others have them says so, and offers the way to them.
-      SwingUtilities.invokeAndWait(() -> view.view3dPane().sliceView().setLayerY(range[1]));
-      settle(view);
+      SwingUtilities.invokeAndWait(() -> view.view3dPane().sliceView().setLayerY(highestLayer));
+      var expected =
+          List.of("No design cells at Y " + highestLayer + " in the last solve. Solve to update.");
+      awaitPreview(expected);
       var empty = edt(() -> surfaces(view, engine));
-      assertEquals(
-          List.of("No design cells at Y " + range[1] + " in the last solve. Solve to update."),
-          empty.preview(),
-          "layer " + range[1]);
+      assertEquals(expected, empty.preview(), "layer " + highestLayer);
       assertTrue(edt(() -> button(view.view3dPane(), "Show nearest design layer")) != null);
       ReviewScreenshotTest.shoot("r7-words-empty-layer", theme, view, WINDOW);
       var preview = view.view3dPane();
@@ -208,7 +209,10 @@ class R7WordsLiveTest {
         preview.sliceView().setLayerY(-62);
         preview.sliceView().setSectionZ(4);
       });
+    }
 
+    void checkReviewLayers() throws Exception {
+      var preview = view.view3dPane();
       clickSolveWhenReady(view);
       await(
           () -> edt(() -> view.proposals().isOpen()),
@@ -221,12 +225,11 @@ class R7WordsLiveTest {
                   + engine.fileVersions()
                   + "; "
                   + engine.elementVersions());
-      settle(view);
+      awaitPreview(List.of("No change on this layer."));
       assertEquals(-62, edt(() -> preview.sliceView().layerY()));
       assertEquals(4, edt(() -> preview.sliceView().sectionZ()));
-      String nearest = "Show nearest changed layer";
       String action = "view.nearest-changed-layer";
-      var jump = (JButton) edt(() -> button(preview, nearest));
+      var jump = (JButton) edt(() -> button(preview, NEAREST_CHANGE));
       assertNotNull(jump, "an unchanged layer offers the nearest changed layer");
       assertEquals(action, jump.getClientProperty("studio.actionId"));
       assertTrue(jump.isEnabled() && jump.isFocusable());
@@ -258,23 +261,31 @@ class R7WordsLiveTest {
         assertTrue(result.height > 0 && result.getMaxY() <= job.y && job.y < files.y);
         return null;
       });
+    }
+
+    void checkReviewSection() throws Exception {
+      var preview = view.view3dPane();
       SwingUtilities.invokeAndWait(() -> preview.setMode(ViewMode.ELEVATION));
-      settle(view);
+      awaitPreview(List.of("No change in this section."));
       assertEquals(List.of("No change in this section."), edt(() -> previewSentences(preview)));
       ReviewScreenshotTest.shoot("r9-review-keeps-section", theme, view, WINDOW);
-      var sectionJump = (JButton) edt(() -> button(preview, nearest));
+      var sectionJump = (JButton) edt(() -> button(preview, NEAREST_CHANGE));
       assertNotNull(sectionJump);
       SwingUtilities.invokeAndWait(sectionJump::doClick);
       assertNotEquals(4, edt(() -> preview.sliceView().sectionZ()));
-      assertNull(edt(() -> button(preview, nearest)));
+      assertNull(edt(() -> button(preview, NEAREST_CHANGE)));
       SwingUtilities.invokeAndWait(() -> preview.setMode(ViewMode.PLAN));
       assertEquals(-60, edt(() -> preview.sliceView().layerY()));
+    }
+
+    void acceptAndUndo(LastSolve saved) throws Exception {
+      var preview = view.view3dPane();
       var accept = (JButton) edt(() -> named(view, "reviewSolveAccept"));
       SwingUtilities.invokeAndWait(accept::doClick);
       await(
           () ->
               edt(() -> !view.proposals().isOpen() && !view.proposals().busy())
-                  && !Arrays.equals(lastSolve, Files.readAllBytes(solvedFile)),
+                  && !Arrays.equals(saved.bytes(), Files.readAllBytes(saved.solvedFile())),
           () -> "The reviewed solve was not saved");
       assertEquals(-60, edt(() -> preview.sliceView().layerY()));
       SwingUtilities.invokeAndWait(() -> {
@@ -285,11 +296,13 @@ class R7WordsLiveTest {
       await(
           () ->
               edt(() -> !view.proposals().busy())
-                  && Arrays.equals(lastSolve, Files.readAllBytes(solvedFile)),
+                  && Arrays.equals(saved.bytes(), Files.readAllBytes(saved.solvedFile())),
           () -> "Undo did not restore the last solve");
       assertEquals(-61, edt(() -> preview.sliceView().layerY()));
       assertEquals(4, edt(() -> preview.sliceView().sectionZ()));
+    }
 
+    void checkBrokenSource(String original) throws Exception {
       // A source that does not compile keeps the element, and mending it brings everything back.
       var broken = original.stripTrailing() + "\n}}\n";
       SwingUtilities.invokeAndWait(() -> {
@@ -297,10 +310,20 @@ class R7WordsLiveTest {
         source.setText(broken);
         source.setCaretPosition(source.getText().length());
       });
-      await(
+      EngineWaits.await(
+          engine,
           () -> engine.diagnostics().stream().anyMatch(SolveStanding::designError),
+          Duration.ofSeconds(60),
           () -> "The engine did not refuse the source: " + engine.diagnostics());
-      settle(view);
+      SwingTestSignals.awaitState(
+          () -> {
+            var widget = named(view, "workspaceSolve");
+            return widget instanceof JButton solve
+                && "Fix the error in grade.ae to solve".equals(solve.getToolTipText());
+          },
+          "Solve to report the error in grade.ae",
+          60);
+      layoutWorkspace();
       var refused = edt(() -> surfaces(view, engine));
       assertEquals("grade", edt(() -> view.elementInspector().shownElement()), refused.toString());
       assertTrue(edt(() -> !view.shapesForTest().shapes().isEmpty()), refused.toString());
@@ -316,17 +339,28 @@ class R7WordsLiveTest {
       assertFalse(edt(solveButton::isEnabled));
       assertTrue(edt(solveButton::isVisible));
       ReviewScreenshotTest.shoot("r7-words-source-error", theme, view, WINDOW);
+    }
+
+    void restoreSource(String original, int editorWidth) throws Exception {
       SwingUtilities.invokeAndWait(() -> {
         var source = ExtensionUiFixture.currentEditor(view.editorPanel());
         source.setText(original);
         source.setCaretPosition(1);
       });
-      await(
+      EngineWaits.await(
+          engine,
           () ->
               engine.diagnostics().stream().noneMatch(SolveStanding::designError)
                   && !engine.checkingDesign(),
+          Duration.ofSeconds(60),
           () -> "The engine kept refusing: " + engine.diagnostics());
-      settle(view);
+      SwingTestSignals.awaitState(
+          () ->
+              named(view.elementInspector(), "earthworks-solve") instanceof JButton solve
+                  && solve.isVisible(),
+          "the Inspector to offer Solve again",
+          60);
+      layoutWorkspace();
       var mended = edt(() -> surfaces(view, engine));
       assertEquals("grade", edt(() -> view.elementInspector().shownElement()), mended.toString());
       assertTrue(edt(() -> !view.shapesForTest().shapes().isEmpty()), mended.toString());
@@ -340,8 +374,35 @@ class R7WordsLiveTest {
       assertEquals(
           editorWidth, after, 2, "the editor and preview split returns after the error clears");
       ReviewScreenshotTest.shoot("r7-words-mended", theme, view, WINDOW);
-    } finally {
-      SwingUtilities.invokeAndWait(view::dispose);
+    }
+
+    private void awaitInspector(String expected) throws Exception {
+      await(
+          () -> edt(() -> expected.equals(text(view, "earthworks-solve-state"))),
+          () ->
+              "Expected Inspector to say "
+                  + expected
+                  + ". Found: "
+                  + edt(() -> text(view, "earthworks-solve-state")));
+    }
+
+    private void awaitPreview(List<String> expected) throws Exception {
+      await(
+          () -> edt(() -> expected.equals(previewSentences(view.view3dPane()))),
+          () ->
+              "Expected preview "
+                  + expected
+                  + ". Found: "
+                  + edt(() -> previewSentences(view.view3dPane())));
+      layoutWorkspace();
+    }
+
+    private void layoutWorkspace() throws Exception {
+      SwingUtilities.invokeAndWait(() -> {
+        // Keep Inspector selected so the capture can show its words alongside the preview.
+        view.dockHost().showPane("inspector");
+        for (int pass = 0; pass < 4; pass++) layout(view);
+      });
     }
   }
 
@@ -400,20 +461,26 @@ class R7WordsLiveTest {
     return true;
   }
 
+  private static final List<String> PREVIEW_SENTENCE_STARTS =
+      List.of(
+          "Cells are from",
+          "No design cells at",
+          "No cells on",
+          "No change on",
+          "No change in",
+          "Solve to make",
+          "Draw with",
+          "Add an element",
+          "The last attempt",
+          "The shapes make");
+
   private static void collect(Component component, List<String> into) {
-    if (component instanceof JLabel label
-        && visible(label)
-        && label.getText() != null
-        && (label.getText().startsWith("Cells are from")
-            || label.getText().startsWith("No design cells at")
-            || label.getText().startsWith("No cells on")
-            || label.getText().startsWith("No change on")
-            || label.getText().startsWith("No change in")
-            || label.getText().startsWith("Solve to make")
-            || label.getText().startsWith("Draw with")
-            || label.getText().startsWith("Add an element")
-            || label.getText().startsWith("The last attempt")
-            || label.getText().startsWith("The shapes make"))) into.add(label.getText());
+    if (!visible(component)) return;
+    if (component instanceof JLabel label) {
+      var text = label.getText();
+      if (text != null && PREVIEW_SENTENCE_STARTS.stream().anyMatch(text::startsWith))
+        into.add(text);
+    }
     if (component instanceof Container container)
       for (var child : container.getComponents()) collect(child, into);
   }
@@ -436,16 +503,6 @@ class R7WordsLiveTest {
       assertTrue(at >= 0, from);
       source.replaceRange(to, at, at + from.length());
       view.reveal("grade");
-    });
-  }
-
-  private static void settle(WorkspaceView view) throws Exception {
-    Thread.sleep(1500);
-    SwingUtilities.invokeAndWait(() -> {
-      // At this width the task slot shows one pane, Site first; these checks work in Inspector.
-      view.dockHost().showPane("inspector");
-      view.setSize(WINDOW);
-      for (int pass = 0; pass < 4; pass++) layout(view);
     });
   }
 
@@ -485,16 +542,5 @@ class R7WordsLiveTest {
       case JLabel label -> label.getText();
       case null, default -> "";
     };
-  }
-
-  private static String selector(Path directory) throws Exception {
-    try (var entries = Files.list(directory)) {
-      return entries
-          .map(path -> path.getFileName().toString())
-          .filter(name -> name.endsWith(".json"))
-          .findFirst()
-          .orElseThrow()
-          .substring(0, 12);
-    }
   }
 }

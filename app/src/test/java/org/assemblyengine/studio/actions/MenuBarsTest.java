@@ -31,121 +31,147 @@ final class MenuBarsTest {
   @Test
   void builtMenusKeepRegistryIdentityLabelsKeysAndDemoScope() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var realContext = new RecordingContext(false);
-      var demoContext = new RecordingContext(true);
       // The Gradle test task is headless, so the macOS builder cannot install Desktop handlers.
       assertTrue(GraphicsEnvironment.isHeadless());
+      var realContext = new RecordingContext(false);
+      var demoContext = new RecordingContext(true);
       var realBar = MenuBars.build(realContext);
       var demoBar = MenuBars.build(demoContext);
       var realItems = actionItems(realBar);
-      assertEquals(
-          List.of("File", "Edit", "View", "Go", "Plan", "Server", "Agent", "Window", "Help"),
-          java.util.stream.IntStream.range(0, realBar.getMenuCount())
-              .mapToObj(i -> realBar.getMenu(i).getText())
-              .toList());
-      assertEquals(
-          List.of(
-              "server.fetch-world",
-              "server.apply-dry-run",
-              "server.apply",
-              "server.rollback",
-              "server.check",
-              "operation.verify",
-              "server.servers",
-              // A builder looks under Server to restart the engine every command runs with.
-              "engine.settings",
-              "language.restart",
-              "language.disconnect",
-              "engine.output",
-              "engine.connection",
-              "language.trust",
-              "language.forget-trust"),
-          realItems.stream()
-              .filter(i -> ownerOf(realBar, i).getText().equals("Server"))
-              .map(MenuBarsTest::id)
-              .toList());
       var demoItems = actionItems(demoBar);
-      assertTrue(realItems.stream().noneMatch(item -> id(item).startsWith("demo.")));
-      assertEquals(
-          Actions.all().stream().filter(action -> action.id().startsWith("demo.")).count(),
-          demoItems.stream().filter(item -> id(item).startsWith("demo.")).count());
-      assertFalse(demoItems.stream().anyMatch(item -> id(item).equals("server.apply")));
-      assertFalse(demoItems.stream().anyMatch(item -> id(item).equals("plan.again")));
-      var paths = MenuBars.actionPaths(realContext);
-      assertEquals("Help", paths.get("app.palette"));
-      // The pointer's controls have no keys, so Help is where a builder looks for them.
-      assertEquals("Help", paths.get("help.view-controls"));
-      // The pointer leaves the view to reach the menu, so Copy position works from there too.
-      assertEquals("View", paths.get("view.copy-position"));
-      assertEquals("Go", paths.get("finding.open-element"));
-      assertEquals("Go", paths.get("go.newest-plan"));
-      assertEquals("Go", paths.get("go.newest-receipt"));
-      assertEquals("Go", paths.get("go.source-change"));
-      assertEquals("View", paths.get("view.soft-wrap-source"));
-      assertTrue(
-          realItems.stream()
-              .filter(i -> ownerOf(realBar, i).getText().equals("View"))
-              .noneMatch(i -> id(i).startsWith("language.") || id(i).startsWith("engine.")),
-          "the engine's commands are not views");
-      assertEquals("Window", paths.get("window.bring-all-to-front"));
-      assertEquals("Window", paths.get("window.next"));
-      assertEquals("Window", paths.get("window.welcome"));
-      assertEquals(StudioAction.MAC ? "Assembly Studio" : "File", paths.get("app.settings"));
-      assertEquals(StudioAction.MAC ? "Assembly Studio" : "Help", paths.get("help.about"));
-      assertEquals(StudioAction.MAC ? "Assembly Studio" : "File", paths.get("app.quit"));
-      assertEquals("Window", demoBar.getMenu(demoBar.getMenuCount() - 2).getText());
-      assertFalse(
-          realItems.stream()
-              .anyMatch(item -> Set.of("plan.show", "agent.review").contains(id(item))));
-      assertFalse(
-          demoItems.stream()
-              .anyMatch(item -> Set.of("plan.show", "agent.review").contains(id(item))));
+
+      assertMenuOrder(realBar, realItems);
+      assertActionPaths(realContext, realBar, realItems);
+      assertMenuScope(demoBar, realItems, demoItems);
       verifyRegistryItems(realItems);
       verifyRegistryItems(demoItems);
-      var edit =
-          ownerOf(
-              realBar,
-              realItems.stream()
-                  .filter(item -> id(item).equals("edit.undo"))
-                  .findFirst()
-                  .orElseThrow());
-      assertEquals("Edit", edit.getText());
-      assertEquals(1, realItems.stream().filter(item -> id(item).equals("edit.undo")).count());
-      assertEquals(1, realItems.stream().filter(item -> id(item).equals("edit.redo")).count());
-      assertFalse(
-          realItems.stream()
-              .anyMatch(item ->
-                  Set.of(
-                          "edit.undo-workspace-edit",
-                          "edit.redo-workspace-edit",
-                          "proposal.undo-accept")
-                      .contains(id(item))));
-      var rename =
-          realItems.stream()
-              .filter(item -> id(item).equals("edit.rename-element"))
-              .findFirst()
-              .orElseThrow();
-      assertEquals("Edit", ownerOf(realBar, rename).getText());
-      assertEquals("Rename element…", rename.getText());
-      assertEquals(Actions.get("edit.rename-element").keyStroke(), rename.getAccelerator());
-
-      var expected = demoItems.stream().filter(JMenuItem::isEnabled).map(MenuBarsTest::id).toList();
-      demoItems.forEach(JMenuItem::doClick);
-      assertEquals(expected, demoContext.ran);
-
-      var commandItem =
-          realItems.stream()
-              .filter(item -> Actions.get(id(item)).command() != null)
-              .findFirst()
-              .orElseThrow();
-      realContext.status("Existing status.");
-      commandItem.getModel().setArmed(true);
-      assertEquals(
-          "Existing status.",
-          realContext.status,
-          "Moving through menus must not overwrite the last outcome with a command template.");
-      commandItem.getModel().setArmed(false);
+      assertEditMenu(realBar, realItems);
+      assertDemoDispatch(demoContext, demoItems);
+      assertMenuHoverKeepsStatus(realContext, realItems);
     });
+  }
+
+  private static void assertMenuOrder(JMenuBar realBar, List<JMenuItem> realItems) {
+    assertEquals(
+        List.of("File", "Edit", "View", "Go", "Plan", "Server", "Agent", "Window", "Help"),
+        java.util.stream.IntStream.range(0, realBar.getMenuCount())
+            .mapToObj(i -> realBar.getMenu(i).getText())
+            .toList());
+    assertEquals(
+        List.of(
+            "server.fetch-world",
+            "server.apply-dry-run",
+            "server.apply",
+            "server.rollback",
+            "server.check",
+            "operation.verify",
+            "server.servers",
+            // A builder looks under Server to restart the engine every command runs with.
+            "engine.settings",
+            "language.restart",
+            "language.disconnect",
+            "engine.output",
+            "engine.connection",
+            "language.trust",
+            "language.forget-trust"),
+        realItems.stream()
+            .filter(i -> ownerOf(realBar, i).getText().equals("Server"))
+            .map(MenuBarsTest::id)
+            .toList());
+  }
+
+  private static void assertActionPaths(
+      ActionContext realContext, JMenuBar realBar, List<JMenuItem> realItems) {
+    var paths = MenuBars.actionPaths(realContext);
+    assertEquals("Help", paths.get("app.palette"));
+    // The pointer's controls have no keys, so Help is where a builder looks for them.
+    assertEquals("Help", paths.get("help.view-controls"));
+    // The pointer leaves the view to reach the menu, so Copy position works from there too.
+    assertEquals("View", paths.get("view.copy-position"));
+    assertEquals("Go", paths.get("finding.open-element"));
+    assertEquals("Go", paths.get("go.newest-plan"));
+    assertEquals("Go", paths.get("go.newest-receipt"));
+    assertEquals("Go", paths.get("go.source-change"));
+    assertEquals("View", paths.get("view.soft-wrap-source"));
+    assertTrue(
+        realItems.stream()
+            .filter(i -> ownerOf(realBar, i).getText().equals("View"))
+            .noneMatch(i -> id(i).startsWith("language.") || id(i).startsWith("engine.")),
+        "the engine's commands are not views");
+    assertEquals("Window", paths.get("window.bring-all-to-front"));
+    assertEquals("Window", paths.get("window.next"));
+    assertEquals("Window", paths.get("window.welcome"));
+    assertEquals(StudioAction.MAC ? "Assembly Studio" : "File", paths.get("app.settings"));
+    assertEquals(StudioAction.MAC ? "Assembly Studio" : "Help", paths.get("help.about"));
+    assertEquals(StudioAction.MAC ? "Assembly Studio" : "File", paths.get("app.quit"));
+  }
+
+  private static void assertMenuScope(
+      JMenuBar demoBar, List<JMenuItem> realItems, List<JMenuItem> demoItems) {
+    assertTrue(realItems.stream().noneMatch(item -> id(item).startsWith("demo.")));
+    assertEquals(
+        Actions.all().stream().filter(action -> action.id().startsWith("demo.")).count(),
+        demoItems.stream().filter(item -> id(item).startsWith("demo.")).count());
+    assertFalse(demoItems.stream().anyMatch(item -> id(item).equals("server.apply")));
+    assertFalse(demoItems.stream().anyMatch(item -> id(item).equals("plan.again")));
+    assertEquals("Window", demoBar.getMenu(demoBar.getMenuCount() - 2).getText());
+    assertFalse(
+        realItems.stream()
+            .anyMatch(item -> Set.of("plan.show", "agent.review").contains(id(item))));
+    assertFalse(
+        demoItems.stream()
+            .anyMatch(item -> Set.of("plan.show", "agent.review").contains(id(item))));
+  }
+
+  private static void assertEditMenu(JMenuBar realBar, List<JMenuItem> realItems) {
+    var edit =
+        ownerOf(
+            realBar,
+            realItems.stream()
+                .filter(item -> id(item).equals("edit.undo"))
+                .findFirst()
+                .orElseThrow());
+    assertEquals("Edit", edit.getText());
+    assertEquals(1, realItems.stream().filter(item -> id(item).equals("edit.undo")).count());
+    assertEquals(1, realItems.stream().filter(item -> id(item).equals("edit.redo")).count());
+    assertFalse(
+        realItems.stream()
+            .anyMatch(item ->
+                Set.of(
+                        "edit.undo-workspace-edit",
+                        "edit.redo-workspace-edit",
+                        "proposal.undo-accept")
+                    .contains(id(item))));
+    var rename =
+        realItems.stream()
+            .filter(item -> id(item).equals("edit.rename-element"))
+            .findFirst()
+            .orElseThrow();
+    assertEquals("Edit", ownerOf(realBar, rename).getText());
+    assertEquals("Rename element…", rename.getText());
+    assertEquals(Actions.get("edit.rename-element").keyStroke(), rename.getAccelerator());
+  }
+
+  private static void assertDemoDispatch(RecordingContext demoContext, List<JMenuItem> demoItems) {
+    var expected = demoItems.stream().filter(JMenuItem::isEnabled).map(MenuBarsTest::id).toList();
+    demoItems.forEach(JMenuItem::doClick);
+    assertEquals(expected, demoContext.ran);
+  }
+
+  private static void assertMenuHoverKeepsStatus(
+      RecordingContext realContext, List<JMenuItem> realItems) {
+    var commandItem =
+        realItems.stream()
+            .filter(item -> Actions.get(id(item)).command() != null)
+            .findFirst()
+            .orElseThrow();
+    realContext.status("Existing status.");
+    commandItem.getModel().setArmed(true);
+    assertEquals(
+        "Existing status.",
+        realContext.status,
+        "Moving through menus must not overwrite the last outcome with a command template.");
+    commandItem.getModel().setArmed(false);
   }
 
   @Test

@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -30,16 +29,14 @@ import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
-import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
-import org.assemblyengine.studio.lsp.LanguageContext;
-import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.kit.NumberField;
@@ -55,7 +52,6 @@ import org.junit.jupiter.params.provider.MethodSource;
 /// Earthworks fixture, whose saved ground records the whole of each area it solved.
 class R11ReachLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final Jobs.Subject PAD_TWO_LEVEL =
       new Jobs.Subject("grade", "pads", OptionalInt.of(1), Optional.of("level"));
@@ -121,8 +117,7 @@ class R11ReachLiveTest {
       LanguageServerSession engine,
       Focus window,
       Path ae,
-      String snapshot,
-      String registry) {
+      EarthworksWorkspaceFixture.Inputs inputs) {
     void close() throws Exception {
       try {
         SwingUtilities.invokeAndWait(view::dispose);
@@ -152,108 +147,80 @@ class R11ReachLiveTest {
 
   private Live open(Theme theme, UnaryOperator<String> fixtureEdit, GroundFixture ground)
       throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to drive the full workspace");
-    var copy = temporary.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = copy.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    var site = copy.toRealPath();
-    var design = site.resolve("grade.ae");
-    Files.writeString(design, fixtureEdit.apply(Files.readString(design)));
-    String snapshot;
-    try (var snapshots = Files.list(site.resolve(".ae/snapshots"))) {
-      var inputs = snapshots.toList();
-      var snapshotFile =
-          inputs.stream()
-              .filter(path -> path.toString().endsWith(".json"))
-              .findFirst()
-              .orElseThrow();
-      snapshot =
-          switch (ground) {
-            case PLAIN -> selector(inputs);
-            case SHORE -> surveyShore(snapshotFile);
-            case SHALLOW_SOIL -> shallowerSoil(snapshotFile);
-          };
-    }
-    String registry;
-    try (var registries = Files.list(site.resolve(".ae/registry"))) {
-      var inputs = registries.toList();
-      registry =
-          ground == GroundFixture.SHORE ? registerWater(inputs.getFirst()) : selector(inputs);
-    }
-    if (ground != GroundFixture.PLAIN) {
-      Files.delete(site.resolve("data/stores/earthworks/grade/ground.aeground"));
-      Files.delete(site.resolve("data/solved/grade.solved"));
-    }
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var model = DemoSite.openLocal(site);
-    var state = Files.createDirectories(temporary.resolve("state"));
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(model.root(), true);
-    preferences.setEnginePath(ae);
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    fixture.editDesign(fixtureEdit);
+    var inputs = surveyInputs(fixture, ground);
+    var model = DemoSite.openLocal(fixture.site());
     var window = new Focus();
     var view =
         edt(() -> {
           StudioTheme.install(theme);
           KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
-          var workspace = new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+          var workspace =
+              new WorkspaceView(model, path -> {}, t -> {}, null, fixture.preferences());
           workspace.elementInspector().focusRequest(window::grant);
           workspace.toolsForTest().focusRequest(window::grant);
           return workspace;
         });
-    var engine = (LanguageServerSession) model.lsp();
+    var live =
+        new Live(
+            fixture.site(),
+            view,
+            (LanguageServerSession) model.lsp(),
+            window,
+            fixture.executable(),
+            inputs);
+    try {
+      loadSurveyWorkspace(live);
+      return live;
+    } catch (Exception | Error failure) {
+      try {
+        live.close();
+      } catch (Exception | Error cleanup) {
+        failure.addSuppressed(cleanup);
+      }
+      throw failure;
+    }
+  }
+
+  private static EarthworksWorkspaceFixture.Inputs surveyInputs(
+      EarthworksWorkspaceFixture fixture, GroundFixture ground) throws Exception {
+    if (ground == GroundFixture.PLAIN) return fixture.savedInputs();
+
+    var site = fixture.site();
+    var snapshotFile = EarthworksSite.inputFile(site.resolve(".ae/snapshots"));
+    var registryFile = EarthworksSite.inputFile(site.resolve(".ae/registry"));
+    String snapshot =
+        ground == GroundFixture.SHORE ? surveyShore(snapshotFile) : shallowerSoil(snapshotFile);
+    String registry =
+        ground == GroundFixture.SHORE
+            ? registerWater(registryFile)
+            : EarthworksWorkspaceFixture.selector(registryFile);
+    // A survey for a different snapshot cannot validate a pad in the new ground.
+    Files.delete(site.resolve("data/stores/earthworks/grade/ground.aeground"));
+    Files.delete(site.resolve("data/solved/grade.solved"));
+    return new EarthworksWorkspaceFixture.Inputs(snapshot, registry);
+  }
+
+  private static void loadSurveyWorkspace(Live live) throws Exception {
+    var view = live.view();
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
-    await(
-        () ->
-            engine.state() == LanguageServer.State.READY
-                || engine.state() == LanguageServer.State.PAUSED,
-        () -> "The engine did not start: " + engine.state());
-    try {
-      engine
-          .setContext(
-              LanguageContext.Change.select(snapshot), LanguageContext.Change.select(registry))
-          .get(60, TimeUnit.SECONDS);
-    } catch (java.util.concurrent.ExecutionException rejected) {
-      if (rejected.getCause() instanceof org.assemblyengine.studio.lsp.ServeRefusal reason)
-        throw new AssertionError(reason.details(), rejected);
-      throw rejected;
-    }
-    await(
-        () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
-        () -> "The engine did not publish grade: " + engine.diagnostics());
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+    EngineWaits.awaitResponsive(live.engine(), 90);
+    live.inputs().select(live.engine());
+    EarthworksWorkspaceFixture.awaitGrade(live.engine(), 90);
     SwingUtilities.invokeAndWait(() -> {
       view.reveal("grade");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
-    await(
-        () -> edt(() -> view.elementInspector().currentAddress() != null),
-        () -> "grade did not become current");
+    SwingTestSignals.awaitState(
+        () -> view.elementInspector().currentAddress() != null, "grade to become current", 90);
     SwingUtilities.invokeAndWait(() -> {
       view.setSize(WINDOW);
       for (int pass = 0; pass < 6; pass++) layout(view);
     });
-    return new Live(site, view, engine, window, ae, snapshot, registry);
   }
 
   /// R9-7 and R10-3: before a solve includes Area 2, Pad 2's level is not checked and says so; once
@@ -619,9 +586,9 @@ class R11ReachLiveTest {
                 "--solver",
                 "earthwork",
                 "--snapshot",
-                live.snapshot(),
+                live.inputs().snapshot(),
                 "--registry",
-                live.registry())
+                live.inputs().registry())
             .directory(live.site().toFile())
             .redirectOutput(output.toFile())
             .redirectError(ProcessBuilder.Redirect.DISCARD)
@@ -818,15 +785,6 @@ class R11ReachLiveTest {
       text.append(label.getText()).append(" | ");
     if (root instanceof Container container)
       for (var child : container.getComponents()) collectLabels(child, text);
-  }
-
-  private static String selector(List<Path> entries) {
-    return entries.stream()
-        .map(path -> path.getFileName().toString())
-        .filter(name -> name.endsWith(".json"))
-        .findFirst()
-        .orElseThrow()
-        .substring(0, 12);
   }
 
   /// The visible texts under `root`, one per component.

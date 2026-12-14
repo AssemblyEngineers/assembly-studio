@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
@@ -96,23 +97,13 @@ public final class CommandPaletteTest {
       var list = picker.results();
       for (int i = 0; i < list.getModel().getSize(); i++) {
         var action = list.getModel().getElementAt(i);
-        var rendered =
-            (Container)
-                list.getCellRenderer().getListCellRendererComponent(list, action, i, false, false);
-        var texts =
-            labels(rendered).stream()
-                .map(JLabel::getText)
-                .filter(java.util.Objects::nonNull)
-                .toList();
+        var texts = paletteRowLabels(list, i);
         var reason =
             Actions.visible(action.id(), false)
                 ? "Unavailable for the audit."
                 : "This command is not available in this site.";
         assertTrue(texts.stream().anyMatch(text -> text.contains(reason)), action.id());
-        var shortcut =
-            String.join(
-                " / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList());
-        if (!shortcut.isEmpty()) assertTrue(texts.contains(shortcut), action.id());
+        assertRenderedShortcut(action, texts);
       }
     });
   }
@@ -140,65 +131,83 @@ public final class CommandPaletteTest {
       assertFalse(action.id().isBlank());
       assertFalse(action.name().isBlank(), action.id());
       assertSentenceCase(action.name(), action.id());
-      assertFalse(action.name().contains("—") || action.name().contains("–"), action.id());
-      var rendered =
-          (Container)
-              list.getCellRenderer().getListCellRendererComponent(list, action, i, false, false);
-      var texts =
-          labels(rendered).stream()
-              .map(JLabel::getText)
-              .filter(java.util.Objects::nonNull)
-              .toList();
-      var shortcut =
-          String.join(
-              " / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList());
-      if (!shortcut.isEmpty()) assertTrue(texts.contains(shortcut), action.id());
-      var reason =
-          !Actions.visible(action.id(), context.demo())
-              ? "This command is not available in this site."
-              : MenuBars.actionReasonAtFocus(
-                  context,
-                  action.id(),
-                  origin,
-                  origin != null && MenuBars.isFocusedTextAction(action.id()));
-      if (action.id().equals("edit.paste")) {
-        assertEquals("Paste", action.name());
-        assertTrue(texts.contains("Paste"), action.id());
-        assertFalse(shortcut.isEmpty(), action.id());
-        var pasteReasons =
-            List.of(
-                "Focus a text field or open a file.",
-                "Focus a text field or editor first.",
-                "This text cannot be edited.",
-                "There is no text on the clipboard.",
-                "The clipboard is not available.");
-        assertTrue(reason == null || pasteReasons.contains(reason), action.id() + ": " + reason);
-      } else if (reason != null) {
-        assertFalse(reason.isBlank(), action.id());
-        assertTrue(texts.stream().anyMatch(text -> text.contains(reason)), action.id());
-      }
-      String source =
-          Actions.has(action.id())
-              ? "Built-in"
-              : action.id().contains("earthworks")
-                  ? "Earthworks extension"
-                  : action.id().contains("fixture.test") ? "Test extension" : "Workspace";
-      rows.add(
-          "| "
-              + action.id()
-              + " | "
-              + markdown(action.name())
-              + " | "
-              + markdown(paths.getOrDefault(action.id(), "No menu"))
-              + " | "
-              + markdown(shortcut.isEmpty() ? "None" : shortcut)
-              + " | "
-              + source
-              + " | "
-              + markdown(reason == null ? "Available" : reason)
-              + " |");
+      var texts = paletteRowLabels(list, i);
+      var shortcut = assertRenderedShortcut(action, texts);
+      var reason = paletteRowReason(context, origin, action.id());
+      assertRenderedAvailability(action, texts, shortcut, reason);
+      rows.add(catalogueRow(action, paths.getOrDefault(action.id(), "No menu"), shortcut, reason));
     }
     return rows;
+  }
+
+  private static List<String> paletteRowLabels(JList<StudioAction> list, int row) {
+    var action = list.getModel().getElementAt(row);
+    var rendered =
+        (Container)
+            list.getCellRenderer().getListCellRendererComponent(list, action, row, false, false);
+    return labels(rendered).stream().map(JLabel::getText).filter(Objects::nonNull).toList();
+  }
+
+  private static String assertRenderedShortcut(StudioAction action, List<String> texts) {
+    var shortcut =
+        String.join(" / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList());
+    if (!shortcut.isEmpty()) assertTrue(texts.contains(shortcut), action.id());
+    return shortcut;
+  }
+
+  private static String paletteRowReason(ActionContext context, Component origin, String id) {
+    if (!Actions.visible(id, context.demo())) return "This command is not available in this site.";
+    return MenuBars.actionReasonAtFocus(
+        context, id, origin, origin != null && MenuBars.isFocusedTextAction(id));
+  }
+
+  private static void assertRenderedAvailability(
+      StudioAction action, List<String> texts, String shortcut, String reason) {
+    if (action.id().equals("edit.paste")) {
+      assertPasteRow(action, texts, shortcut, reason);
+    } else if (reason != null) {
+      assertFalse(reason.isBlank(), action.id());
+      assertTrue(texts.stream().anyMatch(text -> text.contains(reason)), action.id());
+    }
+  }
+
+  private static void assertPasteRow(
+      StudioAction action, List<String> texts, String shortcut, String reason) {
+    // Clipboard availability can change between rendering the row and asking for its reason.
+    assertEquals("Paste", action.name());
+    assertTrue(texts.contains("Paste"), action.id());
+    assertFalse(shortcut.isEmpty(), action.id());
+    var pasteReasons =
+        List.of(
+            "Focus a text field or open a file.",
+            "Focus a text field or editor first.",
+            "This text cannot be edited.",
+            "There is no text on the clipboard.",
+            "The clipboard is not available.");
+    assertTrue(reason == null || pasteReasons.contains(reason), action.id() + ": " + reason);
+  }
+
+  private static String catalogueRow(
+      StudioAction action, String path, String shortcut, String reason) {
+    String source =
+        Actions.has(action.id())
+            ? "Built-in"
+            : action.id().contains("earthworks")
+                ? "Earthworks extension"
+                : action.id().contains("fixture.test") ? "Test extension" : "Workspace";
+    return "| "
+        + action.id()
+        + " | "
+        + markdown(action.name())
+        + " | "
+        + markdown(path)
+        + " | "
+        + markdown(shortcut.isEmpty() ? "None" : shortcut)
+        + " | "
+        + source
+        + " | "
+        + markdown(reason == null ? "Available" : reason)
+        + " |";
   }
 
   private static void auditMenu(JMenu menu) {

@@ -64,6 +64,7 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.ui.WrapRow;
 
 /// The changes waiting for a decision, including the source, files and findings. Only an agent
 /// review has a comment and a way to send the changes back.
@@ -154,7 +155,7 @@ final class ReviewPane extends ToolWindow {
       Buttons.quietToggle("Proposed: this solve", Buttons.Height.COMPACT);
   private final Prose solveSummary = Prose.of("", "text-primary");
   private final JPanel previewChoice =
-      Ui.row(StudioTheme.px("space-4"), previewBefore, previewProposed);
+      new WrapRow(StudioTheme.px("space-4"), previewBefore, previewProposed);
   private Jobs.PreviewSide solveSide;
   private final JLabel reviewTitle = sourceTitle("");
   private final JLabel extension = Ui.small("", "text-secondary");

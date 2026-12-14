@@ -3,6 +3,8 @@ package org.assemblyengine.studio;
 import java.awt.Component;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.function.BiFunction;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
 import javax.accessibility.AccessibleExtendedText;
@@ -18,6 +20,15 @@ import javax.swing.text.JTextComponent;
 /// A window in a test has no screen, so "showing" is the chain of `isVisible` from the walked root
 /// down to the component, which is what a window being shown would make of it.
 public final class AccessibleTreeProbe {
+  private static final Set<AccessibleRole> NAMED_CONTROL_ROLES =
+      Set.of(
+          AccessibleRole.PUSH_BUTTON,
+          AccessibleRole.TOGGLE_BUTTON,
+          AccessibleRole.CHECK_BOX,
+          AccessibleRole.RADIO_BUTTON,
+          AccessibleRole.COMBO_BOX,
+          AccessibleRole.SPIN_BOX);
+
   private AccessibleTreeProbe() {}
 
   /// What a screen reader would hear from a component that is not showing, one line per text.
@@ -50,7 +61,7 @@ public final class AccessibleTreeProbe {
   /// with no accessible name.
   public static List<String> unnamed(Component root) {
     var found = new ArrayList<String>();
-    controls(root, root.isVisible(), root.getClass().getSimpleName(), found, 0, false);
+    controls(root, root.getClass().getSimpleName(), found, 0, AccessibleTreeProbe::missingName);
     return found;
   }
 
@@ -58,32 +69,48 @@ public final class AccessibleTreeProbe {
   /// empty text field with a placeholder, and a combo box whose selected row has no name.
   public static List<String> unvalued(Component root) {
     var found = new ArrayList<String>();
-    controls(root, root.isVisible(), root.getClass().getSimpleName(), found, 0, true);
+    controls(root, root.getClass().getSimpleName(), found, 0, AccessibleTreeProbe::missingValue);
     return found;
   }
 
   private static void controls(
-      Object node, boolean showing, String path, List<String> found, int depth, boolean values) {
+      Object node,
+      String path,
+      List<String> found,
+      int depth,
+      BiFunction<Object, AccessibleContext, String> issue) {
     if (!(node instanceof Accessible accessible) || node instanceof ComboPopup || depth > 200) {
       return;
     }
     var context = accessible.getAccessibleContext();
-    if (context == null) return;
-    boolean here = showing && (!(node instanceof Component component) || component.isVisible());
-    if (!here) return;
+    // This audit prunes hidden branches. The leak audit still walks them.
+    if (context == null || (node instanceof Component component && !component.isVisible())) return;
     var where = path + " > " + describe(node);
+    var problem = issue.apply(node, context);
+    if (problem != null) found.add(problem + "  [" + where + "]");
+    int count = context.getAccessibleChildrenCount();
+    for (int i = 0; i < count; i++)
+      controls(context.getAccessibleChild(i), where, found, depth + 1, issue);
+  }
+
+  private static String missingName(Object node, AccessibleContext context) {
     var role = context.getAccessibleRole();
-    if (!values) {
-      boolean control =
-          role == AccessibleRole.PUSH_BUTTON
-              || role == AccessibleRole.TOGGLE_BUTTON
-              || role == AccessibleRole.CHECK_BOX
-              || role == AccessibleRole.RADIO_BUTTON
-              || role == AccessibleRole.COMBO_BOX
-              || role == AccessibleRole.SPIN_BOX
-              || (node instanceof JTextComponent text && text.isEditable());
-      if (control && blank(context.getAccessibleName())) found.add("no name  [" + where + "]");
-    } else if (node instanceof JTextComponent text
+    boolean control =
+        (role != null && NAMED_CONTROL_ROLES.contains(role))
+            || (node instanceof JTextComponent text && text.isEditable());
+    return control && blank(context.getAccessibleName()) ? "no name" : null;
+  }
+
+  private static String missingValue(Object node, AccessibleContext context) {
+    if (node instanceof JComboBox<?>) {
+      var selection = context.getAccessibleSelection();
+      Accessible row = selection == null ? null : selection.getAccessibleSelection(0);
+      var chosen = row == null ? null : row.getAccessibleContext();
+      return chosen == null || blank(chosen.getAccessibleName())
+          ? "selected row has no name"
+          : null;
+    }
+    if (node instanceof JTextComponent text
         && text.isEditable()
         && text.getText().isEmpty()
         && text.getClientProperty("JTextField.placeholderText") instanceof String placeholder
@@ -94,17 +121,9 @@ public final class AccessibleTreeProbe {
               ? ""
               : ((AccessibleExtendedText) spoken).getTextRange(0, spoken.getCharCount());
       if (!heard.equals(placeholder))
-        found.add("shows \"" + placeholder + "\" but says \"" + heard + "\"  [" + where + "]");
-    } else if (node instanceof JComboBox<?>) {
-      var selection = context.getAccessibleSelection();
-      Accessible row = selection == null ? null : selection.getAccessibleSelection(0);
-      var chosen = row == null ? null : row.getAccessibleContext();
-      if (chosen == null || blank(chosen.getAccessibleName()))
-        found.add("selected row has no name  [" + where + "]");
+        return "shows \"" + placeholder + "\" but says \"" + heard + "\"";
     }
-    int count = context.getAccessibleChildrenCount();
-    for (int i = 0; i < count; i++)
-      controls(context.getAccessibleChild(i), here, where, found, depth + 1, values);
+    return null;
   }
 
   private static boolean blank(String text) {

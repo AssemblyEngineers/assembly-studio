@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -18,10 +17,14 @@ import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
@@ -29,17 +32,15 @@ import javax.swing.AbstractButton;
 import javax.swing.JComponent;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
-import org.assemblyengine.studio.lsp.LanguageContext;
-import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -50,7 +51,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// banner, a notice or the run widget) leaves focus where the builder expects the next key to go.
 class FocusReturnRealTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
 
   @TempDir Path temporary;
 
@@ -141,153 +141,194 @@ class FocusReturnRealTest {
     }
   }
 
-  /// Area starts from the strip, inspector, and command dispatch all end on the canvas.
+  /// Area starts from the strip, Inspector, and command dispatch all end on the canvas.
   @ParameterizedTest
   @EnumSource(Theme.class)
   void cancellingAreaLeavesFocusOnTheCanvas(Theme theme) throws Exception {
     var live = open(theme);
-    var view = live.view();
-    var window = live.window();
     try {
-      var preview = edt(view::view3dPane);
-      var area = await(() -> toolStripButton(view, preview, "Area"), "the Area tool, available");
-      for (String start : List.of("strip", "inspector", "command", "redraw", "height")) {
-        if (start.equals("redraw") || start.equals("height")) {
-          SwingUtilities.invokeAndWait(() ->
-              assertTrue(
-                  view.elementInspector()
-                      .revealAddress(
-                          new org.assemblyengine.studio.shapes.ElementShapes.ShapeId(
-                              "areas", 0, "box"))));
-        }
-        for (String exit : List.of("button", "canvas", "canvasBinding", "prompt", "inspector")) {
-          SwingUtilities.invokeAndWait(() -> {
-            if (start.equals("strip")) {
-              window.click(area);
-            } else if (start.equals("inspector")) {
-              var add = (AbstractButton) named(view.elementInspector(), "add-areas");
-              assertNotNull(add);
-              window.grant(add);
-              add.doClick(0);
-            } else {
-              window.grant(view.editorPanel().selectedEditor().area());
-              var action =
-                  switch (start) {
-                    case "command" -> (String) area.getClientProperty("studio.actionId");
-                    case "redraw" -> "inspector.redraw";
-                    case "height" -> "inspector.changeHeight";
-                    default -> throw new AssertionError(start);
-                  };
-              assertNull(view.unavailableReason(action), start);
-              view.run(action);
-            }
-          });
-          until(
-              () -> edt(() -> view.unavailableReason("tools.cancel") == null),
-              start + " did not start");
-          live.flush();
-          SwingUtilities.invokeAndWait(() -> {
-            layout(view);
-            var prompt = LiveSelectionTest.drawingPrompt(preview);
-            var cancel = find(prompt, AbstractButton.class, "Cancel");
-            assertNotNull(cancel, "the prompt's Cancel");
-            assertFalse(cancel.isRequestFocusEnabled(), "Cancel never takes focus on click");
-            if (exit.equals("button")) {
-              window.click(cancel);
-            } else {
-              Component target =
-                  switch (exit) {
-                    case "prompt" -> cancel;
-                    case "inspector" -> named(view.elementInspector(), "shape-areas-0-box");
-                    default -> preview.sliceView();
-                  };
-              assertNotNull(target);
-              window.grant(target);
-              var key =
-                  new java.awt.event.KeyEvent(
-                      target,
-                      java.awt.event.KeyEvent.KEY_PRESSED,
-                      0,
-                      0,
-                      java.awt.event.KeyEvent.VK_ESCAPE,
-                      (char) 27);
-              if (exit.equals("canvasBinding")) assertTrue(SwingUtilities.processKeyBindings(key));
-              else window.press(key);
-            }
-          });
-          until(() -> edt(area::isEnabled), "Area remained unavailable after Cancel");
-          live.flush();
-          SwingUtilities.invokeAndWait(() -> {
-            assertNotNull(view.unavailableReason("tools.cancel"), "Cancel ended the drawing");
-            if (exit.equals("inspector")) {
-              assertSame(
-                  named(view.elementInspector(), "shape-areas-0-box"), window.getFocusOwner());
-              return;
-            }
-            assertSame(
-                preview.sliceView(),
-                window.getFocusOwner(),
-                () -> describe(window.getFocusOwner()));
-            if (start.equals("inspector") && exit.equals("button")) {
-              var canvas = preview.sliceView();
-              int width = canvas.getWidth(), height = canvas.getHeight();
-              assertTrue(width > 4 && height > 4, "Canvas has room to show its focus");
-              var image = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-              var graphics = image.createGraphics();
-              try {
-                canvas.printAll(graphics);
-              } finally {
-                graphics.dispose();
-              }
-              int ring = StudioTheme.color("focus-ring").getRGB();
-              assertEquals(ring, image.getRGB(width / 2, 0), "Top focus edge");
-              assertEquals(ring, image.getRGB(width / 2, height - 1), "Bottom focus edge");
-              assertEquals(ring, image.getRGB(0, height / 2), "Left focus edge");
-              assertEquals(ring, image.getRGB(width - 1, height / 2), "Right focus edge");
-              window.grant(area);
-              var unfocused = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
-              graphics = unfocused.createGraphics();
-              try {
-                canvas.printAll(graphics);
-              } finally {
-                graphics.dispose();
-              }
-              assertNotEquals(ring, unfocused.getRGB(width / 2, 0), "Focus ring clears");
-              window.grant(canvas);
-              try {
-                var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
-                Files.createDirectories(output);
-                ImageIO.write(
-                    image,
-                    "png",
-                    output.resolve("area-cancel-focus-" + theme.id() + ".png").toFile());
-              } catch (java.io.IOException exception) {
-                throw new java.io.UncheckedIOException(exception);
-              }
-            }
-            var owner = window.getFocusOwner();
-            for (int code :
-                new int[] {java.awt.event.KeyEvent.VK_SPACE, java.awt.event.KeyEvent.VK_ENTER}) {
-              for (int event :
-                  new int[] {
-                    java.awt.event.KeyEvent.KEY_PRESSED, java.awt.event.KeyEvent.KEY_RELEASED
-                  }) {
-                window.press(
-                    new java.awt.event.KeyEvent(
-                        owner,
-                        event,
-                        System.currentTimeMillis(),
-                        0,
-                        code,
-                        code == java.awt.event.KeyEvent.VK_SPACE ? ' ' : '\n'));
-              }
-              assertNotNull(view.unavailableReason("tools.cancel"), "Keys must not restart Area");
-            }
-          });
+      var preview = edt(live.view()::view3dPane);
+      var area =
+          await(() -> toolStripButton(live.view(), preview, "Area"), "the Area tool, available");
+      var drawing = new AreaDrawing(live, preview, area);
+      for (var start : AreaStart.values()) {
+        drawing.selectAreaFor(start);
+        for (var exit : AreaExit.values()) {
+          drawing.start(start);
+          drawing.cancel(exit);
+          drawing.checkFocusAfterCancel(start, exit, theme);
         }
       }
     } finally {
       live.close();
+    }
+  }
+
+  private enum AreaStart {
+    STRIP,
+    INSPECTOR,
+    COMMAND,
+    REDRAW,
+    HEIGHT
+  }
+
+  private enum AreaExit {
+    BUTTON,
+    CANVAS,
+    CANVAS_BINDING,
+    PROMPT,
+    INSPECTOR
+  }
+
+  private record AreaDrawing(Earthwork live, View3dPane preview, AbstractButton area) {
+    void selectAreaFor(AreaStart start) throws Exception {
+      if (start == AreaStart.REDRAW || start == AreaStart.HEIGHT) {
+        SwingUtilities.invokeAndWait(() ->
+            assertTrue(
+                live.view().elementInspector().revealAddress(new ShapeId("areas", 0, "box")),
+                "Select Area 1 for " + start));
+      }
+    }
+
+    void start(AreaStart start) throws Exception {
+      var view = live.view();
+      var window = live.window();
+      SwingUtilities.invokeAndWait(() -> {
+        switch (start) {
+          case STRIP -> window.click(area);
+          case INSPECTOR -> {
+            var add = (AbstractButton) named(view.elementInspector(), "add-areas");
+            assertNotNull(add);
+            window.grant(add);
+            add.doClick(0);
+          }
+          case COMMAND, REDRAW, HEIGHT -> {
+            window.grant(view.editorPanel().selectedEditor().area());
+            var action =
+                switch (start) {
+                  case COMMAND -> (String) area.getClientProperty("studio.actionId");
+                  case REDRAW -> "inspector.redraw";
+                  case HEIGHT -> "inspector.changeHeight";
+                  default -> throw new AssertionError(start);
+                };
+            assertNull(view.unavailableReason(action), start.toString());
+            view.run(action);
+          }
+        }
+      });
+      SwingTestSignals.awaitState(
+          () -> view.unavailableReason("tools.cancel") == null, start + " to start drawing", 60);
+      live.flush();
+    }
+
+    void cancel(AreaExit exit) throws Exception {
+      SwingUtilities.invokeAndWait(() -> {
+        layout(live.view());
+        var prompt = LiveSelectionTest.drawingPrompt(preview);
+        var cancel = find(prompt, AbstractButton.class, "Cancel");
+        assertNotNull(cancel, "the prompt's Cancel");
+        assertFalse(cancel.isRequestFocusEnabled(), "Cancel never takes focus on click");
+        if (exit == AreaExit.BUTTON) live.window().click(cancel);
+        else escapeFrom(exit, cancel);
+      });
+      SwingTestSignals.awaitState(area::isEnabled, "Area to be available after " + exit, 60);
+      live.flush();
+    }
+
+    private void escapeFrom(AreaExit exit, AbstractButton cancel) {
+      Component target =
+          switch (exit) {
+            case PROMPT -> cancel;
+            case INSPECTOR -> named(live.view().elementInspector(), "shape-areas-0-box");
+            case CANVAS, CANVAS_BINDING -> preview.sliceView();
+            case BUTTON -> throw new AssertionError(exit);
+          };
+      assertNotNull(target, exit.toString());
+      var window = live.window();
+      window.grant(target);
+      var key = new KeyEvent(target, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ESCAPE, (char) 27);
+      if (exit == AreaExit.CANVAS_BINDING) assertTrue(SwingUtilities.processKeyBindings(key));
+      else window.press(key);
+    }
+
+    void checkFocusAfterCancel(AreaStart start, AreaExit exit, Theme theme) throws Exception {
+      var view = live.view();
+      var window = live.window();
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotNull(view.unavailableReason("tools.cancel"), "Cancel ended the drawing");
+        if (exit == AreaExit.INSPECTOR) {
+          assertSame(
+              named(view.elementInspector(), "shape-areas-0-box"),
+              window.getFocusOwner(),
+              () -> start + " / " + exit + ": " + describe(window.getFocusOwner()));
+          return;
+        }
+        assertSame(
+            preview.sliceView(),
+            window.getFocusOwner(),
+            () -> start + " / " + exit + ": " + describe(window.getFocusOwner()));
+        if (start == AreaStart.INSPECTOR && exit == AreaExit.BUTTON) {
+          checkCanvasFocusRing(theme);
+        }
+        assertKeysDoNotRestartArea();
+      });
+    }
+
+    private void checkCanvasFocusRing(Theme theme) {
+      var window = live.window();
+      var canvas = preview.sliceView();
+      int width = canvas.getWidth(), height = canvas.getHeight();
+      assertTrue(width > 4 && height > 4, "Canvas has room to show its focus");
+      var image = paint(canvas);
+      int ring = StudioTheme.color("focus-ring").getRGB();
+      assertEquals(ring, image.getRGB(width / 2, 0), "Top focus edge");
+      assertEquals(ring, image.getRGB(width / 2, height - 1), "Bottom focus edge");
+      assertEquals(ring, image.getRGB(0, height / 2), "Left focus edge");
+      assertEquals(ring, image.getRGB(width - 1, height / 2), "Right focus edge");
+      window.grant(area);
+      var unfocused = paint(canvas);
+      assertNotEquals(ring, unfocused.getRGB(width / 2, 0), "Focus ring clears");
+      window.grant(canvas);
+      try {
+        var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+        Files.createDirectories(output);
+        ImageIO.write(
+            image, "png", output.resolve("area-cancel-focus-" + theme.id() + ".png").toFile());
+      } catch (IOException exception) {
+        throw new UncheckedIOException(exception);
+      }
+    }
+
+    private void assertKeysDoNotRestartArea() {
+      var view = live.view();
+      var window = live.window();
+      var owner = window.getFocusOwner();
+      for (int code : new int[] {KeyEvent.VK_SPACE, KeyEvent.VK_ENTER}) {
+        for (int event : new int[] {KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED}) {
+          window.press(
+              new KeyEvent(
+                  owner,
+                  event,
+                  System.currentTimeMillis(),
+                  0,
+                  code,
+                  code == KeyEvent.VK_SPACE ? ' ' : '\n'));
+        }
+        assertNotNull(view.unavailableReason("tools.cancel"), "Keys must not restart Area");
+      }
+    }
+
+    private static BufferedImage paint(Component component) {
+      var image =
+          new BufferedImage(
+              component.getWidth(), component.getHeight(), BufferedImage.TYPE_INT_RGB);
+      var graphics = image.createGraphics();
+      try {
+        component.printAll(graphics);
+      } finally {
+        graphics.dispose();
+      }
+      return image;
     }
   }
 
@@ -697,17 +738,8 @@ class FocusReturnRealTest {
   void startingASolveLeavesFocusWhereItWas() throws Exception {
     var live = open(Theme.DARK);
     var view = live.view();
-    var window = live.window();
     try {
-      var editor = live.editor();
-      var solve = solveButton(view);
-      SwingUtilities.invokeAndWait(() -> {
-        assertFalse(solve.isRequestFocusEnabled(), "Solve never takes focus on click");
-        window.grant(editor);
-        window.click(solve);
-      });
-      var widget = watchSolve(live, solve, editor);
-      assertTrue(widget.size() > 1, "The solve never started: " + widget);
+      observeSolve(live, solveButton(view), live.editor(), SolveActivation.CLICK);
       ReviewScreenshotTest.shootEveryTheme("r11-focus-solve-started", view, WINDOW);
     } finally {
       live.close();
@@ -716,65 +748,81 @@ class FocusReturnRealTest {
 
   /// Solve reached with Tab and pressed with Space: focus stays on Solve while it can be pressed,
   /// and goes back to the editor the builder came from once it cannot.
-  @org.junit.jupiter.api.Test
+  @Test
   void aSolveReachedWithTabGivesFocusBackOnceItCannotBePressed() throws Exception {
     var live = open(Theme.DARK);
-    var view = live.view();
-    var window = live.window();
     try {
-      var editor = live.editor();
-      var solve = solveButton(view);
-      SwingUtilities.invokeAndWait(() -> {
-        window.grant(editor);
-        window.grant(solve);
-        solve.doClick(0);
-        window.settle();
-      });
-      var seen = new java.util.ArrayList<String>();
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-      while (System.nanoTime() < deadline) {
-        live.flush();
-        String step =
-            edt(() -> {
-              var owner = window.getFocusOwner();
-              boolean pressable = solve.isEnabled();
-              assertTrue(
-                  owner == editor || owner == solve && pressable,
-                  () ->
-                      "Solve "
-                          + (pressable ? "can" : "cannot")
-                          + " be pressed and "
-                          + describe(owner));
-              return (owner == solve ? "on Solve: " : "in the editor: ")
-                  + solve.getAccessibleContext().getAccessibleName();
-            });
-        if (seen.isEmpty() || !seen.getLast().equals(step)) seen.add(step);
-        Thread.sleep(50);
-      }
-      assertTrue(seen.size() > 1, "The solve never started: " + seen);
+      observeSolve(live, solveButton(live.view()), live.editor(), SolveActivation.FOCUSED);
     } finally {
       live.close();
     }
   }
 
-  /// Watches the run widget for 20 seconds after a solve starts, asserting at every change that
-  /// focus is still in `editor`, and returns what the widget said.
-  private static List<String> watchSolve(Earthwork live, AbstractButton solve, Component editor)
+  private enum SolveActivation {
+    CLICK,
+    FOCUSED
+  }
+
+  private static void observeSolve(
+      Earthwork live, AbstractButton solve, Component editor, SolveActivation activation)
       throws Exception {
     var window = live.window();
-    var seen = new java.util.ArrayList<String>();
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-    while (System.nanoTime() < deadline) {
-      live.flush();
-      String standing =
-          edt(() -> {
-            assertSame(editor, window.getFocusOwner(), () -> describe(window.getFocusOwner()));
-            return solve.getAccessibleContext().getAccessibleName();
-          });
-      if (seen.isEmpty() || !seen.getLast().equals(standing)) seen.add(standing);
-      Thread.sleep(50);
+    var view = live.view();
+    var seen = new ArrayList<String>();
+    var priorRuns =
+        edt(() -> {
+          var prior = view.runLog().runs();
+          window.grant(editor);
+          if (activation == SolveActivation.CLICK) {
+            assertFalse(solve.isRequestFocusEnabled(), "Solve never takes focus on click");
+            window.click(solve);
+          } else {
+            window.grant(solve);
+            solve.doClick(0);
+            window.settle();
+          }
+          recordSolveFocus(live, solve, editor, activation, seen);
+          return prior;
+        });
+    // The Run pane records the terminal solver result before Review finishes presenting it.
+    SwingTestSignals.awaitState(
+        () -> {
+          layout(view);
+          window.settle();
+          recordSolveFocus(live, solve, editor, activation, seen);
+          return !view.proposals().busy()
+              && view.runLog().runs().stream()
+                  .anyMatch(
+                      run -> !priorRuns.contains(run) && run.title().startsWith("Solver job "));
+        },
+        "a new solver report and settled Review after " + activation,
+        20);
+    live.flush();
+    SwingUtilities.invokeAndWait(() -> {
+      recordSolveFocus(live, solve, editor, activation, seen);
+      assertTrue(seen.size() > 1, "The solve widget did not change: " + seen);
+    });
+  }
+
+  private static void recordSolveFocus(
+      Earthwork live,
+      AbstractButton solve,
+      Component editor,
+      SolveActivation activation,
+      List<String> seen) {
+    var owner = live.window().getFocusOwner();
+    if (activation == SolveActivation.CLICK) {
+      assertSame(editor, owner, () -> describe(owner));
+    } else {
+      boolean pressable = solve.isEnabled();
+      assertTrue(
+          owner == editor || owner == solve && pressable,
+          () -> "Solve " + (pressable ? "can" : "cannot") + " be pressed and " + describe(owner));
     }
-    return seen;
+    var step =
+        (owner == solve ? "on Solve: " : "in the editor: ")
+            + solve.getAccessibleContext().getAccessibleName();
+    if (seen.isEmpty() || !seen.getLast().equals(step)) seen.add(step);
   }
 
   /// Makes the open tab differ from its file on disk and returns the banner's button whose label
@@ -848,100 +896,56 @@ class FocusReturnRealTest {
   }
 
   private Earthwork open(Theme theme) throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to drive the full workspace");
-    var site = temporary.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var model = DemoSite.openLocal(site);
-    var state = Files.createDirectories(temporary.resolve("state"));
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(model.root(), true);
-    preferences.setEnginePath(ae);
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var model = DemoSite.openLocal(fixture.site());
     var window = new Platform();
     var view =
         edt(() -> {
           StudioTheme.install(theme);
           KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
-          var workspace = new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+          var workspace =
+              new WorkspaceView(model, path -> {}, t -> {}, null, fixture.preferences());
           window.window = workspace;
           workspace.elementInspector().focusRequest(window::grant);
           workspace.toolsForTest().focusRequest(window::grant);
           return workspace;
         });
+    var live = new Earthwork(fixture.site(), view, window);
     try {
-      var engine = (LanguageServerSession) model.lsp();
-      edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-      WorkspaceTestSupport.awaitLoaded(view);
-      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
-      until(
-          () ->
-              engine.state() == LanguageServer.State.READY
-                  || engine.state() == LanguageServer.State.PAUSED,
-          "The fixture engine did not become ready: " + engine.state());
-      try (var snapshots = Files.list(site.resolve(".ae/snapshots"));
-          var registries = Files.list(site.resolve(".ae/registry"))) {
-        engine
-            .setContext(
-                LanguageContext.Change.select(selector(snapshots.toList())),
-                LanguageContext.Change.select(selector(registries.toList())))
-            .get(60, TimeUnit.SECONDS);
-      }
-      until(
-          () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
-          "The engine never listed grade");
-      SwingUtilities.invokeAndWait(() -> {
-        view.reveal("grade");
-        view.view3dPane().setMode(ViewMode.PLAN);
-      });
-      until(
-          () -> edt(() -> view.elementInspector().currentAddress() != null),
-          "grade never became current");
-      SwingUtilities.invokeAndWait(() -> {
-        // At this width the task slot shows one pane, Site first; these checks work in
-        // Inspector.
-        view.dockHost().showPane("inspector");
-        view.setSize(WINDOW);
-        for (int pass = 0; pass < 6; pass++) layout(view);
-      });
-      return new Earthwork(site, view, window);
+      loadEarthwork(view, (LanguageServerSession) model.lsp(), fixture);
+      return live;
     } catch (Exception | Error failure) {
       try {
-        SwingUtilities.invokeAndWait(view::dispose);
-      } finally {
-        KeyboardFocusManager.setCurrentKeyboardFocusManager(null);
+        live.close();
+      } catch (Exception | Error cleanup) {
+        failure.addSuppressed(cleanup);
       }
       throw failure;
     }
   }
 
-  private static String selector(List<Path> entries) {
-    return entries.stream()
-        .map(path -> path.getFileName().toString())
-        .filter(name -> name.endsWith(".json"))
-        .findFirst()
-        .orElseThrow()
-        .substring(0, 12);
+  private static void loadEarthwork(
+      WorkspaceView view, LanguageServerSession engine, EarthworksWorkspaceFixture fixture)
+      throws Exception {
+    edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
+    WorkspaceTestSupport.awaitLoaded(view);
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+    EngineWaits.awaitResponsive(engine, 60);
+    fixture.savedInputs().select(engine);
+    EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+    SwingUtilities.invokeAndWait(() -> {
+      view.reveal("grade");
+      view.view3dPane().setMode(ViewMode.PLAN);
+    });
+    SwingTestSignals.awaitState(
+        () -> view.elementInspector().currentAddress() != null, "grade to become current", 60);
+    SwingUtilities.invokeAndWait(() -> {
+      // The task slot starts with Site at this width. The drawing checks use Inspector.
+      view.dockHost().showPane("inspector");
+      view.setSize(WINDOW);
+      for (int pass = 0; pass < 6; pass++) layout(view);
+    });
   }
 
   private static void layout(Container root) {

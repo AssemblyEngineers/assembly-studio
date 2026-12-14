@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -19,19 +18,19 @@ import java.awt.Rectangle;
 import java.awt.event.FocusEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
-import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
-import org.assemblyengine.studio.json.Json;
-import org.assemblyengine.studio.lsp.LanguageContext;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.SolveStanding;
@@ -51,7 +50,6 @@ import org.junit.jupiter.params.provider.EnumSource;
 /// real workspace against the real engine and the Earthworks fixture.
 class R11StateLiveTest {
   private static final Dimension WINDOW = new Dimension(1440, 900);
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
   private static final String SOLVE = "extension.earthworks.action.solve";
   private static final String OUT_OF_DATE = "The design changed after this solve. Solve again.";
 
@@ -108,84 +106,58 @@ class R11StateLiveTest {
   ///   window opens with the caret where the editor opened grade.ae, at its first line
   private Live open(Theme theme, UnaryOperator<String> fixtureEdit, boolean selectGrade)
       throws Exception {
-    var runtime = TestEngine.earthworksRuntime();
-    var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine to drive the full workspace");
-    var copy = temporary.resolve("site");
-    try (var files = Files.walk(fixture)) {
-      for (var file : files.toList()) {
-        var relative = fixture.relativize(file);
-        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
-        var target = copy.resolve(relative);
-        if (Files.isDirectory(file)) Files.createDirectories(target);
-        else Files.copy(file, target);
-      }
-    }
-    var site = copy.toRealPath();
-    var design = site.resolve("grade.ae");
-    Files.writeString(design, fixtureEdit.apply(Files.readString(design)));
-    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
-    var model = DemoSite.openLocal(site);
-    var state = Files.createDirectories(temporary.resolve("state"));
-    var consent = Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(model.root(), true);
-    preferences.setEnginePath(ae);
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    fixture.editDesign(fixtureEdit);
+    var model = DemoSite.openLocal(fixture.site());
     var window = new Focus();
     var view =
         edt(() -> {
           StudioTheme.install(theme);
           KeyboardFocusManager.setCurrentKeyboardFocusManager(window);
-          var workspace = new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+          var workspace =
+              new WorkspaceView(model, path -> {}, t -> {}, null, fixture.preferences());
           workspace.elementInspector().focusRequest(window::grant);
           workspace.toolsForTest().focusRequest(window::grant);
           return workspace;
         });
-    var engine = (LanguageServerSession) model.lsp();
+    var live = new Live(fixture.site(), view, (LanguageServerSession) model.lsp(), window);
+    try {
+      loadWorkspace(live, fixture, selectGrade);
+      return live;
+    } catch (Exception | Error failure) {
+      try {
+        live.close();
+      } catch (Exception | Error cleanup) {
+        failure.addSuppressed(cleanup);
+      }
+      throw failure;
+    }
+  }
+
+  private static void loadWorkspace(
+      Live live, EarthworksWorkspaceFixture fixture, boolean selectGrade) throws Exception {
+    var view = live.view();
     edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
     WorkspaceTestSupport.awaitLoaded(view);
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
-    await(
-        () ->
-            engine.state() == LanguageServer.State.READY
-                || engine.state() == LanguageServer.State.PAUSED,
-        () -> "The engine did not start: " + engine.state());
-    try (var snapshots = Files.list(site.resolve(".ae/snapshots"));
-        var registries = Files.list(site.resolve(".ae/registry"))) {
-      engine
-          .setContext(
-              LanguageContext.Change.select(selector(snapshots.toList())),
-              LanguageContext.Change.select(selector(registries.toList())))
-          .get(60, TimeUnit.SECONDS);
-    }
-    await(
-        () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
-        () -> "The engine did not publish grade: " + engine.diagnostics());
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().open(EarthworksWorkspaceFixture.DESIGN, 1, 1));
+    EngineWaits.awaitResponsive(live.engine(), 90);
+    fixture.savedInputs().select(live.engine());
+    EarthworksWorkspaceFixture.awaitGrade(live.engine(), 90);
     SwingUtilities.invokeAndWait(() -> {
       if (selectGrade) view.reveal("grade");
       view.view3dPane().setMode(ViewMode.PLAN);
     });
-    if (selectGrade)
-      await(
-          () -> edt(() -> view.elementInspector().currentAddress() != null),
-          () -> "grade did not become current");
+    if (selectGrade) {
+      SwingTestSignals.awaitState(
+          () -> view.elementInspector().currentAddress() != null, "grade to become current", 90);
+    }
     SwingUtilities.invokeAndWait(() -> {
-      // At this width the task slot shows one pane, Site first; these checks work in Inspector.
+      // The task slot starts with Site at this width. Inspect the same pane in every theme.
       view.dockHost().showPane("inspector");
       view.setSize(WINDOW);
       for (int pass = 0; pass < 6; pass++) layout(view);
     });
-    return new Live(site, view, engine, window);
   }
 
   /// R10-10 and R10-4: an engine that starts with the caret inside grade keeps grade: the
@@ -215,7 +187,9 @@ class R11StateLiveTest {
       await(
           () -> edt(() -> text(view.elementInspector()).contains("Element details loading")),
           () -> "The Inspector did not say grade is loading: " + edt(() -> text(view)));
-      Thread.sleep(500);
+      SwingTestSignals.awaitState(
+          () -> "The engine is starting.".equals(solve.getToolTipText()),
+          "Solve to show that the engine is starting");
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
         var inspector = text(view.elementInspector());
@@ -378,7 +352,9 @@ class R11StateLiveTest {
                   view.elementInspector().currentAddress() == null
                       && text(view.elementInspector()).contains("No element selected")),
           () -> "The Inspector did not empty: " + edt(() -> text(view.elementInspector())));
-      Thread.sleep(500);
+      await(
+          () -> edt(() -> texts(view.view3dPane()).contains("Select an element to see its cells.")),
+          () -> "The preview did not speak of the shown design: " + edt(() -> texts(view)));
       var placed =
           edt(() -> {
             for (int pass = 0; pass < 4; pass++) layout(view);
@@ -386,18 +362,28 @@ class R11StateLiveTest {
               bounds(view.editorPanel(), view), bounds(view.view3dPane(), view)
             };
           });
-      await(
-          () -> edt(() -> texts(view.view3dPane()).contains("Select an element to see its cells.")),
-          () -> "The preview did not speak of the shown design: " + edt(() -> texts(view)));
       assertFalse(edt(() -> texts(view.view3dPane()).contains("Solve to make cells.")));
       ReviewScreenshotTest.shoot("r11-caret-outside-solved-design", theme, view, WINDOW);
 
       var grade = live.site().resolve("grade.ae");
+      var engine = live.engine();
+      var beforeReload = engine.fileVersions();
       Files.writeString(grade, Files.readString(grade) + "# external change 1\n");
       await(
           () -> edt(() -> source.getText().contains("# external change 1")),
           () -> "The outside change did not reload");
-      Thread.sleep(1500);
+      EngineWaits.await(
+          engine,
+          () ->
+              !beforeReload.equals(engine.fileVersions())
+                  && engine.fileVersions().equals(engine.elementVersions())
+                  && !engine.checkingDesign(),
+          Duration.ofSeconds(90),
+          () ->
+              "The engine did not check the reloaded design: "
+                  + engine.fileVersions()
+                  + " published as "
+                  + engine.elementVersions());
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
         assertNull(view.selectedElementForTest(), "A reload is no navigation");
@@ -432,105 +418,126 @@ class R11StateLiveTest {
     var view = live.view();
     try {
       var source = live.source();
-      SwingUtilities.invokeAndWait(() -> {
-        int at = source.getText().indexOf("level = -60");
-        assertTrue(at >= 0);
-        source.select(at, at + "level = -60".length());
-        source.replaceSelection("level = -61");
-        view.reveal("grade");
-      });
-      await(
-          () -> live.engine().diagnostics().stream().anyMatch(d -> SolveStanding.of(d).needed()),
-          () -> "The engine did not report the edit: " + live.engine().diagnostics());
-      runWhenAvailable(view, SOLVE);
-      await(
-          () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),
-          () -> "The solve did not open Review: " + state(view));
-      await(
-          () -> edt(() -> view.unavailableReason(ProposalController.ACCEPT) == null),
-          () -> "Accept never became available: " + state(view));
-      assertFalse(edt(() -> outOfDateShown(view)));
-      SwingUtilities.invokeAndWait(() -> {
-        // The caret stays in grade, so the run widget keeps solving it.
-        ((javax.swing.JTextArea) source).insert("# later\n", source.getDocument().getLength());
-      });
-      await(
-          () -> edt(() -> outOfDateShown(view)),
-          () ->
-              "Review did not say it is out of date: " + edt(() -> texts(view.proposals().pane())));
-      SwingUtilities.invokeAndWait(() -> {
-        for (int pass = 0; pass < 4; pass++) layout(view);
-        assertTrue(view.proposals().isOpen(), "Review stays open to show what changed");
-        assertEquals(OUT_OF_DATE, view.unavailableReason(ProposalController.ACCEPT));
-        var accept = (JButton) named(view.proposals().pane(), "reviewSolveAccept");
-        assertFalse(accept.isEnabled());
-        var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
-        assertNotNull(again);
-        assertTrue(again.isShowing() || again.isVisible());
-        assertEquals("Solve", again.getText());
-      });
+      openReviewForPadEdit(live, source);
+      editWhileReviewIsOpen(view, source);
       ReviewScreenshotTest.shoot("r11-review-out-of-date", theme, view, WINDOW);
+
       // The banner's Solve runs what the run widget runs, once the module offers it again.
-      await(
-          () ->
-              edt(() -> {
-                var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
-                return SOLVE.equals(again.getClientProperty("studio.actionId"))
-                    && again.isEnabled()
-                    && view.unavailableReason(SOLVE) == null;
-              }),
-          () -> "Review's Solve did not become available: " + state(view));
+      awaitReviewSolve(view);
       ReviewScreenshotTest.shoot("r11-review-out-of-date-solve-ready", theme, view, WINDOW);
-      var clicks = new java.util.concurrent.atomic.AtomicInteger();
+      var clicks = new AtomicInteger();
       ReviewScreenshotTest.shoot(
           "r11-review-out-of-date-reloading",
           theme,
           view,
           WINDOW,
-          () -> {
-            var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
-            again.addActionListener(event -> clicks.incrementAndGet());
-            view.selectElementForTest(null);
-            var reason = (JTextComponent) named(view.proposals().pane(), "reviewSolveAgainReason");
-            assertEquals("Select an element to solve it.", reason.getText());
-            view.selectElementForTest("grade");
-            assertFalse(again.isEnabled(), "Reload must disable Solve until the module is ready");
-            assertTrue(reason.isVisible(), "The reason for waiting must be visible");
-            assertEquals("Loading grade. Solve is offered when it has loaded.", reason.getText());
-            assertEquals(again.getToolTipText(), reason.getText());
-            assertEquals(again.getAccessibleContext().getAccessibleDescription(), reason.getText());
-            var runSolve = (JButton) named(view, "workspaceSolve");
-            assertFalse(runSolve.isEnabled());
-            assertEquals(reason.getText(), runSolve.getToolTipText());
-            assertEquals(
-                "Solve. " + reason.getText(), runSolve.getAccessibleContext().getAccessibleName());
-            assertFalse(reason.getText().contains("Select an element to solve"));
-            again.doClick(0);
-            assertEquals(0, clicks.get(), "A disabled button does not dispatch a Solve");
-          });
-      await(
-          () ->
-              edt(() -> {
-                var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
-                if (!SOLVE.equals(again.getClientProperty("studio.actionId"))
-                    || !again.isEnabled()
-                    || view.unavailableReason(SOLVE) != null) return false;
-                again.doClick(0);
-                assertEquals(1, clicks.get(), "The enabled button must dispatch the click");
-                return true;
-              }),
-          () -> "Review's Solve did not become available after reloading: " + state(view));
-      await(
-          () ->
-              edt(() ->
-                  view.proposals().isOpen()
-                      && !view.proposals().busy()
-                      && view.unavailableReason(ProposalController.ACCEPT) == null
-                      && !outOfDateShown(view)),
-          () -> "Solving again did not replace the out-of-date result: " + state(view));
+          () -> checkReviewWhileGradeReloads(view, clicks));
+      rerunReviewSolve(view, clicks);
     } finally {
       live.close();
     }
+  }
+
+  private static void openReviewForPadEdit(Live live, JTextComponent source) throws Exception {
+    var view = live.view();
+    SwingUtilities.invokeAndWait(() -> {
+      int at = source.getText().indexOf("level = -60");
+      assertTrue(at >= 0);
+      source.select(at, at + "level = -60".length());
+      source.replaceSelection("level = -61");
+      view.reveal("grade");
+    });
+    await(
+        () -> live.engine().diagnostics().stream().anyMatch(d -> SolveStanding.of(d).needed()),
+        () -> "The engine did not report the edit: " + live.engine().diagnostics());
+    runWhenAvailable(view, SOLVE);
+    await(
+        () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),
+        () -> "The solve did not open Review: " + state(view));
+    await(
+        () -> edt(() -> view.unavailableReason(ProposalController.ACCEPT) == null),
+        () -> "Accept never became available: " + state(view));
+  }
+
+  private static void editWhileReviewIsOpen(WorkspaceView view, JTextComponent source)
+      throws Exception {
+    assertFalse(edt(() -> outOfDateShown(view)));
+    SwingUtilities.invokeAndWait(() -> {
+      // The caret stays in grade, so the run widget keeps solving it.
+      ((javax.swing.JTextArea) source).insert("# later\n", source.getDocument().getLength());
+    });
+    await(
+        () -> edt(() -> outOfDateShown(view)),
+        () -> "Review did not say it is out of date: " + edt(() -> texts(view.proposals().pane())));
+    SwingUtilities.invokeAndWait(() -> {
+      for (int pass = 0; pass < 4; pass++) layout(view);
+      assertTrue(view.proposals().isOpen(), "Review stays open to show what changed");
+      assertEquals(OUT_OF_DATE, view.unavailableReason(ProposalController.ACCEPT));
+      var accept = (JButton) named(view.proposals().pane(), "reviewSolveAccept");
+      assertFalse(accept.isEnabled());
+      var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
+      assertNotNull(again);
+      assertTrue(again.isShowing() || again.isVisible());
+      assertEquals("Solve", again.getText());
+    });
+  }
+
+  private static boolean reviewCanSolve(WorkspaceView view, JButton again) {
+    return SOLVE.equals(again.getClientProperty("studio.actionId"))
+        && again.isEnabled()
+        && view.unavailableReason(SOLVE) == null;
+  }
+
+  private static void awaitReviewSolve(WorkspaceView view) throws Exception {
+    await(
+        () ->
+            edt(() -> {
+              var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
+              return reviewCanSolve(view, again);
+            }),
+        () -> "Review's Solve did not become available: " + state(view));
+  }
+
+  private static void checkReviewWhileGradeReloads(WorkspaceView view, AtomicInteger clicks) {
+    var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
+    again.addActionListener(event -> clicks.incrementAndGet());
+    view.selectElementForTest(null);
+    var reason = (JTextComponent) named(view.proposals().pane(), "reviewSolveAgainReason");
+    assertEquals("Select an element to solve it.", reason.getText());
+    view.selectElementForTest("grade");
+    assertFalse(again.isEnabled(), "Reload must disable Solve until the module is ready");
+    assertTrue(reason.isVisible(), "The reason for waiting must be visible");
+    assertEquals("Loading grade. Solve is offered when it has loaded.", reason.getText());
+    assertEquals(again.getToolTipText(), reason.getText());
+    assertEquals(again.getAccessibleContext().getAccessibleDescription(), reason.getText());
+    var runSolve = (JButton) named(view, "workspaceSolve");
+    assertFalse(runSolve.isEnabled());
+    assertEquals(reason.getText(), runSolve.getToolTipText());
+    assertEquals("Solve. " + reason.getText(), runSolve.getAccessibleContext().getAccessibleName());
+    assertFalse(reason.getText().contains("Select an element to solve"));
+    again.doClick(0);
+    assertEquals(0, clicks.get(), "A disabled button does not dispatch a Solve");
+  }
+
+  private static void rerunReviewSolve(WorkspaceView view, AtomicInteger clicks) throws Exception {
+    await(
+        () ->
+            edt(() -> {
+              var again = (JButton) named(view.proposals().pane(), "reviewSolveAgain");
+              if (!reviewCanSolve(view, again)) return false;
+              again.doClick(0);
+              assertEquals(1, clicks.get(), "The enabled button must dispatch the click");
+              return true;
+            }),
+        () -> "Review's Solve did not become available after reloading: " + state(view));
+    await(
+        () ->
+            edt(() ->
+                view.proposals().isOpen()
+                    && !view.proposals().busy()
+                    && view.unavailableReason(ProposalController.ACCEPT) == null
+                    && !outOfDateShown(view)),
+        () -> "Solving again did not replace the out-of-date result: " + state(view));
   }
 
   /// Solve keeps targeting the element the builder last selected, as a run configuration persists.
@@ -578,7 +585,9 @@ class R11StateLiveTest {
                   view.elementInspector().currentAddress() == null
                       && text(view.elementInspector()).contains("No element selected")),
           () -> "The Inspector did not empty: " + edt(() -> text(view.elementInspector())));
-      Thread.sleep(500);
+      SwingTestSignals.awaitState(
+          () -> "solve.last-element".equals(solve.getClientProperty("studio.actionId")),
+          "Solve to target the last selected element");
       int caret = edt(source::getCaretPosition);
       SwingUtilities.invokeAndWait(() -> {
         for (int pass = 0; pass < 4; pass++) layout(view);
@@ -614,9 +623,21 @@ class R11StateLiveTest {
         assertEquals(caret, source.getCaretPosition(), "Solve leaves the caret where it is");
       });
       ReviewScreenshotTest.shoot("r11-solve-last-element-solved", theme, view, WINDOW);
+      SwingUtilities.invokeAndWait(() -> assertSolvePreviewReady(view));
     } finally {
       live.close();
     }
+  }
+
+  private static void assertSolvePreviewReady(WorkspaceView view) {
+    for (String name : List.of("solvePreviewBefore", "solvePreviewProposed")) {
+      var choice = (javax.swing.JToggleButton) named(view.proposals().pane(), name);
+      assertTrue(choice.isEnabled());
+      assertTrue(
+          choice.getVisibleRect().width >= choice.getPreferredSize().width, choice.getText());
+    }
+    var message = (javax.swing.JLabel) named(view.statusBar(), "statusMessage");
+    assertFalse(message.getText().contains("Opening the solve result"));
   }
 
   /// Reopening a site puts its window back where it was and at its size, through the state the
@@ -708,15 +729,6 @@ class R11StateLiveTest {
       text.append(label.getText()).append(" | ");
     if (root instanceof Container container)
       for (var child : container.getComponents()) collectLabels(child, text);
-  }
-
-  private static String selector(List<Path> entries) {
-    return entries.stream()
-        .map(path -> path.getFileName().toString())
-        .filter(name -> name.endsWith(".json"))
-        .findFirst()
-        .orElseThrow()
-        .substring(0, 12);
   }
 
   private static Rectangle place(Component root, Component component) {

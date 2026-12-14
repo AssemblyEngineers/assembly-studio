@@ -94,8 +94,21 @@ class StartFromServerTest {
   @Test
   void aServerBecomesASiteThatOpensOnItsWorldWithEveryCommandShownFirst() throws Exception {
     var h = new StartHarness(temp, true);
-    var before = Files.readString(h.servers);
+    selectServerAndConfirmSite(h);
+    inspectServerAndSaveRegion(h);
+    var archive = buildOfferedArchive(h);
+    fetchConfirmedWorld(h);
+    assertSavedSite(h, archive);
 
+    assertEquals("Open the site", h.wizardNextLabel());
+    assertTrue(h.opened.isEmpty());
+    h.click("startNext");
+    assertEquals(List.of(h.site()), h.opened);
+    assertTrue(h.closed);
+  }
+
+  private void selectServerAndConfirmSite(StartHarness h) throws Exception {
+    var before = Files.readString(h.servers);
     // Step 1: the servers file is the one in Studio's folder, and the server it lists is chosen.
     assertEquals(0, h.step());
     assertEquals(h.servers, h.journey.serversPath);
@@ -124,7 +137,9 @@ class StartFromServerTest {
     assertTrue(listed.contains(h.site().toString()), listed.toString());
     assertTrue(listed.contains(temp.resolve("elsewhere").toAbsolutePath().toString()));
     assertFalse(Files.readString(h.servers).equals(before));
+  }
 
+  private static void inspectServerAndSaveRegion(StartHarness h) throws Exception {
     // Step 3: ae info is shown first, and runs only when asked.
     assertTrue(
         h.text("startInfoPreview").contains("info --servers " + h.servers + " --server main"));
@@ -147,7 +162,9 @@ class StartFromServerTest {
     h.set("startRegionName", "docks");
     h.click("startRegionSave");
     h.click("startNext");
+  }
 
+  private Path buildOfferedArchive(StartHarness h) throws Exception {
     // Step 5: no archive is known for 1.20.1, so Studio offers to build one, shown first.
     assertTrue(
         h.text("startAssetsStatus").contains("No asset archive is known for game version 1.20.1"));
@@ -169,7 +186,10 @@ class StartFromServerTest {
     h.await("the archive", () -> h.journey.archive != null);
     assertEquals(archive, h.journey.archive);
     h.click("startNext");
+    return archive;
+  }
 
+  private static void fetchConfirmedWorld(StartHarness h) throws Exception {
     // Step 6: both fetches are shown first, then run in order with the Run pane's progress.
     var shown = h.text("startFetchPreview");
     assertTrue(
@@ -199,7 +219,9 @@ class StartFromServerTest {
         List.of("Fetch block list", "Fetch world snapshot", "Asset archive", "Server info"),
         titles);
     assertTrue(h.journey.log.runs().get(1).command().contains("--region"));
+  }
 
+  private void assertSavedSite(StartHarness h, Path archive) throws Exception {
     // What the site keeps: the region's bounds in site.ae, and what the window opens on.
     var siteFile = Files.readString(h.site().resolve("site.ae"));
     assertTrue(siteFile.contains("min = [80, -64, -48]"), siteFile);
@@ -224,13 +246,6 @@ class StartFromServerTest {
         StudioPreferences.SiteTrust.TRUSTED,
         h.preferences.siteTrust(h.site()),
         "the folder Studio made is trusted once it is finished");
-
-    // The last button opens the site in a workspace window.
-    assertEquals("Open the site", h.wizardNextLabel());
-    assertTrue(h.opened.isEmpty());
-    h.click("startNext");
-    assertEquals(List.of(h.site()), h.opened);
-    assertTrue(h.closed);
   }
 
   @Test
