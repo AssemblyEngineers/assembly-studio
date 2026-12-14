@@ -109,6 +109,22 @@ final class AllFindings {
     panel.add(
         Ui.row(gap, heading, counts, Box.createHorizontalGlue(), query, filter),
         BorderLayout.NORTH);
+    scroll = createListScroll();
+    // The list sits above the detail at the popover's full width, so a row has room for its title
+    // and place, and the explanation wraps across the whole popover instead of a narrow column.
+    body = new StudioPanel(new BorderLayout(0, gap));
+    body.setOpaque(false);
+    body.add(scroll, BorderLayout.CENTER);
+    detail.setOpaque(false);
+    body.add(detail, BorderLayout.SOUTH);
+    panel.add(body, BorderLayout.CENTER);
+    popover = new Popover("findings-popover-width", "findings-popover-height", panel);
+    installFiltering();
+    installRowActions();
+    refresh();
+  }
+
+  private JScrollPane createListScroll() {
     list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     list.setVisibleRowCount(5);
     ListRows.install(
@@ -128,18 +144,13 @@ final class AllFindings {
               true);
         });
     list.getAccessibleContext().setAccessibleName("All findings");
-    scroll = new JScrollPane(list);
+    var scroll = new JScrollPane(list);
     scroll.setBorder(null);
     scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-    // The list sits above the detail at the popover's full width, so a row has room for its title
-    // and place, and the explanation wraps across the whole popover instead of a narrow column.
-    body = new StudioPanel(new BorderLayout(0, gap));
-    body.setOpaque(false);
-    body.add(scroll, BorderLayout.CENTER);
-    detail.setOpaque(false);
-    body.add(detail, BorderLayout.SOUTH);
-    panel.add(body, BorderLayout.CENTER);
-    popover = new Popover("findings-popover-width", "findings-popover-height", panel);
+    return scroll;
+  }
+
+  private void installFiltering() {
     filter.addActionListener(e -> filterRows());
     query.setName("findingsQuery");
     query.getAccessibleContext().setAccessibleName("Filter findings");
@@ -162,6 +173,9 @@ final class AllFindings {
                 filterRows();
               }
             });
+  }
+
+  private void installRowActions() {
     list.addListSelectionListener(e -> {
       if (!updating && !e.getValueIsAdjusting()) {
         var row = list.getSelectedValue();
@@ -181,7 +195,6 @@ final class AllFindings {
                 activate(list.getSelectedValue());
               }
             });
-    refresh();
   }
 
   /// Moves the findings out of the popover into a drawer tab, which `reveal` opens and focuses. The
@@ -407,13 +420,10 @@ final class AllFindings {
                 message.kind(),
                 message.text(),
                 message.details(),
-                new DesignMessage.Action(
-                    repair.id(),
-                    repair.label(),
-                    () -> {
-                      popover.dismiss();
-                      repair.run().run();
-                    }));
+                repair.before(popover::dismiss),
+                message.secondary() == null || !f.cells().isEmpty()
+                    ? null
+                    : message.secondary().before(popover::dismiss));
       }
       var detailMessage = new DesignMessagePanel(message);
       if (!message.text().contains(f.message())) detailMessage.toggleDetails();

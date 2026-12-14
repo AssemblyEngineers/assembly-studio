@@ -31,7 +31,6 @@ import javax.swing.AbstractAction;
 import javax.swing.AbstractListModel;
 import javax.swing.Box;
 import javax.swing.JButton;
-import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JMenuItem;
@@ -57,7 +56,6 @@ import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.FocusReturn;
-import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
@@ -360,38 +358,57 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   }
 
   private void rememberMissing() {
-    for (var note : notes) {
-      var observed = observedLost.get(note.id());
-      if (observed != null
-          && (note.lostAssociation()
-              || !observed.created().equals(note.created())
-              || !observed.proposal().equals(note.proposal())
-              || !observed.element().equals(note.element())
-              || !observed.file().equals(note.file())
-              || !observed.memberAddress().equals(note.memberAddress())))
-        observedLost.remove(note.id());
-      if (!note.lostAssociation()
-          && note.element().isPresent()
-          && !elementKnown.test(note.element().get())) observedLost.putIfAbsent(note.id(), note);
-    }
+    for (var note : notes) observeMissingLink(note);
     observedLost.keySet().removeIf(id -> notes.stream().noneMatch(note -> note.id().equals(id)));
+    queueMissingLinks();
+  }
+
+  private void observeMissingLink(Annotation note) {
+    var observed = observedLost.get(note.id());
+    if (observed != null && (note.lostAssociation() || !sameObservedAssociation(observed, note))) {
+      observedLost.remove(note.id());
+    }
+    if (!note.lostAssociation()
+        && note.element().isPresent()
+        && !elementKnown.test(note.element().get())) {
+      observedLost.putIfAbsent(note.id(), note);
+    }
+  }
+
+  private static boolean sameObservedAssociation(Annotation original, Annotation latest) {
+    // Match the merge guard in Annotations.markLost. Edits to the note or its status can coexist
+    // with a missing link, but a replacement or a relink must be observed on its own.
+    return original.created().equals(latest.created())
+        && original.proposal().equals(latest.proposal())
+        && original.element().equals(latest.element())
+        && original.file().equals(latest.file())
+        && original.memberAddress().equals(latest.memberAddress());
+  }
+
+  private void queueMissingLinks() {
     if (closed || site.isDemo()) return;
     var missing = observedLost.values().stream().filter(note -> savingLost.add(note.id())).toList();
     if (missing.isEmpty()) return;
-    worker.execute(() -> {
-      try {
-        Annotations.markLost(site.root(), missing);
-        load(null);
-        SwingUtilities.invokeLater(() -> missing.forEach(note -> savingLost.remove(note.id())));
-      } catch (IOException failure) {
-        SwingUtilities.invokeLater(() -> {
-          missing.forEach(note -> savingLost.remove(note.id()));
-          if (!closed)
-            actions.status(
-                "Studio couldn't save the missing annotation link. Check the annotations file.");
-        });
-      }
-    });
+    worker.execute(() -> persistMissingLinks(missing));
+  }
+
+  private void persistMissingLinks(List<Annotation> missing) {
+    try {
+      Annotations.markLost(site.root(), missing);
+      // Publish the refreshed notes before releasing the in-flight IDs on the event thread.
+      load(null);
+    } catch (IOException failure) {
+      SwingUtilities.invokeLater(() -> finishMissingLinks(missing, failure));
+      return;
+    }
+    SwingUtilities.invokeLater(() -> finishMissingLinks(missing, null));
+  }
+
+  private void finishMissingLinks(List<Annotation> missing, IOException failure) {
+    missing.forEach(note -> savingLost.remove(note.id()));
+    if (failure != null && !closed)
+      actions.status(
+          "Studio couldn't save the missing annotation link. Check the annotations file.");
   }
 
   void selection(Supplier<Optional<Annotations.Target>> supplier) {
@@ -688,119 +705,30 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
       Optional<Annotations.Target> place,
       Annotation original,
       boolean freeLocation) {
-    boolean editing = original != null;
-    note.setLineWrap(true);
-    note.setWrapStyleWord(true);
-    note.getAccessibleContext().setAccessibleName("Annotation note");
-    var scroll = new JScrollPane(note);
-    outlineNote(scroll, false);
-    var scaffold =
-        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
-            .heading(editing ? "Update this note." : "Leave a note at these coordinates.")
-            .initialFocus(editing ? note : coordinates.getFirst())
-            .closeLabel("Cancel");
     var address =
-        editing ? original.addressLabel() : place.map(Annotations.Target::label).orElse("");
-    if (freeLocation) {
-      scaffold.intro(
-          address.isEmpty() ? "Free location." : address + ". Choose a location for this address.");
-    } else if (!address.isEmpty()) scaffold.intro(address);
-    var axes = List.of("X", "Y", "Z");
-    var form = FormLayout.form();
-    for (int i = 0; i < coordinates.size(); i++)
-      form.field(axes.get(i), coordinates.get(i), "Whole number, for example 64.");
-    form.field("Note", scroll, "Describe what needs attention here.");
-    int noteRow = coordinates.size();
-    form.labelAt(noteRow, 0).setLabelFor(note);
-    scaffold.body(form);
-    var failureDetails = new StudioPanel(new BorderLayout());
-    failureDetails.setOpaque(false);
-    failureDetails.setVisible(false);
-    form.full(failureDetails);
-    var add = scaffold.primary(editing ? "Save changes" : "Add annotation");
-    add.setActionCommand(editing ? "annotations.edit" : "annotations.add-at");
-    add.addActionListener(event -> {
-      if (closed) return;
-      var values = new int[coordinates.size()];
-      JComponent firstInvalid = null;
-      for (int i = 0; i < values.length; i++) {
-        var field = coordinates.get(i);
-        String error = null;
-        try {
-          values[i] = Integer.parseInt(field.getText().strip());
-        } catch (NumberFormatException invalid) {
-          error = "Enter a whole number for " + axes.get(i) + " from -2147483648 to 2147483647.";
-          if (firstInvalid == null) firstInvalid = field;
-        }
-        fieldFeedback(field, form.hintAt(i, 0), "Whole number, for example 64.", error);
-      }
-      var missingNote = note.getText().isBlank();
-      fieldFeedback(
-          scroll,
-          form.hintAt(noteRow, 0),
-          "Describe what needs attention here.",
-          missingNote ? "Enter a note." : null);
-      outlineNote(scroll, missingNote);
-      note.getAccessibleContext().setAccessibleDescription(missingNote ? "Enter a note." : null);
-      if (firstInvalid != null || missingNote) {
-        (firstInvalid == null ? note : firstInvalid).requestFocusInWindow();
-        return;
-      }
-      add.setEnabled(false);
-      scaffold.closeButton().setEnabled(false);
-      coordinates.forEach(field -> field.setEnabled(false));
-      note.setEditable(false);
-      failureDetails.setVisible(false);
-      var position =
-          coordinates.isEmpty()
-              ? Optional.<Annotation.Position>empty()
-              : Optional.of(new Annotation.Position(values[0], values[1], values[2]));
-      var text =
-          editing && note.getText().equals(original.note())
-              ? original.note()
-              : note.getText().strip();
-      (editing
-              ? change(
-                  "Edit annotation",
-                  "Annotation updated.",
-                  () -> Annotations.edit(site.root(), original, position, text))
-              : addAt(position.orElseThrow(), text, place))
-          .whenComplete((saved, failure) -> {
-            if (scaffold.dismissed() || closed) return;
-            if (failure == null) {
-              scaffold.dismiss();
-            } else {
-              coordinates.forEach(field -> field.setEnabled(true));
-              note.setEditable(true);
-              add.setText("Retry");
-              add.setEnabled(true);
-              scaffold.closeButton().setEnabled(true);
-              failureDetails.removeAll();
-              failureDetails.add(
-                  Ui.column(
-                      StudioTheme.px("space-4"),
-                      Prose.small("Studio couldn't save the annotation.", "danger-text"),
-                      org.assemblyengine.studio.ui.ProblemDetails.disclosure(
-                          "annotationSaveDetails", failure.toString())));
-              failureDetails.setVisible(true);
-              scaffold.fit();
-            }
-          });
-    });
-    return scaffold;
+        original == null
+            ? place.map(Annotations.Target::label).orElse("")
+            : original.addressLabel();
+    return new AnnotationForm(
+            coordinates,
+            note,
+            original != null,
+            address,
+            freeLocation,
+            () -> !closed,
+            draft -> saveAnnotation(draft, original, place))
+        .scaffold();
   }
 
-  private static void fieldFeedback(JComponent field, Prose hint, String example, String error) {
-    field.putClientProperty("JComponent.outline", error == null ? null : "error");
-    field.getAccessibleContext().setAccessibleDescription(error);
-    StudioTheme.fg(hint, error == null ? "text-muted" : "danger-text");
-    hint.setText(error == null ? example : error);
-  }
-
-  private static void outlineNote(JScrollPane field, boolean invalid) {
-    field.setBorder(
-        Ui.outline(
-            invalid ? "danger-text" : "border-control", StudioTheme.px("stroke-hairline"), true));
+  private CompletableFuture<?> saveAnnotation(
+      AnnotationForm.Draft draft, Annotation original, Optional<Annotations.Target> place) {
+    if (original == null) return addAt(draft.position().orElseThrow(), draft.text().strip(), place);
+    // Saving unchanged text must preserve whitespace from the existing annotation.
+    var text = draft.text().equals(original.note()) ? original.note() : draft.text().strip();
+    return change(
+        "Edit annotation",
+        "Annotation updated.",
+        () -> Annotations.edit(site.root(), original, draft.position(), text));
   }
 
   static String copyText(Annotation note) {

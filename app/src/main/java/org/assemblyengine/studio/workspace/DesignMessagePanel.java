@@ -27,6 +27,7 @@ final class DesignMessagePanel extends StudioPanel {
   private final WrapRow controls;
   private final JToggleButton details;
   private final AbstractButton primary;
+  private DesignMessage.Action primaryAction;
   private final String stopActionId;
   private final int gap = StudioTheme.px("space-6");
   private int widthHint;
@@ -45,69 +46,18 @@ final class DesignMessagePanel extends StudioPanel {
             message.kind() == DesignMessage.Kind.EARLIER_STOP ? "text-secondary" : "text-primary");
     title.setName("designMessageText");
     title.setFocusable(false);
-    icon =
-        new JLabel(Icons.get(message.kind().icon, StudioTheme.px("icon-sm"), message.kind().token));
-    icon.setVerticalAlignment(JLabel.TOP);
-    icon.getAccessibleContext()
-        .setAccessibleName(
-            switch (message.kind()) {
-              case STATE -> "State";
-              case FINDING, WARNING -> "Design finding";
-              case PROBLEM -> "Problem";
-              case STOP -> "Solve stop";
-              case EARLIER_STOP -> "Previous solve stop";
-            });
-    raw = new JTextArea(message.details());
-    raw.setEditable(false);
-    raw.setLineWrap(true);
-    raw.setWrapStyleWord(true);
-    raw.setOpaque(false);
-    // A null border is the look and feel's to fill, so a theme change would pad the text.
-    raw.setBorder(javax.swing.BorderFactory.createEmptyBorder());
-    raw.setFont(StudioTheme.font("ui-small"));
-    StudioTheme.fg(raw, "text-secondary");
-    raw.setCaretPosition(0);
-    raw.getAccessibleContext().setAccessibleName("Details output");
-    raw.setName("designMessageRaw");
-    raw.setVisible(false);
-    var copy = Buttons.link("Copy", Buttons.Height.COMPACT);
-    copy.setName("designMessageCopy");
-    copy.setActionCommand("edit.copy");
-    copy.getAccessibleContext().setAccessibleName("Copy details");
-    copy.addActionListener(event -> {
-      raw.selectAll();
-      raw.copy();
-    });
-    rawDetails = Ui.column(StudioTheme.px("space-4"), raw, Ui.row(0, copy));
-    rawDetails.setVisible(false);
+    icon = messageIcon(message.kind());
+    raw = detailsText(message.details());
+    rawDetails = detailsBody();
     details = Buttons.linkToggle("Details", Buttons.Height.COMPACT);
     details.setName("designMessageDetails");
     details.setActionCommand(DETAILS);
     details.setVisible(!message.details().isBlank());
     details.addActionListener(e -> showDetails(details.isSelected()));
     var action = message.action();
-    var secondary = message.secondary();
     stopActionId = message.kind().stop() && action != null ? action.id() : null;
-    if (action == null) {
-      primary = null;
-      controls = new WrapRow(0, details);
-    } else {
-      primary = Buttons.secondary(action.label(), Buttons.Height.COMPACT);
-      primary.setName("designMessageAction");
-      primary.setActionCommand(action.id());
-      primary.addActionListener(e -> action.run().run());
-      primary.setToolTipText(action.description());
-      primary.getAccessibleContext().setAccessibleDescription(action.description());
-      int actionGap = StudioTheme.px("space-2");
-      if (secondary == null) controls = new WrapRow(actionGap, primary, details);
-      else {
-        var link = Buttons.link(secondary.label(), Buttons.Height.COMPACT);
-        link.setName("designMessageSecondary");
-        link.setActionCommand(secondary.id());
-        link.addActionListener(e -> secondary.run().run());
-        controls = new WrapRow(actionGap, primary, link, details);
-      }
-    }
+    primary = action == null ? null : primaryButton(action);
+    controls = actionRow(message.secondary());
     var row =
         new StudioPanel(null) {
           @Override
@@ -127,6 +77,89 @@ final class DesignMessagePanel extends StudioPanel {
     row.add(controls);
     add(row, BorderLayout.NORTH);
     add(rawDetails, BorderLayout.CENTER);
+  }
+
+  private static JLabel messageIcon(DesignMessage.Kind kind) {
+    var icon = new JLabel(Icons.get(kind.icon, StudioTheme.px("icon-sm"), kind.token));
+    icon.setVerticalAlignment(JLabel.TOP);
+    icon.getAccessibleContext()
+        .setAccessibleName(
+            switch (kind) {
+              case STATE -> "State";
+              case FINDING, WARNING -> "Design finding";
+              case PROBLEM -> "Problem";
+              case STOP -> "Solve stop";
+              case EARLIER_STOP -> "Previous solve stop";
+            });
+    return icon;
+  }
+
+  private static JTextArea detailsText(String text) {
+    var raw = new JTextArea(text);
+    raw.setEditable(false);
+    raw.setLineWrap(true);
+    raw.setWrapStyleWord(true);
+    raw.setOpaque(false);
+    // A null border is the look and feel's to fill, so a theme change would pad the text.
+    raw.setBorder(BorderFactory.createEmptyBorder());
+    raw.setFont(StudioTheme.font("ui-small"));
+    StudioTheme.fg(raw, "text-secondary");
+    raw.setCaretPosition(0);
+    raw.getAccessibleContext().setAccessibleName("Details output");
+    raw.setName("designMessageRaw");
+    raw.setVisible(false);
+    return raw;
+  }
+
+  private JComponent detailsBody() {
+    var copy = Buttons.link("Copy", Buttons.Height.COMPACT);
+    copy.setName("designMessageCopy");
+    copy.setActionCommand("edit.copy");
+    copy.getAccessibleContext().setAccessibleName("Copy details");
+    copy.addActionListener(event -> {
+      raw.selectAll();
+      raw.copy();
+    });
+    var body = Ui.column(StudioTheme.px("space-4"), raw, Ui.row(0, copy));
+    body.setVisible(false);
+    return body;
+  }
+
+  private AbstractButton primaryButton(DesignMessage.Action action) {
+    var button = Buttons.secondary(action.label(), Buttons.Height.COMPACT);
+    button.setName("designMessageAction");
+    button.addActionListener(e -> primaryAction.invoke());
+    updatePrimary(button, action);
+    return button;
+  }
+
+  /// An inline finding stays open across checks. Keep its button and keyboard focus in place.
+  void refreshMove(DesignMessage.Action action) {
+    if (primaryAction != null
+        && DesignMessages.MOVE_BLOCK.equals(primaryAction.id())
+        && action != null
+        && DesignMessages.MOVE_BLOCK.equals(action.id())) updatePrimary(primary, action);
+  }
+
+  private void updatePrimary(AbstractButton button, DesignMessage.Action action) {
+    primaryAction = action;
+    button.setText(action.label());
+    button.setActionCommand(action.id());
+    button.setEnabled(action.unavailable() == null);
+    var description = action.unavailable() == null ? action.description() : action.unavailable();
+    button.setToolTipText(description);
+    button.getAccessibleContext().setAccessibleDescription(description);
+  }
+
+  private WrapRow actionRow(DesignMessage.Action secondary) {
+    if (primary == null) return new WrapRow(0, details);
+    int actionGap = StudioTheme.px("space-2");
+    if (secondary == null) return new WrapRow(actionGap, primary, details);
+    var link = Buttons.link(secondary.label(), Buttons.Height.COMPACT);
+    link.setName("designMessageSecondary");
+    link.setActionCommand(secondary.id());
+    link.addActionListener(e -> secondary.invoke());
+    return new WrapRow(actionGap, primary, link, details);
   }
 
   /// Tells the message the width its host gives it, when the host shares its own width with
@@ -152,7 +185,7 @@ final class DesignMessagePanel extends StudioPanel {
 
   /// A source finding sends its first Tab to the repair, or to Details for a state message.
   void focusFirstAction() {
-    (primary == null ? details : primary).requestFocusInWindow();
+    (primary == null || !primary.isEnabled() ? details : primary).requestFocusInWindow();
   }
 
   void toggleDetails() {

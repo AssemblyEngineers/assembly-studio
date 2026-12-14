@@ -225,6 +225,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final SiteTree tree;
   private final AllFindings findings;
   private Findings.Finding inlineFinding;
+  private FindingCard inlineCard;
   private org.assemblyengine.studio.editor.AeEditor inlineEditor;
   private final PreviewData preview;
   private final PlanPane planPane;
@@ -1668,7 +1669,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       inlineEditor.hideCard();
       inlineEditor = null;
       inlineFinding = null;
+      inlineCard = null;
     }
+    if (inlineCard != null && active != null && active.cardOpen())
+      inlineCard.refreshMove(messages.finding(inlineFinding).action());
     if (active == null) return;
     var byLine = new HashMap<Integer, Findings.Finding>();
     String path = active.file().toString();
@@ -1708,6 +1712,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inlineFinding = f;
     inlineEditor = active;
     var card = new FindingCard(messages.finding(f), () -> run("finding.close"));
+    inlineCard = card;
     card.bindFindingKeys(this::run);
     active.showCard(d.line(), card, true);
   }
@@ -4762,6 +4767,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.delegate(
         messages::runPrimary,
         messages::unavailable,
+        DesignMessages.MOVE_BLOCK,
         "finding.go-to-setting",
         "finding.go-to-source",
         "solve.show-in-view");

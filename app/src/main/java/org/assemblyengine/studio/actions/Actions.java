@@ -88,6 +88,7 @@ public final class Actions {
     addKeyedLocal("inspector.pickLevel", "Pick level", "L", "L", HEIGHT_SEARCH);
     addKeyedLocal("inspector.editWithKeys", "Edit with keys", "alt G", "alt G", "move resize grip");
     addKeyedLocal("inspector.addPoint", "Add point", "P", "P");
+    addLocal("finding.move-block", "Move block to a design file…", "site.ae repair");
     addLocal("finding.go-to-setting", "Go to setting");
     addLocal("finding.go-to-source", "Go to source");
     addLocal("inspector.retry-settings", "Retry loading element settings");
@@ -596,6 +597,7 @@ public final class Actions {
     return switch (id) {
       case "file.open-plan",
           "file.new-design",
+          "finding.move-block",
           "file.refresh-site",
           "edit.check-format",
           "edit.format",

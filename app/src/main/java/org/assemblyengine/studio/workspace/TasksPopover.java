@@ -162,17 +162,15 @@ final class TasksPopover {
   private void sync() {
     var entry = local != null && local.running() ? local : null;
     int count = (entry == null ? 0 : 1) + (checking ? 1 : 0);
-    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-    boolean focusOnAnchor = focus == control;
-    boolean focusOnCommand = focus != null && SwingUtilities.isDescendingFrom(focus, command);
-    boolean focusOnCheck = focus != null && SwingUtilities.isDescendingFrom(focus, check);
+    // Hiding a row can move focus before we know which surviving row should receive it.
+    var focus = focusedPart();
     control.setVisible(count != 0);
     boolean rowsChanged = command.isVisible() != (entry != null) || check.isVisible() != checking;
     command.setVisible(entry != null);
     check.setVisible(checking);
     if (count == 0) {
       popup.dismiss();
-      if (focusOnAnchor || focusOnCommand || focusOnCheck) restoreFocus(focusFallback);
+      if (focus != FocusPart.ELSEWHERE) restoreFocus(focusFallback);
       return;
     }
     String text = count == 1 ? "1 task running" : "2 tasks running";
@@ -180,39 +178,68 @@ final class TasksPopover {
     status.setText(text);
     control.getAccessibleContext().setAccessibleName(text + ". Show background tasks");
     var progress = entry == null ? null : entry.progress();
+    updateStatusProgress(progress);
+    if (entry != null) updateCommandRow(entry, progress);
+    if (checking) updateCheckRow();
+    if (rowsChanged) popup.refit(control);
+    restoreVisibleTaskFocus(focus, entry != null);
+  }
+
+  private enum FocusPart {
+    ANCHOR,
+    COMMAND,
+    CHECK,
+    ELSEWHERE
+  }
+
+  private FocusPart focusedPart() {
+    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    if (focus == null) return FocusPart.ELSEWHERE;
+    if (focus == control) return FocusPart.ANCHOR;
+    if (SwingUtilities.isDescendingFrom(focus, command)) return FocusPart.COMMAND;
+    if (SwingUtilities.isDescendingFrom(focus, check)) return FocusPart.CHECK;
+    return FocusPart.ELSEWHERE;
+  }
+
+  private void restoreVisibleTaskFocus(FocusPart focus, boolean commandVisible) {
+    if (focus == FocusPart.COMMAND && !commandVisible) restoreFocus(check.link);
+    if (focus == FocusPart.CHECK && !checking) restoreFocus(command.link);
+  }
+
+  private void updateStatusProgress(LocalCommandRuns.TaskProgress progress) {
     setProgress(strip, progress);
     var insets = control.getInsets();
     var size = statusContent.getPreferredSize();
     size.width += insets.left + insets.right;
     size.height = Math.max(size.height, UIScale.scale(StudioTheme.px("status-height")));
     control.setPreferredSize(size);
-    if (entry != null) {
-      command.title.setText(progress.title());
-      command.link.getAccessibleContext().setAccessibleName(progress.title() + ". Show in Run");
-      setProgress(command.progress, progress);
-      boolean cancelling = entry.cancellationRequested();
-      String reason =
-          cancelling
-              ? entry.launched() ? "Waiting for the command to stop" : "Cancelling the command"
-              : null;
-      command.detail(reason == null ? progress.detail() : reason);
-      command.cancel.setText(entry.cancelLabel());
-      command.cancel.setEnabled(!cancelling);
-      command.cancel.setToolTipText(reason);
-    }
-    if (checking) {
-      check.file.setText(checkingFile);
-      check.file.setToolTipText(checkingFile);
-      check.file.getAccessibleContext().setAccessibleName(checkingFile);
-      String reason = stopping ? "Waiting for the engine to stop" : null;
-      check.detail(reason == null ? "" : reason);
-      check.cancel.setVisible(canStop);
-      check.cancel.setEnabled(!stopping);
-      check.cancel.setToolTipText(reason);
-    }
-    if (rowsChanged) popup.refit(control);
-    if (focusOnCommand && entry == null) restoreFocus(check.link);
-    if (focusOnCheck && !checking) restoreFocus(command.link);
+  }
+
+  private void updateCommandRow(
+      LocalCommandRuns.Entry entry, LocalCommandRuns.TaskProgress progress) {
+    command.title.setText(progress.title());
+    command.link.getAccessibleContext().setAccessibleName(progress.title() + ". Show in Run");
+    setProgress(command.progress, progress);
+    boolean cancelling = entry.cancellationRequested();
+    String reason =
+        cancelling
+            ? entry.launched() ? "Waiting for the command to stop" : "Cancelling the command"
+            : null;
+    command.detail(reason == null ? progress.detail() : reason);
+    command.cancel.setText(entry.cancelLabel());
+    command.cancel.setEnabled(!cancelling);
+    command.cancel.setToolTipText(reason);
+  }
+
+  private void updateCheckRow() {
+    check.file.setText(checkingFile);
+    check.file.setToolTipText(checkingFile);
+    check.file.getAccessibleContext().setAccessibleName(checkingFile);
+    String reason = stopping ? "Waiting for the engine to stop" : null;
+    check.detail(reason == null ? "" : reason);
+    check.cancel.setVisible(canStop);
+    check.cancel.setEnabled(!stopping);
+    check.cancel.setToolTipText(reason);
   }
 
   private static void restoreFocus(JComponent target) {

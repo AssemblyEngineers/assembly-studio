@@ -136,22 +136,28 @@ public final class Findings {
   public record SourceLocation(Path path, int line, int column) {
     private static SourceLocation from(EngineFinding finding) {
       if (finding == null
-          || finding.path() == null
-          || finding.line() == null
-          || finding.column() == null
-          || finding.line() < 1
-          || finding.column() < 1
-          || finding.line() > Integer.MAX_VALUE
-          || finding.column() > Integer.MAX_VALUE
-          || finding.path().contains("\\")
-          || finding.path().matches("^[A-Za-z]:.*")) return null;
+          || !editorCoordinate(finding.line())
+          || !editorCoordinate(finding.column())) return null;
+      var path = relativeSourcePath(finding.path());
+      return path == null
+          ? null
+          : new SourceLocation(path, finding.line().intValue(), finding.column().intValue());
+    }
+
+    private static boolean editorCoordinate(Long coordinate) {
+      return coordinate != null && coordinate >= 1 && coordinate <= Integer.MAX_VALUE;
+    }
+
+    private static Path relativeSourcePath(String source) {
+      // A finding must name the same relative path on every host.
+      if (source == null || source.contains("\\") || source.matches("^[A-Za-z]:.*")) return null;
       try {
-        Path path = Path.of(finding.path());
+        Path path = Path.of(source);
         if (path.isAbsolute() || path.toString().isEmpty()) return null;
         for (Path part : path) {
           if (part.toString().equals("..") || part.toString().equals(".")) return null;
         }
-        return new SourceLocation(path, finding.line().intValue(), finding.column().intValue());
+        return path;
       } catch (InvalidPathException e) {
         return null;
       }

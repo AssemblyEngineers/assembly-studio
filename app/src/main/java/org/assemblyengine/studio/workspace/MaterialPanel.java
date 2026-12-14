@@ -1,11 +1,14 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.FontMetrics;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Function;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
+import javax.swing.JTable;
 import javax.swing.JTextArea;
 import javax.swing.SwingWorker;
 import javax.swing.table.DefaultTableCellRenderer;
@@ -22,7 +25,7 @@ import org.assemblyengine.studio.ui.Ui;
 /** Read-only counts from the complete selected historical plan, independent of canvas filters. */
 final class MaterialPanel extends StudioPanel {
   private final JTextArea text = new JTextArea();
-  private final javax.swing.JTable blocks = new javax.swing.JTable();
+  private final JTable blocks = new JTable();
   private final JPanel tableBox = new StudioPanel(new BorderLayout());
   private final JPanel diagnostic = new StudioPanel(new BorderLayout());
   private final org.assemblyengine.studio.ui.Prose caveat =
@@ -49,6 +52,21 @@ final class MaterialPanel extends StudioPanel {
   MaterialPanel(Function<PlanCells.Result, PlanMaterials.Summary> summarize) {
     super(new BorderLayout());
     this.summarize = summarize;
+    var counts = createCountsView();
+    content.add(counts, "counts");
+    content.add(
+        new EmptyState(
+            "block-pack",
+            Ui.heading("No plan selected"),
+            Ui.small("Choose a plan to see its materials.", "text-secondary"),
+            null),
+        "empty");
+    add(PaneContent.fill(content), BorderLayout.CENTER);
+    add(createActionsBar(), BorderLayout.SOUTH);
+    clear();
+  }
+
+  private JScrollPane createCountsView() {
     text.setName("recordedMaterialCounts");
     text.setEditable(false);
     text.setLineWrap(true);
@@ -61,44 +79,7 @@ final class MaterialPanel extends StudioPanel {
     blocks.setName("planMaterialBlocks");
     blocks.setRowHeight(StudioTheme.px("row-height"));
     blocks.setFont(StudioTheme.font("code-small"));
-    blocks.setDefaultRenderer(
-        String.class,
-        new DefaultTableCellRenderer() {
-          @Override
-          public java.awt.Component getTableCellRendererComponent(
-              javax.swing.JTable table,
-              Object value,
-              boolean selected,
-              boolean focus,
-              int row,
-              int column) {
-            var label =
-                (JLabel)
-                    super.getTableCellRendererComponent(table, value, selected, focus, row, column);
-            var id = (String) value;
-            var insets = label.getInsets();
-            int width =
-                table.getColumnModel().getColumn(column).getWidth()
-                    - table.getIntercellSpacing().width
-                    - insets.left
-                    - insets.right;
-            var metrics = label.getFontMetrics(label.getFont());
-            if (metrics.stringWidth(id) > width) {
-              int start = id.length();
-              int remaining = width - metrics.charWidth('…');
-              while (start > 0) {
-                int codePoint = id.codePointBefore(start);
-                remaining -= metrics.charWidth(codePoint);
-                if (remaining < 0) break;
-                start -= Character.charCount(codePoint);
-              }
-              label.setText("…" + id.substring(start));
-            }
-            label.setToolTipText(id);
-            label.getAccessibleContext().setAccessibleName(id);
-            return label;
-          }
-        });
+    blocks.setDefaultRenderer(String.class, new BlockIdRenderer());
     blocks.getAccessibleContext().setAccessibleName("Blocks and cells to write");
     tableBox.setOpaque(false);
     tableBox.add(blocks.getTableHeader(), BorderLayout.NORTH);
@@ -134,15 +115,10 @@ final class MaterialPanel extends StudioPanel {
         };
     scroll.setBorder(null);
     scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-    content.add(scroll, "counts");
-    content.add(
-        new EmptyState(
-            "block-pack",
-            Ui.heading("No plan selected"),
-            Ui.small("Choose a plan to see its materials.", "text-secondary"),
-            null),
-        "empty");
-    add(PaneContent.fill(content), BorderLayout.CENTER);
+    return scroll;
+  }
+
+  private PaneContent createActionsBar() {
     plan.setName("materialCreatePlan");
     plan.setVisible(false);
     plan.addActionListener(
@@ -155,8 +131,41 @@ final class MaterialPanel extends StudioPanel {
       else if (canCancel()) cancel();
       else retry();
     });
-    add(PaneContent.bar(Ui.row(StudioTheme.px("space-6"), plan, countAction)), BorderLayout.SOUTH);
-    clear();
+    return PaneContent.bar(Ui.row(StudioTheme.px("space-6"), plan, countAction));
+  }
+
+  private static final class BlockIdRenderer extends DefaultTableCellRenderer {
+    @Override
+    public Component getTableCellRendererComponent(
+        JTable table, Object value, boolean selected, boolean focus, int row, int column) {
+      var label =
+          (JLabel) super.getTableCellRendererComponent(table, value, selected, focus, row, column);
+      var id = (String) value;
+      var insets = label.getInsets();
+      int width =
+          table.getColumnModel().getColumn(column).getWidth()
+              - table.getIntercellSpacing().width
+              - insets.left
+              - insets.right;
+      label.setText(fitId(id, label.getFontMetrics(label.getFont()), width));
+      label.setToolTipText(id);
+      label.getAccessibleContext().setAccessibleName(id);
+      return label;
+    }
+
+    private static String fitId(String id, FontMetrics metrics, int width) {
+      if (metrics.stringWidth(id) <= width) return id;
+      // Keep the name at the end of the ID and leave the full value available in the tooltip.
+      int start = id.length();
+      int remaining = width - metrics.charWidth('…');
+      while (start > 0) {
+        int codePoint = id.codePointBefore(start);
+        remaining -= metrics.charWidth(codePoint);
+        if (remaining < 0) break;
+        start -= Character.charCount(codePoint);
+      }
+      return "…" + id.substring(start);
+    }
   }
 
   void attachActions(org.assemblyengine.studio.actions.ActionContext actions) {

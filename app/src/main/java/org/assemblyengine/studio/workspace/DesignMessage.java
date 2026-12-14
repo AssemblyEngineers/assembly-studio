@@ -32,7 +32,28 @@ record DesignMessage(Kind kind, String text, String details, Action action, Acti
 
   /// @param description what the action does in full, for its tooltip, when the label is short for
   ///   it, or null
-  record Action(String id, String label, Runnable run, String description) {
+  /// @param unavailable why the action cannot run yet, or null when it can
+  record Action(String id, String label, Runnable run, String description, String unavailable) {
+    Action(String id, String label, Runnable run, String description) {
+      this(id, label, run, description, null);
+    }
+
+    void invoke() {
+      if (unavailable == null) run.run();
+    }
+
+    Action before(Runnable first) {
+      return new Action(
+          id,
+          label,
+          () -> {
+            first.run();
+            run.run();
+          },
+          description,
+          unavailable);
+    }
+
     Action(String id, String label, Runnable run) {
       this(id, label, run, null);
     }

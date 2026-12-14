@@ -27,39 +27,60 @@ final class FindingFix {
       Object reply, Diagnostic d, Path root, Map<String, Integer> versions) {
     if (!(reply instanceof List<?> actions)) return Optional.empty();
     for (var raw : actions) {
-      if (!(raw instanceof Map<?, ?> a)
-          || !"quickfix".equals(a.get("kind"))
-          || a.containsKey("command")
-          || a.containsKey("disabled")
-          || !d.fixTitle().equals(a.get("title"))
-          || !(a.get("diagnostics") instanceof List<?> diagnostics)
-          || diagnostics.stream().noneMatch(value -> matches(value, d))
-          || !(a.get("edit") instanceof Map<?, ?> edit)
-          || edit.size() != 1
-          || !(edit.get("changes") instanceof Map<?, ?> changes)
-          || changes.isEmpty()) continue;
-      var result = new ArrayList<WorkspaceEdit.Change>();
-      for (var file : changes.entrySet()) {
-        Path path = Path.of(URI.create((String) file.getKey())).normalize();
-        if (!path.startsWith(root) || !path.toString().endsWith(".ae")) return Optional.empty();
-        Integer version = versions.get(root.relativize(path).toString().replace('\\', '/'));
-        var edits = new ArrayList<WorkspaceEdit.TextEdit>();
-        for (var item : (List<?>) file.getValue()) {
-          var text = (Map<?, ?>) item;
-          var range = (Map<?, ?>) text.get("range");
-          if (!(text.get("newText") instanceof String)) return Optional.empty();
-          edits.add(
-              new WorkspaceEdit.TextEdit(
-                  new WorkspaceEdit.Range(position(range.get("start")), position(range.get("end"))),
-                  (String) text.get("newText")));
-        }
-        result.add(
-            new WorkspaceEdit.FileEdit(
-                path.toUri().toString(), version == null ? null : version.longValue(), edits));
-      }
-      return Optional.of(new WorkspaceEdit(result));
+      if (!(raw instanceof Map<?, ?> action) || !appliesTo(action, d)) continue;
+      var changes = textChanges(action);
+      // Once an offer is selected, reject the whole edit if any file or edit is refused.
+      if (changes != null) return readEdit(changes, root, versions);
     }
     return Optional.empty();
+  }
+
+  private static boolean appliesTo(Map<?, ?> action, Diagnostic diagnostic) {
+    return "quickfix".equals(action.get("kind"))
+        && !action.containsKey("command")
+        && !action.containsKey("disabled")
+        && diagnostic.fixTitle().equals(action.get("title"))
+        && action.get("diagnostics") instanceof List<?> diagnostics
+        && diagnostics.stream().anyMatch(value -> matches(value, diagnostic));
+  }
+
+  private static Map<?, ?> textChanges(Map<?, ?> action) {
+    // The direct changes form cannot create, rename or delete files.
+    if (action.get("edit") instanceof Map<?, ?> edit
+        && edit.size() == 1
+        && edit.get("changes") instanceof Map<?, ?> changes
+        && !changes.isEmpty()) return changes;
+    return null;
+  }
+
+  private static Optional<WorkspaceEdit> readEdit(
+      Map<?, ?> changes, Path root, Map<String, Integer> versions) {
+    var result = new ArrayList<WorkspaceEdit.Change>();
+    for (var file : changes.entrySet()) {
+      Path path = Path.of(URI.create((String) file.getKey())).normalize();
+      if (!path.startsWith(root) || !path.toString().endsWith(".ae")) return Optional.empty();
+      Integer version = versions.get(root.relativize(path).toString().replace('\\', '/'));
+      var edits = readTextEdits((List<?>) file.getValue());
+      if (edits == null) return Optional.empty();
+      result.add(
+          new WorkspaceEdit.FileEdit(
+              path.toUri().toString(), version == null ? null : version.longValue(), edits));
+    }
+    return Optional.of(new WorkspaceEdit(result));
+  }
+
+  private static List<WorkspaceEdit.TextEdit> readTextEdits(List<?> items) {
+    var edits = new ArrayList<WorkspaceEdit.TextEdit>();
+    for (var item : items) {
+      var text = (Map<?, ?>) item;
+      var range = (Map<?, ?>) text.get("range");
+      if (!(text.get("newText") instanceof String replacement)) return null;
+      edits.add(
+          new WorkspaceEdit.TextEdit(
+              new WorkspaceEdit.Range(position(range.get("start")), position(range.get("end"))),
+              replacement));
+    }
+    return edits;
   }
 
   private static boolean matches(Object value, Diagnostic d) {

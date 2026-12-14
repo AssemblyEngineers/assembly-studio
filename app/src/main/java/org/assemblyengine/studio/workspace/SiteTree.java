@@ -40,6 +40,8 @@ import javax.swing.SwingUtilities;
 import javax.swing.ToolTipManager;
 import javax.swing.event.PopupMenuEvent;
 import javax.swing.event.PopupMenuListener;
+import javax.swing.event.TreeExpansionEvent;
+import javax.swing.event.TreeExpansionListener;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreeCellRenderer;
@@ -142,89 +144,15 @@ final class SiteTree extends ToolWindow {
     this.action = action;
     listing = listing();
     designRows = designRows();
-    tree =
-        new JTree(new DefaultTreeModel(buildRoot())) {
-          @Override
-          public boolean getScrollableTracksViewportWidth() {
-            return true;
-          }
+    tree = new SiteRows(new DefaultTreeModel(buildRoot()));
+    configureTree();
+    selectInitialFile(mode);
+    listenForTreeChanges();
+    installTreeKeys();
+    body().add(treeScroll(), BorderLayout.CENTER);
+  }
 
-          @Override
-          protected void processMouseEvent(MouseEvent event) {
-            if (event.getID() == MouseEvent.MOUSE_ENTERED) setHovered(rowAt(event.getPoint()));
-            if (event.getID() == MouseEvent.MOUSE_EXITED) setHovered(null);
-            if (event.isPopupTrigger()) {
-              var path = menuRowAt(event.getPoint());
-              if (path != null && rowMenu == null) showMenu(path, event.getX(), event.getY());
-              return;
-            }
-            // A click on the selected element will not fire another tree selection event.
-            if (event.getID() == MouseEvent.MOUSE_PRESSED
-                && SwingUtilities.isLeftMouseButton(event)) {
-              var selected = getSelectionPath();
-              var item = itemOf(selected);
-              if (item != null
-                  && item.declaration() != null
-                  && selected.equals(rowAt(event.getPoint()))) {
-                requestFocusInWindow();
-                activateInPlace(selected);
-                return;
-              }
-            }
-            super.processMouseEvent(event);
-          }
-
-          @Override
-          protected void processMouseMotionEvent(MouseEvent event) {
-            if (event.getID() == MouseEvent.MOUSE_MOVED) setHovered(rowAt(event.getPoint()));
-            super.processMouseMotionEvent(event);
-          }
-
-          @Override
-          protected void paintComponent(Graphics graphics) {
-            var hover = getPathBounds(hovered);
-            if (hover != null && !isPathSelected(hovered)) {
-              var paint = (Graphics2D) graphics.create();
-              paint.setRenderingHint(
-                  RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-              paint.setComposite(HOVER_FILL);
-              paint.setColor(StudioTheme.color("surface-hover"));
-              float radius = UIScale.scale((float) StudioTheme.px("radius-md"));
-              FlatUIUtils.paintSelection(
-                  paint,
-                  0,
-                  hover.y,
-                  getWidth(),
-                  hover.height,
-                  null,
-                  radius,
-                  radius,
-                  radius,
-                  radius,
-                  0);
-              paint.dispose();
-            }
-            super.paintComponent(graphics);
-            if (!FlatUIUtils.isPermanentFocusOwner(this)) return;
-            var selected = getSelectionPath();
-            var row = getPathBounds(selected);
-            if (row == null || !isVisible(selected)) return;
-            int inset = UIScale.scale(StudioTheme.px("space-4"));
-            var paint = (Graphics2D) graphics.create();
-            paint.setRenderingHint(
-                RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-            paint.setColor(StudioTheme.color("focus-ring"));
-            FlatUIUtils.paintOutline(
-                paint,
-                inset,
-                row.y,
-                getWidth() - 2 * inset,
-                row.height,
-                UIScale.scale(StudioTheme.px("stroke-focus")),
-                UIScale.scale(StudioTheme.px("radius-md")) * 2f);
-            paint.dispose();
-          }
-        };
+  private void configureTree() {
     tree.setRootVisible(true);
     tree.setShowsRootHandles(false);
     tree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
@@ -239,6 +167,10 @@ final class SiteTree extends ToolWindow {
     tree.putClientProperty(FlatClientProperties.STYLE, "selectionInsets: 0,0,0,0");
     tree.putClientProperty("JTree.showDefaultIcons", Boolean.FALSE);
     tree.putClientProperty(FlatClientProperties.TREE_WIDE_CELL_RENDERER, true);
+  }
+
+  private void selectInitialFile(WorkspaceToolbar.Mode mode) {
+    // Seed the expansion history before installing listeners that open a selected row.
     expandAndSelect(
         mode == WorkspaceToolbar.Mode.RECORDED_DEMO ? DEMO_INITIAL_FILE : LOCAL_INITIAL_FILE);
     var initialNodes =
@@ -248,15 +180,20 @@ final class SiteTree extends ToolWindow {
       if (node.isLeaf()) continue;
       if (tree.isExpanded(new TreePath(node.getPath()))) expanded.add(identity(node));
     }
+  }
+
+  private void listenForTreeChanges() {
     tree.addTreeExpansionListener(
-        new javax.swing.event.TreeExpansionListener() {
-          public void treeExpanded(javax.swing.event.TreeExpansionEvent event) {
+        new TreeExpansionListener() {
+          @Override
+          public void treeExpanded(TreeExpansionEvent event) {
             if (synchronizing) return;
             expanded.add(identity((DefaultMutableTreeNode) event.getPath().getLastPathComponent()));
             selectElementRow();
           }
 
-          public void treeCollapsed(javax.swing.event.TreeExpansionEvent event) {
+          @Override
+          public void treeCollapsed(TreeExpansionEvent event) {
             if (synchronizing) return;
             expanded.remove(
                 identity((DefaultMutableTreeNode) event.getPath().getLastPathComponent()));
@@ -267,7 +204,9 @@ final class SiteTree extends ToolWindow {
       if (synchronizing || !e.isAddedPath()) return;
       activateInPlace(tree.getSelectionPath());
     });
+  }
 
+  private void installTreeKeys() {
     var enter = KeyStroke.getKeyStroke("ENTER");
     tree.getInputMap().put(enter, "activateSiteRow");
     tree.getActionMap()
@@ -298,6 +237,9 @@ final class SiteTree extends ToolWindow {
                 }
               }
             });
+  }
+
+  private JScrollPane treeScroll() {
     var scroll = new JScrollPane(tree);
     scroll.addMouseWheelListener(event -> StudioDiagnostics.interaction(Interaction.SITE_SCROLL));
     int inset = PaneContent.inset();
@@ -306,7 +248,89 @@ final class SiteTree extends ToolWindow {
     scroll.setViewportBorder(Ui.pad(inset, 0, inset, 0));
     scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
     StudioTheme.bg(scroll.getViewport(), "surface-panel");
-    body().add(scroll, BorderLayout.CENTER);
+    return scroll;
+  }
+
+  private final class SiteRows extends JTree {
+    SiteRows(DefaultTreeModel model) {
+      super(model);
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+      return true;
+    }
+
+    @Override
+    protected void processMouseEvent(MouseEvent event) {
+      if (event.getID() == MouseEvent.MOUSE_ENTERED) setHovered(rowAt(event.getPoint()));
+      if (event.getID() == MouseEvent.MOUSE_EXITED) setHovered(null);
+      if (event.isPopupTrigger()) {
+        var path = menuRowAt(event.getPoint());
+        if (path != null && rowMenu == null) showMenu(path, event.getX(), event.getY());
+        return;
+      }
+      if (!activateSelectedDeclaration(event)) super.processMouseEvent(event);
+    }
+
+    private boolean activateSelectedDeclaration(MouseEvent event) {
+      // A click on the selected element will not fire another tree selection event.
+      if (event.getID() != MouseEvent.MOUSE_PRESSED || !SwingUtilities.isLeftMouseButton(event))
+        return false;
+      var selected = getSelectionPath();
+      var item = itemOf(selected);
+      if (item == null || item.declaration() == null || !selected.equals(rowAt(event.getPoint())))
+        return false;
+      requestFocusInWindow();
+      activateInPlace(selected);
+      return true;
+    }
+
+    @Override
+    protected void processMouseMotionEvent(MouseEvent event) {
+      if (event.getID() == MouseEvent.MOUSE_MOVED) setHovered(rowAt(event.getPoint()));
+      super.processMouseMotionEvent(event);
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      paintHover(graphics);
+      super.paintComponent(graphics);
+      paintSelectionFocus(graphics);
+    }
+
+    private void paintHover(Graphics graphics) {
+      var hover = getPathBounds(hovered);
+      if (hover == null || isPathSelected(hovered)) return;
+      var paint = (Graphics2D) graphics.create();
+      paint.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      paint.setComposite(HOVER_FILL);
+      paint.setColor(StudioTheme.color("surface-hover"));
+      float radius = UIScale.scale((float) StudioTheme.px("radius-md"));
+      FlatUIUtils.paintSelection(
+          paint, 0, hover.y, getWidth(), hover.height, null, radius, radius, radius, radius, 0);
+      paint.dispose();
+    }
+
+    private void paintSelectionFocus(Graphics graphics) {
+      if (!FlatUIUtils.isPermanentFocusOwner(this)) return;
+      var selected = getSelectionPath();
+      var row = getPathBounds(selected);
+      if (row == null || !isVisible(selected)) return;
+      int inset = UIScale.scale(StudioTheme.px("space-4"));
+      var paint = (Graphics2D) graphics.create();
+      paint.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      paint.setColor(StudioTheme.color("focus-ring"));
+      FlatUIUtils.paintOutline(
+          paint,
+          inset,
+          row.y,
+          getWidth() - 2 * inset,
+          row.height,
+          UIScale.scale(StudioTheme.px("stroke-focus")),
+          UIScale.scale(StudioTheme.px("radius-md")) * 2f);
+      paint.dispose();
+    }
   }
 
   private boolean activate(TreePath path) {
@@ -603,33 +627,48 @@ final class SiteTree extends ToolWindow {
   private void updateDesignRow(TreePath path, DefaultMutableTreeNode next) {
     var row = (DefaultMutableTreeNode) path.getLastPathComponent();
     updateItem(row, (Item) next.getUserObject());
-    if (sameChildren(row, next)) {
-      for (int i = 0; i < row.getChildCount(); i++) {
-        var child = (DefaultMutableTreeNode) row.getChildAt(i);
-        updateItem(child, (Item) ((DefaultMutableTreeNode) next.getChildAt(i)).getUserObject());
-      }
+    if (!sameChildren(row, next)) {
+      replaceDesignChildren(path, row, next);
       return;
     }
+    for (int i = 0; i < row.getChildCount(); i++) {
+      var child = (DefaultMutableTreeNode) row.getChildAt(i);
+      updateItem(child, (Item) ((DefaultMutableTreeNode) next.getChildAt(i)).getUserObject());
+    }
+  }
+
+  private void replaceDesignChildren(
+      TreePath path, DefaultMutableTreeNode row, DefaultMutableTreeNode next) {
+    // Swing drops descendant selection on a structure change. Save the key while the old row
+    // still exists, so a declaration that moved keeps its selection.
     var selected = tree.getSelectionPath();
     boolean open =
         tree.isExpanded(path) || (row.isLeaf() && path.equals(selected) && tree.isVisible(path));
     String childKey =
         selected != null && path.equals(selected.getParentPath()) ? itemOf(selected).key() : null;
-    row.removeAllChildren();
-    TreePath restore = path;
-    while (!next.isLeaf()) {
-      var child = (DefaultMutableTreeNode) next.getFirstChild();
-      row.add(child);
-      if (childKey != null && childKey.equals(((Item) child.getUserObject()).key()))
-        restore = path.pathByAddingChild(child);
-    }
+    var replacement = transferChildren(row, next, childKey);
     if (hovered != null && path.isDescendant(hovered)) hovered = null;
     ((DefaultTreeModel) tree.getModel()).nodeStructureChanged(row);
     if (open && !row.isLeaf()) {
       tree.expandPath(path);
       expanded.add(identity(row));
     }
-    if (childKey != null) selectSilently(restore);
+    if (childKey != null) {
+      selectSilently(replacement == null ? path : path.pathByAddingChild(replacement));
+    }
+  }
+
+  private static DefaultMutableTreeNode transferChildren(
+      DefaultMutableTreeNode row, DefaultMutableTreeNode next, String selectedKey) {
+    row.removeAllChildren();
+    DefaultMutableTreeNode selected = null;
+    while (!next.isLeaf()) {
+      var child = (DefaultMutableTreeNode) next.getFirstChild();
+      row.add(child);
+      if (selectedKey != null && selectedKey.equals(((Item) child.getUserObject()).key()))
+        selected = child;
+    }
+    return selected;
   }
 
   private static boolean sameChildren(DefaultMutableTreeNode row, DefaultMutableTreeNode next) {

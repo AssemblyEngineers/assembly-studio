@@ -46,32 +46,36 @@ public record FindingCells(List<Cell> cells, int omitted) {
   /// @throws IllegalArgumentException for anything the contract does not allow
   public static FindingCells parse(Object cells, Object omitted) {
     if (cells == null && omitted == null) return NONE;
-    var read = new ArrayList<Cell>();
-    if (cells != null) {
-      if (!(cells instanceof List<?> list)) throw new IllegalArgumentException("invalid cells");
-      for (Object item : list) {
-        if (!(item instanceof List<?> at)
-            || at.size() != 3
-            || !(at.get(0) instanceof Long x)
-            || !(at.get(1) instanceof Long y)
-            || !(at.get(2) instanceof Long z)
-            || !fits(x)
-            || !fits(y)
-            || !fits(z)) throw new IllegalArgumentException("invalid cell");
-        read.add(new Cell(x.intValue(), y.intValue(), z.intValue()));
-      }
-    }
-    int left = 0;
-    if (omitted != null) {
-      if (!(omitted instanceof Long count) || count < 0 || count > Integer.MAX_VALUE)
-        throw new IllegalArgumentException("invalid count of omitted cells");
-      left = count.intValue();
-    }
-    return new FindingCells(read, left);
+    return new FindingCells(readCells(cells), readOmitted(omitted));
   }
 
-  private static boolean fits(long value) {
-    return value >= Integer.MIN_VALUE && value <= Integer.MAX_VALUE;
+  private static List<Cell> readCells(Object cells) {
+    if (cells == null) return List.of();
+    if (!(cells instanceof List<?> list)) throw new IllegalArgumentException("invalid cells");
+    var read = new ArrayList<Cell>();
+    for (Object item : list) read.add(readCell(item));
+    return read;
+  }
+
+  private static Cell readCell(Object item) {
+    if (!(item instanceof List<?> at) || at.size() != 3)
+      throw new IllegalArgumentException("invalid cell");
+    return new Cell(
+        readCoordinate(at.get(0)), readCoordinate(at.get(1)), readCoordinate(at.get(2)));
+  }
+
+  private static int readCoordinate(Object value) {
+    if (!(value instanceof Long coordinate)
+        || coordinate < Integer.MIN_VALUE
+        || coordinate > Integer.MAX_VALUE) throw new IllegalArgumentException("invalid cell");
+    return coordinate.intValue();
+  }
+
+  private static int readOmitted(Object value) {
+    if (value == null) return 0;
+    if (!(value instanceof Long count) || count < 0 || count > Integer.MAX_VALUE)
+      throw new IllegalArgumentException("invalid count of omitted cells");
+    return count.intValue();
   }
 
   private static int order(Cell a, Cell b) {

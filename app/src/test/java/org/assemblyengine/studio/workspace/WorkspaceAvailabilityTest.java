@@ -200,7 +200,7 @@ class WorkspaceAvailabilityTest {
           edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.removeSetting inspector.removeRow
           inspector.addRow inspector.redraw inspector.changeHeight inspector.pickLevel inspector.editWithKeys inspector.addPoint inspector.removeField
           inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick
-          finding.go-to-setting solve.show-in-view solve.options design.message-details
+          finding.move-block finding.go-to-setting solve.show-in-view solve.options design.message-details
           scene.cancel-loading scene.retry-loading scene.loading-details
           inspector.addSiteSetting inspector.removeSiteSetting inspector.resetToSite
           inspector.saveRequiredSiteSettings inspector.cancelRequiredSiteSettings
@@ -288,7 +288,7 @@ class WorkspaceAvailabilityTest {
           inspector.addRow inspector.redraw inspector.changeHeight inspector.pickLevel inspector.editWithKeys inspector.addPoint inspector.removeField
           inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick
           solve.show-in-view solve.options
-          finding.go-to-setting
+          finding.move-block finding.go-to-setting
           scene.cancel-loading scene.retry-loading scene.loading-details
           inspector.addSiteSetting inspector.removeSiteSetting inspector.resetToSite
           inspector.saveRequiredSiteSettings inspector.cancelRequiredSiteSettings
@@ -331,6 +331,35 @@ class WorkspaceAvailabilityTest {
 
   @Test
   void localEditingDoesNotEnableRecordedOrUnconnectedEngineActions() throws Exception {
+    assertLocalActionRegistry();
+    Files.writeString(root.resolve("site.ae"), "site = {}\n");
+    var site = DemoSite.openLocal(root);
+    var view = openWithoutEngine(site);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> {
+        assertLocalActions(view);
+        assertZoomTargetsActivePreview(view);
+        assertCommandReviewAndGuards(view);
+        assertEquals(
+            org.assemblyengine.studio.lsp.LanguageServer.State.UNAVAILABLE, site.lsp().state());
+      });
+      assertEquals("site = {}\n", Files.readString(root.resolve("site.ae")));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+    SwingUtilities.invokeAndWait(() -> {
+      assertNotNull(view.unavailableReason("file.save"));
+      assertNotNull(view.unavailableReason("file.open-plan"));
+      assertNotNull(view.unavailableReason("plan.again"));
+      assertNotNull(view.unavailableReason("server.check"));
+      assertNotNull(view.unavailableReason("server.fetch-world"));
+      assertNotNull(view.unavailableReason("server.apply-dry-run"));
+      assertNotNull(view.unavailableReason("server.servers"));
+    });
+  }
+
+  private static void assertLocalActionRegistry() {
     assertEquals("Format site…", Actions.get("edit.format").name());
     assertEquals("ae --json fmt", Actions.get("edit.format").command());
     var rename = Actions.get("edit.rename-element");
@@ -344,8 +373,9 @@ class WorkspaceAvailabilityTest {
     assertEquals(
         "ae --json receipt note {plan} --by {who} --render {file}",
         Actions.get("plan.note").command());
-    Files.writeString(root.resolve("site.ae"), "site = {}\n");
-    var site = DemoSite.openLocal(root);
+  }
+
+  private static WorkspaceView openWithoutEngine(DemoSite site) throws Exception {
     var views = new WorkspaceView[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -363,96 +393,85 @@ class WorkspaceAvailabilityTest {
               LanguageStartup::forWorkspace,
               WorkspaceEngine.none());
     });
-    var view = views[0];
-    try {
-      WorkspaceTestSupport.awaitLoaded(view);
-      SwingUtilities.invokeAndWait(() -> {
-        var enabled = new java.util.HashSet<>(LOCAL_ENABLED);
-        var disabled = new java.util.HashSet<>(LOCAL_DISABLED);
-        if (view.unavailableReason("agent.start") == null) {
-          enabled.add("agent.start");
-          disabled.remove("agent.start");
-        }
-        if (view.unavailableReason("agent.configure") == null) {
-          enabled.add("agent.configure");
-          disabled.remove("agent.configure");
-        }
-        assertAvailabilityMatrix(view, enabled, disabled);
-        assertNull(view.unavailableReason("file.save"));
-        assertNull(view.unavailableReason("file.open-plan"));
-        assertEquals(
-            "Select an element in the design.", view.unavailableReason("edit.rename-element"));
-        assertNotNull(view.unavailableReason("go.newest-receipt"));
-        assertNull(view.unavailableReason("app.palette"));
-        assertNull(view.unavailableReason("app.settings"));
-        assertNull(view.unavailableReason("edit.check-format"));
-        assertNull(view.unavailableReason("server.check"));
-        assertNull(view.unavailableReason("server.fetch-world"));
-        assertNull(view.unavailableReason("server.apply-dry-run"));
-        assertEquals(
-            "Choose a plan and server to see the exact dry-run command.",
-            view.commandLine("server.apply-dry-run"));
-        assertEquals(
-            "Review the world snapshot and block list commands before fetching.",
-            view.commandLine("server.fetch-world"));
-        assertNull(view.unavailableReason("server.servers"));
-        assertEquals(
-            "Choose a receipt and world snapshot, then review the check command.",
-            view.commandLine("server.check"));
-        assertFalse(view.commandLine("edit.check-format").startsWith("ae "));
-        assertNull(view.unavailableReason("edit.format"));
-        assertFalse(view.commandLine("edit.format").startsWith("ae "));
-        assertNull(view.unavailableReason("help.keymap"));
-        assertNull(view.unavailableReason("help.about"));
-        assertNull(view.unavailableReason("help.engine"));
-        assertNull(view.unavailableReason("help.findings"));
-        assertNotNull(view.unavailableReason("go.element"));
-        assertNotNull(view.unavailableReason("go.back"));
-        assertNotNull(view.unavailableReason("go.forward"));
-        assertNull(view.unavailableReason("view.zoom-in"));
-        assertNull(view.unavailableReason("view.zoom-out"));
-        assertNull(view.unavailableReason("view.zoom-reset"));
-        var camera = view.view3dPane().camera();
-        var sliceZoom = view.previewSlice().zoom();
-        view.run("view.zoom-in");
-        assertNotEquals(camera, view.view3dPane().camera());
-        assertEquals(sliceZoom, view.previewSlice().zoom());
-        view.run("scene.mode-plan");
-        camera = view.view3dPane().camera();
-        sliceZoom = view.previewSlice().zoom();
-        view.run("view.zoom-in");
-        assertEquals(camera, view.view3dPane().camera());
-        assertTrue(view.previewSlice().zoom() > sliceZoom);
-        view.run("scene.mode-3d");
-        assertNull(view.unavailableReason("plan.again"));
-        assertTrue(view.commandLine("plan.again").contains("exact plan command"));
-        assertNull(view.unavailableReason("plan.render"));
-        assertNull(view.unavailableReason("plan.note"));
-        assertEquals(
-            "Choose the views and see the exact render commands.", view.commandLine("plan.render"));
-        assertEquals(
-            "Choose the receipt and the renders you checked, then verify the exact command.",
-            view.commandLine("plan.note"));
-        assertTrue(view.unavailableReason("server.apply").contains("Choose an engine"));
-        assertNotNull(view.unavailableReason("demo.ready"));
-        view.run("server.apply");
-        view.run("demo.ready");
-        assertEquals(
-            org.assemblyengine.studio.lsp.LanguageServer.State.UNAVAILABLE, site.lsp().state());
-      });
-      assertEquals("site = {}\n", Files.readString(root.resolve("site.ae")));
-    } finally {
-      SwingUtilities.invokeAndWait(view::dispose);
+    return views[0];
+  }
+
+  private static void assertLocalActions(WorkspaceView view) {
+    var enabled = new java.util.HashSet<>(LOCAL_ENABLED);
+    var disabled = new java.util.HashSet<>(LOCAL_DISABLED);
+    if (view.unavailableReason("agent.start") == null) {
+      enabled.add("agent.start");
+      disabled.remove("agent.start");
     }
-    SwingUtilities.invokeAndWait(() -> {
-      assertNotNull(view.unavailableReason("file.save"));
-      assertNotNull(view.unavailableReason("file.open-plan"));
-      assertNotNull(view.unavailableReason("plan.again"));
-      assertNotNull(view.unavailableReason("server.check"));
-      assertNotNull(view.unavailableReason("server.fetch-world"));
-      assertNotNull(view.unavailableReason("server.apply-dry-run"));
-      assertNotNull(view.unavailableReason("server.servers"));
-    });
+    if (view.unavailableReason("agent.configure") == null) {
+      enabled.add("agent.configure");
+      disabled.remove("agent.configure");
+    }
+    assertAvailabilityMatrix(view, enabled, disabled);
+    assertNull(view.unavailableReason("file.save"));
+    assertNull(view.unavailableReason("file.open-plan"));
+    assertEquals("Select an element in the design.", view.unavailableReason("edit.rename-element"));
+    assertNotNull(view.unavailableReason("go.newest-receipt"));
+    assertNull(view.unavailableReason("app.palette"));
+    assertNull(view.unavailableReason("app.settings"));
+    assertNull(view.unavailableReason("edit.check-format"));
+    assertNull(view.unavailableReason("server.check"));
+    assertNull(view.unavailableReason("server.fetch-world"));
+    assertNull(view.unavailableReason("server.apply-dry-run"));
+    assertEquals(
+        "Choose a plan and server to see the exact dry-run command.",
+        view.commandLine("server.apply-dry-run"));
+    assertEquals(
+        "Review the world snapshot and block list commands before fetching.",
+        view.commandLine("server.fetch-world"));
+    assertNull(view.unavailableReason("server.servers"));
+    assertEquals(
+        "Choose a receipt and world snapshot, then review the check command.",
+        view.commandLine("server.check"));
+    assertFalse(view.commandLine("edit.check-format").startsWith("ae "));
+    assertNull(view.unavailableReason("edit.format"));
+    assertFalse(view.commandLine("edit.format").startsWith("ae "));
+    assertNull(view.unavailableReason("help.keymap"));
+    assertNull(view.unavailableReason("help.about"));
+    assertNull(view.unavailableReason("help.engine"));
+    assertNull(view.unavailableReason("help.findings"));
+    assertNotNull(view.unavailableReason("go.element"));
+    assertNotNull(view.unavailableReason("go.back"));
+    assertNotNull(view.unavailableReason("go.forward"));
+    assertNull(view.unavailableReason("view.zoom-in"));
+    assertNull(view.unavailableReason("view.zoom-out"));
+    assertNull(view.unavailableReason("view.zoom-reset"));
+  }
+
+  private static void assertZoomTargetsActivePreview(WorkspaceView view) {
+    var camera = view.view3dPane().camera();
+    var sliceZoom = view.previewSlice().zoom();
+    view.run("view.zoom-in");
+    assertNotEquals(camera, view.view3dPane().camera());
+    assertEquals(sliceZoom, view.previewSlice().zoom());
+    view.run("scene.mode-plan");
+    camera = view.view3dPane().camera();
+    sliceZoom = view.previewSlice().zoom();
+    view.run("view.zoom-in");
+    assertEquals(camera, view.view3dPane().camera());
+    assertTrue(view.previewSlice().zoom() > sliceZoom);
+    view.run("scene.mode-3d");
+  }
+
+  private static void assertCommandReviewAndGuards(WorkspaceView view) {
+    assertNull(view.unavailableReason("plan.again"));
+    assertTrue(view.commandLine("plan.again").contains("exact plan command"));
+    assertNull(view.unavailableReason("plan.render"));
+    assertNull(view.unavailableReason("plan.note"));
+    assertEquals(
+        "Choose the views and see the exact render commands.", view.commandLine("plan.render"));
+    assertEquals(
+        "Choose the receipt and the renders you checked, then verify the exact command.",
+        view.commandLine("plan.note"));
+    assertTrue(view.unavailableReason("server.apply").contains("Choose an engine"));
+    assertNotNull(view.unavailableReason("demo.ready"));
+    view.run("server.apply");
+    view.run("demo.ready");
   }
 
   @Test

@@ -12,7 +12,7 @@ import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.junit.jupiter.api.Test;
 
 class NewDesignFileFindingTest {
-  private static final String ID = "file.new-design";
+  private static final String ID = "finding.move-block";
 
   @Test
   void theFindingForABlockInSiteAeOffersToMakeTheDesignFileItNames() throws Exception {
@@ -68,7 +68,7 @@ class NewDesignFileFindingTest {
       // Once the site has the file the engine names, the repair moves the block into it.
       listed.add(Path.of("platform.ae"));
       var there = messages.finding(misplaced);
-      assertEquals("file.open-design", there.action().id());
+      assertEquals(ID, there.action().id());
       assertEquals("Move block", there.action().label());
       assertEquals("Move this block to platform.ae", there.action().description());
       assertEquals("Go to source", there.secondary().label());

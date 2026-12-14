@@ -1,0 +1,175 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.BorderLayout;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import java.util.function.Function;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import org.assemblyengine.studio.proposal.Annotation;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.ui.ProblemDetails;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+
+/// The add and edit dialog. It submits a snapshot and handles its own validation and retry. The
+/// caller owns the save, including its completion on the Swing event thread.
+final class AnnotationForm {
+  private static final List<String> AXES = List.of("X", "Y", "Z");
+  private static final String COORDINATE_HINT = "Whole number, for example 64.";
+  private static final String NOTE_HINT = "Describe what needs attention here.";
+
+  record Draft(Optional<Annotation.Position> position, String text) {}
+
+  private record CoordinateInput(int[] values, JTextField firstInvalid) {
+    Optional<Annotation.Position> position() {
+      // An existing nonspatial note has no coordinate fields.
+      return values.length == 0
+          ? Optional.empty()
+          : Optional.of(new Annotation.Position(values[0], values[1], values[2]));
+    }
+  }
+
+  private final List<JTextField> coordinates;
+  private final JTextArea note;
+  private final JScrollPane noteScroll;
+  private final DialogScaffold scaffold;
+  private final FormLayout.Form form = FormLayout.form();
+  private final StudioPanel failureDetails = new StudioPanel(new BorderLayout());
+  private final JButton primary;
+  private final BooleanSupplier siteOpen;
+  private final Function<Draft, CompletableFuture<?>> save;
+
+  AnnotationForm(
+      List<JTextField> coordinates,
+      JTextArea note,
+      boolean editing,
+      String address,
+      boolean freeLocation,
+      BooleanSupplier siteOpen,
+      Function<Draft, CompletableFuture<?>> save) {
+    this.coordinates = coordinates;
+    this.note = note;
+    this.siteOpen = siteOpen;
+    this.save = save;
+    note.setLineWrap(true);
+    note.setWrapStyleWord(true);
+    note.getAccessibleContext().setAccessibleName("Annotation note");
+    noteScroll = new JScrollPane(note);
+    outlineNote(false);
+    scaffold =
+        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
+            .heading(editing ? "Update this note." : "Leave a note at these coordinates.")
+            .initialFocus(editing ? note : coordinates.getFirst())
+            .closeLabel("Cancel");
+    if (freeLocation) {
+      scaffold.intro(
+          address.isEmpty() ? "Free location." : address + ". Choose a location for this address.");
+    } else if (!address.isEmpty()) scaffold.intro(address);
+    for (int i = 0; i < coordinates.size(); i++)
+      form.field(AXES.get(i), coordinates.get(i), COORDINATE_HINT);
+    form.field("Note", noteScroll, NOTE_HINT);
+    form.labelAt(coordinates.size(), 0).setLabelFor(note);
+    scaffold.body(form);
+    failureDetails.setOpaque(false);
+    failureDetails.setVisible(false);
+    form.full(failureDetails);
+    primary = scaffold.primary(editing ? "Save changes" : "Add annotation");
+    primary.setActionCommand(editing ? "annotations.edit" : "annotations.add-at");
+    primary.addActionListener(event -> submit());
+  }
+
+  DialogScaffold scaffold() {
+    return scaffold;
+  }
+
+  private void submit() {
+    if (!siteOpen.getAsBoolean()) return;
+    var input = validateCoordinates();
+    boolean missingNote = validateNote();
+    var firstInvalid = input.firstInvalid();
+    if (firstInvalid != null || missingNote) {
+      (firstInvalid == null ? note : firstInvalid).requestFocusInWindow();
+      return;
+    }
+    primary.setEnabled(false);
+    scaffold.closeButton().setEnabled(false);
+    enableInput(false);
+    failureDetails.setVisible(false);
+    save.apply(new Draft(input.position(), note.getText()))
+        .whenComplete((saved, failure) -> saveFinished(failure));
+  }
+
+  private CoordinateInput validateCoordinates() {
+    var values = new int[coordinates.size()];
+    JTextField firstInvalid = null;
+    for (int i = 0; i < values.length; i++) {
+      var field = coordinates.get(i);
+      String error = null;
+      try {
+        values[i] = Integer.parseInt(field.getText().strip());
+      } catch (NumberFormatException invalid) {
+        error = "Enter a whole number for " + AXES.get(i) + " from -2147483648 to 2147483647.";
+        if (firstInvalid == null) firstInvalid = field;
+      }
+      fieldFeedback(field, form.hintAt(i, 0), COORDINATE_HINT, error);
+    }
+    return new CoordinateInput(values, firstInvalid);
+  }
+
+  private boolean validateNote() {
+    boolean missing = note.getText().isBlank();
+    String error = missing ? "Enter a note." : null;
+    fieldFeedback(noteScroll, form.hintAt(coordinates.size(), 0), NOTE_HINT, error);
+    outlineNote(missing);
+    note.getAccessibleContext().setAccessibleDescription(error);
+    return missing;
+  }
+
+  private void saveFinished(Throwable failure) {
+    // A completed write belongs to the site even when its dialog can no longer show the result.
+    if (scaffold.dismissed() || !siteOpen.getAsBoolean()) return;
+    if (failure == null) {
+      scaffold.dismiss();
+      return;
+    }
+    enableInput(true);
+    primary.setText("Retry");
+    primary.setEnabled(true);
+    scaffold.closeButton().setEnabled(true);
+    failureDetails.removeAll();
+    failureDetails.add(
+        Ui.column(
+            StudioTheme.px("space-4"),
+            Prose.small("Studio couldn't save the annotation.", "danger-text"),
+            ProblemDetails.disclosure("annotationSaveDetails", failure.toString())));
+    failureDetails.setVisible(true);
+    scaffold.fit();
+  }
+
+  private void enableInput(boolean enabled) {
+    coordinates.forEach(field -> field.setEnabled(enabled));
+    note.setEditable(enabled);
+  }
+
+  private static void fieldFeedback(JComponent field, Prose hint, String example, String error) {
+    field.putClientProperty("JComponent.outline", error == null ? null : "error");
+    field.getAccessibleContext().setAccessibleDescription(error);
+    StudioTheme.fg(hint, error == null ? "text-muted" : "danger-text");
+    hint.setText(error == null ? example : error);
+  }
+
+  private void outlineNote(boolean invalid) {
+    noteScroll.setBorder(
+        Ui.outline(
+            invalid ? "danger-text" : "border-control", StudioTheme.px("stroke-hairline"), true));
+  }
+}

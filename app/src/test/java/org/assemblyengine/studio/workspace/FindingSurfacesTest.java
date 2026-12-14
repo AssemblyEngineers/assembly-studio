@@ -360,6 +360,7 @@ class FindingSurfacesTest {
                   null,
                   "Move this block to a design file, such as `platform.ae`.",
                   ""));
+      surface.language.checking = true;
       SwingUtilities.invokeAndWait(() -> surface.view.view3dPane().setMode(ViewMode.PLAN));
       surface.language.fire();
 
@@ -367,18 +368,33 @@ class FindingSurfacesTest {
       surface.await(() -> title.equals(text(surface.problems())));
       assertEquals(title, text(surface.preview()));
       SwingUtilities.invokeAndWait(() -> {
+        for (Component place : List.of(surface.problems(), surface.preview())) {
+          var repair = assertInstanceOf(JButton.class, named(place, "designMessageAction"));
+          assertFalse(repair.isEnabled(), "A check in progress would refuse the move");
+          assertEquals(
+              "Wait for the design check to finish before moving the block.",
+              repair.getToolTipText());
+          repair.doClick(0);
+        }
+      });
+      assertTrue(asked.isEmpty());
+      surface.language.checking = false;
+      surface.language.fire();
+      surface.await(() -> named(surface.preview(), "designMessageAction").isEnabled());
+      SwingUtilities.invokeAndWait(() -> {
         surface.view.doLayout();
         for (Component place : List.of(surface.problems(), surface.preview())) {
           var repair = assertInstanceOf(JButton.class, named(place, "designMessageAction"));
           assertEquals("Move block…", repair.getText());
-          assertEquals("file.new-design", repair.getActionCommand());
+          assertEquals("finding.move-block", repair.getActionCommand());
           var source =
               assertInstanceOf(AbstractButton.class, named(place, "designMessageSecondary"));
           assertEquals("Go to source", source.getText());
           repair.doClick();
         }
       });
-      assertEquals(List.of("platform.ae", "platform.ae"), asked);
+      SwingUtilities.invokeAndWait(() -> surface.view.run("finding.move-block"));
+      assertEquals(List.of("platform.ae", "platform.ae", "platform.ae"), asked);
       ReviewScreenshotTest.shoot("finding-site-block-repair", theme, surface.view, WINDOW);
       SwingUtilities.invokeAndWait(
           () -> ((AbstractButton) named(surface.problems(), "designMessageSecondary")).doClick());
@@ -966,6 +982,7 @@ class FindingSurfacesTest {
     volatile List<Diagnostic> diagnostics = List.of();
     volatile List<Diagnostic> outcomes = List.of();
     volatile boolean elements = true;
+    volatile boolean checking;
     // Whether the last check is of the files as they are.
     volatile boolean current;
     volatile org.assemblyengine.studio.lsp.LanguageContext context;
@@ -996,6 +1013,7 @@ class FindingSurfacesTest {
                         case "elements", "shownElements" ->
                             elements ? reportedElements : List.<LanguageServer.Element>of();
                         case "fileVersions" -> Map.of("piece.ae", 1);
+                        case "checkingDesign" -> checking;
                         case "designCurrent" -> current;
                         case "diagnostics" -> diagnostics;
                         case "outcomes" -> outcomes;

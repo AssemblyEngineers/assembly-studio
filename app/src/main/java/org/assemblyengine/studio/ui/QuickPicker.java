@@ -147,7 +147,13 @@ public final class QuickPicker<T> extends StudioPanel {
     int pad = StudioTheme.px("space-8");
     setBorder(Ui.pad(pad, pad, pad, pad));
     setOpaque(false);
+    installSearchResults(name, placeholder);
+    installFooter(name, pad);
+    installInputHandlers();
+    refresh();
+  }
 
+  private void installSearchResults(String name, String placeholder) {
     search.setName(name + "Search");
     search.putClientProperty("JTextField.placeholderText", placeholder);
     search.putClientProperty("JTextField.leadingIcon", Icons.get("search"));
@@ -171,6 +177,9 @@ public final class QuickPicker<T> extends StudioPanel {
     scroll.setBorder(null);
     scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
     scroll.getAccessibleContext().setAccessibleName("Search results");
+  }
+
+  private void installFooter(String name, int pad) {
     message.setName(name + "Message");
     message.setBorder(Ui.pad(0, pad, 0, pad));
     emptyActions.setOpaque(false);
@@ -195,7 +204,9 @@ public final class QuickPicker<T> extends StudioPanel {
     footer.add(selectionNote, BorderLayout.CENTER);
     footer.add(navigation(), BorderLayout.SOUTH);
     add(footer, BorderLayout.SOUTH);
+  }
 
+  private void installInputHandlers() {
     search
         .getDocument()
         .addDocumentListener(
@@ -232,7 +243,6 @@ public final class QuickPicker<T> extends StudioPanel {
             }
           }
         });
-    refresh();
   }
 
   private JPanel navigation() {
@@ -430,6 +440,20 @@ public final class QuickPicker<T> extends StudioPanel {
     var ranked = rank(available, text, alias, key, query, recent, unavailable);
     matchesCapped = ranked.size() > displayLimit;
     if (matchesCapped) ranked = ranked.subList(0, displayLimit);
+    updateGroupBoundaries(ranked, recent);
+    showMatches(ranked, previous);
+    updateEmptyState(available, query);
+    updateSelection();
+    list.repaint();
+    revalidate();
+    var window = SwingUtilities.getWindowAncestor(this);
+    if (window != null && window.isDisplayable()) {
+      window.pack();
+    }
+  }
+
+  private void updateGroupBoundaries(List<T> ranked, List<String> recent) {
+    // Ranking places unavailable rows last. Only displayed, available rows can be recent.
     unavailableStart = ranked.size();
     for (int index = 0; index < ranked.size(); index++) {
       if (unavailable.test(ranked.get(index))) {
@@ -441,6 +465,9 @@ public final class QuickPicker<T> extends StudioPanel {
     if (recentGroups)
       while (recentCount < unavailableStart && recent.contains(key.apply(ranked.get(recentCount))))
         recentCount++;
+  }
+
+  private void showMatches(List<T> ranked, T previous) {
     model.clear();
     model.addAll(ranked);
     if (model.isEmpty()) {
@@ -450,6 +477,9 @@ public final class QuickPicker<T> extends StudioPanel {
     } else {
       list.setSelectedIndex(0);
     }
+  }
+
+  private void updateEmptyState(List<T> available, String query) {
     message.setText(emptyMessage.apply(search.getText().isBlank()));
     emptyActions.setVisible(true);
     clear.setVisible(model.isEmpty() && !available.isEmpty() && !query.isBlank());
@@ -458,13 +488,6 @@ public final class QuickPicker<T> extends StudioPanel {
     }
     emptyArea.setVisible(model.isEmpty());
     scroll.setVisible(!model.isEmpty());
-    updateSelection();
-    list.repaint();
-    revalidate();
-    var window = SwingUtilities.getWindowAncestor(this);
-    if (window != null && window.isDisplayable()) {
-      window.pack();
-    }
   }
 
   /// Chooses the selected row, as Enter does.

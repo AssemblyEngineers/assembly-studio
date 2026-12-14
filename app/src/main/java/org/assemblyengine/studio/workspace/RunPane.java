@@ -32,6 +32,7 @@ import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EmptyState;
@@ -272,39 +273,46 @@ final class RunPane extends ToolWindow {
       }
       checkedFile = file == null || file.isBlank() ? null : file;
     } else if (checkingDesign && designCheckRun != null) {
-      var state = server.state();
-      var stopped =
-          state == LanguageServer.State.STOPPED
-              || state == LanguageServer.State.UNAVAILABLE
-              || state == LanguageServer.State.RELOADING;
-      var notice = server.notice();
-      boolean completed = !stopped && notice.isEmpty();
-      if (completed) {
-        // A pending solve is a step the check lists apart from its findings.
-        var diagnostics = server.diagnostics();
-        var findings =
-            diagnostics.stream()
-                .filter(
-                    finding -> !org.assemblyengine.studio.lsp.SolveStanding.of(finding).needed())
-                .toList();
-        var solves =
-            diagnostics.stream()
-                .filter(finding -> org.assemblyengine.studio.lsp.SolveStanding.of(finding).needed())
-                .toList();
-        designCheckRun.checkLine(findings.isEmpty() ? "No findings." : "Design findings:");
-        for (var finding : findings) designCheckRun.checkLine(checkLine(finding));
-        if (!solves.isEmpty()) designCheckRun.checkLine("Needs solve:");
-        for (var finding : solves) designCheckRun.checkLine(checkLine(finding));
-      } else {
-        designCheckRun.checkLine(
-            notice.orElse(
-                state == LanguageServer.State.RELOADING
-                    ? "The engine restarted before it finished checking the design."
-                    : "The engine stopped before it finished checking the design."));
-      }
-      designCheckRun.finishDesignCheck(completed);
+      finishDesignCheck(designCheckRun, server);
     }
     checkingDesign = checking;
+  }
+
+  private static void finishDesignCheck(RunLog.Run run, LanguageServer server) {
+    var state = server.state();
+    boolean stopped =
+        state == LanguageServer.State.STOPPED
+            || state == LanguageServer.State.UNAVAILABLE
+            || state == LanguageServer.State.RELOADING;
+    var notice = server.notice();
+    boolean completed = !stopped && notice.isEmpty();
+    if (completed) {
+      appendDesignFindings(run, server.diagnostics());
+    } else {
+      run.checkLine(
+          notice.orElse(
+              state == LanguageServer.State.RELOADING
+                  ? "The engine restarted before it finished checking the design."
+                  : "The engine stopped before it finished checking the design."));
+    }
+    run.finishDesignCheck(completed);
+  }
+
+  private static void appendDesignFindings(
+      RunLog.Run run, List<LanguageServer.Diagnostic> diagnostics) {
+    // A pending solve is a separate step. Keep the engine's order within each group.
+    var findings = new ArrayList<LanguageServer.Diagnostic>();
+    var solves = new ArrayList<LanguageServer.Diagnostic>();
+    for (var diagnostic : diagnostics) {
+      if (SolveStanding.of(diagnostic).needed()) solves.add(diagnostic);
+      else findings.add(diagnostic);
+    }
+    run.checkLine(findings.isEmpty() ? "No findings." : "Design findings:");
+    for (var finding : findings) run.checkLine(checkLine(finding));
+    if (!solves.isEmpty()) {
+      run.checkLine("Needs solve:");
+      for (var finding : solves) run.checkLine(checkLine(finding));
+    }
   }
 
   private static String checkLine(LanguageServer.Diagnostic finding) {
@@ -407,27 +415,31 @@ final class RunPane extends ToolWindow {
       resultCards.show(result, LOCAL_RESULT_CARD);
       return;
     }
+    showEvents(run, switched);
+  }
+
+  private void showEvents(RunLog.Run run, boolean switched) {
     if (switched) localOutput.setText("");
     resultCards.show(result, EVENTS_CARD);
-    var bar = eventScroll.getVerticalScrollBar();
-    // A reader who scrolled up to read stays where they are; one at the end follows the output.
-    boolean follow =
-        switched
-            ? run.state() == RunLog.State.RUNNING
-            : !bar.isVisible()
-                || bar.getValue() + bar.getModel().getExtent()
-                    >= bar.getMaximum() - StudioTheme.px("row-height-compact");
+    boolean follow = switched ? run.state() == RunLog.State.RUNNING : followingEvents();
     var lines = new ArrayList<RunLog.Line>();
     if (run.dropped() > 0) {
       lines.add(new RunLog.Line(null, run.dropped() + " earlier events are not shown."));
     }
     lines.addAll(run.lines());
     eventsModel.set(lines);
-    if (follow && !lines.isEmpty()) {
-      SwingUtilities.invokeLater(() -> eventList.ensureIndexIsVisible(eventsModel.getSize() - 1));
-    } else if (switched && !lines.isEmpty()) {
-      SwingUtilities.invokeLater(() -> eventList.ensureIndexIsVisible(0));
+    if (!lines.isEmpty() && (follow || switched)) {
+      SwingUtilities.invokeLater(
+          () -> eventList.ensureIndexIsVisible(follow ? eventsModel.getSize() - 1 : 0));
     }
+  }
+
+  private boolean followingEvents() {
+    var bar = eventScroll.getVerticalScrollBar();
+    // A reader who scrolled up to read stays where they are; one at the end follows the output.
+    return !bar.isVisible()
+        || bar.getValue() + bar.getModel().getExtent()
+            >= bar.getMaximum() - StudioTheme.px("row-height-compact");
   }
 
   private void showLocalOutput(

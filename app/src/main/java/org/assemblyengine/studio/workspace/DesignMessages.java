@@ -39,7 +39,7 @@ final class DesignMessages {
   static final String GO_TO_SETTING = "finding.go-to-setting";
   static final String GO_TO_SOURCE = "finding.go-to-source";
   static final String SHOW_STOP = "solve.show-in-view";
-  private static final String OPEN_DESIGN_FILE = "file.open-design";
+  static final String MOVE_BLOCK = "finding.move-block";
   private static final String FETCH_WORLD = "server.fetch-world";
   private final ElementInspector inspector;
   private final Consumer<JComponent> viewport;
@@ -131,7 +131,9 @@ final class DesignMessages {
       DesignAddress address,
       boolean currentShape,
       Object source,
-      String actionId) {}
+      String actionId,
+      String actionLabel,
+      String unavailable) {}
 
   private record AddressedMessage(DesignAddress address, Object source) {}
 
@@ -363,7 +365,9 @@ final class DesignMessages {
                 address,
                 inStrip,
                 source,
-                action == null ? null : action.id());
+                action == null ? null : action.id(),
+                action == null ? null : action.label(),
+                action == null ? null : action.unavailable());
     // The Inspector drops its message when the selection moves, so the same message on another
     // element has to be put back.
     if (Objects.equals(key, shown) && (inspectorPanel == null || inspector.holds(inspectorPanel)))
@@ -494,20 +498,30 @@ final class DesignMessages {
             ? named.file()
             : null;
     var diagnostic = finding.diagnostic();
+    var unavailable = moveUnavailable();
     // The label stays short, since the card can be narrow, and the tooltip names the file.
     return existing != null
         ? new DesignMessage.Action(
-            OPEN_DESIGN_FILE,
+            MOVE_BLOCK,
             "Move block",
             () -> moveToDesignFile.accept(existing, diagnostic),
-            "Move this block to " + suggested)
+            "Move this block to " + suggested,
+            unavailable)
         : new DesignMessage.Action(
-            NewDesignFileDialog.ACTION,
+            MOVE_BLOCK,
             "Move block…",
             () -> newDesignFile.accept(suggested, diagnostic),
             suggested.isEmpty()
                 ? "Move this block to a new design file"
-                : "Move this block to a new design file, " + suggested);
+                : "Move this block to a new design file, " + suggested,
+            unavailable);
+  }
+
+  // Diagnostics can arrive before the engine finishes checking the buffer version they name.
+  private String moveUnavailable() {
+    return lsp.checkingDesign()
+        ? "Wait for the design check to finish before moving the block."
+        : null;
   }
 
   /// Whether the finding is a block that `site.ae` does not accept. `site.ae` holds the site block
@@ -818,13 +832,15 @@ final class DesignMessages {
 
   String unavailable(String id) {
     if (DesignMessagePanel.DETAILS.equals(id) && detailsPanel() != null) return null;
-    if (primary != null && id.equals(primary.id())) return null;
+    if (primary != null && id.equals(primary.id()))
+      return MOVE_BLOCK.equals(id) ? moveUnavailable() : primary.unavailable();
     if (secondary != null && id.equals(secondary.id())) return null;
     return "Select a finding or solve stop that offers this action.";
   }
 
   void runPrimary(String id) {
-    if (primary != null && id.equals(primary.id())) primary.run().run();
-    else if (secondary != null && id.equals(secondary.id())) secondary.run().run();
+    if (unavailable(id) != null) return;
+    if (primary != null && id.equals(primary.id())) primary.invoke();
+    else if (secondary != null && id.equals(secondary.id())) secondary.invoke();
   }
 }

@@ -52,6 +52,10 @@ final class FindingCard extends StudioPanel {
             });
   }
 
+  void refreshMove(DesignMessage.Action action) {
+    content.refreshMove(action);
+  }
+
   // The editor sets the card's width and then asks for its height. The message wraps in what the
   // close button leaves of that width, so it is measured and laid out at exactly that.
   @Override
