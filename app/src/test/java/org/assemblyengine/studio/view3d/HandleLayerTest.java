@@ -16,6 +16,7 @@ import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
@@ -23,6 +24,8 @@ import javax.swing.JSplitPane;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
@@ -114,104 +117,113 @@ class HandleLayerTest {
   void projectedPadGripsEditOnlyTheirRowAndTheTwoAxesOfTheSlice() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      var members = DesignOutlineScreenshotTest.earthwork();
-      var pad = members.members().getLast();
-      var written = pad.written().orElseThrow();
-      var row = ((MemberValue.RecordsValue) written.value()).rows().getFirst();
-      var twoPads = new MemberValue.RecordsValue(List.of(row, row));
-      var pads =
-          new org.assemblyengine.studio.serve.Member(
-              pad.name(),
-              pad.type(),
-              pad.required(),
-              pad.words(),
-              pad.fields(),
-              java.util.Optional.of(
-                  new org.assemblyengine.studio.serve.Member.Written(twoPads, written.range())));
-      var declaration =
-          new WorkspaceClient.Members(
-              members.retained(),
-              members.element(),
-              List.of(members.members().getFirst(), pads),
-              members.solved(),
-              members.presentation(),
-              members.groups());
+      var declaration = twoPadDeclaration();
       for (var mode : List.of(ViewMode.PLAN, ViewMode.ELEVATION)) {
-        var pane = pane();
-        try {
-          var shapes = new ElementShapes();
-          var printed = new ArrayList<MemberValue>();
-          var layer =
-              new HandleLayer(
-                  pane,
-                  shapes,
-                  ElementShapes::fallbackName,
-                  path -> "before",
-                  (member, value, guard, done) -> {
-                    assertEquals("pads", member);
-                    assertTrue(guard.getAsBoolean());
-                    printed.add(value);
-                    done.accept(null);
-                  });
-          layer.show(TARGET, declaration, false);
-          pane.setMode(mode);
-          var view = pane.sliceView();
-          view.setSize(600, 300);
-          if (mode == ViewMode.PLAN) view.setLayerY(0);
-          else view.setSectionZ(2);
-          shapes.select(new ElementShapes.ShapeId("pads", 1, "box"), this);
-          if (mode == ViewMode.PLAN) assertEquals(0, view.layerY());
-          else assertEquals(2, view.sectionZ());
-          pane.showSelectionInView();
-          assertTrue(
-              mode == ViewMode.PLAN
-                  ? view.layerY() >= 2 && view.layerY() <= 4
-                  : view.sectionZ() >= 5 && view.sectionZ() <= 9);
-          var p = view.shapePixel(6, 2, 5);
-          int x = (int) Math.round(p[0]),
-              y = (int) Math.round(p[1]),
-              c = (int) Math.round(view.cellSize());
-          view.dispatchEvent(
-              new MouseEvent(
-                  view, MouseEvent.MOUSE_PRESSED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1));
-          view.dispatchEvent(
-              new MouseEvent(
-                  view,
-                  MouseEvent.MOUSE_DRAGGED,
-                  0,
-                  MouseEvent.BUTTON1_DOWN_MASK,
-                  x - c,
-                  y - c,
-                  1,
-                  false,
-                  MouseEvent.NOBUTTON));
-          assertTrue(printed.isEmpty());
-          view.dispatchEvent(
-              new MouseEvent(
-                  view,
-                  MouseEvent.MOUSE_RELEASED,
-                  0,
-                  0,
-                  x - c,
-                  y - c,
-                  1,
-                  false,
-                  MouseEvent.BUTTON1));
-          assertEquals(1, printed.size());
-          var edited = (MemberValue.RecordsValue) printed.getFirst();
-          assertEquals(row, edited.rows().getFirst());
-          assertEquals(row.get("level"), edited.rows().getLast().get("level"));
-          assertEquals(
-              new MemberValue.BoxValue(
-                  new Span(
-                      mode == ViewMode.PLAN ? new Point(5, 2, 4) : new Point(5, 3, 5),
-                      new Point(11, 4, 9))),
-              edited.rows().getLast().get("box"));
-        } finally {
-          pane.close();
-        }
+        assertProjectedPadGrip(declaration, mode);
       }
     });
+  }
+
+  private static WorkspaceClient.Members twoPadDeclaration() {
+    var members = DesignOutlineScreenshotTest.earthwork();
+    var pad = members.members().getLast();
+    var written = pad.written().orElseThrow();
+    var row = ((MemberValue.RecordsValue) written.value()).rows().getFirst();
+    var twoPads = new MemberValue.RecordsValue(List.of(row, row));
+    var pads =
+        new Member(
+            pad.name(),
+            pad.type(),
+            pad.required(),
+            pad.words(),
+            pad.fields(),
+            Optional.of(new Member.Written(twoPads, written.range())));
+    return new WorkspaceClient.Members(
+        members.retained(),
+        members.element(),
+        List.of(members.members().getFirst(), pads),
+        members.solved(),
+        members.presentation(),
+        members.groups());
+  }
+
+  private void assertProjectedPadGrip(WorkspaceClient.Members declaration, ViewMode mode) {
+    var pane = pane();
+    try {
+      var shapes = new ElementShapes();
+      var printed = new ArrayList<MemberValue>();
+      var layer =
+          new HandleLayer(
+              pane,
+              shapes,
+              ElementShapes::fallbackName,
+              path -> "before",
+              (member, value, guard, done) -> {
+                assertEquals("pads", member);
+                assertTrue(guard.getAsBoolean());
+                printed.add(value);
+                done.accept(null);
+              });
+      layer.show(TARGET, declaration, false);
+      pane.setMode(mode);
+      var view = pane.sliceView();
+      view.setSize(600, 300);
+      if (mode == ViewMode.PLAN) view.setLayerY(0);
+      else view.setSectionZ(2);
+      shapes.select(new ElementShapes.ShapeId("pads", 1, "box"), this);
+      if (mode == ViewMode.PLAN) assertEquals(0, view.layerY());
+      else assertEquals(2, view.sectionZ());
+      pane.showSelectionInView();
+      assertTrue(
+          mode == ViewMode.PLAN
+              ? view.layerY() >= 2 && view.layerY() <= 4
+              : view.sectionZ() >= 5 && view.sectionZ() <= 9);
+      dragPadGrip(view, printed);
+      assertSecondPadMoved(declaration, mode, printed);
+    } finally {
+      pane.close();
+    }
+  }
+
+  private static void dragPadGrip(SchematicView view, List<MemberValue> printed) {
+    var grip = view.shapePixel(6, 2, 5);
+    int x = (int) Math.round(grip[0]),
+        y = (int) Math.round(grip[1]),
+        c = (int) Math.round(view.cellSize());
+    view.dispatchEvent(
+        new MouseEvent(view, MouseEvent.MOUSE_PRESSED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1));
+    view.dispatchEvent(
+        new MouseEvent(
+            view,
+            MouseEvent.MOUSE_DRAGGED,
+            0,
+            MouseEvent.BUTTON1_DOWN_MASK,
+            x - c,
+            y - c,
+            1,
+            false,
+            MouseEvent.NOBUTTON));
+    assertTrue(printed.isEmpty(), "dragging a grip must wait for release before printing");
+    view.dispatchEvent(
+        new MouseEvent(
+            view, MouseEvent.MOUSE_RELEASED, 0, 0, x - c, y - c, 1, false, MouseEvent.BUTTON1));
+  }
+
+  private static void assertSecondPadMoved(
+      WorkspaceClient.Members declaration, ViewMode mode, List<MemberValue> printed) {
+    var original =
+        (MemberValue.RecordsValue) declaration.members().getLast().written().orElseThrow().value();
+    var row = original.rows().getFirst();
+    assertEquals(1, printed.size());
+    var edited = (MemberValue.RecordsValue) printed.getFirst();
+    assertEquals(row, edited.rows().getFirst());
+    assertEquals(row.get("level"), edited.rows().getLast().get("level"));
+    assertEquals(
+        new MemberValue.BoxValue(
+            new Span(
+                mode == ViewMode.PLAN ? new Point(5, 2, 4) : new Point(5, 3, 5),
+                new Point(11, 4, 9))),
+        edited.rows().getLast().get("box"));
   }
 
   @Test

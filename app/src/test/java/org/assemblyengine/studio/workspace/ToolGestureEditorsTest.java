@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -9,8 +11,9 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
-import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -23,12 +26,12 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JList;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
-import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.json.Json;
-import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.serve.ServeChannel;
@@ -41,8 +44,6 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.DialogScaffold;
-import org.assemblyengine.studio.view3d.SwitchingScene;
-import org.assemblyengine.studio.view3d.View3dPane;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -52,14 +53,100 @@ class ToolGestureEditorsTest {
   @EnumSource(Theme.class)
   void handlesOnlyScratchAndBeginRefusalsLeaveNoSessionAndStayVisible(Theme theme)
       throws Exception {
-    var refused = Json.object(fixture("handles", "absent-box-refused").get("expected"));
-    var scratchRefused = Json.object(fixture("handles", "handles-scratch-refused").get("expected"));
-    var catalogRequests = new AtomicInteger();
-    var beginRequests = new AtomicInteger();
-    var ran = new ArrayList<String>();
+    var worker = new HandlesOnlyWorker();
     var openedFile = new AtomicReference<Path>();
-    var presented = new AtomicReference<DialogScaffold>();
-    var tool =
+    var form = new AtomicReference<DialogScaffold>();
+    try (var ui =
+        onEdt(() ->
+            new ToolPanelHarness(
+                theme,
+                worker,
+                path ->
+                    path.equals("a.ae") || Path.of(path).equals(openedFile.get())
+                        ? "route item {}"
+                        : null))) {
+      awaitState(() -> !ui.panel.loading(), "catalog refusal");
+      ReviewScreenshotTest.shoot("tool-list-refused", theme, ui.view, new Dimension(520, 360));
+      SwingUtilities.invokeAndWait(() -> findButton(ui.view, "tools.retry-list").doClick(0));
+      awaitState(() -> !ui.panel.loading(), "catalog retry");
+      assertEquals(2, worker.catalogRequests.get());
+
+      SwingUtilities.invokeAndWait(
+          () -> assertScratchOffersToOpenDesign(ui.panel, openedFile, form));
+      var declaration = new ToolClient(worker).list().join().getFirst();
+      SwingUtilities.invokeAndWait(() -> assertStartRefusals(ui, declaration));
+      ReviewScreenshotTest.shoot("tool-start-refused", theme, ui.view, new Dimension(520, 360));
+      SwingUtilities.invokeAndWait(() -> assertNoticeDetailsAndRetry(ui, form, worker));
+    }
+  }
+
+  private static void assertScratchOffersToOpenDesign(
+      ToolPanel panel,
+      AtomicReference<Path> openedFile,
+      AtomicReference<DialogScaffold> presented) {
+    panel.presentDialogs((form, title, modal) -> presented.set(form));
+    panel.openDesignFile(openedFile::set);
+    panel.designFiles(() -> List.of(Path.of("b.ae")));
+    panel.run("tools.scratch");
+    var fields =
+        descendants(presented.get()).stream()
+            .filter(JTextField.class::isInstance)
+            .map(JTextField.class::cast)
+            .toList();
+    fields.getFirst().setText("b.ae");
+    fields.getLast().setText("new_route");
+    presented.get().primaryButton().doClick(0);
+    assertNull(openedFile.get());
+    findButton(presented.get(), "tools.open-design-file").doClick(0);
+    assertEquals(Path.of("b.ae"), openedFile.get());
+    assertEquals("new_route", fields.getLast().getText());
+    presented.get().dismiss();
+  }
+
+  private static void assertStartRefusals(ToolPanelHarness ui, ToolClient.ToolInfo declaration) {
+    var session = ui.panel.session();
+    session.scratch(declaration, "site.ae", "route", "new_route", null);
+    assertNull(session.session());
+    assertEquals("Open a design file other than site.ae before drawing.", session.message());
+    assertNull(ui.panel.unavailableReason("tools.scratch"));
+    session.scratch(declaration, "a.ae", "route", "new_route", null);
+    assertNull(session.session());
+    assertEquals("go.element", session.notice().actionId());
+    findButton(ui.view, "go.element").doClick(0);
+    assertEquals(List.of("go.element"), ui.forwarded);
+    session.begin(declaration, Target.of("a.ae", new WorkspaceEdit.Position(0, 0)));
+    assertNull(session.session());
+    var notice = session.notice();
+    assertTrue(notice.details().contains("Invalid params"));
+    assertFalse(notice.text().contains("Invalid params"));
+    assertTrue(session.canRetry());
+  }
+
+  private static void assertNoticeDetailsAndRetry(
+      ToolPanelHarness ui, AtomicReference<DialogScaffold> presented, HandlesOnlyWorker worker) {
+    findButton(ui.view, "tools.notice-details").doClick(0);
+    assertTrue(
+        descendants(presented.get()).stream()
+            .filter(JTextArea.class::isInstance)
+            .map(JTextArea.class::cast)
+            .anyMatch(output -> output.getText().contains("Invalid params")));
+    assertNotNull(findButton(presented.get(), "edit.copy"));
+    presented.get().dismiss();
+    findButton(ui.view, "tools.retry-drawing").doClick(0);
+    assertEquals(2, worker.beginRequests.get());
+  }
+
+  private static final class HandlesOnlyWorker implements ServeChannel {
+    private final AtomicInteger catalogRequests = new AtomicInteger();
+    private final AtomicInteger beginRequests = new AtomicInteger();
+    private final String beginError = caseError("absent-box-refused");
+    private final String scratchError = caseError("handles-scratch-refused");
+
+    private static String caseError(String id) {
+      return (String) Json.object(fixture("handles", id).get("expected")).get("error");
+    }
+
+    private static final Map<String, Object> DECLARATION =
         Map.of(
             "component",
             "fixture.gestures",
@@ -73,155 +160,30 @@ class ToolGestureEditorsTest {
             List.of(),
             "ranges",
             List.of());
-    var channel =
-        new ServeChannel() {
-          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
-            return switch (method) {
-              case "ae/tool/list" ->
-                  catalogRequests.incrementAndGet() == 1
-                      ? CompletableFuture.failedFuture(
-                          new IllegalStateException("fixture list failure"))
-                      : CompletableFuture.completedFuture(Map.of("tools", List.of(tool)));
-              case "ae/job/list" -> CompletableFuture.completedFuture(Map.of("jobs", List.of()));
-              case "ae/tool/begin" -> {
-                beginRequests.incrementAndGet();
-                yield CompletableFuture.failedFuture(
-                    new ServeRefusal(-32602, (String) refused.get("error"), Map.of()));
-              }
-              case "ae/tool/scratch" ->
-                  CompletableFuture.failedFuture(
-                      new ServeRefusal(-32602, (String) scratchRefused.get("error"), Map.of()));
-              default -> throw new AssertionError(method);
-            };
-          }
 
-          public boolean notify(String method, Map<String, Object> params, Object key) {
-            return true;
-          }
+    public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+      return switch (method) {
+        case "ae/tool/list" ->
+            catalogRequests.incrementAndGet() == 1
+                ? CompletableFuture.failedFuture(new IllegalStateException("fixture list failure"))
+                : CompletableFuture.completedFuture(Map.of("tools", List.of(DECLARATION)));
+        case "ae/job/list" -> CompletableFuture.completedFuture(Map.of("jobs", List.of()));
+        case "ae/tool/begin" -> {
+          beginRequests.incrementAndGet();
+          yield CompletableFuture.failedFuture(new ServeRefusal(-32602, beginError, Map.of()));
+        }
+        case "ae/tool/scratch" ->
+            CompletableFuture.failedFuture(new ServeRefusal(-32602, scratchError, Map.of()));
+        default -> throw new AssertionError(method);
+      };
+    }
 
-          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
-            return () -> {};
-          }
-        };
-    var language =
-        (LanguageServer)
-            Proxy.newProxyInstance(
-                LanguageServer.class.getClassLoader(),
-                new Class<?>[] {LanguageServer.class},
-                (proxy, method, args) ->
-                    switch (method.getName()) {
-                      case "state" -> LanguageServer.State.READY;
-                      case "connectionGeneration" -> 1L;
-                      case "fileVersions", "elementVersions" -> Map.of();
-                      case "elementsSnapshot" -> Optional.empty();
-                      case "elementsStale", "checkingDesign" -> false;
-                      case "onChange" -> (Runnable) () -> {};
-                      default -> throw new AssertionError(method.getName());
-                    });
-    var panel = new ToolPanel[1];
-    var view = new View3dPane[1];
-    var actions = new SiteActions();
-    SwingUtilities.invokeAndWait(() -> {
-      StudioTheme.install(theme);
-      view[0] = new View3dPane(new SwitchingScene(null), text -> {});
-      panel[0] =
-          new ToolPanel(
-              language,
-              channel,
-              actions,
-              new ActionContext() {
-                public void run(String id) {
-                  if (actions.has(id)) actions.run(id);
-                  else ran.add(id);
-                }
+    public boolean notify(String method, Map<String, Object> params, Object key) {
+      return true;
+    }
 
-                public String commandLine(String id) {
-                  return null;
-                }
-
-                public void status(String message) {}
-
-                public SiteActions siteActions() {
-                  return actions;
-                }
-
-                public String unavailableReason(String id) {
-                  return actions.has(id) ? actions.unavailableReason(id) : null;
-                }
-              },
-              view[0],
-              path ->
-                  path.equals("a.ae") || Path.of(path).equals(openedFile.get())
-                      ? "route item {}"
-                      : null,
-              (edit, done) -> done.accept(null));
-    });
-    SwingUtilities.invokeAndWait(() -> {});
-    try {
-      ReviewScreenshotTest.shoot(
-          "tool-list-refused", theme, view[0], new java.awt.Dimension(520, 360));
-      SwingUtilities.invokeAndWait(() -> findButton(view[0], "tools.retry-list").doClick(0));
-      SwingUtilities.invokeAndWait(() -> {});
-      assertEquals(2, catalogRequests.get());
-      SwingUtilities.invokeAndWait(() -> {
-        var panelView = panel[0];
-        panelView.presentDialogs((form, title, modal) -> presented.set(form));
-        panelView.openDesignFile(openedFile::set);
-        panelView.designFiles(() -> List.of(Path.of("b.ae")));
-        panelView.run("tools.scratch");
-        var fields =
-            descendants(presented.get()).stream()
-                .filter(JTextField.class::isInstance)
-                .map(JTextField.class::cast)
-                .toList();
-        fields.getFirst().setText("b.ae");
-        fields.getLast().setText("new_route");
-        presented.get().primaryButton().doClick(0);
-        assertNull(openedFile.get());
-        findButton(presented.get(), "tools.open-design-file").doClick(0);
-        assertEquals(Path.of("b.ae"), openedFile.get());
-        assertEquals("new_route", fields.getLast().getText());
-        presented.get().dismiss();
-      });
-      var declaration = new ToolClient(channel).list().join().getFirst();
-      SwingUtilities.invokeAndWait(() -> {
-        panel[0].session().scratch(declaration, "site.ae", "route", "new_route", null);
-        assertNull(panel[0].session().session());
-        assertEquals(
-            "Open a design file other than site.ae before drawing.", panel[0].session().message());
-        assertNull(panel[0].unavailableReason("tools.scratch"));
-        panel[0].session().scratch(declaration, "a.ae", "route", "new_route", null);
-        assertNull(panel[0].session().session());
-        assertEquals("go.element", panel[0].session().notice().actionId());
-        findButton(view[0], "go.element").doClick(0);
-        assertEquals(List.of("go.element"), ran);
-        panel[0].session().begin(declaration, Target.of("a.ae", new WorkspaceEdit.Position(0, 0)));
-        assertNull(panel[0].session().session());
-        var notice = panel[0].session().notice();
-        assertTrue(notice.details().contains("Invalid params"));
-        assertFalse(notice.text().contains("Invalid params"));
-        assertTrue(panel[0].session().canRetry());
-      });
-      ReviewScreenshotTest.shoot(
-          "tool-start-refused", theme, view[0], new java.awt.Dimension(520, 360));
-      SwingUtilities.invokeAndWait(() -> {
-        findButton(view[0], "tools.notice-details").doClick(0);
-        assertTrue(
-            descendants(presented.get()).stream()
-                .filter(javax.swing.JTextArea.class::isInstance)
-                .map(javax.swing.JTextArea.class::cast)
-                .anyMatch(output -> output.getText().contains("Invalid params")));
-        assertNotNull(findButton(presented.get(), "edit.copy"));
-        presented.get().dismiss();
-        findButton(view[0], "tools.retry-drawing").doClick(0);
-        assertEquals(2, beginRequests.get());
-      });
-    } finally {
-      SwingUtilities.invokeAndWait(() -> {
-        panel[0].close();
-        view[0].close();
-        actions.close();
-      });
+    public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+      return () -> {};
     }
   }
 
@@ -365,109 +327,132 @@ class ToolGestureEditorsTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var sent = new ArrayList<Map<String, Object>>();
-      var channel =
-          new ServeChannel() {
-            public CompletableFuture<Object> request(String method, Map<String, Object> params) {
-              if (method.equals("ae/tool/begin"))
-                return CompletableFuture.completedFuture(
-                    Map.of(
-                        "session", "1", "handles", List.of(), "overlay", List.of(), "picks",
-                        List.of(), "ranges", List.of()));
-              if (method.equals("ae/tool/cancel")) return CompletableFuture.completedFuture(null);
-              assertEquals("ae/tool/gesture", method);
-              sent.add(params);
-              return CompletableFuture.failedFuture(
-                  new ServeRefusal(-32602, "Input refused", Map.of("gesture", "sequence")));
-            }
-
-            public boolean notify(String method, Map<String, Object> params, Object key) {
-              throw new AssertionError(method);
-            }
-
-            public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
-              return () -> {};
-            }
-          };
-      var host =
-          new org.assemblyengine.studio.tools.ToolSession.Host() {
-            public String text(String path) {
-              return "route r {}";
-            }
-
-            public void apply(WorkspaceEdit e, Consumer<String> done) {
-              throw new AssertionError();
-            }
-          };
-      try (var session = new org.assemblyengine.studio.tools.ToolSession(channel, host)) {
-        session.begin(
-            new ToolClient.ToolInfo(
-                "fixture",
-                "draw",
-                List.of("route"),
-                List.of(),
-                List.of(),
-                List.of(),
-                Optional.of(new ToolClient.Sequence(2, 3, false))),
-            Target.of("a.ae", new WorkspaceEdit.Position(0, 0)));
-        var editor = new ToolDrawingEditor[1];
-        var context =
-            new ActionContext() {
-              public void run(String id) {
-                switch (id) {
-                  case "tools.draw-add" -> editor[0].addPoint();
-                  case "tools.draw-remove" -> session.removeCell();
-                  case "tools.commit" -> session.commit();
-                  case "tools.cancel" -> session.cancel();
-                  default -> fail(id);
-                }
-              }
-
-              public String commandLine(String id) {
-                return null;
-              }
-
-              public void status(String m) {}
-            };
-        editor[0] = new ToolDrawingEditor(session, context, () -> {}, () -> {});
-        var field = editor[0];
-        field.open("-1.5, 0.5, 9223372036854775807");
-        field.postActionEvent();
-        assertEquals(-1, session.drawing().getFirst().x());
-        field.open("");
-        var back = field.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("BACK_SPACE"));
-        field
-            .getActionMap()
-            .get(back)
-            .actionPerformed(new java.awt.event.ActionEvent(field, 0, ""));
-        assertTrue(session.drawing().isEmpty());
-        for (String value : List.of("2,3,4", "2,3,4")) {
-          field.open(value);
-          field.postActionEvent();
-        }
-        assertTrue(sent.isEmpty());
-        context.run("tools.commit");
-        assertEquals(
-            List.of(
-                Map.of(
-                    "session",
-                    "1",
-                    "gesture",
-                    Map.of(
-                        "type",
-                        "sequence",
-                        "points",
-                        List.of(List.of(2L, 3L, 4L), List.of(2L, 3L, 4L))))),
-            sent);
-        assertEquals(2, session.drawing().size(), "refusal preserves draft");
-        field.open("1,2");
-        var escape = field.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("ESCAPE"));
-        field.getActionMap().get(escape).actionPerformed(null);
-        assertEquals("", field.getText());
-        assertFalse(field.isOpen(), "Escape drops the pending coordinates.");
-        assertEquals(2, session.drawing().size(), "Escape leaves the drawing alone.");
-        assertEquals(1, sent.size());
+      try (var session = new ToolSession(sequenceWorker(sent), sequenceSource())) {
+        beginSequence(session);
+        var field = sequenceEditor(session);
+        assertTypedPointCanBeRemoved(field, session);
+        assertCompleteSequenceReachesWorker(field, session, sent);
+        assertEscapeClearsOnlyPendingCoordinates(field, session, sent);
       }
     });
+  }
+
+  private static ServeChannel sequenceWorker(List<Map<String, Object>> sent) {
+    return new ServeChannel() {
+      public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+        if (method.equals("ae/tool/begin"))
+          return CompletableFuture.completedFuture(
+              Map.of(
+                  "session", "1", "handles", List.of(), "overlay", List.of(), "picks", List.of(),
+                  "ranges", List.of()));
+        if (method.equals("ae/tool/cancel")) return CompletableFuture.completedFuture(null);
+        assertEquals("ae/tool/gesture", method);
+        sent.add(params);
+        return CompletableFuture.failedFuture(
+            new ServeRefusal(-32602, "Input refused", Map.of("gesture", "sequence")));
+      }
+
+      public boolean notify(String method, Map<String, Object> params, Object key) {
+        throw new AssertionError(method);
+      }
+
+      public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+        return () -> {};
+      }
+    };
+  }
+
+  private static ToolSession.Host sequenceSource() {
+    return new ToolSession.Host() {
+      public String text(String path) {
+        return "route r {}";
+      }
+
+      public void apply(WorkspaceEdit e, Consumer<String> done) {
+        throw new AssertionError(e);
+      }
+    };
+  }
+
+  private static void beginSequence(ToolSession session) {
+    session.begin(
+        new ToolClient.ToolInfo(
+            "fixture",
+            "draw",
+            List.of("route"),
+            List.of(),
+            List.of(),
+            List.of(),
+            Optional.of(new ToolClient.Sequence(2, 3, false))),
+        Target.of("a.ae", new WorkspaceEdit.Position(0, 0)));
+  }
+
+  private static ToolDrawingEditor sequenceEditor(ToolSession session) {
+    var editor = new ToolDrawingEditor[1];
+    var context =
+        new ActionContext() {
+          public void run(String id) {
+            switch (id) {
+              case "tools.draw-add" -> editor[0].addPoint();
+              case "tools.draw-remove" -> session.removeCell();
+              case "tools.commit" -> session.commit();
+              case "tools.cancel" -> session.cancel();
+              default -> fail(id);
+            }
+          }
+
+          public String commandLine(String id) {
+            return null;
+          }
+
+          public void status(String m) {}
+        };
+    editor[0] = new ToolDrawingEditor(session, context, () -> {}, () -> {});
+    return editor[0];
+  }
+
+  private static void assertTypedPointCanBeRemoved(ToolDrawingEditor field, ToolSession session) {
+    field.open("-1.5, 0.5, 9223372036854775807");
+    field.postActionEvent();
+    assertEquals(-1, session.drawing().getFirst().x());
+    field.open("");
+    var back = field.getInputMap().get(KeyStroke.getKeyStroke("BACK_SPACE"));
+    field.getActionMap().get(back).actionPerformed(new ActionEvent(field, 0, ""));
+    assertTrue(session.drawing().isEmpty());
+  }
+
+  private static void assertCompleteSequenceReachesWorker(
+      ToolDrawingEditor field, ToolSession session, List<Map<String, Object>> sent) {
+    for (String value : List.of("2,3,4", "2,3,4")) {
+      field.open(value);
+      field.postActionEvent();
+    }
+    assertTrue(sent.isEmpty());
+    session.commit();
+    assertEquals(
+        List.of(
+            Map.of(
+                "session",
+                "1",
+                "gesture",
+                Map.of(
+                    "type",
+                    "sequence",
+                    "points",
+                    List.of(List.of(2L, 3L, 4L), List.of(2L, 3L, 4L))))),
+        sent);
+    assertEquals(2, session.drawing().size(), "refusal preserves draft");
+  }
+
+  private static void assertEscapeClearsOnlyPendingCoordinates(
+      ToolDrawingEditor field, ToolSession session, List<Map<String, Object>> sent) {
+    field.open("1,2");
+    var escape = field.getInputMap().get(KeyStroke.getKeyStroke("ESCAPE"));
+    field.getActionMap().get(escape).actionPerformed(null);
+    assertEquals("", field.getText());
+    assertFalse(field.isOpen(), "Escape drops the pending coordinates.");
+    assertEquals(2, session.drawing().size(), "Escape leaves the drawing alone.");
+    assertEquals(1, sent.size());
   }
 
   private static ActionContext context(List<String> requests) {

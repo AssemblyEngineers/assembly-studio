@@ -9,9 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -27,6 +31,7 @@ import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -486,235 +491,257 @@ class ToolScreenshotTest {
   @EnumSource(Theme.class)
   void bottomDrawingStripShowsEveryStepAndAvoidsTheInset(Theme theme) throws Exception {
     for (int width : List.of(380, 700, 1540)) {
-      var pane = new View3dPane[1];
-      var session = new ToolSession[1];
-      var layer = new ToolLayer[1];
-      var world = new TestScene();
-      SwingUtilities.invokeAndWait(() -> {
-        StudioTheme.install(theme);
-        pane[0] = new View3dPane(world, ignored -> {});
-        pane[0].setSize(width, width < 1540 ? 280 : 780);
-        pane[0].useSlices(
-            new SliceSource() {
-              public java.util.Optional<Extent> extent() {
-                return java.util.Optional.of(new Extent(0, 0, 0, 15, 12, 15));
-              }
-
-              public int nearest(Plane plane, int middle) {
-                return plane == Plane.LAYER ? 4 : 8;
-              }
-
-              public Slice slice(Plane plane, int at, int limit) {
-                if (plane == Plane.SECTION && at == 8)
-                  return new Slice(
-                      List.of(
-                          new CellRun(
-                              0, 0, 8, 16, CellRun.Kind.WRITE, List.of("path"), "minecraft:stone"),
-                          new CellRun(
-                              0, 12, 8, 1, CellRun.Kind.WRITE, List.of("post"), "minecraft:stone")),
-                      false);
-                return new Slice(
-                    plane == Plane.LAYER && at == 4
-                        ? List.of(
-                            new CellRun(
-                                0,
-                                4,
-                                0,
-                                16,
-                                CellRun.Kind.WRITE,
-                                List.of("path"),
-                                "minecraft:stone"),
-                            new CellRun(
-                                0,
-                                4,
-                                15,
-                                16,
-                                CellRun.Kind.WRITE,
-                                List.of("path"),
-                                "minecraft:stone"))
-                        : List.of(),
-                    false);
-              }
-
-              public void onChange(Runnable listener) {}
-            });
-        pane[0].setMode(ViewMode.PLAN);
-        session[0] = new ToolSession(boxWorker(), recordedHost());
-        layer[0] = new ToolLayer(pane[0], session[0]);
-        layer[0].terrain(world::meshes);
-        session[0].beginDrawing(
-            new ToolSession.HostDraft(
-                "Add pad",
-                new ToolClient.Box(),
-                List.of(),
-                (p, done) -> {
-                  throw new AssertionError();
-                }));
-        layoutAll(pane[0]);
-        var resting = prompt(pane[0]);
-        assertEquals(
-            resting.getParent().getHeight(),
-            resting.getY() + resting.getHeight(),
-            "The strip rests at the bottom edge.");
-      });
+      var strip = new DrawingStrip[1];
+      SwingUtilities.invokeAndWait(() -> strip[0] = DrawingStrip.open(theme, width));
       try {
-        for (int step = 0; step < 4; step++) {
-          int stage = step;
-          SwingUtilities.invokeAndWait(() -> {
-            var view = pane[0];
-            var slice = view.sliceView();
-            if (stage == 1) pick(view, 2, 2, true);
-            if (stage == 2) pick(view, 8, 8, true);
-            if (stage < 2) pick(view, stage == 0 ? 2 : 8, stage == 0 ? 2 : 8, false);
-            if (stage == 3) session[0].nudgeBoxEdge(false, 1);
-            assertEquals(Math.min(2, stage), session[0].drawing().size());
-            layoutAll(view);
-            String heading =
-                List.of(
-                        "Step 1 of 3 · First corner",
-                        "Step 2 of 3 · Opposite corner",
-                        "Step 3 of 3 · Change height")
-                    .get(Math.min(2, stage));
-            var prompt = prompt(pane[0]);
-            var promptBounds =
-                SwingUtilities.convertRectangle(prompt.getParent(), prompt.getBounds(), pane[0]);
-            var chart =
-                SwingUtilities.convertRectangle(slice.getParent(), slice.getBounds(), pane[0]);
-            assertEquals(prompt.getParent().getWidth(), prompt.getWidth());
-            assertTrue(
-                prompt.getY() >= 0
-                    && prompt.getY() + prompt.getHeight() <= prompt.getParent().getHeight(),
-                "The strip stays inside the view.");
-            int bottomY = prompt.getParent().getHeight() - prompt.getHeight();
-            assertEquals(bottomY, prompt.getY(), "The strip stays anchored at the bottom.");
-            assertStripReservesCanvas(view);
-            assertTrue(prompt.getHeight() >= prompt.fit(prompt.getWidth()).height);
-            var accessible = prompt.getAccessibleContext();
-            assertVisibleLabel(prompt, "Step " + (Math.min(2, stage) + 1) + " of 3");
-            assertVisibleLabel(
-                prompt,
-                List.of("First corner", "Opposite corner", "Change height")
-                    .get(Math.min(2, stage)));
-            assertTrue(accessible.getAccessibleName().startsWith(heading));
-            assertButtons(prompt, "Add pad", stage >= 2, stage != 0);
-            if (stage >= 2) {
-              assertTrue(prompt.measurementField().isVisible());
-              assertVisibleLabel(prompt, "Step 3 of 3");
-              assertFalse(accessible.getAccessibleDescription().contains("Viewing layer"));
-              assertEquals(4, slice.layerY());
-              if (width >= 700)
-                assertSame(
-                    button(prompt, "Back").getParent().getParent(),
-                    prompt.measurementField().getParent().getParent(),
-                    "The measurement field shares the action row where there is room");
-              assertEquals(
-                  StudioTheme.px("inspector-label-max-width") - StudioTheme.px("space-24"),
-                  prompt.measurementField().getParent().getPreferredSize().width);
-              var title =
-                  descendants(prompt).stream()
-                      .filter(JTextArea.class::isInstance)
-                      .map(JTextArea.class::cast)
-                      .filter(area -> "drawingStepTitle".equals(area.getName()))
-                      .findFirst()
-                      .orElseThrow();
-              var caption = visibleLabel(prompt, "Step 3 of 3");
-              var captionLocation =
-                  SwingUtilities.convertPoint(caption.getParent(), caption.getLocation(), prompt);
-              var titleLocation =
-                  SwingUtilities.convertPoint(title.getParent(), title.getLocation(), prompt);
-              assertTrue(captionLocation.x <= StudioTheme.px("space-12"));
-              assertEquals(captionLocation.x, titleLocation.x);
-              assertTrue(captionLocation.y < titleLocation.y);
-              var titleBlock = title.getParent().getParent();
-              var titleBounds =
-                  SwingUtilities.convertRectangle(
-                      titleBlock.getParent(), titleBlock.getBounds(), prompt);
-              var fieldControl = prompt.measurementField().getParent();
-              var fieldBounds =
-                  SwingUtilities.convertRectangle(
-                      fieldControl.getParent(), fieldControl.getBounds(), prompt);
-              if (width >= 700)
-                assertTrue(
-                    titleBounds.y < fieldBounds.y + fieldBounds.height
-                        && fieldBounds.y < titleBounds.y + titleBounds.height,
-                    "The field sits beside the title block when the strip has room.");
-              else if (width == 380)
-                assertTrue(
-                    fieldBounds.y >= titleBounds.y + titleBounds.height,
-                    "The field moves to the controls row at the default preview width.");
-              var keyHints =
-                  descendants(prompt).stream()
-                      .filter(JTextArea.class::isInstance)
-                      .map(JTextArea.class::cast)
-                      .filter(area ->
-                          area.getText().startsWith("Enter")
-                              && area.getToolTipText() != null
-                              && area.getToolTipText().contains("Enter accepts"))
-                      .findFirst()
-                      .orElseThrow();
-              assertFalse(keyHints.getLineWrap());
-              assertTrue(chart.height >= view.getHeight() / 2, "The plan remains visible");
-              var inset =
-                  java.util.Arrays.stream(prompt.getParent().getComponents())
-                      .filter(DrawingMeasurements.HeightInset.class::isInstance)
-                      .map(DrawingMeasurements.HeightInset.class::cast)
-                      .findFirst()
-                      .orElseThrow();
-              assertTrue(inset.isVisible());
-              assertTrue(inset.getWidth() <= width / 3);
-              var insetAt =
-                  SwingUtilities.convertPoint(
-                      inset, inset.getWidth() / 2, inset.getHeight() / 2, view);
-              assertEquals(inset, SwingUtilities.getDeepestComponentAt(view, insetAt.x, insetAt.y));
-              assertFalse(promptBounds.contains(insetAt));
-              var insetFacts = inset.getAccessibleContext().getAccessibleDescription();
-              assertTrue(insetFacts.contains("Box top Y " + (stage == 3 ? 13 : 12)));
-              assertTrue(insetFacts.contains("Box bottom Y 0"));
-              assertTrue(inset.getToolTipText().contains("hold Shift for the bottom"));
-              var finish = button(prompt, "Add pad");
-              assertTrue(finish.getToolTipText().contains("Writes to this design file."));
-              assertTrue(
-                  finish
-                      .getAccessibleContext()
-                      .getAccessibleDescription()
-                      .contains("Writes to this design file."));
-            }
-          });
-          View3dPaneTest.write(
-              View3dPaneTest.paint(pane[0]),
-              "shape-strip-"
-                  + width
-                  + "-"
-                  + List.of("first", "opposite", "height", "adjusted").get(step)
-                  + "-"
-                  + theme.id());
-        }
-        SwingUtilities.invokeAndWait(() -> {
-          pane[0].setMode(ViewMode.ELEVATION);
-          layoutAll(pane[0]);
-          var slice = pane[0].sliceView();
-          var b = slice.placementPixel(8, 8, 8);
-          pointer(slice, java.awt.event.MouseEvent.MOUSE_MOVED, new int[] {(int) b[0], (int) b[1]});
-        });
-        View3dPaneTest.write(
-            View3dPaneTest.paint(pane[0]), "shape-side-" + width + "-height-" + theme.id());
-        if (width >= 1540) {
-          paintTopRedraw(pane[0], session[0], theme);
-          paintTopPad(pane[0], session[0], theme);
-        }
-        if (width == 700) {
-          SwingUtilities.invokeAndWait(() -> {
-            pane[0].setMode(ViewMode.PLAN);
-            layoutAll(pane[0]);
-          });
-          paintGroundPad(pane[0], session[0], layer[0], theme);
-        }
+        paintDrawingSteps(strip[0], theme);
+        paintOtherDrawingModes(strip[0], theme);
       } finally {
-        SwingUtilities.invokeAndWait(() -> {
-          session[0].close();
-          pane[0].close();
-        });
+        SwingUtilities.invokeAndWait(strip[0]::close);
       }
+    }
+  }
+
+  private enum StripStep {
+    FIRST("first", "First corner", 0),
+    OPPOSITE("opposite", "Opposite corner", 1),
+    HEIGHT("height", "Change height", 2),
+    ADJUSTED("adjusted", "Change height", 2);
+
+    final String image;
+    final String instruction;
+    final int corners;
+
+    StripStep(String image, String instruction, int corners) {
+      this.image = image;
+      this.instruction = instruction;
+      this.corners = corners;
+    }
+
+    void advance(DrawingStrip strip) {
+      var view = strip.view();
+      switch (this) {
+        case FIRST -> pick(view, 2, 2, false);
+        case OPPOSITE -> {
+          pick(view, 2, 2, true);
+          pick(view, 8, 8, false);
+        }
+        case HEIGHT -> pick(view, 8, 8, true);
+        case ADJUSTED -> strip.session().nudgeBoxEdge(false, 1);
+      }
+    }
+  }
+
+  private record DrawingStrip(View3dPane view, ToolSession session, ToolLayer layer) {
+    static DrawingStrip open(Theme theme, int width) {
+      StudioTheme.install(theme);
+      var world = new TestScene();
+      var view = new View3dPane(world, ignored -> {});
+      view.setSize(width, width < 1540 ? 280 : 780);
+      view.useSlices(padSlices());
+      view.setMode(ViewMode.PLAN);
+      var session = new ToolSession(boxWorker(), recordedHost());
+      var layer = new ToolLayer(view, session);
+      layer.terrain(world::meshes);
+      session.beginDrawing(
+          new ToolSession.HostDraft(
+              "Add pad",
+              new ToolClient.Box(),
+              List.of(),
+              (points, done) -> {
+                throw new AssertionError("Screenshot must not print");
+              }));
+      layoutAll(view);
+      var resting = prompt(view);
+      assertEquals(
+          resting.getParent().getHeight(),
+          resting.getY() + resting.getHeight(),
+          "The strip rests at the bottom edge.");
+      return new DrawingStrip(view, session, layer);
+    }
+
+    void close() {
+      session.close();
+      view.close();
+    }
+  }
+
+  private static SliceSource padSlices() {
+    return new SliceSource() {
+      public Optional<Extent> extent() {
+        return Optional.of(new Extent(0, 0, 0, 15, 12, 15));
+      }
+
+      public int nearest(Plane plane, int middle) {
+        return plane == Plane.LAYER ? 4 : 8;
+      }
+
+      public Slice slice(Plane plane, int at, int limit) {
+        if (plane == Plane.SECTION && at == 8) {
+          return new Slice(List.of(stoneRun(0, 8, 16, "path"), stoneRun(12, 8, 1, "post")), false);
+        }
+        if (plane == Plane.LAYER && at == 4) {
+          return new Slice(List.of(stoneRun(4, 0, 16, "path"), stoneRun(4, 15, 16, "path")), false);
+        }
+        return new Slice(List.of(), false);
+      }
+
+      public void onChange(Runnable listener) {}
+    };
+  }
+
+  private static CellRun stoneRun(int y, int z, int count, String element) {
+    return new CellRun(0, y, z, count, CellRun.Kind.WRITE, List.of(element), "minecraft:stone");
+  }
+
+  private static void paintDrawingSteps(DrawingStrip strip, Theme theme) throws Exception {
+    var view = strip.view();
+    for (var step : StripStep.values()) {
+      SwingUtilities.invokeAndWait(() -> {
+        step.advance(strip);
+        assertEquals(step.corners, strip.session().drawing().size());
+        layoutAll(view);
+        assertStripStep(view, step);
+      });
+      View3dPaneTest.write(
+          View3dPaneTest.paint(view),
+          "shape-strip-" + view.getWidth() + "-" + step.image + "-" + theme.id());
+    }
+  }
+
+  private static void assertStripStep(View3dPane view, StripStep step) {
+    var prompt = prompt(view);
+    assertBottomAnchored(prompt);
+    assertStripReservesCanvas(view);
+    String caption = "Step " + (step.corners + 1) + " of 3";
+    assertVisibleLabel(prompt, caption);
+    assertVisibleLabel(prompt, step.instruction);
+    var accessible = prompt.getAccessibleContext();
+    assertTrue(accessible.getAccessibleName().startsWith(caption + " · " + step.instruction));
+    assertButtons(prompt, "Add pad", step.corners == 2, step.corners != 0);
+    if (step.corners != 2) return;
+
+    assertFalse(accessible.getAccessibleDescription().contains("Viewing layer"));
+    var slice = view.sliceView();
+    assertEquals(4, slice.layerY());
+    assertTrue(slice.getHeight() >= view.getHeight() / 2, "The plan remains visible");
+    assertHeightControls(prompt, view.getWidth());
+    assertHeightInset(view, prompt, step == StripStep.ADJUSTED ? 13 : 12);
+    var finish = button(prompt, "Add pad");
+    assertTrue(finish.getToolTipText().contains("Writes to this design file."));
+    assertTrue(
+        finish
+            .getAccessibleContext()
+            .getAccessibleDescription()
+            .contains("Writes to this design file."));
+  }
+
+  private static void assertBottomAnchored(DrawingPrompt prompt) {
+    assertEquals(prompt.getParent().getWidth(), prompt.getWidth());
+    assertTrue(
+        prompt.getY() >= 0 && prompt.getY() + prompt.getHeight() <= prompt.getParent().getHeight(),
+        "The strip stays inside the view.");
+    int bottomY = prompt.getParent().getHeight() - prompt.getHeight();
+    assertEquals(bottomY, prompt.getY(), "The strip stays anchored at the bottom.");
+    assertTrue(prompt.getHeight() >= prompt.fit(prompt.getWidth()).height);
+  }
+
+  private static void assertHeightControls(DrawingPrompt prompt, int width) {
+    assertTrue(prompt.measurementField().isVisible());
+    assertVisibleLabel(prompt, "Step 3 of 3");
+    if (width >= 700)
+      assertSame(
+          button(prompt, "Back").getParent().getParent(),
+          prompt.measurementField().getParent().getParent(),
+          "The measurement field shares the action row where there is room");
+    assertEquals(
+        StudioTheme.px("inspector-label-max-width") - StudioTheme.px("space-24"),
+        prompt.measurementField().getParent().getPreferredSize().width);
+    var title =
+        descendants(prompt).stream()
+            .filter(JTextArea.class::isInstance)
+            .map(JTextArea.class::cast)
+            .filter(area -> "drawingStepTitle".equals(area.getName()))
+            .findFirst()
+            .orElseThrow();
+    var caption = visibleLabel(prompt, "Step 3 of 3");
+    var captionLocation =
+        SwingUtilities.convertPoint(caption.getParent(), caption.getLocation(), prompt);
+    var titleLocation = SwingUtilities.convertPoint(title.getParent(), title.getLocation(), prompt);
+    assertTrue(captionLocation.x <= StudioTheme.px("space-12"));
+    assertEquals(captionLocation.x, titleLocation.x);
+    assertTrue(captionLocation.y < titleLocation.y);
+    var titleBlock = title.getParent().getParent();
+    var titleBounds =
+        SwingUtilities.convertRectangle(titleBlock.getParent(), titleBlock.getBounds(), prompt);
+    var fieldControl = prompt.measurementField().getParent();
+    var fieldBounds =
+        SwingUtilities.convertRectangle(fieldControl.getParent(), fieldControl.getBounds(), prompt);
+    if (width >= 700)
+      assertTrue(
+          titleBounds.y < fieldBounds.y + fieldBounds.height
+              && fieldBounds.y < titleBounds.y + titleBounds.height,
+          "The field sits beside the title block when the strip has room.");
+    else if (width == 380)
+      assertTrue(
+          fieldBounds.y >= titleBounds.y + titleBounds.height,
+          "The field moves to the controls row at the default preview width.");
+    var keyHints =
+        descendants(prompt).stream()
+            .filter(JTextArea.class::isInstance)
+            .map(JTextArea.class::cast)
+            .filter(area ->
+                area.getText().startsWith("Enter")
+                    && area.getToolTipText() != null
+                    && area.getToolTipText().contains("Enter accepts"))
+            .findFirst()
+            .orElseThrow();
+    assertFalse(keyHints.getLineWrap());
+  }
+
+  private static void assertHeightInset(View3dPane view, DrawingPrompt prompt, int topY) {
+    var promptBounds =
+        SwingUtilities.convertRectangle(prompt.getParent(), prompt.getBounds(), view);
+    var inset =
+        Arrays.stream(prompt.getParent().getComponents())
+            .filter(DrawingMeasurements.HeightInset.class::isInstance)
+            .map(DrawingMeasurements.HeightInset.class::cast)
+            .findFirst()
+            .orElseThrow();
+    assertTrue(inset.isVisible());
+    assertTrue(inset.getWidth() <= view.getWidth() / 3);
+    var insetAt =
+        SwingUtilities.convertPoint(inset, inset.getWidth() / 2, inset.getHeight() / 2, view);
+    assertEquals(inset, SwingUtilities.getDeepestComponentAt(view, insetAt.x, insetAt.y));
+    assertFalse(promptBounds.contains(insetAt));
+    var insetFacts = inset.getAccessibleContext().getAccessibleDescription();
+    assertTrue(insetFacts.contains("Box top Y " + topY));
+    assertTrue(insetFacts.contains("Box bottom Y 0"));
+    assertTrue(inset.getToolTipText().contains("hold Shift for the bottom"));
+  }
+
+  private static void paintOtherDrawingModes(DrawingStrip strip, Theme theme) throws Exception {
+    var view = strip.view();
+    int width = view.getWidth();
+    SwingUtilities.invokeAndWait(() -> {
+      view.setMode(ViewMode.ELEVATION);
+      layoutAll(view);
+      var slice = view.sliceView();
+      var b = slice.placementPixel(8, 8, 8);
+      pointer(slice, MouseEvent.MOUSE_MOVED, new int[] {(int) b[0], (int) b[1]});
+    });
+    View3dPaneTest.write(
+        View3dPaneTest.paint(view), "shape-side-" + width + "-height-" + theme.id());
+    if (width >= 1540) {
+      paintTopRedraw(view, strip.session(), theme);
+      paintTopPad(view, strip.session(), theme);
+    }
+    if (width == 700) {
+      SwingUtilities.invokeAndWait(() -> {
+        view.setMode(ViewMode.PLAN);
+        layoutAll(view);
+      });
+      paintGroundPad(view, strip.session(), strip.layer(), theme);
     }
   }
 
@@ -907,50 +934,14 @@ class ToolScreenshotTest {
 
   private static void paintGroundPad(
       View3dPane pane, ToolSession session, ToolLayer layer, Theme theme) throws Exception {
-    String instruction = "Click ground to set the pad level, or switch to Side for an exact height";
-    var written = new java.util.ArrayList<MemberValue>();
-    var draft =
-        new ToolSession.HostDraft(
-            "Add pad",
-            "",
-            false,
-            new ToolClient.Box(),
-            List.of(),
-            (points, level, done) -> {
-              written.add(level);
-              done.accept(null);
-            },
-            null,
-            "Add pad",
-            new ToolSession.Footprint(
-                new ToolSession.FootprintLevel("Pad level", MemberType.INTEGER, null), null));
-    var meshes = new java.util.concurrent.atomic.AtomicReference<List<TileMesh>>(List.of());
-    var fixture = WorldSlicesTest.terrain();
-    // The fixture's top face sits at local X 2, Z 5. Move it under the centre, not either corner.
-    var centreTerrain =
-        new TileMesh(
-            "pad ground", 0, fixture.vertices(), fixture.quadCount(), new Bounds(2, -1, 1, 3));
+    var written = new ArrayList<MemberValue>();
+    var draft = groundPadDraft(written);
+    var meshes = new AtomicReference<List<TileMesh>>(List.of());
     SwingUtilities.invokeAndWait(() -> {
       session.cancel();
       pane.sliceView().setWorldShown(false);
       layer.terrain(meshes::get);
-      session.beginDrawing(draft);
-      pick(pane, 1, 1, true);
-      assertPromptReservesCanvas(pane);
-      pick(pane, 7, 7, true);
-      layoutAll(pane);
-      var finish = button(prompt(pane), "Add pad");
-      assertFalse(finish.isEnabled());
-      assertTrue(finish.getToolTipText().contains("No ground is loaded"));
-      assertVisibleInstruction(prompt(pane), instruction);
-      pick(pane, 7, 7, false);
-      var top = pane.sliceView();
-      var pixel = top.placementPixel(7, top.layerY(), 7);
-      assertNull(
-          top.levelCell((int) pixel[0], (int) pixel[1], null), "The cut layer is not ground");
-      pick(pane, 7, 7, true);
-      assertNull(session.levelPick());
-      assertEquals("Only loaded ground can be picked.", session.drawingError());
+      assertUnloadedGround(pane, session, draft);
     });
     View3dPaneTest.write(View3dPaneTest.paint(pane), "prompt-pad-no-ground-" + theme.id());
     SwingUtilities.invokeAndWait(() -> {
@@ -963,43 +954,100 @@ class ToolScreenshotTest {
     View3dPaneTest.write(View3dPaneTest.paint(pane), "prompt-pad-no-ground-side-" + theme.id());
     SwingUtilities.invokeAndWait(() -> {
       pane.setMode(ViewMode.PLAN);
-      meshes.set(List.of(centreTerrain));
+      meshes.set(List.of(groundUnderPadCentre()));
       layer.terrainChanged();
       layoutAll(pane);
-      assertVisibleInstruction(prompt(pane), instruction);
+      assertVisibleInstruction(prompt(pane), GROUND_INSTRUCTION);
       assertButtons(prompt(pane), "Add pad at level 2 (ground)", true, true);
     });
     View3dPaneTest.write(View3dPaneTest.paint(pane), "prompt-pad-ground-" + theme.id());
-    SwingUtilities.invokeAndWait(() -> {
-      approachAndClick(pane, "Back");
-      assertEquals(1, session.drawing().size());
-      assertTrue(written.isEmpty());
-      approachAndClick(pane, "Cancel");
-      assertFalse(prompt(pane).isVisible());
-      assertTrue(written.isEmpty());
-
-      session.beginDrawing(draft);
-      pick(pane, 1, 1, true);
-      pick(pane, 7, 7, true);
-      approachAndClick(pane, "Add pad at level 2 (ground)");
-      assertEquals(List.of(new MemberValue.IntegerValue(2)), written);
-      assertFalse(prompt(pane).isVisible());
-    });
-    // An explicit choice stays explicit, including when it is the same as the default ground.
-    SwingUtilities.invokeAndWait(() -> {
-      session.beginDrawing(draft);
-      pick(pane, 1, 1, true);
-      pick(pane, 7, 7, true);
-      session.addCell(new Point(4, 1, 4));
-      layoutAll(pane);
-      assertButtons(prompt(pane), "Add pad at level 1", true, true);
-      session.addCell(new Point(4, 2, 4));
-      layoutAll(pane);
-      assertButtons(prompt(pane), "Add pad at level 2", true, true);
-    });
+    SwingUtilities.invokeAndWait(() -> assertGroundPadActions(pane, session, draft, written));
+    SwingUtilities.invokeAndWait(() -> assertExplicitPadLevel(pane, session, draft));
     View3dPaneTest.write(View3dPaneTest.paint(pane), "prompt-pad-ground-picked-" + theme.id());
     SwingUtilities.invokeAndWait(session::cancel);
     paintLevelRepair(pane, session, theme);
+  }
+
+  private static final String GROUND_INSTRUCTION =
+      "Click ground to set the pad level, or switch to Side for an exact height";
+
+  private static ToolSession.HostDraft groundPadDraft(List<MemberValue> written) {
+    return new ToolSession.HostDraft(
+        "Add pad",
+        "",
+        false,
+        new ToolClient.Box(),
+        List.of(),
+        (points, level, done) -> {
+          written.add(level);
+          done.accept(null);
+        },
+        null,
+        "Add pad",
+        new ToolSession.Footprint(
+            new ToolSession.FootprintLevel("Pad level", MemberType.INTEGER, null), null));
+  }
+
+  private static TileMesh groundUnderPadCentre() {
+    var fixture = WorldSlicesTest.terrain();
+    // The fixture's top face sits at local X 2, Z 5. Translate it so it sits under the centre
+    // between the corners.
+    return new TileMesh(
+        "pad ground", 0, fixture.vertices(), fixture.quadCount(), new Bounds(2, -1, 1, 3));
+  }
+
+  private static void assertUnloadedGround(
+      View3dPane pane, ToolSession session, ToolSession.HostDraft draft) {
+    session.beginDrawing(draft);
+    pick(pane, 1, 1, true);
+    assertPromptReservesCanvas(pane);
+    pick(pane, 7, 7, true);
+    layoutAll(pane);
+    var finish = button(prompt(pane), "Add pad");
+    assertFalse(finish.isEnabled());
+    assertTrue(finish.getToolTipText().contains("No ground is loaded"));
+    assertVisibleInstruction(prompt(pane), GROUND_INSTRUCTION);
+    pick(pane, 7, 7, false);
+    var top = pane.sliceView();
+    var pixel = top.placementPixel(7, top.layerY(), 7);
+    assertNull(top.levelCell((int) pixel[0], (int) pixel[1], null), "The cut layer is not ground");
+    pick(pane, 7, 7, true);
+    assertNull(session.levelPick());
+    assertEquals("Only loaded ground can be picked.", session.drawingError());
+  }
+
+  private static void assertGroundPadActions(
+      View3dPane pane,
+      ToolSession session,
+      ToolSession.HostDraft draft,
+      List<MemberValue> written) {
+    approachAndClick(pane, "Back");
+    assertEquals(1, session.drawing().size());
+    assertTrue(written.isEmpty());
+    approachAndClick(pane, "Cancel");
+    assertFalse(prompt(pane).isVisible());
+    assertTrue(written.isEmpty());
+
+    session.beginDrawing(draft);
+    pick(pane, 1, 1, true);
+    pick(pane, 7, 7, true);
+    approachAndClick(pane, "Add pad at level 2 (ground)");
+    assertEquals(List.of(new MemberValue.IntegerValue(2)), written);
+    assertFalse(prompt(pane).isVisible());
+  }
+
+  private static void assertExplicitPadLevel(
+      View3dPane pane, ToolSession session, ToolSession.HostDraft draft) {
+    // An explicit choice stays explicit, including when it is the same as the default ground.
+    session.beginDrawing(draft);
+    pick(pane, 1, 1, true);
+    pick(pane, 7, 7, true);
+    session.addCell(new Point(4, 1, 4));
+    layoutAll(pane);
+    assertButtons(prompt(pane), "Add pad at level 1", true, true);
+    session.addCell(new Point(4, 2, 4));
+    layoutAll(pane);
+    assertButtons(prompt(pane), "Add pad at level 2", true, true);
   }
 
   private static void paintLevelRepair(View3dPane pane, ToolSession session, Theme theme)

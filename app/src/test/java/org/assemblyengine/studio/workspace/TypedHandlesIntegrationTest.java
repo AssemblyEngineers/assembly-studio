@@ -1,17 +1,17 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.event.MouseEvent;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,6 +26,7 @@ import java.util.function.Consumer;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -59,7 +60,6 @@ class TypedHandlesIntegrationTest {
       assertEquals(0, fixture.applies.get(), "the edit waits for print, but dragging never did");
       fixture.finishPrint();
       assertTrue(fixture.applied.await(10, TimeUnit.SECONDS));
-      SwingUtilities.invokeAndWait(() -> {});
       assertEquals(1, fixture.applies.get());
       assertInstanceOf(
           WorkspaceEditApplier.Applied.class,
@@ -81,11 +81,16 @@ class TypedHandlesIntegrationTest {
       fixture.drag();
       fixture.text.set(fixture.original + "# typed during print\n");
       fixture.finishPrint();
-      SwingUtilities.invokeAndWait(() -> {});
+      awaitState(
+          () ->
+              fixture
+                  .pane
+                  .readoutText()
+                  .contains("Drag cancelled: piece.ae changed while you were dragging."),
+          "visible notice that the pending drag was cancelled");
       assertEquals(1, fixture.prints.get());
       assertEquals(0, fixture.applies.get());
       assertTrue(fixture.text.get().endsWith("# typed during print\n"));
-      assertFalse(fixture.pane.readoutText().isBlank());
     }
   }
 
@@ -189,18 +194,27 @@ class TypedHandlesIntegrationTest {
       root = root.toRealPath();
       original = Files.readString(ROOT.resolve("fixtures/test-extension/site/piece.ae"));
       text = new AtomicReference<>(original);
+      openWorkspace(createSite(), theme);
+      awaitSource(original);
+      SwingUtilities.invokeAndWait(() -> attachHandles(delayedPrintChannel()));
+      assertTrue(members.await(10, TimeUnit.SECONDS), "element members did not reach the handles");
+    }
+
+    private DemoSite createSite() throws Exception {
       Files.writeString(root.resolve("piece.ae"), original);
       Files.writeString(root.resolve("site.ae"), "site test {}\n");
       var constructor =
           DemoSite.class.getDeclaredConstructor(
               Path.class, LanguageServer.class, boolean.class, List.class);
       constructor.setAccessible(true);
-      var demo =
-          constructor.newInstance(
-              root, language(), false, List.of(Path.of("site.ae"), Path.of("piece.ae")));
+      return constructor.newInstance(
+          root, language(), false, List.of(Path.of("site.ae"), Path.of("piece.ae")));
+    }
+
+    private void openWorkspace(DemoSite demo, Theme theme) throws Exception {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
-        var runs = new org.assemblyengine.studio.cli.MutationRuns();
+        var runs = new MutationRuns();
         view =
             new WorkspaceView(
                 demo,
@@ -215,98 +229,92 @@ class TypedHandlesIntegrationTest {
       });
       WorkspaceTestSupport.awaitLoaded(view);
       SwingUtilities.invokeAndWait(() -> editor.open(Path.of("piece.ae")));
-      awaitSource(original);
+    }
+
+    private ServeChannel delayedPrintChannel() {
       var recording = new RecordedServe(ROOT.resolve("fixtures/test-extension/recordings"));
-      var channel =
-          new ServeChannel() {
-            @Override
-            public CompletableFuture<Object> request(String method, Map<String, Object> params) {
-              if (!method.equals("ae/workspace/print")) return recording.request(method, params);
-              prints.incrementAndGet();
-              printReply.set(recording.request(method, params).join());
-              return delayed;
-            }
+      return new ServeChannel() {
+        @Override
+        public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+          if (!method.equals("ae/workspace/print")) return recording.request(method, params);
+          prints.incrementAndGet();
+          printReply.set(recording.request(method, params).join());
+          return delayed;
+        }
 
-            @Override
-            public boolean notify(String method, Map<String, Object> params, Object key) {
-              return false;
-            }
+        @Override
+        public boolean notify(String method, Map<String, Object> params, Object key) {
+          return false;
+        }
 
-            @Override
-            public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
-              return () -> {};
-            }
-          };
-      SwingUtilities.invokeAndWait(() -> {
-        view.setSize(1440, 900);
-        pane =
-            new View3dPane(
-                new SwitchingScene(null),
-                message -> {},
-                new Camera(4, 3, 6, Math.toRadians(145), Math.toRadians(30), 22));
-        pane.setSize(800, 520);
-        pane.attachActions(view);
-        var selection = new ElementSelection();
-        inspector =
-            new ElementInspector(
-                language(),
-                new SchematicView(),
-                selection,
-                new WorkspaceClient(channel),
-                (edit, done) -> {
-                  applies.incrementAndGet();
-                  printed.set(edit);
-                  var relocated =
-                      new WorkspaceEdit(
-                          edit.changes().stream()
-                              .map(change -> {
-                                var file = (WorkspaceEdit.FileEdit) change;
-                                return (WorkspaceEdit.Change)
-                                    new WorkspaceEdit.FileEdit(
-                                        root.resolve("piece.ae").toUri().toString(),
-                                        file.version(),
-                                        file.edits());
-                              })
-                              .toList());
-                  editor.applyPrintedEdit(
-                      relocated,
-                      "Move Outline",
-                      result -> {
-                        text.set(editor.currentText());
-                        outcome.set(result);
-                        done.accept(result);
-                        applied.countDown();
-                      });
-                },
-                id -> {});
-        var handles = new HandleLayer(pane, path -> text.get(), inspector::commit);
-        inspector.onMembers(selected -> {
-          if (selected == null) handles.show(null, null, true);
-          else {
-            handles.show(selected.target(), selected.members(), selected.readOnly());
-            members.countDown();
-          }
-        });
-        selection.select("sample");
+        @Override
+        public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+          return () -> {};
+        }
+      };
+    }
+
+    private void attachHandles(ServeChannel channel) {
+      view.setSize(1440, 900);
+      pane =
+          new View3dPane(
+              new SwitchingScene(null),
+              message -> {},
+              new Camera(4, 3, 6, Math.toRadians(145), Math.toRadians(30), 22));
+      pane.setSize(800, 520);
+      pane.attachActions(view);
+      var selection = new ElementSelection();
+      inspector =
+          new ElementInspector(
+              language(),
+              new SchematicView(),
+              selection,
+              new WorkspaceClient(channel),
+              this::applyPrint,
+              id -> {});
+      var handles = new HandleLayer(pane, path -> text.get(), inspector::commit);
+      inspector.onMembers(selected -> {
+        if (selected == null) handles.show(null, null, true);
+        else {
+          handles.show(selected.target(), selected.members(), selected.readOnly());
+          members.countDown();
+        }
       });
-      assertTrue(members.await(10, TimeUnit.SECONDS));
+      selection.select("sample");
+    }
+
+    private void applyPrint(WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done) {
+      applies.incrementAndGet();
+      printed.set(edit);
+      var relocated =
+          new WorkspaceEdit(
+              edit.changes().stream()
+                  .map(change -> {
+                    var file = (WorkspaceEdit.FileEdit) change;
+                    return (WorkspaceEdit.Change)
+                        new WorkspaceEdit.FileEdit(
+                            root.resolve("piece.ae").toUri().toString(),
+                            file.version(),
+                            file.edits());
+                  })
+                  .toList());
+      editor.applyPrintedEdit(
+          relocated,
+          "Move Outline",
+          result -> {
+            text.set(editor.currentText());
+            outcome.set(result);
+            done.accept(result);
+            applied.countDown();
+          });
     }
 
     void sourceKey(String id, String expected) throws Exception {
       boolean redo = id.endsWith("redo");
       String title = (redo ? "Redo" : "Undo") + " Move Outline";
-      for (int attempts = 0; attempts < 500; attempts++) {
-        var ready = new java.util.concurrent.atomic.AtomicBoolean();
-        SwingUtilities.invokeAndWait(
-            () -> ready.set(title.equals(editor.historyName(redo, false))));
-        if (ready.get()) {
-          pressSourceKey(id);
-          awaitSource(expected);
-          return;
-        }
-        Thread.sleep(10);
-      }
-      fail("The editor did not offer " + title);
+      awaitState(() -> title.equals(editor.historyName(redo, false)), "editor history " + title);
+      pressSourceKey(id);
+      awaitSource(expected);
     }
 
     String move() throws Exception {
@@ -348,24 +356,13 @@ class TypedHandlesIntegrationTest {
     }
 
     void awaitStatus(String expected) throws Exception {
-      for (int attempts = 0; attempts < 500; attempts++) {
-        var ready = new java.util.concurrent.atomic.AtomicBoolean();
-        SwingUtilities.invokeAndWait(() -> ready.set(hasLabel(view, expected)));
-        if (ready.get()) return;
-        Thread.sleep(10);
-      }
-      fail("Workspace did not show: " + expected);
+      awaitState(() -> hasLabel(view, expected), "workspace status " + expected);
     }
 
     void awaitSource(String expected) throws Exception {
-      for (int attempts = 0; attempts < 500; attempts++) {
-        var ready = new java.util.concurrent.atomic.AtomicBoolean();
-        SwingUtilities.invokeAndWait(
-            () -> ready.set(expected.equals(editor.currentText()) && !editor.isBusy()));
-        if (ready.get()) return;
-        Thread.sleep(10);
-      }
-      fail("The editor did not show: " + expected);
+      awaitState(
+          () -> expected.equals(editor.currentText()) && !editor.isBusy(),
+          "settled editor source:\n" + expected);
     }
 
     void drag() throws Exception {
@@ -426,7 +423,7 @@ class TypedHandlesIntegrationTest {
       } catch (InterruptedException failure) {
         Thread.currentThread().interrupt();
         throw new IllegalStateException(failure);
-      } catch (java.lang.reflect.InvocationTargetException failure) {
+      } catch (InvocationTargetException failure) {
         throw new IllegalStateException(failure.getCause());
       }
     }

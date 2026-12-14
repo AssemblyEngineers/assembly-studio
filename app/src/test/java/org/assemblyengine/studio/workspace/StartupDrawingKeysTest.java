@@ -1,12 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Dialog;
 import java.awt.KeyboardFocusManager;
@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import javax.swing.AbstractButton;
 import javax.swing.JDialog;
 import javax.swing.SwingUtilities;
@@ -24,6 +25,7 @@ import org.assemblyengine.studio.StartupFocusBridge;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -37,6 +39,29 @@ class StartupDrawingKeysTest {
 
   @Test
   void drawingStartedWhileAnotherWindowHasFocusReceivesKeysAfterActivation() throws Exception {
+    var restored = restoredPreferences();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        StartupFocusBridge.open(ROOT, restored);
+      });
+      await(() -> frame() != null, "workspace frame");
+      var frame = onEdt(StartupDrawingKeysTest::frame);
+      await(() -> focusedWindow() == frame, "restored workspace activation");
+      var view = readyWorkspace(frame);
+
+      beginWhileDialogHasFocus(view);
+      cancelAfterActivation(frame, view);
+      finishFromCanvas(view);
+    } finally {
+      SwingUtilities.invokeAndWait(() ->
+          Arrays.stream(Window.getWindows())
+              .filter(Window::isDisplayable)
+              .forEach(Window::dispose));
+    }
+  }
+
+  private StudioPreferences restoredPreferences() throws Exception {
     var fixture =
         Path.of(
             System.getenv()
@@ -44,7 +69,10 @@ class StartupDrawingKeysTest {
                     "AE_EARTHWORKS_FIXTURE",
                     ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
     var engine = TestEngine.earthworksRuntime().resolve("ae");
-    assertTrue(Files.isRegularFile(fixture.resolve("ae.lock")) && Files.isExecutable(engine));
+    assertTrue(
+        Files.isRegularFile(fixture.resolve("ae.lock")),
+        "Earthworks fixture must include its lock");
+    assertTrue(Files.isExecutable(engine), "The Earthworks Engine runtime is required");
     var site = temporary.resolve("site");
     try (var files = Files.walk(fixture)) {
       for (var file : files.toList()) {
@@ -66,115 +94,100 @@ class StartupDrawingKeysTest {
     preferences.setEnginePath(engine.toAbsolutePath());
     preferences.rememberOpenSites(List.of(new StudioPreferences.RecentSite(site, null, false)));
     preferences.flushWrites().get(5, TimeUnit.SECONDS);
-    var restored = StudioPreferences.deferred(state.resolve("preferences.properties"));
+    return StudioPreferences.deferred(state.resolve("preferences.properties"));
+  }
+
+  private static WorkspaceView readyWorkspace(WorkspaceFrame frame) throws Exception {
+    var view = onEdt(() -> (WorkspaceView) frame.getContentPane());
+    WorkspaceTestSupport.awaitLoaded(view);
+    onEdt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      view.editorPanel().open(Path.of("grade.ae"), 1, 1);
+      view.view3dPane().setMode(ViewMode.PLAN);
+    });
+    await(
+        () -> {
+          view.reveal("grade");
+          var add = addArea(view);
+          return add != null && add.isEnabled();
+        },
+        "enabled Add area");
+    return view;
+  }
+
+  private static void beginWhileDialogHasFocus(WorkspaceView view) throws Exception {
+    var dialog =
+        onEdt(() -> new JDialog((Window) null, "Loading", Dialog.ModalityType.APPLICATION_MODAL));
+    SwingUtilities.invokeLater(() -> {
+      dialog.setSize(240, 100);
+      dialog.setVisible(true);
+    });
     try {
+      await(() -> focusedWindow() == dialog, "loading dialog focus");
       SwingUtilities.invokeAndWait(() -> {
-        StudioTheme.install(Theme.DARK);
-        StartupFocusBridge.open(ROOT, restored);
-      });
-      await(() -> edt(() -> frame() != null), "workspace frame");
-      var frame = edt(StartupDrawingKeysTest::frame);
-      await(
-          () ->
-              edt(() ->
-                  KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow()
-                      == frame),
-          "restored workspace activation");
-      var view = (WorkspaceView) frame.getContentPane();
-      WorkspaceTestSupport.awaitLoaded(view);
-      edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
-      SwingUtilities.invokeAndWait(() -> {
-        view.editorPanel().open(Path.of("grade.ae"), 1, 1);
-        view.view3dPane().setMode(ViewMode.PLAN);
-      });
-      await(
-          () ->
-              edt(() -> {
-                view.reveal("grade");
-                var add = (AbstractButton) named(view.elementInspector(), "add-areas");
-                return add != null && add.isEnabled();
-              }),
-          "enabled Add area");
-      var dialog =
-          edt(() -> new JDialog((Window) null, "Loading", Dialog.ModalityType.APPLICATION_MODAL));
-      SwingUtilities.invokeLater(() -> {
-        dialog.setSize(240, 100);
-        dialog.setVisible(true);
-      });
-      await(
-          () ->
-              edt(() ->
-                  KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow()
-                      == dialog),
-          "loading dialog focus");
-      SwingUtilities.invokeAndWait(() -> {
-        assertSame(
-            dialog,
-            KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow(),
-            "the first drawing starts while the dialog owns focus");
-        ((AbstractButton) named(view.elementInspector(), "add-areas")).doClick(0);
+        assertSame(dialog, focusedWindow(), "the first drawing starts while the dialog owns focus");
+        addArea(view).doClick(0);
         assertNull(view.unavailableReason("tools.cancel"));
-        dialog.dispose();
       });
-      SwingUtilities.invokeAndWait(() -> {
-        frame.toFront();
-        frame.requestFocus();
-      });
-      await(
-          () ->
-              edt(() ->
-                  KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow()
-                      == frame),
-          "workspace activation");
-      await(
-          () ->
-              edt(() ->
-                  KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner()
-                      == view.view3dPane().sliceView()),
-          "drawing canvas focus after activation");
-      key(KeyEvent.VK_ESCAPE, (char) 27);
-      await(
-          () -> edt(() -> view.unavailableReason("tools.cancel") != null),
-          "Escape cancels the drawing");
-      SwingUtilities.invokeAndWait(
-          () -> ((AbstractButton) named(view.elementInspector(), "add-areas")).doClick(0));
-      await(() -> edt(() -> view.unavailableReason("tools.cancel") == null), "second drawing");
-      SwingUtilities.invokeAndWait(() -> {
-        var session = view.toolsForTest().session();
-        session.addCell(new org.assemblyengine.studio.serve.Point(5, -56, 5));
-        session.oppositeCorner(new org.assemblyengine.studio.serve.Point(9, -56, 9));
-      });
-      await(() -> edt(() -> view.unavailableReason("tools.commit") == null), "height step");
-      await(
-          () ->
-              edt(() ->
-                  KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner()
-                      == view.view3dPane().sliceView()),
-          "height canvas focus");
-      key(KeyEvent.VK_ENTER, '\n');
-      SwingUtilities.invokeAndWait(() -> {
-        var session = view.toolsForTest().session();
-        assertTrue(
-            session.hostDraft() == null || session.busy(),
-            () ->
-                "Return left drawing active: "
-                    + session.message()
-                    + ", notice="
-                    + session.notice()
-                    + ", commit="
-                    + view.unavailableReason("tools.commit")
-                    + ", focus="
-                    + KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner());
-      });
-      await(
-          () -> edt(() -> view.unavailableReason("tools.cancel") != null),
-          "Return finishes the drawing");
     } finally {
-      SwingUtilities.invokeAndWait(() ->
-          Arrays.stream(Window.getWindows())
-              .filter(Window::isDisplayable)
-              .forEach(Window::dispose));
+      SwingUtilities.invokeAndWait(dialog::dispose);
     }
+  }
+
+  private static void cancelAfterActivation(WorkspaceFrame frame, WorkspaceView view)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      frame.toFront();
+      frame.requestFocus();
+    });
+    await(() -> focusedWindow() == frame, "workspace activation");
+    awaitCanvasFocus(view, "drawing canvas focus after activation");
+    key(KeyEvent.VK_ESCAPE, (char) 27);
+    await(() -> view.unavailableReason("tools.cancel") != null, "Escape cancels the drawing");
+  }
+
+  private static void finishFromCanvas(WorkspaceView view) throws Exception {
+    SwingUtilities.invokeAndWait(() -> addArea(view).doClick(0));
+    await(() -> view.unavailableReason("tools.cancel") == null, "second drawing");
+    SwingUtilities.invokeAndWait(() -> {
+      var session = view.toolsForTest().session();
+      session.addCell(new Point(5, -56, 5));
+      session.oppositeCorner(new Point(9, -56, 9));
+    });
+    await(() -> view.unavailableReason("tools.commit") == null, "height step");
+    awaitCanvasFocus(view, "height canvas focus");
+    key(KeyEvent.VK_ENTER, '\n');
+    SwingUtilities.invokeAndWait(() -> {
+      var session = view.toolsForTest().session();
+      assertTrue(
+          session.hostDraft() == null || session.busy(),
+          () ->
+              "Return left drawing active: "
+                  + session.message()
+                  + ", notice="
+                  + session.notice()
+                  + ", commit="
+                  + view.unavailableReason("tools.commit")
+                  + ", focus="
+                  + KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner());
+    });
+    await(() -> view.unavailableReason("tools.cancel") != null, "Return finishes the drawing");
+  }
+
+  private static AbstractButton addArea(WorkspaceView view) {
+    return (AbstractButton) named(view.elementInspector(), "add-areas");
+  }
+
+  private static Window focusedWindow() {
+    return KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow();
+  }
+
+  private static void awaitCanvasFocus(WorkspaceView view, String description) throws Exception {
+    await(
+        () ->
+            KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner()
+                == view.view3dPane().sliceView(),
+        description);
   }
 
   private static WorkspaceFrame frame() {
@@ -197,15 +210,7 @@ class StartupDrawingKeysTest {
     });
   }
 
-  private interface Condition {
-    boolean ready() throws Exception;
-  }
-
-  private static void await(Condition condition, String description) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
-    while (!condition.ready()) {
-      if (System.nanoTime() >= deadline) fail("Timed out waiting for " + description);
-      Thread.sleep(20);
-    }
+  private static void await(BooleanSupplier condition, String description) throws Exception {
+    awaitState(condition, description, 30);
   }
 }

@@ -21,16 +21,20 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import javax.swing.JButton;
+import javax.swing.JPanel;
+import javax.swing.JSlider;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -43,6 +47,7 @@ import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -79,665 +84,890 @@ class HostShapeDrawingTest {
       })
   void cancelNeverPrintsAndKeepingPrintsOneWholeMemberWithOneUndo(String operation)
       throws Exception {
-    boolean footprint = operation.startsWith("footprint");
-    boolean footprintRedraw = operation.equals("footprint-redraw");
-    boolean footprintLevel = footprint && !operation.equals("footprint");
-    boolean chooseDefault = operation.equals("footprint-default");
-    boolean chooseMouse = operation.equals("footprint-mouse");
-    boolean chooseTyped = operation.equals("footprint-typed");
-    boolean append = operation.equals("add") || footprint && !footprintRedraw;
-    boolean level = operation.equals("level");
-    boolean redraw = operation.startsWith("redraw") || footprintRedraw;
-    boolean heightOnly = operation.equals("height");
-    boolean appendPoints = operation.startsWith("points-");
-    String pointShape = appendPoints ? operation.substring("points-".length()) : null;
-    boolean closedPoints = "hill".equals(pointShape);
-    var mode =
-        switch (operation) {
-          case "redraw-top",
-              "footprint",
-              "footprint-default",
-              "footprint-mouse",
-              "footprint-typed",
-              "footprint-redraw" ->
-              ViewMode.PLAN;
-          case "redraw-side", "height" -> ViewMode.ELEVATION;
-          default -> ViewMode.SCENE;
-        };
+    var scenario = Scenario.valueOf(operation.replace('-', '_').toUpperCase(Locale.ROOT));
+    var design = new DesignText(scenario);
     var file = site.resolve("valid.ae");
-    String box = "{ min = [0,0,0] max = [2,3,4] }";
-    String first =
-        "{ box = " + box + " step = 4 width = 16.5 shape = contour slope = 1/3 face = west }";
-    String second = "{ box = " + box + " step = 4 shape = axis }";
-    String original =
-        "# untouched comment\nterrace explicit { rows = ["
-            + first
-            + ", "
-            + second
-            + (appendPoints
-                ? "] shape = " + pointShape + " points = [[2,4,4],[3,4,7],[7,4,8]] }\n"
-                : "] }\n");
-    long minZ = mode == ViewMode.ELEVATION ? 0 : mode == ViewMode.PLAN ? 2 : 3;
-    long maxZ = mode == ViewMode.ELEVATION ? 4 : mode == ViewMode.PLAN ? 3 : 7;
-    String redrawn = "{ min = [1,0," + minZ + "] max = [7,3," + maxZ + "] }";
-    long newBottom = -1, newTop = mode == ViewMode.PLAN ? 6 : 4;
-    String heightChanged =
-        "{ min = [1," + newBottom + "," + minZ + "] max = [7," + newTop + "," + maxZ + "] }";
-    String newBox =
-        footprint ? "{ min = [0,-4,2] max = [7,8,4] }" : "{ min = [1,2,3] max = [7,8,9] }";
-    String addedLevel = chooseMouse ? "2" : chooseTyped ? "6" : "3/2";
-    String printed =
-        append
-            ? original.replace("] }\n", ", { box = " + newBox + " step = " + addedLevel + " }] }\n")
-            : appendPoints
-                ? original.replace(
-                    "[7,4,8]]", closedPoints ? "[7,4,8],[4,4,6]]" : "[7,4,8],[4,4,6],[8,4,6]]")
-                : original.replace(
-                    second,
-                    level
-                        ? second.replace("step = 4", "step = 6")
-                        : second.replace(
-                            box,
-                            redraw
-                                ? redrawn
-                                : heightOnly ? "{ min = [0,-1,0] max = [2,4,4] }" : newBox));
-    Files.writeString(file, original);
-    var prints = new ArrayList<Map<String, Object>>();
-    var recorded =
-        new RecordedServe(
-            Path.of(System.getProperty("studio.root", "..")).resolve("fixtures/record-fields"));
-    var channel =
-        new ServeChannel() {
-          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
-            if (method.equals("ae/tool/list"))
-              return CompletableFuture.completedFuture(Map.of("tools", List.of()));
-            if (method.equals("ae/workspace/settings"))
-              return CompletableFuture.completedFuture(
-                  Map.of(
-                      "compile",
-                      1L,
-                      "snapshot",
-                      "0".repeat(64),
-                      "stale",
-                      false,
-                      "versions",
-                      Map.of(),
-                      "groups",
-                      List.of()));
-            if (method.equals("ae/workspace/print")) {
-              prints.add(params);
-              var next = prints.size() == 1 ? printed : printed.replace(redrawn, heightChanged);
-              var document = new LinkedHashMap<String, Object>();
-              document.put("uri", file.toUri().toString());
-              document.put("version", null);
-              return CompletableFuture.completedFuture(
-                  Map.of(
-                      "compile",
-                      1L,
-                      "snapshot",
-                      "0".repeat(64),
-                      "stale",
-                      false,
-                      "versions",
-                      Map.of(),
-                      "text",
-                      next,
-                      "edit",
-                      Map.of(
-                          "documentChanges",
-                          List.of(
-                              Map.of(
-                                  "textDocument",
-                                  document,
-                                  "edits",
-                                  List.of(
-                                      Map.of(
-                                          "range",
-                                          Map.of(
-                                              "start",
-                                              Map.of("line", 0L, "character", 0L),
-                                              "end",
-                                              Map.of("line", 2L, "character", 0L)),
-                                          "newText",
-                                          next)))))));
-            }
-            if (!method.equals("ae/workspace/members")) throw new AssertionError(method);
-            var value = redraw && !prints.isEmpty() ? prints.getLast().get("value") : null;
-            return recorded
-                .request(method, params)
-                .thenApply(reply ->
-                    withStepLevel(
-                        reply, value, pointShape, footprint, footprintLevel, chooseDefault));
-          }
+    Files.writeString(file, design.original());
+    try (var fixture = new DrawingFixture(file, design)) {
+      SwingUtilities.invokeAndWait(fixture::open);
+      fixture.loaded.get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(fixture::assertCancellation);
+      SwingUtilities.invokeAndWait(fixture::keepDrawing);
+      fixture.assertKeptDrawing();
+    }
+  }
 
-          public boolean notify(String method, Map<String, Object> params, Object key) {
-            throw new AssertionError(method);
-          }
+  private static final ElementShapes.ShapeId SECOND_ROW =
+      new ElementShapes.ShapeId("rows", 1, "box");
+  private static final Span EXISTING_BOX = new Span(new Point(0, 0, 0), new Point(2, 3, 4));
+  private static final Span ADDED_BOX = new Span(new Point(1, 2, 3), new Point(7, 8, 9));
+  private static final List<Point> EXISTING_POINTS =
+      List.of(new Point(2, 4, 4), new Point(3, 4, 7), new Point(7, 4, 8));
+  private static final Point FIRST_EXTRA_POINT = new Point(4, 4, 6);
+  private static final Point SECOND_EXTRA_POINT = new Point(8, 4, 6);
+  private static final String SNAPSHOT = "0".repeat(64);
+  private static final Path RECORD_FIELDS =
+      Path.of(System.getProperty("studio.root", "..")).resolve("fixtures/record-fields");
 
-          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
-            return () -> {};
-          }
-        };
-    var fallback = new UnavailableLanguageServer();
-    var language =
-        (LanguageServer)
-            Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[] {LanguageServer.class},
-                (proxy, method, args) ->
-                    switch (method.getName()) {
-                      case "state" -> LanguageServer.State.READY;
-                      case "elements" ->
-                          List.of(
-                              new LanguageServer.Element(
-                                  "explicit",
-                                  "terrace",
-                                  "fixture.records",
-                                  "valid.ae",
-                                  1,
-                                  1,
-                                  null));
-                      default -> method.invoke(fallback, args);
-                    });
-    var panel = new ToolPanel[1];
-    var inspector = new ElementInspector[1];
-    var view = new View3dPane[1];
-    var host = new HostShapeDrawing[1];
-    var loaded = new CompletableFuture<Void>();
-    var applied = new CompletableFuture<WorkspaceEditApplier.Outcome>();
-    var refreshed = new CompletableFuture<Void>();
-    var heightApplied = new CompletableFuture<WorkspaceEditApplier.Outcome>();
-    var refusal = new AtomicReference<String>();
-    var reported = new AtomicReference<String>();
-    var actions = new SiteActions();
-    var context =
-        new ActionContext() {
-          public void run(String id) {
-            if (id.equals("inspector.changeHeight")) panel[0].changeRedrawnHeight();
-            else if (id.startsWith("tools.")) panel[0].run(id);
-          }
+  private enum Operation {
+    ADD_BOX,
+    REDRAW_ROW,
+    CHANGE_HEIGHT,
+    APPEND_POINTS,
+    PICK_LEVEL,
+    ADD_PAD,
+    REDRAW_PAD
+  }
 
-          public String commandLine(String id) {
-            return null;
-          }
+  private enum LevelChoice {
+    NONE,
+    DEFAULT,
+    MOUSE,
+    TYPED,
+    KEEP;
 
-          public void status(String message) {
-            reported.set(message);
-          }
+    String printedLevel() {
+      return switch (this) {
+        case NONE, DEFAULT -> "3/2";
+        case MOUSE -> "2";
+        case TYPED -> "6";
+        case KEEP -> throw new AssertionError("Redrawing a pad keeps its existing level");
+      };
+    }
 
-          public String unavailableReason(String id) {
-            return id.startsWith("tools.") ? panel[0].unavailableReason(id) : null;
-          }
-        };
-    var shapes = new ElementShapes();
-    try {
-      SwingUtilities.invokeAndWait(() -> {
-        StudioTheme.install(Theme.DARK);
-        view[0] = new View3dPane(new TestScene(), ignored -> {});
-        view[0].setSize(420, 280);
-        view[0].moveTo(new Camera(4, 0, 5, Math.toRadians(145), Math.toRadians(30), 30));
-        view[0].useSlices(
-            new SliceSource() {
-              public Optional<Extent> extent() {
-                return Optional.of(new Extent(-2, -4, -2, 12, 8, 12));
-              }
+    boolean explicit() {
+      return this == MOUSE || this == TYPED;
+    }
+  }
 
-              public int nearest(Plane plane, int middle) {
-                return 2;
-              }
+  private enum Scenario {
+    ADD(Operation.ADD_BOX, ViewMode.SCENE),
+    REDRAW_TOP(Operation.REDRAW_ROW, ViewMode.PLAN),
+    REDRAW_SCENE(Operation.REDRAW_ROW, ViewMode.SCENE),
+    REDRAW_SIDE(Operation.REDRAW_ROW, ViewMode.ELEVATION),
+    HEIGHT(Operation.CHANGE_HEIGHT, ViewMode.ELEVATION),
+    POINTS_RIDGE(Operation.APPEND_POINTS, ViewMode.SCENE),
+    POINTS_HILL(Operation.APPEND_POINTS, ViewMode.SCENE),
+    LEVEL(Operation.PICK_LEVEL, ViewMode.SCENE),
+    FOOTPRINT(Operation.ADD_PAD, ViewMode.PLAN),
+    FOOTPRINT_DEFAULT(Operation.ADD_PAD, ViewMode.PLAN, LevelChoice.DEFAULT),
+    FOOTPRINT_MOUSE(Operation.ADD_PAD, ViewMode.PLAN, LevelChoice.MOUSE),
+    FOOTPRINT_TYPED(Operation.ADD_PAD, ViewMode.PLAN, LevelChoice.TYPED),
+    FOOTPRINT_REDRAW(Operation.REDRAW_PAD, ViewMode.PLAN, LevelChoice.KEEP);
 
-              public Slice slice(Plane plane, int at, int limit) {
-                return new Slice(
-                    List.of(
-                        new CellRun(
-                            chooseMouse ? 3 : 0,
-                            2,
-                            chooseMouse ? 5 : 2,
-                            1,
-                            CellRun.Kind.WRITE,
-                            List.of("explicit"),
-                            "minecraft:stone")),
-                    false);
-              }
+    final Operation operation;
+    final ViewMode mode;
+    final LevelChoice choice;
 
-              public void onChange(Runnable listener) {}
-            });
-        view[0].setMode(mode);
-        panel[0] =
-            new ToolPanel(
-                language,
-                channel,
-                actions,
-                context,
-                view[0],
-                path -> original,
-                (edit, done) -> fail("No worker edit"));
-        panel[0].layer().siteBounds(new Span(new Point(-2, -4, -2), new Point(12, 8, 12)));
-        var selection = new ElementSelection();
-        inspector[0] =
-            new ElementInspector(
-                language,
-                new SchematicView(),
-                selection,
-                new WorkspaceClient(channel),
-                (edit, done) ->
-                    CompletableFuture.supplyAsync(() ->
-                            new WorkspaceEditApplier(site, path -> Optional.empty()).apply(edit))
-                        .thenAccept(outcome ->
-                            SwingUtilities.invokeLater(() -> {
-                              done.accept(outcome);
-                              (prints.size() == 1 ? applied : heightApplied).complete(outcome);
-                            })),
-                ignored -> {});
-        inspector[0].onMembers(selected -> {
-          panel[0].select(selected);
-          if (selected != null) {
-            shapes.rebuild(
-                selected.members(),
-                (m, singular) ->
-                    m.name().equals("points")
-                        ? "Points"
-                        : footprint ? (singular ? "Pad" : "Pads") : (singular ? "Row" : "Rows"),
-                MemberPresentation.from(selected.members())::levelFields);
-            loaded.complete(null);
-            if (prints.size() == 1) refreshed.complete(null);
-          }
+    Scenario(Operation operation, ViewMode mode) {
+      this(operation, mode, LevelChoice.NONE);
+    }
+
+    Scenario(Operation operation, ViewMode mode, LevelChoice choice) {
+      this.operation = operation;
+      this.mode = mode;
+      this.choice = choice;
+    }
+
+    boolean footprint() {
+      return operation == Operation.ADD_PAD || operation == Operation.REDRAW_PAD;
+    }
+
+    boolean hasPadLevelField() {
+      return choice != LevelChoice.NONE;
+    }
+
+    boolean appendsRow() {
+      return operation == Operation.ADD_BOX || operation == Operation.ADD_PAD;
+    }
+
+    boolean redraws() {
+      return operation == Operation.REDRAW_ROW || operation == Operation.REDRAW_PAD;
+    }
+
+    boolean closedPoints() {
+      return this == POINTS_HILL;
+    }
+
+    String pointShape() {
+      return closedPoints() ? "hill" : "ridge";
+    }
+
+    List<Point> appendedPoints() {
+      var points = new ArrayList<>(EXISTING_POINTS);
+      points.add(FIRST_EXTRA_POINT);
+      if (!closedPoints()) points.add(SECOND_EXTRA_POINT);
+      return List.copyOf(points);
+    }
+
+    Span drawnBox() {
+      return switch (operation) {
+        // The existing row's vertical extent governs the new pad.
+        case ADD_PAD -> new Span(new Point(0, 0, 2), new Point(7, 3, 4));
+        case ADD_BOX -> ADDED_BOX;
+        case REDRAW_ROW, REDRAW_PAD -> redrawnBox();
+        case CHANGE_HEIGHT -> new Span(new Point(0, -1, 0), new Point(2, 4, 4));
+        case PICK_LEVEL -> EXISTING_BOX;
+        case APPEND_POINTS -> throw new AssertionError("A point list has no drawn box");
+      };
+    }
+
+    private Span redrawnBox() {
+      return switch (mode) {
+        case ELEVATION -> new Span(new Point(1, 0, 0), new Point(7, 3, 4));
+        case PLAN -> new Span(new Point(1, 0, 2), new Point(7, 3, 3));
+        case SCENE -> new Span(new Point(1, 0, 3), new Point(7, 3, 7));
+        default -> throw new AssertionError(mode);
+      };
+    }
+
+    Span adjustedBox() {
+      var box = redrawnBox();
+      long top = mode == ViewMode.PLAN ? 6 : 4;
+      return new Span(
+          new Point(box.min().x(), -1, box.min().z()),
+          new Point(box.max().x(), top, box.max().z()));
+    }
+  }
+
+  /// The recorded printer returns complete member text, including fields Studio did not change.
+  private record DesignText(Scenario scenario) {
+    private static String firstRow() {
+      return "{ box = "
+          + boxText(EXISTING_BOX)
+          + " step = 4 width = 16.5 shape = contour slope = 1/3 face = west }";
+    }
+
+    private static String secondRow(Span box, String level) {
+      return "{ box = " + boxText(box) + " step = " + level + " shape = axis }";
+    }
+
+    String original() {
+      return document(secondRow(EXISTING_BOX, "4"), "", EXISTING_POINTS);
+    }
+
+    String printed() {
+      if (scenario.appendsRow()) {
+        var added =
+            ", { box = "
+                + boxText(scenario.drawnBox())
+                + " step = "
+                + scenario.choice.printedLevel()
+                + " }";
+        return document(secondRow(EXISTING_BOX, "4"), added, EXISTING_POINTS);
+      }
+      if (scenario.operation == Operation.APPEND_POINTS) {
+        return document(secondRow(EXISTING_BOX, "4"), "", scenario.appendedPoints());
+      }
+      var level = scenario.operation == Operation.PICK_LEVEL ? "6" : "4";
+      return document(secondRow(scenario.drawnBox(), level), "", EXISTING_POINTS);
+    }
+
+    String afterHeightChange() {
+      return document(secondRow(scenario.adjustedBox(), "4"), "", EXISTING_POINTS);
+    }
+
+    private String document(String second, String added, List<Point> points) {
+      String end =
+          scenario.operation == Operation.APPEND_POINTS
+              ? " shape = "
+                  + scenario.pointShape()
+                  + " points = "
+                  + points.stream()
+                      .map(HostShapeDrawingTest::pointText)
+                      .collect(Collectors.joining(",", "[", "]"))
+              : "";
+      return "# untouched comment\nterrace explicit { rows = ["
+          + firstRow()
+          + ", "
+          + second
+          + added
+          + "]"
+          + end
+          + " }\n";
+    }
+  }
+
+  private static String boxText(Span box) {
+    return "{ min = " + pointText(box.min()) + " max = " + pointText(box.max()) + " }";
+  }
+
+  private static String pointText(Point point) {
+    return "[" + point.x() + "," + point.y() + "," + point.z() + "]";
+  }
+
+  private static Map<String, Object> boxPayload(Span box) {
+    return Map.of("min", box.min().toJson(), "max", box.max().toJson());
+  }
+
+  private final class DrawingFixture implements AutoCloseable {
+    final Path file;
+    final DesignText design;
+    final Scenario scenario;
+    final List<Map<String, Object>> prints = new ArrayList<>();
+    final CompletableFuture<Void> loaded = new CompletableFuture<>();
+    final CompletableFuture<Void> refreshed = new CompletableFuture<>();
+    final CompletableFuture<WorkspaceEditApplier.Outcome> applied = new CompletableFuture<>();
+    final CompletableFuture<WorkspaceEditApplier.Outcome> heightApplied = new CompletableFuture<>();
+    final ElementShapes shapes = new ElementShapes();
+    String refusal;
+    String reported;
+    SiteActions actions;
+    View3dPane preview;
+    ToolPanel panel;
+    ElementInspector inspector;
+    HostShapeDrawing drawing;
+
+    DrawingFixture(Path file, DesignText design) {
+      this.file = file;
+      this.design = design;
+      scenario = design.scenario();
+    }
+
+    void open() {
+      StudioTheme.install(Theme.DARK);
+      actions = new SiteActions();
+      preview = new View3dPane(new TestScene(), ignored -> {});
+      preview.setSize(420, 280);
+      preview.moveTo(new Camera(4, 0, 5, Math.toRadians(145), Math.toRadians(30), 30));
+      preview.useSlices(new DrawingSlice(scenario.choice));
+      preview.setMode(scenario.mode);
+      var language = recordLanguage();
+      var channel = new DrawingPrinter(file, design, prints, new RecordedServe(RECORD_FIELDS));
+      panel =
+          new ToolPanel(
+              language,
+              channel,
+              actions,
+              actionContext(),
+              preview,
+              path -> design.original(),
+              (edit, done) -> fail("No worker edit"));
+      panel.layer().siteBounds(new Span(new Point(-2, -4, -2), new Point(12, 8, 12)));
+
+      var selection = new ElementSelection();
+      inspector =
+          new ElementInspector(
+              language,
+              new SchematicView(),
+              selection,
+              new WorkspaceClient(channel),
+              this::applyPrint,
+              ignored -> {});
+      inspector.onMembers(this::publishMembers);
+      drawing =
+          new HostShapeDrawing(
+              panel, shapes, inspector, () -> refusal, (member, row, field) -> null);
+      selection.select("explicit");
+    }
+
+    private ActionContext actionContext() {
+      return new ActionContext() {
+        public void run(String id) {
+          if (id.equals("inspector.changeHeight")) panel.changeRedrawnHeight();
+          else if (id.startsWith("tools.")) panel.run(id);
+        }
+
+        public String commandLine(String id) {
+          return null;
+        }
+
+        public void status(String message) {
+          reported = message;
+        }
+
+        public String unavailableReason(String id) {
+          return id.startsWith("tools.") ? panel.unavailableReason(id) : null;
+        }
+      };
+    }
+
+    private void applyPrint(WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done) {
+      var completion = prints.size() == 1 ? applied : heightApplied;
+      CompletableFuture.supplyAsync(
+              () -> new WorkspaceEditApplier(site, path -> Optional.empty()).apply(edit))
+          .whenComplete((outcome, failure) ->
+              SwingUtilities.invokeLater(() -> {
+                if (failure != null) completion.completeExceptionally(failure);
+                else {
+                  try {
+                    done.accept(outcome);
+                    completion.complete(outcome);
+                  } catch (RuntimeException | Error callbackFailure) {
+                    completion.completeExceptionally(callbackFailure);
+                  }
+                }
+              }));
+    }
+
+    private void publishMembers(ElementInspector.MemberSelection selected) {
+      panel.select(selected);
+      if (selected == null) return;
+      shapes.rebuild(
+          selected.members(),
+          (member, singular) -> shapeLabel(member.name(), singular),
+          MemberPresentation.from(selected.members())::levelFields);
+      loaded.complete(null);
+      if (prints.size() == 1) refreshed.complete(null);
+    }
+
+    private String shapeLabel(String member, boolean singular) {
+      if (member.equals("points")) return "Points";
+      if (scenario.footprint()) return singular ? "Pad" : "Pads";
+      return singular ? "Row" : "Rows";
+    }
+
+    @Override
+    public void close() {
+      try {
+        SwingUtilities.invokeAndWait(() -> {
+          if (inspector != null) inspector.dispose();
+          if (panel != null) panel.close();
+          if (preview != null) preview.close();
+          if (actions != null) actions.close();
         });
-        host[0] =
-            new HostShapeDrawing(
-                panel[0], shapes, inspector[0], refusal::get, (member, row, field) -> null);
-        selection.select("explicit");
-      });
-      loaded.get(5, TimeUnit.SECONDS);
-      var id = new ElementShapes.ShapeId("rows", 1, "box");
-      SwingUtilities.invokeAndWait(() -> {
-        var drawing = host[0];
-        var session = panel[0].session();
-        refusal.set("Decide the open review first.");
-        assertEquals(refusal.get(), drawing.pickReason(id));
-        assertEquals(refusal.get(), drawing.addReason("rows"));
-        refusal.set(null);
-        var selected = panel[0].selection();
-        panel[0].select(
-            new ElementInspector.MemberSelection(selected.target(), selected.members(), true));
-        assertNotNull(drawing.pickReason(id));
-        panel[0].select(selected);
-        for (int step = 0; step < 4; step++) {
-          drawing.add("rows");
-          if (step >= 1) session.addCell(new Point(1, 2, 3));
-          if (step >= 2) session.addCell(new Point(7, 8, 9));
-          if (step == 3) session.setHeight(8, true);
-          assertNotNull(session.hostDraft());
-          press(view[0], KeyEvent.VK_ESCAPE);
-          assertNull(session.hostDraft(), "Escape cancels at box step " + step);
-          assertTrue(prints.isEmpty());
-        }
-        drawing.redraw(id);
-        session.addCell(new Point(1, 2, 3));
-        press(view[0], KeyEvent.VK_BACK_SPACE);
-        assertTrue(session.drawing().isEmpty());
+      } catch (InterruptedException failure) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException(failure);
+      } catch (java.lang.reflect.InvocationTargetException failure) {
+        throw new IllegalStateException(failure.getCause());
+      }
+    }
+
+    void assertCancellation() {
+      var session = panel.session();
+      refusal = "Decide the open review first.";
+      assertEquals(refusal, drawing.pickReason(SECOND_ROW));
+      assertEquals(refusal, drawing.addReason("rows"));
+      refusal = null;
+      var selected = panel.selection();
+      panel.select(
+          new ElementInspector.MemberSelection(selected.target(), selected.members(), true));
+      assertNotNull(drawing.pickReason(SECOND_ROW));
+      panel.select(selected);
+
+      for (int step = 0; step < 4; step++) {
+        drawing.add("rows");
+        if (step >= 1) session.addCell(ADDED_BOX.min());
+        if (step >= 2) session.addCell(ADDED_BOX.max());
+        if (step == 3) session.setHeight(8, true);
         assertNotNull(session.hostDraft());
-        press(view[0], KeyEvent.VK_ESCAPE);
-      });
-      SwingUtilities.invokeAndWait(() -> {
-        var session = panel[0].session();
-        if (level) {
-          var height = new ElementShapes.LevelId("rows", 1, "step");
-          assertNull(host[0].pickLevelReason(height));
-          host[0].pickLevel(height);
-          assertEquals("Pick step level", session.hostDraft().title());
-          press(view[0], KeyEvent.VK_ESCAPE);
-          assertNull(session.hostDraft());
-          assertTrue(prints.isEmpty());
-          host[0].pickLevel(height);
-          panel[0].run("tools.draw");
-          var field = find(view[0], JTextField.class, "Y in blocks");
-          assertNotNull(find(view[0], JButton.class, "Set step level"));
-          field.setText("6");
-          field.postActionEvent();
-          return;
+        press(preview, KeyEvent.VK_ESCAPE);
+        assertNull(session.hostDraft(), "Escape cancels at box step " + step);
+        assertTrue(prints.isEmpty());
+      }
+      drawing.redraw(SECOND_ROW);
+      session.addCell(ADDED_BOX.min());
+      press(preview, KeyEvent.VK_BACK_SPACE);
+      assertTrue(session.drawing().isEmpty());
+      assertNotNull(session.hostDraft());
+      press(preview, KeyEvent.VK_ESCAPE);
+      assertNull(session.hostDraft());
+      assertTrue(prints.isEmpty());
+    }
+
+    void keepDrawing() {
+      switch (scenario.operation) {
+        case PICK_LEVEL -> pickStepLevel();
+        case CHANGE_HEIGHT -> resizeExistingRow();
+        case APPEND_POINTS -> appendPoints();
+        case ADD_PAD -> addPad();
+        case REDRAW_ROW, REDRAW_PAD -> redraw();
+        case ADD_BOX -> addBox();
+      }
+    }
+
+    private void pickStepLevel() {
+      var level = new ElementShapes.LevelId("rows", 1, "step");
+      assertNull(drawing.pickLevelReason(level));
+      drawing.pickLevel(level);
+      assertEquals("Pick step level", panel.session().hostDraft().title());
+      press(preview, KeyEvent.VK_ESCAPE);
+      assertNull(panel.session().hostDraft());
+      assertTrue(prints.isEmpty());
+      drawing.pickLevel(level);
+      panel.run("tools.draw");
+      enterLevel("Set step level", "6");
+    }
+
+    private void resizeExistingRow() {
+      assertNull(drawing.changeHeightReason(SECOND_ROW));
+      drawing.changeHeight(SECOND_ROW);
+      var session = panel.session();
+      assertEquals("Update Row 2", session.hostDraft().finishLabel());
+      assertNotNull(session.backReason());
+      nudgeBothHeights();
+      press(canvas(preview), KeyEvent.VK_ENTER);
+    }
+
+    private void addPad() {
+      int stages = scenario.hasPadLevelField() ? 3 : 2;
+      String first = "Step 1 of " + stages + " · First corner · Add pad";
+      String opposite = "Step 2 of " + stages + " · Opposite corner · Add pad";
+      drawPadCorners(first, opposite);
+      completePadLevel(opposite);
+      assertTrue(prints.isEmpty(), "Drafting does not write");
+
+      press(canvas(preview), KeyEvent.VK_BACK_SPACE);
+      assertEquals(opposite, promptName());
+      pick(preview, 0, 2, 2);
+      if (scenario.choice.explicit()) {
+        assertFalse(
+            find(preview, JButton.class, "Add pad").isEnabled(), "Back clears the picked level");
+      }
+      press(canvas(preview), KeyEvent.VK_ESCAPE);
+      assertTrue(prints.isEmpty());
+      assertNull(panel.session().hostDraft());
+
+      drawPadCorners(first, opposite);
+      completePadLevel(opposite);
+      assertTrue(prints.isEmpty(), "Drafting does not write");
+      press(canvas(preview), KeyEvent.VK_ENTER);
+    }
+
+    private void drawPadCorners(String first, String opposite) {
+      drawing.add("rows");
+      assertEquals(first, promptName());
+      pick(preview, 7, 2, 4);
+      assertEquals(opposite, promptName());
+      pick(preview, 0, 2, 2);
+      assertFalse(panel.session().heightStep());
+      assertNull(find(preview, JPanel.class, "Box height"));
+    }
+
+    private String promptName() {
+      return findAfterLayout(preview, DrawingPrompt.class, null)
+          .getAccessibleContext()
+          .getAccessibleName();
+    }
+
+    private void completePadLevel(String opposite) {
+      if (!scenario.hasPadLevelField()) {
+        assertEquals(opposite, promptName());
+        assertTrue(find(preview, JButton.class, "Add pad").isEnabled());
+        return;
+      }
+      boolean defaultLevel = scenario.choice == LevelChoice.DEFAULT;
+      assertEquals(
+          "Step 3 of 3 · Pick pad level · Add pad" + (defaultLevel ? " · default 3/2" : ""),
+          promptName());
+      if (!defaultLevel) assertPadNeedsLevel();
+      switch (scenario.choice) {
+        case TYPED -> {
+          press(canvas(preview), KeyEvent.VK_TAB);
+          enterLevel("Set pad level", "6");
         }
-        if (heightOnly) {
-          assertNull(host[0].changeHeightReason(id));
-          host[0].changeHeight(id);
-          assertEquals("Update Row 2", session.hostDraft().finishLabel());
-          assertNotNull(session.backReason());
-          press(canvas(view[0]), KeyEvent.VK_UP);
-          press(canvas(view[0]), KeyEvent.VK_DOWN, InputEvent.SHIFT_DOWN_MASK);
-          press(canvas(view[0]), KeyEvent.VK_ENTER);
-          return;
+        case MOUSE -> {
+          pick(preview, 3, 2, 5);
+          assertEquals(2, panel.session().footprintY(), "The picked level is Y, not X or Z");
         }
-        if (appendPoints) {
-          var points = new ElementShapes.ShapeId("points", -1, null);
-          var preview = view[0];
-          assertNull(host[0].addPointReason(points));
-          if (closedPoints) {
-            host[0].redraw(points);
-            pick(preview, 4, 4, 6);
-            assertNotNull(session.unavailableReason("commit"), "Redraw needs a new polygon.");
-            press(canvas(preview), KeyEvent.VK_ESCAPE);
-          }
-          host[0].addPoint(points);
-          assertEquals(closedPoints, shapes.currentShape().orElseThrow().closed());
-          assertNotNull(session.unavailableReason("commit"));
-          var prompt = findAfterLayout(preview, DrawingPrompt.class, null).getAccessibleContext();
-          assertEquals("Point 4 · Add point after 7, 4, 8", prompt.getAccessibleName());
-          pick(preview, 4, 4, 6);
-          assertEquals("Point 5 · Add point (Points)", prompt.getAccessibleName());
-          assertNull(session.unavailableReason("commit"), "One new point is enough to append.");
-          assertAppendClosure(preview, closedPoints);
-          pick(preview, 8, 4, 6);
-          assertEquals("Point 6 · Add point (Points)", prompt.getAccessibleName());
-          press(canvas(preview), KeyEvent.VK_BACK_SPACE);
-          assertEquals("Point 5 · Add point (Points)", prompt.getAccessibleName());
-          assertEquals(List.of(new Point(4, 4, 6)), session.drawing());
-          press(canvas(preview), KeyEvent.VK_ESCAPE);
-          assertTrue(prints.isEmpty());
-          host[0].addPoint(points);
-          pick(preview, 4, 4, 6);
-          if (!closedPoints) pick(preview, 8, 4, 6);
-          assertTrue(prints.isEmpty());
-          press(canvas(preview), KeyEvent.VK_ENTER);
-          return;
-        }
-        if (footprint && !footprintRedraw) {
-          var preview = view[0];
-          var component = canvas(preview);
-          int stages = footprintLevel ? 3 : 2;
-          String firstHeading = "Step 1 of " + stages + " · First corner · Add pad";
-          String opposite = "Step 2 of " + stages + " · Opposite corner · Add pad";
-          for (int attempt = 0; attempt < 2; attempt++) {
-            host[0].add("rows");
-            var prompt = findAfterLayout(preview, DrawingPrompt.class, null);
-            assertEquals(firstHeading, prompt.getAccessibleContext().getAccessibleName());
-            pick(preview, 7, 2, 4);
-            assertEquals(opposite, prompt.getAccessibleContext().getAccessibleName());
-            pick(preview, 0, 2, 2);
-            assertFalse(session.heightStep());
-            assertNull(find(preview, javax.swing.JPanel.class, "Box height"));
-            if (footprintLevel) {
-              assertEquals(
-                  chooseDefault
-                      ? "Step 3 of 3 · Pick pad level · Add pad · default 3/2"
-                      : "Step 3 of 3 · Pick pad level · Add pad",
-                  prompt.getAccessibleContext().getAccessibleName());
-              if (chooseDefault) {
-                assertTrue(
-                    find(preview, JButton.class, "Add pad at level 3/2 (default)").isEnabled());
-              } else {
-                var finish = find(preview, JButton.class, "Add pad");
-                assertFalse(finish.isEnabled(), "Second corner does not also pick a level");
-                assertTrue(finish.getToolTipText().contains("No ground is loaded"));
-                press(component, KeyEvent.VK_ENTER);
-                assertTrue(prints.isEmpty());
-              }
-              if (chooseTyped) {
-                press(component, KeyEvent.VK_TAB);
-                var field = findAfterLayout(preview, JTextField.class, "Y in blocks");
-                assertNotNull(field);
-                assertNotNull(find(preview, JButton.class, "Set pad level"));
-                field.setText("6");
-                field.postActionEvent();
-              } else if (chooseMouse) {
-                pick(preview, 3, 2, 5);
-                assertEquals(2, session.footprintY(), "The picked level is Y, not X or Z");
-              }
-              String finish =
-                  "Add pad at level " + addedLevel + (chooseDefault ? " (default)" : "");
-              assertTrue(find(preview, JButton.class, finish).isEnabled());
-            } else {
-              assertEquals(opposite, prompt.getAccessibleContext().getAccessibleName());
-              assertTrue(find(preview, JButton.class, "Add pad").isEnabled());
-            }
-            assertTrue(prints.isEmpty(), "Drafting does not write");
-            if (attempt == 0) {
-              press(component, KeyEvent.VK_BACK_SPACE);
-              assertEquals(opposite, prompt.getAccessibleContext().getAccessibleName());
-              pick(preview, 0, 2, 2);
-              if (chooseMouse || chooseTyped)
-                assertFalse(
-                    find(preview, JButton.class, "Add pad").isEnabled(),
-                    "Back clears the picked level");
-              press(component, KeyEvent.VK_ESCAPE);
-              assertTrue(prints.isEmpty());
-              assertNull(session.hostDraft());
-            }
-          }
-          press(component, KeyEvent.VK_ENTER);
-          return;
-        }
-        if (append) host[0].add("rows");
-        else host[0].redraw(id);
-        assertEquals(
-            append ? "Add row" : footprintRedraw ? "Redraw (Pad 2)" : "Redraw (Row 2)",
-            session.hostDraft().title());
-        if (redraw) {
-          if (footprintRedraw) {
-            var prompt = findAfterLayout(view[0], DrawingPrompt.class, null);
-            assertFalse(prompt.getAccessibleContext().getAccessibleDescription().contains("kept"));
-          }
-          pick(view[0], 1, 0, 3);
-          assertEquals(1, session.drawing().size(), "First click reaches the drawing");
-          press(canvas(view[0]), KeyEvent.VK_ENTER);
-          assertTrue(prints.isEmpty(), "Return cannot finish with only one corner");
-          assertNotNull(session.hostDraft());
-          assertTrue(prints.isEmpty());
-          pick(view[0], 7, mode == ViewMode.ELEVATION ? 3 : 0, mode == ViewMode.PLAN ? 2 : 7);
-          assertEquals(2, session.drawing().size(), "Second click drafts the footprint");
-          assertTrue(prints.isEmpty(), "Only the finish action prints");
-          var finishTarget =
-              operation.equals("redraw-side")
-                  ? find(findAfterLayout(view[0], DrawingPrompt.class, null), JButton.class, null)
-                  : canvas(view[0]);
-          press(finishTarget, KeyEvent.VK_ENTER);
-        } else {
-          session.addCell(new Point(1, 2, 3));
-          session.addCell(new Point(7, 8, 9));
-          session.setHeight(8, true);
-          session.commit();
-        }
-      });
+        case DEFAULT -> {}
+        case NONE, KEEP -> throw new AssertionError(scenario);
+      }
+      String finish =
+          "Add pad at level " + scenario.choice.printedLevel() + (defaultLevel ? " (default)" : "");
+      assertTrue(find(preview, JButton.class, finish).isEnabled());
+    }
+
+    private void assertPadNeedsLevel() {
+      var finish = find(preview, JButton.class, "Add pad");
+      assertFalse(finish.isEnabled(), "Second corner does not also pick a level");
+      assertTrue(finish.getToolTipText().contains("No ground is loaded"));
+      press(canvas(preview), KeyEvent.VK_ENTER);
+      assertTrue(prints.isEmpty());
+    }
+
+    private void enterLevel(String label, String value) {
+      var field = findAfterLayout(preview, JTextField.class, "Y in blocks");
+      assertNotNull(field, "expected the Y input for " + label);
+      assertNotNull(find(preview, JButton.class, label));
+      field.setText(value);
+      field.postActionEvent();
+    }
+
+    private void redraw() {
+      var session = panel.session();
+      drawing.redraw(SECOND_ROW);
+      boolean pad = scenario.operation == Operation.REDRAW_PAD;
+      assertEquals(pad ? "Redraw (Pad 2)" : "Redraw (Row 2)", session.hostDraft().title());
+      if (pad) {
+        var prompt = findAfterLayout(preview, DrawingPrompt.class, null);
+        assertFalse(prompt.getAccessibleContext().getAccessibleDescription().contains("kept"));
+      }
+      pick(preview, 1, 0, 3);
+      assertEquals(1, session.drawing().size(), "First click reaches the drawing");
+      press(canvas(preview), KeyEvent.VK_ENTER);
+      assertTrue(prints.isEmpty(), "Return cannot finish with only one corner");
+      assertNotNull(session.hostDraft());
+      pick(
+          preview,
+          7,
+          scenario.mode == ViewMode.ELEVATION ? 3 : 0,
+          scenario.mode == ViewMode.PLAN ? 2 : 7);
+      assertEquals(2, session.drawing().size(), "Second click drafts the footprint");
+      assertTrue(prints.isEmpty(), "Only the finish action prints");
+      var finish =
+          scenario == Scenario.REDRAW_SIDE
+              ? find(findAfterLayout(preview, DrawingPrompt.class, null), JButton.class, null)
+              : canvas(preview);
+      press(finish, KeyEvent.VK_ENTER);
+    }
+
+    private void addBox() {
+      var session = panel.session();
+      drawing.add("rows");
+      assertEquals("Add row", session.hostDraft().title());
+      session.addCell(ADDED_BOX.min());
+      session.addCell(ADDED_BOX.max());
+      session.setHeight(8, true);
+      session.commit();
+    }
+
+    void assertKeptDrawing() throws Exception {
       var outcome =
           assertInstanceOf(WorkspaceEditApplier.Applied.class, applied.get(5, TimeUnit.SECONDS));
       assertEquals(1, prints.size());
       var request = prints.getFirst();
-      if (appendPoints) {
+      assertEquals(SNAPSHOT, request.get("snapshot"));
+      if (scenario.operation == Operation.APPEND_POINTS) {
         assertEquals("points", request.get("member"));
-        var points =
-            new ArrayList<>(
-                List.of(
-                    List.of(2L, 4L, 4L),
-                    List.of(3L, 4L, 7L),
-                    List.of(7L, 4L, 8L),
-                    List.of(4L, 4L, 6L)));
-        if (!closedPoints) points.add(List.of(8L, 4L, 6L));
-        assertEquals(points, request.get("value"));
-        assertEquals(printed, Files.readString(file));
-        assertTrue(outcome.undo().isEmpty());
-        assertEquals(original, Files.readString(file));
-        return;
+        assertEquals(
+            scenario.appendedPoints().stream().map(Point::toJson).toList(), request.get("value"));
+      } else {
+        assertPrintedRows(request);
+        assertRedrawHeightBehavior();
       }
+      assertEquals(design.printed(), Files.readString(file));
+      assertTrue(outcome.undo().isEmpty());
+      assertEquals(design.original(), Files.readString(file));
+      assertTrue(outcome.redo().isEmpty());
+      assertEquals(design.printed(), Files.readString(file));
+    }
+
+    private void assertPrintedRows(Map<String, Object> request) {
       assertEquals("rows", request.get("member"));
-      assertEquals("0".repeat(64), request.get("snapshot"));
       var rows = Json.array(request.get("value"));
-      var old = Map.of("min", List.of(0L, 0L, 0L), "max", List.of(2L, 3L, 4L));
-      var replacement =
-          redraw
-              ? Map.of("min", List.of(1L, 0L, minZ), "max", List.of(7L, 3L, maxZ))
-              : heightOnly
-                  ? Map.of("min", List.of(0L, -1L, 0L), "max", List.of(2L, 4L, 4L))
-                  : footprint
-                      // The new box takes the Y extent of the box already in the list, not the
-                      // site's -4 to 8.
-                      ? Map.of("min", List.of(0L, 0L, 2L), "max", List.of(7L, 3L, 4L))
-                      : Map.of("min", List.of(1L, 2L, 3L), "max", List.of(7L, 8L, 9L));
+      var old = boxPayload(EXISTING_BOX);
       assertEquals(
           Map.of(
               "box", old, "step", "4", "width", "16.5", "shape", "contour", "slope", "1/3", "face",
               "west"),
           rows.getFirst());
-      assertEquals(append ? 3 : 2, rows.size());
+      boolean appended = scenario.appendsRow();
+      assertEquals(appended ? 3 : 2, rows.size());
+      var replacement = boxPayload(scenario.drawnBox());
       assertEquals(
           Map.of(
               "box",
-              append || level ? old : replacement,
+              appended ? old : replacement,
               "step",
-              level ? "6" : "4",
+              scenario.operation == Operation.PICK_LEVEL ? "6" : "4",
               "shape",
               "axis"),
           rows.get(1));
-      if (append) assertEquals(Map.of("box", replacement, "step", addedLevel), rows.getLast());
-      assertEquals(printed, Files.readString(file));
-      if (footprintLevel && append)
+      if (appended) {
+        assertEquals(
+            Map.of("box", replacement, "step", scenario.choice.printedLevel()), rows.getLast());
+      }
+      if (scenario.operation == Operation.ADD_PAD && scenario.hasPadLevelField()) {
         assertEquals(
             "Pad 3 added at level "
-                + addedLevel
+                + scenario.choice.printedLevel()
                 + ". "
-                + org.assemblyengine.studio.actions.Actions.designUndoHint(),
-            reported.get());
-      if (footprintRedraw)
-        SwingUtilities.invokeAndWait(() -> {
-          assertFalse(panel[0].session().hasRedrawHeightOffer());
-          assertNotNull(host[0].changeHeightReason(id));
-        });
-      if (redraw && !footprintRedraw) {
-        SwingUtilities.invokeAndWait(inspector[0]::refresh);
-        refreshed.get(5, TimeUnit.SECONDS);
-        SwingUtilities.invokeAndWait(() -> {
-          var preview = view[0];
-          var component = canvas(preview);
-          var session = panel[0].session();
-          assertTrue(session.hasRedrawHeightOffer());
-          layoutAll(preview);
-          if (mode == ViewMode.PLAN) {
-            var button = find(preview, JButton.class, "Change height");
-            click(preview, button, button.getWidth() / 2, button.getHeight() / 2);
-            layoutAll(preview);
-            var inset = find(preview, javax.swing.JPanel.class, "Box height");
-            dragTopEdge(preview, inset);
-            assertEquals(5, session.drawing().getLast().y());
-          } else {
-            press(component, KeyEvent.VK_H);
-          }
-          press(component, KeyEvent.VK_UP);
-          press(component, KeyEvent.VK_DOWN, InputEvent.SHIFT_DOWN_MASK);
-          assertEquals(newTop, session.drawing().getLast().y());
-          assertEquals(newBottom, session.drawing().getFirst().y());
-          if (mode == ViewMode.PLAN) {
-            layoutAll(preview);
-            var status = find(preview, DrawingPrompt.class, null).getAccessibleContext();
-            assertEquals("Change height (Row 2)", status.getAccessibleName());
-            assertTrue(status.getAccessibleDescription().contains("Box top Y 6"));
-            assertFalse(status.getAccessibleDescription().contains("Viewing layer"));
-            var layer = find(preview, javax.swing.JSlider.class, "Layer Y");
-            assertNotNull(layer);
-            assertEquals(preview.sliceView().layerY(), layer.getValue());
-            press(component, KeyEvent.VK_TAB);
-            var heightField = find(preview, JTextField.class, "Y in blocks");
-            assertNotNull(heightField);
-            assertNotNull(find(preview, JButton.class, "Set height"));
-            heightField.setText(Long.toString(newTop));
-            heightField.postActionEvent();
-            assertEquals(1, prints.size(), "Enter in the field does not finish the drawing");
-          }
-          press(component, KeyEvent.VK_ENTER);
-        });
-        var adjusted =
-            assertInstanceOf(
-                WorkspaceEditApplier.Applied.class, heightApplied.get(5, TimeUnit.SECONDS));
-        assertEquals(2, prints.size());
-        var row = Json.object(Json.array(prints.getLast().get("value")).get(1));
-        assertEquals(
-            Map.of("min", List.of(1L, newBottom, minZ), "max", List.of(7L, newTop, maxZ)),
-            row.get("box"));
-        assertEquals(printed.replace(redrawn, heightChanged), Files.readString(file));
-        assertTrue(adjusted.undo().isEmpty());
-        assertEquals(printed, Files.readString(file));
+                + Actions.designUndoHint(),
+            reported);
       }
-      assertTrue(outcome.undo().isEmpty());
-      assertEquals(original, Files.readString(file));
-      assertTrue(outcome.redo().isEmpty());
-      assertEquals(printed, Files.readString(file));
-    } finally {
-      SwingUtilities.invokeAndWait(() -> {
-        inspector[0].dispose();
-        panel[0].close();
-        view[0].close();
-        actions.close();
-      });
+    }
+
+    private void assertRedrawHeightBehavior() throws Exception {
+      if (scenario.operation == Operation.REDRAW_PAD) {
+        SwingUtilities.invokeAndWait(() -> {
+          assertFalse(panel.session().hasRedrawHeightOffer());
+          assertNotNull(drawing.changeHeightReason(SECOND_ROW));
+        });
+      }
+      if (scenario.operation != Operation.REDRAW_ROW) return;
+      assertEquals(design.printed(), Files.readString(file));
+      SwingUtilities.invokeAndWait(inspector::refresh);
+      refreshed.get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(this::adjustRedrawnHeight);
+      var adjusted =
+          assertInstanceOf(
+              WorkspaceEditApplier.Applied.class, heightApplied.get(5, TimeUnit.SECONDS));
+      assertEquals(2, prints.size());
+      var row = Json.object(Json.array(prints.getLast().get("value")).get(1));
+      assertEquals(boxPayload(scenario.adjustedBox()), row.get("box"));
+      assertEquals(design.afterHeightChange(), Files.readString(file));
+      assertTrue(adjusted.undo().isEmpty());
+    }
+
+    private void adjustRedrawnHeight() {
+      var session = panel.session();
+      assertTrue(session.hasRedrawHeightOffer());
+      layoutAll(preview);
+      if (scenario.mode == ViewMode.PLAN) {
+        var button = find(preview, JButton.class, "Change height");
+        click(preview, button, button.getWidth() / 2, button.getHeight() / 2);
+        layoutAll(preview);
+        dragTopEdge(preview, find(preview, JPanel.class, "Box height"));
+        assertEquals(5, session.drawing().getLast().y());
+      } else {
+        press(canvas(preview), KeyEvent.VK_H);
+      }
+      nudgeBothHeights();
+      var expected = scenario.adjustedBox();
+      assertEquals(expected.max().y(), session.drawing().getLast().y());
+      assertEquals(expected.min().y(), session.drawing().getFirst().y());
+      if (scenario.mode == ViewMode.PLAN) assertHeightControls(expected.max().y());
+      press(canvas(preview), KeyEvent.VK_ENTER);
+    }
+
+    private void nudgeBothHeights() {
+      var component = canvas(preview);
+      press(component, KeyEvent.VK_UP);
+      press(component, KeyEvent.VK_DOWN, InputEvent.SHIFT_DOWN_MASK);
+    }
+
+    private void assertHeightControls(long expectedTop) {
+      layoutAll(preview);
+      var status = find(preview, DrawingPrompt.class, null).getAccessibleContext();
+      assertEquals("Change height (Row 2)", status.getAccessibleName());
+      assertTrue(status.getAccessibleDescription().contains("Box top Y " + expectedTop));
+      assertFalse(status.getAccessibleDescription().contains("Viewing layer"));
+      var layer = find(preview, JSlider.class, "Layer Y");
+      assertNotNull(layer);
+      assertEquals(preview.sliceView().layerY(), layer.getValue());
+      press(canvas(preview), KeyEvent.VK_TAB);
+      enterLevel("Set height", Long.toString(expectedTop));
+      assertEquals(1, prints.size(), "Enter in the field does not finish the drawing");
+    }
+
+    private void appendPoints() {
+      var session = panel.session();
+      var points = new ElementShapes.ShapeId("points", -1, null);
+      assertNull(drawing.addPointReason(points));
+      if (scenario.closedPoints()) {
+        drawing.redraw(points);
+        pick(preview, FIRST_EXTRA_POINT);
+        assertNotNull(session.unavailableReason("commit"), "Redraw needs a new polygon.");
+        press(canvas(preview), KeyEvent.VK_ESCAPE);
+      }
+      drawing.addPoint(points);
+      assertEquals(scenario.closedPoints(), shapes.currentShape().orElseThrow().closed());
+      assertNotNull(session.unavailableReason("commit"));
+      var prompt = findAfterLayout(preview, DrawingPrompt.class, null).getAccessibleContext();
+      assertEquals("Point 4 · Add point after 7, 4, 8", prompt.getAccessibleName());
+      pick(preview, FIRST_EXTRA_POINT);
+      assertEquals("Point 5 · Add point (Points)", prompt.getAccessibleName());
+      assertNull(session.unavailableReason("commit"), "One new point is enough to append.");
+      assertAppendClosure(preview, scenario.closedPoints());
+      pick(preview, SECOND_EXTRA_POINT);
+      assertEquals("Point 6 · Add point (Points)", prompt.getAccessibleName());
+      press(canvas(preview), KeyEvent.VK_BACK_SPACE);
+      assertEquals("Point 5 · Add point (Points)", prompt.getAccessibleName());
+      assertEquals(List.of(FIRST_EXTRA_POINT), session.drawing());
+      press(canvas(preview), KeyEvent.VK_ESCAPE);
+      assertTrue(prints.isEmpty());
+      drawing.addPoint(points);
+      pick(preview, FIRST_EXTRA_POINT);
+      if (!scenario.closedPoints()) pick(preview, SECOND_EXTRA_POINT);
+      assertTrue(prints.isEmpty());
+      press(canvas(preview), KeyEvent.VK_ENTER);
     }
   }
 
-  private static Object withStepLevel(
-      Object response,
-      Object updatedValue,
-      String pointShape,
-      boolean footprint,
-      boolean footprintLevel,
-      boolean chooseDefault) {
+  private static LanguageServer recordLanguage() {
+    var fallback = new UnavailableLanguageServer();
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) ->
+                switch (method.getName()) {
+                  case "state" -> LanguageServer.State.READY;
+                  case "elements" ->
+                      List.of(
+                          new LanguageServer.Element(
+                              "explicit", "terrace", "fixture.records", "valid.ae", 1, 1, null));
+                  default -> method.invoke(fallback, args);
+                });
+  }
+
+  private record DrawingSlice(LevelChoice choice) implements SliceSource {
+    public Optional<Extent> extent() {
+      return Optional.of(new Extent(-2, -4, -2, 12, 8, 12));
+    }
+
+    public int nearest(Plane plane, int middle) {
+      return 2;
+    }
+
+    public Slice slice(Plane plane, int at, int limit) {
+      var point = choice == LevelChoice.MOUSE ? new Point(3, 2, 5) : new Point(0, 2, 2);
+      return new Slice(
+          List.of(
+              new CellRun(
+                  (int) point.x(),
+                  (int) point.y(),
+                  (int) point.z(),
+                  1,
+                  CellRun.Kind.WRITE,
+                  List.of("explicit"),
+                  "minecraft:stone")),
+          false);
+    }
+
+    public void onChange(Runnable listener) {}
+  }
+
+  private record DrawingPrinter(
+      Path file, DesignText design, List<Map<String, Object>> prints, RecordedServe recording)
+      implements ServeChannel {
+    private static final Map<String, Object> RETAINED =
+        Map.of("compile", 1L, "snapshot", SNAPSHOT, "stale", false, "versions", Map.of());
+    private static final Map<String, Object> WHOLE_FILE =
+        Map.of(
+            "start", Map.of("line", 0L, "character", 0L),
+            "end", Map.of("line", 2L, "character", 0L));
+
+    @Override
+    public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+      return switch (method) {
+        case "ae/tool/list" -> CompletableFuture.completedFuture(Map.of("tools", List.of()));
+        case "ae/workspace/settings" ->
+            CompletableFuture.completedFuture(replyWith("groups", List.of()));
+        case "ae/workspace/print" -> CompletableFuture.completedFuture(print(params));
+        case "ae/workspace/members" -> members(params);
+        default -> throw new AssertionError(method);
+      };
+    }
+
+    private CompletableFuture<Object> members(Map<String, Object> params) {
+      // An accepted redraw publishes new rows so the separate height edit starts from them.
+      var updated =
+          design.scenario().redraws() && !prints.isEmpty() ? prints.getLast().get("value") : null;
+      return recording
+          .request("ae/workspace/members", params)
+          .thenApply(reply -> withDrawingFields(reply, updated, design.scenario()));
+    }
+
+    private Map<String, Object> print(Map<String, Object> request) {
+      prints.add(request);
+      var text =
+          switch (prints.size()) {
+            case 1 -> design.printed();
+            case 2 -> design.afterHeightChange();
+            default -> throw new AssertionError("Unexpected print: " + request);
+          };
+      var document = new LinkedHashMap<String, Object>();
+      document.put("uri", file.toUri().toString());
+      document.put("version", null);
+      var edit =
+          Map.of(
+              "documentChanges",
+              List.of(
+                  Map.of(
+                      "textDocument",
+                      document,
+                      "edits",
+                      List.of(Map.of("range", WHOLE_FILE, "newText", text)))));
+      var response = replyWith("text", text);
+      response.put("edit", edit);
+      return response;
+    }
+
+    private static Map<String, Object> replyWith(String key, Object value) {
+      var response = new LinkedHashMap<>(RETAINED);
+      response.put(key, value);
+      return response;
+    }
+
+    @Override
+    public boolean notify(String method, Map<String, Object> params, Object key) {
+      throw new AssertionError(method);
+    }
+
+    @Override
+    public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+      return () -> {};
+    }
+  }
+
+  private static Object withDrawingFields(Object response, Object updatedValue, Scenario scenario) {
     var result = new LinkedHashMap<>(Json.object(response));
     var members =
-        Json.array(result.get("members")).stream()
-            .map(payload -> {
-              var member = new LinkedHashMap<>(Json.object(payload));
-              if ("rows".equals(member.get("name"))) {
-                if (footprint) {
-                  member.put("label", "Pads");
-                  member.put("singular", "Pad");
-                }
-                var fields =
-                    Json.array(member.get("fields")).stream()
-                        .map(raw -> {
-                          var field = new LinkedHashMap<>(Json.object(raw));
-                          if (footprint && "box".equals(field.get("name")))
-                            field.put("footprint", true);
-                          if ("step".equals(field.get("name"))) {
-                            if (!footprint || footprintLevel) {
-                              field.put("coordinate", "y");
-                              field.put("label", footprint ? "Pad level" : "Step level");
-                            }
-                            if (!footprint || !footprintLevel || chooseDefault) {
-                              field.put("presence", "optional");
-                              field.put("default", "3/2");
-                            }
-                          }
-                          return field;
-                        })
-                        .toList();
-                member.put("fields", fields);
-                if (updatedValue != null) member.put("value", updatedValue);
-              }
-              return member;
-            })
-            .toList();
-    var all = new ArrayList<Map<String, Object>>(members);
-    if (pointShape != null) {
-      var range =
-          Map.of(
-              "start", Map.of("line", 1L, "character", 15L),
-              "end", Map.of("line", 1L, "character", 16L));
-      var shape = new LinkedHashMap<String, Object>();
-      shape.put("name", "shape");
-      shape.put("type", "CHOICE");
-      shape.put("presence", "required");
-      shape.put("words", List.of("hill", "ridge"));
-      shape.put("fields", null);
-      shape.put("value", pointShape);
-      shape.put("range", range);
-      all.add(shape);
-      var points = new LinkedHashMap<String, Object>();
-      points.put("name", "points");
-      points.put("type", "POSITIONS");
-      points.put("presence", "required");
-      points.put("words", null);
-      points.put("fields", null);
-      points.put("value", List.of(List.of(2L, 4L, 4L), List.of(3L, 4L, 7L), List.of(7L, 4L, 8L)));
-      points.put("range", range);
-      points.put("closedWhen", Map.of("member", "shape", "words", List.of("hill")));
-      all.add(points);
+        new ArrayList<>(
+            Json.array(result.get("members")).stream()
+                .map(payload -> drawingMember(payload, updatedValue, scenario))
+                .toList());
+    if (scenario.operation == Operation.APPEND_POINTS) {
+      members.addAll(pointMembers(scenario));
     }
-    result.put("members", all);
+    result.put("members", members);
     return result;
+  }
+
+  private static Map<String, Object> drawingMember(
+      Object payload, Object value, Scenario scenario) {
+    var member = new LinkedHashMap<>(Json.object(payload));
+    if (!"rows".equals(member.get("name"))) return member;
+    if (scenario.footprint()) {
+      member.put("label", "Pads");
+      member.put("singular", "Pad");
+    }
+    var fields =
+        Json.array(member.get("fields")).stream().map(raw -> drawingField(raw, scenario)).toList();
+    member.put("fields", fields);
+    if (value != null) member.put("value", value);
+    return member;
+  }
+
+  private static Map<String, Object> drawingField(Object raw, Scenario scenario) {
+    var field = new LinkedHashMap<>(Json.object(raw));
+    if (scenario.footprint() && "box".equals(field.get("name"))) field.put("footprint", true);
+    if (!"step".equals(field.get("name"))) return field;
+    if (!scenario.footprint() || scenario.hasPadLevelField()) {
+      field.put("coordinate", "y");
+      field.put("label", scenario.footprint() ? "Pad level" : "Step level");
+    }
+    if (scenario.choice == LevelChoice.NONE || scenario.choice == LevelChoice.DEFAULT) {
+      field.put("presence", "optional");
+      field.put("default", "3/2");
+    }
+    return field;
+  }
+
+  private static List<Map<String, Object>> pointMembers(Scenario scenario) {
+    var range =
+        Map.of(
+            "start", Map.of("line", 1L, "character", 15L),
+            "end", Map.of("line", 1L, "character", 16L));
+    var shape = new LinkedHashMap<String, Object>();
+    shape.put("name", "shape");
+    shape.put("type", "CHOICE");
+    shape.put("presence", "required");
+    shape.put("words", List.of("hill", "ridge"));
+    shape.put("fields", null);
+    shape.put("value", scenario.pointShape());
+    shape.put("range", range);
+    var points = new LinkedHashMap<String, Object>();
+    points.put("name", "points");
+    points.put("type", "POSITIONS");
+    points.put("presence", "required");
+    points.put("words", null);
+    points.put("fields", null);
+    points.put("value", EXISTING_POINTS.stream().map(Point::toJson).toList());
+    points.put("range", range);
+    points.put("closedWhen", Map.of("member", "shape", "words", List.of("hill")));
+    return List.of(shape, points);
+  }
+
+  private static void pick(View3dPane preview, Point point) {
+    pick(
+        preview,
+        Math.toIntExact(point.x()),
+        Math.toIntExact(point.y()),
+        Math.toIntExact(point.z()));
   }
 
   private static Component canvas(View3dPane preview) {
