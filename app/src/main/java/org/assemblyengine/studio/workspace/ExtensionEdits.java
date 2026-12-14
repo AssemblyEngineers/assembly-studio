@@ -20,6 +20,7 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Proposal.NamedSource;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 
 /// One module's confined local edit requests. Disk snapshots are prepared away from Swing, then
@@ -78,102 +79,125 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
     requireEdt();
     if (closed) throw new IllegalStateException("The extension's edits are closed.");
     Objects.requireNonNull(proposal);
-    if (pending) {
-      notice.accept(new Notice("The extension is still preparing an edit.", null));
+    Notice unavailable = unavailable(toolId);
+    if (unavailable != null) {
+      notice.accept(unavailable);
       return;
     }
-    if (toolId != null && !ownsActiveTool.test(toolId)) {
-      notice.accept(
-          new Notice(
-              "Only the active extension tool can make this edit.",
-              "Extension: " + componentId + "\nTool: " + toolId));
-      return;
-    }
-    if (toolId == null) {
-      var why = proposals.unavailableReason(ProposalController.SAVE_CHECKPOINT);
-      if (why != null) {
-        notice.accept(new Notice(why, null));
-        return;
-      }
-    }
-    var buffers = new LinkedHashMap<Path, EditorPanel.EditBuffer>();
-    var paths = new LinkedHashMap<String, Path>();
+    CapturedDocuments documents;
     try {
-      for (var change : proposal.changes()) {
-        switch (change) {
-          case Replace replace -> capture(replace.file(), paths, buffers);
-          case Create create -> capture(create.file(), paths, buffers);
-          case Delete delete -> capture(delete.file(), paths, buffers);
-          case Rename rename -> {
-            capture(rename.from(), paths, buffers);
-            capture(rename.to(), paths, buffers);
-          }
-        }
-      }
+      documents = captureDocuments(proposal);
     } catch (RuntimeException invalid) {
       refused("prepare", ExtensionCalls.details(invalid));
       return;
     }
     pending = true;
-    var group = toolId == null ? null : editor.joinDrawing();
-    joining = group;
-    long connection = lsp.connectionGeneration();
-    worker.execute(() -> {
-      WorkspaceEdit edit = null;
-      String problem = null;
-      try {
-        edit = prepare(proposal, paths, buffers);
-      } catch (IOException | RuntimeException | LinkageError failed) {
-        problem = ExtensionCalls.details(failed);
+    joining = toolId == null ? null : editor.joinDrawing();
+    var request = new EditRequest(proposal, toolId, joining, lsp.connectionGeneration());
+    worker.execute(() -> prepareInBackground(request, documents));
+  }
+
+  private Notice unavailable(String toolId) {
+    if (pending) return new Notice("The extension is still preparing an edit.", null);
+    if (toolId != null) {
+      return ownsActiveTool.test(toolId)
+          ? null
+          : new Notice(
+              "Only the active extension tool can make this edit.",
+              "Extension: " + componentId + "\nTool: " + toolId);
+    }
+    String reason = proposals.unavailableReason(ProposalController.SAVE_CHECKPOINT);
+    return reason == null ? null : new Notice(reason, null);
+  }
+
+  private record EditRequest(
+      Proposal proposal, String toolId, EditorPanel.DrawingEdit drawing, long connection) {}
+
+  /// Paths and editor buffers are captured in proposal order on the EDT before checking the disk.
+  private record CapturedDocuments(
+      Map<String, Path> paths, Map<Path, EditorPanel.EditBuffer> buffers) {}
+
+  private CapturedDocuments captureDocuments(Proposal proposal) {
+    var buffers = new LinkedHashMap<Path, EditorPanel.EditBuffer>();
+    var paths = new LinkedHashMap<String, Path>();
+    for (var change : proposal.changes()) {
+      switch (change) {
+        case Replace replace -> capture(replace.file(), paths, buffers);
+        case Create create -> capture(create.file(), paths, buffers);
+        case Delete delete -> capture(delete.file(), paths, buffers);
+        case Rename rename -> {
+          capture(rename.from(), paths, buffers);
+          capture(rename.to(), paths, buffers);
+        }
       }
-      var prepared = edit;
-      var failure = problem;
+    }
+    return new CapturedDocuments(paths, buffers);
+  }
+
+  private void prepareInBackground(EditRequest request, CapturedDocuments documents) {
+    WorkspaceEdit edit;
+    try {
+      edit = prepare(request.proposal(), documents.paths(), documents.buffers());
+    } catch (IOException | RuntimeException | LinkageError failed) {
+      String problem = ExtensionCalls.details(failed);
       SwingUtilities.invokeLater(() -> {
         if (closed) return;
-        if (failure != null) {
-          pending = false;
-          releaseDrawing();
-          refused("prepare", failure);
-          return;
-        }
-        boolean connectionChanged = connection != lsp.connectionGeneration();
-        if (connectionChanged
-            || (toolId != null && group == null && !ownsActiveTool.test(toolId))) {
-          pending = false;
-          releaseDrawing();
-          notice.accept(
-              new Notice(
-                  connectionChanged
-                      ? "The engine connection changed before Studio could apply the edit."
-                      : "The active tool changed before Studio could apply the edit.",
-                  null));
-          return;
-        }
-        Consumer<WorkspaceEditApplier.Outcome> done =
-            outcome -> {
-              if (closed) return;
-              pending = false;
-              releaseDrawing();
-              if (outcome instanceof WorkspaceEditApplier.Refused rejected)
-                refused("apply", rejected.message());
-            };
-        try {
-          if (toolId == null)
-            proposals.reviewExtension(
-                new org.assemblyengine.studio.proposal.Proposal.NamedSource(
-                    proposal.title(), JobPreviews.name(componentId)),
-                prepared,
-                () -> !closed,
-                done);
-          else if (group != null) group.apply(prepared, done);
-          else applyDesignEdit.accept(prepared, done);
-        } catch (RuntimeException | LinkageError failed) {
-          pending = false;
-          releaseDrawing();
-          refused("apply", ExtensionCalls.details(failed));
-        }
+        finishRequest();
+        refused("prepare", problem);
       });
-    });
+      return;
+    }
+    SwingUtilities.invokeLater(() -> applyPrepared(request, edit));
+  }
+
+  private String invalidationReason(EditRequest request) {
+    if (request.connection() != lsp.connectionGeneration())
+      return "The engine connection changed before Studio could apply the edit.";
+    // A joined drawing can finish before preparation returns. Its reservation still owns the edit.
+    if (request.toolId() != null
+        && request.drawing() == null
+        && !ownsActiveTool.test(request.toolId()))
+      return "The active tool changed before Studio could apply the edit.";
+    return null;
+  }
+
+  private void applyPrepared(EditRequest request, WorkspaceEdit edit) {
+    if (closed) return;
+    String changed = invalidationReason(request);
+    if (changed != null) {
+      finishRequest();
+      notice.accept(new Notice(changed, null));
+      return;
+    }
+    Consumer<WorkspaceEditApplier.Outcome> done = this::applied;
+    try {
+      if (request.toolId() == null) {
+        proposals.reviewExtension(
+            new NamedSource(request.proposal().title(), JobPreviews.name(componentId)),
+            edit,
+            () -> !closed,
+            done);
+      } else if (request.drawing() != null) {
+        request.drawing().apply(edit, done);
+      } else {
+        applyDesignEdit.accept(edit, done);
+      }
+    } catch (RuntimeException | LinkageError failed) {
+      finishRequest();
+      refused("apply", ExtensionCalls.details(failed));
+    }
+  }
+
+  private void applied(WorkspaceEditApplier.Outcome outcome) {
+    if (closed) return;
+    finishRequest();
+    if (outcome instanceof WorkspaceEditApplier.Refused rejected)
+      refused("apply", rejected.message());
+  }
+
+  private void finishRequest() {
+    pending = false;
+    releaseDrawing();
   }
 
   private void capture(

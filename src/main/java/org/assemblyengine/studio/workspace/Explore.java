@@ -7,6 +7,10 @@ import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Point;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -27,7 +31,13 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
 final class Explore extends StudioPanel {
-  private record Entry(String group, String id, String name, String icon, String purpose) {}
+  private record Entry(String group, String id, String name, String icon, String purpose) {
+    boolean matches(String query) {
+      return (group + " " + name + " " + purpose + " " + id)
+          .toLowerCase(Locale.ROOT)
+          .contains(query);
+    }
+  }
 
   private static final List<Entry> BUILTINS =
       List.of(
@@ -261,73 +271,82 @@ final class Explore extends StudioPanel {
     var rows = new ArrayList<Component>();
     String group = null;
     for (var entry : catalog) {
-      if (!(entry.group + " " + entry.name + " " + entry.purpose + " " + entry.id)
-          .toLowerCase(Locale.ROOT)
-          .contains(query)) continue;
-      if (!entry.group.equals(group)) {
-        group = entry.group;
+      if (!entry.matches(query)) continue;
+      if (!entry.group().equals(group)) {
+        group = entry.group();
         var heading = Ui.title(Html.literal(group));
         heading.setBorder(Ui.pad(px("space-12"), px("space-8"), 0, 0));
         rows.add(heading);
       }
-      var button = StudioKit.command(owner, entry.id, entry.name, entry.icon);
-      button.setHorizontalAlignment(SwingConstants.LEADING);
-      button.putClientProperty("FlatLaf.style", "disabledText: $Label.foreground");
-      var why = Prose.small("", "text-muted");
-      why.setName(entry.id + ".reason");
-      why.setBorder(
-          BorderFactory.createCompoundBorder(
-              Ui.pad(0, px("space-8"), px("space-6"), px("space-8")),
-              BorderFactory.createCompoundBorder(
-                  Ui.line(0, px("stroke-hairline"), 0, 0), Ui.pad(0, px("space-6"), 0, 0))));
-      var result = new Result(button, why);
-      result.refresh();
-      buttons.add(result);
-      rows.add(button);
-      if (!entry.purpose.isBlank()) {
-        var detail = StudioKit.copy(entry.purpose);
-        detail.setName(entry.id + ".description");
-        Runnable pointer =
-            () ->
-                detail.setCursor(
-                    Cursor.getPredefinedCursor(
-                        button.isEnabled() ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
-        pointer.run();
-        button.addPropertyChangeListener("enabled", event -> pointer.run());
-        detail.addMouseListener(
-            new java.awt.event.MouseAdapter() {
-              @Override
-              public void mouseEntered(java.awt.event.MouseEvent event) {
-                if (button.isEnabled()) button.getModel().setRollover(true);
-              }
-
-              @Override
-              public void mouseExited(java.awt.event.MouseEvent event) {
-                button.getModel().setRollover(false);
-              }
-
-              @Override
-              public void mouseClicked(java.awt.event.MouseEvent event) {
-                if (event.getClickCount() == 1
-                    && SwingUtilities.isLeftMouseButton(event)
-                    && detail.getSelectedText() == null
-                    && button.isEnabled()) button.doClick(0);
-              }
-            });
-        detail.setBorder(Ui.pad(0, px("space-8"), px("space-4"), px("space-8")));
-        rows.add(detail);
-      }
-      rows.add(why);
+      addResult(entry, rows);
     }
     if (rows.isEmpty())
       rows.add(StudioKit.copy("No matching tools. Try a different name or open Find action."));
+    showResults(rows);
+    updateDrawing();
+  }
+
+  private void addResult(Entry entry, List<Component> rows) {
+    var button = StudioKit.command(owner, entry.id(), entry.name(), entry.icon());
+    button.setHorizontalAlignment(SwingConstants.LEADING);
+    button.putClientProperty("FlatLaf.style", "disabledText: $Label.foreground");
+    var why = Prose.small("", "text-muted");
+    why.setName(entry.id() + ".reason");
+    why.setBorder(
+        BorderFactory.createCompoundBorder(
+            Ui.pad(0, px("space-8"), px("space-6"), px("space-8")),
+            BorderFactory.createCompoundBorder(
+                Ui.line(0, px("stroke-hairline"), 0, 0), Ui.pad(0, px("space-6"), 0, 0))));
+    var result = new Result(button, why);
+    result.refresh();
+    buttons.add(result);
+    rows.add(button);
+    if (!entry.purpose().isBlank()) rows.add(description(entry, button));
+    rows.add(why);
+  }
+
+  private static Prose description(Entry entry, StudioKit.Command button) {
+    var detail = StudioKit.copy(entry.purpose());
+    detail.setName(entry.id() + ".description");
+    Runnable pointer =
+        () ->
+            detail.setCursor(
+                Cursor.getPredefinedCursor(
+                    button.isEnabled() ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+    pointer.run();
+    button.addPropertyChangeListener("enabled", event -> pointer.run());
+    detail.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mouseEntered(MouseEvent event) {
+            if (button.isEnabled()) button.getModel().setRollover(true);
+          }
+
+          @Override
+          public void mouseExited(MouseEvent event) {
+            button.getModel().setRollover(false);
+          }
+
+          @Override
+          public void mouseClicked(MouseEvent event) {
+            if (event.getClickCount() == 1
+                && SwingUtilities.isLeftMouseButton(event)
+                && detail.getSelectedText() == null
+                && button.isEnabled()) button.doClick(0);
+          }
+        });
+    detail.setBorder(Ui.pad(0, px("space-8"), px("space-4"), px("space-8")));
+    return detail;
+  }
+
+  private void showResults(List<Component> rows) {
     results.removeAll();
     var column = Ui.stack(px("space-2"), rows.toArray(Component[]::new));
     int margin = px("space-8");
     column.addComponentListener(
-        new java.awt.event.ComponentAdapter() {
+        new ComponentAdapter() {
           @Override
-          public void componentResized(java.awt.event.ComponentEvent event) {
+          public void componentResized(ComponentEvent event) {
             int width = column.getWidth() - 2 * margin;
             if (width <= 0) return;
             for (var item : rows) if (item instanceof Prose prose) prose.setWidthHint(width);
@@ -339,7 +358,6 @@ final class Explore extends StudioPanel {
     results.revalidate();
     results.repaint();
     scroll.getViewport().setViewPosition(new Point());
-    updateDrawing();
   }
 
   void focusSearch() {

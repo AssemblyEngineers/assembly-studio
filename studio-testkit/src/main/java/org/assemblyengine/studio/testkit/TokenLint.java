@@ -6,6 +6,7 @@ import com.sun.source.tree.CompilationUnitTree;
 import com.sun.source.tree.LiteralTree;
 import com.sun.source.tree.MethodInvocationTree;
 import com.sun.source.tree.NewClassTree;
+import com.sun.source.tree.Tree;
 import com.sun.source.tree.VariableTree;
 import com.sun.source.util.JavacTask;
 import com.sun.source.util.TreePathScanner;
@@ -17,6 +18,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.function.Consumer;
+import javax.tools.Diagnostic;
 import javax.tools.DiagnosticCollector;
 import javax.tools.JavaFileObject;
 import javax.tools.SimpleJavaFileObject;
@@ -76,119 +81,167 @@ public final class TokenLint {
               compiler.getTask(
                   null, manager, diagnostics, List.of("-proc:none"), null, List.of(input));
       CompilationUnitTree unit = task.parse().iterator().next();
-      var errors = new ArrayList<String>();
-      for (var diagnostic : diagnostics.getDiagnostics()) {
-        if (diagnostic.getKind() == javax.tools.Diagnostic.Kind.ERROR) {
-          errors.add(
-              name
-                  + ":"
-                  + diagnostic.getLineNumber()
-                  + ": "
-                  + diagnostic.getMessage(java.util.Locale.ROOT));
-        }
+      var errors = parseErrors(name, diagnostics);
+      new TokenScanner(name, unit, Trees.instance(task), errors).scan(unit, null);
+      return List.copyOf(errors);
+    }
+  }
+
+  private static List<String> parseErrors(
+      String name, DiagnosticCollector<JavaFileObject> diagnostics) {
+    var errors = new ArrayList<String>();
+    for (var diagnostic : diagnostics.getDiagnostics()) {
+      if (diagnostic.getKind() == Diagnostic.Kind.ERROR) {
+        errors.add(
+            name + ":" + diagnostic.getLineNumber() + ": " + diagnostic.getMessage(Locale.ROOT));
       }
-      var trees = Trees.instance(task);
-      boolean awtColor =
+    }
+    return errors;
+  }
+
+  /// Collect receiver names before checking calls so a field declared later is still recognized.
+  private static Set<String> tokenReceivers(CompilationUnitTree unit) {
+    var names = new HashSet<String>();
+    new TreePathScanner<Void, Void>() {
+      @Override
+      public Void visitVariable(VariableTree node, Void unused) {
+        String type = node.getType() == null ? "" : node.getType().toString();
+        String initializer = String.valueOf(node.getInitializer());
+        if (type.equals("Tokens")
+            || type.equals("org.assemblyengine.studio.api.Tokens")
+            || type.equals("var") && initializer.endsWith(".tokens()"))
+          names.add(node.getName().toString());
+        return super.visitVariable(node, unused);
+      }
+    }.scan(unit, null);
+    return names;
+  }
+
+  private static final class TokenScanner extends TreePathScanner<Void, Void> {
+    private static final String THEME_PACKAGE = "org.assemblyengine.studio.theme.";
+
+    private final String name;
+    private final CompilationUnitTree unit;
+    private final Trees trees;
+    private final List<String> errors;
+    private final boolean awtColor;
+    private final boolean staticTheme;
+    private final Set<String> tokenReceivers;
+
+    private TokenScanner(String name, CompilationUnitTree unit, Trees trees, List<String> errors) {
+      this.name = name;
+      this.unit = unit;
+      this.trees = trees;
+      this.errors = errors;
+      awtColor =
           unit.getImports().stream()
-              .anyMatch(i ->
-                  i.getQualifiedIdentifier().toString().equals("java.awt.Color")
-                      || i.getQualifiedIdentifier().toString().equals("java.awt.*"));
-      boolean staticTheme =
+              .map(i -> i.getQualifiedIdentifier().toString())
+              .anyMatch(i -> i.equals("java.awt.Color") || i.equals("java.awt.*"));
+      staticTheme =
           unit.getImports().stream()
               .anyMatch(i ->
                   i.isStatic()
                       && i.getQualifiedIdentifier()
                           .toString()
-                          .startsWith("org.assemblyengine.studio.theme.StudioTheme."));
-      var tokenReceivers = new HashSet<String>();
-      new TreePathScanner<Void, Void>() {
-        @Override
-        public Void visitVariable(VariableTree node, Void unused) {
-          String type = node.getType() == null ? "" : node.getType().toString();
-          String initializer = String.valueOf(node.getInitializer());
-          if (type.equals("Tokens")
-              || type.equals("org.assemblyengine.studio.api.Tokens")
-              || type.equals("var") && initializer.endsWith(".tokens()"))
-            tokenReceivers.add(node.getName().toString());
-          return super.visitVariable(node, unused);
-        }
-      }.scan(unit, null);
-      new TreePathScanner<Void, Void>() {
-        private void error(com.sun.source.tree.Tree tree, String message) {
-          long position = trees.getSourcePositions().getStartPosition(unit, tree);
-          errors.add(name + ":" + unit.getLineMap().getLineNumber(position) + ": " + message);
-        }
+                          .startsWith(THEME_PACKAGE + "StudioTheme."));
+      tokenReceivers = tokenReceivers(unit);
+    }
 
-        @Override
-        public Void visitNewClass(NewClassTree node, Void unused) {
-          String type = node.getIdentifier().toString();
-          if ((type.equals("java.awt.Color") || awtColor && type.equals("Color"))
-              && node.getArguments().stream().anyMatch(arg -> arg instanceof LiteralTree))
-            error(node, "literal color: use a color token");
-          return super.visitNewClass(node, unused);
-        }
+    @Override
+    public Void visitNewClass(NewClassTree node, Void unused) {
+      String type = node.getIdentifier().toString();
+      if ((type.equals("java.awt.Color") || awtColor && type.equals("Color"))
+          && node.getArguments().stream().anyMatch(arg -> arg instanceof LiteralTree))
+        error(node, "literal color: use a color token");
+      return super.visitNewClass(node, unused);
+    }
 
-        @Override
-        public Void visitMethodInvocation(MethodInvocationTree node, Void unused) {
-          String method = node.getMethodSelect().toString();
-          if (method.startsWith("org.assemblyengine.studio.theme.StudioTheme."))
-            method = method.substring("org.assemblyengine.studio.theme.".length());
-          else if (staticTheme && !method.contains(".")) method = "StudioTheme." + method;
-          if ((method.equals("Color.decode") && awtColor || method.equals("java.awt.Color.decode"))
-              && !node.getArguments().isEmpty()
-              && node.getArguments().getFirst() instanceof LiteralTree)
-            error(node, "literal color: use a color token");
-          String helper = method;
-          int dot = method.lastIndexOf('.');
-          if (dot >= 0
-              && (tokenReceivers.contains(method.substring(0, dot))
-                  || method.substring(0, dot).endsWith(".tokens()")))
-            helper = "Tokens." + method.substring(dot + 1);
-          if (!node.getArguments().isEmpty()
-              && node.getArguments().getLast() instanceof LiteralTree literal) {
-            if (literal.getValue() instanceof Number
-                && List.of(
-                        "StudioTheme.ui",
-                        "StudioTheme.mono",
-                        "StudioTheme.px",
-                        "Tokens.size",
-                        "Tokens.type")
-                    .contains(helper)) {
-              error(
-                  node,
-                  "literal "
-                      + (helper.endsWith("size") || helper.endsWith("px") ? "pixel" : "font")
-                      + " size: use a token");
-            }
-            String kind =
-                switch (helper) {
-                  case "StudioTheme.px", "Tokens.size" -> "pixel";
-                  case "StudioTheme.font", "Tokens.type" -> "type";
-                  case "StudioTheme.color",
-                      "StudioTheme.hex",
-                      "StudioTheme.fg",
-                      "StudioTheme.bg",
-                      "Tokens.color" ->
-                      "color";
-                  default -> "";
-                };
-            if (!kind.isEmpty() && literal.getValue() instanceof String token) {
-              try {
-                switch (kind) {
-                  case "pixel" -> CATALOG.size(token);
-                  case "type" -> CATALOG.type(token);
-                  case "color" -> CATALOG.color(token);
-                  default -> throw new AssertionError(kind);
-                }
-              } catch (IllegalArgumentException | NullPointerException e) {
-                error(node, "unknown " + kind + " token: " + token);
-              }
-            }
-          }
-          return super.visitMethodInvocation(node, unused);
+    @Override
+    public Void visitMethodInvocation(MethodInvocationTree node, Void unused) {
+      String method = methodName(node.getMethodSelect().toString());
+      var arguments = node.getArguments();
+      if (!arguments.isEmpty()) {
+        if (isColorDecode(method) && arguments.getFirst() instanceof LiteralTree)
+          error(node, "literal color: use a color token");
+        if (arguments.getLast() instanceof LiteralTree literal) {
+          String problem = tokenProblem(tokenHelper(method), literal.getValue());
+          if (problem != null) error(node, problem);
         }
-      }.scan(unit, null);
-      return List.copyOf(errors);
+      }
+      return super.visitMethodInvocation(node, unused);
+    }
+
+    private String methodName(String method) {
+      if (method.startsWith(THEME_PACKAGE + "StudioTheme."))
+        return method.substring(THEME_PACKAGE.length());
+      if (staticTheme && !method.contains(".")) return "StudioTheme." + method;
+      return method;
+    }
+
+    private boolean isColorDecode(String method) {
+      return method.equals("java.awt.Color.decode") || awtColor && method.equals("Color.decode");
+    }
+
+    private String tokenHelper(String method) {
+      int dot = method.lastIndexOf('.');
+      if (dot < 0) return method;
+      String receiver = method.substring(0, dot);
+      if (tokenReceivers.contains(receiver) || receiver.endsWith(".tokens()"))
+        return "Tokens." + method.substring(dot + 1);
+      return method;
+    }
+
+    private void error(Tree tree, String message) {
+      long position = trees.getSourcePositions().getStartPosition(unit, tree);
+      errors.add(name + ":" + unit.getLineMap().getLineNumber(position) + ": " + message);
+    }
+  }
+
+  private static String tokenProblem(String helper, Object value) {
+    if (value instanceof Number) {
+      return switch (helper) {
+        case "StudioTheme.px", "Tokens.size" -> "literal pixel size: use a token";
+        case "StudioTheme.ui", "StudioTheme.mono", "Tokens.type" ->
+            "literal font size: use a token";
+        default -> null;
+      };
+    }
+    if (!(value instanceof String token)) return null;
+    var kind =
+        switch (helper) {
+          case "StudioTheme.px", "Tokens.size" -> TokenKind.PIXEL;
+          case "StudioTheme.font", "Tokens.type" -> TokenKind.TYPE;
+          case "StudioTheme.color",
+              "StudioTheme.hex",
+              "StudioTheme.fg",
+              "StudioTheme.bg",
+              "Tokens.color" ->
+              TokenKind.COLOR;
+          default -> null;
+        };
+    return kind == null ? null : kind.problem(token);
+  }
+
+  private enum TokenKind {
+    PIXEL("pixel", CATALOG::size),
+    TYPE("type", CATALOG::type),
+    COLOR("color", CATALOG::color);
+
+    private final String name;
+    private final Consumer<String> lookup;
+
+    TokenKind(String name, Consumer<String> lookup) {
+      this.name = name;
+      this.lookup = lookup;
+    }
+
+    String problem(String token) {
+      try {
+        lookup.accept(token);
+        return null;
+      } catch (IllegalArgumentException | NullPointerException failure) {
+        return "unknown " + name + " token: " + token;
+      }
     }
   }
 }

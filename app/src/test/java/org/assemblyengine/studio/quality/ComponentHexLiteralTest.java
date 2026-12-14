@@ -56,12 +56,6 @@ class ComponentHexLiteralTest {
           entry(
               "contracts/ServersFile.java",
               Set.of("if (c < 0x20) out.append(String.format(\"\\\\u%04x\", (int) c));")),
-          entry(
-              "extensions/LockedModules.java",
-              Set.of(
-                  "if (zip.getInt(offset) == 0x06054b50 && offset + 22 + u16(zip, offset + 20) == bytes.length) {",
-                  "if (position < 0 || (long) position + 46 > end || zip.getInt(position) != 0x02014b50) {",
-                  "|| zip.getInt((int) local) != 0x04034b50)")),
           entry("findings/Findings.java", Set.of("} else if (c < 0x20) {")),
           entry("json/Json.java", Set.of("if (c < 0x20) {")),
           entry("serve/TileReader.java", Set.of("return buffer[at] & 0xff;")),

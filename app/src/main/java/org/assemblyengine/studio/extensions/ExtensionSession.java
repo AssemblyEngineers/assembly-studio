@@ -12,6 +12,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
@@ -85,7 +86,9 @@ public final class ExtensionSession implements AutoCloseable {
   public CompletableFuture<List<RememberedDecision>> rememberedDecisions() {
     edt();
     var active =
-        loaded.stream().map(Loaded::fingerprint).collect(java.util.stream.Collectors.toSet());
+        loaded.stream()
+            .map(module -> module.runtime().identity().fingerprint())
+            .collect(Collectors.toSet());
     return CompletableFuture.supplyAsync(
         () ->
             consent.remembered().stream()
@@ -121,23 +124,21 @@ public final class ExtensionSession implements AutoCloseable {
   /// The started modules and their live, application-owned contribution contexts.
   public List<LoadedModule> loadedModules() {
     edt();
-    return loaded.stream()
-        .map(module -> new LoadedModule(module.name(), module.fingerprint(), module.context()))
-        .toList();
+    return loaded.stream().map(Loaded::view).toList();
   }
 
   /// Identifies a started module without exposing its class loader or implementation to UI
   /// adapters.
   public record LoadedModule(String name, String fingerprint, ModuleContext context) {}
 
-  private record Loaded(
-      String name,
-      String fingerprint,
-      StudioModule module,
-      ModuleContext context,
-      ModuleClassLoader loader,
-      ExtensionWatchdog.Identity identity,
-      AutoCloseable reporter) {}
+  private record ModuleRuntime(
+      ModuleClassLoader loader, ExtensionWatchdog.Identity identity, AutoCloseable reporter) {}
+
+  private record Loaded(ModuleRuntime runtime, StudioModule module, ModuleContext context) {
+    LoadedModule view() {
+      return new LoadedModule(runtime.identity().name(), runtime.identity().fingerprint(), context);
+    }
+  }
 
   private void readAndWatch() {
     boolean prepared = false;
@@ -233,6 +234,28 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private void load(LockedModules.Module prepared) {
+    ModuleRuntime runtime = registerRuntime(prepared);
+    ModuleContext context = null;
+    Loaded candidate = null;
+    try {
+      context = host.createContext(prepared.name());
+      Class<? extends StudioModule> entry =
+          Class.forName(prepared.entry(), true, runtime.loader()).asSubclass(StudioModule.class);
+      candidate = new Loaded(runtime, entry.getConstructor().newInstance(), context);
+      if (!startModule(candidate)) {
+        stop(candidate);
+        return;
+      }
+      host.started(candidate.view());
+      loaded.add(candidate);
+    } catch (Throwable failure) {
+      ExtensionCalls.report(prepared.name(), "Studio module construction", failure);
+      if (candidate == null) discardConstruction(runtime, context);
+      else stop(candidate);
+    }
+  }
+
+  private ModuleRuntime registerRuntime(LockedModules.Module prepared) {
     ModuleClassLoader loader = new ModuleClassLoader(prepared.entries());
     var identity =
         new ExtensionWatchdog.Identity(
@@ -242,80 +265,44 @@ public final class ExtensionSession implements AutoCloseable {
             prepared.entries().keySet().stream()
                 .filter(name -> name.endsWith(".class"))
                 .map(name -> name.substring(0, name.length() - 6).replace('/', '.'))
-                .collect(java.util.stream.Collectors.toUnmodifiableSet()));
+                .collect(Collectors.toUnmodifiableSet()));
+    // Attribute failures and stalls before running class initializers or module code.
     watchdog.add(identity);
     ExtensionCalls.loaded(identity);
-    AutoCloseable reporter = ExtensionCalls.listen(prepared.name(), notice);
-    ModuleContext context = null;
-    StudioModule module = null;
-    try {
-      context = host.createContext(prepared.name());
-      Class<? extends StudioModule> entry =
-          Class.forName(prepared.entry(), true, loader).asSubclass(StudioModule.class);
-      module = entry.getConstructor().newInstance();
-      ModuleContext startedContext = context;
-      StudioModule startedModule = module;
-      boolean startedSuccessfully =
-          ExtensionCalls.call(
-              prepared.name(),
-              "Studio module startup",
-              () -> {
-                startedModule.start(startedContext);
-                return true;
-              },
-              () -> false);
-      if (!startedSuccessfully) {
-        stop(
-            new Loaded(
-                prepared.name(),
-                prepared.fingerprint(),
-                module,
-                context,
-                loader,
-                identity,
-                reporter));
-        return;
-      }
-      host.started(new LoadedModule(prepared.name(), prepared.fingerprint(), context));
-      loaded.add(
-          new Loaded(
-              prepared.name(),
-              prepared.fingerprint(),
-              module,
-              context,
-              loader,
-              identity,
-              reporter));
-    } catch (Throwable failure) {
-      ExtensionCalls.report(prepared.name(), "Studio module construction", failure);
-      if (module != null)
-        stop(
-            new Loaded(
-                prepared.name(),
-                prepared.fingerprint(),
-                module,
-                context,
-                loader,
-                identity,
-                reporter));
-      else {
-        if (context != null)
-          ExtensionCalls.run(prepared.name(), "Extension cleanup", context::close);
-        loader.close();
-        watchdog.remove(identity);
-        ExtensionCalls.unloaded(identity);
-        ExtensionCalls.run(
-            prepared.name(),
-            "Reporter cleanup",
-            () -> {
-              try {
-                reporter.close();
-              } catch (Exception problem) {
-                throw new IllegalStateException(problem);
-              }
-            });
-      }
-    }
+    return new ModuleRuntime(loader, identity, ExtensionCalls.listen(prepared.name(), notice));
+  }
+
+  private static boolean startModule(Loaded candidate) {
+    return ExtensionCalls.call(
+        candidate.runtime().identity().name(),
+        "Studio module startup",
+        () -> {
+          candidate.module().start(candidate.context());
+          return true;
+        },
+        () -> false);
+  }
+
+  private void discardConstruction(ModuleRuntime runtime, ModuleContext context) {
+    String name = runtime.identity().name();
+    if (context != null) ExtensionCalls.run(name, "Extension cleanup", context::close);
+    unregisterRuntime(runtime);
+    ExtensionCalls.run(
+        name,
+        "Reporter cleanup",
+        () -> {
+          try {
+            runtime.reporter().close();
+          } catch (Exception problem) {
+            throw new IllegalStateException(problem);
+          }
+        });
+  }
+
+  private void unregisterRuntime(ModuleRuntime runtime) {
+    runtime.loader().close();
+    watchdog.remove(runtime.identity());
+    ExtensionCalls.unloaded(runtime.identity());
   }
 
   private void lockChanged() {
@@ -346,23 +333,20 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private void stop(Loaded module) {
-    ExtensionCalls.run(
-        module.name(),
-        "Contribution removal",
-        () ->
-            host.stopped(new LoadedModule(module.name(), module.fingerprint(), module.context())));
+    ModuleRuntime runtime = module.runtime();
+    String name = runtime.identity().name();
+    // Remove registry entries before shutdown, while the context can still release its resources.
+    ExtensionCalls.run(name, "Contribution removal", () -> host.stopped(module.view()));
     try {
-      ExtensionCalls.run(module.name(), "Studio module shutdown", module.module()::close);
-      ExtensionCalls.run(module.name(), "Extension cleanup", module.context()::close);
+      ExtensionCalls.run(name, "Studio module shutdown", module.module()::close);
+      ExtensionCalls.run(name, "Extension cleanup", module.context()::close);
     } finally {
-      module.loader().close();
-      watchdog.remove(module.identity());
-      ExtensionCalls.unloaded(module.identity());
+      unregisterRuntime(runtime);
       ExtensionCalls.call(
-          module.name(),
+          name,
           "Reporter cleanup",
           () -> {
-            module.reporter().close();
+            runtime.reporter().close();
             return null;
           },
           () -> null);

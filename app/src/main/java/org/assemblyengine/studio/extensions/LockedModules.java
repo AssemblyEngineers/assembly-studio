@@ -25,6 +25,7 @@ import java.util.jar.Manifest;
 import java.util.zip.CRC32;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
+import java.util.zip.ZipEntry;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 import org.assemblyengine.studio.json.Json;
@@ -190,102 +191,164 @@ final class LockedModules {
     // Follow the central directory so a truncated stream of local headers cannot lead ZIP readers
     // to choose different Studio parts.
     ByteBuffer zip = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
-    int end = -1;
-    for (int offset = bytes.length - 22; offset >= Math.max(0, bytes.length - 65_557); offset--) {
-      if (zip.getInt(offset) == 0x06054b50 && offset + 22 + u16(zip, offset + 20) == bytes.length) {
-        end = offset;
-        break;
-      }
-    }
-    if (end < 0
-        || u16(zip, end + 4) != 0
-        || u16(zip, end + 6) != 0
-        || u16(zip, end + 8) != u16(zip, end + 10)) throw new IOException("Invalid jar directory");
-    long centralOffset = u32(zip, end + 16);
-    if (centralOffset + u32(zip, end + 12) != end)
-      throw new IOException("Invalid jar directory bounds");
-    int position = (int) centralOffset;
+    JarDirectory directory = JarDirectory.read(zip);
+    int position = directory.start();
     Map<String, byte[]> entries = new HashMap<>();
     Set<String> classes = new HashSet<>();
     long total = 0;
-    byte[] extra = new byte[1];
-    for (int index = 0; index < u16(zip, end + 10); index++) {
-      if (position < 0 || (long) position + 46 > end || zip.getInt(position) != 0x02014b50) {
-        throw new IOException("Invalid jar central header");
-      }
-      int nameLength = u16(zip, position + 28);
-      long next =
-          (long) position + 46 + nameLength + u16(zip, position + 30) + u16(zip, position + 32);
-      long length = u32(zip, position + 24);
-      long compressed = u32(zip, position + 20);
-      int method = u16(zip, position + 10);
-      long local = u32(zip, position + 42);
-      total += length;
-      if (next > end
-          || total > MAX_CONTENT
-          || (u16(zip, position + 8) & 1) != 0
-          || (method != 0 && method != 8)
-          || local + 30 > centralOffset
-          || zip.getInt((int) local) != 0x04034b50)
-        throw new IOException("Invalid or oversized jar entry");
-      int localOffset = (int) local;
-      int localNameLength = u16(zip, localOffset + 26);
-      long data = local + 30 + localNameLength + u16(zip, localOffset + 28);
-      if (data + compressed > centralOffset
-          || localNameLength != nameLength
-          || !Arrays.equals(
-              bytes,
-              position + 46,
-              position + 46 + nameLength,
-              bytes,
-              localOffset + 30,
-              localOffset + 30 + localNameLength)) {
-        throw new IOException("Jar local and central entries disagree");
-      }
-      String name = utf8(Arrays.copyOfRange(bytes, position + 46, position + 46 + nameLength));
+    for (int index = 0; index < directory.count(); index++) {
+      JarEntry entry = JarEntry.read(zip, directory, position, total);
+      String name = entry.name();
       if (entries.containsKey(name)) throw new IOException("Duplicate jar entry " + name);
       if (name.endsWith(".class")
           && !name.startsWith("META-INF/")
           && !classes.add(name.substring(0, name.length() - 6).replace('/', '.'))) {
         throw new IOException("Duplicate jar class " + name);
       }
-      byte[] content;
-      if (method == 0) {
-        if (compressed != length) throw new IOException("Invalid stored jar entry");
-        content = Arrays.copyOfRange(bytes, (int) data, (int) (data + length));
-      } else {
-        content = new byte[(int) length];
-        Inflater inflater = new Inflater(true);
-        try {
-          inflater.setInput(bytes, (int) data, (int) compressed);
-          int written = 0;
-          while (written < content.length && !inflater.finished()) {
-            int count = inflater.inflate(content, written, content.length - written);
-            if (count == 0) throw new IOException("Incomplete deflated jar entry");
-            written += count;
-          }
-          if (inflater.inflate(extra) != 0
-              || written != content.length
-              || !inflater.finished()
-              || inflater.getRemaining() != 0) {
-            throw new IOException("Invalid deflated jar entry length");
-          }
-        } catch (DataFormatException failure) {
-          throw new IOException("Invalid deflated jar entry", failure);
-        } finally {
-          inflater.end();
-        }
-      }
-      CRC32 crc = new CRC32();
-      crc.update(content);
-      if (crc.getValue() != u32(zip, position + 16))
-        throw new IOException("Jar entry CRC does not match");
-      entries.put(name, content);
-      position = (int) next;
+      entries.put(name, entry.content(bytes));
+      total += entry.length();
+      position = entry.next();
     }
-    if (position != end || entries.isEmpty())
+    if (position != directory.end() || entries.isEmpty())
       throw new IOException("Invalid or empty jar directory");
     return entries;
+  }
+
+  private record JarDirectory(int start, int end, int count) {
+    private static final int DISK_NUMBER = 4;
+    private static final int DIRECTORY_DISK = 6;
+    private static final int MAX_COMMENT_SIZE = 65_535;
+
+    static JarDirectory read(ByteBuffer zip) throws IOException {
+      int end = findEnd(zip);
+      if (end < 0
+          || u16(zip, end + DISK_NUMBER) != 0
+          || u16(zip, end + DIRECTORY_DISK) != 0
+          || u16(zip, end + ZipEntry.ENDSUB) != u16(zip, end + ZipEntry.ENDTOT)) {
+        throw new IOException("Invalid jar directory");
+      }
+      long start = u32(zip, end + ZipEntry.ENDOFF);
+      if (start + u32(zip, end + ZipEntry.ENDSIZ) != end)
+        throw new IOException("Invalid jar directory bounds");
+      return new JarDirectory((int) start, end, u16(zip, end + ZipEntry.ENDTOT));
+    }
+
+    private static int findEnd(ByteBuffer zip) {
+      int last = zip.limit() - ZipEntry.ENDHDR;
+      for (int offset = last; offset >= Math.max(0, last - MAX_COMMENT_SIZE); offset--) {
+        if (zip.getInt(offset) == ZipEntry.ENDSIG
+            && offset + u16(zip, offset + ZipEntry.ENDCOM) == last) return offset;
+      }
+      return -1;
+    }
+  }
+
+  /// Entry offsets and lengths have been bounded against the central directory and size budget.
+  private record JarEntry(
+      String name, int next, int data, int length, int compressed, int method, long checksum) {
+
+    static JarEntry read(ByteBuffer zip, JarDirectory directory, int position, long total)
+        throws IOException {
+      if (position < 0
+          || (long) position + ZipEntry.CENHDR > directory.end()
+          || zip.getInt(position) != ZipEntry.CENSIG) {
+        throw new IOException("Invalid jar central header");
+      }
+      int nameLength = u16(zip, position + ZipEntry.CENNAM);
+      int nameOffset = position + ZipEntry.CENHDR;
+      long next =
+          (long) nameOffset
+              + nameLength
+              + u16(zip, position + ZipEntry.CENEXT)
+              + u16(zip, position + ZipEntry.CENCOM);
+      long length = u32(zip, position + ZipEntry.CENLEN);
+      long compressed = u32(zip, position + ZipEntry.CENSIZ);
+      int method = u16(zip, position + ZipEntry.CENHOW);
+      long local = u32(zip, position + ZipEntry.CENOFF);
+      if (next > directory.end()
+          || total + length > MAX_CONTENT
+          || (u16(zip, position + ZipEntry.CENFLG) & 1) != 0
+          || (method != ZipEntry.STORED && method != ZipEntry.DEFLATED)
+          || local + ZipEntry.LOCHDR > directory.start()
+          || zip.getInt((int) local) != ZipEntry.LOCSIG) {
+        throw new IOException("Invalid or oversized jar entry");
+      }
+      int data =
+          dataOffset(zip, directory.start(), (int) local, compressed, nameOffset, nameLength);
+      String name = utf8(Arrays.copyOfRange(zip.array(), nameOffset, nameOffset + nameLength));
+      return new JarEntry(
+          name,
+          (int) next,
+          data,
+          (int) length,
+          (int) compressed,
+          method,
+          u32(zip, position + ZipEntry.CENCRC));
+    }
+
+    private static int dataOffset(
+        ByteBuffer zip,
+        int centralStart,
+        int local,
+        long compressed,
+        int nameOffset,
+        int nameLength)
+        throws IOException {
+      int localNameOffset = local + ZipEntry.LOCHDR;
+      int localNameLength = u16(zip, local + ZipEntry.LOCNAM);
+      long data = (long) localNameOffset + localNameLength + u16(zip, local + ZipEntry.LOCEXT);
+      byte[] bytes = zip.array();
+      if (data + compressed > centralStart
+          || localNameLength != nameLength
+          || !Arrays.equals(
+              bytes,
+              nameOffset,
+              nameOffset + nameLength,
+              bytes,
+              localNameOffset,
+              localNameOffset + localNameLength)) {
+        throw new IOException("Jar local and central entries disagree");
+      }
+      return (int) data;
+    }
+
+    byte[] content(byte[] bytes) throws IOException {
+      byte[] content = method == ZipEntry.STORED ? stored(bytes) : inflated(bytes);
+      CRC32 crc = new CRC32();
+      crc.update(content);
+      if (crc.getValue() != checksum) throw new IOException("Jar entry CRC does not match");
+      return content;
+    }
+
+    private byte[] stored(byte[] bytes) throws IOException {
+      if (compressed != length) throw new IOException("Invalid stored jar entry");
+      return Arrays.copyOfRange(bytes, data, data + length);
+    }
+
+    private byte[] inflated(byte[] bytes) throws IOException {
+      byte[] content = new byte[length];
+      Inflater inflater = new Inflater(true);
+      try {
+        inflater.setInput(bytes, data, compressed);
+        int written = 0;
+        while (written < content.length && !inflater.finished()) {
+          int count = inflater.inflate(content, written, content.length - written);
+          if (count == 0) throw new IOException("Incomplete deflated jar entry");
+          written += count;
+        }
+        if (inflater.inflate(new byte[1]) != 0
+            || written != content.length
+            || !inflater.finished()
+            || inflater.getRemaining() != 0) {
+          throw new IOException("Invalid deflated jar entry length");
+        }
+        return content;
+      } catch (DataFormatException failure) {
+        throw new IOException("Invalid deflated jar entry", failure);
+      } finally {
+        inflater.end();
+      }
+    }
   }
 
   private static int u16(ByteBuffer bytes, int offset) {

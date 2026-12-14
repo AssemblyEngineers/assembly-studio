@@ -1,13 +1,17 @@
 package org.assemblyengine.studio.actions;
 
+import java.awt.BorderLayout;
 import java.awt.Desktop;
 import java.awt.GraphicsEnvironment;
+import java.awt.HeadlessException;
+import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
 import java.io.IOException;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
+import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -44,117 +48,145 @@ final class DocumentationPanel {
     note.setName(componentPrefix + "Limitation");
     form.full(note);
 
-    var status = Ui.small("Choose a document to open it in your browser.", "text-secondary");
-    status.setName(componentPrefix + "Status");
-    status.setHorizontalAlignment(SwingConstants.LEADING);
-    status.getAccessibleContext().setAccessibleName("Documentation link status");
-    form.full(status);
-    var errorDetails = new StudioPanel(new java.awt.BorderLayout());
-    errorDetails.setOpaque(false);
-    errorDetails.setVisible(false);
-    form.full(errorDetails);
-
-    var paths = new ArrayList<Prose>(sources.size());
-    var showLinks = new JCheckBox("Show exact links");
-    showLinks.setOpaque(false);
-    Runnable updateLinks =
-        () -> {
-          for (var path : paths) path.setVisible(showLinks.isSelected());
-          scaffold.fit();
-        };
-    showLinks.addActionListener(event -> updateLinks.run());
-    Runnable revealLinks =
-        () -> {
-          showLinks.setSelected(true);
-          updateLinks.run();
-        };
-    for (var source : sources) {
-      var path = Prose.mono(source.uri().toString(), "text-primary");
-      path.setName(componentPrefix + "Link");
-      path.getAccessibleContext().setAccessibleName(source.title() + " URL");
-      path.setVisible(false);
-      paths.add(path);
-
-      var copy = Buttons.secondary("Copy link", Buttons.Height.COMPACT);
-      copy.setName(componentPrefix + "CopyLink");
-      copy.putClientProperty("studio.actionId", "edit.copy");
-      copy.setToolTipText(source.uri().toString());
-      copy.getAccessibleContext().setAccessibleName("Copy link to " + source.title());
-      copy.addActionListener(event -> {
-        try {
-          if (GraphicsEnvironment.isHeadless()) throw new java.awt.HeadlessException();
-          var clipboard = java.awt.Toolkit.getDefaultToolkit().getSystemClipboard();
-          clipboard.setContents(new StringSelection(source.uri().toString()), null);
-          showDetails(errorDetails, componentPrefix, null);
-          status.setText(source.title() + " link copied.");
-        } catch (IllegalStateException | java.awt.HeadlessException | SecurityException error) {
-          revealLinks.run();
-          path.selectAll();
-          path.requestFocusInWindow();
-          status.setText("Could not copy the link. The exact link is selected below.");
-          showDetails(errorDetails, componentPrefix, error);
-        }
-      });
-      var open = Buttons.secondary(source.title(), Buttons.Height.COMPACT);
-      open.setName(componentPrefix + "OpenLink");
-      open.getAccessibleContext().setAccessibleName("Open " + source.title() + " in browser");
-      open.addActionListener(event -> {
-        open.setEnabled(false);
-        showDetails(errorDetails, componentPrefix, null);
-        status.setText("Opening " + source.title() + " in the browser…");
-        new SwingWorker<Void, Void>() {
-          @Override
-          protected Void doInBackground() throws Exception {
-            browser.open(source.uri());
-            return null;
-          }
-
-          @Override
-          protected void done() {
-            var owner = SwingUtilities.getWindowAncestor(status);
-            if (owner != null && !owner.isDisplayable()) return;
-            open.setEnabled(true);
-            try {
-              get();
-              showDetails(errorDetails, componentPrefix, null);
-              status.setText("Opened " + source.title() + " in the browser.");
-            } catch (InterruptedException error) {
-              Thread.currentThread().interrupt();
-              showBrowserFailure(status, revealLinks, copy);
-              showDetails(errorDetails, componentPrefix, error);
-            } catch (ExecutionException error) {
-              showBrowserFailure(status, revealLinks, copy);
-              showDetails(errorDetails, componentPrefix, error.getCause());
-            }
-          }
-        }.execute();
-      });
-      form.full(FormLayout.inline(Ui.row(0, open), copy));
-      form.full(path);
-    }
-    form.full(showLinks);
+    new DocumentLinks(scaffold, componentPrefix, browser).appendTo(form, sources);
     form.getAccessibleContext().setAccessibleName(accessibleName);
     scaffold.body(form);
     return scaffold;
   }
 
-  private static void showBrowserFailure(
-      JLabel status, Runnable revealLinks, javax.swing.JButton copy) {
-    revealLinks.run();
-    status.setText("Could not open the browser.");
-    copy.requestFocusInWindow();
-  }
+  /// Each source has its own open button and URL, while the dialog shares status and recovery.
+  private static final class DocumentLinks {
+    private final DialogScaffold scaffold;
+    private final String prefix;
+    private final Browser browser;
+    private final JLabel status =
+        Ui.small("Choose a document to open it in your browser.", "text-secondary");
+    private final JPanel errorDetails = new StudioPanel(new BorderLayout());
+    private final List<Prose> paths = new ArrayList<>();
+    private final JCheckBox showLinks = new JCheckBox("Show exact links");
 
-  private static void showDetails(JPanel holder, String prefix, Throwable problem) {
-    holder.removeAll();
-    if (problem != null) {
-      var message = problem.getMessage();
-      holder.add(
-          ProblemDetails.disclosure(
-              prefix + "Problem", message == null ? problem.toString() : message));
+    private DocumentLinks(DialogScaffold scaffold, String prefix, Browser browser) {
+      this.scaffold = scaffold;
+      this.prefix = prefix;
+      this.browser = browser;
+      status.setName(prefix + "Status");
+      status.setHorizontalAlignment(SwingConstants.LEADING);
+      status.getAccessibleContext().setAccessibleName("Documentation link status");
+      errorDetails.setOpaque(false);
+      errorDetails.setVisible(false);
+      showLinks.setOpaque(false);
+      showLinks.addActionListener(event -> updateLinks());
     }
-    holder.setVisible(problem != null);
-    DialogScaffold.refit(holder);
+
+    private void appendTo(FormLayout.Form form, List<Source> sources) {
+      form.full(status);
+      form.full(errorDetails);
+      for (var source : sources) {
+        var path = exactLink(source);
+        var copy = copyButton(source, path);
+        var open = Buttons.secondary(source.title(), Buttons.Height.COMPACT);
+        open.setName(prefix + "OpenLink");
+        open.getAccessibleContext().setAccessibleName("Open " + source.title() + " in browser");
+        open.addActionListener(event -> open(source, open, copy));
+        form.full(FormLayout.inline(Ui.row(0, open), copy));
+        form.full(path);
+      }
+      form.full(showLinks);
+    }
+
+    private Prose exactLink(Source source) {
+      var path = Prose.mono(source.uri().toString(), "text-primary");
+      path.setName(prefix + "Link");
+      path.getAccessibleContext().setAccessibleName(source.title() + " URL");
+      path.setVisible(false);
+      paths.add(path);
+      return path;
+    }
+
+    private void updateLinks() {
+      for (var path : paths) path.setVisible(showLinks.isSelected());
+      scaffold.fit();
+    }
+
+    private void revealLinks() {
+      showLinks.setSelected(true);
+      updateLinks();
+    }
+
+    private JButton copyButton(Source source, Prose path) {
+      var copy = Buttons.secondary("Copy link", Buttons.Height.COMPACT);
+      copy.setName(prefix + "CopyLink");
+      copy.putClientProperty("studio.actionId", "edit.copy");
+      copy.setToolTipText(source.uri().toString());
+      copy.getAccessibleContext().setAccessibleName("Copy link to " + source.title());
+      copy.addActionListener(event -> copyLink(source, path));
+      return copy;
+    }
+
+    private void copyLink(Source source, Prose path) {
+      try {
+        if (GraphicsEnvironment.isHeadless()) throw new HeadlessException();
+        var clipboard = Toolkit.getDefaultToolkit().getSystemClipboard();
+        clipboard.setContents(new StringSelection(source.uri().toString()), null);
+        showDetails(null);
+        status.setText(source.title() + " link copied.");
+      } catch (IllegalStateException | HeadlessException | SecurityException error) {
+        revealLinks();
+        path.selectAll();
+        path.requestFocusInWindow();
+        status.setText("Could not copy the link. The exact link is selected below.");
+        showDetails(error);
+      }
+    }
+
+    private void open(Source source, JButton open, JButton copy) {
+      open.setEnabled(false);
+      showDetails(null);
+      status.setText("Opening " + source.title() + " in the browser…");
+      new SwingWorker<Void, Void>() {
+        @Override
+        protected Void doInBackground() throws Exception {
+          browser.open(source.uri());
+          return null;
+        }
+
+        @Override
+        protected void done() {
+          var owner = SwingUtilities.getWindowAncestor(status);
+          if (owner != null && !owner.isDisplayable()) return;
+          open.setEnabled(true);
+          try {
+            get();
+            showDetails(null);
+            status.setText("Opened " + source.title() + " in the browser.");
+          } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            showBrowserFailure(copy, error);
+          } catch (ExecutionException error) {
+            showBrowserFailure(copy, error.getCause());
+          }
+        }
+      }.execute();
+    }
+
+    private void showBrowserFailure(JButton copy, Throwable problem) {
+      revealLinks();
+      status.setText("Could not open the browser.");
+      copy.requestFocusInWindow();
+      showDetails(problem);
+    }
+
+    private void showDetails(Throwable problem) {
+      errorDetails.removeAll();
+      if (problem != null) {
+        var message = problem.getMessage();
+        errorDetails.add(
+            ProblemDetails.disclosure(
+                prefix + "Problem", message == null ? problem.toString() : message));
+      }
+      errorDetails.setVisible(problem != null);
+      DialogScaffold.refit(errorDetails);
+    }
   }
 
   static void openInBrowser(URI uri) throws IOException {

@@ -499,36 +499,41 @@ public final class Actions {
   }
 
   static void register(Map<String, StudioAction> actions, StudioAction action) {
-    if (action.worldEffect() == StudioAction.WorldEffect.MUTATES_WORLD
-        && (action.mac() != null || action.other() != null)) {
-      throw new IllegalStateException("a world-mutating action has no key: " + action.id());
-    }
-    if ((action.id().startsWith(SERVER_PREFIX) || action.id().startsWith("servers."))
-        && (action.mac() != null || action.other() != null)) {
-      throw new IllegalStateException("a command that reaches a server has no key: " + action.id());
-    }
+    validateShortcutPolicy(action);
     if (actions.containsKey(action.id())) {
       throw new IllegalStateException("duplicate action id: " + action.id());
     }
     var mac = parseKeyStroke(action.mac(), action.id());
     var other = parseKeyStroke(action.other(), action.id());
     for (var registered : actions.values()) {
-      if (mac != null
-          && (mac.equals(parseKeyStroke(registered.mac(), registered.id()))
-              || registered.id().equals(PALETTE)
-                  && mac.equals(parseKeyStroke(MAC_PALETTE_ALTERNATE, PALETTE)))) {
+      if (usesKeystroke(mac, registered.id(), registered.mac(), MAC_PALETTE_ALTERNATE)) {
         throw new IllegalStateException(
             "duplicate macOS keystroke for " + action.id() + " and " + registered.id());
       }
-      if (other != null
-          && (other.equals(parseKeyStroke(registered.other(), registered.id()))
-              || registered.id().equals(PALETTE)
-                  && other.equals(parseKeyStroke(OTHER_PALETTE_ALTERNATE, PALETTE)))) {
+      if (usesKeystroke(other, registered.id(), registered.other(), OTHER_PALETTE_ALTERNATE)) {
         throw new IllegalStateException(
             "duplicate non-macOS keystroke for " + action.id() + " and " + registered.id());
       }
     }
     actions.put(action.id(), action);
+  }
+
+  private static void validateShortcutPolicy(StudioAction action) {
+    if (action.mac() == null && action.other() == null) return;
+    if (action.worldEffect() == StudioAction.WorldEffect.MUTATES_WORLD) {
+      throw new IllegalStateException("a world-mutating action has no key: " + action.id());
+    }
+    if (action.id().startsWith(SERVER_PREFIX) || action.id().startsWith("servers.")) {
+      throw new IllegalStateException("a command that reaches a server has no key: " + action.id());
+    }
+  }
+
+  private static boolean usesKeystroke(
+      KeyStroke key, String registeredId, String primary, String paletteAlternate) {
+    return key != null
+        && (key.equals(parseKeyStroke(primary, registeredId))
+            || registeredId.equals(PALETTE)
+                && key.equals(parseKeyStroke(paletteAlternate, PALETTE)));
   }
 
   static List<KeyStroke> shortcuts(StudioAction action) {

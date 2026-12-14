@@ -8,7 +8,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
@@ -32,12 +31,12 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
-import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.View3dPane;
 
 /// Keeps extension navigation on the same selection and camera as the workspace's built-in UI.
 final class ExtensionWorkspace implements AutoCloseable {
-  private final List<Consumer<Workspace.CameraPlace>> cameraListeners = new ArrayList<>();
+  private final ExtensionCamera camera;
+  private final View3dPane view;
   private final ExtensionSession session;
   private final Map<String, ExtensionJobs> jobs = new LinkedHashMap<>();
   private final ExtensionPresentation presentation;
@@ -62,163 +61,137 @@ final class ExtensionWorkspace implements AutoCloseable {
     this.owner = owner;
     this.language = lsp;
     this.selection = selection;
-    View3dPane view = owner.view3dPane();
+    view = owner.view3dPane();
     presentation = new ExtensionPresentation(owner, selection, lsp);
     var selected = selection.forExtension(lsp);
-    Workspace.Camera camera =
-        new Workspace.Camera() {
-          @Override
-          public Workspace.CameraPlace current() {
-            return place(view.camera());
-          }
-
-          @Override
-          public Registration listen(Consumer<Workspace.CameraPlace> listener) {
-            cameraListeners.add(listener);
-            return () -> cameraListeners.remove(listener);
-          }
-
-          @Override
-          public void requestMove(Workspace.CameraPlace requested) {
-            Workspace.Point eye = requested.eye();
-            Workspace.Point target = requested.target();
-            if (!finite(eye) || !finite(target))
-              throw new IllegalArgumentException("Camera coordinates must be finite");
-            double dx = eye.x() - target.x();
-            double dy = eye.y() - target.y();
-            double dz = eye.z() - target.z();
-            double distance = Math.hypot(Math.hypot(dx, dz), dy);
-            if (!Double.isFinite(distance) || distance == 0)
-              throw new IllegalArgumentException(
-                  "Camera eye and target must be distinct finite positions");
-            view.moveTo(
-                new Camera(
-                    target.x(),
-                    target.y(),
-                    target.z(),
-                    Math.atan2(dx, -dz),
-                    Math.asin(dy / distance),
-                    distance));
-          }
-        };
-    view.onCameraChange(next -> {
-      if (!cameraListeners.isEmpty()) {
-        Workspace.CameraPlace place = place(next);
-        for (var listener : List.copyOf(cameraListeners)) listener.accept(place);
-      }
-    });
+    camera = new ExtensionCamera(view);
     session =
         new ExtensionSession(
             site,
             preferencesDirectory,
-            new ExtensionSession.Host() {
-              @Override
-              public ModuleContext createContext(String componentId) {
-                var job =
-                    new ExtensionJobs(
-                        componentId,
-                        lsp,
-                        owner.editorPanel(),
-                        owner.runLog(),
-                        owner.proposals().previews(),
-                        owner::status,
-                        problem -> jobNotice(componentId, problem),
-                        owner.proposals()::offerJob,
-                        owner::refreshExtensionAvailability);
-                var edit =
-                    new ExtensionEdits(
-                        componentId,
-                        site,
-                        lsp,
-                        owner.editorPanel(),
-                        owner.proposals(),
-                        owner::applyDesignEdit,
-                        toolId -> owner.ownsActiveTool(componentId, toolId),
-                        ExtensionWorkspace.this::report);
-                jobs.put(componentId, job);
-                var services =
-                    new ModuleContext.Services(
-                        componentId,
-                        lsp,
-                        owner.editorPanel()::openDesignText,
-                        new Jobs() {
-                          @Override
-                          public OwnedJob start(Request request) {
-                            if (busy()) {
-                              var sentence =
-                                  "An extension already has a solve in progress for this site.";
-                              jobNotice(componentId, new Notice(sentence, null));
-                              throw new ExtensionCalls.Refusal(sentence);
-                            }
-                            return owner.startExtensionJob(job, request);
-                          }
-
-                          @Override
-                          public Optional<StopAge> latestStop(String element) {
-                            return job.latestStop(element);
-                          }
-                        },
-                        edit,
-                        tool -> owner.registerAuthoringTool(componentId, tool),
-                        owner.proposals()::registerCheckpointStore,
-                        owner::appliedReceipt,
-                        owner::openExtensionReceipt,
-                        request ->
-                            view.pickElement(
-                                pickPromptLead(request.prompt()),
-                                name ->
-                                    referenceByName(name, lsp)
-                                        .map(request.accepts()::test)
-                                        .orElse(false),
-                                name ->
-                                    referenceByName(name, lsp)
-                                        .filter(request.accepts())
-                                        .ifPresentOrElse(request.picked(), request.cancelled()),
-                                request.cancelled()),
-                        tool -> shapeToolUnavailable(tool, selected, lsp),
-                        tool -> {
-                          if (shapeToolUnavailable(tool, selected, lsp).isEmpty())
-                            owner.startShapeTool(tool.member());
-                        },
-                        () -> {
-                          try {
-                            edit.close();
-                          } finally {
-                            jobNotice(componentId, null);
-                            job.close();
-                            jobs.remove(componentId);
-                            owner.refreshExtensionAvailability();
-                          }
-                        });
-                return new ModuleContext(
-                    site, selected, camera, services, ExtensionWorkspace.this::report);
-              }
-
-              @Override
-              public void started(ExtensionSession.LoadedModule module) {
-                presentation.mount(module.name(), module.context());
-              }
-
-              @Override
-              public void stopped(ExtensionSession.LoadedModule module) {
-                presentation.unmount(module.name());
-              }
-
-              @Override
-              public void loadNotices(List<Notice> notices) {
-                showLoadNotices(notices);
-              }
-            },
+            new ModuleHost(site, selected),
             (name, fingerprint) -> ask(owner, name, fingerprint),
             this::report,
             problem -> showLoadNotices(List.of(problem)));
     session.recoveryCopies(EditorPanel::allRecoverySnapshots);
-    unsubscribe =
-        lsp.onChange(() ->
-            SwingUtilities.invokeLater(() -> {
-              if (closed) return;
-              List.copyOf(jobs.values()).forEach(ExtensionJobs::connectionChanged);
-            }));
+    unsubscribe = lsp.onChange(() -> SwingUtilities.invokeLater(this::connectionChanged));
+  }
+
+  private void connectionChanged() {
+    if (closed) return;
+    List.copyOf(jobs.values()).forEach(ExtensionJobs::connectionChanged);
+  }
+
+  /// Each context owns the jobs, edits and registrations for its component.
+  private final class ModuleHost implements ExtensionSession.Host {
+    private final Path site;
+    private final Workspace.Selection selected;
+
+    private ModuleHost(Path site, Workspace.Selection selected) {
+      this.site = site;
+      this.selected = selected;
+    }
+
+    @Override
+    public ModuleContext createContext(String componentId) {
+      var job =
+          new ExtensionJobs(
+              componentId,
+              language,
+              owner.editorPanel(),
+              owner.runLog(),
+              owner.proposals().previews(),
+              owner::status,
+              problem -> jobNotice(componentId, problem),
+              owner.proposals()::offerJob,
+              owner::refreshExtensionAvailability);
+      var edit =
+          new ExtensionEdits(
+              componentId,
+              site,
+              language,
+              owner.editorPanel(),
+              owner.proposals(),
+              owner::applyDesignEdit,
+              toolId -> owner.ownsActiveTool(componentId, toolId),
+              ExtensionWorkspace.this::report);
+      jobs.put(componentId, job);
+      var services =
+          new ModuleContext.Services(
+              componentId,
+              language,
+              owner.editorPanel()::openDesignText,
+              moduleJobs(componentId, job),
+              edit,
+              tool -> owner.registerAuthoringTool(componentId, tool),
+              owner.proposals()::registerCheckpointStore,
+              owner::appliedReceipt,
+              owner::openExtensionReceipt,
+              ExtensionWorkspace.this::pickElement,
+              tool -> shapeToolUnavailable(tool, selected, language),
+              tool -> {
+                if (shapeToolUnavailable(tool, selected, language).isEmpty())
+                  owner.startShapeTool(tool.member());
+              },
+              () -> closeServices(componentId, job, edit));
+      return new ModuleContext(site, selected, camera, services, ExtensionWorkspace.this::report);
+    }
+
+    @Override
+    public void started(ExtensionSession.LoadedModule module) {
+      presentation.mount(module.name(), module.context());
+    }
+
+    @Override
+    public void stopped(ExtensionSession.LoadedModule module) {
+      presentation.unmount(module.name());
+    }
+
+    @Override
+    public void loadNotices(List<Notice> notices) {
+      showLoadNotices(notices);
+    }
+  }
+
+  private Jobs moduleJobs(String componentId, ExtensionJobs job) {
+    return new Jobs() {
+      @Override
+      public OwnedJob start(Request request) {
+        if (busy()) {
+          var sentence = "An extension already has a solve in progress for this site.";
+          jobNotice(componentId, new Notice(sentence, null));
+          throw new ExtensionCalls.Refusal(sentence);
+        }
+        return owner.startExtensionJob(job, request);
+      }
+
+      @Override
+      public Optional<StopAge> latestStop(String element) {
+        return job.latestStop(element);
+      }
+    };
+  }
+
+  private Registration pickElement(Controls.PickRequest request) {
+    return view.pickElement(
+        pickPromptLead(request.prompt()),
+        name -> referenceByName(name, language).map(request.accepts()::test).orElse(false),
+        name ->
+            referenceByName(name, language)
+                .filter(request.accepts())
+                .ifPresentOrElse(request.picked(), request.cancelled()),
+        request.cancelled());
+  }
+
+  private void closeServices(String componentId, ExtensionJobs job, ExtensionEdits edit) {
+    try {
+      edit.close();
+    } finally {
+      jobNotice(componentId, null);
+      job.close();
+      jobs.remove(componentId);
+      owner.refreshExtensionAvailability();
+    }
   }
 
   static Optional<String> shapeToolUnavailable(
@@ -408,18 +381,12 @@ final class ExtensionWorkspace implements AutoCloseable {
 
   String missingSolveReason(boolean solve) {
     if (selection.current() != null && !owner.solveElementLoading()) loadSolvers();
-    LanguageServer.Element selected = null;
-    for (var element : language.elements()) {
-      if (element.name().equals(selection.current())
-          && (selection.file() == null || selection.file().toString().equals(element.path()))) {
-        selected = element;
-        break;
-      }
-    }
+    String current = selection.current();
+    var selected = selectedElement(current);
     return missingSolveReason(
         owner.solveEngineReady(),
         owner.solveEngineStarting(),
-        selection.current(),
+        current,
         selected,
         solvers,
         owner.solveElementLoading(),
@@ -486,58 +453,71 @@ final class ExtensionWorkspace implements AutoCloseable {
 
   Optional<Contributions.SolveStatus> solveStatus() {
     String current = selection.current();
-    LanguageServer.Element selected = null;
-    if (current != null) {
-      for (var element : language.elements()) {
-        if (current.equals(element.name())
-            && (selection.file() == null || selection.file().toString().equals(element.path()))) {
-          selected = element;
-          break;
-        }
-      }
-    }
+    var selected = selectedElement(current);
     var job = selected == null ? null : jobs.get(selected.component());
     var state = selected == null ? null : elementState(selected, current, job);
-    if (job != null && job.presentationFailed()) {
+    if (presentationFailed(job)) {
       var standing = state == null ? null : state.runStanding();
       presentation.fallbackSolveState(selected.component(), standing);
-      return standing == null
-          ? Optional.empty()
-          : Optional.of(
-              new Contributions.SolveStatus(
-                  current, standing, Optional.empty(), Optional.empty(), Optional.empty()));
+      return hostSolveStatus(current, standing);
     }
     presentation.fallbackSolveState(null, null);
     // A source that does not compile keeps the run widget in the toolbar, disabled, so Solve never
     // vanishes; the module cannot report on an element the engine could not bind.
     if (state != null && state.standing() == DesignState.Standing.BROKEN_SOURCE)
-      return Optional.of(
-          new Contributions.SolveStatus(
-              current, state.runStanding(), Optional.empty(), Optional.empty(), Optional.empty()));
+      return hostSolveStatus(current, state.runStanding());
+    return reportedSolveStatus(state);
+  }
+
+  private LanguageServer.Element selectedElement(String name) {
+    if (name == null) return null;
+    Path file = selection.file();
+    for (var element : language.elements()) {
+      if (name.equals(element.name()) && (file == null || file.toString().equals(element.path())))
+        return element;
+    }
+    return null;
+  }
+
+  private static boolean presentationFailed(ExtensionJobs jobs) {
+    return jobs != null && jobs.presentationFailed();
+  }
+
+  private static Optional<Contributions.SolveStatus> hostSolveStatus(
+      String element, Contributions.SolveStanding standing) {
+    if (standing == null) return Optional.empty();
+    return Optional.of(
+        new Contributions.SolveStatus(
+            element, standing, Optional.empty(), Optional.empty(), Optional.empty()));
+  }
+
+  private Optional<Contributions.SolveStatus> reportedSolveStatus(DesignState state) {
+    // The first report in session load order owns this toolbar slot.
     for (var module : session.loadedModules()) {
-      var moduleJobs = jobs.get(module.name());
-      if (moduleJobs != null && moduleJobs.presentationFailed()) continue;
+      if (presentationFailed(jobs.get(module.name()))) continue;
       var reported = module.context().solveStatus();
-      if (reported.isEmpty()) continue;
-      var status = reported.orElseThrow();
-      String component = module.name();
-      var detail = status.detailAction().map(id -> ModuleContext.actionId(component, id));
-      if (detail.isEmpty()
-          && status.state() == Contributions.SolveStanding.STOPPED
-          && owner.unavailableReason(DesignMessagePanel.DETAILS) == null)
-        detail = Optional.of(DesignMessagePanel.DETAILS);
-      var undo = status.undoAction().map(id -> ModuleContext.actionId(component, id));
-      if (undo.isEmpty() && owner.unavailableReason(ProposalController.UNDO_ACCEPT) == null)
-        undo = Optional.of(ProposalController.UNDO_ACCEPT);
-      return Optional.of(
-          new Contributions.SolveStatus(
-              status.element(),
-              standing(status, state),
-              status.solveAction().map(id -> ModuleContext.actionId(component, id)),
-              detail,
-              undo));
+      if (reported.isPresent())
+        return Optional.of(withHostActions(module.name(), reported.orElseThrow(), state));
     }
     return Optional.empty();
+  }
+
+  private Contributions.SolveStatus withHostActions(
+      String component, Contributions.SolveStatus status, DesignState state) {
+    var detail = status.detailAction().map(id -> ModuleContext.actionId(component, id));
+    if (detail.isEmpty()
+        && status.state() == Contributions.SolveStanding.STOPPED
+        && owner.unavailableReason(DesignMessagePanel.DETAILS) == null)
+      detail = Optional.of(DesignMessagePanel.DETAILS);
+    var undo = status.undoAction().map(id -> ModuleContext.actionId(component, id));
+    if (undo.isEmpty() && owner.unavailableReason(ProposalController.UNDO_ACCEPT) == null)
+      undo = Optional.of(ProposalController.UNDO_ACCEPT);
+    return new Contributions.SolveStatus(
+        status.element(),
+        standing(status, state),
+        status.solveAction().map(id -> ModuleContext.actionId(component, id)),
+        detail,
+        undo);
   }
 
   /// The standing the host works out from the engine's findings and the members' solve states. A
@@ -638,7 +618,7 @@ final class ExtensionWorkspace implements AutoCloseable {
     unsubscribe.run();
     session.close();
     presentation.close();
-    cameraListeners.clear();
+    camera.close();
   }
 
   private static boolean ask(Component owner, String name, String fingerprint) {
@@ -679,16 +659,5 @@ final class ExtensionWorkspace implements AutoCloseable {
             .cancelByDefault();
     scaffold.primary("Load module");
     return scaffold;
-  }
-
-  private static Workspace.CameraPlace place(Camera camera) {
-    double[] eye = camera.eye();
-    return new Workspace.CameraPlace(
-        new Workspace.Point(eye[0], eye[1], eye[2]),
-        new Workspace.Point(camera.x(), camera.y(), camera.z()));
-  }
-
-  private static boolean finite(Workspace.Point point) {
-    return Double.isFinite(point.x()) && Double.isFinite(point.y()) && Double.isFinite(point.z());
   }
 }

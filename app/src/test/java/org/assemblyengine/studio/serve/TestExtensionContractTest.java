@@ -86,6 +86,22 @@ class TestExtensionContractTest {
   static ToolClient.Session assertContract(ServeChannel channel) throws Exception {
     var workspace = new WorkspaceClient(channel);
     var members = get(workspace.members("piece.ae", new WorkspaceEdit.Position(0, 0)));
+    assertMembers(members);
+    assertSettings(get(workspace.settings()));
+    assertPrintedBox(workspace, members.retained().snapshot());
+    var tools = new ToolClient(channel);
+    assertToolCatalog(get(tools.list()));
+    assertEquals(
+        List.of(
+            new JobClient.Solver(COMPONENT, "link", List.of("test_link")),
+            new JobClient.Solver(COMPONENT, "trace", List.of("test_piece"))),
+        get(new JobClient(channel).list()));
+    var session = get(tools.begin(COMPONENT, "reshape", TARGET));
+    assertReshapeSession(session);
+    return session;
+  }
+
+  private static void assertMembers(WorkspaceClient.Members members) {
     assertEquals(
         new WorkspaceClient.ElementRef("sample", "test_piece", COMPONENT), members.element());
     assertFalse(members.retained().stale());
@@ -127,8 +143,9 @@ class TestExtensionContractTest {
     assertEquals(
         Optional.of("Footing depth"),
         members.presentation().get("supports").fields().get("depth").label());
+  }
 
-    var settings = get(workspace.settings());
+  private static void assertSettings(WorkspaceClient.Settings settings) {
     assertEquals(
         List.of("test_settings"),
         settings.groups().stream().map(WorkspaceClient.SettingsGroup::group).toList());
@@ -136,7 +153,10 @@ class TestExtensionContractTest {
     assertEquals("settings.ae", group.block().orElseThrow().path());
     assertEquals(new MemberValue.NumberValue("0.5"), value(group.members(), "scale"));
     assertEquals(new MemberValue.TextValue("smooth"), value(group.members(), "finish"));
+  }
 
+  private static void assertPrintedBox(WorkspaceClient workspace, String snapshot)
+      throws Exception {
     var printed =
         get(
             workspace.print(
@@ -145,13 +165,14 @@ class TestExtensionContractTest {
                             "piece.ae", new WorkspaceEdit.Position(0, 0)),
                         "box",
                         new MemberValue.BoxValue(new Span(new Point(2, 3, 4), new Point(6, 4, 8))))
-                    .at(members.retained().snapshot())));
+                    .at(snapshot)));
     var printedFile =
         assertInstanceOf(WorkspaceEdit.FileEdit.class, printed.edit().changes().getFirst());
     assertEquals(1L, printedFile.version());
     assertTrue(printedFile.edits().getFirst().newText().contains("max = [6, 4, 8]"));
+  }
 
-    var tools = new ToolClient(channel);
+  private static void assertToolCatalog(List<ToolClient.ToolInfo> tools) {
     assertEquals(
         List.of(
             new ToolClient.ToolInfo(
@@ -173,13 +194,10 @@ class TestExtensionContractTest {
                         "box", List.of(ToolClient.Axis.X, ToolClient.Axis.Z), 1000)),
                 List.of(),
                 List.of())),
-        get(tools.list()));
-    assertEquals(
-        List.of(
-            new JobClient.Solver(COMPONENT, "link", List.of("test_link")),
-            new JobClient.Solver(COMPONENT, "trace", List.of("test_piece"))),
-        get(new JobClient(channel).list()));
-    var session = get(tools.begin(COMPONENT, "reshape", TARGET));
+        tools);
+  }
+
+  private static void assertReshapeSession(ToolClient.Session session) {
     assertFalse(session.session().isBlank());
     assertEquals(
         List.of("points", "points"),
@@ -204,7 +222,6 @@ class TestExtensionContractTest {
         session.picks());
     assertEquals(
         List.of(new ToolClient.RangeState("height", java.util.Optional.empty())), session.ranges());
-    return session;
   }
 
   private static MemberValue value(List<Member> members, String name) {

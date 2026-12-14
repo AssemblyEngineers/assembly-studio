@@ -49,28 +49,41 @@ final class SiteComponents {
 
   private static String withoutComments(String text) {
     var result = new StringBuilder(text.length());
-    boolean quoted = false;
     for (int i = 0; i < text.length(); i++) {
       char c = text.charAt(i);
-      if (quoted) {
-        result.append(c);
-        if (c == '\\' && i + 1 < text.length()) result.append(text.charAt(++i));
-        else if (c == '"') quoted = false;
-      } else if (c == '"') {
-        quoted = true;
-        result.append(c);
-      } else if (c == '/' && i + 1 < text.length() && text.charAt(i + 1) == '/') {
-        while (i + 1 < text.length() && text.charAt(i + 1) != '\n') i++;
-      } else if (c == '/' && i + 1 < text.length() && text.charAt(i + 1) == '*') {
-        i += 2;
-        while (i + 1 < text.length() && !(text.charAt(i) == '*' && text.charAt(i + 1) == '/')) {
-          result.append(text.charAt(i) == '\n' ? '\n' : ' ');
-          i++;
-        }
-        i++;
-        result.append(' ');
-      } else result.append(c);
+      if (c == '"') i = copyQuoted(text, i, result);
+      else if (text.startsWith("//", i)) i = endOfLineComment(text, i);
+      else if (text.startsWith("/*", i)) i = replaceBlockComment(text, i, result);
+      else result.append(c);
     }
     return result.toString();
+  }
+
+  private static int copyQuoted(String text, int start, StringBuilder result) {
+    result.append('"');
+    int i = start + 1;
+    for (; i < text.length(); i++) {
+      char c = text.charAt(i);
+      result.append(c);
+      if (c == '\\' && i + 1 < text.length()) result.append(text.charAt(++i));
+      else if (c == '"') return i;
+    }
+    return i;
+  }
+
+  private static int endOfLineComment(String text, int start) {
+    int lineEnd = text.indexOf('\n', start + 2);
+    return (lineEnd < 0 ? text.length() : lineEnd) - 1;
+  }
+
+  private static int replaceBlockComment(String text, int start, StringBuilder result) {
+    int i = start + 2;
+    // Keep the line boundaries and a separator so the uses matcher sees the same tokens.
+    while (i + 1 < text.length() && !text.startsWith("*/", i)) {
+      result.append(text.charAt(i) == '\n' ? '\n' : ' ');
+      i++;
+    }
+    result.append(' ');
+    return i + 1;
   }
 }
