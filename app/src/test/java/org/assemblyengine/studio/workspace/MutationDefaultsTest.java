@@ -91,11 +91,15 @@ class MutationDefaultsTest {
   }
 
   private CommandDefaults defaults(String plan, String server) {
+    return defaults(plan, server, List.of(PLAN_A, PLAN_B));
+  }
+
+  private CommandDefaults defaults(String plan, String server, List<String> plans) {
     return new CommandDefaults(
         temp,
         List.of(),
         List.of(),
-        List.of(PLAN_A, PLAN_B),
+        plans,
         List.of(RECEIPT, "r-000000000001"),
         List.of(RECEIPT),
         Map.of(),
@@ -167,6 +171,30 @@ class MutationDefaultsTest {
         rollback.close();
       }
       panel[0].close();
+    });
+  }
+
+  @Test
+  void losingTheSelectedPlanRequiresAnotherExplicitChoice() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var apply = panel((mode, engine, site, config, server, id) -> null);
+      try {
+        apply.refreshDefaults(defaults(PLAN_A, "sandbox"));
+        assertEquals(PLAN_A, text(apply, "mutationArtifact"));
+        var remaining = defaults(PLAN_B, "sandbox", List.of(PLAN_B));
+        apply.refreshDefaults(remaining);
+        apply.refreshDefaults(remaining);
+        assertEquals("", text(apply, "mutationArtifact"));
+        assertFalse(((JButton) named(apply, "mutationReview")).isEnabled());
+
+        var picker = (javax.swing.JComboBox<?>) named(apply, "mutationArtifactPicker");
+        picker.setSelectedItem(PLAN_B);
+        apply.refreshDefaults(remaining);
+        assertEquals(PLAN_B, text(apply, "mutationArtifact"));
+        assertTrue(((JButton) named(apply, "mutationReview")).isEnabled());
+      } finally {
+        apply.close();
+      }
     });
   }
 

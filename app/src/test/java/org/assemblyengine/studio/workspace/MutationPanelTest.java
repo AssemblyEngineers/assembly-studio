@@ -1123,11 +1123,21 @@ class MutationPanelTest {
       var p = panel;
       ((JButton) named(p, "mutationEdit")).doClick();
       assertTrue(named(p, "mutationInputFields").isVisible());
-      assertEquals(
-          "r-000000000002",
-          ((JTextField) named(p, "mutationArtifact")).getText(),
-          "the form offers the newest choices that came while the result was on show");
+      assertReplacementRequiresChoice(p);
     });
+  }
+
+  private void assertReplacementRequiresChoice(MutationPanel panel) {
+    var picker = (javax.swing.JComboBox<?>) named(panel, "mutationArtifactPicker");
+    var field = (JTextField) named(panel, "mutationArtifact");
+    assertEquals(1, picker.getItemCount());
+    assertEquals("r-000000000002", picker.getItemAt(0), "only the remaining receipt is offered");
+    assertEquals(-1, picker.getSelectedIndex());
+    assertEquals("", field.getText());
+    assertFalse(named(panel, "mutationReview").isEnabled());
+    picker.setSelectedIndex(0);
+    assertEquals("r-000000000002", field.getText());
+    assertTrue(named(panel, "mutationReview").isEnabled());
   }
 
   /// Choices that come while a review is frozen cannot be taken then. When a file change ends the
@@ -1188,7 +1198,7 @@ class MutationPanelTest {
         p.siteFileChanged();
         assertFalse(named(p, "mutationAcknowledgement").isEnabled(), "the review ended");
         assertTrue(named(p, "mutationInputFields").isVisible());
-        assertEquals("r-000000000002", field.getText());
+        assertReplacementRequiresChoice(p);
       });
     } finally {
       SwingUtilities.invokeAndWait(panel[0]::close);
@@ -1250,23 +1260,18 @@ class MutationPanelTest {
         assertEquals("r-000000000001", ((JTextField) named(p, "mutationArtifact")).getText());
       });
       release.countDown();
-      long end = System.nanoTime() + 10_000_000_000L;
-      var ready = new boolean[1];
-      while (System.nanoTime() < end && !ready[0]) {
-        SwingUtilities.invokeAndWait(
-            () -> ready[0] = named(panel[0], "mutationReview").isEnabled());
-        Thread.sleep(20);
-      }
-      assertTrue(ready[0], "the form can review again once the preparation is over");
+      SwingTestSignals.awaitState(
+          () -> named(panel[0], "mutationReview").isEnabled(),
+          "the form can review again once preparation is over");
       SwingUtilities.invokeAndWait(() -> {
         var p = panel[0];
         assertEquals(
             "r-000000000001",
             ((JTextField) named(p, "mutationArtifact")).getText(),
             "the receipt the person picked stays");
-        // Choices that come when the form can take them still replace what it holds.
+        // The next refresh offers the replacement without preparing a different command.
         p.refreshDefaults(rollBackChoices(site, config, List.of("r-000000000002")));
-        assertEquals("r-000000000002", ((JTextField) named(p, "mutationArtifact")).getText());
+        assertReplacementRequiresChoice(p);
       });
     } finally {
       release.countDown();

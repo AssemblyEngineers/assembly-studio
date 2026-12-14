@@ -663,7 +663,6 @@ final class MutationPanel extends DialogScaffold {
     boolean apply = mode == MutationReview.Mode.APPLY;
     var ids = apply ? defaults.plans() : defaults.rollbackReceipts();
     String preferred = apply ? defaults.plan() : CommandDefaults.choose(ids, defaults.receipt());
-    if (!artifact.getText().isBlank() && !ids.contains(artifact.getText())) artifact.setText("");
     var picker = CommandPickers.identities(artifact, ids, preferred, defaults);
     if (!pickers.contains(picker)) pickers.add(picker);
   }

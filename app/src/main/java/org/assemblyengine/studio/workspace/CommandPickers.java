@@ -21,6 +21,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 
 /// Preserves full values in the backing document while identity choices stay noneditable.
 final class CommandPickers {
+  private static final String LOST_SELECTION = "lostCommandSelection";
   private static final String CHOOSE = "commandFileChoose";
 
   private CommandPickers() {}
@@ -70,14 +71,15 @@ final class CommandPickers {
       slot.add(field);
     }
     String chosen = values.contains(current) ? current : preferred;
+    boolean available = chosen != null && values.contains(chosen);
     picker.putClientProperty("refreshing", Boolean.TRUE);
     try {
       picker.setModel(new DefaultComboBoxModel<>(values.toArray(String[]::new)));
-      picker.setSelectedItem(values.contains(chosen) ? chosen : null);
+      picker.setSelectedItem(available ? chosen : null);
     } finally {
       picker.putClientProperty("refreshing", Boolean.FALSE);
     }
-    String selected = values.contains(chosen) ? chosen : "";
+    String selected = available ? chosen : "";
     if (!field.getText().equals(selected)) field.setText(selected);
     picker.setToolTipText(field.getText());
     picker
@@ -88,7 +90,14 @@ final class CommandPickers {
 
   static JComboBox<String> identities(
       JTextField field, List<String> values, String preferred, CommandDefaults defaults) {
-    var picker = choices(field, values, preferred);
+    // New defaults may fill an empty form. Once a chosen ID vanishes, only a deliberate
+    // selection can replace it, including after a second refresh with the same list.
+    var current = field.getText();
+    if (!current.isBlank()) {
+      field.putClientProperty(LOST_SELECTION, values.contains(current) ? null : Boolean.TRUE);
+    }
+    var picker =
+        choices(field, values, field.getClientProperty(LOST_SELECTION) == null ? preferred : null);
     picker.setFont(StudioTheme.font("code-small"));
     picker.setRenderer(
         new DefaultListCellRenderer() {
