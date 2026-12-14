@@ -445,8 +445,10 @@ final class ProposalController implements AutoCloseable {
       return;
     }
     var root = preferences.checkpointsDirectory();
-    work.inspect(
+    work.step(
         () -> checkpoints.open(root),
+        editor::reserveSiteWrite,
+        pane::refreshActions,
         (opened, problem) -> {
           if (closed) return;
           if (problem == null) opened(opened.proposal(), opened.reason(), opened.files());
@@ -942,6 +944,7 @@ final class ProposalController implements AutoCloseable {
     var future = agent.<T>begin();
     work.step(
         operation,
+        editor::reserveSiteWrite,
         () -> {
           refreshTimer.stop();
           present(pane::refreshActions);
@@ -1061,7 +1064,7 @@ final class ProposalController implements AutoCloseable {
     var boundaries = editor.historyBoundaries();
     var tabs = TabRevisions.capture(editor.openTabs());
     long observed = lastDesignChange;
-    background(
+    checkpointStep(
         () -> checkpoints.save(proposal),
         idSaved -> {
           history.markDraft(idSaved, boundaries);
@@ -1078,7 +1081,7 @@ final class ProposalController implements AutoCloseable {
 
   private void openCheckpointReview() {
     if (!isOpen() && proposal.manualCheckpoint())
-      background(
+      checkpointStep(
           () -> {
             proposal.compareCheckpoint();
             return true;
@@ -1208,7 +1211,7 @@ final class ProposalController implements AutoCloseable {
     }
     changingFiles = true;
     var boundaries = editor.historyBoundaries();
-    background(
+    checkpointStep(
         () -> checkpoints.startNamed(proposal, source),
         note -> {
           long checkpoint = proposal.checkpoint().orElseThrow().id();
@@ -1240,7 +1243,7 @@ final class ProposalController implements AutoCloseable {
 
   private void publishExtension(ExtensionDraft draft, ReviewDraft result) {
     rememberReviewReturn();
-    background(
+    checkpointStep(
         () -> {
           proposal.publishDraft(draft.checkpoint());
           return site.discoverDesignFiles();
@@ -1276,7 +1279,7 @@ final class ProposalController implements AutoCloseable {
   }
 
   private void abandonExtension(ExtensionDraft draft, WorkspaceEditApplier.Refused refusal) {
-    background(
+    checkpointStep(
         () -> {
           proposal.abandonDraft(draft.checkpoint());
           return refusal;
@@ -1929,7 +1932,7 @@ final class ProposalController implements AutoCloseable {
     }
     var published = review();
     boolean agent = proposal.agentReview();
-    background(
+    checkpointStep(
         () -> checkpoints.accept(proposal, published),
         kept -> {
           history.remember(proposal, kept, List.of());
@@ -1961,7 +1964,7 @@ final class ProposalController implements AutoCloseable {
     }
     var message = comment.orElseThrow();
     var conversation = handoff.get();
-    background(
+    checkpointStep(
         () -> proposal.sendBack(List.of(message)),
         kept -> {
           pane.clearComment();
@@ -1979,7 +1982,7 @@ final class ProposalController implements AutoCloseable {
     var named = scope.size() == 1 ? scope.getFirst().path() : count(scope.size(), "file");
     if (keep) {
       var published = review();
-      background(
+      checkpointStep(
           () -> checkpoints.keepFiles(proposal, published, scope, all),
           acceptance -> {
             finishKeptFiles(acceptance);
@@ -2071,7 +2074,7 @@ final class ProposalController implements AutoCloseable {
       return;
     }
     changingFiles = true;
-    background(
+    checkpointStep(
         () -> checkpoints.restore(operation),
         result -> {
           editor.syncAfterRestore(
@@ -2172,16 +2175,16 @@ final class ProposalController implements AutoCloseable {
   /// Runs `work` on the controller's thread, with the commands unavailable until it ends, then
   /// `done` on the event thread with what it gave. A failure is said on the status bar.
   private <T> void background(ProposalWork.Operation<T> operation, Consumer<T> done) {
-    background(
-        operation,
-        done,
-        problem ->
-            reviewProblem(
-                "Studio couldn’t finish this Review action.",
-                problem.toString(),
-                null,
-                null,
-                null));
+    background(operation, done, this::reviewFailed);
+  }
+
+  private <T> void checkpointStep(ProposalWork.Operation<T> operation, Consumer<T> done) {
+    checkpointStep(operation, done, this::reviewFailed);
+  }
+
+  private void reviewFailed(Throwable failure) {
+    reviewProblem(
+        "Studio couldn’t finish this Review action.", failure.toString(), null, null, null);
   }
 
   private void reviewProblem(
@@ -2212,9 +2215,23 @@ final class ProposalController implements AutoCloseable {
 
   private <T> void background(
       ProposalWork.Operation<T> operation, Consumer<T> done, Consumer<Throwable> failedStep) {
+    runStep(operation, null, done, failedStep);
+  }
+
+  private <T> void checkpointStep(
+      ProposalWork.Operation<T> operation, Consumer<T> done, Consumer<Throwable> failedStep) {
+    runStep(operation, editor::reserveSiteWrite, done, failedStep);
+  }
+
+  private <T> void runStep(
+      ProposalWork.Operation<T> operation,
+      ProposalWork.Reservation write,
+      Consumer<T> done,
+      Consumer<Throwable> failedStep) {
     status.clearProblem(REVIEW_PROBLEM);
     work.step(
         operation,
+        write,
         () -> {
           links.changed();
           pane.refreshActions();

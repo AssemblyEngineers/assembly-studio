@@ -366,6 +366,10 @@ final class EditorPanel extends ToolWindow {
     fileQueue.submit(work, done);
   }
 
+  void reserveSiteWrite(Consumer<SessionOperations.Token> ready) {
+    operations.reserveWrite(writes(), ready);
+  }
+
   SessionOperations.Activity writes() {
     return fileQueue.writes();
   }

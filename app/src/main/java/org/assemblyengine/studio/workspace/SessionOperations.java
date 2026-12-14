@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 
 /// Tracks filesystem work through worker exit and UI publication or abandonment.
@@ -9,6 +10,7 @@ public final class SessionOperations {
   private final Activity all = new Activity();
   private int writing;
   private boolean formatLocked;
+  private final List<Runnable> afterFormat = new ArrayList<>();
   private FormatSession formatSession;
 
   FormatSession formatSession(org.assemblyengine.studio.cli.SiteCommandOwnership ownership) {
@@ -28,6 +30,11 @@ public final class SessionOperations {
     checkEdt();
     if (formatLocked == value) return;
     formatLocked = value;
+    if (!value) {
+      var waiting = List.copyOf(afterFormat);
+      afterFormat.clear();
+      waiting.forEach(Runnable::run);
+    }
     notifyAvailabilityChanged();
   }
 
@@ -82,6 +89,14 @@ public final class SessionOperations {
 
   public Token beginRead() {
     return begin(true, null);
+  }
+
+  /// Startup recovery and the end of an agent turn can arrive while formatting owns the files.
+  /// Queue their admission until the editor has published the formatted text.
+  void reserveWrite(Activity siteWrites, Consumer<Token> ready) {
+    checkEdt();
+    if (formatLocked) afterFormat.add(() -> reserveWrite(siteWrites, ready));
+    else ready.accept(beginWrite(siteWrites));
   }
 
   Token beginWrite(Activity siteWrites) {

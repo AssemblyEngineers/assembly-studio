@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -30,6 +31,27 @@ import org.junit.jupiter.api.io.TempDir;
 
 class SessionOperationsTest {
   @TempDir Path root;
+
+  @Test
+  void checkpointAdmissionWaitsForTheFormatOwnerAndThenHoldsTheSiteUntilPublished()
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var operations = new SessionOperations();
+      var site = new SessionOperations.Activity();
+      var admitted = new AtomicReference<SessionOperations.Token>();
+      operations.setFormatLocked(true);
+      operations.reserveWrite(site, admitted::set);
+      assertNull(admitted.get());
+      operations.setFormatLocked(false);
+      assertTrue(site.pending());
+      assertTrue(operations.writing());
+      admitted.get().workerExited();
+      assertTrue(site.pending());
+      admitted.get().published();
+      assertFalse(site.pending());
+      assertFalse(operations.pending());
+    });
+  }
 
   @Test
   void aReadIsPendingButNotWritingAndAWriteBesideItIsAnnounced() throws Exception {

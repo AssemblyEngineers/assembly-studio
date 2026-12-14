@@ -86,7 +86,13 @@ class ProposalWorkspaceTest {
 
   @AfterEach
   void close() throws Exception {
-    SwingUtilities.invokeAndWait(view::dispose);
+    var idle = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.dispose();
+      view.editorPanel().writes().whenIdle(() -> idle.complete(null));
+    });
+    idle.get(5, TimeUnit.SECONDS);
+    WorkspaceFrame.closeWrites(preferences.flushWrites()).completion().get(5, TimeUnit.SECONDS);
   }
 
   private void write(String path, String text) throws IOException {
@@ -416,9 +422,11 @@ class ProposalWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> view.proposals().close());
       assertThrows(ExecutionException.class, () -> prepared.get(20, TimeUnit.SECONDS));
       assertNotNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+      assertTrue(ui(() -> view.editorPanel().writes().pending()));
     } finally {
       release.countDown();
     }
+    until(() -> ui(() -> !view.editorPanel().writes().pending()));
   }
 
   @Test
@@ -1207,6 +1215,13 @@ class ProposalWorkspaceTest {
     var original = read(file);
     try {
       openForDecision(file);
+      assertTrue(
+          ui(() -> editor.writes().pending()),
+          "Recovery must reserve the site before reading its journal");
+      var close = new CompletableFuture<Boolean>();
+      SwingUtilities.invokeAndWait(
+          () -> view.requestClose(() -> close.complete(true), () -> close.complete(false)));
+      assertFalse(close.get(5, TimeUnit.SECONDS), "Closing cannot interrupt checkpoint recovery");
       SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append(addition));
     } finally {
       release.complete(null);

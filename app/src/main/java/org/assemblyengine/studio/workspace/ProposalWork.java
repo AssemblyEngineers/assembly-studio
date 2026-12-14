@@ -6,6 +6,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /// Serializes disk work for one proposal. The publishing executor owns admission and delivery. A
 /// refresh is observational. A newer refresh, a decision, or closing Review can retire its answer
@@ -16,12 +17,17 @@ final class ProposalWork implements AutoCloseable {
     T run() throws IOException, InterruptedException;
   }
 
+  @FunctionalInterface
+  interface Reservation {
+    void acquire(Consumer<SessionOperations.Token> admitted);
+  }
+
   private final ExecutorService worker;
   private final Executor publish;
 
-  private static final class RefreshRequest {}
-
-  private RefreshRequest refresh;
+  private boolean reading;
+  private Runnable pendingRefresh;
+  private long revision;
   private boolean busy;
   private boolean closed;
 
@@ -40,27 +46,69 @@ final class ProposalWork implements AutoCloseable {
   }
 
   void retireRefresh() {
-    refresh = null;
+    pendingRefresh = null;
+    revision++;
   }
 
+  /// The event thread keeps just the latest request behind an active read. A decision can discard
+  /// that request before it reaches the worker, even if the active read has already returned.
   <T> void refresh(Operation<T> read, BiConsumer<T, Throwable> completed) {
     if (closed) return;
-    var request = new RefreshRequest();
-    refresh = request;
-    inspect(
-        read,
-        (result, problem) -> {
-          if (refresh == request) completed.accept(result, problem);
-        });
+    long current = ++revision;
+    pendingRefresh =
+        () ->
+            submit(
+                read,
+                null,
+                (result, problem) -> {
+                  reading = false;
+                  if (revision == current) completed.accept(result, problem);
+                  else readNext();
+                });
+    readNext();
+  }
+
+  private void readNext() {
+    if (reading || pendingRefresh == null) return;
+    var next = pendingRefresh;
+    pendingRefresh = null;
+    reading = true;
+    next.run();
   }
 
   <T> void step(Operation<T> operation, Runnable started, BiConsumer<T, Throwable> completed) {
+    step(operation, null, started, completed);
+  }
+
+  /// A checkpoint owns its site reservation until the worker returns and the UI has either
+  /// reconciled the result or transferred the remaining work to the editor's tracked file queue.
+  <T> void step(
+      Operation<T> operation,
+      Reservation reservation,
+      Runnable started,
+      BiConsumer<T, Throwable> completed) {
     if (closed) return;
     busy = true;
     retireRefresh();
-    started.run();
-    inspect(
+    try {
+      started.run();
+      if (reservation == null) runStep(operation, null, completed);
+      else reservation.acquire(write -> runStep(operation, write, completed));
+    } catch (RuntimeException failure) {
+      busy = false;
+      throw failure;
+    }
+  }
+
+  private <T> void runStep(
+      Operation<T> operation, SessionOperations.Token write, BiConsumer<T, Throwable> completed) {
+    if (closed) {
+      release(write);
+      return;
+    }
+    submit(
         operation,
+        write,
         (result, problem) -> {
           // A successful step may start the next step while it publishes its result.
           busy = false;
@@ -68,16 +116,17 @@ final class ProposalWork implements AutoCloseable {
         });
   }
 
-  <T> void inspect(Operation<T> read, BiConsumer<T, Throwable> completed) {
-    if (closed) return;
+  private <T> void submit(
+      Operation<T> operation, SessionOperations.Token write, BiConsumer<T, Throwable> completed) {
     try {
-      worker.execute(() -> run(read, completed));
+      worker.execute(() -> run(operation, write, completed));
     } catch (RejectedExecutionException refused) {
-      if (!closed) completed.accept(null, refused);
+      deliver(write, () -> completed.accept(null, refused));
     }
   }
 
-  private <T> void run(Operation<T> read, BiConsumer<T, Throwable> completed) {
+  private <T> void run(
+      Operation<T> read, SessionOperations.Token write, BiConsumer<T, Throwable> completed) {
     T value = null;
     Throwable failure = null;
     try {
@@ -90,9 +139,21 @@ final class ProposalWork implements AutoCloseable {
     }
     var result = value;
     var problem = failure;
-    publish.execute(() -> {
-      if (!closed) completed.accept(result, problem);
-    });
+    publish.execute(() -> deliver(write, () -> completed.accept(result, problem)));
+  }
+
+  private void deliver(SessionOperations.Token write, Runnable completed) {
+    try {
+      if (!closed) completed.run();
+    } finally {
+      release(write);
+    }
+  }
+
+  private static void release(SessionOperations.Token write) {
+    if (write == null) return;
+    write.workerExited();
+    write.published();
   }
 
   void holdForTest(Runnable release) {
@@ -104,6 +165,8 @@ final class ProposalWork implements AutoCloseable {
     closed = true;
     busy = false;
     retireRefresh();
-    worker.shutdownNow();
+    // The job may already have moved some of the checkpoint files. Let it finish and retire only
+    // its presentation, so even a forced disposal cannot interrupt an accepted restore.
+    worker.shutdown();
   }
 }

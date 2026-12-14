@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
@@ -55,6 +56,57 @@ class ProposalWorkTest {
     }
     afterClose.run();
     assertEquals(List.of("current"), published);
+  }
+
+  @Test
+  void aBurstOfRefreshesReadsOnlyTheActiveAndLatestRevisions() throws Exception {
+    BlockingQueue<Runnable> events = new LinkedBlockingQueue<>();
+    var reads = new ArrayList<Integer>();
+    var answers = new ArrayList<Integer>();
+    var started = new CompletableFuture<Void>();
+    var release = new CompletableFuture<Void>();
+    try (var work = new ProposalWork(events::add)) {
+      work.refresh(
+          () -> {
+            reads.add(1);
+            started.complete(null);
+            release.join();
+            return 1;
+          },
+          (value, problem) -> answers.add(value));
+      started.get(5, TimeUnit.SECONDS);
+      for (int revision = 2; revision <= 100; revision++) {
+        int captured = revision;
+        work.refresh(
+            () -> {
+              reads.add(captured);
+              return captured;
+            },
+            (value, problem) -> answers.add(value));
+      }
+      release.complete(null);
+      next(events).run();
+      next(events).run();
+      assertEquals(List.of(100), answers);
+      assertEquals(List.of(1, 100), reads);
+    } finally {
+      release.complete(null);
+    }
+  }
+
+  @Test
+  void aDecisionRetiresThePendingReadBeforeItTouchesDisk() throws Exception {
+    BlockingQueue<Runnable> events = new LinkedBlockingQueue<>();
+    var reads = new ArrayList<String>();
+    try (var work = new ProposalWork(events::add)) {
+      work.refresh(() -> "first", (value, problem) -> {});
+      var active = next(events);
+      work.refresh(() -> reads.add("retired"), (value, problem) -> {});
+      work.step(() -> reads.add("decision"), () -> {}, (value, problem) -> {});
+      active.run();
+      next(events).run();
+      assertEquals(List.of("decision"), reads);
+    }
   }
 
   private static Runnable next(BlockingQueue<Runnable> events) throws InterruptedException {
