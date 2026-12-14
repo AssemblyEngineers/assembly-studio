@@ -1355,6 +1355,10 @@ final class EditorPanel extends ToolWindow {
     return step;
   }
 
+  void rememberHistory(DesignHistory.Step step, boolean alreadyUndone) {
+    designHistory.remember(step, alreadyUndone);
+  }
+
   String historyReason(DesignHistory.Step step, boolean redo) {
     return designHistory.blocked(step, redo);
   }

@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -63,8 +64,7 @@ final class ProposalHistory {
   }
 
   void remember(Proposal owner, Proposal.Acceptance decision, List<Path> designFiles) {
-    var files = new LinkedHashSet<>(designFiles);
-    for (var file : decision.files().changes()) files.add(Path.of(file.path()));
+    var files = filesChangedBy(decision, designFiles);
     if (files.isEmpty()) {
       owner.releaseAcceptance(decision);
       return;
@@ -76,11 +76,27 @@ final class ProposalHistory {
       draft = null;
     }
 
-    var step = new RetainedAcceptance(owner, decision, files).remember();
+    var step = new RetainedAcceptance(owner, decision, files).remember(false);
     last = step;
     review.keep(step, addresses::snapshot);
     if (!decision.solve() && !decision.agent() && review.review() != null && lsp.designCurrent())
       standings.put(step, ReviewSolveStanding.capture(lsp));
+  }
+
+  void adoptReopened(Proposal owner) {
+    owner
+        .keepReopenedAcceptance()
+        .ifPresent(decision -> {
+          var files = filesChangedBy(decision, List.of());
+          if (files.isEmpty()) owner.releaseAcceptance(decision);
+          else reopened = new RetainedAcceptance(owner, decision, files).remember(true);
+        });
+  }
+
+  private static Set<Path> filesChangedBy(Proposal.Acceptance decision, List<Path> designFiles) {
+    var files = new LinkedHashSet<>(designFiles);
+    for (var file : decision.files().changes()) files.add(Path.of(file.path()));
+    return files;
   }
 
   private final class RetainedAcceptance {
@@ -95,20 +111,21 @@ final class ProposalHistory {
       this.files = files;
     }
 
-    DesignHistory.Step remember() {
+    DesignHistory.Step remember(boolean alreadyUndone) {
       // Editor history creates the step before it can replay or release this acceptance.
       String title =
           decision.solve()
               ? "Accept solve"
               : decision.agent() ? "Keep agent changes" : "Accept proposal";
       step =
-          editor.rememberHistory(
-              title,
-              files,
-              this::replay,
-              this::release,
-              discard -> owner.checkAcceptanceDiscard(decision, checkpointDiscard(files, discard)));
+          new DesignHistory.Step(
+              title, files, this::replay, this::release, false, this::checkDiscard);
+      editor.rememberHistory(step, alreadyUndone);
       return step;
+    }
+
+    private void checkDiscard(DesignHistory.Discard discard) throws IOException {
+      owner.checkAcceptanceDiscard(decision, checkpointDiscard(files, discard));
     }
 
     private void replay(boolean redo, DesignHistory.Discard discard, Consumer<String> done) {
@@ -160,11 +177,10 @@ final class ProposalHistory {
     presentation.replayFinished(decision, redo, problem);
   }
 
-  boolean dropReopened() {
-    if (reopened == null) return false;
+  void dropReopened() {
+    if (reopened == null) return;
     editor.dropHistory(reopened);
     reopened = null;
-    return true;
   }
 
   private void forget(DesignHistory.Step step) {

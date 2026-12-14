@@ -25,6 +25,8 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// The life of a proposal over a real checkpoint store in a temporary site: start, change files,
 /// review, and the three ways to end it.
@@ -341,6 +343,104 @@ class ProposalTest {
     assertTrue(again.isOpen());
     assertEquals(started.id(), again.checkpoint().orElseThrow().id());
     assertTrue(again.recovered().isEmpty());
+  }
+
+  @Test
+  void interruptedUndoRecoversTheNamedReviewAndKeepsTheSameCheckpoint() throws Exception {
+    String before = read("gate.ae");
+    String accepted = before + "# Proposed by Paths\n";
+    var source = new Proposal.NamedSource("Lay out the gate", "Paths");
+    var proposal = Proposal.open(cache, site, failingOn("plots/east.ae"));
+    var draft = proposal.startNamed(Optional.of(BEFORE_CELLS), source);
+    write("gate.ae", accepted);
+    write("plots/east.ae", read("plots/east.ae") + "# Companion proposal change\n");
+    proposal.publishDraft(draft.id());
+    var decision = proposal.acceptForHistory(Optional.of(AFTER_CELLS));
+    String independent = read("site.ae") + "# Later builder edit\n";
+    write("site.ae", independent);
+
+    assertThrows(IOException.class, () -> proposal.replayAcceptance(decision, false));
+    assertEquals(before, read("gate.ae"), "the interruption comes after restoring the first file");
+    proposal.releaseAcceptance(decision);
+
+    var reopened = open();
+    assertTrue(reopened.recovered().isPresent());
+    assertTrue(reopened.reopened());
+    assertFalse(reopened.agentReview());
+    assertEquals(Optional.of(source), reopened.namedSource());
+    var review = reopened.review(Optional.empty(), "");
+    assertEquals(
+        List.of("gate.ae", "plots/east.ae"),
+        review.files().stream().map(Review.FileDiff::path).toList());
+    assertEquals(accepted, file(review, "gate.ae").after());
+    assertTrue(review.design().isPresent());
+
+    assertEquals(decision.files().after().id(), reopened.accept(Optional.empty()).id());
+    assertEquals(accepted, read("gate.ae"));
+    assertEquals(independent, read("site.ae"));
+    var kept = open();
+    assertFalse(kept.isOpen());
+    assertEquals(source, kept.keepAcceptedProposal().source());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void interruptedKeepPreservesTheAgentReviewUntilSettled(boolean laterEdit) throws Exception {
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    String acceptedGate = read("gate.ae") + "# Accepted gate\n";
+    String acceptedPlot = read("plots/east.ae") + "# Accepted plot\n";
+    write("gate.ae", acceptedGate);
+    write("plots/east.ae", acceptedPlot);
+    var decision = proposal.acceptForHistory(Optional.empty());
+    proposal.replayAcceptance(decision, false);
+    proposal.releaseAcceptance(decision);
+    var held = Proposal.open(cache, site, failingOn("plots/east.ae"));
+    assertTrue(held.agentReview());
+    assertFalse(held.agentProposal());
+    assertTrue(held.namedSource().isEmpty());
+
+    assertThrows(IOException.class, () -> held.accept(Optional.empty()));
+    assertEquals(acceptedGate, read("gate.ae"));
+    if (laterEdit) write("plots/east.ae", "later builder edit");
+
+    var reopened = open();
+    if (!laterEdit) {
+      assertTrue(reopened.recovered().isPresent());
+      assertFalse(reopened.isOpen());
+      assertTrue(reopened.keepAcceptedProposal().agent());
+      assertEquals(acceptedPlot, read("plots/east.ae"));
+      return;
+    }
+    assertTrue(reopened.recovered().isEmpty());
+    assertTrue(reopened.reopened());
+    assertTrue(reopened.agentReview());
+    var review = reopened.review(Optional.empty(), "");
+    assertEquals(acceptedPlot, file(review, "plots/east.ae").after());
+    assertThrows(IOException.class, () -> reopened.accept(Optional.empty()));
+    assertTrue(reopened.pendingReject().plan().empty());
+    reopened.reject();
+    assertEquals("later builder edit", read("plots/east.ae"));
+    assertEquals(acceptedGate, read("gate.ae"), "letting go writes no files");
+    var settled = open();
+    assertFalse(settled.isOpen());
+    assertTrue(settled.interruptedRestore().isEmpty());
+    assertFalse(Files.exists(decision.files().after().directory()));
+  }
+
+  private static FileWrites failingOn(String path) {
+    return new FileWrites() {
+      @Override
+      public void put(SitePath.Observation source, Path target) throws IOException {
+        if (target.endsWith(Path.of(path))) throw new IOException("Interrupted restore");
+        FileWrites.ATOMIC.put(source, target);
+      }
+
+      @Override
+      public void delete(Path target) throws IOException {
+        FileWrites.ATOMIC.delete(target);
+      }
+    };
   }
 
   @Test

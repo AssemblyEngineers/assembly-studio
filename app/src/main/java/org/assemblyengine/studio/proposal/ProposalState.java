@@ -9,8 +9,10 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.proposal.Proposal.Acceptance;
 import org.assemblyengine.studio.proposal.Proposal.NamedSource;
 
 /// Review metadata is committed separately from the checkpoint store. Bind the saved review and its
@@ -25,7 +27,8 @@ record ProposalState(
     NamedSource source,
     List<String> acceptedSolve,
     Prior prior,
-    Map<String, Decision> decisions) {
+    Map<String, Decision> decisions,
+    long replayBefore) {
   record Decision(boolean kept, String digest, FileChange.Kind kind, long saved) {}
 
   /// The history an unused agent turn or extension draft can give back.
@@ -55,7 +58,8 @@ record ProposalState(
           readSource(json.get("source")),
           readAcceptedSolve(json.get("accepted_solve")),
           prior,
-          readDecisions(json.get("decisions")));
+          readDecisions(json.get("decisions")),
+          number(json.get("replay_before")));
     } catch (RuntimeException unreadable) {
       throw new IOException("The proposal state is unreadable: " + state, unreadable);
     }
@@ -69,6 +73,30 @@ record ProposalState(
     return open && current != 0 && checkpoint == current;
   }
 
+  /// Keep the metadata anchored to the accepted side before the store journals any replay. The
+  /// store decides which side is current, so either direction can recover this same source.
+  static ProposalState forReplay(Acceptance acceptance) {
+    return new ProposalState(
+        acceptance.files().after().id(),
+        false,
+        true,
+        acceptance.solve(),
+        acceptance.agent(),
+        acceptance.source(),
+        acceptance.solveFiles(),
+        Prior.NONE,
+        Map.of(),
+        acceptance.files().before().id());
+  }
+
+  boolean describes(Replay held) {
+    return !open
+        && undoable
+        && acceptedSolve.isEmpty()
+        && checkpoint == held.after().id()
+        && replayBefore == held.before().id();
+  }
+
   ProposalState resume(long current, boolean hasPrevious) {
     if (current != 0 && current == checkpoint) {
       if (open) return this;
@@ -77,6 +105,10 @@ record ProposalState(
     if (current != 0 && current == prior.checkpoint()) {
       return closed(
           current, prior.undoable() && hasPrevious, manual, prior.source(), acceptedSolve);
+    }
+    // A solve Undo returns to a manual checkpoint with no held Review.
+    if (current != 0 && current == replayBefore && !hasPrevious && !acceptedSolve.isEmpty()) {
+      return closed(current, false, true, null, List.of());
     }
     // Older turns recorded the right to undo but did not record the retained checkpoint id.
     // They can recover an ordinary undo, never a solve path or a named extension.
@@ -95,7 +127,8 @@ record ProposalState(
         undo ? origin : null,
         undo ? solve : List.of(),
         Prior.NONE,
-        Map.of());
+        Map.of(),
+        0);
   }
 
   private static List<String> readAcceptedSolve(Object value) {
@@ -151,6 +184,7 @@ record ProposalState(
     record.put("open", open);
     record.put("checkpoint", checkpoint);
     record.put("undo", undoable);
+    if (replayBefore != 0) record.put("replay_before", replayBefore);
     record.put("prior_undo", prior.undoable());
     if (open && prior.checkpoint() != 0) {
       record.put("prior_checkpoint", prior.checkpoint());

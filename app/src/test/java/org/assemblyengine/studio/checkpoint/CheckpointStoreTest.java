@@ -16,6 +16,7 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.serve.MalformedReply;
@@ -967,6 +968,59 @@ class CheckpointStoreTest {
     assertEquals("after solve", read(solved));
     assertEquals("after ground", read(ground));
     assertFalse(Files.exists(reopened.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void aCommittedUndoRetiresItsJournalAndKeepsTheScopedReview() throws Exception {
+    var journal = open().directory().resolve("restore.json");
+    var pending = new AtomicReference<String>();
+    var store =
+        CheckpointStore.open(
+            cache,
+            site,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                pending.set(Files.readString(journal));
+                FileWrites.ATOMIC.put(source, target);
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                FileWrites.ATOMIC.delete(target);
+              }
+            });
+    var before = store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "# accepted floor\n");
+    write(site.resolve("site.ae"), read("site.ae") + "# outside the replay scope\n");
+    var accepted = store.accept(Optional.empty());
+    var replay = store.retainAcceptance(List.of("floor.ae"));
+    store.replayReview(replay, false, null);
+    store.releaseAcceptance(replay);
+
+    // Model a crash after the state replacement, before the journal was removed.
+    write(journal, pending.get());
+    write(site.resolve("floor.ae"), "# later edit\n");
+    var reopened = open();
+
+    assertFalse(Files.exists(journal));
+    assertFalse(reopened.staleRestore());
+    var held = reopened.heldReview().orElseThrow();
+    assertEquals(before.id(), held.before().id());
+    assertEquals(accepted.id(), held.after().id());
+    assertEquals(replay.changes(), held.changes());
+    assertEquals("# accepted floor\n", held.after().text("floor.ae"));
+    assertEquals("# later edit\n", read("floor.ae"));
+
+    reopened.pinHeldReview(held);
+    reopened.dropHeldReview();
+    assertTrue(Files.exists(accepted.directory()), "editor history still owns a lease");
+    write(site.resolve("floor.ae"), before.text("floor.ae"));
+    assertThrows(IOException.class, () -> reopened.replayReview(held, true, null));
+    assertEquals(before.text("floor.ae"), read("floor.ae"));
+    reopened.releaseAcceptance(held);
+    assertEquals(before.id(), open().current().orElseThrow().id());
+    assertFalse(Files.exists(accepted.directory()));
   }
 
   @Test

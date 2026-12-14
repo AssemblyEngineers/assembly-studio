@@ -45,7 +45,7 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 /// ```text
 /// <root>/<site name>-<key>/
 ///   site.txt                 the site's real path, for a person looking in the folder
-///   state.json               which checkpoint is current and which is previous
+///   state.json               the current, previous and held review checkpoints
 ///   restore.json             only while a restore is under way: what it will write and delete
 ///   checkpoints/<id>/
 ///     manifest.json          written last, so a folder without one is not a checkpoint
@@ -128,6 +128,8 @@ public final class CheckpointStore {
   private Checkpoint previous;
   private Checkpoint retainedCurrent;
   private Checkpoint retainedPrevious;
+  // The before side of a held review is always current. Only the accepted side needs another root.
+  private Replay heldReview;
   private boolean tentative;
   private long next = 1;
   private Optional<AppliedRestore> recovered = Optional.empty();
@@ -136,6 +138,7 @@ public final class CheckpointStore {
   private boolean reopenedWithSavedRecovery;
   private boolean staleRestore;
   private RestoreConflict interruptedRestore;
+  private boolean staleHistory;
 
   private CheckpointStore(Path site, Path folder, FileWrites writes) {
     this.site = site;
@@ -201,6 +204,11 @@ public final class CheckpointStore {
     return Optional.ofNullable(interruptedRestore);
   }
 
+  /// Whether a stale restore belonged to editor history rather than an ordinary review.
+  public boolean staleHistory() {
+    return staleHistory;
+  }
+
   /// The checkpoint a restore goes back to, or empty before the first.
   public synchronized Optional<Checkpoint> current() {
     return Optional.ofNullable(current);
@@ -209,6 +217,24 @@ public final class CheckpointStore {
   /// The checkpoint before the current one, which undoing an accept goes back to, or empty.
   public synchronized Optional<Checkpoint> previous() {
     return Optional.ofNullable(previous);
+  }
+
+  /// The accepted copy kept for a reopened Review, including its exact replay scope.
+  public synchronized Optional<Replay> heldReview() {
+    return Optional.ofNullable(heldReview);
+  }
+
+  /// Releases a reopened Review without changing any site files.
+  public synchronized void dropHeldReview() throws IOException {
+    if (heldReview == null) throw new IllegalStateException("There is no held review.");
+    requireNoUnfinishedRestore();
+    var journal = readJournal();
+    if (journal != null && journal.publishes(heldReview.after(), current.id(), null)) {
+      // Letting go settles the stopped Keep. There are no remaining writes to attempt.
+      Files.deleteIfExists(folder.resolve(RECORD));
+      interruptedRestore = null;
+    }
+    commit(current, null);
   }
 
   /// Replaces the component store declarations for future snapshots. Existing checkpoints keep the
@@ -240,10 +266,13 @@ public final class CheckpointStore {
   /// changes nothing can discard this checkpoint without touching the site's files.
   public synchronized Checkpoint createTentative(Optional<String> designCells) throws IOException {
     if (tentative) throw new IllegalStateException("A tentative checkpoint is already open.");
+    if (heldReview != null) throw new IllegalStateException("Decide the held review first.");
     var taken = snapshot(designCells);
     long following = Math.max(next, taken.id() + 1);
     replace(folder.resolve("site.txt"), site + "\n");
-    replace(folder.resolve(STATE), stateText(taken.id(), null, following, true, current, previous));
+    replace(
+        folder.resolve(STATE),
+        stateText(taken.id(), null, following, true, current, previous, null));
     retainedCurrent = current;
     retainedPrevious = previous;
     tentative = true;
@@ -277,6 +306,7 @@ public final class CheckpointStore {
             retainedPrevious,
             next,
             false,
+            null,
             null,
             null));
     current = retainedCurrent;
@@ -475,10 +505,7 @@ public final class CheckpointStore {
     }
     var copy = snapshot(Optional.empty(), List.copyOf(directories), paths);
     long following = copy.id() + 1;
-    replace(
-        folder.resolve(STATE),
-        stateText(current.id(), previous, following, tentative, retainedCurrent, retainedPrevious));
-    next = following;
+    advanceNext(following);
     var destination = savedVersions(copy.id()).getParent();
     Files.createDirectories(destination.getParent());
     Files.move(copy.directory(), destination, StandardCopyOption.ATOMIC_MOVE);
@@ -571,20 +598,37 @@ public final class CheckpointStore {
       selected.addAll(previous.digests().keySet());
       selected.addAll(current.digests().keySet());
     } else selected.addAll(paths);
+    var replay = replayBetween(previous, current, selected);
+    pin(replay);
+    return replay;
+  }
+
+  /// Gives editor history its own lease on the held review. Closing the editor releases just that
+  /// lease. The store keeps the review until its decision is settled.
+  public synchronized void pinHeldReview(Replay replay) {
+    if (!replay.equals(heldReview))
+      throw new IllegalStateException("This review is no longer held.");
+    pin(replay);
+  }
+
+  private void pin(Replay replay) {
+    historyPins.merge(replay.before().id(), 1, Integer::sum);
+    historyPins.merge(replay.after().id(), 1, Integer::sum);
+  }
+
+  private static Replay replayBetween(Checkpoint before, Checkpoint after, Iterable<String> paths) {
     var changes = new ArrayList<FileChange>();
-    for (var path : selected) {
-      String before = previous.digests().get(path);
-      String after = current.digests().get(path);
-      if (Objects.equals(before, after)) continue;
+    for (var path : paths) {
+      String prior = before.digests().get(path);
+      String accepted = after.digests().get(path);
+      if (Objects.equals(prior, accepted)) continue;
       var kind =
-          before == null
+          prior == null
               ? FileChange.Kind.ADDED
-              : after == null ? FileChange.Kind.DELETED : FileChange.Kind.CHANGED;
+              : accepted == null ? FileChange.Kind.DELETED : FileChange.Kind.CHANGED;
       changes.add(new FileChange(path, kind, SiteFiles.dataLike(path)));
     }
-    historyPins.merge(previous.id(), 1, Integer::sum);
-    historyPins.merge(current.id(), 1, Integer::sum);
-    return new Replay(previous, current, changes);
+    return new Replay(before, after, changes);
   }
 
   public synchronized void releaseAcceptance(Replay replay) {
@@ -606,11 +650,32 @@ public final class CheckpointStore {
 
   public synchronized Restoration replayDecision(Replay decision, boolean redo, Discard discard)
       throws IOException {
-    if (discard != null) requireNoUnfinishedRestore();
-    else finishRestore();
-    var journal = replayJournal(decision, redo, discard);
+    return replayDecision(decision, redo, discard, false);
+  }
+
+  /// An undone proposal keeps its exact accepted copy for Review. The journal publishes that
+  /// reference in the same state replacement as the checkpoint restored by Undo.
+  public synchronized Restoration replayReview(Replay decision, boolean redo, Discard discard)
+      throws IOException {
+    return replayDecision(decision, redo, discard, true);
+  }
+
+  private Restoration replayDecision(Replay decision, boolean redo, Discard discard, boolean review)
+      throws IOException {
     var to = redo ? decision.after() : decision.before();
-    return restoreRecorded(to, journal);
+    long previousAfter = redo ? decision.before().id() : 0;
+    var held = review && !redo ? decision : null;
+    var pending = readJournal();
+    if (pending != null && pending.conflict() == null) {
+      if (discard != null || !pending.publishes(to, previousAfter, held))
+        throw new IOException("An earlier restore is still pending. Nothing changed.");
+      if (finishRestore() != null) return pending.plan();
+      throw new IOException("The files changed during the earlier restore. Review them again.");
+    }
+    var expectedHold = review && redo ? decision : null;
+    if (!Objects.equals(heldReview, expectedHold))
+      throw new IOException("The held review changed. This acceptance cannot be replayed.");
+    return restoreRecorded(to, replayJournal(decision, redo, discard).holding(held));
   }
 
   private RestoreJournal replayJournal(Replay decision, boolean redo, Discard discard)
@@ -1022,16 +1087,35 @@ public final class CheckpointStore {
   /// Makes `now` the current checkpoint and `before` the previous one, in the one write that
   /// decides it.
   private void commit(Checkpoint now, Checkpoint before) throws IOException {
+    commit(now, before, null);
+  }
+
+  private void commit(Checkpoint now, Checkpoint before, Replay held) throws IOException {
     long following = Math.max(next, now.id() + 1);
     replace(folder.resolve("site.txt"), site + "\n");
-    replace(folder.resolve(STATE), stateText(now.id(), before, following, false, null, null));
+    replace(folder.resolve(STATE), stateText(now.id(), before, following, false, null, null, held));
     current = now;
     previous = before;
     next = following;
     retainedCurrent = null;
     retainedPrevious = null;
     tentative = false;
+    heldReview = held;
     sweep();
+  }
+
+  private void advanceNext(long following) throws IOException {
+    replace(
+        folder.resolve(STATE),
+        stateText(
+            current.id(),
+            previous,
+            following,
+            tentative,
+            retainedCurrent,
+            retainedPrevious,
+            heldReview));
+    next = following;
   }
 
   /// Removes every checkpoint folder the state does not name, left by an undone accept, a forgotten
@@ -1046,15 +1130,20 @@ public final class CheckpointStore {
         boolean named =
             historyPins.containsKey(id)
                 || (journal != null && journal.retains(id))
-                || (current != null && name.equals(Long.toString(current.id())))
-                || (previous != null && name.equals(Long.toString(previous.id())))
-                || (retainedCurrent != null && name.equals(Long.toString(retainedCurrent.id())))
-                || (retainedPrevious != null && name.equals(Long.toString(retainedPrevious.id())));
+                || namesCheckpoint(current, name)
+                || namesCheckpoint(previous, name)
+                || namesCheckpoint(retainedCurrent, name)
+                || namesCheckpoint(retainedPrevious, name)
+                || (heldReview != null && namesCheckpoint(heldReview.after(), name));
         if (!named) deleteTree(child);
       }
     } catch (IOException unreadable) {
       // What is left is wasted space and nothing else; the next sweep tries again.
     }
+  }
+
+  private static boolean namesCheckpoint(Checkpoint checkpoint, String name) {
+    return checkpoint != null && name.equals(Long.toString(checkpoint.id()));
   }
 
   private static long parseCheckpointId(String value) {
@@ -1081,6 +1170,10 @@ public final class CheckpointStore {
             json.get("retained_previous") == null
                 ? null
                 : read((Long) json.get("retained_previous"));
+        heldReview =
+            readHeldReview(RestoreJournal.HeldReview.read(json.get("held_review")), current);
+        if (heldReview != null && (previous != null || tentative))
+          throw new IOException("A held review requires a committed before checkpoint.");
       } catch (RuntimeException unreadable) {
         throw new IOException("The checkpoint state is unreadable: " + state, unreadable);
       }
@@ -1118,13 +1211,18 @@ public final class CheckpointStore {
     return journal.plan();
   }
 
-  private void finishRestore() throws IOException {
+  private RestoreJournal finishRestore() throws IOException {
     var journal = readJournal();
-    if (journal == null) return;
+    if (journal == null) return null;
     reopenedWithSavedRecovery = journal.fromSaved();
     if (journal.conflict() != null) {
       interruptedRestore = journal.conflict();
-      return;
+      return null;
+    }
+    if (journal.publishes(current, previous == null ? 0 : previous.id(), heldReview)) {
+      // A crash after publishing history can leave the journal behind. Later edits are independent.
+      Files.deleteIfExists(folder.resolve(RECORD));
+      return journal;
     }
     var from = restoreSource(journal);
     var plan = journal.plan();
@@ -1133,27 +1231,29 @@ public final class CheckpointStore {
     var observed = found(plan);
     var approved = journal.approved();
     if (approved == null || !approved.keySet().equals(observed.keySet())) {
-      dropStaleRestore();
-      return;
+      dropStaleRestore(journal);
+      return null;
     }
     var conflict = changedSinceRestore(from, plan, approved, observed);
     if (conflict.isPresent()) {
       var completed = completedBeforeRestart(from, plan, approved, observed);
-      if (completed.empty()) dropStaleRestore();
+      if (completed.empty()) dropStaleRestore(journal);
       else
         stopRecorded(
             journal, new RestoreConflict(conflict.get(), from, completed, journal.backup(), null));
-      return;
+      return null;
     }
     verifyJournalBackup(journal);
     applyRecorded(from, journal, observed, true);
     recoveredHistory = journal.previousAfter() != null;
     recovered = Optional.of(new AppliedRestore(from, plan));
+    return journal;
   }
 
-  private void dropStaleRestore() throws IOException {
+  private void dropStaleRestore(RestoreJournal journal) throws IOException {
     Files.deleteIfExists(folder.resolve(RECORD));
     staleRestore = true;
+    staleHistory = journal.previousAfter() != null;
   }
 
   private Checkpoint restoreSource(RestoreJournal journal) throws IOException {
@@ -1181,6 +1281,9 @@ public final class CheckpointStore {
     var record = folder.resolve(RECORD);
     var previousAfter = journal.previousAfter();
     var before = previousAfter == null || previousAfter == 0 ? null : read(previousAfter);
+    var held = readHeldReview(journal.held(), from);
+    if (held != null && !journal.plan().filePaths().containsAll(journal.held().paths()))
+      throw new IOException("The restore omits a file held for Review.");
     try {
       apply(from, journal.plan(), approved, journal.backup(), resumed);
     } catch (RestoreConflict conflict) {
@@ -1191,7 +1294,7 @@ public final class CheckpointStore {
       }
       throw conflict;
     }
-    if (previousAfter != null) commit(from, before);
+    if (previousAfter != null) commit(from, before, held);
     Files.deleteIfExists(record);
     if (previousAfter != null) sweep();
   }
@@ -1222,6 +1325,17 @@ public final class CheckpointStore {
     return new Restoration(
         plan.written().stream().filter(completed).toList(),
         plan.deleted().stream().filter(completed).toList());
+  }
+
+  private Replay readHeldReview(RestoreJournal.HeldReview held, Checkpoint before)
+      throws IOException {
+    if (held == null) return null;
+    if (before == null || before.id() >= held.accepted())
+      throw new IOException("The held review has invalid checkpoint ids.");
+    var replay = replayBetween(before, read(held.accepted()), new LinkedHashSet<>(held.paths()));
+    if (replay.changes().size() != held.paths().size())
+      throw new IOException("The held review has an invalid replay scope.");
+    return replay;
   }
 
   private static List<String> strings(Object json) {
@@ -1333,7 +1447,8 @@ public final class CheckpointStore {
       long next,
       boolean tentative,
       Checkpoint retainedCurrent,
-      Checkpoint retainedPrevious) {
+      Checkpoint retainedPrevious,
+      Replay held) {
     return "{\"current\":"
         + current
         + ",\"previous\":"
@@ -1346,7 +1461,13 @@ public final class CheckpointStore {
         + (retainedCurrent == null ? "null" : Long.toString(retainedCurrent.id()))
         + ",\"retained_previous\":"
         + (retainedPrevious == null ? "null" : Long.toString(retainedPrevious.id()))
+        + heldReviewText(held)
         + "}\n";
+  }
+
+  private static String heldReviewText(Replay held) {
+    if (held == null) return "";
+    return ",\"held_review\":" + Json.encode(RestoreJournal.HeldReview.from(held).describe());
   }
 
   private String present(String path) throws IOException {

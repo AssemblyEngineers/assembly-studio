@@ -941,26 +941,13 @@ class ProposalWorkspaceTest {
 
   @Test
   void sourceUndoAndRedoReplayAnAcceptedProposalAndKeepEarlierTyping() throws Exception {
-    Path file = Path.of("gate.ae");
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
-    until(() -> ui(() -> view.editorPanel().selectPath(file) && !view.editorPanel().isBusy()));
     String baseline = GATE + "\n# builder typed this first\n";
+    openGateSource();
     SwingUtilities.invokeAndWait(
         () -> view.editorPanel().selectedEditor().area().append("\n# builder typed this first\n"));
     saveOpenFiles();
     assertEquals(baseline, read("gate.ae"));
-    startProposal();
-
-    String proposed = baseline.replace("[1, 1, 1]", "[2, 2, 2]");
-    SwingUtilities.invokeAndWait(() -> {
-      var area = view.editorPanel().selectedEditor().area();
-      int at = area.getText().indexOf("[1, 1, 1]");
-      area.replaceRange("[2, 2, 2]", at, at + "[1, 1, 1]".length());
-    });
-    saveOpenFiles();
-    cellsPath.set(AFTER_CELLS);
-    step("proposal.accept");
-    assertEquals(proposed, read("gate.ae"));
+    String proposed = acceptGateEdit(baseline);
 
     pressSourceHistory("edit.undo", "Undo Accept proposal");
     until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
@@ -983,6 +970,64 @@ class ProposalWorkspaceTest {
     pressSourceHistory("edit.undo", "Undo Typing");
     assertEquals(GATE, ui(() -> view.editorPanel().currentText()));
     assertEquals(baseline, read("gate.ae"), "native undo of typing stays in the editor");
+  }
+
+  @Test
+  void sourceUndoKeepsTheAcceptedProposalInReviewAcrossSiteReopen() throws Exception {
+    openGateSource();
+    String proposed = acceptGateEdit(GATE);
+    pressSourceHistory("edit.undo", "Undo Accept proposal");
+    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    assertEquals(GATE, read("gate.ae"));
+    assertEquals(proposed, ui(() -> view.proposals().review().files().getFirst().after()));
+
+    close();
+    openWindow();
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    step("proposal.review");
+    until(() -> ui(() -> view.proposals().review() != null));
+
+    var review = ui(() -> view.proposals().review());
+    assertEquals(List.of("gate.ae"), review.files().stream().map(file -> file.path()).toList());
+    assertEquals(proposed, review.files().getFirst().after());
+    assertEquals(GATE, read("gate.ae"));
+    assertNull(reason("proposal.accept"));
+    step("proposal.accept");
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertEquals(proposed, read("gate.ae"));
+    assertNull(reason("proposal.undo-accept"));
+
+    openGateSource();
+    pressSourceHistory("edit.undo", "Undo Accept proposal");
+    until(() -> ui(() -> view.proposals().isOpen() && !view.proposals().busy()));
+    close();
+    openWindow();
+    openGateSource();
+    pressSourceHistory("edit.redo", "Redo Accept proposal");
+    until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
+    assertEquals(proposed, read("gate.ae"));
+    assertEquals(proposed, ui(() -> view.editorPanel().currentText()));
+  }
+
+  private void openGateSource() throws Exception {
+    Path file = Path.of("gate.ae");
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+    until(() -> ui(() -> view.editorPanel().selectPath(file) && !view.editorPanel().isBusy()));
+  }
+
+  private String acceptGateEdit(String baseline) throws Exception {
+    startProposal();
+    String proposed = baseline.replace("[1, 1, 1]", "[2, 2, 2]");
+    SwingUtilities.invokeAndWait(() -> {
+      var area = view.editorPanel().selectedEditor().area();
+      int at = area.getText().indexOf("[1, 1, 1]");
+      area.replaceRange("[2, 2, 2]", at, at + "[1, 1, 1]".length());
+    });
+    saveOpenFiles();
+    cellsPath.set(AFTER_CELLS);
+    step("proposal.accept");
+    assertEquals(proposed, read("gate.ae"));
+    return proposed;
   }
 
   private void pressSourceHistory(String action, String title) throws Exception {

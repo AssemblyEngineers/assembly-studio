@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.json.Json;
 
@@ -17,7 +18,31 @@ record RestoreJournal(
     long backup,
     Restoration plan,
     Map<String, String> approved,
+    HeldReview held,
     RestoreConflict conflict) {
+  /// The exact subset of an acceptance kept available in Review after Undo.
+  record HeldReview(long accepted, List<String> paths) {
+    HeldReview {
+      paths = List.copyOf(paths);
+    }
+
+    static HeldReview from(Replay replay) {
+      if (replay == null) return null;
+      return new HeldReview(
+          replay.after().id(), replay.changes().stream().map(FileChange::path).toList());
+    }
+
+    static HeldReview read(Object value) {
+      if (value == null) return null;
+      var json = Json.object(value);
+      return new HeldReview((Long) json.get("accepted"), RestoreJournal.paths(json.get("paths")));
+    }
+
+    Map<String, Object> describe() {
+      return Map.of("accepted", accepted, "paths", paths);
+    }
+  }
+
   RestoreJournal(
       long checkpoint,
       boolean fromSaved,
@@ -25,7 +50,7 @@ record RestoreJournal(
       long backup,
       Restoration plan,
       Map<String, String> approved) {
-    this(checkpoint, fromSaved, previousAfter, backup, plan, approved, null);
+    this(checkpoint, fromSaved, previousAfter, backup, plan, approved, null, null);
   }
 
   RestoreJournal {
@@ -33,17 +58,40 @@ record RestoreJournal(
         || backup < 0
         || (previousAfter != null && (fromSaved || previousAfter < 0)))
       throw new IllegalArgumentException("Invalid restore checkpoints.");
+    if (held != null && (!Long.valueOf(0).equals(previousAfter) || held.accepted() <= checkpoint))
+      throw new IllegalArgumentException("A held review requires an Undo restore record.");
     if (approved != null) approved = Map.copyOf(approved);
+  }
+
+  RestoreJournal holding(Replay acceptance) {
+    return new RestoreJournal(
+        checkpoint,
+        fromSaved,
+        previousAfter,
+        backup,
+        plan,
+        approved,
+        HeldReview.from(acceptance),
+        null);
+  }
+
+  boolean publishes(Checkpoint target, long previous, Replay review) {
+    return target != null
+        && target.id() == checkpoint
+        && Long.valueOf(previous).equals(previousAfter)
+        && java.util.Objects.equals(held, HeldReview.from(review));
   }
 
   RestoreJournal stoppedAt(RestoreConflict failure) {
     return new RestoreJournal(
-        checkpoint, fromSaved, previousAfter, backup, plan, approved, failure);
+        checkpoint, fromSaved, previousAfter, backup, plan, approved, held, failure);
   }
 
   boolean retains(long id) {
     return conflict == null
-        && ((!fromSaved && checkpoint == id) || Long.valueOf(id).equals(previousAfter));
+        && ((!fromSaved && checkpoint == id)
+            || Long.valueOf(id).equals(previousAfter)
+            || held != null && held.accepted() == id);
   }
 
   static RestoreJournal read(Path record) throws IOException {
@@ -57,6 +105,7 @@ record RestoreJournal(
           backup,
           readPlan(json),
           readApproval(json.get("was")),
+          HeldReview.read(json.get("held_review")),
           readConflict(json.get("conflict"), backup));
     } catch (RuntimeException unreadable) {
       throw new IOException("The restore record is unreadable: " + record, unreadable);
@@ -102,6 +151,7 @@ record RestoreJournal(
     json.put("checkpoint", checkpoint);
     if (previousAfter != null) json.put("previous_after", previousAfter);
     if (fromSaved) json.put("saved_source", true);
+    if (held != null) json.put("held_review", held.describe());
     if (backup != 0) json.put("backup", backup);
     var was = new LinkedHashMap<String, String>();
     for (var path : plan.filePaths()) {

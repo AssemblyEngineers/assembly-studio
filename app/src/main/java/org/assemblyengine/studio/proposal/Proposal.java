@@ -15,8 +15,10 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.FileWrites;
@@ -36,8 +38,8 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 ///
 /// Whether a proposal is open outlives the window: it is kept in `proposal.json`, beside the
 /// checkpoints of the site, so a proposal still open when Studio quit is open when the site is
-/// opened again. Reopening can finish a reject that a crash cut short and close the proposal. If a
-/// target changed partway through, the proposal stays open with the completed decisions.
+/// opened again. An interrupted reject closes Review only after all approved changes have finished.
+/// Undo keeps the accepted files available for another decision after a restart.
 ///
 /// This class touches the site's checkpointed files only through [CheckpointStore#restore], and the
 /// annotations file only through [Annotations]. It never runs an `ae` command and never touches a
@@ -109,8 +111,8 @@ public final class Proposal {
     this.state = store.directory().resolve(STATE);
   }
 
-  /// Opens the proposal of `site`, with the checkpoints under `root`. A restore that a crash cut
-  /// short is finished first, and the proposal it belonged to is closed.
+  /// Opens the proposal of `site`, with the checkpoints under `root`. Completes any interrupted
+  /// restore before deciding which review to open.
   ///
   /// @param root the folder that holds every site's checkpoints, such as
   ///   [org.assemblyengine.studio.settings.StudioPreferences#checkpointsDirectory]
@@ -219,13 +221,12 @@ public final class Proposal {
   }
 
   private void load() throws IOException {
-    if (!store.reopenedWithSavedRecovery() && store.staleRestore()) {
-      // A restore the last session left unfinished was begun on other files than these. Nothing
-      // remembered is written into this site; the review it belonged to is closed.
-      open = false;
-      undoable = false;
-      prior = Prior.NONE;
-      acceptedSolve = List.of();
+    var held = store.heldReview();
+    if (held.isPresent()) {
+      resumeHeldReview(held.orElseThrow());
+      return;
+    }
+    if (store.staleRestore() && !store.staleHistory() && !store.reopenedWithSavedRecovery()) {
       staleReview = true;
       if (store.isTentative()) store.discardTentative();
       if (Files.isRegularFile(state)) write();
@@ -235,12 +236,13 @@ public final class Proposal {
         && store.recovered().isPresent()
         && !store.recoveredHistory()) {
       store.keepTentative();
-      open = false;
-      undoable = false;
-      acceptedSolve = List.of();
       if (Files.isRegularFile(state)) write();
       return;
     }
+    loadReviewState();
+  }
+
+  private void loadReviewState() throws IOException {
     if (!Files.isRegularFile(state)) {
       if (store.isTentative()) store.discardTentative();
       return;
@@ -262,6 +264,16 @@ public final class Proposal {
     manualCheckpoint = resumed.manual();
     acceptedAgent = resumed.agent();
     decisions.putAll(resumed.decisions());
+  }
+
+  private void resumeHeldReview(Replay held) throws IOException {
+    var recorded = ProposalState.read(state);
+    if (!recorded.describes(held))
+      throw new IOException("The held review does not match its saved proposal.");
+    open = true;
+    namedSource = recorded.source();
+    acceptedAgent = recorded.agent();
+    reopenedAcceptance = new Acceptance(held, List.of(), namedSource, acceptedAgent);
   }
 
   private long currentId() {
@@ -733,6 +745,11 @@ public final class Proposal {
   /// @throws IOException if the checkpoint cannot be taken or the state cannot be written
   public synchronized Checkpoint accept(Optional<String> designCells) throws IOException {
     var checkpoint = requireOpen();
+    if (reopened()) {
+      var held = reopenedAcceptance;
+      replayAcceptance(held, true);
+      return held.files().after();
+    }
     boolean agent = agentProposal();
     var taken = store.accept(designCells);
     acceptedAgent = agent;
@@ -762,6 +779,13 @@ public final class Proposal {
     return new Acceptance(store.retainAcceptance(acceptedSolve), acceptedSolve, null, false);
   }
 
+  /// Lets a new editor window adopt the held Review as an already undone history step.
+  public synchronized Optional<Acceptance> keepReopenedAcceptance() {
+    if (!reopened()) return Optional.empty();
+    store.pinHeldReview(reopenedAcceptance.files());
+    return Optional.of(reopenedAcceptance);
+  }
+
   public synchronized void releaseAcceptance(Acceptance decision) {
     store.releaseAcceptance(decision.files());
   }
@@ -787,25 +811,49 @@ public final class Proposal {
       Acceptance decision, boolean redo, CheckpointStore.Discard discard) throws IOException {
     if (open && (!redo || reopenedAcceptance != decision))
       throw new IOException("Finish the open proposal before replaying the acceptance.");
-    Restoration restored;
-    if (decision.solve()) {
-      var result = new java.util.concurrent.atomic.AtomicReference<Restoration>();
-      new SolverAcceptance(site)
-          .withRecoveredLock(
-              this::checkpointRolledBack,
-              () -> result.set(store.replayDecision(decision.files(), redo, discard)));
-      restored = result.get();
-    } else restored = store.replayDecision(decision.files(), redo, discard);
+    if (!decision.solve() && redo && !open)
+      throw new IOException("This acceptance is no longer open for review.");
+    var restored =
+        decision.solve()
+            ? replaySolve(decision, redo, discard)
+            : replayReview(decision, redo, discard);
     open = !decision.solve() && !redo;
     reopenedAcceptance = open ? decision : null;
-    namedSource = open ? decision.source() : null;
+    namedSource = decision.source();
+    acceptedAgent = decision.agent();
     acceptedSolve = redo ? decision.solveFiles() : List.of();
     undoable = redo;
     prior = Prior.NONE;
     manualCheckpoint = decision.solve();
     decisions.clear();
-    write();
     return restored;
+  }
+
+  private Restoration replayReview(
+      Acceptance decision, boolean redo, CheckpointStore.Discard discard) throws IOException {
+    // If the state was published before journal cleanup failed, the replay source is already saved.
+    if (!redo && store.heldReview().isEmpty()) saveReplaySource(decision, false);
+    return store.replayReview(decision.files(), redo, discard);
+  }
+
+  private Restoration replaySolve(
+      Acceptance decision, boolean redo, CheckpointStore.Discard discard) throws IOException {
+    var result = new AtomicReference<Restoration>();
+    new SolverAcceptance(site)
+        .withRecoveredLock(
+            this::checkpointRolledBack,
+            () -> {
+              saveReplaySource(decision, redo);
+              result.set(store.replayDecision(decision.files(), redo, discard));
+            });
+    return result.get();
+  }
+
+  private void saveReplaySource(Acceptance decision, boolean redo) throws IOException {
+    var from = redo ? decision.files().before() : decision.files().after();
+    if (store.current().filter(from::equals).isEmpty())
+      throw new IOException("The checkpoint changed. This acceptance cannot be replayed.");
+    ProposalState.forReplay(decision).write(state);
   }
 
   /// Goes back to the checkpoint before the last accept, and opens the proposal again: the changes
@@ -829,7 +877,10 @@ public final class Proposal {
   /// @throws IllegalStateException if no proposal is open
   /// @throws IOException if a file cannot be read
   public synchronized CheckpointStore.Recovery pendingReject() throws IOException {
-    requireOpen();
+    var checkpoint = requireOpen();
+    if (reopened())
+      return new CheckpointStore.Recovery(
+          checkpoint, new Restoration(List.of(), List.of()), Map.of());
     return store.pendingRestore();
   }
 
@@ -847,6 +898,7 @@ public final class Proposal {
   public synchronized Restoration reject(CheckpointStore.Recovery confirmed) throws IOException {
     var checkpoint = requireOpen();
     if (reopenedAcceptance != null) {
+      store.dropHeldReview();
       reopenedAcceptance = null;
       open = false;
       namedSource = null;
@@ -909,7 +961,8 @@ public final class Proposal {
             namedSource,
             acceptedSolve,
             store.isTentative() ? prior : Prior.NONE,
-            decisions)
+            decisions,
+            0)
         .write(state);
   }
 }

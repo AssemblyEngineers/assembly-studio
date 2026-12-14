@@ -147,14 +147,21 @@ final class DesignHistory {
   }
 
   void remember(Step step) {
+    remember(step, false);
+  }
+
+  /// A review restored from disk already occupies the redo side of each source history.
+  void remember(Step step, boolean alreadyUndone) {
     if (step.files.isEmpty()) return;
-    invalidateRedo(step.files);
+    if (!alreadyUndone) invalidateRedo(step.files);
     order.add(step);
-    applied.add(step);
+    (alreadyUndone ? undone : applied).add(step);
     captureSaved(step);
     for (Path file : step.files) {
       var editor = open.apply(file);
-      if (editor != null) append(editor, step);
+      if (editor == null) continue;
+      append(editor, step);
+      if (alreadyUndone) editor.completeLinkedEdit(false);
     }
     changed.run();
   }

@@ -30,8 +30,10 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.StaleSetSite;
+import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.json.Json;
@@ -817,6 +819,51 @@ class SolverAcceptanceTest {
     assertEquals("new solved", Files.readString(site.resolve(DATA)));
     assertEquals("new store", Files.readString(site.resolve(GROUND)));
     assertEquals("old design", Files.readString(site.resolve("design.ae")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void interruptedSolveHistoryRestoresItsReceiptAndOwnedFiles(boolean redo) throws Exception {
+    put(DATA, "old solved");
+    offer = offer(Map.of("previous", "old solved"));
+    accept.accept(offer, host);
+    put("design.ae", "builder edit");
+    var cache = temp.resolve("checkpoints");
+    var fail = new AtomicBoolean();
+    var replaying =
+        Proposal.open(
+            cache,
+            site,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                if (fail.get() && target.endsWith(Path.of(GROUND)))
+                  throw new IOException("Interrupted solve replay");
+                FileWrites.ATOMIC.put(source, target);
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                FileWrites.ATOMIC.delete(target);
+              }
+            });
+    var decision = replaying.keepAcceptedSolve();
+    if (redo) replaying.replayAcceptance(decision, false);
+    fail.set(true);
+    assertThrows(IOException.class, () -> replaying.replayAcceptance(decision, redo));
+    assertEquals(redo ? "new solved" : "old solved", Files.readString(site.resolve(DATA)));
+    assertEquals(redo ? "old store" : "new store", Files.readString(site.resolve(GROUND)));
+
+    var reopened = Proposal.open(cache, site);
+    assertTrue(reopened.recovered().isPresent());
+    assertFalse(reopened.isOpen());
+    assertTrue(reopened.manualCheckpoint());
+    assertEquals(redo, reopened.canUndoSolve());
+    assertEquals(
+        redo ? List.of(Path.of(DATA)) : List.of(),
+        reopened.lastAcceptedSolve().stream().map(Proposal.AcceptedSolve::file).toList());
+    assertEquals(redo ? "new store" : "old store", Files.readString(site.resolve(GROUND)));
+    assertEquals("builder edit", Files.readString(site.resolve("design.ae")));
   }
 
   @Test

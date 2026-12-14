@@ -453,6 +453,7 @@ final class ProposalController implements AutoCloseable {
     updateCheckpointStores();
     failure = reason;
     loaded = true;
+    if (result != null && result.reopened()) history.adoptReopened(result);
     if (result != null && result.closedStaleReview())
       status.message(
           "This site's files changed outside Studio; earlier reviews for it were closed.");
@@ -479,7 +480,7 @@ final class ProposalController implements AutoCloseable {
             + count(done.written().size(), "file")
             + " and deleted "
             + count(done.deleted().size(), "file")
-            + ".";
+            + (proposal.reopened() ? ". The proposal is open for review again." : ".");
     status.message("Finished a restore that was cut short.");
     publishStartupFiles(restore, files);
     notice.accept(text);
@@ -1986,6 +1987,7 @@ final class ProposalController implements AutoCloseable {
 
   private void confirmReject(CheckpointStore.Recovery confirmed) {
     boolean agent = proposal.agentReview();
+    boolean held = proposal.reopened();
     var plan = confirmed.plan();
     var approval = new RestoreApproval(editor, plan);
     if (!plan.empty() && !confirmation.reject(plan, approval.unsaved())) {
@@ -1996,15 +1998,14 @@ final class ProposalController implements AutoCloseable {
         approval,
         () -> checkpoints.reject(proposal, confirmed),
         result -> {
-          boolean letGo = history.dropReopened();
+          history.dropReopened();
           closeReview();
-          decided(agent, rejectionMessage(agent, letGo, result), result.backup());
+          if (held) decided(agent, "Review closed. Your current files are kept.");
+          else decided(agent, rejectionMessage(agent, result), result.backup());
         });
   }
 
-  private static String rejectionMessage(
-      boolean agent, boolean letGo, CheckpointReview.Restored result) {
-    if (agent && letGo) return "Changes undone. Your files are as they were before the agent turn.";
+  private static String rejectionMessage(boolean agent, CheckpointReview.Restored result) {
     var done = result.restoration();
     return (agent ? "Changes undone. " : "Proposal rejected. ")
         + count(done.written().size(), "file")
