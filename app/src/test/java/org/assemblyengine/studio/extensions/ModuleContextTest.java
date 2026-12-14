@@ -12,6 +12,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.EventQueue;
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -27,6 +28,7 @@ import java.util.Optional;
 import java.util.Queue;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
@@ -1047,105 +1049,27 @@ class ModuleContextTest {
 
   @Test
   void findingsFollowTheLiveDiagnosticSetByElementAndReleaseQueuedUpdates() throws Exception {
-    var changed = new AtomicReference<Runnable>();
-    var positioned =
-        new LanguageServer.Diagnostic(
-            "plots.ae", 3, 2, 4, 1, "AE3005", null, null, "Check the grade.");
-    var stale =
-        new LanguageServer.Diagnostic(
-            "plots.ae", 3, 5, 6, 1, "AE3005", null, "stale", "The grade changed.");
-    var absent =
-        new LanguageServer.Diagnostic(
-            "plots.ae",
-            3,
-            7,
-            8,
-            3,
-            "AE3005",
-            null,
-            "absent",
-            "No solve yet.",
-            null,
-            "",
-            "",
-            "bank",
-            true,
-            "pending");
-    var invalid =
-        new LanguageServer.Diagnostic(
-            "plots.ae", 3, 9, 10, 1, "AE3005", null, "invalid", "Unreadable solve.");
-    var unlocated =
-        new LanguageServer.Diagnostic(
-            "site.ae", 0, 0, 0, 2, "AE4090", null, "", "No support.", null, "", "", "bank", false);
-    var diagnostics =
-        new AtomicReference<>(
-            List.of(
-                positioned,
-                stale,
-                absent,
-                invalid,
-                unlocated,
-                new LanguageServer.Diagnostic(
-                    "plots.ae", 0, 0, 2, 1, "AE1001", null, "", "Other element.")));
-    var server =
-        (LanguageServer)
-            java.lang.reflect.Proxy.newProxyInstance(
-                LanguageServer.class.getClassLoader(),
-                new Class<?>[] {LanguageServer.class},
-                (owner, method, args) ->
-                    switch (method.getName()) {
-                      case "diagnostics" -> diagnostics.get();
-                      case "elements" ->
-                          List.of(
-                              new LanguageServer.Element(
-                                  "bank", "bank", "test.module", "plots.ae", 2, 4, null));
-                      case "elementsStale" -> false;
-                      case "designCurrent" -> true;
-                      case "onChange" -> {
-                        changed.set((Runnable) args[0]);
-                        yield (Runnable) () -> changed.set(null);
-                      }
-                      default -> throw new AssertionError(method);
-                    });
-    var context = edt(() -> context(server));
-    try {
+    var source = new FindingsSource();
+    var failures = new ArrayList<ExtensionCalls.Notice>();
+    var context = edt(() -> context(source.server()));
+    try (var reports = ExtensionCalls.listen("test.module", failures::add)) {
+      assertNotNull(reports);
       var received = new ArrayList<List<Workspace.Finding>>();
-      var sub =
+      var subscription =
           edt(() -> {
             var findings = context.findings();
             assertEquals(List.of(), findings.current("absent"));
             var snapshot = findings.current("bank");
+            assertEquals(bankFindings(), snapshot);
             assertEquals(
                 List.of(
                     new Workspace.Finding(
-                        "AE3005",
+                        "AE1001",
                         "error",
-                        "Check the grade.",
-                        "bank",
-                        Optional.of(new Workspace.Range("plots.ae", 3, 2, 3, 4))),
-                    new Workspace.Finding(
-                        "AE3005",
-                        "error",
-                        "The grade changed.",
-                        "bank",
-                        Optional.of(new Workspace.Range("plots.ae", 3, 5, 3, 6)),
-                        true),
-                    new Workspace.Finding(
-                        "AE3005",
-                        "info",
-                        "No solve yet.",
-                        "bank",
-                        Optional.of(new Workspace.Range("plots.ae", 3, 7, 3, 8)),
-                        true),
-                    new Workspace.Finding(
-                        "AE3005",
-                        "error",
-                        "Unreadable solve.",
-                        "bank",
-                        Optional.of(new Workspace.Range("plots.ae", 3, 9, 3, 10))),
-                    new Workspace.Finding(
-                        "AE4090", "warning", "No support.", "bank", Optional.empty())),
-                snapshot);
+                        "Other element.",
+                        "ridge",
+                        Optional.of(new Workspace.Range("plots.ae", 0, 0, 0, 2)))),
+                findings.current("ridge"));
             assertThrows(UnsupportedOperationException.class, snapshot::clear);
             return findings.listen(
                 "bank",
@@ -1154,18 +1078,32 @@ class ModuleContextTest {
                   received.add(next);
                 });
           });
-      Runnable notification = changed.get();
-      diagnostics.set(List.of());
+      Runnable notification = source.changed.get();
+      assertNotNull(notification, "The findings listener must subscribe to the server");
+      source.diagnostics.set(List.of());
       notification.run();
       edt(() -> {
         assertEquals(List.of(List.of()), received);
-        sub.close();
+        // Hold this EDT turn until the server callback has queued another delivery.
+        CompletableFuture.runAsync(notification).get(5, TimeUnit.SECONDS);
+        subscription.close();
         return null;
       });
-      assertEquals(null, changed.get());
+      assertNull(source.changed.get());
       notification.run();
       edt(() -> {
-        assertEquals(1, received.size());
+        assertEquals(
+            List.of(List.of()), received, "Closed listeners must ignore queued and late updates");
+        context.findings().listen("bank", received::add);
+        var pending = source.changed.get();
+        CompletableFuture.runAsync(pending).get(5, TimeUnit.SECONDS);
+        context.close();
+        return null;
+      });
+      assertNull(source.changed.get(), "Closing the module must release its remaining listener");
+      edt(() -> {
+        assertEquals(List.of(List.of()), received, "Module close must also discard queued updates");
+        assertEquals(List.of(), failures, "Retired callbacks must not report extension failures");
         return null;
       });
     } finally {
@@ -1173,6 +1111,99 @@ class ModuleContextTest {
         context.close();
         return null;
       });
+    }
+  }
+
+  private static List<Workspace.Finding> bankFindings() {
+    return List.of(
+        bankFinding("error", "Check the grade.", 2, 4, false),
+        bankFinding("error", "The grade changed.", 5, 6, true),
+        bankFinding("info", "No solve yet.", 7, 8, true),
+        bankFinding("error", "Unreadable solve.", 9, 10, false),
+        new Workspace.Finding("AE4090", "warning", "No support.", "bank", Optional.empty()));
+  }
+
+  private static Workspace.Finding bankFinding(
+      String severity, String message, int start, int end, boolean needsSolve) {
+    return new Workspace.Finding(
+        "AE3005",
+        severity,
+        message,
+        "bank",
+        Optional.of(new Workspace.Range("plots.ae", 3, start, 3, end)),
+        needsSolve);
+  }
+
+  private static final class FindingsSource {
+    private final AtomicReference<Runnable> changed = new AtomicReference<>();
+    private final AtomicReference<List<LanguageServer.Diagnostic>> diagnostics =
+        new AtomicReference<>(
+            List.of(
+                new LanguageServer.Diagnostic(
+                    "plots.ae", 3, 2, 4, 1, "AE3005", null, null, "Check the grade."),
+                new LanguageServer.Diagnostic(
+                    "plots.ae", 3, 5, 6, 1, "AE3005", null, "stale", "The grade changed."),
+                new LanguageServer.Diagnostic(
+                    "plots.ae",
+                    3,
+                    7,
+                    8,
+                    3,
+                    "AE3005",
+                    null,
+                    "absent",
+                    "No solve yet.",
+                    null,
+                    "",
+                    "",
+                    "bank",
+                    true,
+                    "pending"),
+                new LanguageServer.Diagnostic(
+                    "plots.ae", 3, 9, 10, 1, "AE3005", null, "invalid", "Unreadable solve."),
+                new LanguageServer.Diagnostic(
+                    "site.ae",
+                    0,
+                    0,
+                    0,
+                    2,
+                    "AE4090",
+                    null,
+                    "",
+                    "No support.",
+                    null,
+                    "",
+                    "",
+                    "bank",
+                    false),
+                new LanguageServer.Diagnostic(
+                    "plots.ae", 0, 0, 2, 1, "AE1001", null, "", "Other element.")));
+
+    private LanguageServer server() {
+      return (LanguageServer)
+          Proxy.newProxyInstance(
+              LanguageServer.class.getClassLoader(),
+              new Class<?>[] {LanguageServer.class},
+              (owner, method, args) ->
+                  switch (method.getName()) {
+                    case "diagnostics" -> diagnostics.get();
+                    case "elements" ->
+                        List.of(
+                            new LanguageServer.Element(
+                                "bank", "bank", "test.module", "plots.ae", 2, 4, null),
+                            new LanguageServer.Element(
+                                "ridge", "ridge", "test.other", "plots.ae", 0, 1, null));
+                    case "elementsStale" -> false;
+                    case "designCurrent" -> true;
+                    case "onChange" -> {
+                      var listener = (Runnable) args[0];
+                      assertTrue(
+                          changed.compareAndSet(null, listener),
+                          "Only one active listener expected");
+                      yield (Runnable) () -> changed.compareAndSet(listener, null);
+                    }
+                    default -> throw new AssertionError(method);
+                  });
     }
   }
 

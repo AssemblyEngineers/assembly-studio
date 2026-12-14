@@ -8,9 +8,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.nio.file.Path;
-import java.util.concurrent.CountDownLatch;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
@@ -28,90 +29,76 @@ class WorkspaceDisposalTest {
 
     for (int cycle = 0; cycle < 3; cycle++) {
       var service = WorkspaceDisposalSite.open(root.resolve("demo/sites/neotrains-east"));
-      var opened = new CountDownLatch(1);
-      var viewRef = new AtomicReference<WorkspaceView>();
-      var editorRef = new AtomicReference<EditorPanel>();
-      SwingUtilities.invokeAndWait(() -> {
-        StudioTheme.install(Theme.DARK);
-        var view = new WorkspaceView(service.site());
-        var editor = find(view, EditorPanel.class);
-        viewRef.set(view);
-        editorRef.set(editor);
-        view.onStateChanged(() -> {
-          if (!editor.isBusy() && editor.currentFile() != null) opened.countDown();
-        });
-        if (!editor.isBusy() && editor.currentFile() != null) opened.countDown();
-      });
-
-      var view = viewRef.get();
-      var editor = editorRef.get();
-      var readsAtClose = new AtomicInteger();
-      var diagnosticsBeforeClose = new AtomicInteger();
+      var view =
+          onEdt(() -> {
+            StudioTheme.install(Theme.DARK);
+            return new WorkspaceView(service.site());
+          });
       try {
-        assertTrue(opened.await(5, TimeUnit.SECONDS), "Initial design file should load");
+        var editor = onEdt(() -> find(view, EditorPanel.class));
+        assertTrue(
+            WorkspaceStateTestSupport.await(
+                view,
+                Duration.ofSeconds(5),
+                () -> onEdt(() -> !editor.isBusy() && editor.currentFile() != null)),
+            "Initial design file should load in cycle " + cycle);
         int subscriptions = service.subscriptions();
         assertTrue(subscriptions > 0, "The workspace must observe language service changes");
         assertEquals(subscriptions, service.activeListeners());
 
-        var area = onEdt(() -> currentArea(editor));
-        var initialColor = onEdt(area::getBackground);
-        onEdt(() -> {
-          view.run("view.theme-light");
-          assertEquals(Theme.LIGHT, StudioTheme.current());
-          assertNotEquals(initialColor, area.getBackground());
-          view.run("view.theme-hc");
-          assertEquals(Theme.HIGH_CONTRAST, StudioTheme.current());
-          view.run("view.theme-dark");
-          assertEquals(Theme.DARK, StudioTheme.current());
-        });
-
+        assertThemesUpdateTheOpenEditor(view, editor);
         var lateListeners = service.registeredListeners();
         assertFalse(lateListeners.isEmpty());
-        onEdt(() -> {
-          // Initial artifact refresh can legitimately read diagnostics before this EDT turn.
-          diagnosticsBeforeClose.set(service.diagnosticReads());
-          assertTrue(
-              diagnosticsBeforeClose.get() > 0, "The workspace should have read diagnostics");
-          var callbackThread =
-              new Thread(
-                  () -> lateListeners.forEach(Runnable::run), "late-workspace-server-callback");
-          callbackThread.start();
-          try {
-            callbackThread.join(TimeUnit.SECONDS.toMillis(5));
-          } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new AssertionError(interrupted);
-          }
-          assertFalse(callbackThread.isAlive(), "Late callback should enqueue without blocking");
-          view.dispose();
-          view.dispose();
-          assertEquals(0, service.activeListeners());
-          assertEquals(subscriptions, service.unsubscriptions());
-          readsAtClose.set(service.serverReads());
-        });
-        SwingUtilities.invokeAndWait(() -> {});
-        assertEquals(
-            readsAtClose.get(),
-            service.serverReads(),
-            "Every queued observer must ignore a disposed workspace, including tool catalog reads");
-        int readsAfterDispose = service.diagnosticReads();
-        assertEquals(
-            diagnosticsBeforeClose.get(),
-            readsAfterDispose,
-            "A queued server callback must not refresh a disposed workspace");
-
+        var readsAtClose = disposeBeforeCallbacksRun(view, service, lateListeners, subscriptions);
+        onEdt(() -> readsAtClose.assertUnchanged(service, "Queued server callbacks"));
         onEdt(() -> StudioTheme.switchTo(Theme.LIGHT));
-        assertEquals(
-            readsAfterDispose,
-            service.diagnosticReads(),
-            "A disposed editor must no longer respond to theme switches");
-        assertEquals(
-            readsAtClose.get(),
-            service.serverReads(),
-            "Theme changes must not reach any disposed workspace server observer");
+        onEdt(() -> readsAtClose.assertUnchanged(service, "Theme changes after disposal"));
       } finally {
         SwingUtilities.invokeAndWait(view::dispose);
       }
+    }
+  }
+
+  private static void assertThemesUpdateTheOpenEditor(WorkspaceView view, EditorPanel editor)
+      throws Exception {
+    onEdt(() -> {
+      var area = currentArea(editor);
+      var initialColor = area.getBackground();
+      view.run("view.theme-light");
+      assertEquals(Theme.LIGHT, StudioTheme.current());
+      assertNotEquals(initialColor, area.getBackground());
+      view.run("view.theme-hc");
+      assertEquals(Theme.HIGH_CONTRAST, StudioTheme.current());
+      view.run("view.theme-dark");
+      assertEquals(Theme.DARK, StudioTheme.current());
+    });
+  }
+
+  private static ServerReads disposeBeforeCallbacksRun(
+      WorkspaceView view,
+      WorkspaceDisposalSite service,
+      List<Runnable> listeners,
+      int subscriptions)
+      throws Exception {
+    return onEdt(() -> {
+      // The initial artifact refresh may read diagnostics until this EDT turn starts.
+      int diagnosticReads = service.diagnosticReads();
+      assertTrue(diagnosticReads > 0, "The workspace should have read diagnostics");
+      // A reader thread may enqueue each observer but must return without waiting for the EDT.
+      CompletableFuture.runAsync(() -> listeners.forEach(Runnable::run)).get(5, TimeUnit.SECONDS);
+      view.dispose();
+      view.dispose();
+      assertEquals(0, service.activeListeners());
+      assertEquals(subscriptions, service.unsubscriptions());
+      return new ServerReads(diagnosticReads, service.serverReads());
+    });
+  }
+
+  private record ServerReads(int diagnostics, int total) {
+    private void assertUnchanged(WorkspaceDisposalSite service, String source) {
+      assertEquals(
+          diagnostics, service.diagnosticReads(), source + " must not refresh diagnostics");
+      assertEquals(total, service.serverReads(), source + " must not read the disposed server");
     }
   }
 

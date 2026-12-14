@@ -12,6 +12,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -19,10 +21,12 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -37,6 +41,35 @@ class RealTestExtensionTest {
   void theRebuiltLockedExtensionCompilesAndAnswersMembersSettingsAndHandles() throws Exception {
     var ae = RUNTIME.resolve("ae");
     assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
+    var site = rebuildLockedSite();
+    var piece = site.resolve("piece.ae");
+    var original = Files.readString(piece);
+    var exchanges = new ArrayList<String>();
+    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), site)) {
+      for (String name : List.of("site.ae", "piece.ae", "settings.ae"))
+        server.openDocument(Path.of(name), Files.readString(site.resolve(name)));
+      EngineWaits.await(
+          server,
+          () -> server.status().filter(s -> "passed".equals(s.checks().get("source"))).isPresent(),
+          Duration.ofSeconds(90),
+          () -> "Source compile did not pass: " + server.status());
+      var channel = ServeChannel.over(server);
+      var session = assertContract(recording(channel, exchanges));
+      var tools = new ToolClient(channel);
+      assertPointEditsProposeAChange(tools, session);
+      assertEquals(original, Files.readString(piece), "Commit proposes an edit without writing it");
+      assertReshapePicksAndRanges(tools);
+      assertHandlesOnlyResize(tools);
+      assertEquals(original, Files.readString(piece), "Cancelled sessions leave the design intact");
+    }
+    if ("1".equals(System.getenv("AE_RECORD_TEST_EXTENSION"))) {
+      var recordings = fixture().resolve("recordings");
+      Files.createDirectories(recordings);
+      Files.write(recordings.resolve("observed.jsonl"), exchanges);
+    }
+  }
+
+  private Path rebuildLockedSite() throws Exception {
     var site = temp.resolve("site");
     var log = temp.resolve("build.log");
     var build =
@@ -51,7 +84,8 @@ class RealTestExtensionTest {
             .redirectOutput(log.toFile())
             .start();
     try {
-      assertTrue(build.waitFor(120, TimeUnit.SECONDS), "fixture build timed out");
+      assertTrue(
+          build.waitFor(120, TimeUnit.SECONDS), () -> "Fixture build timed out\n" + read(log));
       assertEquals(0, build.exitValue(), () -> read(log));
     } finally {
       build.destroyForcibly();
@@ -61,71 +95,62 @@ class RealTestExtensionTest {
         Files.readString(site.resolve("ae.lock")),
         "rebuilding must reproduce the checked-in lock");
     assertStudioPart(site);
-    var original = Files.readString(site.resolve("piece.ae"));
-    var exchanges = new ArrayList<String>();
-    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), site)) {
-      for (String name : List.of("site.ae", "piece.ae", "settings.ae"))
-        server.openDocument(Path.of(name), Files.readString(site.resolve(name)));
-      long deadline = System.nanoTime() + Duration.ofSeconds(90).toNanos();
-      while (server.status().isEmpty()
-          || !"passed".equals(server.status().orElseThrow().checks().get("source"))) {
-        assertTrue(
-            System.nanoTime() < deadline, () -> "source compile did not pass: " + server.status());
-        Thread.sleep(25);
-      }
-      var channel = ServeChannel.over(server);
-      var session = assertContract(recording(channel, exchanges));
-      var tools = new ToolClient(channel);
-      var points = get(tools.insert(session.session(), "points", 1, new Point(4000, 4000, 6000)));
-      assertEquals(3, points.handles().size());
-      assertEquals(new Point(4000, 4000, 6000), points.handles().get(1).position());
-      assertTrue(tools.move(session.session(), "points", 1, new Point(5000, 4000, 6000)));
-      assertEquals(2, get(tools.remove(session.session(), "points", 0)).handles().size());
-      var edit = get(tools.commit(session.session()));
-      var file = assertInstanceOf(WorkspaceEdit.FileEdit.class, edit.changes().getFirst());
-      assertTrue(file.edits().getFirst().newText().contains("[5, 4, 6]"));
-      assertEquals(
-          original,
-          Files.readString(site.resolve("piece.ae")),
-          "commit proposes an edit; it does not write the file");
-      var another = get(tools.begin(COMPONENT, "reshape", TARGET));
-      var picked = get(tools.pick(another.session(), "anchors", List.of("sample")));
+    return site;
+  }
+
+  private static void assertPointEditsProposeAChange(ToolClient tools, ToolClient.Session session)
+      throws Exception {
+    String id = session.session();
+    var points = get(tools.insert(id, "points", 1, new Point(4000, 4000, 6000)));
+    assertEquals(3, points.handles().size());
+    assertEquals(new Point(4000, 4000, 6000), points.handles().get(1).position());
+    assertTrue(tools.move(id, "points", 1, new Point(5000, 4000, 6000)));
+    assertEquals(2, get(tools.remove(id, "points", 0)).handles().size());
+    var edit = get(tools.commit(id));
+    var file = assertInstanceOf(WorkspaceEdit.FileEdit.class, edit.changes().getFirst());
+    assertTrue(file.edits().getFirst().newText().contains("[5, 4, 6]"));
+  }
+
+  private static void assertReshapePicksAndRanges(ToolClient tools) throws Exception {
+    var session = get(tools.begin(COMPONENT, "reshape", TARGET));
+    try {
+      var picked = get(tools.pick(session.session(), "anchors", List.of("sample")));
       assertEquals(List.of("sample"), picked.picks().orElseThrow().getFirst().elements());
       assertEquals(ToolClient.OverlayStyle.GUIDE, picked.overlay().get(1).style());
-      var ranged = get(tools.range(another.session(), "height", "3", "11/2"));
+      var ranged = get(tools.range(session.session(), "height", "3", "11/2"));
       assertEquals(
           List.of(
               new ToolClient.OverlayColumn(2, 4, 3, 6, ToolClient.OverlayStyle.WARNING),
               new ToolClient.OverlayColumn(6, 8, 3, 6, ToolClient.OverlayStyle.WARNING)),
           ranged.overlay().subList(2, 4));
-      get(tools.cancel(another.session()));
-      // The handles-only tool begins from the BOX corners, draws nothing and refuses scratch.
-      var resize = get(tools.begin(COMPONENT, "resize", TARGET));
+    } finally {
+      get(tools.cancel(session.session()));
+    }
+  }
+
+  private static void assertHandlesOnlyResize(ToolClient tools) throws Exception {
+    var resize = get(tools.begin(COMPONENT, "resize", TARGET));
+    try {
       assertEquals(
           List.of(new Point(2000, 3000, 4000), new Point(6000, 3000, 8000)),
           resize.handles().stream().map(ToolClient.HandlePoint::position).toList());
       assertTrue(resize.overlay().isEmpty());
+    } finally {
       get(tools.cancel(resize.session()));
-      var refused =
-          assertThrows(
-                  java.util.concurrent.ExecutionException.class,
-                  () -> get(tools.scratch(COMPONENT, "resize", "piece.ae", "test_piece", "draft")))
-              .getCause();
-      assertEquals(-32602, assertInstanceOf(ServeError.class, refused).code());
-      assertEquals(original, Files.readString(site.resolve("piece.ae")));
     }
-    if ("1".equals(System.getenv("AE_RECORD_TEST_EXTENSION"))) {
-      var recordings = fixture().resolve("recordings");
-      Files.createDirectories(recordings);
-      Files.write(recordings.resolve("observed.jsonl"), exchanges);
-    }
+    var refused =
+        assertThrows(
+                ExecutionException.class,
+                () -> get(tools.scratch(COMPONENT, "resize", "piece.ae", "test_piece", "draft")))
+            .getCause();
+    assertEquals(-32602, assertInstanceOf(ServeError.class, refused).code());
   }
 
   private static String read(Path path) {
     try {
       return Files.readString(path);
-    } catch (java.io.IOException failure) {
-      throw new java.io.UncheckedIOException(failure);
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
     }
   }
 

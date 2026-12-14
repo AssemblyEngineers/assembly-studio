@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -14,15 +15,22 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
+import java.beans.PropertyChangeListener;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -39,13 +47,17 @@ import org.assemblyengine.studio.api.Workspace.Point;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.EngineWaits;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -135,36 +147,27 @@ class JobResultWorkspaceTest {
     return ui(() -> !view.proposals().busy() && !operations.pending());
   }
 
-  private interface Condition {
-    boolean holds() throws Exception;
-  }
-
-  private void until(Condition condition) throws Exception {
+  private void until(WorkspaceStateTestSupport.Condition condition) throws Exception {
     until("finish the current step", condition);
   }
 
-  private void until(String stage, Condition condition) throws Exception {
-    long deadline = System.nanoTime() + 20_000_000_000L;
-    while (!condition.holds()) {
-      SwingUtilities.invokeAndWait(() -> {});
-      if (System.nanoTime() > deadline)
-        throw new AssertionError(
-            "Timed out waiting to "
-                + stage
-                + ". Status: "
-                + statusText()
-                + ". Workspace: "
-                + ui(() ->
-                    "review open="
-                        + view.proposals().isOpen()
-                        + ", proposal busy="
-                        + view.proposals().busy()
-                        + ", file operation pending="
-                        + operations.pending()
-                        + ", Accept: "
-                        + view.unavailableReason("proposal.accept")));
-      Thread.sleep(5);
-    }
+  private void until(String stage, WorkspaceStateTestSupport.Condition condition) throws Exception {
+    if (WorkspaceStateTestSupport.await(view, Duration.ofSeconds(20), condition)) return;
+    throw new AssertionError(
+        "Timed out waiting to "
+            + stage
+            + ". Status: "
+            + statusText()
+            + ". Workspace: "
+            + ui(() ->
+                "review open="
+                    + view.proposals().isOpen()
+                    + ", proposal busy="
+                    + view.proposals().busy()
+                    + ", file operation pending="
+                    + operations.pending()
+                    + ", Accept: "
+                    + view.unavailableReason("proposal.accept")));
   }
 
   private <T> T ui(java.util.function.Supplier<T> read) throws Exception {
@@ -235,6 +238,28 @@ class JobResultWorkspaceTest {
     });
   }
 
+  private void awaitStatus(String expected) throws Exception {
+    var shown = new CompletableFuture<Void>();
+    var label = ui(() -> component(view.statusBar(), JLabel.class, "statusMessage"));
+    Runnable check =
+        () -> {
+          if (label.getText().contains(expected)) shown.complete(null);
+        };
+    PropertyChangeListener observe = event -> check.run();
+    SwingUtilities.invokeAndWait(() -> {
+      label.addPropertyChangeListener("text", observe);
+      check.run();
+    });
+    try {
+      shown.get(20, TimeUnit.SECONDS);
+    } catch (TimeoutException timeout) {
+      throw new AssertionError(
+          "Expected status containing " + expected + ". Shown: " + statusText(), timeout);
+    } finally {
+      SwingUtilities.invokeAndWait(() -> label.removePropertyChangeListener("text", observe));
+    }
+  }
+
   private static void collect(Component root, StringBuilder text) {
     if (root instanceof JLabel label && label.getText() != null && !label.getText().isEmpty())
       text.append(label.getText()).append(" | ");
@@ -290,124 +315,156 @@ class JobResultWorkspaceTest {
       SwingUtilities.invokeAndWait(view::dispose);
       openWindow(false, theme);
     }
-    byte[] saved = {9, 8, 7};
-    Files.createDirectories(site.resolve(JobSite.DATA).getParent());
-    Files.write(site.resolve(JobSite.DATA), saved);
-    channel.enableStore(site);
-    var result = new JobClient(channel).result(JobSite.DONE).get();
-    var shown = new ArrayList<Jobs.PreviewSide>();
-    var decisions = new ArrayList<String>();
-    var size = new Dimension(340, 680);
-    var workspaceSize = new Dimension(1440, 900);
-    var pane = view.proposals().pane();
-    var before = overlay("Last solve, before your changes", "earth-fill-muted", 6);
-    var proposed = overlay("Proposed", "earth-cut", 7);
-    var comparison =
+    var review = new SolveComparison(theme);
+    review.openInPlan();
+    review.assertProposedThenBefore();
+    review.acceptProposed();
+    review.undoFromElevation();
+    review.rejectFromElevation();
+  }
+
+  private final class SolveComparison {
+    private static final String SUMMARY = "Cut 12 cells (+12) · Fill 20 cells (no change)";
+    private static final String NEAREST_CHANGE = "view.nearest-changed-layer";
+    private final Theme theme;
+    private final Path data = site.resolve(JobSite.DATA);
+    private final byte[] saved = {9, 8, 7};
+    private final JobClient.Result result;
+    private final List<Jobs.PreviewSide> shown = new ArrayList<>();
+    private final List<String> decisions = new ArrayList<>();
+    private final Dimension paneSize = new Dimension(340, 680);
+    private final Dimension workspaceSize = new Dimension(1440, 900);
+    private final ReviewPane pane = view.proposals().pane();
+    private final View3dPane preview = view.view3dPane();
+    private final SchematicView slice = preview.sliceView();
+    private final Jobs.Preview comparison =
         new Jobs.Preview(
-            before,
-            proposed,
-            "Cut 12 cells (+12) · Fill 20 cells (no change)",
+            overlay("Last solve, before your changes", "earth-fill-muted", 6),
+            overlay("Proposed", "earth-cut", 7),
+            SUMMARY,
             "Cut 12 (+12) · Fill 20",
             shown::add);
 
-    var preview = view.view3dPane();
-    var slice = preview.sliceView();
-    SwingUtilities.invokeAndWait(() -> {
-      preview.setMode(ViewMode.PLAN);
-      preview.restoreSlices(new SiteState.Slice(41, null), new SiteState.Slice(4, null));
-    });
-    SwingUtilities.invokeAndWait(() -> prepareComparison(result, comparison, decisions));
-    awaitSolveReview();
-    var proposedButton = component(pane, JToggleButton.class, "solvePreviewProposed");
-    var beforeButton = component(pane, JToggleButton.class, "solvePreviewBefore");
-    assertTrue(ui(proposedButton::isSelected));
-    assertEquals("Before: last accepted solve", ui(beforeButton::getText));
-    assertEquals("Proposed: this solve", ui(proposedButton::getText));
-    assertEquals(List.of(Jobs.PreviewSide.PROPOSED), shown);
-    assertEquals(ViewMode.PLAN, ui(() -> view.view3dPane().mode()));
-    assertEquals(41, ui(slice::layerY));
-    assertEquals(4, ui(slice::sectionZ));
-    assertArrayEquals(saved, Files.readAllBytes(site.resolve(JobSite.DATA)));
-    ReviewScreenshotTest.shoot("solve-workspace-proposed", theme, view, workspaceSize);
-    assertNull(reason("view.nearest-changed-layer"));
-    SwingUtilities.invokeAndWait(() -> view.run("view.nearest-changed-layer"));
-    ReviewScreenshotTest.shoot("solve-preview-proposed", theme, pane, size);
+    private SolveComparison(Theme theme) throws Exception {
+      this.theme = theme;
+      Files.createDirectories(data.getParent());
+      Files.write(data, saved);
+      // The guarded result must bind to the saved bytes this scenario will later undo to.
+      channel.enableStore(site);
+      result = new JobClient(channel).result(JobSite.DONE).get(5, TimeUnit.SECONDS);
+    }
 
-    SwingUtilities.invokeAndWait(() -> clickAt(pane, beforeButton, size));
-    assertTrue(ui(beforeButton::isSelected));
-    assertEquals(List.of(Jobs.PreviewSide.PROPOSED, Jobs.PreviewSide.BEFORE), shown);
-    assertEquals(42, ui(() -> view.view3dPane().sliceView().layerY()));
-    ReviewScreenshotTest.shoot("solve-workspace-before", theme, view, workspaceSize);
-    ReviewScreenshotTest.shoot("solve-preview-before", theme, pane, size);
-    ReviewScreenshotTest.shoot(
-        "solve-accept-saving",
-        theme,
-        view,
-        workspaceSize,
-        () -> {
-          var summary =
-              component(pane, javax.swing.text.JTextComponent.class, "solvePreviewSummary");
-          var accept = component(pane, JButton.class, "reviewSolveAccept");
-          String full = "Cut 12 cells (+12) · Fill 20 cells (no change)";
-          for (int width : List.of(300, 340)) {
-            pane.setSize(width, size.height);
-            layout(pane);
-            assertTrue(summary.isVisible());
-            assertEquals(full, summary.getText());
-            assertTrue(
-                summary.getHeight() >= summary.getPreferredSize().height,
-                () -> "Summary is clipped at " + width + " px");
-            assertEquals(full, summary.getAccessibleContext().getAccessibleName());
-            var job = ExtensionUiFixture.named(pane, "reviewJob");
-            var countBounds =
-                SwingUtilities.convertRectangle(summary.getParent(), summary.getBounds(), pane);
-            var reportBounds =
-                SwingUtilities.convertRectangle(job.getParent(), job.getBounds(), pane);
-            assertTrue(countBounds.getMaxY() <= reportBounds.y);
-          }
+    private void openInPlan() throws Exception {
+      SwingUtilities.invokeAndWait(() -> {
+        preview.setMode(ViewMode.PLAN);
+        preview.restoreSlices(new SiteState.Slice(41, null), new SiteState.Slice(4, null));
+        prepareComparison(result, comparison, decisions);
+      });
+      awaitSolveReview();
+    }
 
-          clickAt(pane, proposedButton, size);
-          assertTrue(proposedButton.isSelected());
-          clickAt(pane, accept, size);
-          assertEquals("Saving solve files.", solveProgress().getText());
-        });
+    private void assertProposedThenBefore() throws Exception {
+      var proposedButton = component(pane, JToggleButton.class, "solvePreviewProposed");
+      var beforeButton = component(pane, JToggleButton.class, "solvePreviewBefore");
+      assertTrue(ui(proposedButton::isSelected));
+      assertEquals("Before: last accepted solve", ui(beforeButton::getText));
+      assertEquals("Proposed: this solve", ui(proposedButton::getText));
+      assertEquals(List.of(Jobs.PreviewSide.PROPOSED), shown);
+      assertEquals(ViewMode.PLAN, ui(preview::mode));
+      assertEquals(41, ui(slice::layerY));
+      assertEquals(4, ui(slice::sectionZ));
+      assertArrayEquals(saved, Files.readAllBytes(data));
+      ReviewScreenshotTest.shoot("solve-workspace-proposed", theme, view, workspaceSize);
+      assertNull(reason(NEAREST_CHANGE));
+      SwingUtilities.invokeAndWait(() -> view.run(NEAREST_CHANGE));
+      ReviewScreenshotTest.shoot("solve-preview-proposed", theme, pane, paneSize);
 
-    awaitSolveAcceptance();
-    assertEquals(List.of("accepted"), decisions);
-    assertNotNull(reason(ProposalController.TOGGLE_PREVIEW));
-    assertArrayEquals(JobSite.BYTES, Files.readAllBytes(site.resolve(JobSite.DATA)));
-    assertEquals(42, ui(() -> view.view3dPane().sliceView().layerY()));
-    ReviewScreenshotTest.shoot("solve-accepted-confirmation", theme, view, workspaceSize);
-    assertTrue(statusText().contains("Solve accepted."));
-    SwingUtilities.invokeAndWait(() -> {
-      slice.setLayerY(40);
-      preview.setMode(ViewMode.ELEVATION);
-      slice.setSectionZ(3);
-    });
-    SwingUtilities.invokeAndWait(() ->
-        clickAt(
-            view, component(view.statusBar(), JButton.class, "statusUndoSolve"), workspaceSize));
-    until(this::settled);
-    assertArrayEquals(saved, Files.readAllBytes(site.resolve(JobSite.DATA)));
-    assertEquals(40, ui(slice::layerY));
-    assertEquals(3, ui(slice::sectionZ));
-    assertEquals(ViewMode.ELEVATION, ui(preview::mode));
-    assertNotNull(reason(ProposalController.TOGGLE_PREVIEW));
+      SwingUtilities.invokeAndWait(() -> clickAt(pane, beforeButton, paneSize));
+      assertTrue(ui(beforeButton::isSelected));
+      assertEquals(List.of(Jobs.PreviewSide.PROPOSED, Jobs.PreviewSide.BEFORE), shown);
+      assertEquals(42, ui(slice::layerY));
+      ReviewScreenshotTest.shoot("solve-workspace-before", theme, view, workspaceSize);
+      ReviewScreenshotTest.shoot("solve-preview-before", theme, pane, paneSize);
+    }
 
-    SwingUtilities.invokeAndWait(() -> prepareComparison(result, comparison, decisions));
-    awaitSolveReview();
-    assertEquals(3, ui(slice::sectionZ));
-    assertNull(reason("view.nearest-changed-layer"));
-    SwingUtilities.invokeAndWait(() -> view.run("view.nearest-changed-layer"));
-    assertEquals(5, ui(slice::sectionZ));
-    SwingUtilities.invokeAndWait(
-        () -> clickAt(pane, component(pane, JButton.class, "reviewSolveReject"), size));
-    until(() -> ui(() -> !view.proposals().isOpen()) && settled());
-    assertEquals(List.of("accepted", "rejected"), decisions);
-    assertNotNull(reason(ProposalController.TOGGLE_PREVIEW));
-    assertArrayEquals(saved, Files.readAllBytes(site.resolve(JobSite.DATA)));
-    assertEquals(40, ui(slice::layerY));
-    assertEquals(5, ui(slice::sectionZ));
+    private void acceptProposed() throws Exception {
+      ReviewScreenshotTest.shoot(
+          "solve-accept-saving",
+          theme,
+          view,
+          workspaceSize,
+          () -> {
+            assertSummaryFitsNarrowPanes();
+            var proposed = component(pane, JToggleButton.class, "solvePreviewProposed");
+            clickAt(pane, proposed, paneSize);
+            assertTrue(proposed.isSelected());
+            clickAt(pane, component(pane, JButton.class, "reviewSolveAccept"), paneSize);
+            assertEquals("Saving solve files.", solveProgress().getText());
+          });
+      awaitSolveAcceptance();
+      assertEquals(List.of("accepted"), decisions);
+      assertNotNull(reason(ProposalController.TOGGLE_PREVIEW));
+      assertArrayEquals(JobSite.BYTES, Files.readAllBytes(data));
+      assertEquals(42, ui(slice::layerY));
+      ReviewScreenshotTest.shoot("solve-accepted-confirmation", theme, view, workspaceSize);
+      assertTrue(statusText().contains("Solve accepted."));
+    }
+
+    private void assertSummaryFitsNarrowPanes() {
+      var summary = component(pane, JTextComponent.class, "solvePreviewSummary");
+      var report = ExtensionUiFixture.named(pane, "reviewJob");
+      for (int width : List.of(300, 340)) {
+        pane.setSize(width, paneSize.height);
+        layout(pane);
+        assertTrue(summary.isVisible());
+        assertEquals(SUMMARY, summary.getText());
+        assertTrue(
+            summary.getHeight() >= summary.getPreferredSize().height,
+            () -> "Summary is clipped at " + width + " px");
+        assertEquals(SUMMARY, summary.getAccessibleContext().getAccessibleName());
+        var summaryBounds =
+            SwingUtilities.convertRectangle(summary.getParent(), summary.getBounds(), pane);
+        var reportBounds =
+            SwingUtilities.convertRectangle(report.getParent(), report.getBounds(), pane);
+        assertTrue(summaryBounds.getMaxY() <= reportBounds.y);
+      }
+    }
+
+    private void undoFromElevation() throws Exception {
+      SwingUtilities.invokeAndWait(() -> {
+        slice.setLayerY(40);
+        preview.setMode(ViewMode.ELEVATION);
+        slice.setSectionZ(3);
+      });
+      SwingUtilities.invokeAndWait(() ->
+          clickAt(
+              view, component(view.statusBar(), JButton.class, "statusUndoSolve"), workspaceSize));
+      until("restore the saved solve", JobResultWorkspaceTest.this::settled);
+      assertArrayEquals(saved, Files.readAllBytes(data));
+      assertEquals(40, ui(slice::layerY));
+      assertEquals(3, ui(slice::sectionZ));
+      assertEquals(ViewMode.ELEVATION, ui(preview::mode));
+      assertNotNull(reason(ProposalController.TOGGLE_PREVIEW));
+    }
+
+    private void rejectFromElevation() throws Exception {
+      SwingUtilities.invokeAndWait(() -> prepareComparison(result, comparison, decisions));
+      awaitSolveReview();
+      assertEquals(3, ui(slice::sectionZ));
+      assertNull(reason(NEAREST_CHANGE));
+      SwingUtilities.invokeAndWait(() -> view.run(NEAREST_CHANGE));
+      assertEquals(5, ui(slice::sectionZ));
+      SwingUtilities.invokeAndWait(
+          () -> clickAt(pane, component(pane, JButton.class, "reviewSolveReject"), paneSize));
+      until(
+          "close the rejected solve review",
+          () -> ui(() -> !view.proposals().isOpen()) && settled());
+      assertEquals(List.of("accepted", "rejected"), decisions);
+      assertNotNull(reason(ProposalController.TOGGLE_PREVIEW));
+      assertArrayEquals(saved, Files.readAllBytes(data));
+      assertEquals(40, ui(slice::layerY));
+      assertEquals(5, ui(slice::sectionZ));
+    }
   }
 
   private void awaitSolveReview() throws Exception {
@@ -706,87 +763,12 @@ class JobResultWorkspaceTest {
 
   private void stoppedExtensionSolve() throws Exception {
     var stopped = new CompletableFuture<Void>();
-    var serve =
-        new org.assemblyengine.studio.serve.ServeChannel() {
-          @Override
-          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
-            return switch (method) {
-              case "ae/workspace/members" ->
-                  CompletableFuture.completedFuture(
-                      Map.of(
-                          "compile", 1L,
-                          "snapshot", "ab".repeat(32),
-                          "versions", Map.of(),
-                          "stale", false,
-                          "element",
-                              Map.of(
-                                  "kind", "deck", "component", "fixture.gate", "name", "overlap"),
-                          "members", List.of(),
-                          "solved", Map.of("solution", "absent")));
-              case "ae/job/list" ->
-                  CompletableFuture.completedFuture(
-                      Map.of(
-                          "jobs",
-                          List.of(
-                              Map.of(
-                                  "component",
-                                  "fixture.gate",
-                                  "name",
-                                  "profile",
-                                  "kinds",
-                                  List.of("deck")))));
-              case "ae/job/start" ->
-                  CompletableFuture.completedFuture(
-                      Map.of(
-                          "job",
-                          JobSite.STOPPED,
-                          "directory",
-                          ".ae/jobs/" + JobSite.STOPPED + "/"));
-              case "ae/job/result" -> channel.request(method, params);
-              default -> CompletableFuture.failedFuture(new IllegalArgumentException(method));
-            };
-          }
-
-          @Override
-          public boolean notify(String method, Map<String, Object> params, Object key) {
-            return false;
-          }
-
-          @Override
-          public Runnable subscribe(
-              String method, java.util.function.Consumer<Map<String, Object>> listener) {
-            return () -> {};
-          }
-        };
-    var language =
-        (org.assemblyengine.studio.lsp.LanguageServer)
-            java.lang.reflect.Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[] {org.assemblyengine.studio.lsp.LanguageServer.class},
-                (owner, method, args) ->
-                    switch (method.getName()) {
-                      case "state" -> org.assemblyengine.studio.lsp.LanguageServer.State.READY;
-                      case "connectionGeneration", "designSourceRevision" -> 0L;
-                      case "checkingDesign" -> false;
-                      case "retainedTarget" ->
-                          Optional.of(
-                              new org.assemblyengine.studio.lsp.LanguageServer.ElementKey(
-                                  "overlap.ae", 0, 0, "ab".repeat(32)));
-                      case "request", "subscribe" -> {
-                        if (method.getName().equals("request") && args.length == 3)
-                          yield java.lang.reflect.InvocationHandler.invokeDefault(
-                              owner, method, args);
-                        yield org.assemblyengine.studio.serve.ServeChannel.class
-                            .getMethod(method.getName(), method.getParameterTypes())
-                            .invoke(serve, args);
-                      }
-                      default -> throw new AssertionError(method);
-                    });
+    var engine = new StoppedSolveEngine(channel);
     var jobs =
         ui(() ->
             new ExtensionJobs(
-                "fixture.gate",
-                language,
+                StoppedSolveEngine.COMPONENT,
+                engine.language(),
                 view.editorPanel(),
                 view.runLog(),
                 view.proposals().previews(),
@@ -796,7 +778,8 @@ class JobResultWorkspaceTest {
                 () -> {}));
     try {
       SwingUtilities.invokeAndWait(() -> {
-        var request = Jobs.Request.forElement("profile", "overlap");
+        var request =
+            Jobs.Request.forElement(StoppedSolveEngine.SOLVER, StoppedSolveEngine.ELEMENT);
         var job = view.startExtensionJob(jobs, request);
         assertNull(solveConfirmation());
         job.follow(update -> {
@@ -806,8 +789,94 @@ class JobResultWorkspaceTest {
         });
       });
       stopped.get(10, TimeUnit.SECONDS);
+      assertFalse(ui(jobs::busy), "A stopped solve must release the site's worker");
+      assertFalse(engine.progressSubscribed.get(), "A terminal solve must stop observing progress");
     } finally {
       SwingUtilities.invokeAndWait(jobs::close);
+    }
+  }
+
+  private static final class StoppedSolveEngine {
+    private static final String COMPONENT = "fixture.gate";
+    private static final String SOLVER = "profile";
+    private static final String ELEMENT = "overlap";
+    private static final String PATH = ELEMENT + ".ae";
+    private static final String SNAPSHOT = "ab".repeat(32);
+    private static final Map<String, Object> TARGET =
+        Map.of("path", PATH, "start", Map.of("line", 0L, "character", 0L), "snapshot", SNAPSHOT);
+    private final JobSite.Channel channel;
+    private final AtomicBoolean progressSubscribed = new AtomicBoolean();
+
+    private StoppedSolveEngine(JobSite.Channel channel) {
+      this.channel = channel;
+    }
+
+    private LanguageServer language() {
+      return (LanguageServer)
+          Proxy.newProxyInstance(
+              LanguageServer.class.getClassLoader(),
+              new Class<?>[] {LanguageServer.class},
+              (owner, method, args) ->
+                  switch (method.getName()) {
+                    case "state" -> LanguageServer.State.READY;
+                    case "connectionGeneration", "designSourceRevision" -> 0L;
+                    case "checkingDesign" -> false;
+                    case "retainedTarget" -> {
+                      assertEquals(ELEMENT, args[0]);
+                      yield Optional.of(new LanguageServer.ElementKey(PATH, 0, 0, SNAPSHOT));
+                    }
+                    case "request" ->
+                        method.isDefault() && args.length == 3
+                            ? InvocationHandler.invokeDefault(owner, method, args)
+                            : request((String) args[0], args[1]);
+                    case "subscribe" -> subscribeProgress((String) args[0]);
+                    default -> throw new AssertionError(method);
+                  });
+    }
+
+    private Runnable subscribeProgress(String method) {
+      assertEquals("ae/job/progress", method);
+      assertTrue(progressSubscribed.compareAndSet(false, true), "Only one solve should subscribe");
+      return () -> {
+        assertTrue(progressSubscribed.compareAndSet(true, false), "Release progress once");
+      };
+    }
+
+    private CompletableFuture<Object> request(String method, Object params) {
+      return switch (method) {
+        case "ae/workspace/members" -> {
+          assertEquals(TARGET, params);
+          yield CompletableFuture.completedFuture(membersReply());
+        }
+        case "ae/job/list" ->
+            CompletableFuture.completedFuture(
+                Map.of(
+                    "jobs",
+                    List.of(
+                        Map.of("component", COMPONENT, "name", SOLVER, "kinds", List.of("deck")))));
+        case "ae/job/start" -> {
+          assertEquals(Map.of("component", COMPONENT, "solver", SOLVER, "target", TARGET), params);
+          yield CompletableFuture.completedFuture(
+              Map.of("job", JobSite.STOPPED, "directory", ".ae/jobs/" + JobSite.STOPPED + "/"));
+        }
+        case "ae/job/result" -> {
+          var result = Map.<String, Object>of("job", JobSite.STOPPED);
+          assertEquals(result, params);
+          yield channel.request(method, result);
+        }
+        default -> CompletableFuture.failedFuture(new IllegalArgumentException(method));
+      };
+    }
+
+    private static Map<String, Object> membersReply() {
+      return Map.of(
+          "compile", 1L,
+          "snapshot", SNAPSHOT,
+          "versions", Map.of(),
+          "stale", false,
+          "element", Map.of("kind", "deck", "component", COMPONENT, "name", ELEMENT),
+          "members", List.of(),
+          "solved", Map.of("solution", "absent"));
     }
   }
 
@@ -923,11 +992,7 @@ class JobResultWorkspaceTest {
       }
     });
 
-    until(
-        "report that the deferred solve went out of date",
-        () ->
-            statusText()
-                .contains("This proposal is out of date: the design changed. Solve again."));
+    awaitStatus("This proposal is out of date: the design changed. Solve again.");
     assertUnacceptedSolve();
     assertNotNull(reason("proposal.accept"));
   }
@@ -1080,24 +1145,34 @@ class JobResultWorkspaceTest {
     // The Inspector gates member reads on trust, including a test-started engine.
     preferences.setSiteTrust(site, true);
     lsp.connect(List.of("python3", script.toString(), uri), site);
-    until(() -> !lsp.elements().isEmpty());
-    var state = new AtomicReference<SolveState>();
+    EngineWaits.await(
+        lsp,
+        () -> !lsp.elements().isEmpty(),
+        Duration.ofSeconds(20),
+        () -> "The engine did not retain elements");
+    var absent = new CompletableFuture<Void>();
+    var current = new CompletableFuture<Void>();
     SwingUtilities.invokeAndWait(() -> {
       component(view, ElementInspector.class, null)
-          .onMembers(selected ->
-              state.set(selected == null ? null : selected.members().solved().get("solution")));
+          .onMembers(selected -> {
+            if (selected == null) return;
+            var state = selected.members().solved().get("solution");
+            if (state == SolveState.ABSENT) absent.complete(null);
+            if (state == SolveState.CURRENT) current.complete(null);
+          });
       view.editorPanel().open(Path.of("decks.ae"));
       view.previewSlice().choose("crossing");
       view.proposals().jobStarted(JobSite.OPEN_FILE, "org.example.solver", JobSite.BINDING);
     });
-    until(() -> state.get() == SolveState.ABSENT && !ui(() -> view.editorPanel().isBusy()));
+    absent.get(20, TimeUnit.SECONDS);
+    until("finish opening the design file", () -> !ui(() -> view.editorPanel().isBusy()));
     var staged = site.resolve(".ae/jobs").resolve(JobSite.OPEN_FILE).resolve("solution");
     Files.createDirectories(staged.getParent());
     Files.write(staged, JobSite.BYTES);
     preview(JobSite.OPEN_FILE);
     acceptSolve();
     assertArrayEquals(JobSite.BYTES, Files.readAllBytes(site.resolve(JobSite.DATA)));
-    until(() -> state.get() == SolveState.CURRENT);
+    current.get(20, TimeUnit.SECONDS);
     assertEquals(
         Map.of("event", Map.of("uri", uri, "type", 1L), "changes", 0L),
         lsp.request("test/observation", Map.of()).get(5, TimeUnit.SECONDS));
@@ -1145,11 +1220,9 @@ class JobResultWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> StudioTheme.switchTo(theme));
     var solved = acceptSolveAndType();
     String typed = JobSite.BEFORE + "#";
-    var sheet = new AtomicReference<DialogScaffold>();
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().onHistoryConfirmation(sheet::set));
+    var sheets = observeHistoryConfirmations();
     runWhenAvailable("edit.undo-workspace-edit", this::pressPreviewUndo);
-    until(() -> sheet.get() != null);
-    var confirmation = sheet.get();
+    var confirmation = nextConfirmation(sheets);
     assertEquals(
         "Undoing Accept solve also undoes your later typing in decks.ae.",
         ui(confirmation::headingText));
@@ -1161,8 +1234,9 @@ class JobResultWorkspaceTest {
     assertTrue(Files.exists(site.resolve(solved)));
 
     runWhenAvailable("edit.undo-workspace-edit", this::pressPreviewUndo);
-    until(() -> sheet.get() != confirmation);
-    SwingUtilities.invokeAndWait(() -> sheet.get().primaryButton().doClick(0));
+    var repeated = nextConfirmation(sheets);
+    assertNotSame(confirmation, repeated);
+    SwingUtilities.invokeAndWait(() -> repeated.primaryButton().doClick(0));
     until(() -> !Files.exists(site.resolve(solved)) && settled());
     assertEquals(JobSite.BEFORE, ui(() -> view.editorPanel().currentText()));
     SwingUtilities.invokeAndWait(() -> {
@@ -1188,11 +1262,9 @@ class JobResultWorkspaceTest {
   void undoWithClosedHistoryDiscardsOnlyAfterConfirmation(Theme theme) throws Exception {
     SwingUtilities.invokeAndWait(() -> StudioTheme.switchTo(theme));
     var solved = acceptSolveAndClose();
-    var sheet = new AtomicReference<DialogScaffold>();
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().onHistoryConfirmation(sheet::set));
+    var sheets = observeHistoryConfirmations();
     previewUndo();
-    until(() -> sheet.get() != null);
-    var confirmation = sheet.get();
+    var confirmation = nextConfirmation(sheets);
     assertEquals(
         "Undo Accept solve and put decks.ae back to how it was before it?",
         ui(confirmation::headingText));
@@ -1207,8 +1279,9 @@ class JobResultWorkspaceTest {
     assertEquals(JobSite.BEFORE + "#", read("decks.ae"));
 
     previewUndo();
-    until(() -> sheet.get() != confirmation);
-    SwingUtilities.invokeAndWait(() -> sheet.get().primaryButton().doClick(0));
+    var repeated = nextConfirmation(sheets);
+    assertNotSame(confirmation, repeated);
+    SwingUtilities.invokeAndWait(() -> repeated.primaryButton().doClick(0));
     until(() -> !Files.exists(site.resolve(solved)) && settled());
     assertEquals(JobSite.BEFORE, read("decks.ae"));
   }
@@ -1224,7 +1297,7 @@ class JobResultWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> view.editorPanel().onHistoryConfirmation(sheet::set));
     byte[] accepted = Files.readAllBytes(site.resolve(solved));
     previewUndo();
-    until(() -> statusText().contains(companion + " changed since this decision"));
+    awaitStatus(companion + " changed since this decision");
     assertNull(sheet.get());
     assertArrayEquals(accepted, Files.readAllBytes(site.resolve(solved)));
     assertEquals("changed separately", read(companion));
@@ -1239,10 +1312,9 @@ class JobResultWorkspaceTest {
   @Test
   void returnNeverTakesADestructiveChoice() throws Exception {
     acceptSolveAndClose();
-    var undo = new AtomicReference<DialogScaffold>();
-    SwingUtilities.invokeAndWait(() -> view.editorPanel().onHistoryConfirmation(undo::set));
+    var confirmations = observeHistoryConfirmations();
     previewUndo();
-    until(() -> undo.get() != null);
+    var undo = nextConfirmation(confirmations);
     view.proposals().proposal().start(Optional.empty());
     var ran = new java.util.concurrent.atomic.AtomicInteger();
     var answers = new java.util.ArrayList<Integer>();
@@ -1296,7 +1368,7 @@ class JobResultWorkspaceTest {
               "forget extension decision",
                   WorkspaceView.forgetExtensionDialog(
                       "Earthworks", "a".repeat(64), ran::incrementAndGet),
-              "undo and discard later", undo.get());
+              "undo and discard later", undo);
       for (var entry : destructive.entrySet()) {
         var dialog = entry.getValue();
         assertTrue(dialog.blocksReturn(), entry.getKey());
@@ -1312,7 +1384,7 @@ class JobResultWorkspaceTest {
         assertTrue(dialog.dismissed(), entry.getKey() + ": Return cancels");
         assertEquals(0, ran.get(), entry.getKey());
       }
-      undo.get().dismiss();
+      undo.dismiss();
     });
     assertEquals(0, ran.get());
   }
@@ -1378,6 +1450,21 @@ class JobResultWorkspaceTest {
     SwingUtilities.invokeAndWait(this::pressPreviewUndo);
   }
 
+  private LinkedBlockingQueue<DialogScaffold> observeHistoryConfirmations() throws Exception {
+    var confirmations = new LinkedBlockingQueue<DialogScaffold>();
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().onHistoryConfirmation(confirmations::add));
+    return confirmations;
+  }
+
+  private DialogScaffold nextConfirmation(LinkedBlockingQueue<DialogScaffold> confirmations)
+      throws Exception {
+    var sheet = confirmations.poll(20, TimeUnit.SECONDS);
+    if (sheet == null)
+      throw new AssertionError("Undo did not show a confirmation. Status: " + statusText());
+    return sheet;
+  }
+
   private void pressPreviewUndo() {
     var pane = view.view3dPane();
     pane.setMode(ViewMode.PLAN);
@@ -1415,9 +1502,7 @@ class JobResultWorkspaceTest {
     assertFalse(ui(() -> view.proposals().isOpen()));
     assertTrue(ui(() -> view.proposals().proposal().canUndoAccept()), "the accept stands");
     assertEquals(JobSite.BEFORE, read("decks.ae"));
-    until(
-        "report the engine discard failure",
-        () -> statusText().contains("The engine did not discard"));
+    awaitStatus("The engine did not discard");
     var status = statusText();
     assertTrue(status.contains("The engine did not discard job 532fe18c511a"), status);
     assertTrue(status.contains("The connection to the engine ended"), status);

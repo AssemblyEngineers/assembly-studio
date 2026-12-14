@@ -2,27 +2,32 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
 import javax.swing.JTabbedPane;
 import javax.swing.event.MenuEvent;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPaletteTest;
 import org.assemblyengine.studio.actions.MenuBars;
@@ -30,7 +35,12 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.extensions.ModuleContext;
+import org.assemblyengine.studio.lsp.EngineWaits;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.InspectorViewTest;
 import org.assemblyengine.studio.view3d.ViewMode;
@@ -40,6 +50,16 @@ import org.junit.jupiter.api.io.TempDir;
 
 @Timeout(30)
 class ExtensionContributionsTest {
+  private static final Duration ENGINE_WAIT = Duration.ofSeconds(20);
+  private static final Path PIECE = Path.of("piece.ae");
+  private static final String NO_OPTIONS = "Studio has no solve options for sample.";
+  private static final String NO_STUDIO_SOLVE =
+      "The extension doesn't offer Solve in Studio for sample.";
+  private static final String ELEMENT_LOADING =
+      "Loading sample. Solve is offered when it has loaded.";
+  private static final LanguageServer.Element SAMPLE =
+      new LanguageServer.Element("sample", "test_piece", "fixture.test", "piece.ae", 0, 12, null);
+
   @TempDir Path temporary;
 
   @Test
@@ -50,55 +70,60 @@ class ExtensionContributionsTest {
   @Test
   void liveTestExtensionReportsSolveOptionsAfterEngineIsReady() throws Exception {
     var engine = TestEngine.runtime().resolve("ae");
-    org.junit.jupiter.api.Assumptions.assumeTrue(Files.isExecutable(engine));
+    assumeTrue(Files.isExecutable(engine));
     var opened = ExtensionUiFixture.open(temporary, Theme.DARK, null, engine);
     var view = opened.view();
     var language = opened.site().lsp();
     try {
-      org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded(view);
+      WorkspaceTestSupport.awaitLoaded(view);
       ExtensionUiFixture.edt(() -> {
-        view.editorPanel().open(Path.of("piece.ae"));
+        view.editorPanel().open(PIECE);
         return null;
       });
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
-      while (language.elements().stream().noneMatch(e -> e.name().equals("sample"))
-          && System.nanoTime() < deadline) Thread.sleep(25);
-      assertTrue(
-          language.elements().stream().anyMatch(e -> e.name().equals("sample")),
-          () -> "state=" + language.state() + ", diagnostics=" + language.diagnostics());
+      EngineWaits.await(
+          language,
+          () ->
+              language.elements().stream()
+                  .anyMatch(e ->
+                      e.name().equals(SAMPLE.name()) && e.component().equals(SAMPLE.component())),
+          ENGINE_WAIT,
+          () -> "The engine did not publish sample");
       ExtensionUiFixture.edt(() -> {
         view.reveal("sample");
         return null;
       });
-      while (ExtensionUiFixture.edt(view::solveElementLoading) && System.nanoTime() < deadline)
-        Thread.sleep(25);
-      assertFalse(ExtensionUiFixture.edt(view::solveElementLoading));
-      var reply = language.request("ae/job/list", null).get(10, TimeUnit.SECONDS);
-      new org.assemblyengine.studio.serve.JobClient(
-              org.assemblyengine.studio.serve.ServeChannel.over(language))
-          .list()
-          .get(10, TimeUnit.SECONDS);
-      String reason = ExtensionUiFixture.edt(() -> view.unavailableReason("solve.options"));
-      while (reason != null
-          && reason.startsWith("Loading solve options")
-          && System.nanoTime() < deadline) {
-        Thread.sleep(25);
-        reason = ExtensionUiFixture.edt(() -> view.unavailableReason("solve.options"));
-      }
+      assertTrue(
+          WorkspaceStateTestSupport.await(
+              view, ENGINE_WAIT, () -> !ExtensionUiFixture.edt(view::solveElementLoading)),
+          () -> "Sample members did not load: " + language.diagnostics());
+      var solvers = new JobClient(ServeChannel.over(language)).list().get(10, TimeUnit.SECONDS);
+      assertTrue(
+          WorkspaceStateTestSupport.await(
+              view,
+              ENGINE_WAIT,
+              () ->
+                  ExtensionUiFixture.edt(() -> {
+                    var reason = view.unavailableReason("solve.options");
+                    return reason == null || !reason.startsWith("Loading solve options");
+                  })),
+          () ->
+              "Studio did not finish loading solve options. Engine: "
+                  + language.state()
+                  + ", solvers: "
+                  + solvers);
       assertEquals(
-          "Studio has no solve options for sample.",
-          reason,
-          "engine=" + language.state() + ", solvers=" + reply);
+          NO_OPTIONS,
+          ExtensionUiFixture.edt(() -> view.unavailableReason("solve.options")),
+          "engine=" + language.state() + ", solvers=" + solvers);
       assertEquals(
-          "The extension doesn't offer Solve in Studio for sample.",
+          NO_STUDIO_SOLVE,
           ExtensionUiFixture.edt(() -> view.unavailableReason("solve.last-element")));
       var solveButton =
-          (javax.swing.JButton)
-              ExtensionUiFixture.edt(() -> ExtensionUiFixture.named(view, "workspaceSolve"));
+          assertInstanceOf(
+              JButton.class,
+              ExtensionUiFixture.edt(() -> ExtensionUiFixture.named(view, "workspaceSolve")));
       assertFalse(ExtensionUiFixture.edt(solveButton::isEnabled));
-      assertEquals(
-          "The extension doesn't offer Solve in Studio for sample.",
-          ExtensionUiFixture.edt(solveButton::getToolTipText));
+      assertEquals(NO_STUDIO_SOLVE, ExtensionUiFixture.edt(solveButton::getToolTipText));
     } finally {
       ExtensionUiFixture.edt(() -> {
         view.dispose();
@@ -120,91 +145,68 @@ class ExtensionContributionsTest {
         assertTrue(module.context().solveStatus().isEmpty());
         return null;
       });
-      var recording =
-          Path.of(
-              System.getProperty("studio.root"),
-              "fixtures/test-extension/recordings/observed.jsonl");
-      var reply =
-          Files.readAllLines(recording).stream()
-              .map(org.assemblyengine.studio.json.Json::parse)
-              .map(org.assemblyengine.studio.json.Json::object)
-              .filter(row -> "ae/job/list".equals(row.get("method")))
-              .findFirst()
-              .orElseThrow();
-      var jobs =
-          org.assemblyengine.studio.json.Json.array(
-              org.assemblyengine.studio.json.Json.object(reply.get("result")).get("jobs"));
-      var solvers =
-          jobs.stream()
-              .map(value -> {
-                var job = org.assemblyengine.studio.json.Json.object(value);
-                return new org.assemblyengine.studio.serve.JobClient.Solver(
-                    (String) job.get("component"),
-                    (String) job.get("name"),
-                    org.assemblyengine.studio.json.Json.array(job.get("kinds")).stream()
-                        .map(String.class::cast)
-                        .toList());
-              })
-              .toList();
-      var ready = org.assemblyengine.studio.lsp.LanguageServer.State.READY;
-      var sample =
-          new org.assemblyengine.studio.lsp.LanguageServer.Element(
-              "sample", "test_piece", "fixture.test", "piece.ae", 0, 12, null);
-      var other =
-          new org.assemblyengine.studio.lsp.LanguageServer.Element(
-              "other", "other_kind", "fixture.test", "piece.ae", 0, 1, null);
-      assertEquals(
-          ElementSelection.SELECT_TO_SOLVE,
-          ExtensionWorkspace.missingSolveReason(ready, null, null, solvers, false));
-      assertEquals(
-          "Loading sample. Solve is offered when it has loaded.",
-          ExtensionWorkspace.missingSolveReason(ready, "sample", null, solvers, true));
-      assertEquals(
-          "Loading solve options for sample.",
-          ExtensionWorkspace.missingSolveReason(ready, "sample", sample, null, false));
-      assertEquals(
-          "Loading sample. Solve is offered when it has loaded.",
-          ExtensionWorkspace.missingSolveReason(ready, "sample", sample, null, true));
-      assertEquals(
-          "There is nothing to solve for other (other_kind).",
-          ExtensionWorkspace.missingSolveReason(ready, "other", other, solvers, false));
-      assertEquals(
-          "Studio has no solve options for sample.",
-          ExtensionWorkspace.missingSolveReason(ready, "sample", sample, solvers, false));
-      assertEquals(
-          "The engine is starting.",
-          ExtensionWorkspace.missingSolveReason(
-              org.assemblyengine.studio.lsp.LanguageServer.State.RELOADING,
-              "sample",
-              sample,
-              null,
-              true));
-      assertEquals(
-          "Studio couldn't load solve options for sample.",
-          ExtensionWorkspace.missingSolveReason(
-              true, false, "sample", sample, null, false, true, false));
-      assertEquals(
-          "The engine is starting.",
-          ExtensionWorkspace.missingSolveReason(
-              org.assemblyengine.studio.lsp.LanguageServer.State.RELOADING,
-              "sample",
-              sample,
-              null,
-              false));
-      assertEquals(
-          "Loading sample. Solve is offered when it has loaded.",
-          ExtensionWorkspace.missingSolveReason(
-              false, false, "sample", sample, null, true, false, true));
-      assertEquals(
-          "The engine is not ready.",
-          ExtensionWorkspace.missingSolveReason(
-              false, false, "sample", sample, null, false, false, true));
+      var recordings = TestEngine.projectRoot().resolve("fixtures/test-extension/recordings");
+      var solvers = new JobClient(new RecordedServe(recordings)).list().get(10, TimeUnit.SECONDS);
+      assertSelectionAndSolverReasons(solvers);
+      assertEngineAndCatalogFailureReasons();
     } finally {
       ExtensionUiFixture.edt(() -> {
         opened.view().dispose();
         return null;
       });
     }
+  }
+
+  private static void assertSelectionAndSolverReasons(List<JobClient.Solver> solvers) {
+    var ready = LanguageServer.State.READY;
+    var other =
+        new LanguageServer.Element("other", "other_kind", "fixture.test", "piece.ae", 0, 1, null);
+    var foreign =
+        new LanguageServer.Element("foreign", "test_piece", "earthworks", "piece.ae", 0, 1, null);
+    assertEquals(
+        ElementSelection.SELECT_TO_SOLVE,
+        ExtensionWorkspace.missingSolveReason(ready, null, null, solvers, false));
+    assertEquals(
+        ELEMENT_LOADING,
+        ExtensionWorkspace.missingSolveReason(ready, SAMPLE.name(), null, solvers, true));
+    assertEquals(
+        "Loading solve options for sample.",
+        ExtensionWorkspace.missingSolveReason(ready, SAMPLE.name(), SAMPLE, null, false));
+    assertEquals(
+        ELEMENT_LOADING,
+        ExtensionWorkspace.missingSolveReason(ready, SAMPLE.name(), SAMPLE, null, true));
+    assertEquals(
+        "There is nothing to solve for other (other_kind).",
+        ExtensionWorkspace.missingSolveReason(ready, other.name(), other, solvers, false));
+    assertEquals(
+        "There is nothing to solve for foreign (test_piece).",
+        ExtensionWorkspace.missingSolveReason(ready, foreign.name(), foreign, solvers, false),
+        "Matching the kind alone must not cross component namespaces");
+    assertEquals(
+        NO_OPTIONS,
+        ExtensionWorkspace.missingSolveReason(ready, SAMPLE.name(), SAMPLE, solvers, false));
+  }
+
+  private static void assertEngineAndCatalogFailureReasons() {
+    for (boolean loading : List.of(true, false)) {
+      assertEquals(
+          "The engine is starting.",
+          ExtensionWorkspace.missingSolveReason(
+              LanguageServer.State.RELOADING, SAMPLE.name(), SAMPLE, null, loading),
+          "selection loading=" + loading);
+    }
+    assertEquals(
+        "Studio couldn't load solve options for sample.",
+        ExtensionWorkspace.missingSolveReason(
+            true, false, SAMPLE.name(), SAMPLE, null, false, true, false));
+    assertEquals(
+        ELEMENT_LOADING,
+        ExtensionWorkspace.missingSolveReason(
+            false, false, SAMPLE.name(), SAMPLE, null, true, false, true));
+    assertEquals(
+        "The engine is not ready.",
+        ExtensionWorkspace.missingSolveReason(
+            false, false, SAMPLE.name(), SAMPLE, null, false, false, true));
   }
 
   @Test
@@ -217,8 +219,7 @@ class ExtensionContributionsTest {
                     TestEngine.projectRoot()
                         .resolve("../assembly-earthworks/build/libs/earthworks.jar")
                         .toString()));
-    org.junit.jupiter.api.Assumptions.assumeTrue(
-        Files.isRegularFile(component), "Earthworks component is not installed");
+    assumeTrue(Files.isRegularFile(component), "Earthworks component is not installed");
     auditCatalogue(component);
   }
 
@@ -227,12 +228,14 @@ class ExtensionContributionsTest {
     var view = opened.view();
     try {
       ExtensionUiFixture.edt(() -> {
-        var modules =
-            view.extensionSession().loadedModules().stream()
-                .map(module -> module.name())
-                .collect(java.util.stream.Collectors.toSet());
-        assertTrue(modules.contains("fixture.test"), modules.toString());
-        if (component != null) assertTrue(modules.contains("earthworks"), modules.toString());
+        var modules = view.extensionSession().loadedModules();
+        var names = modules.stream().map(module -> module.name()).toList();
+        assertTrue(names.contains("fixture.test"), names.toString());
+        assertTrue(view.siteActions().has("extension.fixture.test.action.greet"));
+        if (component != null) {
+          assertTrue(names.contains("earthworks"), names.toString());
+          assertTrue(view.siteActions().has("extension.earthworks.action.solve"));
+        }
         var paneAction =
             view.siteActions().actions().stream()
                 .filter(action -> action.id().equals("extension.fixture.test.pane.status"))
@@ -247,6 +250,14 @@ class ExtensionContributionsTest {
           System.out.println("CATALOGUE_BEGIN");
           rows.forEach(System.out::println);
           System.out.println("CATALOGUE_END");
+        }
+        view.dispose();
+        for (var module : modules) {
+          assertTrue(module.context().isClosed(), module.name());
+          assertTrue(
+              view.siteActions().actions().stream()
+                  .noneMatch(action -> action.id().startsWith("extension." + module.name() + ".")),
+              module.name());
         }
         return null;
       });
@@ -413,11 +424,12 @@ class ExtensionContributionsTest {
       var files =
           ExtensionUiFixture.edt(
               () -> view.extensionSession().loadedModules().getFirst().context().siteFiles());
-      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-      while (!ExtensionUiFixture.edt(() -> file.equals(view.editorPanel().currentFile()))) {
-        assertTrue(System.nanoTime() < deadline, "The design file did not open.");
-        Thread.sleep(5);
-      }
+      assertTrue(
+          WorkspaceStateTestSupport.await(
+              view,
+              Duration.ofSeconds(5),
+              () -> ExtensionUiFixture.edt(() -> file.equals(view.editorPanel().currentFile()))),
+          "The design file did not open.");
       assertEquals(disk, files.readDesignText("site.ae"));
       var next = disk + "\n# unsaved drawing\n";
       ExtensionUiFixture.edt(() -> {

@@ -14,6 +14,9 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 
 /// The declaration shapes and coordinates of the earthwork used in the design critique.
 public final class EarthworkFixture implements MemberPresentation.Provider {
+  private static final Member.Field BOX_FIELD =
+      new Member.Field("box", MemberType.BOX, true, List.of());
+
   public final List<Member> members = new ArrayList<>();
   private final Map<String, MemberPresentation> labels = new LinkedHashMap<>();
   private final boolean empty;
@@ -32,24 +35,34 @@ public final class EarthworkFixture implements MemberPresentation.Provider {
     this.empty = empty;
     kind = landform ? "landform" : "earthwork";
     if (landform) {
-      put(
-          "points",
-          MemberType.POSITIONS,
-          List.of(),
-          new MemberValue.PositionsValue(
-              List.of(new Point(4, 0, 4), new Point(8, 0, 4), new Point(7, 0, 8))),
-          POINTS_HELP,
-          "where",
-          null,
-          null);
-      return;
+      addLandformOutline();
+    } else {
+      // Member order is declaration order, even when presentation groups span the declaration.
+      addWorkAreasAndPads();
+      addGradingLimits();
+      addTerrainConnections();
     }
-    var box = new Member.Field("box", MemberType.BOX, true, List.of());
+  }
+
+  private void addLandformOutline() {
+    put(
+        "points",
+        MemberType.POSITIONS,
+        List.of(),
+        new MemberValue.PositionsValue(
+            List.of(new Point(4, 0, 4), new Point(8, 0, 4), new Point(7, 0, 8))),
+        POINTS_HELP,
+        "where",
+        null,
+        null);
+  }
+
+  private void addWorkAreasAndPads() {
     var level = new Member.Field("level", MemberType.INTEGER, true, List.of());
     put(
         "areas",
         MemberType.RECORDS,
-        List.of(box),
+        List.of(BOX_FIELD),
         new MemberValue.RecordsValue(List.of(Map.of("box", box(4, -64, 4, 10, -56, 10)))),
         "Mark where ground may change, with room for slopes to meet the unchanged outer edges.",
         "where",
@@ -58,7 +71,7 @@ public final class EarthworkFixture implements MemberPresentation.Provider {
     put(
         "pads",
         MemberType.RECORDS,
-        List.of(box, level),
+        List.of(BOX_FIELD, level),
         new MemberValue.RecordsValue(
             List.of(
                 Map.of(
@@ -67,6 +80,9 @@ public final class EarthworkFixture implements MemberPresentation.Provider {
         "where",
         null,
         null);
+  }
+
+  private void addGradingLimits() {
     put(
         "cut_slope",
         MemberType.NUMBER,
@@ -112,70 +128,17 @@ public final class EarthworkFixture implements MemberPresentation.Provider {
         "slopes",
         "blocks",
         null);
-    put(
-        "fits",
-        MemberType.ELEMENTS,
-        List.of(),
-        null,
-        "Elements this earthwork must meet.",
-        "where",
-        null,
-        null);
-    put("keep", MemberType.RECORDS, List.of(box), null, KEEP_HELP, "where", null, null);
-    put(
-        "repair",
-        MemberType.RECORDS,
-        List.of(box),
-        null,
-        "Areas to restore from the surrounding ground.",
-        "where",
-        null,
-        null);
-    put(
-        "smooth",
-        MemberType.RECORDS,
-        List.of(box),
-        null,
-        "Areas of rough ground to smooth.",
-        "where",
-        null,
-        null);
-    put(
-        "terraces",
-        MemberType.RECORDS,
-        List.of(box),
-        null,
-        "Areas to turn into flat levels.",
-        "where",
-        null,
-        null);
-    put(
-        "edges",
-        MemberType.ELEMENTS,
-        List.of(),
-        null,
-        "Terrace edges to follow.",
-        "where",
-        null,
-        null);
-    put(
-        "shoreline",
-        MemberType.CHOICE,
-        List.of(),
-        null,
-        "Choose whether the water's edge can move.",
-        "limits",
-        null,
-        null);
-    put(
-        "replant_from",
-        MemberType.ELEMENT,
-        List.of(),
-        null,
-        "The planting source to use.",
-        "planting",
-        null,
-        null);
+  }
+
+  private void addTerrainConnections() {
+    addUnset("fits", MemberType.ELEMENTS, "where", "Elements this earthwork must meet.");
+    addBoxRecords("keep", KEEP_HELP);
+    addBoxRecords("repair", "Areas to restore from the surrounding ground.");
+    addBoxRecords("smooth", "Areas of rough ground to smooth.");
+    addBoxRecords("terraces", "Areas to turn into flat levels.");
+    addUnset("edges", MemberType.ELEMENTS, "where", "Terrace edges to follow.");
+    addUnset("shoreline", MemberType.CHOICE, "limits", "Choose whether the water's edge can move.");
+    addUnset("replant_from", MemberType.ELEMENT, "planting", "The planting source to use.");
     put(
         "replant_slope",
         MemberType.NUMBER,
@@ -194,6 +157,14 @@ public final class EarthworkFixture implements MemberPresentation.Provider {
         "limits",
         "blocks",
         null);
+  }
+
+  private void addBoxRecords(String name, String description) {
+    put(name, MemberType.RECORDS, List.of(BOX_FIELD), null, description, "where", null, null);
+  }
+
+  private void addUnset(String name, MemberType type, String group, String description) {
+    put(name, type, List.of(), null, description, group, null, null);
   }
 
   public static MemberValue.BoxValue box(long x, long y, long z, long x1, long y1, long z1) {

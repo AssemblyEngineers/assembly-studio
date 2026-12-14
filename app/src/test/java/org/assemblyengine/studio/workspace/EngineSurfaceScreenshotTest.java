@@ -22,6 +22,7 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -71,68 +72,92 @@ final class EngineSurfaceScreenshotTest {
       for (var state : ServerStatus.State.values()) {
         if (state == ServerStatus.State.DEMO) continue;
         status.update(state);
-        assertNotNull(status.control().getIcon());
-        assertTrue(status.control().isFocusable());
-        assertEquals(state.label, status.control().getText());
-        status.control().doClick(0);
-        assertEquals("engine.details", actions.ran.getLast());
         var content = status.content(state, inputs, "station.ae", exit, "example", false);
-        var expected =
-            switch (state) {
-              case READY ->
-                  List.of(
-                      "language.choose-engine",
-                      "engine.change-snapshot",
-                      "engine.change-block-list",
-                      "scene.choose-assets",
-                      "language.restart",
-                      "language.disconnect",
-                      "engine.settings");
-              case STARTING, CHECKING -> List.of("language.disconnect", "engine.settings");
-              case SLOW_START -> List.of("engine.keep-waiting", "language.disconnect");
-              case STOPPED -> List.of("engine.output", "engine.settings", "language.restart");
-              case NO_ENGINE -> List.of("language.choose-engine");
-              case UNTRUSTED -> List.of("language.trust");
-              default -> throw new AssertionError(state);
-            };
-        var before = actions.ran.size();
-        visitButtons(
-            content,
-            button -> {
-              var id = button.getClientProperty(ACTION);
-              if (List.of(
-                      "engine.output",
-                      "engine.settings",
-                      "language.restart",
-                      "language.disconnect",
-                      "engine.keep-waiting")
-                  .contains(id)) assertEquals(Actions.get((String) id).name(), button.getText());
-              button.doClick();
-            });
-        assertEquals(expected, actions.ran.subList(before, actions.ran.size()));
-        if (state == ServerStatus.State.READY) {
-          assertNotNull(labelWithTooltip(content, inputs.executable()));
-          assertNotNull(labelWithTooltip(content, inputs.snapshot()));
-          assertNotNull(labelWithTooltip(content, inputs.blockList()));
-          assertNotNull(labelWithTooltip(content, inputs.archive().toString()));
-        }
-        var popup = new Popover("engine-popover-width", content);
-        var bar = new StatusBar();
-        bar.setEngine(status.control());
-        bar.right("Ln 3, Col 2");
-        var frame = new JPanel(new BorderLayout());
-        StudioTheme.bg(frame, "surface-base");
-        frame.add(popup, BorderLayout.CENTER);
-        frame.add(bar, BorderLayout.SOUTH);
-        frame.setSize(frame.getPreferredSize());
+        assertEngineActions(status, state, content, actions);
+        if (state == ServerStatus.State.READY) assertReadyDetails(content, inputs);
+        var frame = engineFrame(status, content);
         screenshot(frame, "engine-" + state.name().toLowerCase(Locale.ROOT) + "-" + theme.id());
       }
       var output = ServerStatus.output(exit);
       output.setSize(output.getPreferredSize());
-      var exactOutput = (javax.swing.JTextArea) named(output, "engineOutput");
+      var exactOutput = (JTextArea) named(output, "engineOutput");
       assertEquals(String.join("\n", exit.stderr()), exactOutput.getText());
       screenshot(output, "engine-output-" + theme.id());
     });
+  }
+
+  private static void assertEngineActions(
+      ServerStatus status, ServerStatus.State state, JComponent content, RecordingActions actions) {
+    assertNotNull(status.control().getIcon(), state.name());
+    assertTrue(status.control().isFocusable(), state.name());
+    assertEquals(state.label, status.control().getText(), state.name());
+    if (state == ServerStatus.State.READY) {
+      assertEquals("", status.control().getText(), "The ready anchor needs only its icon");
+      assertEquals("Engine details", status.control().getAccessibleContext().getAccessibleName());
+    }
+    int firstAction = actions.ran.size();
+    status.control().doClick(0);
+    assertEquals(List.of("engine.details"), actions.ran.subList(firstAction, actions.ran.size()));
+
+    int firstDetailAction = actions.ran.size();
+    visitButtons(
+        content,
+        button -> {
+          var id = button.getClientProperty(ACTION);
+          if (List.of(
+                  "engine.output",
+                  "engine.settings",
+                  "language.restart",
+                  "language.disconnect",
+                  "engine.keep-waiting")
+              .contains(id))
+            assertEquals(Actions.get((String) id).name(), button.getText(), state.name());
+          button.doClick(0);
+        });
+    assertEquals(
+        expectedDetailActions(state),
+        actions.ran.subList(firstDetailAction, actions.ran.size()),
+        state.name());
+  }
+
+  private static List<String> expectedDetailActions(ServerStatus.State state) {
+    return switch (state) {
+      case READY ->
+          List.of(
+              "language.choose-engine",
+              "engine.change-snapshot",
+              "engine.change-block-list",
+              "scene.choose-assets",
+              "language.restart",
+              "language.disconnect",
+              "engine.settings");
+      case STARTING, CHECKING -> List.of("language.disconnect", "engine.settings");
+      case SLOW_START -> List.of("engine.keep-waiting", "language.disconnect");
+      case STOPPED -> List.of("engine.output", "engine.settings", "language.restart");
+      case NO_ENGINE -> List.of("language.choose-engine");
+      case UNTRUSTED -> List.of("language.trust");
+      case DEMO -> throw new AssertionError("Demo has no engine details");
+    };
+  }
+
+  private static void assertReadyDetails(JComponent content, ServerStatus.Inputs inputs) {
+    assertNotNull(labelWithTooltip(content, inputs.executable()));
+    assertNotNull(labelWithTooltip(content, inputs.snapshot()));
+    assertNotNull(labelWithTooltip(content, inputs.blockList()));
+    assertNotNull(labelWithTooltip(content, inputs.archive().toString()));
+  }
+
+  private static JPanel engineFrame(ServerStatus status, JComponent content) {
+    var popup = new Popover("engine-popover-width", content);
+    var bar = new StatusBar();
+    bar.setEngine(status.control());
+    bar.right("Ln 3, Col 2");
+    var frame = new JPanel(new BorderLayout());
+    StudioTheme.bg(frame, "surface-base");
+    frame.add(popup, BorderLayout.CENTER);
+    frame.add(bar, BorderLayout.SOUTH);
+    frame.setSize(frame.getPreferredSize());
+    return frame;
   }
 
   @ParameterizedTest

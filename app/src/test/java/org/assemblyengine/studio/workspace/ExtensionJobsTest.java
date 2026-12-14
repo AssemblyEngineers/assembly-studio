@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Dimension;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -27,6 +28,10 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Registration;
@@ -46,6 +51,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ExtensionJobsTest {
@@ -1018,10 +1024,31 @@ class ExtensionJobsTest {
   }
 
   @ParameterizedTest
-  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  @EnumSource(Theme.class)
   void transportAndMalformedRepliesAreExplainedWithoutFalselyReleasingRunningWork(Theme theme)
       throws Exception {
     open(new JobClient(channel));
+    assertCatalogFailureReleasesTheRequest();
+    assertMalformedStartKeepsOwnership();
+    ui(() -> {
+      jobs.close();
+      return null;
+    });
+
+    open(new JobClient(channel));
+    start(REQUEST);
+    String missingMethod = "fixture.Worker.readReport()";
+    running().future().completeExceptionally(new NoSuchMethodError(missingMethod));
+    var lost = await(update -> update.message().contains("may still be running"));
+    assertFalse(lost.message().contains(missingMethod));
+    assertTrue(lost.message().contains("Check and stop it before trying again"));
+    assertTrue(lost.message().contains("does not show what changed in the world"));
+    String details = "java.lang.NoSuchMethodError: " + missingMethod;
+    var notice = assertLostContactNotice(theme, details);
+    assertCancelCanBeRetried(notice, details);
+  }
+
+  private void assertCatalogFailureReleasesTheRequest() throws Exception {
     start(REQUEST);
     channel
         .next("ae/job/list")
@@ -1032,6 +1059,10 @@ class ExtensionJobsTest {
             .message()
             .contains("Service disconnected"));
     assertEquals("java.io.IOException: Service disconnected", ui(() -> currentProblem.details()));
+    assertFalse(ui(jobs::busy), "A catalog failure occurs before a worker can start");
+  }
+
+  private void assertMalformedStartKeepsOwnership() throws Exception {
     start(REQUEST);
     var start = listed();
     start.answer(Map.of("job", JOB, "directory", ".ae/jobs/wrong/"));
@@ -1040,23 +1071,16 @@ class ExtensionJobsTest {
       assertTrue(jobs.busy());
       assertEquals("language.disconnect", currentProblem.actionId());
       assertThrows(IllegalStateException.class, () -> jobs.start(REQUEST));
-      jobs.close();
       return null;
     });
-    open(new JobClient(channel));
-    start(REQUEST);
-    var result = running();
-    String exact = "fixture.Worker.readReport()";
-    result.future().completeExceptionally(new NoSuchMethodError(exact));
-    var lost = await(update -> update.message().contains("may still be running"));
-    assertFalse(lost.message().contains(exact));
-    assertTrue(lost.message().contains("Check and stop it before trying again"));
-    assertTrue(lost.message().contains("does not show what changed in the world"));
+  }
+
+  private JComponent assertLostContactNotice(Theme theme, String expectedDetails) throws Exception {
     var row =
         ui(() -> {
           StudioTheme.install(theme);
           assertTrue(jobs.busy());
-          assertEquals("java.lang.NoSuchMethodError: " + exact, currentProblem.details());
+          assertEquals(expectedDetails, currentProblem.details());
           assertEquals("tools.cancel-job", currentProblem.actionId());
           var notice =
               ExtensionWorkspace.noticeRow(
@@ -1064,30 +1088,31 @@ class ExtensionJobsTest {
           StudioTheme.bg(notice, "warning-bg");
           return notice;
         });
-    ReviewScreenshotTest.shoot("solve-lost-contact", theme, row, new java.awt.Dimension(580, 128));
+    ReviewScreenshotTest.shoot("solve-lost-contact", theme, row, new Dimension(580, 128));
     ui(() -> {
       var details =
           assertInstanceOf(
-              javax.swing.JToggleButton.class,
-              ExtensionUiFixture.named(row, "extensionSolveNoticeDetails"));
+              JToggleButton.class, ExtensionUiFixture.named(row, "extensionSolveNoticeDetails"));
       assertFalse(details.isSelected());
-      details.doClick();
+      details.doClick(0);
       var output =
           assertInstanceOf(
-              javax.swing.JTextArea.class,
-              ExtensionUiFixture.named(row, "extensionSolveNoticeDetailsOutput"));
-      assertEquals("java.lang.NoSuchMethodError: " + exact, output.getText());
+              JTextArea.class, ExtensionUiFixture.named(row, "extensionSolveNoticeDetailsOutput"));
+      assertEquals(expectedDetails, output.getText());
       return null;
     });
-    ReviewScreenshotTest.shoot(
-        "solve-lost-contact-details", theme, row, new java.awt.Dimension(580, 220));
+    ReviewScreenshotTest.shoot("solve-lost-contact-details", theme, row, new Dimension(580, 220));
+    return row;
+  }
+
+  private void assertCancelCanBeRetried(JComponent notice, String lostContactDetails)
+      throws Exception {
     ui(() -> {
       var stop =
           assertInstanceOf(
-              javax.swing.JButton.class,
-              ExtensionUiFixture.named(row, "extensionSolveNoticeAction"));
+              JButton.class, ExtensionUiFixture.named(notice, "extensionSolveNoticeAction"));
       assertEquals("tools.cancel-job", stop.getActionCommand());
-      stop.doClick();
+      stop.doClick(0);
       return null;
     });
     channel
@@ -1098,13 +1123,14 @@ class ExtensionJobsTest {
     ui(() -> {
       assertTrue(jobs.busy());
       assertEquals(
-          "java.lang.NoSuchMethodError: " + exact + "\n\njava.io.IOException: Cancel disconnected",
+          lostContactDetails + "\n\njava.io.IOException: Cancel disconnected",
           currentProblem.details());
       currentProblem.action().run();
       return null;
     });
     channel.next("ae/job/cancel").answer(null);
     await(update -> update.state().equals("cancelled"));
+    assertFalse(ui(jobs::busy), "A confirmed stop must release the worker");
   }
 
   @Test

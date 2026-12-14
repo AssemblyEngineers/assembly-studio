@@ -104,43 +104,9 @@ class WorkspaceClientTest {
 
   @Test
   void recordedPresentationResolvesMemberAndFieldFactsIndependently() throws Exception {
-    // From the engine recording, with labelled rows and a description-only choice.
-    var result =
-        Json.parse(
-            """
-            {
-              "compile":1,"snapshot":"399b1ce3dca0215746327de92eccead3e660b5bf456896ab63dcaaadcb7be914",
-              "element":{"component":"fixture.presentation","kind":"profile","name":"unset"},
-              "stale":false,"versions":{},
-              "groups":[{"id":"style","label":"Style"},{"id":"shape","label":"Shape"}],
-              "members":[
-                {"name":"height","type":"INTEGER","presence":"optional","fields":null,"words":null,
-                 "range":null,"value":null,"default":3,"description":"Height above the row origin.",
-                 "group":"shape","label":"Height","minimum":0,"maximum":10,"unit":"blocks"},
-                {"name":"grade","type":"NUMBER","presence":"optional","fields":null,"words":null,
-                 "range":null,"value":null,"default":"3/2","minimum":"1/2","maximum":"5/2"},
-                {"name":"mode","type":"CHOICE","presence":"optional","fields":null,
-                 "words":["change","hold","match"],"range":null,"value":null,"group":"style",
-                 "default":"hold","choices":[{"word":"change","label":"Use the proposal"},
-                   {"word":"hold","description":"Keep the existing profile."}]},
-                {"name":"rows","type":"RECORDS","presence":"required","words":null,
-                 "range":{"start":{"line":1,"character":9},"end":{"line":1,"character":57}},
-                 "value":[{"area":{"min":[0,0,0],"max":[0,0,0]}}],
-                 "label":"Profile sections","singular":"Section",
-                 "fields":[{"name":"area","type":"BOX","words":null,"label":"Build area"},
-                   {"name":"rise","type":"INTEGER","words":null,"presence":"optional",
-                    "label":"Rise at origin","unit":"blocks","description":"Rise at the row origin.",
-                    "minimum":0,"maximum":6,"default":1,"group":"shape"},
-                   {"name":"slope","type":"NUMBER","presence":"optional","words":null,"default":"5/2"},
-                   {"name":"edge","type":"CHOICE","presence":"optional","words":["closed","open"],
-                    "default":"open","choices":[{"word":"open","label":"Leave open"}]},
-                   {"name":"material_id","type":"RESOURCE_ID","presence":"optional","words":null}]}
-              ]
-            }
-            """);
     var reply =
         get(
-            new WorkspaceClient(StubChannel.answering(result))
+            new WorkspaceClient(StubChannel.answering(profilePresentationReply()))
                 .members("profiles.ae", new Position(0, 0)));
     var provider = MemberPresentation.from(reply);
     assertEquals(
@@ -148,6 +114,53 @@ class WorkspaceClientTest {
             new MemberPresentation.Group("style", "Style"),
             new MemberPresentation.Group("shape", "Shape")),
         provider.groups());
+    assertProfileControls(reply, provider);
+
+    var rows = provider.member(member(reply, "rows"));
+    assertProfileRows(rows);
+    var shapes = new ElementShapes();
+    shapes.rebuild(reply);
+    assertEquals(rows.rowName(0), shapes.shapes().getFirst().name());
+  }
+
+  private static Object profilePresentationReply() {
+    // From the engine recording, with labelled rows and a description-only choice.
+    return Json.parse(
+        """
+        {
+          "compile":1,"snapshot":"399b1ce3dca0215746327de92eccead3e660b5bf456896ab63dcaaadcb7be914",
+          "element":{"component":"fixture.presentation","kind":"profile","name":"unset"},
+          "stale":false,"versions":{},
+          "groups":[{"id":"style","label":"Style"},{"id":"shape","label":"Shape"}],
+          "members":[
+            {"name":"height","type":"INTEGER","presence":"optional","fields":null,"words":null,
+             "range":null,"value":null,"default":3,"description":"Height above the row origin.",
+             "group":"shape","label":"Height","minimum":0,"maximum":10,"unit":"blocks"},
+            {"name":"grade","type":"NUMBER","presence":"optional","fields":null,"words":null,
+             "range":null,"value":null,"default":"3/2","minimum":"1/2","maximum":"5/2"},
+            {"name":"mode","type":"CHOICE","presence":"optional","fields":null,
+             "words":["change","hold","match"],"range":null,"value":null,"group":"style",
+             "default":"hold","choices":[{"word":"change","label":"Use the proposal"},
+               {"word":"hold","description":"Keep the existing profile."}]},
+            {"name":"rows","type":"RECORDS","presence":"required","words":null,
+             "range":{"start":{"line":1,"character":9},"end":{"line":1,"character":57}},
+             "value":[{"area":{"min":[0,0,0],"max":[0,0,0]}}],
+             "label":"Profile sections","singular":"Section",
+             "fields":[{"name":"area","type":"BOX","words":null,"label":"Build area"},
+               {"name":"rise","type":"INTEGER","words":null,"presence":"optional",
+                "label":"Rise at origin","unit":"blocks","description":"Rise at the row origin.",
+                "minimum":0,"maximum":6,"default":1,"group":"shape"},
+               {"name":"slope","type":"NUMBER","presence":"optional","words":null,"default":"5/2"},
+               {"name":"edge","type":"CHOICE","presence":"optional","words":["closed","open"],
+                "default":"open","choices":[{"word":"open","label":"Leave open"}]},
+               {"name":"material_id","type":"RESOURCE_ID","presence":"optional","words":null}]}
+          ]
+        }
+        """);
+  }
+
+  private static void assertProfileControls(
+      WorkspaceClient.Members reply, MemberPresentation.Provider provider) {
     var height = provider.member(member(reply, "height"));
     assertEquals("Height", height.label());
     assertEquals(Optional.of("Height above the row origin."), height.description());
@@ -163,7 +176,10 @@ class WorkspaceClientTest {
     assertEquals(Optional.of(new MemberValue.NumberValue("3/2")), grade.defaultValue());
     assertEquals(Optional.of(new MemberValue.NumberValue("1/2")), grade.minimum());
     assertEquals(Optional.of(new MemberValue.NumberValue("5/2")), grade.maximum());
-    var mode = provider.member(member(reply, "mode"));
+    var modeMember = member(reply, "mode");
+    assertEquals(List.of("change", "hold", "match"), modeMember.words());
+    assertTrue(modeMember.written().isEmpty(), "A presentation default is not a written value");
+    var mode = provider.member(modeMember);
     assertEquals("Mode", mode.label());
     assertEquals(Optional.of(new MemberValue.TextValue("hold")), mode.defaultValue());
     assertEquals(
@@ -172,8 +188,9 @@ class WorkspaceClientTest {
             new MemberPresentation.Choice(
                 "hold", "Hold", Optional.of("Keep the existing profile."))),
         mode.choices());
+  }
 
-    var rows = provider.member(member(reply, "rows"));
+  private static void assertProfileRows(MemberPresentation rows) {
     assertEquals("Profile sections", rows.label());
     assertEquals("Section 1", rows.rowName(0));
     assertEquals("Build area", rows.field("area").label());
@@ -189,10 +206,6 @@ class WorkspaceClientTest {
         Optional.of(new MemberValue.NumberValue("5/2")), rows.field("slope").defaultValue());
     assertEquals("Leave open", rows.field("edge").choices().getFirst().label());
     assertEquals(MemberPresentation.fallback("material_id"), rows.field("material_id"));
-
-    var shapes = new ElementShapes();
-    shapes.rebuild(reply);
-    assertEquals(rows.rowName(0), shapes.shapes().getFirst().name());
   }
 
   @Test

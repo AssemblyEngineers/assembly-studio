@@ -14,6 +14,7 @@ import java.awt.Container;
 import java.awt.Graphics;
 import java.awt.GridLayout;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -21,6 +22,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
@@ -39,6 +41,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 @Timeout(20)
 class ExtensionFailuresTest {
+  private static final String BROKEN_ROADS = "Broken roads";
+  private static final String BLOCKED_CLASS = "failurefixture.Blocked";
+  private static final Duration STALL_THRESHOLD = Duration.ofSeconds(3);
+
   @TempDir Path temporary;
 
   @Test
@@ -169,6 +175,18 @@ class ExtensionFailuresTest {
 
   @Test
   void watchdogAttributesRealStalledEdtStackAndSavesCopiesBeforeRestartAdvice() throws Exception {
+    try (var loader = new ModuleClassLoader(compileBlockedExtension())) {
+      var blocked = loader.loadClass(BLOCKED_CLASS);
+      var identity =
+          new ExtensionWatchdog.Identity(
+              BROKEN_ROADS, "sha256:" + "a".repeat(64), loader.getName(), Set.of(BLOCKED_CLASS));
+      assertStallSavesRecoveryCopies(identity, blocked);
+      assertUncaughtButtonFailureIsAttributed(identity, blocked);
+    }
+    SwingUtilities.invokeAndWait(() -> {});
+  }
+
+  private Map<String, byte[]> compileBlockedExtension() throws IOException {
     Path source = temporary.resolve("Blocked.java");
     Files.writeString(
         source,
@@ -188,106 +206,95 @@ class ExtensionFailuresTest {
         0,
         ToolProvider.getSystemJavaCompiler()
             .run(null, null, null, "-d", temporary.toString(), source.toString()));
-    var entries =
-        Map.of(
-            "failurefixture/Blocked.class",
-            Files.readAllBytes(temporary.resolve("failurefixture/Blocked.class")));
-    try (var loader = new ModuleClassLoader(entries)) {
-      var block =
-          loader
-              .loadClass("failurefixture.Blocked")
-              .getMethod("block", CountDownLatch.class, CountDownLatch.class);
-      var eventThread = new AtomicReference<Thread>();
-      SwingUtilities.invokeAndWait(() -> eventThread.set(Thread.currentThread()));
-      var entered = new CountDownLatch(1);
-      var release = new CountDownLatch(1);
-      var clock = new AtomicLong();
-      var report = new AtomicReference<ExtensionRecovery.Report>();
-      var identified = new AtomicReference<ExtensionWatchdog.Stall>();
-      Path original = temporary.resolve("road.ae");
-      Files.writeString(original, "saved");
-      var recovery =
-          new ExtensionRecovery(
-              temporary.resolve("config"),
-              () -> List.of(new ExtensionRecovery.Copy(original, "unsaved road")));
-      try (var watchdog =
-          new ExtensionWatchdog(
-              eventThread.get(),
-              Duration.ofSeconds(3),
-              clock::get,
-              SwingUtilities::invokeLater,
-              stall -> {
-                identified.set(stall);
-                try {
-                  var saved = recovery.prepare(stall);
-                  assertEquals("unsaved road", Files.readString(saved.copies().getFirst()));
-                  report.set(saved);
-                } catch (java.io.IOException failure) {
-                  throw new AssertionError(failure);
-                }
-              })) {
-        watchdog.add(
-            new ExtensionWatchdog.Identity(
-                "Broken roads",
-                "sha256:" + "a".repeat(64),
-                loader.getName(),
-                Set.of("failurefixture.Blocked")));
-        SwingUtilities.invokeLater(() -> {
-          try {
-            block.invoke(null, entered, release);
-          } catch (ReflectiveOperationException failure) {
-            throw new AssertionError(failure);
-          }
-        });
+    return Map.of(
+        "failurefixture/Blocked.class",
+        Files.readAllBytes(temporary.resolve("failurefixture/Blocked.class")));
+  }
+
+  private void assertStallSavesRecoveryCopies(ExtensionWatchdog.Identity identity, Class<?> blocked)
+      throws Exception {
+    var block = blocked.getMethod("block", CountDownLatch.class, CountDownLatch.class);
+    var eventThread = new AtomicReference<Thread>();
+    SwingUtilities.invokeAndWait(() -> eventThread.set(Thread.currentThread()));
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var clock = new AtomicLong();
+    var report = new AtomicReference<ExtensionRecovery.Report>();
+    var identified = new AtomicReference<ExtensionWatchdog.Stall>();
+    Path original = temporary.resolve("road.ae");
+    Files.writeString(original, "saved");
+    var recovery =
+        new ExtensionRecovery(
+            temporary.resolve("config"),
+            () -> List.of(new ExtensionRecovery.Copy(original, "unsaved road")));
+    try (var watchdog =
+        new ExtensionWatchdog(
+            eventThread.get(),
+            STALL_THRESHOLD,
+            clock::get,
+            SwingUtilities::invokeLater,
+            stall -> {
+              identified.set(stall);
+              try {
+                report.set(recovery.prepare(stall));
+              } catch (IOException failure) {
+                throw new AssertionError(failure);
+              }
+            })) {
+      watchdog.add(identity);
+      SwingUtilities.invokeLater(() -> {
         try {
-          assertTrue(entered.await(5, TimeUnit.SECONDS));
-          watchdog.tick();
-          clock.set(Duration.ofMillis(2999).toNanos());
-          watchdog.tick();
-          assertNull(identified.get());
-          clock.set(Duration.ofSeconds(3).toNanos());
-          watchdog.tick();
-          assertEquals("Broken roads", identified.get().extension().name());
-          assertTrue(
-              identified.get().stack().stream()
-                  .anyMatch(frame -> loader.getName().equals(frame.getClassLoaderName())));
-          assertEquals("saved", Files.readString(original));
-          assertEquals(1, report.get().copies().size());
-        } finally {
-          release.countDown();
+          block.invoke(null, entered, release);
+        } catch (ReflectiveOperationException failure) {
+          throw new AssertionError(failure);
         }
-      }
-      SwingUtilities.invokeAndWait(() -> {});
-      var identity =
-          new ExtensionWatchdog.Identity(
-              "Broken roads",
-              "sha256:" + "a".repeat(64),
-              loader.getName(),
-              Set.of("failurefixture.Blocked"));
-      var reported = new CountDownLatch(1);
-      var eventFailure = new AtomicReference<ExtensionCalls.Notice>();
-      try (var listener =
-          ExtensionCalls.listen(
-              "Broken roads",
-              message -> {
-                eventFailure.set(message);
-                reported.countDown();
-              })) {
-        assertNotNull(listener);
-        SwingUtilities.invokeAndWait(() -> ExtensionCalls.loaded(identity));
-        try {
-          SwingUtilities.invokeLater(
-              (Runnable) loader.loadClass("failurefixture.Blocked").getConstructor().newInstance());
-          assertTrue(reported.await(5, TimeUnit.SECONDS));
-          assertTrue(eventFailure.get().message().contains("Broken roads"));
-          assertFalse(eventFailure.get().message().contains("Button listener failed"));
-          assertTrue(eventFailure.get().details().contains("Button listener failed"));
-        } finally {
-          SwingUtilities.invokeAndWait(() -> ExtensionCalls.unloaded(identity));
-        }
+      });
+      try {
+        assertTrue(entered.await(5, TimeUnit.SECONDS), "The extension must enter its EDT handler");
+        watchdog.tick();
+        clock.set(STALL_THRESHOLD.minusMillis(1).toNanos());
+        watchdog.tick();
+        assertNull(identified.get());
+        clock.set(STALL_THRESHOLD.toNanos());
+        watchdog.tick();
+        var stall = identified.get();
+        assertNotNull(stall, "The watchdog must report at the stall threshold");
+        assertEquals(identity, stall.extension());
+        assertTrue(
+            stall.stack().stream()
+                .anyMatch(frame ->
+                    BLOCKED_CLASS.equals(frame.getClassName())
+                        && "block".equals(frame.getMethodName())
+                        && identity.loaderName().equals(frame.getClassLoaderName())),
+            () -> "The stalled handler should be in the extension's stack: " + stall.stack());
+        assertEquals("saved", Files.readString(original));
+        assertNotNull(report.get(), "Recovery must be prepared while the EDT is stalled");
+        var copies = report.get().copies();
+        assertEquals(1, copies.size());
+        assertEquals("unsaved road", Files.readString(copies.getFirst()));
+      } finally {
+        release.countDown();
       }
     }
     SwingUtilities.invokeAndWait(() -> {});
+  }
+
+  private static void assertUncaughtButtonFailureIsAttributed(
+      ExtensionWatchdog.Identity identity, Class<?> blocked) throws Exception {
+    var reported = new CompletableFuture<ExtensionCalls.Notice>();
+    try (var listener = ExtensionCalls.listen(BROKEN_ROADS, reported::complete)) {
+      assertNotNull(listener);
+      SwingUtilities.invokeAndWait(() -> ExtensionCalls.loaded(identity));
+      try {
+        SwingUtilities.invokeLater((Runnable) blocked.getConstructor().newInstance());
+        var notice = reported.get(5, TimeUnit.SECONDS);
+        assertTrue(notice.message().contains(BROKEN_ROADS));
+        assertFalse(notice.message().contains("Button listener failed"));
+        assertTrue(notice.details().contains("Button listener failed"));
+      } finally {
+        SwingUtilities.invokeAndWait(() -> ExtensionCalls.unloaded(identity));
+      }
+    }
   }
 
   @Test
