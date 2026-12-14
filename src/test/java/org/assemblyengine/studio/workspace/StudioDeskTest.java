@@ -62,12 +62,22 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.QuickPicker;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
 class StudioDeskTest {
+  @AfterEach
+  void finishWorkspaceWrites() throws Exception {
+    // Disposal queues site state and layout saves on separate writers. Both still own the
+    // temporary site until the same close barrier used by the application completes.
+    WorkspaceFrame.closeWrites(StudioPreferences.flushPendingWrites())
+        .completion()
+        .get(5, TimeUnit.SECONDS);
+  }
+
   private static WorkspaceView open(Theme theme) {
     StudioTheme.install(theme);
     var previous = WorkspaceView.hostFactory;
@@ -322,7 +332,6 @@ class StudioDeskTest {
         frame.dispose();
         owner.dispose();
       });
-      preferences.flushWrites().get(5, TimeUnit.SECONDS);
     }
   }
 
@@ -856,8 +865,6 @@ class StudioDeskTest {
             owner.siteActions().actions().stream()
                 .anyMatch(action -> action.id().startsWith("extension." + component + ".")));
       });
-      // Disposal schedules the last site-state write. Finish it before JUnit removes the site.
-      preferences.flushWrites().get(5, TimeUnit.SECONDS);
     }
   }
 
@@ -996,7 +1003,6 @@ class StudioDeskTest {
       });
     } finally {
       SwingUtilities.invokeAndWait(owner::dispose);
-      preferences.flushWrites().get(5, TimeUnit.SECONDS);
     }
   }
 
