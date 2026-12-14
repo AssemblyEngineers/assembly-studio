@@ -2,6 +2,7 @@ package org.assemblyengine.studio.view3d;
 
 import static org.lwjgl.opengl.GL11C.GL_RENDERER;
 import static org.lwjgl.opengl.GL11C.GL_VERSION;
+import static org.lwjgl.opengl.GL11C.glFinish;
 import static org.lwjgl.opengl.GL11C.glGetString;
 
 import java.nio.IntBuffer;
@@ -41,8 +42,7 @@ final class GlContext implements AutoCloseable {
           stack.ints(
               CGL.kCGLPFAAccelerated,
               // Without this, a JVM that has started AWT gets error 10017 (no connection) for
-              // the format, though the same request works in a JVM that has not. The spike never
-              // started AWT, so it never met this.
+              // the format, even though it works before AWT starts.
               CGL.kCGLPFAAllowOfflineRenderers,
               CGL.kCGLPFAOpenGLProfile,
               PROFILE_GL4_CORE,
@@ -87,6 +87,10 @@ final class GlContext implements AutoCloseable {
   /// deleted first.
   @Override
   public void close() {
+    // A closing preview may still have asynchronous pixel reads in flight. Tearing down its
+    // context then can crash a second preview inside the macOS pixel converter. Drain once on
+    // this render thread, after releasing the framebuffers and before dropping the binding.
+    glFinish();
     CGL.CGLSetCurrentContext(0);
     CGL.CGLDestroyContext(context);
     GL.setCapabilities(null);
