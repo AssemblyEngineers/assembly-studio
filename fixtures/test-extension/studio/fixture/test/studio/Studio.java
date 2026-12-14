@@ -34,15 +34,24 @@ public final class Studio implements StudioModule, ProfileSource {
   private JLabel activity;
   private JLabel solveStatus;
   private final Viewport.Overlay guide =
-      new Viewport.Overlay(List.of(
-          new Viewport.Line(new Workspace.Point(2, 4, 4), new Workspace.Point(6, 4, 8),
-              "cad-selection", "stroke-selection"),
-          new Viewport.Shape(List.of(new Workspace.Point(2, 3, 4),
-              new Workspace.Point(6, 3, 4), new Workspace.Point(6, 3, 8),
-              new Workspace.Point(2, 3, 8)), "earth-cut"),
-          new Viewport.ShadedColumn(new Workspace.Point(2, 3, 4),
-              new Workspace.Point(3, 6, 5), "earth-fill")),
-          List.of(new Viewport.LegendEntry("Fill", "earth-fill")), "Reference");
+      new Viewport.Overlay(
+          List.of(
+              new Viewport.Line(
+                  new Workspace.Point(2, 4, 4),
+                  new Workspace.Point(6, 4, 8),
+                  "cad-selection",
+                  "stroke-selection"),
+              new Viewport.Shape(
+                  List.of(
+                      new Workspace.Point(2, 3, 4),
+                      new Workspace.Point(6, 3, 4),
+                      new Workspace.Point(6, 3, 8),
+                      new Workspace.Point(2, 3, 8)),
+                  "earth-cut"),
+              new Viewport.ShadedColumn(
+                  new Workspace.Point(2, 3, 4), new Workspace.Point(3, 6, 5), "earth-fill")),
+          List.of(new Viewport.LegendEntry("Fill", "earth-fill")),
+          "Reference");
   private int invocations;
 
   @Override
@@ -69,15 +78,19 @@ public final class Studio implements StudioModule, ProfileSource {
             new Contributions.Action(
                 "greet",
                 "Greet from test extension",
-                "Show a greeting in the inspector.", Optional.of("inspect"),
+                "Show a greeting in the inspector.",
+                Optional.of("inspect"),
                 Optional.empty(),
                 Optional::empty,
                 this::greet)));
     registrations.add(
         context.pane(new Contributions.Pane("status", "Test extension", "right", () -> pane)));
-    registrations.add(context.toolbar(new Contributions.ToolbarGroup("tools", "Test tools", List.of("greet"))));
-    registrations.add(context.inspector(
-        new Contributions.InspectorSection("details", "Test extension details", () -> inspector)));
+    registrations.add(
+        context.toolbar(new Contributions.ToolbarGroup("tools", "Test tools", List.of("greet"))));
+    registrations.add(
+        context.inspector(
+            new Contributions.InspectorSection(
+                "details", "Test extension details", () -> inspector)));
     registrations.add(context.overlay("guide", () -> guide));
     registrations.add(context.checkpointStore(".ae/fixture-test"));
     registrations.add(context.profile("terrain-section", this));
@@ -85,8 +98,10 @@ public final class Studio implements StudioModule, ProfileSource {
   }
 
   private void showSolveState(Workspace.Selected selected) {
-    var state = selected.elements().isEmpty()
-        ? null : selected.elements().getFirst().solved().get("solution");
+    var state =
+        selected.elements().isEmpty()
+            ? null
+            : selected.elements().getFirst().solved().get("solution");
     solveStatus.setText(state == null ? "" : SOLVE_LABELS.get(state));
     solveStatus.setVisible(state != null);
   }
@@ -101,7 +116,8 @@ public final class Studio implements StudioModule, ProfileSource {
   public List<Line> lines() {
     return List.of(
         new Line("Intact ground", List.of(new Point(0, 63), new Point(7, 69), new Point(17, 65))),
-        new Line("Target",
+        new Line(
+            "Target",
             List.of(new Point(0, 63), new Point(7, 66 + invocations % 3), new Point(17, 65))));
   }
 
@@ -131,7 +147,8 @@ public final class Studio implements StudioModule, ProfileSource {
     status.setText("Studio module closed");
     status.setEnabled(false);
     try {
-      for (int index = registrations.size() - 1; index >= 0; index--) registrations.get(index).close();
+      for (int index = registrations.size() - 1; index >= 0; index--)
+        registrations.get(index).close();
     } finally {
       registrations.clear();
       try {

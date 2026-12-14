@@ -101,33 +101,34 @@ public final class Tools implements Authoring {
     // are picked), and a warning column at each point over the chosen height.
     private List<OverlayMark> overlay() {
       var marks = new ArrayList<OverlayMark>();
-      frame.ifPresent(
-          box -> {
-            long y = box.min().y();
-            marks.add(
-                new OverlayOutline(
-                    List.of(
-                        new Position(box.min().x(), y, box.min().z()),
-                        new Position(box.max().x(), y, box.min().z()),
-                        new Position(box.max().x(), y, box.max().z()),
-                        new Position(box.min().x(), y, box.max().z())),
-                    true,
-                    OverlayStyle.GUIDE));
-          });
+      frame.ifPresent(box -> {
+        long y = box.min().y();
+        marks.add(
+            new OverlayOutline(
+                List.of(
+                    new Position(box.min().x(), y, box.min().z()),
+                    new Position(box.max().x(), y, box.min().z()),
+                    new Position(box.max().x(), y, box.max().z()),
+                    new Position(box.min().x(), y, box.max().z())),
+                true,
+                OverlayStyle.GUIDE));
+      });
       var cells = new ArrayList<Position>();
       for (var point : points)
         cells.add(new Position(cell(point.x()), cell(point.y()), cell(point.z())));
       if (cells.size() >= 2)
         marks.add(
             new OverlayLine(cells, anchors.isEmpty() ? OverlayStyle.PROPOSED : OverlayStyle.GUIDE));
-      height.ifPresent(
-          range -> {
-            for (var cell : cells)
-              marks.add(
-                  new OverlayColumn(
-                      cell.x(), cell.z(), range.from().floor(), range.to().ceil(),
-                      OverlayStyle.WARNING));
-          });
+      height.ifPresent(range -> {
+        for (var cell : cells)
+          marks.add(
+              new OverlayColumn(
+                  cell.x(),
+                  cell.z(),
+                  range.from().floor(),
+                  range.to().ceil(),
+                  OverlayStyle.WARNING));
+      });
       return marks;
     }
 
@@ -197,9 +198,12 @@ public final class Tools implements Authoring {
       if (i > 0) text.append(", ");
       var point = points.get(i);
       text.append('[')
-          .append(cell(point.x())).append(", ")
-          .append(cell(point.y())).append(", ")
-          .append(cell(point.z())).append(']');
+          .append(cell(point.x()))
+          .append(", ")
+          .append(cell(point.y()))
+          .append(", ")
+          .append(cell(point.z()))
+          .append(']');
     }
     return text.append(']').toString();
   }
@@ -210,9 +214,9 @@ public final class Tools implements Authoring {
     return Math.floorMod(coordinate, 1000) >= 500 ? whole + 1 : whole;
   }
 
-  /// Writes what the `test_link` lowerer checks: the link's own digest, then the digest of the
-  /// link it follows. A `hold` of n seconds reports progress each second and ends early, stopped,
-  /// once the job is cancelled.
+  /// Writes what the `test_link` lowerer checks: the link's own digest, then the digest of the link
+  /// it follows. A `hold` of n seconds reports progress each second and ends early, stopped, once
+  /// the job is cancelled.
   public static final class Link implements Solver {
     private static final Name FROM = new Name("from");
     private static final Name HOLD = new Name("hold");
@@ -256,8 +260,8 @@ public final class Tools implements Authoring {
     public Outcome solve(Problem problem, Job job) {
       if (job.cancelled()) return new Stopped("Trace cancelled", List.of());
       var element = problem.element();
-      var data = (text(thousandths(element.positions(POINTS))) + "\n")
-          .getBytes(StandardCharsets.UTF_8);
+      var data =
+          (text(thousandths(element.positions(POINTS))) + "\n").getBytes(StandardCharsets.UTF_8);
       return new Solution(
           new Name("solution"),
           ByteBuffer.wrap(data),

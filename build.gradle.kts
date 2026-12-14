@@ -65,7 +65,10 @@ tasks.test {
 }
 
 spotless {
-    java { googleJavaFormat(libs.versions.googleJavaFormat.get()) }
+    java {
+        target("src/**/*.java", "fixtures/**/*.java")
+        googleJavaFormat(libs.versions.googleJavaFormat.get())
+    }
 }
 
 tasks.check {

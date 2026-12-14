@@ -22,99 +22,111 @@ import org.assemblyengine.extension.api.read.Read;
 public final class Entry implements Component {
   @Override
   public void register(Registry registry) {
-    var placement = new Name("placement");
-    var supportDetails = new Name("support_details");
-    var mode = Member.choice(new Name("mode"), "surface", "tunnel", "bridge");
-    var clearance = Member.optional(new Name("clearance"), Member.Type.INTEGER);
-    var height = new Member(new Name("height"), Member.Type.INTEGER);
-    var style = Member.choice(new Name("style"), "plain", "ribbed");
-    var depth = Member.optional(new Name("depth"), Member.Type.INTEGER);
-    var supports = Member.records(new Name("supports"), height, style, depth);
-    var presentation =
-        new MemberPresentation.Kind(
-            List.of(
-                new Declaration(
-                    mode,
-                    MemberPresentation.builder()
-                        .label("Route type")
-                        .group(placement)
-                        .choice("surface", "At ground level", "Follow the surface.")
-                        .choice("tunnel", "In a tunnel", "Run below the surface.")
-                        .choice("bridge", "On a bridge", "Run above the surface.")
-                        .build(),
-                    List.of()),
-                new Declaration(
-                    clearance,
-                    MemberPresentation.builder()
-                        .label("Clearance below")
-                        .description("Space to leave below the route.")
-                        .unit("blocks")
-                        .defaultValue(4)
-                        .minimum(0)
-                        .maximum(24)
-                        .group(placement)
-                        .build(),
-                    List.of()),
-                new Declaration(
-                    supports,
-                    MemberPresentation.builder()
-                        .label("Support rows")
-                        .singular("Support post")
-                        .group(supportDetails)
-                        .build(),
-                    List.of(
-                        new Declaration(
-                            height, MemberPresentation.builder().label("Post height").build(),
-                            List.of()),
-                        new Declaration(
-                            style, MemberPresentation.builder().label("Post finish").build(),
-                            List.of()),
-                        new Declaration(
-                            depth,
-                            MemberPresentation.builder()
-                                .label("Footing depth")
-                                .description("How far the support extends below the surface.")
-                                .unit("blocks")
-                                .defaultValue(3)
-                                .minimum(0)
-                                .maximum(12)
-                                .build(),
-                            List.of())))),
-            List.of(new Group(placement, "Placement"), new Group(supportDetails, "Supports")));
-    registry.elementKind(
-        new ElementKind(
-            new Name("test_piece"),
-            List.of(
-                new Member(new Name("box"), Member.Type.BOX),
-                new Member(new Name("points"), Member.Type.POSITIONS),
-                mode,
-                Member.number(new Name("grade")),
-                supports,
-                clearance,
-                Member.solvedDataFile(new Name("solution"))),
-            List.of(),
-            List.of(),
-            new ClearBox(),
-            presentation));
-    // A link reads the digest of the link it follows, so `ae solve --stale` solves a chain of
-    // links in order and stops on a loop of them. `hold` keeps its solve running for that many
-    // seconds, so a client can watch progress and cancel it.
-    registry.elementKind(
-        new ElementKind(
-            new Name("test_link"),
-            List.of(
-                Member.optional(new Name("from"), Member.Type.ELEMENT),
-                Member.optional(new Name("hold"), Member.Type.INTEGER),
-                Member.solvedDataFile(new Name("solution"))),
-            List.of(),
-            List.of(new Read.OfDigest(new Name("from"))),
-            new FollowLink()));
+    registry.elementKind(piece());
+    registry.elementKind(link());
     registry.settings(
         new SettingsDeclaration(
             new Name("test_settings"),
             List.of(
                 Member.number(new Name("scale")),
                 Member.choice(new Name("finish"), "rough", "smooth"))));
+  }
+
+  private static ElementKind piece() {
+    var placement = new Name("placement");
+    var supportDetails = new Name("support_details");
+    var mode = routeType(placement);
+    var clearance = clearance(placement);
+    var supports = supports(supportDetails);
+    var presentation =
+        new MemberPresentation.Kind(
+            List.of(mode, clearance, supports),
+            List.of(new Group(placement, "Placement"), new Group(supportDetails, "Supports")));
+    return new ElementKind(
+        new Name("test_piece"),
+        List.of(
+            new Member(new Name("box"), Member.Type.BOX),
+            new Member(new Name("points"), Member.Type.POSITIONS),
+            mode.member(),
+            Member.number(new Name("grade")),
+            supports.member(),
+            clearance.member(),
+            Member.solvedDataFile(new Name("solution"))),
+        List.of(),
+        List.of(),
+        new ClearBox(),
+        presentation);
+  }
+
+  private static Declaration routeType(Name placement) {
+    return new Declaration(
+        Member.choice(new Name("mode"), "surface", "tunnel", "bridge"),
+        MemberPresentation.builder()
+            .label("Route type")
+            .group(placement)
+            .choice("surface", "At ground level", "Follow the surface.")
+            .choice("tunnel", "In a tunnel", "Run below the surface.")
+            .choice("bridge", "On a bridge", "Run above the surface.")
+            .build(),
+        List.of());
+  }
+
+  private static Declaration clearance(Name placement) {
+    return new Declaration(
+        Member.optional(new Name("clearance"), Member.Type.INTEGER),
+        MemberPresentation.builder()
+            .label("Clearance below")
+            .description("Space to leave below the route.")
+            .unit("blocks")
+            .defaultValue(4)
+            .minimum(0)
+            .maximum(24)
+            .group(placement)
+            .build(),
+        List.of());
+  }
+
+  private static Declaration supports(Name group) {
+    var height = new Member(new Name("height"), Member.Type.INTEGER);
+    var style = Member.choice(new Name("style"), "plain", "ribbed");
+    var depth = Member.optional(new Name("depth"), Member.Type.INTEGER);
+    return new Declaration(
+        Member.records(new Name("supports"), height, style, depth),
+        MemberPresentation.builder()
+            .label("Support rows")
+            .singular("Support post")
+            .group(group)
+            .build(),
+        List.of(
+            new Declaration(
+                height, MemberPresentation.builder().label("Post height").build(), List.of()),
+            new Declaration(
+                style, MemberPresentation.builder().label("Post finish").build(), List.of()),
+            new Declaration(
+                depth,
+                MemberPresentation.builder()
+                    .label("Footing depth")
+                    .description("How far the support extends below the surface.")
+                    .unit("blocks")
+                    .defaultValue(3)
+                    .minimum(0)
+                    .maximum(12)
+                    .build(),
+                List.of())));
+  }
+
+  /// Digest dependencies make `ae solve --stale` follow a chain in order and stop at a cycle. The
+  /// optional hold time in seconds gives clients a chance to observe and cancel the solve.
+  private static ElementKind link() {
+    return new ElementKind(
+        new Name("test_link"),
+        List.of(
+            Member.optional(new Name("from"), Member.Type.ELEMENT),
+            Member.optional(new Name("hold"), Member.Type.INTEGER),
+            Member.solvedDataFile(new Name("solution"))),
+        List.of(),
+        List.of(new Read.OfDigest(new Name("from"))),
+        new FollowLink());
   }
 
   /// Refuses until the link's solved file records its own digest and the digest of the link it
