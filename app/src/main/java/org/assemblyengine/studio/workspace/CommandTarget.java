@@ -1,11 +1,16 @@
 package org.assemblyengine.studio.workspace;
 
 import java.nio.file.Path;
+import java.util.Objects;
 
-/// The artifact a surface asked to use. A version is present when that surface inspected it.
+/// The artifact a surface or form chose. A version binds the choice to inspected bytes.
 record CommandTarget(Path site, String id, String version) {
   CommandTarget {
     site = site.toAbsolutePath().normalize();
+  }
+
+  CommandTarget inspected(String version) {
+    return new CommandTarget(site, id, Objects.requireNonNull(version));
   }
 
   boolean changed(String currentVersion) {

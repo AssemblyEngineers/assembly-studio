@@ -24,6 +24,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationEvents;
 import org.assemblyengine.studio.cli.MutationEvidence;
@@ -204,7 +205,7 @@ final class MutationPanel extends DialogScaffold {
       MutationRuns runs,
       MutationReview.Mode initialMode,
       WorkspaceEngine engines,
-      CommandDefaults defaults) {
+      CommandForm.Selection selection) {
     var panel = new MutationPanel(site, prefs, runs, initialMode, engines, MutationReview::capture);
     if (parent instanceof WorkspaceView workspace) {
       panel.localRuns = workspace.commandRuns();
@@ -218,7 +219,7 @@ final class MutationPanel extends DialogScaffold {
       panel.siteUses(workspace::siteUses);
       panel.onCompleted(workspace::operationCompleted);
     }
-    if (defaults != null) panel.open(defaults);
+    panel.openSelection(selection);
     return panel.show(
         parent, initialMode == MutationReview.Mode.APPLY ? "Apply plan" : "Roll back a receipt");
   }
@@ -522,6 +523,12 @@ final class MutationPanel extends DialogScaffold {
         };
     for (var field : new JTextField[] {config, server, artifact})
       field.getDocument().addDocumentListener(changes);
+    CommandPickers.onTargetVersionChanged(
+        artifact,
+        () -> {
+          if (!choosing) edited.add(artifact);
+          invalidateReview();
+        });
   }
 
   private void bindReviewActions() {
@@ -569,6 +576,11 @@ final class MutationPanel extends DialogScaffold {
       MutationReview review) {
     return new org.assemblyengine.studio.settings.SiteState.ServerFacts(
         review.server().sandbox(), review.server().port());
+  }
+
+  void openSelection(CommandForm.Selection selection) {
+    if (selection.target() != null) CommandPickers.attachTarget(artifact, selection.target());
+    open(selection.choices());
   }
 
   /// Fills the form as it opens, and goes straight to the review when nothing needs reading first.
@@ -1134,7 +1146,8 @@ final class MutationPanel extends DialogScaffold {
     acknowledge.setSelected(false);
     final Path configuration;
     final Engine engine = engines.current().orElse(null);
-    final String name = server.getText(), id = artifact.getText();
+    final String name = server.getText();
+    var target = CommandPickers.currentTarget(site, artifact);
     final MutationReview.Mode selected =
         mode == MutationReview.Mode.APPLY
             ? mode
@@ -1158,7 +1171,7 @@ final class MutationPanel extends DialogScaffold {
         new SwingWorker<>() {
           @Override
           protected PreparedReview doInBackground() throws Exception {
-            return captureReview(selected, engine, configuration, name, id, remembered);
+            return captureReview(selected, engine, configuration, name, target, remembered);
           }
 
           @Override
@@ -1175,13 +1188,15 @@ final class MutationPanel extends DialogScaffold {
       Engine engine,
       Path configuration,
       String name,
-      String id,
+      CommandTarget target,
       SiteState remembered)
       throws Exception {
     // A review reads server keys, so the server file must be outside the site.
     var refusal = ServerFileLocation.refusal(site, configuration, false);
     if (refusal != null) throw new SiteRefusal(refusal);
+    var id = target.id();
     var frozen = capture.capture(selected, engine, site, configuration, name, id);
+    verifySelectedArtifact(target, frozen);
     var serverNotice =
         ServerChoices.changedSince(
             remembered, frozen.config(), frozen.server().name(), facts(frozen));
@@ -1198,6 +1213,24 @@ final class MutationPanel extends DialogScaffold {
         snapshotAge,
         CommandDefaults.modified(record),
         applying ? priorApply(frozen, name, id) : PriorApply.NONE);
+  }
+
+  private static void verifySelectedArtifact(CommandTarget target, MutationReview frozen)
+      throws SiteRefusal, MutationReview.ReviewException {
+    if (target.version() == null) return;
+    if (frozen.mode() == MutationReview.Mode.APPLY) {
+      var current = PlanInspection.inspect(target.site(), target.id());
+      if (target.changed(current.version()))
+        throw new SiteRefusal(CommandForm.APPLY.selectionChangedReason());
+      // Match the read to the capture before publishing it. The run revalidates the capture
+      // again at launch, including the manifest and every file it recorded for this plan.
+      frozen.checkInputs();
+    } else {
+      var record = Path.of("receipts", target.id(), "receipt.json").toString();
+      var fingerprint = frozen.receiptFileFingerprints().get(record);
+      if (fingerprint == null || target.changed("sha256:" + fingerprint))
+        throw new SiteRefusal(CommandForm.ROLLBACK.selectionChangedReason());
+    }
   }
 
   private PriorApply priorApply(MutationReview frozen, String name, String id) {

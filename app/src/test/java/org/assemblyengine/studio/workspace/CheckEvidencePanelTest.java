@@ -20,6 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
@@ -347,12 +348,14 @@ class CheckEvidencePanelTest {
         LocalCommandPanel.withDefaults(panel, defaults);
         var first = panel.selectedTarget();
         var other = defaults.receipts().all().ids().getLast();
-        var original = panel.targetRevision();
-        assertTrue(panel.chooseTarget(original, other, defaults));
-        assertEquals(other, field(panel, "Receipt").getText());
-        assertTrue(panel.chooseTarget(panel.targetRevision(), first, defaults));
-        assertFalse(panel.chooseTarget(original, other, defaults));
-        assertEquals(first, field(panel, "Receipt").getText());
+        var otherTarget = new CommandTarget(temporary, other, "sha256:" + "a".repeat(64));
+        var firstTarget = new CommandTarget(temporary, first, null);
+        assertTrue(panel.chooseTarget(panel.targetRevision(), otherTarget, defaults));
+        assertEquals(otherTarget, panel.selectedArtifact());
+        var beforeEdit = panel.targetRevision();
+        ((JComboBox<?>) find(panel, "checkEvidenceReceiptPicker")).setSelectedItem(first);
+        assertFalse(panel.chooseTarget(beforeEdit, otherTarget, defaults));
+        assertEquals(firstTarget, panel.selectedArtifact());
       } finally {
         panel.close();
       }

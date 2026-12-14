@@ -22,6 +22,7 @@ import org.assemblyengine.studio.ui.FormLayout;
 /// Preserves full values in the backing document while identity choices stay noneditable.
 final class CommandPickers {
   private static final String LOST_SELECTION = "lostCommandSelection";
+  private static final String INSPECTED_TARGET = "inspectedCommandTarget";
   private static final String CHOOSE = "commandFileChoose";
 
   private CommandPickers() {}
@@ -58,6 +59,8 @@ final class CommandPickers {
       picker.addActionListener(event -> {
         if (!Boolean.TRUE.equals(picker.getClientProperty("refreshing"))
             && picker.getSelectedItem() instanceof String selected) {
+          // Only a picker action starts a new selection, even when it chooses the same ID.
+          field.putClientProperty(INSPECTED_TARGET, null);
           if (!field.getText().equals(selected)) field.setText(selected);
           picker.setToolTipText(selected);
           picker.getAccessibleContext().setAccessibleDescription(selected);
@@ -86,6 +89,24 @@ final class CommandPickers {
         .getAccessibleContext()
         .setAccessibleName(picker.getClientProperty("choiceLabel") + ": " + field.getText());
     return picker;
+  }
+
+  /// A handoff selects the inspected artifact before the model is rebuilt. Refreshing choices
+  /// leaves the version attached so a same-ID replacement cannot become the new selection.
+  static void attachTarget(JTextField field, CommandTarget target) {
+    field.putClientProperty(INSPECTED_TARGET, target);
+    if (!target.id().equals(field.getText())) field.setText(target.id());
+  }
+
+  static CommandTarget currentTarget(Path site, JTextField field) {
+    var id = field.getText();
+    if (field.getClientProperty(INSPECTED_TARGET) instanceof CommandTarget target
+        && target.id().equals(id)) return target;
+    return new CommandTarget(site, id, null);
+  }
+
+  static void onTargetVersionChanged(JTextField field, Runnable changed) {
+    field.addPropertyChangeListener(INSPECTED_TARGET, event -> changed.run());
   }
 
   static JComboBox<String> identities(

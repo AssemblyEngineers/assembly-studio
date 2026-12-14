@@ -22,9 +22,10 @@ enum CommandForm {
   private static final String ROLLBACK_UNAVAILABLE =
       "This receipt cannot be rolled back. Choose a completed Apply that has not been rolled back.";
 
-  record Selection(CommandDefaults choices, String refusal, PlanInspection.Result plan) {
+  record Selection(
+      CommandDefaults choices, String refusal, CommandTarget target, PlanInspection.Result plan) {
     Selection(CommandDefaults choices, String refusal) {
-      this(choices, refusal, null);
+      this(choices, refusal, null, null);
     }
   }
 
@@ -33,6 +34,12 @@ enum CommandForm {
       case NOTE, RENDER, DRY_RUN, APPLY -> true;
       case PLAN, FETCH, CHECK, ROLLBACK -> false;
     };
+  }
+
+  String selectionChangedReason() {
+    return usesPlan()
+        ? "This plan changed. Choose it again or choose another plan."
+        : "This receipt changed. Choose it again or choose another receipt.";
   }
 
   String refusal(String id, CommandDefaults available) {
@@ -83,7 +90,8 @@ enum CommandForm {
     if (target.changed(plan.version()))
       return new Selection(
           available, "This plan changed. Read it again before opening the command.");
-    return new Selection(select(target.id(), available), null, plan);
+    return new Selection(
+        select(target.id(), available), null, target.inspected(plan.version()), plan);
   }
 
   private Selection readReceipt(CommandTarget target, CommandDefaults available) {
@@ -106,7 +114,8 @@ enum CommandForm {
         available.withReceipts(available.receipts().withKind(target.id(), result.receipt().kind()));
     var refusal = refusal(target.id(), current);
     return refusal == null
-        ? new Selection(current.selected(null, target.id()), null)
+        ? new Selection(
+            current.selected(null, target.id()), null, target.inspected(result.version()), null)
         : new Selection(current, refusal);
   }
 }

@@ -6,6 +6,7 @@ import java.awt.event.KeyEvent;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -40,6 +41,14 @@ final class RenderAllPanel extends LocalCommandPanel {
   // Each saved view contributes one command to a batch.
   private static final int MAX_SAVED_VIEWS = 64;
 
+  private record PreparedViews(PlanInspection.Manifest manifest, String version) {
+    boolean matches(PlanInspection.Result current) {
+      return current != null
+          && manifest.equals(current.manifest())
+          && Objects.equals(version, current.version());
+    }
+  }
+
   private JTextField plan, assets;
   private JComboBox<String> image;
   private JComboBox<String> view;
@@ -49,7 +58,7 @@ final class RenderAllPanel extends LocalCommandPanel {
   private JButton load;
   private Prose discovery;
   private Prose archiveHint, outputFiles;
-  private PlanInspection.Manifest prepared;
+  private PreparedViews prepared;
   private long generation;
   private boolean disposed;
   private final BiFunction<Path, String, PlanInspection.Result> inspect;
@@ -60,12 +69,13 @@ final class RenderAllPanel extends LocalCommandPanel {
       Path site,
       LocalCommandRuns owner,
       WorkspaceEngine engines,
-      CommandDefaults defaults) {
+      CommandForm.Selection selection) {
     return showDialog(
         parent,
         "Render",
         withEngine(
-            withOwner(withDefaults(new RenderAllPanel(site, () -> {}), defaults), owner), engines));
+            withOwner(withSelection(new RenderAllPanel(site, () -> {}), selection), owner),
+            engines));
   }
 
   RenderAllPanel(Path site, Runnable closeDialog) {
@@ -109,13 +119,13 @@ final class RenderAllPanel extends LocalCommandPanel {
         "Create images of one saved view or all views in this plan. Rendering saves local files without contacting a server or changing the world.",
         "Render",
         "Cancel render");
-    this.inspect = java.util.Objects.requireNonNull(inspect);
-    this.batches = java.util.Objects.requireNonNull(batches);
+    this.inspect = Objects.requireNonNull(inspect);
+    this.batches = Objects.requireNonNull(batches);
   }
 
   @Override
   protected void addFields(FormLayout.Form form) {
-    plan = choiceField(form, "Plan", "renderAllPlan");
+    plan = targetField(form, "Plan", "renderAllPlan");
     assets = newField("renderAllAssets");
     form.field("Asset archive", CommandPickers.fileField(assets), "");
     archiveHint = form.hintAt(1, 0);
@@ -142,6 +152,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     outputFiles.setName("renderAllOutputs");
     outputFiles.getAccessibleContext().setAccessibleName("Render output files");
     form.field("Render output files", outputFiles);
+    CommandPickers.onTargetVersionChanged(plan, this::invalidateViews);
     plan.getDocument()
         .addDocumentListener(
             new DocumentListener() {
@@ -172,8 +183,8 @@ final class RenderAllPanel extends LocalCommandPanel {
 
   private void loadViews() {
     if (disposed || !load.isEnabled()) return;
-    String selected = plan.getText();
-    if (!hasPlanId(selected)) {
+    var selected = selectedArtifact();
+    if (!hasPlanId(selected.id())) {
       invalidateViews();
       discovery.setText("Choose a saved plan.");
       return;
@@ -186,7 +197,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     Thread.ofVirtual()
         .name("studio-render-views")
         .start(() -> {
-          var result = inspectViews(selected);
+          var result = inspectViews(selected.id());
           SwingUtilities.invokeLater(() -> publishViews(request, selected, result));
         });
   }
@@ -200,17 +211,18 @@ final class RenderAllPanel extends LocalCommandPanel {
     }
   }
 
-  private void publishViews(long request, String selected, PlanInspection.Result result) {
+  private void publishViews(long request, CommandTarget selected, PlanInspection.Result result) {
     if (disposed) return;
     // A changed selection can start a new read only after the previous one releases the loader.
     load.setEnabled(true);
-    if (generation != request || !plan.getText().equals(selected)) {
+    if (generation != request || !selected.equals(selectedArtifact())) {
       if (autoLoad && hasPlanId(plan.getText())) loadViews();
       return;
     }
-    // PlanInspection only supplies a manifest when the saved plan was readable.
     var manifest = result == null ? null : result.manifest();
-    if (hasUsableViews(selected, manifest)) showViewChoices(manifest);
+    if (selected.changed(result == null ? null : result.version()))
+      discovery.setText(CommandForm.RENDER.selectionChangedReason());
+    else if (hasUsableViews(selected.id(), manifest)) showViewChoices(result);
     else discovery.setText(unavailableViews(manifest));
     selectionChanged();
   }
@@ -232,9 +244,10 @@ final class RenderAllPanel extends LocalCommandPanel {
         : "Views unavailable. Inspect the plan before retrying.";
   }
 
-  private void showViewChoices(PlanInspection.Manifest manifest) {
-    // The picker can notify listeners as its model changes, so commands must see the new manifest.
-    prepared = manifest;
+  private void showViewChoices(PlanInspection.Result result) {
+    var manifest = result.manifest();
+    // Picker events need the reviewed manifest before publication, without retaining its cells.
+    prepared = new PreparedViews(manifest, result.version());
     var selectedView = view.getSelectedItem();
     var choices = new ArrayList<String>();
     choices.add(ALL_VIEWS);
@@ -289,17 +302,18 @@ final class RenderAllPanel extends LocalCommandPanel {
 
   @Override
   protected List<Invocation> invocations() {
-    if (prepared == null || !prepared.planId().equals(plan.getText()))
+    var manifest = prepared == null ? null : prepared.manifest();
+    if (manifest == null || !manifest.planId().equals(plan.getText()))
       throw new IllegalArgumentException("Load views from the selected saved plan before running.");
     var frozen =
-        prepared.views().stream()
+        manifest.views().stream()
             .filter(name ->
                 ALL_VIEWS.equals(view.getSelectedItem()) || name.equals(view.getSelectedItem()))
             .map(view ->
                 RenderGeneration.invocation(
                     executablePath(),
                     site(),
-                    prepared.planId(),
+                    manifest.planId(),
                     assets.getText(),
                     view,
                     (String) image.getSelectedItem()))
@@ -314,14 +328,10 @@ final class RenderAllPanel extends LocalCommandPanel {
     return submitBatch(
         frozen,
         batches.apply(frozen),
-        () -> {
-          var current = inspect.apply(site(), selection.planId());
-          return current != null
-                  && current.status() == PlanInspection.Status.UNVERIFIED
-                  && selection.equals(current.manifest())
-              ? null
-              : "The saved plan changed or could not be inspected. Load views and review commands again.";
-        });
+        () ->
+            selection.matches(inspect.apply(site(), selection.manifest().planId()))
+                ? null
+                : "The saved plan changed or could not be inspected. Load views and review commands again.");
   }
 
   @Override

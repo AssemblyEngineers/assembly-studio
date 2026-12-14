@@ -2,9 +2,11 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.function.Supplier;
 import javax.swing.JDialog;
 import javax.swing.JTextField;
+import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.cli.CheckEvidence;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
@@ -22,12 +24,12 @@ final class CheckEvidencePanel extends LocalCommandPanel {
       Path site,
       LocalCommandRuns owner,
       WorkspaceEngine engines,
-      CommandDefaults defaults) {
+      CommandForm.Selection selection) {
     return showDialog(
         parent,
         "Check receipt",
         withEngine(
-            withOwner(withDefaults(new CheckEvidencePanel(site, () -> {}), defaults), owner),
+            withOwner(withSelection(new CheckEvidencePanel(site, () -> {}), selection), owner),
             engines));
   }
 
@@ -69,7 +71,7 @@ final class CheckEvidencePanel extends LocalCommandPanel {
 
   @Override
   protected void addFields(FormLayout.Form form) {
-    receipt = choiceField(form, "Receipt", "checkEvidenceReceipt");
+    receipt = targetField(form, "Receipt", "checkEvidenceReceipt");
     snapshot = choiceField(form, "World snapshot fetched after Apply", "checkEvidenceSnapshot");
   }
 
@@ -98,5 +100,19 @@ final class CheckEvidencePanel extends LocalCommandPanel {
       throw new IllegalArgumentException("Choose a world snapshot fetched after Apply.");
     return CheckEvidence.invocation(
         executablePath(), site(), receipt.getText(), snapshot.getText());
+  }
+
+  @Override
+  protected LocalCommandRuns.Entry submit(List<Invocation> frozen) {
+    var selected = selectedArtifact();
+    if (selected.version() == null) return super.submit(frozen);
+    return submit(
+        frozen,
+        () -> {
+          var current = ReceiptInspection.inspect(selected.site(), selected.id());
+          return selected.changed(current.version())
+              ? CommandForm.CHECK.selectionChangedReason()
+              : null;
+        });
   }
 }

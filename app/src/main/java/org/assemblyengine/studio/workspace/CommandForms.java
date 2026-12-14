@@ -34,7 +34,7 @@ final class CommandForms implements AutoCloseable {
   private final CommandFormReads reads;
   private final EnumMap<CommandForm, JDialog> windows = new EnumMap<>(CommandForm.class);
   private ReviewOpener opener;
-  private BiConsumer<CommandForm, CommandDefaults> localOpener = this::openLocal;
+  private BiConsumer<CommandForm, CommandDefaults> localOpener;
   private Runnable closeReview = () -> {};
   private MutationPanel mutation;
   private PlanGenerationPanel.Settings lastSettings;
@@ -69,7 +69,8 @@ final class CommandForms implements AutoCloseable {
         retry);
   }
 
-  private void request(CommandForm form, CommandTarget target, Consumer<CommandDefaults> show) {
+  private void request(
+      CommandForm form, CommandTarget target, Consumer<CommandForm.Selection> show) {
     reads.request(
         form,
         target,
@@ -77,9 +78,11 @@ final class CommandForms implements AutoCloseable {
           workspace.statusBar().clearProblem("stored-files");
           var refusal = selection.refusal();
           if (refusal == null && selection.plan() != null)
-            refusal = workspace.inspectedPlanCommandReason(form, target.id(), selection.plan());
+            refusal =
+                workspace.inspectedPlanCommandReason(
+                    form, selection.target().id(), selection.plan());
           if (refusal == null) {
-            show.accept(selection.choices());
+            show.accept(selection);
           } else if (CommandForm.PLAN_MISSING.equals(refusal)) {
             workspace.planUnavailable(selection.choices());
           } else {
@@ -97,7 +100,13 @@ final class CommandForms implements AutoCloseable {
     if (existing == null) {
       // A disposed peer may still have a windowClosed event queued for this slot.
       windows.remove(form);
-      request(form, target, defaults -> localOpener.accept(form, defaults));
+      request(
+          form,
+          target,
+          selection -> {
+            if (localOpener == null) openLocal(form, selection);
+            else localOpener.accept(form, selection.choices());
+          });
       return;
     }
     existing.toFront();
@@ -107,9 +116,9 @@ final class CommandForms implements AutoCloseable {
     request(
         form,
         target,
-        defaults -> {
+        selection -> {
           if (window(form) != existing) return;
-          if (!panel.chooseTarget(before, target.id(), defaults)) {
+          if (!panel.chooseTarget(before, selection.target(), selection.choices())) {
             workspace
                 .statusBar()
                 .message(
@@ -118,16 +127,17 @@ final class CommandForms implements AutoCloseable {
         });
   }
 
-  private LocalCommandPanel openLocal(CommandForm form, CommandDefaults defaults) {
+  private LocalCommandPanel openLocal(CommandForm form, CommandForm.Selection selection) {
     var root = site.root();
     var runs = workspace.commandRuns();
     var engines = workspace.engines();
+    var defaults = selection.choices();
     var dialog =
         switch (form) {
           case PLAN -> PlanGenerationPanel.show(workspace, root, runs, engines, defaults);
-          case RENDER -> RenderAllPanel.show(workspace, root, runs, engines, defaults);
+          case RENDER -> RenderAllPanel.show(workspace, root, runs, engines, selection);
           case NOTE -> ReceiptNotePanel.show(workspace, root, runs, engines, defaults);
-          case CHECK -> CheckEvidencePanel.show(workspace, root, runs, engines, defaults);
+          case CHECK -> CheckEvidencePanel.show(workspace, root, runs, engines, selection);
           case DRY_RUN ->
               ApplyDryRunPanel.show(workspace, root, preferences, runs, engines, defaults);
           case FETCH ->
@@ -167,15 +177,15 @@ final class CommandForms implements AutoCloseable {
     request(
         CommandForm.PLAN,
         null,
-        defaults -> {
+        selection -> {
           var refusal = workspace.unavailableReason("plan.again");
           if (refusal != null) {
             workspace.status(refusal);
             return;
           }
-          var form = (PlanGenerationPanel) openLocal(CommandForm.PLAN, defaults);
+          var form = (PlanGenerationPanel) openLocal(CommandForm.PLAN, selection);
           if (form == null) return;
-          if (!settings.matches(defaults)) {
+          if (!settings.matches(selection.choices())) {
             workspace.status(
                 "The world data changed since the last plan, so check it before planning.");
           } else if (!form.repeat(settings)) {
@@ -217,7 +227,7 @@ final class CommandForms implements AutoCloseable {
     request(
         form,
         target,
-        defaults -> {
+        selection -> {
           var dialog =
               MutationPanel.show(
                   workspace,
@@ -226,7 +236,7 @@ final class CommandForms implements AutoCloseable {
                   mutations,
                   mode,
                   workspace.engines(),
-                  defaults);
+                  selection);
           mutation = (MutationPanel) dialog.getContentPane();
           track(form, dialog);
         });

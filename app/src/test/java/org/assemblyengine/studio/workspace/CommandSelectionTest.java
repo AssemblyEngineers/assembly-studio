@@ -1,0 +1,397 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitCompletion;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitEnabled;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.RenderBatch;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class CommandSelectionTest {
+  private static final String PLAN = "p-836225ac7523cf23";
+  private static final String RECEIPT = "r-000000000001";
+  private static final String OTHER_RECEIPT = "r-000000000002";
+  private static final String SNAPSHOT = "sha256:abc123";
+
+  @TempDir Path temporary;
+  private Path site;
+  private Path configuration;
+  private Path executable;
+  private WorkspaceEngine engines;
+
+  @BeforeEach
+  void setup() throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
+    Path root = temporary.toRealPath();
+    site = Files.createDirectory(root.resolve("site"));
+    configuration = root.resolve("servers.json");
+    Files.writeString(
+        configuration,
+        "{\"sandbox\":{\"key\":\"test-key\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    executable = Files.writeString(root.resolve("ae"), "engine fixture");
+    assertTrue(executable.toFile().setExecutable(true));
+    engines = WorkspaceEngine.fixed(new Engine(executable));
+  }
+
+  @Test
+  void renderKeepsInspectedPlanUntilThePickerStartsANewSelection() throws Exception {
+    var manifest = savePlan();
+    var defaults = defaults().build();
+    var selection = inspect(CommandForm.RENDER, PLAN, defaults);
+    replaceManifest(manifest);
+    var panel = onEdt(() -> openRender(selection, new LocalCommandRuns()));
+    try {
+      var load = onEdt(() -> button(panel, "renderAllLoad"));
+      awaitEnabled(load);
+      assertRenderRefused(panel);
+      SwingUtilities.invokeAndWait(() -> {
+        panel.refreshDefaults(defaults);
+        load.doClick();
+      });
+      awaitEnabled(load);
+      assertRenderRefused(panel);
+      var render =
+          onEdt(() -> {
+            choose(panel, "renderAllPlanPicker", PLAN);
+            return button(panel, "renderAllRun");
+          });
+      awaitEnabled(render);
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  @Test
+  void renderLaunchRequiresTheVersionThatSuppliedTheReviewedViews() throws Exception {
+    var manifest = savePlan();
+    var owner = new LocalCommandRuns();
+    var selection = inspect(CommandForm.RENDER, PLAN, defaults().build());
+    var panel = onEdt(() -> openRender(selection, owner));
+    try {
+      var render = onEdt(() -> button(panel, "renderAllRun"));
+      awaitEnabled(render);
+      replaceManifest(manifest);
+      SwingUtilities.invokeAndWait(render::doClick);
+      var entry = owner.history(site, "renderAll").getFirst();
+      awaitCompletion(entry);
+      assertTrue(
+          entry.batchReport().children().stream()
+              .allMatch(child -> child.status() == RenderBatch.Status.NOT_STARTED));
+      assertTrue(entry.resultText().contains("saved plan changed"), entry.resultText());
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  @Test
+  void checkLaunchRefusesAReplacementUntilAnotherReceiptIsChosen() throws Exception {
+    saveReceipt(RECEIPT);
+    saveReceipt(OTHER_RECEIPT);
+    var defaults = defaults().build();
+    var selection = CommandForm.CHECK.readTarget(new CommandTarget(site, RECEIPT, null), defaults);
+    assertNull(selection.refusal());
+    var calls = new AtomicInteger();
+    var launched = new AtomicReference<Invocation>();
+    var owner = new LocalCommandRuns();
+    var panel = onEdt(() -> openCheck(selection, owner, calls, launched));
+    try {
+      var run = onEdt(() -> button(panel, "checkEvidenceRun"));
+      assertTrue(onEdt(run::isEnabled));
+      replaceReceipt(RECEIPT);
+      SwingUtilities.invokeAndWait(() -> {
+        panel.refreshDefaults(defaults);
+        run.doClick();
+      });
+      var entry = owner.history(site, "checkEvidence").getFirst();
+      awaitCompletion(entry);
+      assertEquals(0, calls.get(), entry.resultText());
+      assertTrue(entry.resultText().contains("receipt changed"), entry.resultText());
+      awaitEnabled(run);
+      SwingUtilities.invokeAndWait(() -> {
+        choose(panel, "checkEvidenceReceiptPicker", OTHER_RECEIPT);
+        run.doClick();
+      });
+      awaitCompletion(owner.history(site, "checkEvidence").getFirst());
+      assertEquals(1, calls.get());
+      assertEquals(
+          List.of("--json", "check", OTHER_RECEIPT, "--snapshot", SNAPSHOT),
+          launched.get().arguments());
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = MutationReview.Mode.class,
+      names = {"APPLY", "ROLLBACK"})
+  void mutationReviewRefusesReplacementAndAllowsReselection(MutationReview.Mode mode)
+      throws Exception {
+    boolean apply = mode == MutationReview.Mode.APPLY;
+    var record = apply ? savePlan() : copyRollbackSite();
+    var form = apply ? CommandForm.APPLY : CommandForm.ROLLBACK;
+    var id = apply ? PLAN : RECEIPT;
+    var defaults = defaults().build();
+    var selection = inspect(form, id, defaults);
+    if (apply) replaceManifest(record);
+    else replaceRollbackReceipt(record);
+    var runs = new MutationRuns();
+    var panel = onEdt(() -> openMutation(mode, runs, selection, MutationReview::capture));
+    try {
+      var review = onEdt(() -> button(panel, "mutationReview"));
+      var acknowledgement = onEdt(() -> named(panel, "mutationAcknowledgement", JCheckBox.class));
+      awaitState(() -> review.isEnabled() || acknowledgement.isVisible(), "review outcome");
+      assertFalse(onEdt(acknowledgement::isVisible), "A replacement reached confirmation");
+      var details = onEdt(() -> named(panel, "mutationArguments", JTextArea.class).getText());
+      assertTrue(details.contains(apply ? "plan changed" : "receipt changed"), details);
+      SwingUtilities.invokeAndWait(() -> {
+        panel.refreshDefaults(defaults);
+        choose(panel, "mutationArtifactPicker", id);
+        review.doClick();
+      });
+      awaitState(acknowledgement::isVisible, "confirmation after choosing the replacement");
+      assertTrue(runs.history(site).isEmpty());
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  @Test
+  void applyReviewCannotCaptureAReplacementThenMatchTheRestoredPlan() throws Exception {
+    var manifest = savePlan();
+    var original = Files.readString(manifest);
+    var selection = inspect(CommandForm.APPLY, PLAN, defaults().build());
+    var panel =
+        onEdt(() ->
+            openMutation(
+                MutationReview.Mode.APPLY,
+                new MutationRuns(),
+                selection,
+                (mode, engine, root, config, server, id) -> {
+                  assertFalse(SwingUtilities.isEventDispatchThread());
+                  replaceManifest(manifest);
+                  var captured = MutationReview.capture(mode, engine, root, config, server, id);
+                  Files.writeString(manifest, original);
+                  return captured;
+                }));
+    try {
+      var review = onEdt(() -> button(panel, "mutationReview"));
+      var acknowledgement = onEdt(() -> named(panel, "mutationAcknowledgement", JCheckBox.class));
+      awaitState(() -> review.isEnabled() || acknowledgement.isVisible(), "review outcome");
+      assertFalse(onEdt(acknowledgement::isVisible), "A replacement reached confirmation");
+      var details = onEdt(() -> named(panel, "mutationArguments", JTextArea.class).getText());
+      assertTrue(details.contains("A file changed while Studio was preparing"), details);
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  private MutationPanel openMutation(
+      MutationReview.Mode mode,
+      MutationRuns runs,
+      CommandForm.Selection selection,
+      MutationPanel.Capture capture) {
+    var review = new MutationPanel(site, null, runs, mode, engines, capture);
+    review.openSelection(selection);
+    return review;
+  }
+
+  private RenderAllPanel openRender(CommandForm.Selection selection, LocalCommandRuns owner) {
+    var panel =
+        new RenderAllPanel(
+            site,
+            () -> {},
+            (root, id) -> {
+              assertFalse(SwingUtilities.isEventDispatchThread());
+              return PlanInspection.inspect(root, id);
+            },
+            CommandSelectionTest::unexpectedRender);
+    LocalCommandPanel.withOwner(panel, owner);
+    LocalCommandPanel.withEngine(panel, engines);
+    return LocalCommandPanel.withSelection(panel, selection);
+  }
+
+  private static LocalCommandRuns.BatchRun unexpectedRender(List<Invocation> commands) {
+    return new LocalCommandRuns.BatchRun() {
+      public List<Invocation> invocations() {
+        return commands;
+      }
+
+      public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
+        throw new AssertionError("A changed render plan reached launch");
+      }
+
+      public void cancel() {}
+    };
+  }
+
+  private static void assertRenderRefused(RenderAllPanel panel) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var discovery = named(panel, "renderAllDiscovery", JTextComponent.class).getText();
+      assertFalse(button(panel, "renderAllRun").isEnabled(), discovery);
+      assertTrue(discovery.contains("plan changed"), discovery);
+    });
+  }
+
+  private CheckEvidencePanel openCheck(
+      CommandForm.Selection selection,
+      LocalCommandRuns owner,
+      AtomicInteger calls,
+      AtomicReference<Invocation> launched) {
+    var panel =
+        new CheckEvidencePanel(
+            site,
+            () ->
+                new CheckEvidencePanel.Run() {
+                  public CommandReport run(Invocation invocation) {
+                    assertFalse(SwingUtilities.isEventDispatchThread());
+                    calls.incrementAndGet();
+                    launched.set(invocation);
+                    return new CommandReport("Checked", "", "");
+                  }
+
+                  public void cancel() {}
+                },
+            () -> {});
+    LocalCommandPanel.withOwner(panel, owner);
+    LocalCommandPanel.withEngine(panel, engines);
+    return LocalCommandPanel.withSelection(panel, selection);
+  }
+
+  private CommandFixture defaults() {
+    return new CommandFixture(site)
+        .plans(List.of(PLAN), PLAN)
+        .receipts(List.of(RECEIPT, OTHER_RECEIPT), OTHER_RECEIPT)
+        .kinds(Map.of(RECEIPT, "apply", OTHER_RECEIPT, "apply"))
+        .rollback(List.of(RECEIPT))
+        .snapshots(List.of(SNAPSHOT), SNAPSHOT)
+        .servers(configuration, List.of("sandbox"), "sandbox")
+        .archive(site.resolve("assets.zip").toString());
+  }
+
+  private CommandForm.Selection inspect(CommandForm form, String id, CommandDefaults defaults) {
+    var version =
+        form.usesPlan()
+            ? PlanInspection.inspect(site, id).version()
+            : ReceiptInspection.inspect(site, id).version();
+    var selection = form.readTarget(new CommandTarget(site, id, version), defaults);
+    assertNull(selection.refusal());
+    return selection;
+  }
+
+  private Path savePlan() throws IOException {
+    var path = Path.of(".ae", "plans", PLAN);
+    var fixture = Path.of("src/test/resources/contracts/plan-directory/views").resolve(path);
+    var destination = site.resolve(path);
+    copyTree(fixture, destination);
+    return destination.resolve("manifest.json");
+  }
+
+  private Path copyRollbackSite() throws IOException {
+    copyTree(Path.of("src/test/resources/ownership-index/merged-claim"), site);
+    return site.resolve("receipts").resolve(RECEIPT).resolve("receipt.json");
+  }
+
+  private static void copyTree(Path fixture, Path destination) throws IOException {
+    try (var files = Files.walk(fixture)) {
+      for (var file : files.toList()) {
+        var copy = destination.resolve(fixture.relativize(file));
+        if (Files.isDirectory(file)) Files.createDirectories(copy);
+        else Files.copy(file, copy);
+      }
+    }
+  }
+
+  private void replaceManifest(Path manifest) throws IOException {
+    var before = PlanInspection.inspect(site, PLAN);
+    var changed = new TreeMap<>(Json.object(Json.read(manifest)));
+    Json.object(changed.get("info")).put("snapshot", "sha256:" + "f".repeat(64));
+    Files.writeString(manifest, Json.encode(changed));
+    var after = PlanInspection.inspect(site, PLAN);
+    assertEquals(PlanInspection.Status.UNVERIFIED, after.status(), after.reason());
+    assertEquals(before.manifest().views(), after.manifest().views());
+    assertNotEquals(before.version(), after.version());
+  }
+
+  private void replaceRollbackReceipt(Path path) throws IOException {
+    var before = ReceiptInspection.inspect(site, RECEIPT);
+    var changed = new TreeMap<>(Json.object(Json.read(path)));
+    var result = Json.object(changed.get("result"));
+    result.put("finished_tick", (long) result.get("finished_tick") + 1);
+    Files.writeString(path, Json.encode(changed));
+    var after = ReceiptInspection.inspect(site, RECEIPT);
+    assertEquals(ReceiptInspection.Status.UNVERIFIED, after.status(), after.reason());
+    assertNotEquals(before.version(), after.version());
+  }
+
+  private void saveReceipt(String id) throws IOException {
+    new ApplyReceiptFixture(id, PLAN, "sandbox").save(site);
+  }
+
+  private void replaceReceipt(String id) throws IOException {
+    var before = ReceiptInspection.inspect(site, id);
+    new ApplyReceiptFixture(id, PLAN, "other").save(site);
+    var after = ReceiptInspection.inspect(site, id);
+    assertEquals(ReceiptInspection.Status.UNVERIFIED, after.status(), after.reason());
+    assertNotEquals(before.version(), after.version());
+  }
+
+  private static void choose(Container panel, String picker, String id) {
+    named(panel, picker, JComboBox.class).setSelectedItem(id);
+  }
+
+  private static JButton button(Container panel, String name) {
+    if (panel instanceof MutationPanel mutation) {
+      var action = mutation.button(name);
+      if (action != null) return action;
+    }
+    return named(panel, name, JButton.class);
+  }
+
+  private static <T extends Component> T named(Container panel, String name, Class<T> type) {
+    for (var component : panel.getComponents()) {
+      if (name.equals(component.getName())) return type.cast(component);
+      if (component instanceof Container nested) {
+        var found = named(nested, name, type);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+}

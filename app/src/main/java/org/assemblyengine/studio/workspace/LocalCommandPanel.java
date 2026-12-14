@@ -136,6 +136,11 @@ abstract class LocalCommandPanel extends DialogScaffold {
     return panel;
   }
 
+  static <T extends LocalCommandPanel> T withSelection(T panel, CommandForm.Selection selection) {
+    panel.applySelection(selection);
+    return panel;
+  }
+
   final void bindResultAction(Consumer<LocalCommandRuns.Entry> callback) {
     resultCallback = Objects.requireNonNull(callback);
     updateResultAction();
@@ -197,8 +202,23 @@ abstract class LocalCommandPanel extends DialogScaffold {
 
   /// The plan or receipt another surface can explicitly request in this window.
   protected final void targetPicker(JTextField field, CommandDefaults.Choices options) {
-    target = field;
+    bindTarget(field);
     pick(field, options);
+  }
+
+  private void bindTarget(JTextField field) {
+    if (target == field) return;
+    target = field;
+    CommandPickers.onTargetVersionChanged(field, () -> targetRevision++);
+  }
+
+  final void applySelection(CommandForm.Selection selection) {
+    if (selection.target() != null) CommandPickers.attachTarget(target, selection.target());
+    refreshDefaults(selection.choices());
+  }
+
+  protected final CommandTarget selectedArtifact() {
+    return CommandPickers.currentTarget(site, target);
   }
 
   final String selectedTarget() {
@@ -210,7 +230,8 @@ abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   /// A choice made in the form while the site was being read wins over the earlier request.
-  final boolean chooseTarget(long previousRevision, String id, CommandDefaults defaults) {
+  final boolean chooseTarget(
+      long previousRevision, CommandTarget selected, CommandDefaults defaults) {
     if (closed
         || preparing
         || active != null
@@ -218,9 +239,9 @@ abstract class LocalCommandPanel extends DialogScaffold {
         || previousRevision != targetRevision
         || !(target.getClientProperty("commandPicker") instanceof JComboBox<?> picker)
         || !picker.isEnabled()) return false;
+    CommandPickers.attachTarget(target, selected);
     refreshDefaults(defaults);
-    picker.setSelectedItem(id);
-    return id.equals(selectedTarget());
+    return selected.id().equals(selectedTarget());
   }
 
   protected final void pick(JTextField field, CommandDefaults.Choices options) {
@@ -482,8 +503,28 @@ abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   protected LocalCommandRuns.Entry submit(List<Invocation> frozen) {
+    return submit(frozen, null);
+  }
+
+  /// The check runs under the command's site lease on the same worker as the reviewed invocation.
+  protected final LocalCommandRuns.Entry submit(List<Invocation> frozen, Supplier<String> check) {
     if (frozen.size() != 1) throw new IllegalArgumentException("Expected one command.");
-    return owner.submit(operation, frozen.getFirst(), runs.get(), deadlineMillis);
+    var run = runs.get();
+    return owner.submit(
+        operation, frozen.getFirst(), check == null ? run : checked(run, check), deadlineMillis);
+  }
+
+  private static Run checked(Run run, Supplier<String> check) {
+    return new Run() {
+      public CommandReport run(Invocation invocation) {
+        var refusal = check.get();
+        return refusal == null ? run.run(invocation) : new CommandReport(refusal, "", "");
+      }
+
+      public void cancel() {
+        run.cancel();
+      }
+    };
   }
 
   protected void prepareSubmission(
@@ -540,6 +581,12 @@ abstract class LocalCommandPanel extends DialogScaffold {
   /// A text field that becomes a combo box once its choices are known, with its label above it.
   protected final JTextField choiceField(FormLayout.Form form, String label, String name) {
     return choiceField(form, label, name, null);
+  }
+
+  protected final JTextField targetField(FormLayout.Form form, String label, String name) {
+    var field = choiceField(form, label, name);
+    bindTarget(field);
+    return field;
   }
 
   protected final JTextField choiceField(
