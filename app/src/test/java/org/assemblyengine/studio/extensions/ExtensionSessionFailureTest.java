@@ -1,14 +1,19 @@
 package org.assemblyengine.studio.extensions;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Container;
+import java.awt.Toolkit;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -33,6 +38,11 @@ class ExtensionSessionFailureTest {
     MOUNT
   }
 
+  private enum LoadPhase {
+    STARTUP,
+    MOUNT
+  }
+
   @ParameterizedTest
   @EnumSource(FailurePoint.class)
   void rollsBackOnlyTheLifecycleStepsReached(FailurePoint point, @TempDir Path temporary)
@@ -43,21 +53,18 @@ class ExtensionSessionFailureTest {
       component.put(STUDIO_JAR, ExtensionFixtures.archive(Map.of(STUDIO_CLASS, new byte[] {0})));
       ExtensionFixtures.pin(site, component);
     }
-    var host = new FailingHost(site, point);
-    var session =
-        edt(() -> {
-          StudioTheme.install(Theme.DARK);
-          var opened =
-              new ExtensionSession(
-                  site,
-                  temporary.resolve("state"),
-                  host,
-                  (name, fingerprint) -> true,
-                  host.notices::add,
-                  host.notices::add);
-          opened.start();
-          return opened;
-        });
+    var host = new LifecycleHost(site);
+    if (point == FailurePoint.STARTUP)
+      host.duringStartup =
+          () -> {
+            throw new IllegalStateException("selection failed");
+          };
+    if (point == FailurePoint.MOUNT)
+      host.duringMount =
+          () -> {
+            throw new IllegalStateException("host mount failed");
+          };
+    var session = open(host, temporary.resolve("state"), host.notices::add);
     try {
       session.ready().get(10, TimeUnit.SECONDS);
       edt(() -> {
@@ -85,19 +92,91 @@ class ExtensionSessionFailureTest {
     }
   }
 
-  private static final class FailingHost implements ExtensionSession.Host, Workspace.Selection {
+  @ParameterizedTest
+  @EnumSource(LoadPhase.class)
+  void lockChangeInNestedEventLoopDiscardsTheCandidate(LoadPhase phase, @TempDir Path temporary)
+      throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    var host = new LifecycleHost(site);
+    var loop = Toolkit.getDefaultToolkit().getSystemEventQueue().createSecondaryLoop();
+    var nested = new CompletableFuture<Void>();
+    Runnable pause =
+        () -> {
+          SwingUtilities.invokeLater(() -> nested.complete(null));
+          loop.enter();
+        };
+    switch (phase) {
+      case STARTUP -> host.duringStartup = pause;
+      case MOUNT -> host.duringMount = pause;
+    }
+    var session =
+        open(
+            host,
+            temporary.resolve("state"),
+            problem -> {
+              host.notices.add(problem);
+              loop.exit();
+            });
+    try {
+      nested.get(10, TimeUnit.SECONDS);
+      Files.writeString(site.resolve("ae.lock"), "\n", StandardOpenOption.APPEND);
+      session.ready().get(10, TimeUnit.SECONDS);
+      edt(() -> {
+        assertTrue(session.loadedModules().isEmpty(), "the candidate must never be published");
+        assertTrue(host.context.isClosed());
+        assertTrue(host.services.closed);
+        assertTrue(host.context.actions().isEmpty());
+        assertTrue(host.context.panes().isEmpty());
+        assertFalse(host.mounted);
+        var events =
+            phase == LoadPhase.STARTUP
+                ? List.of("unmount", "selection removed")
+                : List.of("mount", "unmount", "selection removed");
+        assertEquals(events, host.events);
+        assertTrue(host.notices.getFirst().message().contains("ae.lock changed"));
+        assertEquals(1, host.notices.size());
+        if (phase == LoadPhase.MOUNT) {
+          assertEquals("Studio module started", host.statusAtUnmount);
+          assertEquals("Studio module closed", host.status.getText());
+        }
+        session.close();
+        assertEquals(events, host.events);
+        return null;
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        loop.exit();
+        session.close();
+      });
+    }
+  }
+
+  private static ExtensionSession open(LifecycleHost host, Path state, Consumer<Notice> invalidated)
+      throws Exception {
+    return edt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var opened =
+          new ExtensionSession(
+              host.site, state, host, (name, fingerprint) -> true, host.notices::add, invalidated);
+      opened.start();
+      return opened;
+    });
+  }
+
+  private static final class LifecycleHost implements ExtensionSession.Host, Workspace.Selection {
     private final Path site;
-    private final FailurePoint point;
     private final TestModuleServices services = new TestModuleServices();
     private final List<String> events = new ArrayList<>();
     private final List<Notice> notices = new ArrayList<>();
+    private Runnable duringStartup = () -> {};
+    private Runnable duringMount = () -> {};
     private ModuleContext context;
     private JLabel status;
     private String statusAtUnmount;
+    private boolean mounted;
 
-    private FailingHost(Path site, FailurePoint point) {
+    private LifecycleHost(Path site) {
       this.site = site;
-      this.point = point;
     }
 
     @Override
@@ -109,7 +188,7 @@ class ExtensionSessionFailureTest {
 
     @Override
     public Workspace.Selected current() {
-      if (point == FailurePoint.STARTUP) throw new IllegalStateException("selection failed");
+      duringStartup.run();
       return new Workspace.Selected(List.of());
     }
 
@@ -123,13 +202,15 @@ class ExtensionSessionFailureTest {
       events.add("mount");
       var pane = (Container) module.context().panes().getFirst().content().get();
       status = (JLabel) pane.getComponent(0);
-      throw new IllegalStateException("host mount failed");
+      duringMount.run();
+      mounted = true;
     }
 
     @Override
     public void stopped(ExtensionSession.LoadedModule module) {
       events.add("unmount");
       if (status != null) statusAtUnmount = status.getText();
+      mounted = false;
     }
 
     @Override

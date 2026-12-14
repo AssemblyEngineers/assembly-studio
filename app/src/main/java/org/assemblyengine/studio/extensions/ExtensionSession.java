@@ -14,6 +14,7 @@ import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.StudioModule;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
 
@@ -132,7 +133,7 @@ public final class ExtensionSession implements AutoCloseable {
   public record LoadedModule(String name, String fingerprint, ModuleContext context) {}
 
   private record ModuleRuntime(
-      ModuleClassLoader loader, ExtensionWatchdog.Identity identity, AutoCloseable reporter) {}
+      ModuleClassLoader loader, ExtensionWatchdog.Identity identity, Registration reporter) {}
 
   private record Loaded(ModuleRuntime runtime, StudioModule module, ModuleContext context) {
     LoadedModule view() {
@@ -194,7 +195,7 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private void accept(LockedModules.Snapshot snapshot) {
-    if (closed || stale) {
+    if (!live()) {
       ready.complete(null);
       return;
     }
@@ -209,7 +210,7 @@ public final class ExtensionSession implements AutoCloseable {
           .whenComplete((allowed, failure) ->
               SwingUtilities.invokeLater(() -> {
                 try {
-                  if (closed || stale) return;
+                  if (!live()) return;
                   if (failure != null) {
                     loadNotices.add(
                         new Notice(
@@ -237,22 +238,32 @@ public final class ExtensionSession implements AutoCloseable {
     ModuleRuntime runtime = registerRuntime(prepared);
     ModuleContext context = null;
     Loaded candidate = null;
+    boolean published = false;
     try {
       context = host.createContext(prepared.name());
+      if (!live()) return;
       Class<? extends StudioModule> entry =
           Class.forName(prepared.entry(), true, runtime.loader()).asSubclass(StudioModule.class);
       candidate = new Loaded(runtime, entry.getConstructor().newInstance(), context);
-      if (!startModule(candidate)) {
-        stop(candidate);
-        return;
-      }
+      // Module code can pump a nested EDT loop. This call owns rollback until publication.
+      if (!live()) return;
+      if (!startModule(candidate) || !live()) return;
       host.started(candidate.view());
+      if (!live()) return;
       loaded.add(candidate);
+      published = true;
     } catch (Throwable failure) {
       ExtensionCalls.report(prepared.name(), "Studio module construction", failure);
-      if (candidate == null) discardConstruction(runtime, context);
-      else stop(candidate);
+    } finally {
+      if (!published) {
+        if (candidate == null) releaseResources(runtime, context);
+        else stop(candidate);
+      }
     }
+  }
+
+  private boolean live() {
+    return !closed && !stale;
   }
 
   private ModuleRuntime registerRuntime(LockedModules.Module prepared) {
@@ -283,26 +294,17 @@ public final class ExtensionSession implements AutoCloseable {
         () -> false);
   }
 
-  private void discardConstruction(ModuleRuntime runtime, ModuleContext context) {
+  private void releaseResources(ModuleRuntime runtime, ModuleContext context) {
     String name = runtime.identity().name();
-    if (context != null) ExtensionCalls.run(name, "Extension cleanup", context::close);
-    unregisterRuntime(runtime);
-    ExtensionCalls.run(
-        name,
-        "Reporter cleanup",
-        () -> {
-          try {
-            runtime.reporter().close();
-          } catch (Exception problem) {
-            throw new IllegalStateException(problem);
-          }
-        });
-  }
-
-  private void unregisterRuntime(ModuleRuntime runtime) {
-    runtime.loader().close();
-    watchdog.remove(runtime.identity());
-    ExtensionCalls.unloaded(runtime.identity());
+    try {
+      if (context != null && !context.isClosed())
+        ExtensionCalls.run(name, "Extension cleanup", context::close);
+    } finally {
+      runtime.loader().close();
+      watchdog.remove(runtime.identity());
+      ExtensionCalls.unloaded(runtime.identity());
+      ExtensionCalls.run(name, "Reporter cleanup", runtime.reporter()::close);
+    }
   }
 
   private void lockChanged() {
@@ -320,7 +322,7 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private void invalidate(Notice problem) {
-    if (closed || stale) return;
+    if (!live()) return;
     stale = true;
     closeModules();
     invalidated.accept(problem);
@@ -328,28 +330,19 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private void closeModules() {
-    for (int index = loaded.size() - 1; index >= 0; index--) stop(loaded.get(index));
-    loaded.clear();
+    // Shutdown can also pump events. Transfer ownership before calling out to the module.
+    while (!loaded.isEmpty()) stop(loaded.removeLast());
   }
 
   private void stop(Loaded module) {
     ModuleRuntime runtime = module.runtime();
     String name = runtime.identity().name();
-    // Remove registry entries before shutdown, while the context can still release its resources.
-    ExtensionCalls.run(name, "Contribution removal", () -> host.stopped(module.view()));
     try {
+      // Remove registry entries before shutdown, while the context can release its resources.
+      ExtensionCalls.run(name, "Contribution removal", () -> host.stopped(module.view()));
       ExtensionCalls.run(name, "Studio module shutdown", module.module()::close);
-      ExtensionCalls.run(name, "Extension cleanup", module.context()::close);
     } finally {
-      unregisterRuntime(runtime);
-      ExtensionCalls.call(
-          name,
-          "Reporter cleanup",
-          () -> {
-            runtime.reporter().close();
-            return null;
-          },
-          () -> null);
+      releaseResources(runtime, module.context());
     }
   }
 
