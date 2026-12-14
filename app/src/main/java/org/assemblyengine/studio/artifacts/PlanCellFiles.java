@@ -1,12 +1,15 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.SortedSet;
 import java.util.TreeSet;
 
 /// Reads the cells a plan changes straight from its cell files, for the 3D view.
@@ -93,84 +96,125 @@ public final class PlanCellFiles {
     if (Files.isSymbolicLink(directory) || Files.isSymbolicLink(cells))
       return unavailable("The plan's cell files are behind a symbolic link.");
     if (!Files.isDirectory(cells, LinkOption.NOFOLLOW_LINKS)) {
-      if (Files.notExists(cells, LinkOption.NOFOLLOW_LINKS)) {
-        var inspected = PlanInspection.inspectDirectory(directory);
-        if (inspected.status() == PlanInspection.Status.UNVERIFIED)
-          return new Result(Status.AVAILABLE, "", List.of(), false, 0, 0);
-        if (inspected.readFailed())
-          return new Result(Status.UNREADABLE, inspected.reason(), List.of(), false, 0, 0);
-        return unavailable(inspected.reason());
-      }
-      return unavailable("The plan's cells path is not a directory.");
+      return Files.notExists(cells, LinkOption.NOFOLLOW_LINKS)
+          ? withoutCellDirectory(directory)
+          : unavailable("The plan's cells path is not a directory.");
     }
     var files = new TreeSet<String>();
+    try {
+      String refusal = collectCellFiles(cells, files);
+      if (refusal != null) return unavailable(refusal);
+    } catch (IOException | SecurityException | DirectoryIteratorException failure) {
+      return unreadable("Listing the plan’s cell files", failure);
+    }
+    return readFiles(cells, files, limit);
+  }
+
+  private static Result withoutCellDirectory(Path directory) {
+    // A validated plan may have no cell directory. A missing declared cell file is a failure.
+    var inspected = PlanInspection.inspectDirectory(directory);
+    if (inspected.status() == PlanInspection.Status.UNVERIFIED)
+      return new Result(Status.AVAILABLE, "", List.of(), false, 0, 0);
+    if (inspected.readFailed())
+      return new Result(Status.UNREADABLE, inspected.reason(), List.of(), false, 0, 0);
+    return unavailable(inspected.reason());
+  }
+
+  /// Returns the first layout refusal. The caller reads the collected files only on success.
+  private static String collectCellFiles(Path cells, SortedSet<String> files) throws IOException {
     try (var children = Files.newDirectoryStream(cells)) {
       for (Path child : children) {
         if (files.size() >= MAX_FILES)
-          return unavailable("This plan has more cell files than the 3D preview can load.");
+          return "This plan has more cell files than the 3D preview can load.";
         // A folder with no file in it is passed over, as the plan's inspection passes over it.
         if (!Files.isSymbolicLink(child)
             && Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
             && PlanDirectoryInspection.holdsNoFile(child)) continue;
         if (Files.isSymbolicLink(child) || !Files.isRegularFile(child, LinkOption.NOFOLLOW_LINKS))
-          return unavailable("A cell file is not a regular file: " + child.getFileName());
+          return "A cell file is not a regular file: " + child.getFileName();
         String name = child.getFileName().toString();
-        if (name.endsWith(".gz"))
-          return unavailable(PlanManifestSchema.retiredLayout("cells/" + name));
+        if (name.endsWith(".gz")) return PlanManifestSchema.retiredLayout("cells/" + name);
         files.add(name);
       }
-    } catch (IOException | SecurityException | java.nio.file.DirectoryIteratorException failure) {
-      return unreadable("Listing the plan’s cell files", failure);
     }
-    var changes = new ArrayList<Change>();
-    int confirmed = 0;
-    int conflicts = 0;
-    boolean truncated = false;
+    return null;
+  }
+
+  private static Result readFiles(Path cells, SortedSet<String> files, int limit) {
+    var preview = new PreviewCells(limit);
     try {
       for (String name : files) {
-        if (truncated) break;
-        for (Object item : (List<?>) parse(cells.resolve(name), name)) {
-          var cell = (Map<?, ?>) item;
-          switch ((String) cell.get("kind")) {
-            case "confirm" -> confirmed++;
-            case "conflict" -> conflicts++;
-            default -> {
-              if (changes.size() >= limit) {
-                truncated = true;
-                break;
-              }
-              var at = (List<?>) cell.get("at");
-              long x = (Long) at.get(0);
-              long y = (Long) at.get(1);
-              long z = (Long) at.get(2);
-              if (outOfRange(x) || outOfRange(y) || outOfRange(z))
-                return unavailable("A cell lies outside the range the 3D view can draw.");
-              changes.add(
-                  new Change(
-                      (int) x,
-                      (int) y,
-                      (int) z,
-                      cell.get("kind").equals("write") ? Kind.WRITE : Kind.CLEAR));
-            }
-          }
-          if (truncated) break;
-        }
+        preview.addFile(parse(cells.resolve(name), name));
+        if (!preview.reading()) break;
       }
     } catch (ArtifactJson.LimitException
-        | java.nio.charset.CharacterCodingException
+        | CharacterCodingException
         | IllegalArgumentException invalid) {
       return unavailable(invalid.toString());
     } catch (IOException | SecurityException failure) {
       return unreadable("Reading the plan’s cell files", failure);
     }
-    return new Result(Status.AVAILABLE, "", changes, truncated, confirmed, conflicts);
+    return preview.result();
   }
 
-  private static boolean outOfRange(long value) {
-    return value < Integer.MIN_VALUE || value > Integer.MAX_VALUE;
+  private static final class PreviewCells {
+    private enum Progress {
+      READING,
+      TRUNCATED,
+      OUT_OF_RANGE
+    }
+
+    private final int limit;
+    private final List<Change> changes = new ArrayList<>();
+    private int confirmed;
+    private int conflicts;
+    private Progress progress = Progress.READING;
+
+    PreviewCells(int limit) {
+      this.limit = limit;
+    }
+
+    boolean reading() {
+      return progress == Progress.READING;
+    }
+
+    void addFile(List<?> cells) {
+      for (Object item : cells) {
+        var cell = (Map<?, ?>) item;
+        switch ((String) cell.get("kind")) {
+          case "confirm" -> confirmed++;
+          case "conflict" -> conflicts++;
+          case "write" -> addChange(cell, Kind.WRITE);
+          case "clear" -> addChange(cell, Kind.CLEAR);
+          default -> throw new IllegalStateException("Unvalidated cell kind");
+        }
+        if (!reading()) return;
+      }
+    }
+
+    private void addChange(Map<?, ?> cell, Kind kind) {
+      // Confirmations and conflicts still count after reaching the limit, up to the next change.
+      if (changes.size() >= limit) {
+        progress = Progress.TRUNCATED;
+        return;
+      }
+      var pos = PlanCellPosition.fromValidatedCell(cell);
+      if (!pos.fitsPreview()) {
+        progress = Progress.OUT_OF_RANGE;
+        return;
+      }
+      changes.add(new Change((int) pos.x(), (int) pos.y(), (int) pos.z(), kind));
+    }
+
+    Result result() {
+      if (progress == Progress.OUT_OF_RANGE)
+        return unavailable("A cell lies outside the range the 3D view can draw.");
+      return new Result(
+          Status.AVAILABLE, "", changes, progress == Progress.TRUNCATED, confirmed, conflicts);
+    }
   }
 
-  private static Object parse(Path file, String name) throws IOException {
+  private static List<?> parse(Path file, String name) throws IOException {
     byte[] bytes;
     try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
       bytes = input.readNBytes(MAX_FILE_BYTES + 1);
@@ -179,6 +223,6 @@ public final class PlanCellFiles {
       throw new ArtifactJson.LimitException("Cell file " + name + " exceeds the byte limit");
     Object value = ArtifactJson.parse(ArtifactJson.decode(bytes));
     PlanCellsSchema.validate(value);
-    return value;
+    return (List<?>) value;
   }
 }

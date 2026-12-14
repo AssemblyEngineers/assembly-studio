@@ -162,6 +162,12 @@ public final class ReceiptInspection {
   }
 
   private static Result inspectFiles(Path directory, Map<?, ?> receipt) throws IOException {
+    Result layoutFailure = checkDirectory(directory);
+    if (layoutFailure != null) return layoutFailure;
+    return inspectRequest(directory.resolve("request.json"), receipt);
+  }
+
+  private static Result checkDirectory(Path directory) throws IOException {
     try (var files = Files.newDirectoryStream(directory)) {
       int count = 0;
       for (Path file : files) {
@@ -178,7 +184,10 @@ public final class ReceiptInspection {
               Status.UNREADABLE, "Receipt entry is not a regular file: " + file.getFileName());
       }
     }
-    Path requestFile = directory.resolve("request.json");
+    return null;
+  }
+
+  private static Result inspectRequest(Path requestFile, Map<?, ?> receipt) throws IOException {
     if (Files.isSymbolicLink(requestFile))
       return result(Status.REFUSED, "Symbolic link in receipt request");
     if (!receipt.containsKey("request")) {
@@ -190,7 +199,10 @@ public final class ReceiptInspection {
       return result(Status.PARTIAL, "Receipt request is absent");
     if (!Files.isRegularFile(requestFile, LinkOption.NOFOLLOW_LINKS))
       return result(Status.UNREADABLE, "Receipt request is not a regular file");
-    String text = ArtifactJson.read(requestFile);
+    return inspectRequestBytes(ArtifactJson.read(requestFile), receipt);
+  }
+
+  private static Result inspectRequestBytes(String text, Map<?, ?> receipt) {
     Object value = ArtifactJson.parse(text);
     if (!(value instanceof Map<?, ?> request))
       return result(Status.MALFORMED, "Receipt request must be an object");
@@ -200,23 +212,33 @@ public final class ReceiptInspection {
     String key = receipt.get("plan_id") + ":" + receipt.get("receipt_id");
     if (!key.equals(request.get("key")))
       return result(Status.MALFORMED, "Receipt request key does not match receipt identity");
-    if (receipt.get("result") instanceof Map<?, ?> answer) {
+    if (!(receipt.get("result") instanceof Map<?, ?> answer)) return readable(receipt, null);
+    var counts = RequestCounts.of(request);
+    if (!key.equals(answer.get("key"))
+        || !("tx-" + digest(key)).equals(answer.get("id"))
+        || !Long.valueOf(counts.cells()).equals(answer.get("cells"))
+        || (answer.containsKey("request") && !receipt.get("request").equals(answer.get("request"))))
+      return result(Status.MALFORMED, "Receipt result does not match its request");
+    // A partial outcome supplies a written count, but cannot establish which clears occurred.
+    return readable(receipt, counts.clearsIfFullyWritten(answer.get("written")));
+  }
+
+  private record RequestCounts(long cells, long clears) {
+    static RequestCounts of(Map<?, ?> request) {
       long cells = 0, clears = 0;
-      for (Object unit : (List<?>) request.get("units"))
+      for (Object unit : (List<?>) request.get("units")) {
         for (Object entry : (List<?>) unit) {
           cells++;
-          if ("minecraft:air".equals(((Map<?, ?>) ((Map<?, ?>) entry).get("write")).get("block")))
-            clears++;
+          var write = (Map<?, ?>) ((Map<?, ?>) entry).get("write");
+          if ("minecraft:air".equals(write.get("block"))) clears++;
         }
-      if (!key.equals(answer.get("key"))
-          || !("tx-" + digest(key)).equals(answer.get("id"))
-          || !Long.valueOf(cells).equals(answer.get("cells"))
-          || (answer.containsKey("request")
-              && !receipt.get("request").equals(answer.get("request"))))
-        return result(Status.MALFORMED, "Receipt result does not match its request");
-      return readable(receipt, Long.valueOf(cells).equals(answer.get("written")) ? clears : null);
+      }
+      return new RequestCounts(cells, clears);
     }
-    return readable(receipt, null);
+
+    Long clearsIfFullyWritten(Object written) {
+      return Long.valueOf(cells).equals(written) ? clears : null;
+    }
   }
 
   private static Result readable(Map<?, ?> map, Long clears) {

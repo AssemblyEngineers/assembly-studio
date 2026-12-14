@@ -8,11 +8,11 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.Semaphore;
 
 /// Bounded decoding of one explicitly selected render. This does not verify render provenance.
 public final class RenderImage {
-  private static final java.util.concurrent.Semaphore DECODER =
-      new java.util.concurrent.Semaphore(1);
+  private static final Semaphore DECODER = new Semaphore(1);
   private static final int MAX_BYTES = 16 * 1024 * 1024;
 
   public enum Status {
@@ -51,45 +51,59 @@ public final class RenderImage {
   }
 
   private static Result readAdmitted(Path site, String planId, RenderInspection.Rendered entry) {
-    if (site == null
-        || planId == null
-        || !planId.matches("p-[0-9a-f]{16}")
-        || entry == null
-        || !entry.view().matches("[a-z][a-z0-9_]*")
-        || !Set.of("after", "before", "change").contains(entry.image()))
+    if (!validSelection(site, planId, entry))
       return result(Status.REFUSED, "Invalid render selection");
     Path path = site.toAbsolutePath().normalize();
     try {
-      for (String part :
-          List.of(".ae", "plans", planId, "renders", entry.view() + "." + entry.image() + ".png")) {
+      // The selected site may have aliases above it. Refuse links in its artifact path.
+      for (String part : List.of(".ae", "plans", planId, "renders")) {
         path = path.resolve(part);
-        if (Files.isSymbolicLink(path))
-          return result(Status.REFUSED, "Symbolic link in render path");
-        if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
-          return result(Status.ABSENT, "Render image is absent");
-        if (!part.endsWith(".png") && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
-          return result(Status.UNREADABLE, "Render path is not a directory");
+        Result invalid = checkComponent(path, true);
+        if (invalid != null) return invalid;
       }
-      if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
-        return result(Status.UNREADABLE, "Render image is not a regular file");
-      byte[] bytes;
-      try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-        bytes = input.readNBytes(MAX_BYTES + 1);
-      }
-      if (bytes.length > MAX_BYTES)
-        return result(Status.REFUSED, "Render image exceeds Studio's byte limit");
-      try {
-        var image = RenderPng.decode(bytes, entry.provenance().imageHash());
-        return new Result(
-            Status.UNVERIFIED,
-            "Image format and hash checked. This does not prove who created the render or what is in the world now.",
-            image);
-      } catch (RenderPng.Invalid e) {
-        return result(e.unsupported ? Status.UNSUPPORTED : Status.MALFORMED, e.getMessage());
-      }
-
+      path = path.resolve(entry.filename());
+      Result invalid = checkComponent(path, false);
+      return invalid == null ? readPng(path, entry.provenance().imageHash()) : invalid;
     } catch (IOException | SecurityException e) {
       return result(Status.UNREADABLE, "Cannot read " + path + ": " + e);
+    }
+  }
+
+  private static boolean validSelection(Path site, String planId, RenderInspection.Rendered entry) {
+    return site != null
+        && planId != null
+        && planId.matches("p-[0-9a-f]{16}")
+        && entry != null
+        && entry.view().matches("[a-z][a-z0-9_]*")
+        && Set.of("after", "before", "change").contains(entry.image());
+  }
+
+  private static Result checkComponent(Path path, boolean directory) {
+    if (Files.isSymbolicLink(path)) return result(Status.REFUSED, "Symbolic link in render path");
+    if (Files.notExists(path, LinkOption.NOFOLLOW_LINKS))
+      return result(Status.ABSENT, "Render image is absent");
+    if (directory && !Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS))
+      return result(Status.UNREADABLE, "Render path is not a directory");
+    if (!directory && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+      return result(Status.UNREADABLE, "Render image is not a regular file");
+    return null;
+  }
+
+  private static Result readPng(Path path, String imageHash) throws IOException {
+    byte[] bytes;
+    try (var input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+      bytes = input.readNBytes(MAX_BYTES + 1);
+    }
+    if (bytes.length > MAX_BYTES)
+      return result(Status.REFUSED, "Render image exceeds Studio's byte limit");
+    try {
+      var image = RenderPng.decode(bytes, imageHash);
+      return new Result(
+          Status.UNVERIFIED,
+          "Image format and hash checked. This does not prove who created the render or what is in the world now.",
+          image);
+    } catch (RenderPng.Invalid e) {
+      return result(e.unsupported ? Status.UNSUPPORTED : Status.MALFORMED, e.getMessage());
     }
   }
 

@@ -6,6 +6,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.ui.Dates;
 
 final class SnapshotAge {
@@ -14,7 +17,7 @@ final class SnapshotAge {
   /// The 64 hexadecimal digits of a plan's recorded snapshot (`info.snapshot`), which is the name
   /// the site's stored file has, or null when the plan records none Studio can read.
   static String digest(String fingerprint) {
-    return org.assemblyengine.studio.artifacts.SiteArtifacts.digest(fingerprint);
+    return SiteArtifacts.digest(fingerprint);
   }
 
   /// What the plan summary says of the world snapshot a plan was made from.
@@ -63,64 +66,72 @@ final class SnapshotAge {
       CommandFlow.Inputs used,
       StoredInputs.Stored usedFile,
       String newest) {
-    String line =
-        recordedFile != null && known(recordedFile.modified())
+    String recorded =
+        hasFileTime(recordedFile)
             ? "World snapshot file modified " + describe(recordedFile.modified()) + "."
             : "";
-    if (!confirmation.isEmpty()) line += (line.isEmpty() ? "" : " ") + confirmation;
+    return join(
+        join(recorded, confirmation), inputChangeLine(made, madeFile, used, usedFile, newest));
+  }
+
+  private static String inputChangeLine(
+      CommandFlow.Inputs made,
+      StoredInputs.Stored madeFile,
+      CommandFlow.Inputs used,
+      StoredInputs.Stored usedFile,
+      String newest) {
     boolean snapshot = made.otherSnapshot(used);
     boolean registry = made.otherRegistry(used);
-    if (!snapshot && !registry) return line;
-    if (!line.isEmpty()) line += " ";
-    String covered =
-        newest == null
-            ? null
-            : " The newest plan, "
-                + newest
-                + ", was made from "
-                + (snapshot && registry ? "them." : "it.");
-    if (!snapshot)
-      return line
-          + "The site now uses another block list."
-          + (covered == null ? " Create a new plan to use it." : covered);
-    String again =
-        covered == null
-            ? " Create a new plan to compare the design with " + (registry ? "them." : "it.")
-            : covered;
-    if (sameTime(madeFile, usedFile))
-      return line
-          + "This plan was made from a snapshot of "
+    if (!snapshot && !registry) return "";
+    String target = snapshot && registry ? "them." : "it.";
+    String nextStep =
+        newest != null
+            ? "The newest plan, " + newest + ", was made from " + target
+            : snapshot
+                ? "Create a new plan to compare the design with " + target
+                : "Create a new plan to use it.";
+    String change =
+        snapshot
+            ? snapshotChangeLine(madeFile, usedFile, registry)
+            : "The site now uses another block list.";
+    return join(change, nextStep);
+  }
+
+  private static String snapshotChangeLine(
+      StoredInputs.Stored madeFile, StoredInputs.Stored usedFile, boolean registry) {
+    String blockList = registry ? ", and another block list" : "";
+    if (sameTime(madeFile, usedFile)) {
+      return "This plan was made from a snapshot of "
           + which(madeFile)
           + ". The site now uses one of "
           + which(usedFile)
           + ", with the same file time"
-          + (registry ? ", and another block list" : "")
-          + "."
-          + again;
-    boolean dated = usedFile != null && known(usedFile.modified());
-    boolean newer =
-        dated
-            && madeFile != null
-            && known(madeFile.modified())
-            && usedFile.modified().isAfter(madeFile.modified());
-    return line
-        + "The site now uses "
-        + (newer ? "a newer" : "another")
+          + blockList
+          + ".";
+    }
+    return "The site now uses "
+        + (isLater(madeFile, usedFile) ? "a newer" : "another")
         + " world snapshot"
-        + (dated ? ", file modified " + Dates.format(usedFile.modified()) : "")
-        + (registry ? ", and another block list" : "")
-        + "."
-        + again;
+        + (hasFileTime(usedFile) ? ", file modified " + Dates.format(usedFile.modified()) : "")
+        + blockList
+        + ".";
+  }
+
+  private static String join(String first, String second) {
+    if (first.isEmpty()) return second;
+    return second.isEmpty() ? first : first + " " + second;
   }
 
   /// Whether two snapshot files show the same time where Studio writes it, to the minute, so their
   /// dates can't tell them apart. A fetch writes the whole site and its tiles in the same moment.
   private static boolean sameTime(StoredInputs.Stored one, StoredInputs.Stored other) {
-    return one != null
-        && other != null
-        && known(one.modified())
-        && known(other.modified())
+    return hasFileTime(one)
+        && hasFileTime(other)
         && Dates.format(one.modified()).equals(Dates.format(other.modified()));
+  }
+
+  private static boolean isLater(StoredInputs.Stored made, StoredInputs.Stored used) {
+    return hasFileTime(made) && hasFileTime(used) && used.modified().isAfter(made.modified());
   }
 
   /// What a snapshot file is, for telling apart two with the same time: the whole site or one tile
@@ -144,9 +155,7 @@ final class SnapshotAge {
   /// @param confirmed the last plan Studio's Create plan returned, or null
   /// @param used what the site uses now
   static String confirmation(
-      org.assemblyengine.studio.artifacts.SiteArtifacts.Plan plan,
-      org.assemblyengine.studio.settings.SiteState.Planned confirmed,
-      CommandFlow.Inputs used) {
+      SiteArtifacts.Plan plan, SiteState.Planned confirmed, CommandFlow.Inputs used) {
     return confirmation(plan, confirmed, used, "the site uses now");
   }
 
@@ -154,17 +163,12 @@ final class SnapshotAge {
   /// can come to use another snapshot under it, so "now" could go untrue where a world is about to
   /// be written. The review says what was so when it was made, which stays true.
   static String reviewConfirmation(
-      org.assemblyengine.studio.artifacts.SiteArtifacts.Plan plan,
-      org.assemblyengine.studio.settings.SiteState.Planned confirmed,
-      CommandFlow.Inputs used) {
+      SiteArtifacts.Plan plan, SiteState.Planned confirmed, CommandFlow.Inputs used) {
     return confirmation(plan, confirmed, used, "the site used when this review was made");
   }
 
   private static String confirmation(
-      org.assemblyengine.studio.artifacts.SiteArtifacts.Plan plan,
-      org.assemblyengine.studio.settings.SiteState.Planned confirmed,
-      CommandFlow.Inputs used,
-      String when) {
+      SiteArtifacts.Plan plan, SiteState.Planned confirmed, CommandFlow.Inputs used, String when) {
     var counted = CommandFlowFacts.confirmation(plan, confirmed);
     if (counted == null
         || counted.snapshot() == null
@@ -185,14 +189,7 @@ final class SnapshotAge {
       CommandFlow.Inputs used,
       StoredInputs.Stored usedFile) {
     if (made.otherSnapshot(used))
-      // Two files with the same time are not older and newer to the builder, whose dates show
-      // the same minute for both.
-      return madeFile != null
-              && usedFile != null
-              && !sameTime(madeFile, usedFile)
-              && known(madeFile.modified())
-              && known(usedFile.modified())
-              && usedFile.modified().isAfter(madeFile.modified())
+      return isOlderSnapshot(madeFile, usedFile)
           ? "Older world snapshot"
           : "Another world snapshot";
     return made.otherRegistry(used) ? "Another block list" : "";
@@ -210,7 +207,7 @@ final class SnapshotAge {
       return registry
           ? "This plan was made from a different block list than the site uses now."
           : "";
-    boolean older = pickerNote(made, madeFile, used, usedFile).startsWith("Older");
+    boolean older = isOlderSnapshot(madeFile, usedFile);
     return "This plan was made from "
         + (older ? "an older" : "a different")
         + " world snapshot"
@@ -240,15 +237,20 @@ final class SnapshotAge {
         + (days < 1 ? "" : ", " + days + (days == 1 ? " day ago" : " days ago"));
   }
 
-  private static boolean known(Instant time) {
-    return time != null && !time.equals(Instant.EPOCH);
+  private static boolean isOlderSnapshot(StoredInputs.Stored made, StoredInputs.Stored used) {
+    // The displayed minute governs whether the two times can establish an order in the UI.
+    return !sameTime(made, used) && isLater(made, used);
+  }
+
+  private static boolean hasFileTime(StoredInputs.Stored file) {
+    return file != null && file.modified() != null && !file.modified().equals(Instant.EPOCH);
   }
 
   /** Only the recorded snapshot matters, not the most recently fetched one. */
   static String describe(Path site, String fingerprint) {
     String digest = digest(fingerprint);
     if (digest == null) return "";
-    for (String store : java.util.List.of("manifests", "snapshots")) {
+    for (String store : List.of("manifests", "snapshots")) {
       Path file = site.resolve(".ae").resolve(store).resolve(digest + ".json");
       try {
         if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {

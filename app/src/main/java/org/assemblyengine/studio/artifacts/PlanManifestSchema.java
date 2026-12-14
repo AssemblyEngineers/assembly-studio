@@ -105,36 +105,40 @@ final class PlanManifestSchema {
   }
 
   private static boolean dataPath(String path) {
-    int start = 0;
-    if (path.startsWith(".ae/libraries/")) {
-      start = ".ae/libraries/".length();
-      if (path.length() < start + 65
-          || !hex(path, start, start + 64)
-          || path.charAt(start + 64) != '/') return false;
-      start += 65;
-    }
-    if (!path.startsWith("data/", start)) return false;
-    start += 5;
+    int root = dataDirectoryOffset(path);
+    if (root < 0 || !path.startsWith("data/", root)) return false;
+    // Scan by segment so deeply nested paths do not require recursion or a split array.
+    int start = root + "data/".length();
     while (start < path.length()) {
       int end = path.indexOf('/', start);
       if (end < 0) end = path.length();
-      int dot = -1;
-      for (int i = start; i < end; i++) {
-        if (path.charAt(i) == '.') {
-          dot = i;
-          break;
-        }
-      }
-      int nameEnd = dot < 0 ? end : dot;
-      if (!name(path.substring(start, nameEnd))) return false;
-      if (dot >= 0) {
-        if (dot + 1 == end) return false;
-        for (int i = dot + 1; i < end; i++) if (!nameChar(path.charAt(i))) return false;
-      }
+      if (!dataSegment(path, start, end)) return false;
       if (end == path.length()) return true;
       start = end + 1;
     }
     return false;
+  }
+
+  private static int dataDirectoryOffset(String path) {
+    String libraries = ".ae/libraries/";
+    if (!path.startsWith(libraries)) return 0;
+    int digestStart = libraries.length();
+    int digestEnd = digestStart + 64;
+    if (path.length() <= digestEnd
+        || !hex(path, digestStart, digestEnd)
+        || path.charAt(digestEnd) != '/') return -1;
+    return digestEnd + 1;
+  }
+
+  private static boolean dataSegment(String path, int start, int end) {
+    int dot = start;
+    while (dot < end && path.charAt(dot) != '.') dot++;
+    if (!name(path.substring(start, dot))) return false;
+    if (dot == end) return true;
+    int extension = dot + 1;
+    if (extension == end) return false;
+    for (int i = extension; i < end; i++) if (!nameChar(path.charAt(i))) return false;
+    return true;
   }
 
   private static boolean filePath(String path) {

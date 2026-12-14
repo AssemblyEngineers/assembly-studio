@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -35,28 +36,20 @@ final class PlanDirectoryInspection {
 
   private PlanDirectoryInspection() {}
 
-  /// The refusal for the first file in a folder that a plan does not have, or null when the folder
-  /// holds no file at any depth.
-  ///
-  /// The engine's reader reads only the files of a plan, so a folder with nothing in it leaves the
-  /// plan as it was written. Claude Code makes such a folder, `.claude/.cc-writes`, in whatever
-  /// folder an agent's shell is in, and a plan it was in stayed one the engine applies. A file in
-  /// such a folder is still refused, as the engine refuses it, and so is a link. Whether a folder
-  /// holds no file and no link at any depth, so a plan reader passes over it.
+  /// An unlisted folder leaves the plan intact only when all its descendants are folders.
   static boolean holdsNoFile(Path folder) throws IOException {
     try {
-      return unlistedFile(folder, "", new int[] {0}) == null;
+      return unlistedFile(folder, "", new EntryBudget()) == null;
     } catch (ArtifactJson.LimitException tooMany) {
       return false;
     }
   }
 
-  private static Failure unlistedFile(Path folder, String relative, int[] entries)
+  private static Failure unlistedFile(Path folder, String relative, EntryBudget entries)
       throws IOException {
     try (var children = Files.newDirectoryStream(folder)) {
       for (Path child : children) {
-        if (++entries[0] > MAX_ENTRIES)
-          throw new ArtifactJson.LimitException("Plan exceeds entry limit");
+        entries.visit();
         String path = relative + "/" + child.getFileName();
         if (Files.isSymbolicLink(child))
           return failure(PlanInspection.Status.REFUSED, "Symbolic link in plan directory");
@@ -77,88 +70,150 @@ final class PlanDirectoryInspection {
     return inspectContents(directory, manifest, null);
   }
 
+  /// Callers validate the manifest schema first, which restricts every companion path.
   static Result inspectContents(Path directory, Map<?, ?> manifest, Consumer<Map<?, ?>> changes)
       throws IOException {
+    if (!matchesIdentity(manifest))
+      return failure(PlanInspection.Status.MALFORMED, "Plan ID does not match manifest identity");
+
+    var files = new PlanFiles((Map<?, ?>) manifest.get("files"));
+    Failure layoutFailure = files.checkLayout(directory);
+    if (layoutFailure != null) return layoutFailure;
+
+    var companions = new Companions(manifest, changes);
+    // Check in lexical order so the first diagnostic and the order of projected cells stay stable.
+    for (String relative : files.actual) {
+      Failure invalid =
+          companions.inspect(directory.resolve(relative), relative, files.fingerprint(relative));
+      if (invalid != null) return invalid;
+    }
+    return companions.finish();
+  }
+
+  private static boolean matchesIdentity(Map<?, ?> manifest) {
+    // A later compile can return the same plan for a different snapshot or engine build.
     var identity = new LinkedHashMap<Object, Object>(manifest);
     identity.remove("plan_id");
     identity.remove("info");
-    if (!manifest
+    return manifest
         .get("plan_id")
         .equals(
             "p-"
                 + digest(CanonicalJson.encode(identity).getBytes(StandardCharsets.UTF_8))
-                    .substring(0, 16)))
-      return failure(PlanInspection.Status.MALFORMED, "Plan ID does not match manifest identity");
+                    .substring(0, 16));
+  }
 
-    Map<?, ?> declared = (Map<?, ?>) manifest.get("files");
-    var actual = new TreeSet<String>();
-    int[] entries = {0};
-    try (var roots = Files.newDirectoryStream(directory)) {
-      for (Path entry : roots) {
-        if (++entries[0] > MAX_ENTRIES)
-          throw new ArtifactJson.LimitException("Plan exceeds entry limit");
-        if (Files.isSymbolicLink(entry))
-          return failure(PlanInspection.Status.REFUSED, "Symbolic link in plan directory");
-        String name = entry.getFileName().toString();
-        if (Set.of("renders", "ir").contains(name)) {
-          if (!Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS))
-            return failure(
-                PlanInspection.Status.UNREADABLE, "Plan auxiliary path is not a directory");
-          continue;
-        }
-        if (Set.of("cells", "reports").contains(name)) {
-          if (!Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS))
-            return failure(PlanInspection.Status.UNREADABLE, "Plan file group is not a directory");
-          try (var children = Files.newDirectoryStream(entry)) {
-            for (Path child : children) {
-              if (++entries[0] > MAX_ENTRIES)
-                throw new ArtifactJson.LimitException("Plan exceeds entry limit");
-              if (Files.isSymbolicLink(child))
-                return failure(PlanInspection.Status.REFUSED, "Symbolic link in plan file group");
-              String relative = name + "/" + child.getFileName();
-              if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
-                var stray = unlistedFile(child, relative, entries);
-                if (stray != null) return stray;
-                continue;
-              }
-              if (relative.endsWith(".gz"))
-                return failure(
-                    PlanInspection.Status.MALFORMED, PlanManifestSchema.retiredLayout(relative));
-              if (!declared.containsKey(relative))
-                return failure(PlanInspection.Status.MALFORMED, "Unlisted plan file: " + relative);
-              if (!Files.isRegularFile(child, LinkOption.NOFOLLOW_LINKS))
-                return failure(
-                    PlanInspection.Status.UNREADABLE,
-                    "Plan entry is not a regular file: " + relative);
-              actual.add(relative);
-            }
-          }
-        } else if (!declared.containsKey(name)
-            && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)) {
-          var stray = unlistedFile(entry, name, entries);
-          if (stray != null) return stray;
-        } else {
-          if (name.endsWith(".gz"))
-            return failure(PlanInspection.Status.MALFORMED, PlanManifestSchema.retiredLayout(name));
-          if (!name.equals("manifest.json") && !declared.containsKey(name))
-            return failure(PlanInspection.Status.MALFORMED, "Unlisted plan file: " + name);
-          if (!Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS))
-            return failure(
-                PlanInspection.Status.UNREADABLE, "Plan entry is not a regular file: " + name);
-          if (!name.equals("manifest.json")) actual.add(name);
+  /// Counts every enumerated entry, including folders inspected only to prove they are empty.
+  private static final class EntryBudget {
+    private int count;
+
+    void visit() throws ArtifactJson.LimitException {
+      if (++count > MAX_ENTRIES) throw new ArtifactJson.LimitException("Plan exceeds entry limit");
+    }
+  }
+
+  private static final class PlanFiles {
+    private final Map<?, ?> declared;
+    private final TreeSet<String> actual = new TreeSet<>();
+    private final EntryBudget entries = new EntryBudget();
+
+    PlanFiles(Map<?, ?> declared) {
+      this.declared = declared;
+    }
+
+    String fingerprint(String relative) {
+      return (String) declared.get(relative);
+    }
+
+    Failure checkLayout(Path directory) throws IOException {
+      try (var roots = Files.newDirectoryStream(directory)) {
+        for (Path entry : roots) {
+          entries.visit();
+          Failure invalid = checkRoot(entry);
+          if (invalid != null) return invalid;
         }
       }
+      if (!actual.equals(declared.keySet()))
+        return failure(PlanInspection.Status.PARTIAL, "Declared plan file is absent");
+      return null;
     }
-    if (!actual.equals(declared.keySet()))
-      return failure(PlanInspection.Status.PARTIAL, "Declared plan file is absent");
-    var relationships = new PlanRelationships(manifest);
-    var cells = new ArrayList<PlanCells.Cell>();
-    PlanCells.Status cellStatus = PlanCells.Status.AVAILABLE;
+
+    private Failure checkRoot(Path entry) throws IOException {
+      if (Files.isSymbolicLink(entry))
+        return failure(PlanInspection.Status.REFUSED, "Symbolic link in plan directory");
+      String name = entry.getFileName().toString();
+      if (Set.of("renders", "ir").contains(name)) {
+        // Their contents belong to independent readers.
+        return Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)
+            ? null
+            : failure(PlanInspection.Status.UNREADABLE, "Plan auxiliary path is not a directory");
+      }
+      if (Set.of("cells", "reports").contains(name)) return checkGroup(entry, name);
+      if (!declared.containsKey(name) && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS))
+        return unlistedFile(entry, name, entries);
+      return checkFile(entry, name);
+    }
+
+    private Failure checkGroup(Path group, String name) throws IOException {
+      if (!Files.isDirectory(group, LinkOption.NOFOLLOW_LINKS))
+        return failure(PlanInspection.Status.UNREADABLE, "Plan file group is not a directory");
+      try (var children = Files.newDirectoryStream(group)) {
+        for (Path child : children) {
+          entries.visit();
+          if (Files.isSymbolicLink(child))
+            return failure(PlanInspection.Status.REFUSED, "Symbolic link in plan file group");
+          String relative = name + "/" + child.getFileName();
+          Failure invalid =
+              Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)
+                  ? unlistedFile(child, relative, entries)
+                  : checkFile(child, relative);
+          if (invalid != null) return invalid;
+        }
+      }
+      return null;
+    }
+
+    private Failure checkFile(Path file, String relative) {
+      if (relative.endsWith(".gz"))
+        return failure(PlanInspection.Status.MALFORMED, PlanManifestSchema.retiredLayout(relative));
+      boolean isManifest = relative.equals("manifest.json");
+      if (!isManifest && !declared.containsKey(relative))
+        return failure(PlanInspection.Status.MALFORMED, "Unlisted plan file: " + relative);
+      if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+        return failure(
+            PlanInspection.Status.UNREADABLE, "Plan entry is not a regular file: " + relative);
+      if (!isManifest) actual.add(relative);
+      return null;
+    }
+  }
+
+  private static final class Companions {
+    private final PlanRelationships relationships;
+    private final Consumer<Map<?, ?>> changes;
+    private final SchematicCells schematic;
     // RenderInputs.views at the pinned contract adds these even without views.json.
-    var views = new TreeSet<String>(List.of("iso", "top"));
-    long total = 0;
-    for (String relative : actual) {
-      Path file = directory.resolve(relative);
+    private final TreeSet<String> views = new TreeSet<>(List.of("iso", "top"));
+    private long total;
+
+    Companions(Map<?, ?> manifest, Consumer<Map<?, ?>> changes) {
+      relationships = new PlanRelationships(manifest);
+      this.changes = changes;
+      schematic = changes == null ? new SchematicCells() : null;
+    }
+
+    Failure inspect(Path file, String relative, String fingerprint) throws IOException {
+      byte[] bytes = readBytes(file);
+      Object value = ArtifactJson.parse(ArtifactJson.decode(bytes));
+      if (relative.startsWith("reports/") && !(value instanceof Map<?, ?>))
+        return failure(PlanInspection.Status.MALFORMED, "Plan report must be an object");
+      if (!fingerprint.equals("sha256:" + digest(bytes)))
+        return failure(
+            PlanInspection.Status.MALFORMED, "Plan file fingerprint mismatch: " + relative);
+      validate(relative, value);
+      return null;
+    }
+
+    private byte[] readBytes(Path file) throws IOException {
       byte[] bytes;
       try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
         bytes = input.readNBytes(MAX_FILE_BYTES + 1);
@@ -168,13 +223,10 @@ final class PlanDirectoryInspection {
       total += bytes.length;
       if (total > MAX_TOTAL_BYTES)
         throw new ArtifactJson.LimitException("Plan exceeds total byte limit");
-      String text = ArtifactJson.decode(bytes);
-      Object value = ArtifactJson.parse(text);
-      if (relative.startsWith("reports/") && !(value instanceof Map<?, ?>))
-        return failure(PlanInspection.Status.MALFORMED, "Plan report must be an object");
-      if (!declared.get(relative).equals("sha256:" + digest(bytes)))
-        return failure(
-            PlanInspection.Status.MALFORMED, "Plan file fingerprint mismatch: " + relative);
+      return bytes;
+    }
+
+    private void validate(String relative, Object value) {
       switch (relative) {
         case "registry.json" -> RegistrySchema.validate(value);
         case "order.json" -> {
@@ -192,62 +244,84 @@ final class PlanDirectoryInspection {
         }
         case "downgrades.json" -> PlanCompanionSchema.downgrades(value);
         default -> {
-          if (relative.startsWith("cells/")) {
-            PlanCellsSchema.validate(value);
-            relationships.cells(relative, value);
-            if (changes != null) {
-              for (Object item : (List<?>) value) {
-                var cell = (Map<?, ?>) item;
-                if ("write".equals(cell.get("kind")) || "clear".equals(cell.get("kind")))
-                  changes.accept(cell);
-              }
-            } else if (cellStatus == PlanCells.Status.AVAILABLE) {
-              for (Object item : (List<?>) value) {
-                if (cells.size() == MAX_CELLS) {
-                  cellStatus = PlanCells.Status.LIMIT_EXCEEDED;
-                  cells.clear();
-                  break;
-                }
-                Map<?, ?> cell = (Map<?, ?>) item;
-                List<?> at = (List<?>) cell.get("at");
-                if (at.stream()
-                    .map(Long.class::cast)
-                    .anyMatch(n -> n < Integer.MIN_VALUE || n > Integer.MAX_VALUE)) {
-                  cellStatus = PlanCells.Status.UNSUPPORTED_COORDINATE;
-                  cells.clear();
-                  break;
-                }
-                cells.add(cell(cell, at));
-              }
-            }
-          }
+          if (relative.startsWith("cells/")) validateCells(relative, value);
         }
       }
     }
-    relationships.finish();
-    if (changes != null) return new Accepted(List.copyOf(views), PlanCells.unavailable());
-    String cellReason =
-        switch (cellStatus) {
-          case AVAILABLE ->
-              "Plan cells read. They may no longer match your design or the world. Create a new plan to review current saved files.";
-          case LIMIT_EXCEEDED -> "This plan has more cells than Studio can count here.";
-          case UNSUPPORTED_COORDINATE ->
-              "Some cells in this plan are outside the range Studio can show.";
-          case UNAVAILABLE -> throw new IllegalStateException();
-        };
-    return new Accepted(List.copyOf(views), new PlanCells.Result(cellStatus, cellReason, cells));
+
+    private void validateCells(String relative, Object value) {
+      PlanCellsSchema.validate(value);
+      relationships.cells(relative, value);
+      var group = (List<?>) value;
+      if (schematic != null) {
+        schematic.add(group);
+      } else {
+        for (Object item : group) {
+          var cell = (Map<?, ?>) item;
+          if ("write".equals(cell.get("kind")) || "clear".equals(cell.get("kind")))
+            changes.accept(cell);
+        }
+      }
+    }
+
+    Accepted finish() {
+      relationships.finish();
+      return new Accepted(
+          List.copyOf(views), schematic == null ? PlanCells.unavailable() : schematic.result());
+    }
   }
 
-  private static PlanCells.Cell cell(Map<?, ?> cell, List<?> at) {
+  /// An incomplete schematic has no cells. Companion validation continues after projection stops.
+  private static final class SchematicCells {
+    private final List<PlanCells.Cell> cells = new ArrayList<>();
+    private PlanCells.Status status = PlanCells.Status.AVAILABLE;
+
+    void add(List<?> group) {
+      if (status != PlanCells.Status.AVAILABLE) return;
+      for (Object item : group) {
+        if (cells.size() == MAX_CELLS) {
+          discard(PlanCells.Status.LIMIT_EXCEEDED);
+          return;
+        }
+        var cell = (Map<?, ?>) item;
+        var position = PlanCellPosition.fromValidatedCell(cell);
+        if (!position.fitsPreview()) {
+          discard(PlanCells.Status.UNSUPPORTED_COORDINATE);
+          return;
+        }
+        cells.add(toSchematicCell(cell, position));
+      }
+    }
+
+    private void discard(PlanCells.Status failure) {
+      status = failure;
+      cells.clear();
+    }
+
+    PlanCells.Result result() {
+      String reason =
+          switch (status) {
+            case AVAILABLE ->
+                "Plan cells read. They may no longer match your design or the world. Create a new plan to review current saved files.";
+            case LIMIT_EXCEEDED -> "This plan has more cells than Studio can count here.";
+            case UNSUPPORTED_COORDINATE ->
+                "Some cells in this plan are outside the range Studio can show.";
+            case UNAVAILABLE -> throw new IllegalStateException();
+          };
+      return new PlanCells.Result(status, reason, cells);
+    }
+  }
+
+  private static PlanCells.Cell toSchematicCell(Map<?, ?> cell, PlanCellPosition at) {
     var owner =
         cell.get("owner") instanceof Map<?, ?> value
             ? new PlanCells.Owner((String) value.get("element"), (String) value.get("role"))
             : null;
     return new PlanCells.Cell(
-        ((Long) at.get(0)).intValue(),
-        ((Long) at.get(1)).intValue(),
-        ((Long) at.get(2)).intValue(),
-        PlanCells.Kind.valueOf(((String) cell.get("kind")).toUpperCase(java.util.Locale.ROOT)),
+        (int) at.x(),
+        (int) at.y(),
+        (int) at.z(),
+        PlanCells.Kind.valueOf(((String) cell.get("kind")).toUpperCase(Locale.ROOT)),
         owner,
         names(cell.get("co_owners")),
         names(cell.get("elements")),

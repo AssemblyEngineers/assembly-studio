@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.artifacts;
 
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,21 +49,7 @@ final class ReceiptSchema {
     }
     choice(receipt.get("kind"), "apply", "rollback");
     choice(receipt.get("state"), "prepared", "done", "failed", "rolled_back");
-    for (String key : List.of("confirm_chunks", "release_chunks")) {
-      if (receipt.containsKey(key)) uniquePositions(receipt.get(key), 2, true);
-    }
-    if (receipt.containsKey("supports")) uniquePositions(receipt.get("supports"), 3, false);
-    if (receipt.containsKey("rollback_order")) {
-      var order = list(receipt.get("rollback_order"));
-      require(order.size() <= 2000000);
-      var seen = new java.util.BitSet();
-      for (var value : order) {
-        integer(value, 0, 1999999);
-        int index = ((Long) value).intValue();
-        require(!seen.get(index));
-        seen.set(index);
-      }
-    }
+    validateCoordinatesAndOrder(receipt);
     if (receipt.containsKey("stage")) integer(receipt.get("stage"), 0, Long.MAX_VALUE);
     if (receipt.containsKey("index")) {
       Map<?, ?> index = map(receipt.get("index"));
@@ -70,7 +57,29 @@ final class ReceiptSchema {
       pattern(index, "after", FP);
     }
     if (receipt.containsKey("result")) transaction(map(receipt.get("result")));
+    validateReceiptForm(receipt);
+  }
 
+  private static void validateCoordinatesAndOrder(Map<?, ?> receipt) {
+    for (String key : List.of("confirm_chunks", "release_chunks")) {
+      if (receipt.containsKey(key)) uniquePositions(receipt.get(key), 2, true);
+    }
+    if (receipt.containsKey("supports")) uniquePositions(receipt.get("supports"), 3, false);
+    if (receipt.containsKey("rollback_order")) {
+      var order = list(receipt.get("rollback_order"));
+      require(order.size() <= 2000000);
+      var seen = new BitSet();
+      for (var value : order) {
+        integer(value, 0, 1999999);
+        int index = ((Long) value).intValue();
+        require(!seen.get(index));
+        seen.set(index);
+      }
+    }
+  }
+
+  /// Request-backed and index-only receipts record different evidence.
+  private static void validateReceiptForm(Map<?, ?> receipt) {
     boolean request = receipt.containsKey("request");
     String state = string(receipt.get("state"));
     if (request) absent(receipt, "dimension");
