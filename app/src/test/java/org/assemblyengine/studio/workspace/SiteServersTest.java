@@ -349,6 +349,48 @@ class SiteServersTest {
   }
 
   @Test
+  void lateFormChoicesCannotReplaceTheSitesNewerServer() throws Exception {
+    var site = site();
+    var preferences = preferences();
+    var file = Files.writeString(preferences.directory().resolve("servers.json"), listed(site));
+    var memory = memory(preferences, site);
+    var pending = new java.util.ArrayList<Runnable>();
+    var open = new AtomicReference<List<Form>>();
+    var facts = new SiteState.ServerFacts(true, 25575);
+    try {
+      onEdt(() -> {
+        open.set(forms(site, preferences));
+        for (var form : open.get()) {
+          form.inputs().rememberIn(memory);
+          form.inputs().readDiskOn(pending::add);
+        }
+        open.get().getFirst().inputs().remember(file, "first", facts, false);
+        open.get().getLast().inputs().remember(file, "second", facts, false);
+        pending.removeLast().run();
+        pending.removeFirst().run();
+      });
+      onEdt(() -> assertEquals("second", memory.state().server()));
+
+      onEdt(() -> {
+        open.get().getFirst().inputs().remember(file, "third", facts, false);
+        new SiteServerChoice(memory, site, Runnable::run, Runnable::run)
+            .use(
+                file,
+                "chosen",
+                facts,
+                answer -> assertEquals(SiteServerChoice.Outcome.USED, answer));
+        pending.removeFirst().run();
+      });
+      onEdt(() -> assertEquals("chosen", memory.state().server()));
+    } finally {
+      onEdt(() -> {
+        open.get().forEach(Form::close);
+        memory.close();
+      });
+    }
+  }
+
+  @Test
   void aFileInTheSiteChosenInAFormIsRefusedAndNeverRemembered() throws Exception {
     var site = site();
     var preferences = preferences();

@@ -166,8 +166,6 @@ final class ServerInputs {
     return remembered.equals(file);
   }
 
-  // Counts the requests to remember, so that of two the later is the one kept.
-  private long remembering;
   // Where the disk is read before a file is remembered. A test reads it where it stands, so what
   // the site remembers is settled by the time the event thread is next asked, with no waiting.
   private Executor diskReads =
@@ -188,7 +186,7 @@ final class ServerInputs {
     if (memory == null || !file.isAbsolute() || !ServerConfiguration.validName(name)) return;
     var kept = memory;
     var state = kept.state();
-    long ticket = ++remembering;
+    var selection = kept.beginServerUpdate();
     diskReads.execute(() -> {
       // Whatever led here, a file in the site is not one the site may come back to.
       if (CommandDefaults.inSite(site, file)) return;
@@ -197,9 +195,7 @@ final class ServerInputs {
               ? state.serverFacts()
               : now;
       SwingUtilities.invokeLater(() -> {
-        if (ticket == remembering && memory == kept) {
-          kept.update(current -> current.withServers(file, name, known));
-        }
+        if (memory == kept) selection.remember(file, name, known);
       });
     });
   }

@@ -47,6 +47,28 @@ public final class SiteMemory {
   private boolean reported;
   private boolean retrying;
   private long saveGeneration;
+  private ServerUpdate latestServer;
+
+  /// Every form and the Servers window update the same destination. Reserve the choice when it is
+  /// made, before its disk check. Even a refused later choice retires all earlier replies.
+  ServerUpdate beginServerUpdate() {
+    latestServer = new ServerUpdate();
+    return latestServer;
+  }
+
+  final class ServerUpdate {
+    private ServerUpdate() {}
+
+    boolean current() {
+      return !closed && this == latestServer;
+    }
+
+    void remember(Path file, String name, SiteState.ServerFacts facts) {
+      if (!current()) return;
+      latestServer = null;
+      update(state -> state.withServers(file, name, facts));
+    }
+  }
 
   private SiteMemory(Prepared prepared, int pauseMillis, SaveFeedback feedback) {
     this.store = prepared.store();

@@ -35,8 +35,6 @@ final class SiteServerChoice {
   private final Executor diskReads;
   private final Executor eventThread;
   private final java.util.function.BiPredicate<Path, Path> inSite;
-  // Counts the choices, on the event thread, so the latest can be told from one made before it.
-  private long latest;
 
   /// @param memory what Studio keeps for the site, or null when it keeps nothing
   /// @param diskReads runs the check of where the file is, which must not be the event thread
@@ -68,7 +66,7 @@ final class SiteServerChoice {
       answer.accept(Outcome.NOT_KEPT);
       return;
     }
-    long ticket = ++latest;
+    var selection = memory.beginServerUpdate();
     diskReads.execute(() -> {
       // The check runs where nobody sees it fail. Left to end its thread, the caller would
       // wait for an answer for good, saying it is checking. A file that was not checked is
@@ -81,14 +79,14 @@ final class SiteServerChoice {
       }
       var within = checked;
       eventThread.execute(() -> {
-        if (ticket != latest) {
+        if (!selection.current()) {
           answer.accept(Outcome.REPLACED);
         } else if (within == null) {
           answer.accept(Outcome.NOT_CHECKED);
         } else if (within) {
           answer.accept(Outcome.IN_SITE);
         } else {
-          memory.update(state -> state.withServers(file, name, facts));
+          selection.remember(file, name, facts);
           answer.accept(Outcome.USED);
         }
       });
