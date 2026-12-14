@@ -16,11 +16,14 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
@@ -37,10 +40,14 @@ class RealServeRuntimeTest {
   @TempDir Path temp;
 
   private Path site() throws IOException {
+    return site("neotrains-east");
+  }
+
+  private Path site(String name) throws IOException {
     assumeTrue(Files.isExecutable(AE), "runtime candidate not present at " + AE);
     var root = Path.of(System.getProperty("studio.root", "."));
     var source = root.resolve("demo/sites/neotrains-east");
-    var copy = temp.resolve("neotrains-east");
+    var copy = temp.resolve(name);
     try (Stream<Path> files = Files.walk(source)) {
       for (Path file : (Iterable<Path>) files::iterator) {
         var target = copy.resolve(source.relativize(file).toString());
@@ -51,28 +58,48 @@ class RealServeRuntimeTest {
     return copy;
   }
 
-  private static Stream<ProcessHandle> runtimeProcesses() {
-    return ProcessHandle.allProcesses()
-        .filter(handle ->
-            handle.info().command().map(c -> c.startsWith(RUNTIME.toString())).orElse(false));
-  }
+  /// Capture this session's descendants before their parent can exit. An unrelated open site can
+  /// legitimately have processes from the same installed runtime.
+  private static final class ServeProcesses implements LiveLanguageServer.ProcessStarter {
+    private final Set<ProcessHandle> seen = ConcurrentHashMap.newKeySet();
 
-  private static void assertNothingLeftRunning(List<Long> before) throws InterruptedException {
-    long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
-    List<ProcessHandle> left;
-    do {
-      left = runtimeProcesses().filter(h -> !before.contains(h.pid())).toList();
-      if (left.isEmpty()) return;
-      Thread.sleep(100);
-    } while (System.nanoTime() < deadline);
-    fail("Runtime processes still running: " + left);
+    @Override
+    public Process start(ProcessBuilder builder) throws IOException {
+      var process = builder.start();
+      seen.add(process.toHandle());
+      return process;
+    }
+
+    LiveLanguageServer connect(Path site) {
+      return new LiveLanguageServer(
+          List.of(AE.toString(), "serve"), site, null, null, Clock.systemUTC(), this, null);
+    }
+
+    boolean observeChildren() {
+      for (var process : List.copyOf(seen)) process.descendants().forEach(seen::add);
+      return seen.size() > 1;
+    }
+
+    void assertStopped() throws InterruptedException {
+      assertFalse(seen.isEmpty(), "No process was launched");
+      long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+      List<ProcessHandle> left;
+      do {
+        observeChildren();
+        left = seen.stream().filter(ProcessHandle::isAlive).toList();
+        if (left.isEmpty()) return;
+        Thread.sleep(100);
+      } while (System.nanoTime() < deadline);
+      fail("Runtime processes still running: " + left);
+    }
   }
 
   @Test
   void aServeProcessStartsChoosesContextPublishesStatusAndEndsCleanly() throws Exception {
     var site = site();
-    var before = runtimeProcesses().map(ProcessHandle::pid).toList();
-    var process = new ProcessBuilder(AE.toString(), "serve").directory(site.toFile()).start();
+    var processes = new ServeProcesses();
+    var process =
+        processes.start(new ProcessBuilder(AE.toString(), "serve").directory(site.toFile()));
     var in = new BufferedInputStream(process.getInputStream());
     var out = process.getOutputStream();
     try {
@@ -121,6 +148,7 @@ class RealServeRuntimeTest {
       var status = awaitNotification(in, "ae/status");
       assertInstanceOf(List.class, obj(status.get("params")).get("checks"));
 
+      processes.observeChildren();
       send(out, request(5, "shutdown", null));
       assertNull(reply(in, 5).get("result"));
       send(out, notification("exit", null));
@@ -129,48 +157,56 @@ class RealServeRuntimeTest {
     } finally {
       process.destroyForcibly();
     }
-    assertNothingLeftRunning(before);
+    processes.assertStopped();
   }
 
   @Test
   void theLiveServerConnectsToServeAndCloseLeavesNothingRunning() throws Exception {
     var site = site();
-    var before = runtimeProcesses().map(ProcessHandle::pid).toList();
-    try (var server = new LiveLanguageServer(List.of(AE.toString(), "serve"), site)) {
-      server.openDocument(Path.of("site.ae"), Files.readString(site.resolve("site.ae")));
-      awaitTrue(() -> server.state() != LanguageServer.State.RELOADING);
-      assertEquals(NAMESPACES, server.serveNamespaces());
-      awaitTrue(() -> server.status().isPresent());
-      assertTrue(server.status().orElseThrow().compile() >= 1);
+    var processes = new ServeProcesses();
+    var adjacent = new ServeProcesses();
+    try (var neighbor = adjacent.connect(site("neighbor"))) {
+      awaitTrue(() -> neighbor.state() != LanguageServer.State.RELOADING);
+      try (var server = processes.connect(site)) {
+        server.openDocument(Path.of("site.ae"), Files.readString(site.resolve("site.ae")));
+        awaitTrue(() -> server.state() != LanguageServer.State.RELOADING);
+        assertEquals(NAMESPACES, server.serveNamespaces());
+        awaitTrue(() -> server.status().isPresent());
+        assertTrue(server.status().orElseThrow().compile() >= 1);
 
-      var refused =
-          assertThrows(
-              ExecutionException.class,
-              () ->
-                  server
-                      .setContext(
-                          LanguageContext.Change.select("abcdef"), LanguageContext.Change.KEEP)
-                      .get(60, TimeUnit.SECONDS));
-      var refusal = assertInstanceOf(ServeRefusal.class, refused.getCause());
-      assertEquals("Context rejected", refusal.getMessage());
-      assertTrue(server.context().isEmpty());
-      assertNotEquals(LanguageServer.State.STOPPED, server.state());
+        var refused =
+            assertThrows(
+                ExecutionException.class,
+                () ->
+                    server
+                        .setContext(
+                            LanguageContext.Change.select("abcdef"), LanguageContext.Change.KEEP)
+                        .get(60, TimeUnit.SECONDS));
+        var refusal = assertInstanceOf(ServeRefusal.class, refused.getCause());
+        assertEquals("Context rejected", refusal.getMessage());
+        assertTrue(server.context().isEmpty());
+        assertNotEquals(LanguageServer.State.STOPPED, server.state());
+        processes.observeChildren();
+      }
+      processes.assertStopped();
+      assertNotEquals(LanguageServer.State.STOPPED, neighbor.state());
+      adjacent.observeChildren();
     }
-    assertNothingLeftRunning(before);
+    adjacent.assertStopped();
   }
 
   @Test
   void aForcedStopEndsTheCompileProcessAndWorkerToo() throws Exception {
     var site = site();
-    var before = runtimeProcesses().map(ProcessHandle::pid).toList();
-    try (var server = new LiveLanguageServer(List.of(AE.toString(), "serve"), site)) {
+    var processes = new ServeProcesses();
+    try (var server = processes.connect(site)) {
       awaitTrue(() -> server.state() != LanguageServer.State.RELOADING);
-      awaitTrue(() -> runtimeProcesses().anyMatch(h -> !before.contains(h.pid())));
+      awaitTrue(processes::observeChildren);
       // A buffer Studio cannot encode stops the service by force, not through shutdown and exit.
       server.openDocument(Path.of("site.ae"), "x");
       server.changeDocument(Path.of("site.ae"), String.valueOf((char) 0xd800));
       awaitTrue(() -> server.state() == LanguageServer.State.STOPPED);
-      assertNothingLeftRunning(before);
+      processes.assertStopped();
     }
   }
 
