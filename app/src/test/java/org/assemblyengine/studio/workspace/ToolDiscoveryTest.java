@@ -27,6 +27,7 @@ import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -139,6 +140,25 @@ class ToolDiscoveryTest {
       replacement.succeed("replacement");
       fixture.assertReady("replacement");
       fixture.change(() -> {});
+      assertEquals(2, fixture.channel.requests.get());
+    }
+  }
+
+  @Test
+  void aFreshCatalogDoesNotMakeASelectionFromAnEarlierCompileEditable() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      fixture.change(() -> fixture.language.snapshot = Optional.of("new-compile"), false);
+      fixture.channel.nextCatalog().succeed("current");
+      var actions =
+          fixture.observe().actions().stream()
+              .filter(action -> action.id().startsWith("tools.start."))
+              .toList();
+      assertEquals(1, actions.size());
+      assertEquals("Wait for the selected element to finish loading.", actions.getFirst().reason());
+      edt(fixture::bindSelection);
+      fixture.assertReady("current");
       assertEquals(2, fixture.channel.requests.get());
     }
   }
@@ -322,13 +342,14 @@ class ToolDiscoveryTest {
     final List<Observation> observations = new ArrayList<>();
     ToolPanel panel;
     View3dPane view;
+    final WorkspaceClient.Members recordedMembers;
 
     Fixture() throws Exception {
       var recorded =
           new RecordedServe(
               Path.of(System.getProperty("studio.root", ".."))
                   .resolve("fixtures/test-extension/recordings"));
-      var members =
+      recordedMembers =
           new WorkspaceClient(recorded)
               .members("piece.ae", new WorkspaceEdit.Position(0, 0))
               .join();
@@ -372,21 +393,48 @@ class ToolDiscoveryTest {
                 view,
                 path -> "original",
                 (edit, done) -> fail("Discovery must not apply document edits"));
-        panel.select(
-            new ElementInspector.MemberSelection(
-                new WorkspaceClient.ElementTarget("piece.ae", new WorkspaceEdit.Position(0, 0)),
-                members,
-                false));
+        bindSelection();
         panel.onStateChanged(() -> observations.add(snapshot()));
         observations.add(snapshot());
       });
     }
 
+    // The Inspector republishes members after each bound compile, independently of tool discovery.
+    void bindSelection() {
+      var retained =
+          new Retained(
+              language.changes + 1L,
+              language.snapshot.orElseThrow(),
+              language.bound,
+              language.stale);
+      var current =
+          new WorkspaceClient.Members(
+              retained,
+              recordedMembers.element(),
+              recordedMembers.members(),
+              recordedMembers.solved(),
+              recordedMembers.presentation(),
+              recordedMembers.groups());
+      panel.select(
+          new ElementInspector.MemberSelection(
+              new WorkspaceClient.ElementTarget("piece.ae", new WorkspaceEdit.Position(0, 0)),
+              current,
+              false));
+    }
+
     void change(Runnable change) throws Exception {
+      change(change, true);
+    }
+
+    void change(Runnable change, boolean updateInspector) throws Exception {
       edt(() -> {
         change.run();
         language.changes++;
         List.copyOf(language.listeners).forEach(Runnable::run);
+        if (updateInspector
+            && language.state == LanguageServer.State.READY
+            && !language.stale
+            && language.files.equals(language.bound)) bindSelection();
       });
       edt(() -> {});
     }
