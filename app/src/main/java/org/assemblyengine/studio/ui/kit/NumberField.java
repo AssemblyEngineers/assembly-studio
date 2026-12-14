@@ -72,21 +72,46 @@ public final class NumberField extends StudioPanel {
     StudioTheme.fg(unit, "text-secondary");
     add(input, BorderLayout.CENTER);
     if (!unit.getText().isEmpty()) input.putClientProperty("JTextField.trailingComponent", unit);
-    input.addActionListener(e -> commit());
-    bind(
-        "ESCAPE",
-        "restore",
-        () -> {
-          if (pending
-              && submittedText != null
-              && input.getText().equals(submittedText)
-              && cancelPendingSave != null) cancelPendingSave.run();
-          else restore();
+    installEditingKeys();
+    watchFocus();
+    watchDraft();
+    input.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mouseEntered(MouseEvent e) {
+            hover = true;
+            repaint();
+          }
+
+          @Override
+          public void mouseExited(MouseEvent e) {
+            hover = false;
+            repaint();
+          }
         });
+    timer = new Timer(Math.max(1, Tokens.get().millis("motion-loop") / 30), e -> repaint());
+    updateDescription();
+  }
+
+  private void installEditingKeys() {
+    input.addActionListener(e -> commit());
+    bind("ESCAPE", "restore", this::restoreOrCancel);
     bind("UP", "stepUp", () -> step(1));
     bind("DOWN", "stepDown", () -> step(-1));
     bind("shift UP", "stepUpFour", () -> step(4));
     bind("shift DOWN", "stepDownFour", () -> step(-4));
+  }
+
+  private void restoreOrCancel() {
+    // With newer text in the field, Escape restores the submitted draft before it can cancel it.
+    if (pending
+        && submittedText != null
+        && input.getText().equals(submittedText)
+        && cancelPendingSave != null) cancelPendingSave.run();
+    else restore();
+  }
+
+  private void watchFocus() {
     input.addFocusListener(
         new FocusAdapter() {
           @Override
@@ -104,6 +129,9 @@ public final class NumberField extends StudioPanel {
             repaint();
           }
         });
+  }
+
+  private void watchDraft() {
     input
         .getDocument()
         .addDocumentListener(
@@ -129,23 +157,6 @@ public final class NumberField extends StudioPanel {
                 repaint();
               }
             });
-    var mouse =
-        new MouseAdapter() {
-          @Override
-          public void mouseEntered(MouseEvent e) {
-            hover = true;
-            repaint();
-          }
-
-          @Override
-          public void mouseExited(MouseEvent e) {
-            hover = false;
-            repaint();
-          }
-        };
-    input.addMouseListener(mouse);
-    timer = new Timer(Math.max(1, Tokens.get().millis("motion-loop") / 30), e -> repaint());
-    updateDescription();
   }
 
   public void commitOnFocusLost(boolean value) {
@@ -508,35 +519,40 @@ public final class NumberField extends StudioPanel {
       };
 
   public void commit() {
-    if (pending || !input.isEnabled() || (mixed && input.getText().isBlank())) return;
-    if (!editing || input.getText().equals(submittedText)) return;
-    if (input.getText().isEmpty() && emptyCommit != null) {
-      setInvalidMessage(null);
-      submittedText = input.getText();
+    if (pending || !input.isEnabled() || !editing) return;
+    String text = input.getText();
+    if ((mixed && text.isBlank()) || text.equals(submittedText)) return;
+    if (text.isEmpty() && emptyCommit != null) {
+      markSubmitted();
       emptyCommit.run();
+    } else if (acceptedRatio != null) {
+      submitRatio(text);
+    } else {
+      submitWholeNumber(text);
+    }
+  }
+
+  private void submitRatio(String text) {
+    Ratio next;
+    try {
+      next = parseRatio(text);
+    } catch (IllegalArgumentException e) {
+      setInvalidMessage("Enter a number or a fraction with a nonzero denominator.");
       return;
     }
-    if (acceptedRatio != null) {
-      Ratio next;
-      try {
-        next = parseRatio(input.getText());
-      } catch (IllegalArgumentException e) {
-        setInvalidMessage("Enter a number or a fraction with a nonzero denominator.");
-        return;
-      }
-      if (ratioMinimum != null
-          && (next.compareTo(ratioMinimum) < 0 || next.compareTo(ratioMaximum) > 0)) {
-        setInvalidMessage("Enter a value from " + ratioMinimum + " to " + ratioMaximum + ".");
-        return;
-      }
-      setInvalidMessage(null);
-      submittedText = input.getText();
-      ratioCommit.accept(input.getText().strip());
+    if (ratioMinimum != null
+        && (next.compareTo(ratioMinimum) < 0 || next.compareTo(ratioMaximum) > 0)) {
+      setInvalidMessage("Enter a value from " + ratioMinimum + " to " + ratioMaximum + ".");
       return;
     }
+    markSubmitted();
+    ratioCommit.accept(submittedText.strip());
+  }
+
+  private void submitWholeNumber(String text) {
     long next;
     try {
-      next = parse(input.getText());
+      next = parse(text);
     } catch (IllegalArgumentException e) {
       setInvalidMessage("Enter a whole number.");
       return;
@@ -545,9 +561,14 @@ public final class NumberField extends StudioPanel {
       setInvalidMessage("Enter a value from " + minimum + " to " + maximum + ".");
       return;
     }
-    setInvalidMessage(null);
-    submittedText = input.getText();
+    markSubmitted();
     commit.accept(next);
+  }
+
+  private void markSubmitted() {
+    setInvalidMessage(null);
+    // The owner may synchronously accept, refuse, or start a pending save from its callback.
+    submittedText = input.getText();
   }
 
   public void restore() {

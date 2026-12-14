@@ -33,7 +33,7 @@ record ShapeSummary(int nameWidth, int sizeWidth, int startWidth) {
         name + StudioTheme.px("icon-md") + StudioTheme.px("space-8"), size, start);
   }
 
-  private JComponent title(Prose label, int role) {
+  private static JComponent title(Prose label, int role) {
     var stroke = ShapeStroke.forRole(role, true);
     int swatch = StudioTheme.px("icon-md");
     var sample =
@@ -86,108 +86,140 @@ record ShapeSummary(int nameWidth, int sizeWidth, int startWidth) {
     label.setToolTipText(Html.literal(text));
     label.setFocusable(false);
     label.setFont(StudioTheme.font("ui-title"));
-    var title = title(label, role);
     var facts =
         level == null
-            ? new JComponent[] {size(parts), start(parts)}
-            : new JComponent[] {size(parts), start(parts), level};
-    facts[0].setName("shape-summary-details");
-    return new StudioPanel(null) {
-      final int gap = StudioTheme.px("space-4");
-      final int textStart = StudioTheme.px("icon-md") + 2 * gap;
+            ? List.of(size(parts), start(parts))
+            : List.of(size(parts), start(parts), level);
+    facts.getFirst().setName("shape-summary-details");
+    return new SummaryLine(label, role, facts, width, nameWidth);
+  }
 
-      {
-        setOpaque(false);
-        add(title);
-        for (var fact : facts) add(fact);
+  private static final class SummaryLine extends StudioPanel {
+    private final int gap = StudioTheme.px("space-4");
+    private final int originGap = StudioTheme.px("space-8");
+    private final int textStart = StudioTheme.px("icon-md") + 2 * gap;
+    private final Prose label;
+    private final JComponent title;
+    private final List<JComponent> facts;
+    private final IntSupplier widthHint;
+    private final int nameWidth;
+
+    SummaryLine(
+        Prose label, int role, List<JComponent> facts, IntSupplier widthHint, int nameWidth) {
+      super(null);
+      this.label = label;
+      this.title = title(label, role);
+      this.facts = facts;
+      this.widthHint = widthHint;
+      this.nameWidth = nameWidth;
+      setOpaque(false);
+      add(title);
+      facts.forEach(this::add);
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      int hint = widthHint != null ? widthHint.getAsInt() : columnWidth();
+      return arrange(hint > 0 ? hint : Integer.MAX_VALUE, false);
+    }
+
+    @Override
+    public Dimension getMaximumSize() {
+      return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
+    }
+
+    @Override
+    public Dimension getMinimumSize() {
+      return new Dimension(0, getPreferredSize().height);
+    }
+
+    @Override
+    public void doLayout() {
+      arrange(getWidth(), true);
+      title.doLayout();
+    }
+
+    private int columnWidth() {
+      int inset = 0;
+      for (var ancestor = getParent(); ancestor != null; ancestor = ancestor.getParent()) {
+        var padding = ancestor.getInsets();
+        inset += padding.left + padding.right;
+        if (ancestor instanceof GroupColumns columns)
+          return Math.max(1, columns.columnWidth() - inset);
+        if (ancestor instanceof MemberForm && ancestor.getWidth() > 0)
+          return Math.max(1, ancestor.getWidth() - inset);
       }
+      return 0;
+    }
 
-      @Override
-      public Dimension getPreferredSize() {
-        int hint = width != null ? width.getAsInt() : columnWidth();
-        return arrange(hint > 0 ? hint : Integer.MAX_VALUE, false);
+    private Dimension arrange(int available, boolean place) {
+      int natural =
+          label.getFontMetrics(label.getFont()).stringWidth(label.getText())
+              + textStart
+              + StudioTheme.px("space-2")
+              + 1;
+      int titleWidth = Math.min(natural, available);
+      // The right border of the title takes one pixel back; the hint is the width the text gets.
+      label.setWidthHint(Math.max(1, titleWidth - textStart - 1));
+      int titleHeight = title.getPreferredSize().height;
+      if (place) title.setBounds(0, 0, titleWidth, titleHeight);
+      return layoutFacts(available, natural, titleWidth, titleHeight, place);
+    }
+
+    private int inlineStart(int natural, int available) {
+      int factsWidth = 0;
+      for (int i = 0; i < facts.size(); i++) {
+        factsWidth += facts.get(i).getPreferredSize().width + gapBefore(i);
       }
+      int aligned = Math.max(natural, nameWidth);
+      if (aligned + factsWidth <= available) return aligned + gap;
+      if (natural + factsWidth <= available) return natural + gap;
+      return -1;
+    }
 
-      @Override
-      public Dimension getMaximumSize() {
-        return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
-      }
+    private int gapBefore(int index) {
+      // The origin starts with a word, so leave a clear break after the compact dimensions.
+      return index == 1 ? originGap : gap;
+    }
 
-      @Override
-      public Dimension getMinimumSize() {
-        return new Dimension(0, getPreferredSize().height);
-      }
-
-      @Override
-      public void doLayout() {
-        arrange(getWidth(), true);
-        title.doLayout();
-      }
-
-      private int columnWidth() {
-        int inset = 0;
-        for (var ancestor = getParent(); ancestor != null; ancestor = ancestor.getParent()) {
-          var padding = ancestor.getInsets();
-          inset += padding.left + padding.right;
-          if (ancestor instanceof GroupColumns columns)
-            return Math.max(1, columns.columnWidth() - inset);
-          if (ancestor instanceof MemberForm && ancestor.getWidth() > 0)
-            return Math.max(1, ancestor.getWidth() - inset);
-        }
-        return 0;
-      }
-
-      private Dimension arrange(int available, boolean place) {
-        int natural =
-            label.getFontMetrics(label.getFont()).stringWidth(text)
-                + textStart
-                + StudioTheme.px("space-2")
-                + 1;
-        int titleWidth = Math.min(natural, available);
-        // The right border of the title takes one pixel back; the hint is the width the text gets.
-        label.setWidthHint(Math.max(1, titleWidth - textStart - 1));
-        int titleHeight = title.getPreferredSize().height;
-        int factsWidth = 0;
-        for (var fact : facts) factsWidth += fact.getPreferredSize().width + gap;
-        int aligned = Math.max(natural, nameWidth);
-        boolean sameLine = aligned + factsWidth <= available;
-        if (!sameLine && natural + factsWidth <= available) {
-          aligned = natural;
-          sameLine = true;
-        }
-        if (place) title.setBounds(0, 0, titleWidth, titleHeight);
-        int x = sameLine ? aligned + gap : textStart;
-        int y = sameLine ? 0 : titleHeight;
-        int height = sameLine ? titleHeight : 0;
-        int used = titleWidth;
-        int rowFirst = 0;
-        for (int i = 0; i < facts.length; i++) {
-          var fact = facts[i];
-          var size = fact.getPreferredSize();
-          int factWidth = Math.min(size.width, Math.max(0, available - textStart));
-          if (i > rowFirst && x + factWidth > available) {
+    private Dimension layoutFacts(
+        int available, int natural, int titleWidth, int titleHeight, boolean place) {
+      int inline = inlineStart(natural, available);
+      boolean sameLine = inline >= 0;
+      int x = sameLine ? inline : textStart;
+      int y = sameLine ? 0 : titleHeight;
+      int height = sameLine ? titleHeight : 0;
+      int used = titleWidth;
+      int rowFirst = 0;
+      for (int i = 0; i < facts.size(); i++) {
+        var fact = facts.get(i);
+        var size = fact.getPreferredSize();
+        int factWidth = Math.min(size.width, Math.max(0, available - textStart));
+        if (i > rowFirst) {
+          x += gapBefore(i);
+          if (x + factWidth > available) {
             if (place) centerFacts(rowFirst, i, y, height);
             y += height;
             x = textStart;
             height = 0;
             rowFirst = i;
           }
-          if (place) fact.setBounds(x, y, factWidth, size.height);
-          used = Math.max(used, x + factWidth);
-          x += factWidth + gap;
-          height = Math.max(height, size.height);
         }
-        if (place) centerFacts(rowFirst, facts.length, y, height);
-        return new Dimension(used, y + height);
+        if (place) fact.setBounds(x, y, factWidth, size.height);
+        x += factWidth;
+        used = Math.max(used, x);
+        height = Math.max(height, size.height);
       }
+      if (place) centerFacts(rowFirst, facts.size(), y, height);
+      return new Dimension(used, y + height);
+    }
 
-      private void centerFacts(int first, int end, int y, int height) {
-        for (int i = first; i < end; i++) {
-          var fact = facts[i];
-          fact.setLocation(fact.getX(), y + (height - fact.getHeight()) / 2);
-        }
+    private void centerFacts(int first, int end, int y, int height) {
+      for (int i = first; i < end; i++) {
+        var fact = facts.get(i);
+        fact.setLocation(fact.getX(), y + (height - fact.getHeight()) / 2);
       }
-    };
+    }
   }
 
   private static String compact(String text) {

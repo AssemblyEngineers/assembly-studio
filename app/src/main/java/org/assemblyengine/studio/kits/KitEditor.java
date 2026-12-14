@@ -108,7 +108,13 @@ public final class KitEditor extends StudioPanel {
     int pad = StudioTheme.px("space-12");
     setBorder(Ui.pad(pad, pad, pad, pad));
     getAccessibleContext().setAccessibleName("Kit " + shownPath);
+    add(header(pad), BorderLayout.NORTH);
+    configureSectionAndPalette();
+    add(paintingWorkspace(pad), BorderLayout.CENTER);
+    updateStatus();
+  }
 
+  private JComponent header(int pad) {
     var title = Ui.title(shownPath);
     status.setName("kitStatus");
     status.setFont(StudioTheme.font("ui-small"));
@@ -124,8 +130,10 @@ public final class KitEditor extends StudioPanel {
     states.add(cursorText);
     header.add(states, BorderLayout.CENTER);
     header.add(save, BorderLayout.EAST);
-    add(header, BorderLayout.NORTH);
+    return header;
+  }
 
+  private void configureSectionAndPalette() {
     for (var each : sections) sectionNames.addElement(each.name());
     sectionList.setName("kitSections");
     sectionList.getAccessibleContext().setAccessibleName("Sections");
@@ -143,7 +151,9 @@ public final class KitEditor extends StudioPanel {
     palette.setSelectedIndex(0);
     palette.setCellRenderer(new Swatches());
     palette.addListSelectionListener(event -> grid.repaint());
+  }
 
+  private JComponent paintingWorkspace(int pad) {
     var sectionColumn = column("Sections", sectionList);
     var paletteColumn = column("Paint with", palette);
     var help =
@@ -187,8 +197,7 @@ public final class KitEditor extends StudioPanel {
     for (var part : new JComponent[] {sectionColumn, gridColumn, paletteColumn})
       part.setMaximumSize(new Dimension(part.getPreferredSize().width, Integer.MAX_VALUE));
     for (var part : body.getComponents()) ((JComponent) part).setAlignmentY(TOP_ALIGNMENT);
-    add(body, BorderLayout.CENTER);
-    updateStatus();
+    return body;
   }
 
   private static StudioPanel column(String heading, JComponent list) {

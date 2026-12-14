@@ -108,48 +108,58 @@ public final class AddressChanges {
     var order = new ArrayList<String>();
     for (var member : was.members()) before.put(member.name(), member);
     for (var member : is.members()) order.add(member.name());
+    // The current declaration drives Inspector order. Removed members follow in their old order.
     for (var member : was.members()) if (!order.contains(member.name())) order.add(member.name());
     var after = new TreeMap<String, Member>();
     for (var member : is.members()) after.put(member.name(), member);
     for (var name : order) {
       var old = before.get(name);
       var now = after.get(name);
-      var oldValue = old == null ? null : value(old);
-      var newValue = now == null ? null : value(now);
-      if (Objects.equals(oldValue, newValue)) continue;
       var member = now != null ? now : old;
       var reply = now != null ? is : was;
-      if (member.type() == MemberType.RECORDS) {
-        records(
-            element,
-            member,
-            reply,
-            oldValue instanceof MemberValue.RecordsValue r ? r : null,
-            newValue instanceof MemberValue.RecordsValue r ? r : null,
-            known,
-            changes);
-        continue;
-      }
-      var part = new ShapeId(name, -1, null);
-      var label = MemberNames.address(reply, part, known);
-      if (member.type() == MemberType.BOX) {
-        box(element, part, label, oldValue, newValue, changes);
-        continue;
-      }
-      changes.add(
-          new Change(
-              element,
-              part,
-              label,
-              element + ": " + label + " " + valueChange(oldValue, newValue, member.type()),
-              oldValue == null ? Kind.ADDED : newValue == null ? Kind.REMOVED : Kind.CHANGED,
-              Optional.empty(),
-              Optional.empty()));
+      compareMember(element, member, reply, value(old), value(now), known, changes);
     }
   }
 
+  private static void compareMember(
+      String element,
+      Member member,
+      WorkspaceClient.Members reply,
+      MemberValue oldValue,
+      MemberValue newValue,
+      Predicate<String> known,
+      List<Change> changes) {
+    if (Objects.equals(oldValue, newValue)) return;
+    if (member.type() == MemberType.RECORDS) {
+      records(
+          element,
+          member,
+          reply,
+          oldValue instanceof MemberValue.RecordsValue r ? r : null,
+          newValue instanceof MemberValue.RecordsValue r ? r : null,
+          known,
+          changes);
+      return;
+    }
+    var part = new ShapeId(member.name(), -1, null);
+    var label = MemberNames.address(reply, part, known);
+    if (member.type() == MemberType.BOX) {
+      box(element, part, label, oldValue, newValue, changes);
+      return;
+    }
+    changes.add(
+        new Change(
+            element,
+            part,
+            label,
+            element + ": " + label + " " + valueChange(oldValue, newValue, member.type()),
+            oldValue == null ? Kind.ADDED : newValue == null ? Kind.REMOVED : Kind.CHANGED,
+            Optional.empty(),
+            Optional.empty()));
+  }
+
   private static MemberValue value(Member member) {
-    return member.written().map(Member.Written::value).orElse(null);
+    return member == null ? null : member.written().map(Member.Written::value).orElse(null);
   }
 
   private static void records(

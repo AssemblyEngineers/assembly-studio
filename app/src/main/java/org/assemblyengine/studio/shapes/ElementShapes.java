@@ -3,6 +3,7 @@ package org.assemblyengine.studio.shapes;
 import java.math.BigDecimal;
 import java.math.BigInteger;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -181,25 +182,45 @@ public final class ElementShapes {
 
   private Shape shapeAt(ShapeId id) {
     if (id == null) return null;
-    for (var shape : shapes) if (shape.id().equals(id)) return shape;
-    if (id.row() >= 0 && id.field() == null)
-      for (var shape : shapes)
-        if (shape.kind() == ShapeKind.POINTS
-            && shape.id().row() < 0
-            && shape.id().member().equals(id.member())) return shape;
-    if (id.row() >= 0
-        && (id.field() == null
-            || level(new LevelId(id.member(), id.row(), id.field())).isPresent()))
-      for (var shape : shapes)
-        if (shape.id().row() == id.row() && shape.id().member().equals(id.member())) return shape;
-    if (id.row() < 0 && level(new LevelId(id.member(), id.row(), id.field())).isPresent()) {
-      if (selectedShape != null) {
-        var previous = selectedShape.id();
-        for (var shape : shapes) if (shape.id().equals(previous)) return shape;
-      }
-      return shapes.isEmpty() ? null : shapes.getFirst();
+    var exact = shapeWithId(id);
+    if (exact != null) return exact;
+    if (id.row() >= 0) return shapeForRow(id);
+    if (!isLevel(id)) return null;
+    // An element-wide level keeps the current geometry if that geometry survived the rebuild.
+    var previous = selectedShape == null ? null : shapeWithId(selectedShape.id());
+    return previous != null ? previous : firstShape();
+  }
+
+  private Shape shapeForRow(ShapeId id) {
+    if (id.field() == null) {
+      // Individual point rows select their parent sequence.
+      var sequence =
+          shapes.stream()
+              .filter(shape ->
+                  shape.kind() == ShapeKind.POINTS
+                      && shape.id().row() < 0
+                      && shape.id().member().equals(id.member()))
+              .findFirst()
+              .orElse(null);
+      if (sequence != null) return sequence;
     }
-    return null;
+    if (id.field() != null && !isLevel(id)) return null;
+    return shapes.stream()
+        .filter(shape -> shape.id().row() == id.row() && shape.id().member().equals(id.member()))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private boolean isLevel(ShapeId id) {
+    return levels.containsKey(new LevelId(id.member(), id.row(), id.field()));
+  }
+
+  private Shape shapeWithId(ShapeId id) {
+    return shapes.stream().filter(shape -> shape.id().equals(id)).findFirst().orElse(null);
+  }
+
+  private Shape firstShape() {
+    return shapes.isEmpty() ? null : shapes.getFirst();
   }
 
   public Optional<Level> currentLevel() {
@@ -266,9 +287,19 @@ public final class ElementShapes {
       BiFunction<Member, Boolean, String> names,
       Function<Member, LevelFields> presentation,
       WorkspaceClient.Members reply) {
-    var found = new ArrayList<Shape>();
     members.clear();
     levels.clear();
+    shapes = collectShapes(declared, names, reply);
+    if (!shapes.isEmpty() && presentation != null) findLevels(declared, presentation);
+    reconcileSelection();
+    changed(this);
+  }
+
+  private List<Shape> collectShapes(
+      List<Member> declared,
+      BiFunction<Member, Boolean, String> names,
+      WorkspaceClient.Members reply) {
+    var found = new ArrayList<Shape>();
     int role = 0;
     for (var member : declared) {
       members.put(member.name(), member);
@@ -277,39 +308,63 @@ public final class ElementShapes {
           ? member.fields().stream().anyMatch(f -> geometryType(f.type()))
           : geometryType(member.type()))) continue;
       int memberRole = role + 1;
+      // An unwritten geometry member still reserves its role so adding it preserves other colors.
       role = memberRole % 6;
       if (member.written().isEmpty()) continue;
-      var value = member.written().get().value();
-      String label = names.apply(member, rows);
-      if (value instanceof MemberValue.RecordsValue records) {
-        for (int row = 0; row < records.rows().size(); row++) {
-          String name = label + " " + (row + 1);
-          for (var field : records.rows().get(row).entrySet()) {
-            var id = new ShapeId(member.name(), row, field.getKey());
-            add(found, id, field.getValue(), name, memberRole, reply);
-          }
-        }
-      } else add(found, new ShapeId(member.name(), -1, null), value, label, memberRole, reply);
+      addMemberShapes(
+          found,
+          member.name(),
+          member.written().get().value(),
+          names.apply(member, rows),
+          memberRole,
+          reply);
     }
-    shapes = List.copyOf(found);
-    if (!shapes.isEmpty() && presentation != null) findLevels(declared, presentation);
+    return List.copyOf(found);
+  }
+
+  private static void addMemberShapes(
+      List<Shape> found,
+      String member,
+      MemberValue value,
+      String label,
+      int role,
+      WorkspaceClient.Members reply) {
+    if (!(value instanceof MemberValue.RecordsValue records)) {
+      add(found, new ShapeId(member, -1, null), value, label, role, reply);
+      return;
+    }
+    for (int row = 0; row < records.rows().size(); row++) {
+      String name = label + " " + (row + 1);
+      for (var field : records.rows().get(row).entrySet()) {
+        add(found, new ShapeId(member, row, field.getKey()), field.getValue(), name, role, reply);
+      }
+    }
+  }
+
+  private void reconcileSelection() {
     if (!loaded) {
-      current = shapes.isEmpty() ? null : shapes.getFirst().id();
+      current = firstShapeId();
       loaded = true;
     } else if (current != null && !contains(current)) {
       // Undoing an add can take away the current row. Stay in the same list when it still has
       // another shape, rather than leaving the builder without a current grip.
-      var removed = current;
-      current =
-          shapes.stream()
-              .map(Shape::id)
-              .filter(id -> id.member().equals(removed.member()))
-              .min(java.util.Comparator.comparingInt(id -> Math.abs(id.row() - removed.row())))
-              .orElseGet(() -> shapes.isEmpty() ? null : shapes.getFirst().id());
+      current = nearestShapeId(current);
     }
     selectedShape = shapeAt(current);
     if (!contains(hovered)) hovered = null;
-    changed(this);
+  }
+
+  private ShapeId firstShapeId() {
+    var first = firstShape();
+    return first == null ? null : first.id();
+  }
+
+  private ShapeId nearestShapeId(ShapeId removed) {
+    return shapes.stream()
+        .map(Shape::id)
+        .filter(id -> id.member().equals(removed.member()))
+        .min(Comparator.comparingInt(id -> Math.abs(id.row() - removed.row())))
+        .orElseGet(this::firstShapeId);
   }
 
   private void findLevels(List<Member> declared, Function<Member, LevelFields> presentation) {

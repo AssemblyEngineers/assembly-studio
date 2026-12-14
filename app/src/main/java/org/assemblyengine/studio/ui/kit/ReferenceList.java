@@ -6,6 +6,7 @@ import java.awt.FlowLayout;
 import java.awt.event.ActionEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -17,12 +18,9 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPopupMenu;
-import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -65,6 +63,14 @@ public final class ReferenceList extends StudioPanel {
   public ReferenceList(String name) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
     setOpaque(false);
+    configureRows(name);
+    add(referenceContents(), BorderLayout.CENTER);
+    add(referenceActions(), BorderLayout.SOUTH);
+    configurePickBanner();
+    getAccessibleContext().setAccessibleName(name);
+  }
+
+  private void configureRows(String name) {
     list.getAccessibleContext().setAccessibleName(name);
     list.setOpaque(false);
     list.setFixedCellHeight(StudioTheme.px("row-height-compact"));
@@ -118,6 +124,9 @@ public final class ReferenceList extends StudioPanel {
             list.repaint();
           }
         });
+  }
+
+  private JComponent referenceContents() {
     var center = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
     center.setOpaque(false);
     empty.setFont(StudioTheme.font("ui-small"));
@@ -135,12 +144,14 @@ public final class ReferenceList extends StudioPanel {
     notices.add(status);
     notices.setVisible(false);
     center.add(notices, BorderLayout.SOUTH);
-    add(center, BorderLayout.CENTER);
+    return center;
+  }
+
+  private JComponent referenceActions() {
     var actions = new StudioPanel(new FlowLayout(FlowLayout.LEADING, StudioTheme.px("space-4"), 0));
     actions.setOpaque(false);
     actions.add(add);
     actions.add(pick);
-    add(actions, BorderLayout.SOUTH);
     add.setActionCommand("inspector.addReference");
     add.putClientProperty("studio.actionId", "inspector.addReference");
     add.getAccessibleContext().setAccessibleName("Add element");
@@ -149,6 +160,10 @@ public final class ReferenceList extends StudioPanel {
     pick.putClientProperty("studio.actionId", "inspector.pickReference");
     add.addActionListener(e -> openSearch());
     pick.addActionListener(e -> setPicking(pick.isSelected()));
+    return actions;
+  }
+
+  private void configurePickBanner() {
     StudioTheme.bg(banner, "info-bg");
     var cancel = Buttons.secondary("Cancel", Buttons.Height.COMPACT);
     cancel.setActionCommand("inspector.cancelPick");
@@ -158,7 +173,6 @@ public final class ReferenceList extends StudioPanel {
     banner.add(cancel, BorderLayout.EAST);
     bind(banner, "ESCAPE", "inspector.cancelPick", () -> setPicking(false));
     banner.setVisible(false);
-    getAccessibleContext().setAccessibleName(name);
   }
 
   public void onCommit(Consumer<List<Reference>> listener) {
@@ -366,136 +380,89 @@ public final class ReferenceList extends StudioPanel {
   }
 
   JPopupMenu createSearchPopup() {
-    var lines = new java.util.ArrayList<String>();
+    var lines = new ArrayList<String>();
     for (var candidate : candidates) {
       lines.add(candidate.name());
       lines.add(candidate.description());
     }
     int width = Math.max(add.getWidth(), PopupText.width(this, lines));
-    int cellWidth = Math.max(1, width - StudioTheme.px("space-24"));
-    int textWidth = Math.max(1, cellWidth - StudioTheme.px("space-12"));
-    var popup = new JPopupMenu();
-    var panel = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
-    var search = new JTextField();
-    popup.putClientProperty("kit.search", search);
-    search.getAccessibleContext().setAccessibleName("Find an element");
-    var matches = new DefaultListModel<Reference>();
-    var choices = new JList<>(matches);
-    choices.setFixedCellWidth(cellWidth);
-    choices.getAccessibleContext().setAccessibleName("Elements to add");
     var noMatches =
         StudioTheme.fg(
             new JLabel("No elements match. Press Enter to use this name."), "text-secondary");
     noMatches.setFont(StudioTheme.font("ui-small"));
-    choices.setCellRenderer(
-        new DefaultListCellRenderer() {
-          @Override
-          public Component getListCellRendererComponent(
-              JList<?> list, Object value, int index, boolean selected, boolean focus) {
-            var ref = (Reference) value;
-            String text =
-                "<html>"
-                    + PopupText.wrap(ref.name(), list.getFontMetrics(list.getFont()), textWidth)
-                    + "<br><font color=\""
-                    + StudioTheme.hex(selected ? "text-secondary" : "text-muted")
-                    + "\">"
-                    + PopupText.wrap(
-                        ref.description(), list.getFontMetrics(list.getFont()), textWidth)
-                    + "</font></html>";
-            var rendered = super.getListCellRendererComponent(list, text, index, selected, focus);
-            rendered.getAccessibleContext().setAccessibleName(ref.name());
-            rendered.getAccessibleContext().setAccessibleDescription(ref.description());
-            return rendered;
-          }
-        });
-    Runnable filter =
-        () -> {
-          String query = search.getText().strip().toLowerCase(Locale.ROOT);
-          matches.clear();
-          for (var ref : candidates)
-            if ((ref.name() + " " + ref.kind() + " " + ref.description())
-                .toLowerCase(Locale.ROOT)
-                .contains(query)) matches.addElement(ref);
-          if (!matches.isEmpty()) choices.setSelectedIndex(0);
-          choices.setVisibleRowCount(Math.max(1, Math.min(5, matches.size())));
-          noMatches.setVisible(matches.isEmpty());
-        };
-    search
-        .getDocument()
-        .addDocumentListener(
-            new DocumentListener() {
-              public void insertUpdate(DocumentEvent e) {
-                filter.run();
-              }
+    var popup = new ChoicePopup<Reference>(width, true, noMatches);
+    var search = popup.search();
+    var choices = popup.choices();
+    popup.putClientProperty("kit.search", search);
+    search.getAccessibleContext().setAccessibleName("Find an element");
+    choices.getAccessibleContext().setAccessibleName("Elements to add");
+    choices.setCellRenderer(new SearchRenderer(popup.textWidth()));
 
-              public void removeUpdate(DocumentEvent e) {
-                filter.run();
-              }
-
-              public void changedUpdate(DocumentEvent e) {
-                filter.run();
-              }
-            });
-    Runnable accept =
+    popup.onQuery(query -> filterReferences(popup, query));
+    Runnable accept = () -> acceptReference(popup);
+    Runnable close =
         () -> {
-          var selected = choices.getSelectedValue();
-          if (selected == null && !search.getText().isBlank())
-            selected = new Reference(search.getText(), "", "", true);
-          if (selected == null) return;
           popup.setVisible(false);
-          requestAdd(selected);
           add.requestFocusInWindow();
         };
     bind(search, "ENTER", "accept", accept);
     bind(choices, "ENTER", "accept", accept);
-    bind(
-        search,
-        "DOWN",
-        "next",
-        () -> {
-          if (!matches.isEmpty())
-            choices.setSelectedIndex(Math.min(matches.size() - 1, choices.getSelectedIndex() + 1));
-        });
-    bind(
-        search,
-        "UP",
-        "previous",
-        () -> {
-          if (!matches.isEmpty())
-            choices.setSelectedIndex(Math.max(0, choices.getSelectedIndex() - 1));
-        });
-    bind(
-        search,
-        "ESCAPE",
-        "close",
-        () -> {
-          popup.setVisible(false);
-          add.requestFocusInWindow();
-        });
-    bind(
-        choices,
-        "ESCAPE",
-        "close",
-        () -> {
-          popup.setVisible(false);
-          add.requestFocusInWindow();
-        });
-    choices.addMouseListener(
-        new MouseAdapter() {
-          @Override
-          public void mouseClicked(MouseEvent e) {
-            int index = choices.locationToIndex(e.getPoint());
-            if (index >= 0 && choices.getCellBounds(index, index).contains(e.getPoint()))
-              accept.run();
-          }
-        });
-    filter.run();
-    panel.add(search, BorderLayout.NORTH);
-    panel.add(new JScrollPane(choices), BorderLayout.CENTER);
-    panel.add(noMatches, BorderLayout.SOUTH);
-    popup.add(panel);
+    bind(search, "DOWN", "next", () -> popup.moveSelection(1));
+    bind(search, "UP", "previous", () -> popup.moveSelection(-1));
+    bind(search, "ESCAPE", "close", close);
+    bind(choices, "ESCAPE", "close", close);
+    popup.acceptOnRowClick(accept);
+    filterReferences(popup, "");
     popup.setPopupSize(width, popup.getPreferredSize().height);
     return popup;
+  }
+
+  private void filterReferences(ChoicePopup<Reference> popup, String query) {
+    var found =
+        candidates.stream()
+            .filter(ref ->
+                (ref.name() + " " + ref.kind() + " " + ref.description())
+                    .toLowerCase(Locale.ROOT)
+                    .contains(query))
+            .toList();
+    popup.showMatches(found, null);
+  }
+
+  private void acceptReference(ChoicePopup<Reference> popup) {
+    var selected = popup.choices().getSelectedValue();
+    String text = popup.search().getText();
+    if (selected == null && !text.isBlank()) selected = new Reference(text, "", "", true);
+    if (selected == null) return;
+    popup.setVisible(false);
+    requestAdd(selected);
+    add.requestFocusInWindow();
+  }
+
+  private static final class SearchRenderer extends DefaultListCellRenderer {
+    private final int textWidth;
+
+    SearchRenderer(int textWidth) {
+      this.textWidth = textWidth;
+    }
+
+    @Override
+    public Component getListCellRendererComponent(
+        JList<?> list, Object value, int index, boolean selected, boolean focus) {
+      var ref = (Reference) value;
+      var metrics = list.getFontMetrics(list.getFont());
+      String text =
+          "<html>"
+              + PopupText.wrap(ref.name(), metrics, textWidth)
+              + "<br><font color=\""
+              + StudioTheme.hex(selected ? "text-secondary" : "text-muted")
+              + "\">"
+              + PopupText.wrap(ref.description(), metrics, textWidth)
+              + "</font></html>";
+      var rendered = super.getListCellRendererComponent(list, text, index, selected, focus);
+      rendered.getAccessibleContext().setAccessibleName(ref.name());
+      rendered.getAccessibleContext().setAccessibleDescription(ref.description());
+      return rendered;
+    }
   }
 
   private final class ReferenceRenderer extends DefaultListCellRenderer {

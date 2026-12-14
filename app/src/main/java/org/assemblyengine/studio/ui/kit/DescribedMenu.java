@@ -2,12 +2,15 @@ package org.assemblyengine.studio.ui.kit;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JPopupMenu;
 import javax.swing.ListCellRenderer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Prose;
@@ -234,70 +237,25 @@ public final class DescribedMenu<T> extends StudioPanel {
     ((javax.swing.JComponent) popup.getClientProperty("kit.focus")).requestFocusInWindow();
   }
 
-  javax.swing.JPopupMenu createOptionsPopup() {
-    var lines = new java.util.ArrayList<String>();
+  JPopupMenu createOptionsPopup() {
+    var lines = new ArrayList<String>();
     for (int i = 0; i < combo.getItemCount(); i++) {
       lines.add(combo.getItemAt(i).label());
       lines.add(combo.getItemAt(i).description());
     }
     int width = PopupText.width(combo, lines);
-    int cellWidth = Math.max(1, width - StudioTheme.px("space-24"));
-    int textWidth = Math.max(1, cellWidth - StudioTheme.px("space-12"));
-    var popup = new javax.swing.JPopupMenu();
-    var panel = new StudioPanel(new BorderLayout(0, StudioTheme.px("space-4")));
-    var search = new javax.swing.JTextField();
+    var popup = new ChoicePopup<Option<T>>(width, searchable, new JLabel("No options match."));
+    var search = popup.search();
+    var choices = popup.choices();
     search.getAccessibleContext().setAccessibleName("Find an option");
     search.putClientProperty("JTextField.placeholderText", "Find an option");
-    var model = new javax.swing.DefaultListModel<Option<T>>();
-    var choices = new JList<>(model);
     choices
         .getAccessibleContext()
         .setAccessibleName(combo.getAccessibleContext().getAccessibleName() + " options");
-    choices.setFixedCellWidth(cellWidth);
-    choices.setCellRenderer(new Renderer<>(textWidth));
+    choices.setCellRenderer(new Renderer<>(popup.textWidth()));
     popup.putClientProperty("kit.focus", searchable ? search : choices);
-    var empty = new JLabel("No options match.");
-    Runnable filter =
-        () -> {
-          String query = search.getText().strip().toLowerCase(java.util.Locale.ROOT);
-          model.clear();
-          for (int i = 0; i < combo.getItemCount(); i++) {
-            var option = combo.getItemAt(i);
-            if ((option.label() + " " + option.description())
-                .toLowerCase(java.util.Locale.ROOT)
-                .contains(query)) model.addElement(option);
-          }
-          if (!model.isEmpty()) {
-            choices.setSelectedValue(combo.getSelectedItem(), true);
-            if (choices.getSelectedIndex() < 0) choices.setSelectedIndex(0);
-          }
-          choices.setVisibleRowCount(Math.max(1, Math.min(5, model.size())));
-          empty.setVisible(model.isEmpty());
-        };
-    search
-        .getDocument()
-        .addDocumentListener(
-            new javax.swing.event.DocumentListener() {
-              public void insertUpdate(javax.swing.event.DocumentEvent e) {
-                filter.run();
-              }
-
-              public void removeUpdate(javax.swing.event.DocumentEvent e) {
-                filter.run();
-              }
-
-              public void changedUpdate(javax.swing.event.DocumentEvent e) {
-                filter.run();
-              }
-            });
-    Runnable accept =
-        () -> {
-          var selected = choices.getSelectedValue();
-          if (selected == null) return;
-          popup.setVisible(false);
-          combo.setSelectedItem(selected);
-          combo.requestFocusInWindow();
-        };
+    popup.onQuery(query -> filterOptions(popup, query));
+    Runnable accept = () -> acceptOption(popup);
     Runnable close =
         () -> {
           popup.setVisible(false);
@@ -307,36 +265,30 @@ public final class DescribedMenu<T> extends StudioPanel {
     bind(choices, "ENTER", accept);
     bind(search, "ESCAPE", close);
     bind(choices, "ESCAPE", close);
-    bind(
-        search,
-        "DOWN",
-        () -> {
-          if (!model.isEmpty())
-            choices.setSelectedIndex(Math.min(model.size() - 1, choices.getSelectedIndex() + 1));
-        });
-    bind(
-        search,
-        "UP",
-        () -> {
-          if (!model.isEmpty())
-            choices.setSelectedIndex(Math.max(0, choices.getSelectedIndex() - 1));
-        });
-    choices.addMouseListener(
-        new java.awt.event.MouseAdapter() {
-          @Override
-          public void mouseClicked(java.awt.event.MouseEvent e) {
-            int index = choices.locationToIndex(e.getPoint());
-            if (index >= 0 && choices.getCellBounds(index, index).contains(e.getPoint()))
-              accept.run();
-          }
-        });
-    filter.run();
-    if (searchable) panel.add(search, BorderLayout.NORTH);
-    panel.add(new javax.swing.JScrollPane(choices), BorderLayout.CENTER);
-    panel.add(empty, BorderLayout.SOUTH);
-    popup.add(panel);
+    bind(search, "DOWN", () -> popup.moveSelection(1));
+    bind(search, "UP", () -> popup.moveSelection(-1));
+    popup.acceptOnRowClick(accept);
+    filterOptions(popup, "");
     popup.setPopupSize(width, popup.getPreferredSize().height);
     return popup;
+  }
+
+  private void filterOptions(ChoicePopup<Option<T>> popup, String query) {
+    var found = new ArrayList<Option<T>>();
+    for (int i = 0; i < combo.getItemCount(); i++) {
+      var option = combo.getItemAt(i);
+      if ((option.label() + " " + option.description()).toLowerCase(Locale.ROOT).contains(query))
+        found.add(option);
+    }
+    popup.showMatches(found, combo.getSelectedItem());
+  }
+
+  private void acceptOption(ChoicePopup<Option<T>> popup) {
+    var selected = popup.choices().getSelectedValue();
+    if (selected == null) return;
+    popup.setVisible(false);
+    combo.setSelectedItem(selected);
+    combo.requestFocusInWindow();
   }
 
   private static void bind(javax.swing.JComponent component, String key, Runnable action) {

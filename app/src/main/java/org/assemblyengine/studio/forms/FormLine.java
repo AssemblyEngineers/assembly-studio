@@ -2,6 +2,7 @@ package org.assemblyengine.studio.forms;
 
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.Insets;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JLabel;
@@ -64,63 +65,93 @@ final class FormLine extends StudioPanel {
   private Dimension arrange(int width, boolean place) {
     var insets = getInsets();
     int available = Math.max(0, width - insets.left - insets.right);
+    return layOutControls(fit(available), insets, place);
+  }
+
+  private LineFit fit(int available) {
     int labelWidth = grid == null ? 0 : grid.labelWidth(available, columnGap);
     boolean stacked = grid != null && labelWidth == 0;
-    int total = 0;
+    int fieldColumn = grid != null && !stacked ? labelWidth + columnGap : 0;
+    var controls = measureControls(fieldColumn);
+    int actionsWidth = trailingActionsWidth(getComponentCount());
+    boolean wrapActions =
+        controls.width() > available
+            && minimumControlsWidth() + fieldColumn > available
+            && actionsWidth > 0
+            && actionsWidth <= available;
+    int width = wrapActions ? controls.width() - actionsWidth - gap : controls.width();
+    int trim =
+        controls.editors() == 0
+            ? 0
+            : Math.ceilDiv(Math.max(0, width - available), controls.editors());
+    int actionsStart = wrapActions ? getComponentCount() - 2 : -1;
+    // Keep wrapped actions together. They can share the field's indent only if both fit there.
+    int actionsIndent = fieldColumn + actionsWidth <= available ? fieldColumn : 0;
+    return new LineFit(available, labelWidth, stacked, actionsStart, actionsIndent, trim);
+  }
+
+  private record ControlWidths(int width, int editors) {}
+
+  private ControlWidths measureControls(int fieldColumn) {
+    int total = fieldColumn == 0 ? 0 : fieldColumn - gap;
     int editors = 0;
-    int count = getComponentCount();
-    for (int i = 0; i < count; i++) {
+    for (int i = grid == null ? 0 : 1; i < getComponentCount(); i++) {
       var component = getComponent(i);
-      if (grid != null && i == 0) {
-        if (!stacked) total = labelWidth + columnGap - gap;
-        continue;
-      }
       if (!component.isVisible()) continue;
       if (total > 0) total += gap;
       total += component.getPreferredSize().width;
       if (flexible(component)) editors++;
     }
-    int actionsWidth = trailingActionsWidth(count);
-    boolean wrapActions =
-        total > available
-            && minimumControlsWidth() + (stacked || grid == null ? 0 : labelWidth + columnGap)
-                > available
-            && actionsWidth > 0
-            && actionsWidth <= available;
-    if (wrapActions) total -= actionsWidth + gap;
-    int trim = editors == 0 ? 0 : Math.ceilDiv(Math.max(0, total - available), editors);
+    return new ControlWidths(total, editors);
+  }
+
+  private record LineFit(
+      int available,
+      int labelWidth,
+      boolean stacked,
+      int actionsStart,
+      int actionsIndent,
+      int trim) {
+    boolean labelColumn(int index) {
+      return index == 0 && labelWidth > 0;
+    }
+
+    boolean wrapBefore(int index, int x, int width) {
+      return x > 0 && ((stacked && index == 1) || index == actionsStart || x + width > available);
+    }
+
+    int indent(int index) {
+      return index == actionsStart ? actionsIndent : 0;
+    }
+  }
+
+  private int controlWidth(Component component, int index, int preferred, LineFit fit) {
+    int width = fit.labelColumn(index) ? fit.labelWidth() : preferred;
+    if (fit.trim() > 0 && flexible(component)) {
+      int minimum = component instanceof JComboBox<?> ? minimumChoice : minimumText;
+      width = Math.min(width, Math.max(minimum, width - fit.trim()));
+    }
+    return Math.min(width, fit.available());
+  }
+
+  private Dimension layOutControls(LineFit fit, Insets insets, boolean place) {
+    int count = getComponentCount();
     int x = 0, y = insets.top, height = 0, used = 0, rowStart = 0;
     for (int i = 0; i < count; i++) {
       var component = getComponent(i);
       if (!component.isVisible()) continue;
       var preferred = component.getPreferredSize();
-      int w = preferred.width;
-      if (i == 0 && grid != null && !stacked) w = labelWidth;
-      if (trim > 0 && flexible(component)) {
-        int minimum = component instanceof JComboBox<?> ? minimumChoice : minimumText;
-        w = Math.min(w, Math.max(minimum, w - trim));
-      }
-      w = Math.min(w, available);
-      if (x > 0 && ((stacked && i == 1) || (wrapActions && i == count - 2) || x + w > available)) {
+      int w = controlWidth(component, i, preferred.width, fit);
+      if (fit.wrapBefore(i, x, w)) {
         if (place) centerRow(rowStart, i, y, height);
         y += height;
-        // Actions that wrap under a label beside its field line up with the field when both fit
-        // there, and otherwise keep together from the line's start.
-        int fieldColumn = labelWidth + columnGap;
-        x =
-            wrapActions
-                    && i == count - 2
-                    && grid != null
-                    && !stacked
-                    && fieldColumn + actionsWidth <= available
-                ? fieldColumn
-                : 0;
+        x = fit.indent(i);
         height = 0;
         rowStart = i;
       }
       if (place) component.setBounds(insets.left + x, y, w, preferred.height);
       used = Math.max(used, x + w);
-      x += w + (i == 0 && grid != null && !stacked ? columnGap : gap);
+      x += w + (fit.labelColumn(i) ? columnGap : gap);
       height = Math.max(height, preferred.height);
     }
     if (place) centerRow(rowStart, count, y, height);

@@ -49,25 +49,30 @@ public final class MemberNames {
             + (part.row() + 1);
     for (var member : reply.members()) {
       if (!member.name().equals(part.member())) continue;
-      if (member.type() == MemberType.ELEMENTS) {
-        var written = member.written().orElse(null);
-        if (written != null
-            && written.value() instanceof MemberValue.ElementsValue refs
-            && part.row() < refs.names().size())
-          return referenceRow(refs.names().get(part.row()), row, knownElement);
-      }
-      if (part.field() == null) break;
-      for (var field : member.fields()) {
-        if (!field.name().equals(part.field())) continue;
-        if (field.type() == MemberType.BOX || field.type() == MemberType.POSITIONS) return row;
-        var presentation = facts == null ? null : facts.fields().get(part.field());
-        return row
-            + " › "
-            + (presentation == null
-                ? label(part.field())
-                : label(part.field(), presentation.label()));
-      }
-      break;
+      var reference = referenceAt(member, part.row());
+      if (reference != null) return referenceRow(reference, row, knownElement);
+      return fieldAddress(member, part.field(), facts, row);
+    }
+    return row;
+  }
+
+  private static String referenceAt(Member member, int row) {
+    if (member.type() != MemberType.ELEMENTS) return null;
+    var value = member.written().map(Member.Written::value).orElse(null);
+    if (value instanceof MemberValue.ElementsValue refs && row < refs.names().size())
+      return refs.names().get(row);
+    return null;
+  }
+
+  private static String fieldAddress(
+      Member member, String name, WorkspaceClient.MemberFacts facts, String row) {
+    if (name == null) return row;
+    for (var field : member.fields()) {
+      if (!field.name().equals(name)) continue;
+      // A geometry field is presented as the row itself in the Inspector.
+      if (field.type() == MemberType.BOX || field.type() == MemberType.POSITIONS) return row;
+      var presentation = facts == null ? null : facts.fields().get(name);
+      return row + " › " + (presentation == null ? label(name) : label(name, presentation.label()));
     }
     return row;
   }

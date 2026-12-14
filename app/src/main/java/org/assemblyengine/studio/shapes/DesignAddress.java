@@ -126,31 +126,46 @@ public record DesignAddress(String element, ShapeId part) {
 
     private int valueEnd(int start) {
       if (start >= limit) return -1;
-      char first = source.charAt(start);
-      if (first == '"') return quotedEnd(start);
-      if (first != '[' && first != '{') {
-        int at = start;
-        while (at < limit) {
-          char c = source.charAt(at);
-          if (Character.isWhitespace(c) || c == ',' || c == ']' || c == '}' || c == '#') break;
-          at++;
-        }
-        return at;
-      }
+      return switch (source.charAt(start)) {
+        case '"' -> quotedEnd(start);
+        case '[' -> groupEnd(start, ']');
+        case '{' -> groupEnd(start, '}');
+        default -> bareEnd(start);
+      };
+    }
+
+    private int bareEnd(int start) {
+      int at = start;
+      while (at < limit && !endsBareValue(source.charAt(at))) at++;
+      return at;
+    }
+
+    private static boolean endsBareValue(char c) {
+      return Character.isWhitespace(c) || c == ',' || c == ']' || c == '}' || c == '#';
+    }
+
+    // Member spans come from the engine. Track depth to find the outer boundary while leaving
+    // validation of nested syntax to the engine.
+    private int groupEnd(int start, char closing) {
       int depth = 1;
       for (int at = start + 1; at < limit; at++) {
         char c = source.charAt(at);
-        if (c == '"') {
-          int end = quotedEnd(at);
-          if (end < 0) return -1;
-          at = end - 1;
-        } else if (c == '#') {
-          int newline = source.indexOf('\n', at);
-          if (newline < 0) return -1;
-          at = newline;
-        } else if (c == '{' || c == '[') depth++;
-        else if ((c == '}' || c == ']') && --depth == 0)
-          return c == (first == '[' ? ']' : '}') ? at + 1 : -1;
+        switch (c) {
+          case '"' -> {
+            int end = quotedEnd(at);
+            if (end < 0) return -1;
+            at = end - 1;
+          }
+          case '#' -> {
+            at = source.indexOf('\n', at);
+            if (at < 0) return -1;
+          }
+          case '{', '[' -> depth++;
+          case '}', ']' -> {
+            if (--depth == 0) return c == closing ? at + 1 : -1;
+          }
+          default -> {}
+        }
       }
       return -1;
     }

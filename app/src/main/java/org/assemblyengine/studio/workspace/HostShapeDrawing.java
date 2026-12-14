@@ -361,65 +361,83 @@ final class HostShapeDrawing implements ShapeDrawing {
     var member = member(name);
     var presentation = inspector.presentation(member);
     var field = geometryField(member);
-    boolean box = (field == null ? member.type() : field.type()) == MemberType.BOX;
+    var addition =
+        new Addition(
+            member, presentation, field, member.written().map(Member.Written::value).orElse(null));
     String label = presentation.singularLabel();
-    var existing = member.written().map(Member.Written::value).orElse(null);
-    var added =
-        field != null
-            ? new ShapeId(
-                name,
-                existing instanceof MemberValue.RecordsValue records ? records.rows().size() : 0,
-                field.name())
-            : new ShapeId(name, -1, null);
-    boolean footprint =
-        box
-            && (field == null
-                ? presentation.footprint()
-                : presentation.field(field.name()).footprint());
+    var added = addition.address();
+    boolean footprint = addition.footprint();
     var levelField = footprint && field != null ? levelField(member, presentation) : null;
-    ToolSession.Footprint draftFootprint = null;
-    if (footprint) {
-      ToolSession.FootprintLevel level = null;
-      if (levelField != null) {
-        var facts = presentation.level(levelField.name()).orElseThrow();
-        level =
-            new ToolSession.FootprintLevel(
-                facts.label(),
-                levelField.type(),
-                facts.unwrittenValue().orElse(null),
-                reaches.forLevel(name, added.row(), levelField.name()));
-      }
-      draftFootprint = new ToolSession.Footprint(level, null, siblingHeights(member, field));
-    }
+    var draftFootprint = footprint ? additionFootprint(addition, added, levelField) : null;
     String addedName = field == null ? label : presentation.rowName(added.row());
+    String addLabel = "Add " + label.toLowerCase(Locale.ROOT);
     start(
         name,
         "Add",
-        "Add " + label.toLowerCase(Locale.ROOT),
-        "Add " + label.toLowerCase(Locale.ROOT),
+        addLabel,
+        addLabel,
         addedName + " added",
         "",
-        placement(box, false),
+        placement(addition.box(), false),
         List.of(),
         added,
         draftFootprint,
-        (value, level) -> {
-          if (field != null) {
-            var defaults = presentation.recordDefaults(member);
-            defaults.put(field.name(), value);
-            if (levelField != null) defaults.put(levelField.name(), level);
-            var rows = new ArrayList<Map<String, MemberValue>>();
-            if (existing instanceof MemberValue.RecordsValue records) rows.addAll(records.rows());
-            rows.add(defaults);
-            return new MemberValue.RecordsValue(rows);
-          }
-          if (existing instanceof MemberValue.PositionsValue sequence) {
-            var points = new ArrayList<>(sequence.points());
-            points.addAll(((MemberValue.PositionsValue) value).points());
-            return new MemberValue.PositionsValue(points);
-          }
-          return value;
-        });
+        (value, level) -> addition.withGeometry(value, levelField, level));
+  }
+
+  private ToolSession.Footprint additionFootprint(
+      Addition addition, ShapeId added, Member.Field levelField) {
+    ToolSession.FootprintLevel level = null;
+    if (levelField != null) {
+      var facts = addition.presentation().level(levelField.name()).orElseThrow();
+      level =
+          new ToolSession.FootprintLevel(
+              facts.label(),
+              levelField.type(),
+              facts.unwrittenValue().orElse(null),
+              reaches.forLevel(added.member(), added.row(), levelField.name()));
+    }
+    return new ToolSession.Footprint(
+        level, null, siblingHeights(addition.member(), addition.geometry()));
+  }
+
+  /// The add draft uses the written value at its start to form one whole-member edit on Keep.
+  private record Addition(
+      Member member, MemberPresentation presentation, Member.Field geometry, MemberValue existing) {
+    ShapeId address() {
+      if (geometry == null) return new ShapeId(member.name(), -1, null);
+      int row = existing instanceof MemberValue.RecordsValue records ? records.rows().size() : 0;
+      return new ShapeId(member.name(), row, geometry.name());
+    }
+
+    boolean box() {
+      return (geometry == null ? member.type() : geometry.type()) == MemberType.BOX;
+    }
+
+    boolean footprint() {
+      if (!box()) return false;
+      return geometry == null
+          ? presentation.footprint()
+          : presentation.field(geometry.name()).footprint();
+    }
+
+    MemberValue withGeometry(MemberValue value, Member.Field levelField, MemberValue level) {
+      if (geometry != null) {
+        var row = presentation.recordDefaults(member);
+        row.put(geometry.name(), value);
+        if (levelField != null) row.put(levelField.name(), level);
+        var rows = new ArrayList<Map<String, MemberValue>>();
+        if (existing instanceof MemberValue.RecordsValue records) rows.addAll(records.rows());
+        rows.add(row);
+        return new MemberValue.RecordsValue(rows);
+      }
+      if (existing instanceof MemberValue.PositionsValue sequence) {
+        var points = new ArrayList<>(sequence.points());
+        points.addAll(((MemberValue.PositionsValue) value).points());
+        return new MemberValue.PositionsValue(points);
+      }
+      return value;
+    }
   }
 
   /// The Y extent a new footprint box shares with the design's boxes: the rows already in this list
