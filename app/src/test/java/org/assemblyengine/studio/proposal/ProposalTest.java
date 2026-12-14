@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.demo.DemoChanges;
 import org.assemblyengine.studio.review.DesignChanges;
@@ -199,6 +200,64 @@ class ProposalTest {
   }
 
   @Test
+  void abandoningAnUnusedDraftRestoresTheOriginalSourceEvenAfterRestart() throws Exception {
+    var proposal = open();
+    var first = new Proposal.NamedSource("Lay out the gate", "Paths");
+    var accepted = proposal.startNamed(Optional.empty(), first);
+    write("gate.ae", "accepted\n");
+    proposal.accept(Optional.empty());
+    var unused =
+        proposal.startNamed(Optional.empty(), new Proposal.NamedSource("Move gate", "Walls"));
+    var restarted = open();
+    assertFalse(restarted.agentProposal());
+    assertThrows(IllegalStateException.class, () -> restarted.abandonDraft(accepted.id()));
+    restarted.abandonDraft(unused.id());
+
+    var reopened = open();
+    assertEquals(accepted.id(), reopened.undoAccept().id());
+    assertEquals(Optional.of(first), reopened.namedSource());
+    assertEquals("accepted\n", read("gate.ae"));
+  }
+
+  @Test
+  void interruptedDraftPublicationAndCleanupBothRetainTheCorrectUndoSource() throws Exception {
+    var proposal = open();
+    var first = new Proposal.NamedSource("Lay out the gate", "Paths");
+    var accepted = proposal.startNamed(Optional.empty(), first);
+    write("gate.ae", "accepted\n");
+    proposal.accept(Optional.empty());
+
+    // A crash can split either pointer change from its corresponding review metadata.
+    var checkpoint = CheckpointStore.open(cache, site);
+    checkpoint.createTentative(Optional.empty());
+    var recovered = open();
+    assertTrue(recovered.canUndoAccept());
+    recovered.startNamed(Optional.empty(), new Proposal.NamedSource("Move gate", "Walls"));
+    CheckpointStore.open(cache, site).discardTentative();
+
+    var reopened = open();
+    assertEquals(accepted.id(), reopened.undoAccept().id());
+    assertEquals(Optional.of(first), reopened.namedSource());
+    assertEquals("accepted\n", read("gate.ae"));
+  }
+
+  @Test
+  void aPublishedExtensionDraftCanOnlyBeClosedByReview() throws Exception {
+    var proposal = open();
+    proposal.saveCheckpoint(Optional.empty());
+    var named = new Proposal.NamedSource("Lay out the gate", "Paths");
+    var draft = proposal.startNamed(Optional.empty(), named);
+    write("gate.ae", "proposed\n");
+    proposal.publishDraft(draft.id());
+    var restarted = open();
+    assertThrows(IllegalStateException.class, () -> restarted.abandonDraft(draft.id()));
+    assertEquals(Optional.of(named), restarted.namedSource());
+    restarted.reject();
+    assertFalse(open().manualCheckpoint());
+    assertFalse(open().canUndoAccept());
+  }
+
+  @Test
   void anUnusedAgentProposalIsDroppedAndThePrecedingAcceptRemainsUndoable() throws Exception {
     var proposal = open();
     var first = proposal.start(Optional.empty());
@@ -257,7 +316,7 @@ class ProposalTest {
     write("gate.ae", "accepted design\n");
     proposal.accept(Optional.empty());
     proposal.startAgentTurn(Optional.empty());
-    org.assemblyengine.studio.checkpoint.CheckpointStore.open(cache, site).discardTentative();
+    CheckpointStore.open(cache, site).discardTentative();
 
     var reopened = open();
 

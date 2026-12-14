@@ -29,7 +29,7 @@ import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
-import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.documents.ReviewDraft;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.extensions.ExtensionCalls;
 import org.assemblyengine.studio.findings.Findings.Finding;
@@ -225,7 +225,7 @@ final class ProposalController implements AutoCloseable {
   private Consumer<String> notice = text -> showNotice("Restore finished", text);
   private JobChoice jobChoice = this::askJob;
   private final JobPreviews previews;
-  private boolean previewing;
+  private boolean changingFiles;
 
   private Proposal proposal;
   private final ProposalHistory history;
@@ -392,7 +392,7 @@ final class ProposalController implements AutoCloseable {
 
   void designFileChanged(long observedAt) {
     if (showingSolveConfirmation && observedAt - acceptedAtNanos >= 0) clearSolveConfirmation();
-    if (!previewing && solves.designFileChanged(observedAt)) noteSetChanged();
+    if (!changingFiles && solves.designFileChanged(observedAt)) noteSetChanged();
   }
 
   JobPreviews previews() {
@@ -489,7 +489,12 @@ final class ProposalController implements AutoCloseable {
 
   /// Whether a step is running or a solve acceptance is waiting for a file operation.
   boolean busy() {
-    return work.busy() || previewing || solveAcceptanceDeferred();
+    return work.busy() || changingFiles || solveAcceptanceDeferred();
+  }
+
+  /// A checkpoint can be in flight before the editor starts writing or after it has reloaded.
+  boolean changingFiles() {
+    return changingFiles;
   }
 
   boolean solveAcceptanceDeferred() {
@@ -653,7 +658,7 @@ final class ProposalController implements AutoCloseable {
     if (setup != null) return setup;
     if (agent.reserved() && !id.equals(REVIEW) && !id.equals(REFRESH))
       return "Wait for the agent to finish. Studio is keeping the files from before its changes.";
-    if (work.busy() || previewing) return "Wait for the current proposal step to finish.";
+    if (work.busy() || changingFiles) return "Wait for the current proposal step to finish.";
     return null;
   }
 
@@ -743,7 +748,7 @@ final class ProposalController implements AutoCloseable {
     if (solves.single() != null) return "Accept or discard the open job result first.";
     if (solves.batch() != null) return "Accept or reject the open solves first.";
     if (agent.reserved()) return "Wait for the current agent turn to finish.";
-    if (work.busy() || previewing) return "Wait for the current proposal step to finish.";
+    if (work.busy() || changingFiles) return "Wait for the current proposal step to finish.";
     if (isOpen() && !proposal.agentProposal()) return "Decide the changes in Review first.";
     return editorReason(true);
   }
@@ -1111,7 +1116,7 @@ final class ProposalController implements AutoCloseable {
     var source = previews.origin(jobId, lsp.connectionGeneration());
     String title = source == null ? "The job result" : source.source().title();
     // A solve Review can no longer accept says "Solve again", so the new result takes its place.
-    if (solves.single() != null && solves.needsRerun() && !work.busy() && !previewing) {
+    if (solves.single() != null && solves.needsRerun() && !work.busy() && !changingFiles) {
       declineStore(title + " replaced the out-of-date solve. No files changed.");
       return;
     }
@@ -1132,92 +1137,78 @@ final class ProposalController implements AutoCloseable {
     });
   }
 
-  /// Takes a checkpoint before previewing a module's validated local edit. The edit remains a
-  /// proposal until the reviewer explicitly accepts or rejects it; the normal undo accept command
-  /// reopens the same checkpoint.
+  /// The extension can leave at any point. Until a write succeeds, this checkpoint is provisional
+  /// and declining the request must leave every file in the site alone.
   void reviewExtension(
       Proposal.NamedSource source,
       WorkspaceEdit edit,
       BooleanSupplier active,
-      Consumer<WorkspaceEditApplier.Outcome> done) {
+      Consumer<Optional<WorkspaceEditApplier.Refused>> done) {
     if (!SwingUtilities.isEventDispatchThread())
       throw new IllegalStateException("Proposals must be requested on the event thread.");
     var why = unavailableReason(SAVE_CHECKPOINT);
     if (why != null) {
-      done.accept(new WorkspaceEditApplier.Refused(why));
+      done.accept(Optional.of(new WorkspaceEditApplier.Refused(why)));
       return;
     }
-    previewing = true;
+    changingFiles = true;
     var boundaries = editor.historyBoundaries();
     background(
         () -> checkpoints.startNamed(proposal, source),
         note -> {
           long checkpoint = proposal.checkpoint().orElseThrow().id();
-          history.markDraft(checkpoint, boundaries);
           addresses.capture(checkpoint);
-          previewExtension(new ExtensionDraft(source, note, active, done), edit);
+          var draft = new ExtensionDraft(checkpoint, source, note, done);
+          editor.saveReviewDraft(
+              edit,
+              active,
+              result -> {
+                if (!result.changed()) {
+                  abandonExtension(draft, result.refusal().orElseThrow());
+                  return;
+                }
+                history.markDraft(checkpoint, boundaries);
+                publishExtension(draft, result);
+              });
         },
         problem -> {
-          previewing = false;
-          done.accept(new WorkspaceEditApplier.Refused(problem.toString()));
+          changingFiles = false;
+          done.accept(Optional.of(new WorkspaceEditApplier.Refused(problem.toString())));
         });
   }
 
   private record ExtensionDraft(
+      long checkpoint,
       Proposal.NamedSource source,
       String note,
-      BooleanSupplier active,
-      Consumer<WorkspaceEditApplier.Outcome> done) {}
+      Consumer<Optional<WorkspaceEditApplier.Refused>> done) {}
 
-  private void previewExtension(ExtensionDraft draft, WorkspaceEdit edit) {
-    if (!draft.active().getAsBoolean()) {
-      abandonExtension("The extension closed before its proposal was previewed.", draft.done());
-      return;
-    }
+  private void publishExtension(ExtensionDraft draft, ReviewDraft result) {
     rememberReviewReturn();
-    editor.applyReviewEdit(
-        edit,
-        outcome -> {
-          if (outcome instanceof WorkspaceEditApplier.Refused refused) {
-            abandonExtension(refused.message(), draft.done());
-            return;
-          }
-          if (!draft.active().getAsBoolean()) {
-            abandonExtension("The extension closed before its proposal was ready.", draft.done());
-            return;
-          }
-          editor.saveAll(saved -> finishExtensionPreview(draft, outcome, saved));
-        });
-  }
-
-  private void finishExtensionPreview(
-      ExtensionDraft draft, WorkspaceEditApplier.Outcome outcome, EditorPanel.SaveOutcome saved) {
-    if (saved.error() != null
-        || saved.result() != StudioDocument.SaveResult.SAVED
-        || saved.completion() != EditorPanel.SaveCompletion.COMPLETE) {
-      abandonExtension(
-          "The preview's changed files could not be saved"
-              + (saved.error() == null ? "." : ": " + saved.error().getMessage()),
-          draft.done());
-      return;
-    }
     background(
-        site::discoverDesignFiles,
+        () -> {
+          proposal.publishDraft(draft.checkpoint());
+          return site.discoverDesignFiles();
+        },
         files -> {
-          previewing = false;
+          changingFiles = false;
           reviewSession.clearReview();
           links.sitePublished(files);
           showReviewTab(true);
           status.message(
-              "Review "
-                  + draft.source().title()
-                  + ". Accept keeps these local changes; Reject restores the checkpoint."
-                  + draft.note());
+              result
+                  .refusal()
+                  .map(WorkspaceEditApplier.Refused::message)
+                  .orElse(
+                      "Review "
+                          + draft.source().title()
+                          + ". Accept keeps these local changes. Reject restores the checkpoint."
+                          + draft.note()));
           refresh();
-          draft.done().accept(outcome);
+          draft.done().accept(result.refusal());
         },
         problem -> {
-          previewing = false;
+          changingFiles = false;
           reviewProblem(
               "The proposal is open, but Studio couldn’t refresh its files.",
               problem.toString(),
@@ -1225,33 +1216,30 @@ final class ProposalController implements AutoCloseable {
               REFRESH,
               this::refresh);
           refresh();
-          draft.done().accept(outcome);
+          draft.done().accept(result.refusal());
         });
   }
 
-  private void abandonExtension(String why, Consumer<WorkspaceEditApplier.Outcome> done) {
+  private void abandonExtension(ExtensionDraft draft, WorkspaceEditApplier.Refused refusal) {
     background(
-        proposal::reject,
-        restored -> {
-          previewing = false;
+        () -> {
+          proposal.abandonDraft(draft.checkpoint());
+          return refusal;
+        },
+        result -> {
+          changingFiles = false;
           closeReview();
-          editor.syncAfterRestore(
-              paths(restored.written()),
-              paths(restored.deleted()),
-              failures -> {
-                var message = failures.isEmpty() ? why : why + " " + String.join("; ", failures);
-                done.accept(new WorkspaceEditApplier.Refused(message));
-              });
+          draft.done().accept(Optional.of(result));
         },
         problem -> {
-          previewing = false;
+          changingFiles = false;
           reviewProblem(
-              "Studio couldn’t restore the earlier files. The proposal remains open.",
+              "Studio couldn’t close the unused checkpoint. Review the site files.",
               problem.toString(),
-              "Reject",
-              REJECT,
-              () -> run(REJECT));
-          done.accept(new WorkspaceEditApplier.Refused(why));
+              null,
+              null,
+              null);
+          draft.done().accept(Optional.of(refusal));
         });
   }
 
@@ -1461,7 +1449,7 @@ final class ProposalController implements AutoCloseable {
   }
 
   private void acceptSolve(SolveReviews.Offer review, long designGeneration) {
-    previewing = true;
+    changingFiles = true;
     showSolveAcceptanceProgress("Saving solve files.");
     pane.solveAcceptanceButton(ACCEPT, "Saving");
     editor.acceptSolvers(
@@ -1479,7 +1467,7 @@ final class ProposalController implements AutoCloseable {
 
   private void showSolveRefusal(
       SolveReviews.Offer review, long designGeneration, WorkspaceEditApplier.Refused problem) {
-    previewing = false;
+    changingFiles = false;
     boolean admissionWait =
         problem.details() == null && EditorPanel.SOLVE_ADMISSION_WAIT.equals(problem.message());
     if (review instanceof SolveReviews.Single && admissionWait) {
@@ -1501,7 +1489,7 @@ final class ProposalController implements AutoCloseable {
   }
 
   private void publishAcceptedSolve(SolveReviews.Offer review, List<SolverOffer> accepted) {
-    if (review instanceof SolveReviews.Batch) previewing = false;
+    if (review instanceof SolveReviews.Batch) changingFiles = false;
     history.remember(
         proposal,
         proposal.keepAcceptedSolve(),
@@ -1512,7 +1500,7 @@ final class ProposalController implements AutoCloseable {
       previews.decide(single.offer().job(), single.origin(), "accepted");
     }
     solves.clear();
-    previewing = false;
+    changingFiles = false;
     closeReview();
     showSolveConfirmation();
     links.changed();
@@ -1574,7 +1562,7 @@ final class ProposalController implements AutoCloseable {
       return "Accept or reject the open solves first.";
     if (solves.single() != null) return "Accept or discard the open job result first.";
     if (agent.reserved()) return "Wait for the current agent turn to finish.";
-    if (work.busy() || previewing) return "Wait for the current proposal step to finish.";
+    if (work.busy() || changingFiles) return "Wait for the current proposal step to finish.";
     if (proposal.isOpen()) return "Decide the changes in Review first.";
     // The engine solves the saved design files.
     return editorReason(true);
@@ -1771,7 +1759,7 @@ final class ProposalController implements AutoCloseable {
   /// once and offers to solve again, as a single solve's Review does.
   private void noteSetChanged() {
     var set = solves.batch();
-    if (set == null || previewing) return;
+    if (set == null || changingFiles) return;
     if (!solves.outOfDate(set, editor.designEditGeneration())) return;
     solves.requireRerun(set);
     pane.solveOutOfDate(SET_CHANGED);
@@ -1804,7 +1792,7 @@ final class ProposalController implements AutoCloseable {
   private void noteDesignChangedAfterSolve() {
     var review = solves.single();
     if (review == null
-        || previewing
+        || changingFiles
         || solveAcceptanceDeferred()
         || !designChangedAfterSolve(review)) return;
     pane.solveOutOfDate(DESIGN_CHANGED);
@@ -2010,7 +1998,7 @@ final class ProposalController implements AutoCloseable {
       status.message("The open files changed or are busy. Review them before restoring.");
       return;
     }
-    previewing = true;
+    changingFiles = true;
     background(
         operation,
         result -> {
@@ -2042,8 +2030,8 @@ final class ProposalController implements AutoCloseable {
   }
 
   private void finishRestore() {
-    previewing = false;
-    editor.endRestore();
+    changingFiles = false;
+    editor.finishFileReconciliation();
     refreshActions();
     links.changed();
     scheduleWaitingJob();
@@ -2071,7 +2059,7 @@ final class ProposalController implements AutoCloseable {
   private final class HistoryView implements ProposalHistory.ReplayPresentation {
     @Override
     public void replayStarted() {
-      previewing = true;
+      changingFiles = true;
       links.changed();
     }
 
@@ -2083,7 +2071,7 @@ final class ProposalController implements AutoCloseable {
 
   private void completeAcceptanceReplay(
       Proposal.Acceptance decision, boolean redo, String problem) {
-    previewing = false;
+    changingFiles = false;
     if (problem == null && !closed) {
       if (decision.solve()) {
         clearSolveConfirmation();

@@ -1,0 +1,92 @@
+package org.assemblyengine.studio.documents;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import org.assemblyengine.studio.contracts.DesignFiles;
+
+/// One guarded local file change. A rollback checks the proposed bytes again and removes only empty
+/// directories made by this write. Another writer may have populated them in the meantime.
+final class LocalDocumentWrite {
+  private final Path root;
+  private final Path file;
+  private final List<Path> made = new ArrayList<>();
+
+  LocalDocumentWrite(Path root, Path file) {
+    this.root = root;
+    this.file = file;
+  }
+
+  static String diskText(Path file) throws IOException {
+    if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
+    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+      throw new IOException("the path is not a regular document");
+    return Files.readString(file, StandardCharsets.UTF_8);
+  }
+
+  static void confined(Path root, Path file) throws IOException {
+    var at = root;
+    for (var part : file) {
+      at = at.resolve(part);
+      if (Files.isSymbolicLink(at))
+        throw new IOException("symbolic links are not editable documents");
+      if (Files.exists(at, LinkOption.NOFOLLOW_LINKS) && !at.toRealPath().startsWith(root))
+        throw new IOException("the document is outside the site");
+    }
+  }
+
+  void write(String expected, String text) throws IOException {
+    confined(root, file);
+    var target = root.resolve(file);
+    if (!Objects.equals(diskText(target), expected))
+      throw new IOException("the saved document changed");
+    if (text == null) {
+      Files.delete(target);
+      return;
+    }
+    if (expected != null) {
+      var document = StudioDocument.openInSite(root, file);
+      if (!document.text().equals(expected)) throw new IOException("the saved document changed");
+      document.setText(text);
+      if (document.save() == StudioDocument.SaveResult.CONFLICT)
+        throw new IOException("the saved document changed");
+      return;
+    }
+    var missing = new ArrayDeque<Path>();
+    for (var dir = target.getParent(); !Files.exists(dir); dir = dir.getParent()) missing.push(dir);
+    try {
+      for (var dir : missing) {
+        Files.createDirectory(dir);
+        made.add(dir);
+      }
+      var temporary = DesignFiles.temporaryBeside(target, ".studio-edit-");
+      try {
+        Files.writeString(temporary, text, StandardCharsets.UTF_8);
+        confined(root, file);
+        Files.move(temporary, target);
+      } finally {
+        Files.deleteIfExists(temporary);
+      }
+    } catch (IOException failed) {
+      removeMade();
+      throw failed;
+    }
+  }
+
+  void removeMade() {
+    for (int i = made.size() - 1; i >= 0; i--) {
+      try {
+        Files.deleteIfExists(made.get(i));
+      } catch (IOException ignored) {
+        // A directory populated by another writer is not ours to remove.
+      }
+    }
+    made.clear();
+  }
+}

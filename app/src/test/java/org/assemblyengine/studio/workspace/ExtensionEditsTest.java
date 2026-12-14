@@ -122,6 +122,107 @@ class ExtensionEditsTest {
   }
 
   @Test
+  void aRefusedDraftCannotRestoreOverAnExternalSave() throws Exception {
+    step("checkpoint.save");
+    var release = queueReview();
+    try {
+      write("first.ae", "newer external save\n");
+      write("unrelated.ae", "written during review\n");
+    } finally {
+      release.complete(null);
+    }
+
+    until(() -> ui(() -> !notices.isEmpty() && !view.proposals().busy()));
+    assertEquals("newer external save\n", read("first.ae"));
+    assertEquals("written during review\n", read("unrelated.ae"));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertTrue(ui(() -> view.proposals().proposal().manualCheckpoint()));
+    assertTrue(view.proposals().proposal().savedCheckpoints().isEmpty());
+    assertFalse(Files.exists(site.resolve("new/added.ae")));
+  }
+
+  @Test
+  void unloadingTheExtensionWhileItsDraftIsQueuedDropsOnlyTheTentativeCheckpoint()
+      throws Exception {
+    step("checkpoint.save");
+    var release = queueReview();
+    try {
+      SwingUtilities.invokeAndWait(edits::close);
+    } finally {
+      release.complete(null);
+    }
+    until(() -> ui(() -> !view.proposals().busy()));
+    assertOriginalFiles();
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertTrue(ui(() -> view.proposals().proposal().manualCheckpoint()));
+    assertTrue(ui(notices::isEmpty), notices::toString);
+  }
+
+  @Test
+  void closingWaitsForTheDraftCheckpointBeforeTheEditorStartsWriting() throws Exception {
+    var release = new CompletableFuture<Void>();
+    var cancelled = new AtomicBoolean();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.proposals().holdWorkerForTest(release);
+        edits.review(completeProposal());
+      });
+      until(() -> ui(() -> view.proposals().busy()));
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(view.editorPanel().isBusy());
+        view.requestClose(() -> {}, () -> cancelled.set(true));
+      });
+      assertTrue(cancelled.get());
+    } finally {
+      release.complete(null);
+    }
+    until(() -> ui(() -> view.proposals().review() != null || !notices.isEmpty()));
+    assertTrue(ui(notices::isEmpty), notices::toString);
+  }
+
+  @Test
+  void reviewDoesNotSaveTypingInOtherTabs() throws Exception {
+    var editor = view.editorPanel();
+    var original = read("site.ae");
+    var release = queueReview();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(Path.of("site.ae"), editor.currentFile());
+        editor.selectedEditor().area().append("# unsaved typing\n");
+      });
+    } finally {
+      release.complete(null);
+    }
+
+    until(() -> ui(() -> view.proposals().review() != null || !notices.isEmpty()));
+    assertTrue(ui(notices::isEmpty), notices::toString);
+    assertEquals("after\n", read("first.ae"));
+    assertEquals(original, read("site.ae"));
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(editor.selectPath(Path.of("site.ae")));
+      assertEquals(original + "# unsaved typing\n", editor.currentText());
+      assertTrue(editor.currentDirty());
+    });
+  }
+
+  private CompletableFuture<Void> queueReview() throws Exception {
+    var release = new CompletableFuture<Void>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        view.editorPanel().siteIo(release::join, ignored -> {});
+        edits.review(completeProposal());
+      });
+      until(() -> ui(() -> view.proposals().isOpen() || !notices.isEmpty()));
+      assertTrue(ui(notices::isEmpty), notices::toString);
+      return release;
+    } catch (Exception | AssertionError failed) {
+      release.complete(null);
+      throw failed;
+    }
+  }
+
+  @Test
   void reviewPreviewsAllOperationsAndRejectRestoresOriginalFiles() throws Exception {
     SwingUtilities.invokeAndWait(() -> edits.review(completeProposal()));
     until(() -> ui(() -> view.proposals().review()) != null);

@@ -175,8 +175,12 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
         proposals.reviewExtension(
             new NamedSource(request.proposal().title(), JobPreviews.name(componentId)),
             edit,
-            () -> !closed,
-            done);
+            () -> !closed && invalidationReason(request) == null,
+            failure -> {
+              if (closed) return;
+              finishRequest();
+              failure.ifPresent(reason -> refused("apply", reason.message()));
+            });
       } else if (request.drawing() != null) {
         request.drawing().apply(edit, done);
       } else {

@@ -7,7 +7,6 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,7 +18,8 @@ import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
-import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.proposal.ProposalState.Decision;
+import org.assemblyengine.studio.proposal.ProposalState.Prior;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
 
@@ -75,7 +75,7 @@ public final class Proposal {
   private boolean staleReview;
   private boolean open;
   private boolean undoable;
-  private boolean priorUndoable;
+  private Prior prior = Prior.NONE;
   private List<String> acceptedSolve = List.of();
   private NamedSource namedSource;
   private Acceptance reopenedAcceptance;
@@ -93,8 +93,6 @@ public final class Proposal {
       return !solveFiles.isEmpty();
     }
   }
-
-  private record Decision(boolean kept, String digest, FileChange.Kind kind, long saved) {}
 
   private final Map<String, Decision> decisions = new LinkedHashMap<>();
   private boolean manualCheckpoint;
@@ -218,7 +216,7 @@ public final class Proposal {
       // remembered is written into this site; the review it belonged to is closed.
       open = false;
       undoable = false;
-      priorUndoable = false;
+      prior = Prior.NONE;
       acceptedSolve = List.of();
       staleReview = true;
       if (store.isTentative()) store.discardTentative();
@@ -237,98 +235,22 @@ public final class Proposal {
       if (store.isTentative()) store.discardTentative();
       return;
     }
-    var recorded = readState();
-    open = recorded.open();
-    undoable = recorded.undoable();
-    priorUndoable = recorded.priorUndoable();
-    acceptedSolve = recorded.acceptedSolve();
-    namedSource = recorded.source();
-    manualCheckpoint = recorded.manual();
-    acceptedAgent = recorded.agent();
-    decisions.putAll(recorded.decisions());
-    if (!open && store.isTentative()) {
-      // Discard restores the preceding checkpoint, which determines whether the saved undo is
-      // usable.
-      store.discardTentative();
-      undoable = recorded.recordedUndo() && store.previous().isPresent();
-    }
+    var recorded = ProposalState.read(state);
+    // An interrupted start may have taken a checkpoint without publishing its review.
+    if (store.isTentative() && !recorded.reviews(currentId())) store.discardTentative();
+    var resumed = recorded.resume(currentId(), store.previous().isPresent());
+    open = resumed.open();
+    undoable = resumed.undoable();
+    prior = resumed.prior();
+    acceptedSolve = resumed.acceptedSolve();
+    namedSource = resumed.source();
+    manualCheckpoint = resumed.manual();
+    acceptedAgent = resumed.agent();
+    decisions.putAll(resumed.decisions());
   }
 
-  private RecordedState readState() throws IOException {
-    try {
-      return RecordedState.read(
-          Json.object(Json.read(state)), store.current(), store.previous().isPresent());
-    } catch (RuntimeException unreadable) {
-      throw new IOException("The proposal state is unreadable: " + state, unreadable);
-    }
-  }
-
-  /// Only a state recorded against the current checkpoint can reopen a review or name its solve
-  /// artifacts. An ordinary undo can also survive a completed discard of a tentative turn.
-  private record RecordedState(
-      boolean open,
-      boolean recordedUndo,
-      boolean undoable,
-      boolean priorUndoable,
-      List<String> acceptedSolve,
-      NamedSource source,
-      boolean manual,
-      boolean agent,
-      Map<String, Decision> decisions) {
-    static RecordedState read(
-        Map<String, Object> json, Optional<Checkpoint> current, boolean hasPrevious) {
-      boolean sameCheckpoint =
-          current.isPresent() && Long.valueOf(current.get().id()).equals(json.get("checkpoint"));
-      boolean open = Boolean.TRUE.equals(json.get("open")) && sameCheckpoint;
-      boolean recordedUndo = Boolean.TRUE.equals(json.get("undo"));
-      boolean priorUndoable = Boolean.TRUE.equals(json.get("prior_undo"));
-      boolean undoable = (recordedUndo || (!open && priorUndoable)) && hasPrevious;
-      var paths =
-          sameCheckpoint && (undoable || priorUndoable)
-              ? readAcceptedSolve(json.get("accepted_solve"))
-              : List.<String>of();
-      var source = open || undoable ? readSource(json.get("source")) : null;
-      return new RecordedState(
-          open,
-          recordedUndo,
-          undoable,
-          priorUndoable,
-          paths,
-          source,
-          Boolean.TRUE.equals(json.get("manual")),
-          Boolean.TRUE.equals(json.get("agent")),
-          open ? readDecisions(json.get("decisions")) : Map.of());
-    }
-
-    private static List<String> readAcceptedSolve(Object value) {
-      if (!(value instanceof List<?> paths)) return List.of();
-      var accepted = paths.stream().map(String.class::cast).toList();
-      if (!accepted.isEmpty() && !SolverOffer.DATA.matcher(accepted.getFirst()).matches())
-        throw new IllegalArgumentException("Invalid accepted solve result path");
-      return accepted;
-    }
-
-    private static NamedSource readSource(Object value) {
-      if (value == null) return null;
-      var source = Json.object(value);
-      return new NamedSource((String) source.get("title"), (String) source.get("extension"));
-    }
-
-    private static Map<String, Decision> readDecisions(Object value) {
-      if (!(value instanceof Map<?, ?> rows)) return Map.of();
-      var result = new LinkedHashMap<String, Decision>();
-      for (var entry : rows.entrySet()) {
-        var item = Json.object(entry.getValue());
-        result.put(
-            (String) entry.getKey(),
-            new Decision(
-                Boolean.TRUE.equals(item.get("kept")),
-                (String) item.get("digest"),
-                FileChange.Kind.valueOf((String) item.get("kind")),
-                (Long) item.get("saved")));
-      }
-      return result;
-    }
+  private long currentId() {
+    return store.current().map(Checkpoint::id).orElse(0L);
   }
 
   /// The site's real path.
@@ -386,7 +308,7 @@ public final class Proposal {
   }
 
   public synchronized boolean agentProposal() {
-    return open && store.isTentative();
+    return open && store.isTentative() && namedSource == null;
   }
 
   /// Whether the open review is of an agent's changes: the turn's own proposal, or the same changes
@@ -412,7 +334,7 @@ public final class Proposal {
     acceptedSolve = List.of();
     manualCheckpoint = true;
     undoable = false;
-    priorUndoable = false;
+    prior = Prior.NONE;
     namedSource = null;
     write();
   }
@@ -439,43 +361,48 @@ public final class Proposal {
     return java.util.Map.copyOf(labels);
   }
 
-  /// Starts a proposal: takes a checkpoint of the site as it is now. The agent calls this too, at
-  /// the start of a turn.
+  /// Starts a proposal by taking a checkpoint of the site as it is now.
   ///
   /// @param designCells the path of the design cells file `ae/scene/designCells` just gave,
   ///   relative to the site, or empty when the site has no retained compile to ask
   /// @throws IllegalStateException if a proposal is already open
   /// @throws IOException if the checkpoint cannot be taken or the state cannot be written
   public synchronized Checkpoint start(Optional<String> designCells) throws IOException {
-    return begin(designCells, null);
-  }
 
-  public synchronized Checkpoint startNamed(Optional<String> designCells, NamedSource source)
-      throws IOException {
-    return begin(designCells, Objects.requireNonNull(source));
-  }
-
-  private Checkpoint begin(Optional<String> designCells, NamedSource source) throws IOException {
     if (open) throw new IllegalStateException("A proposal is already open.");
     var taken = store.create(designCells);
     manualCheckpoint = false;
     decisions.clear();
     open = true;
     undoable = false;
-    priorUndoable = false;
+    prior = Prior.NONE;
     acceptedSolve = List.of();
-    namedSource = source;
+    namedSource = null;
     write();
     return taken;
+  }
+
+  /// The extension's draft is provisional until its guarded transaction publishes changes. A
+  /// refused draft must leave the previous acceptance or manual checkpoint available.
+  public synchronized Checkpoint startNamed(Optional<String> designCells, NamedSource source)
+      throws IOException {
+    return startTentative(designCells, Objects.requireNonNull(source));
   }
 
   /// Starts an agent turn, keeping the preceding accept history until the new proposal is used. A
   /// turn with no design file changes can end with [#discardUnchanged] instead of a restore.
   public synchronized Checkpoint startAgentTurn(Optional<String> designCells) throws IOException {
+    return startTentative(designCells, null);
+  }
+
+  private Checkpoint startTentative(Optional<String> designCells, NamedSource source)
+      throws IOException {
     if (open) throw new IllegalStateException("A proposal is already open.");
+    var retained = new Prior(currentId(), undoable, namedSource);
     var taken = store.createTentative(designCells);
+    prior = retained;
+    namedSource = source;
     decisions.clear();
-    priorUndoable = undoable;
     open = true;
     undoable = false;
     try {
@@ -487,7 +414,9 @@ public final class Proposal {
         failed.addSuppressed(cleanup);
       }
       open = false;
-      undoable = priorUndoable;
+      undoable = prior.undoable();
+      namedSource = prior.source();
+      prior = Prior.NONE;
       throw failed;
     }
     return taken;
@@ -505,14 +434,43 @@ public final class Proposal {
   public synchronized void discardUnchanged() throws IOException {
     var checkpoint = requireOpen();
     if (hasChanges()) throw new IllegalStateException("The proposal has changes to review.");
+    discardTentative(checkpoint);
+  }
+
+  /// Once any draft bytes remain on disk, the checkpoint is the active review. An old callback can
+  /// no longer discard it, even if the extension unloads.
+  public synchronized void publishDraft(long expected) throws IOException {
+    requireDraft(expected);
+    store.keepTentative();
+    prior = Prior.NONE;
+    acceptedSolve = List.of();
+    manualCheckpoint = false;
+    write();
+  }
+
+  /// Used only after an extension transaction reports no outstanding writes. A concurrent edit to
+  /// the site can still differ from this checkpoint. It belongs to its writer and stays on disk.
+  public synchronized void abandonDraft(long expected) throws IOException {
+    discardTentative(requireDraft(expected));
+  }
+
+  private Checkpoint requireDraft(long expected) {
+    var checkpoint = requireOpen();
+    if (!store.isTentative() || namedSource == null || checkpoint.id() != expected)
+      throw new IllegalStateException("The extension draft is no longer current.");
+    return checkpoint;
+  }
+
+  private void discardTentative(Checkpoint checkpoint) throws IOException {
     try {
       store.discardTentative();
     } finally {
       // A cleanup failure can happen after the store has already committed the preceding history.
       if (store.current().map(Checkpoint::id).orElse(0L) != checkpoint.id()) {
         open = false;
-        undoable = priorUndoable && store.previous().isPresent();
-        priorUndoable = false;
+        undoable = prior.undoable() && store.previous().isPresent();
+        namedSource = prior.source();
+        prior = Prior.NONE;
         write();
       }
     }
@@ -693,7 +651,7 @@ public final class Proposal {
     store.keepTentative();
     open = false;
     undoable = false;
-    priorUndoable = false;
+    prior = Prior.NONE;
     write();
     Annotations.removeProposal(site, checkpoint.id());
   }
@@ -726,7 +684,7 @@ public final class Proposal {
     open = false;
     manualCheckpoint = false;
     undoable = true;
-    priorUndoable = false;
+    prior = Prior.NONE;
     acceptedSolve = List.of();
     write();
     Annotations.removeProposal(site, checkpoint.id());
@@ -787,7 +745,7 @@ public final class Proposal {
     namedSource = open ? decision.source() : null;
     acceptedSolve = redo ? decision.solveFiles() : List.of();
     undoable = redo;
-    priorUndoable = false;
+    prior = Prior.NONE;
     manualCheckpoint = decision.solve();
     decisions.clear();
     write();
@@ -804,7 +762,7 @@ public final class Proposal {
     var back = store.undoAccept();
     open = true;
     undoable = false;
-    priorUndoable = false;
+    prior = Prior.NONE;
     acceptedSolve = List.of();
     write();
     return back;
@@ -844,7 +802,7 @@ public final class Proposal {
     open = false;
     manualCheckpoint = false;
     undoable = false;
-    priorUndoable = false;
+    prior = Prior.NONE;
     acceptedSolve = List.of();
     namedSource = null;
     write();
@@ -886,53 +844,16 @@ public final class Proposal {
   }
 
   private void write() throws IOException {
-    var rows = new java.util.LinkedHashMap<String, Object>();
-    if (open)
-      decisions.forEach((path, d) ->
-          rows.put(
-              path,
-              java.util.Map.of(
-                  "kept",
-                  d.kept(),
-                  "digest",
-                  d.digest(),
-                  "kind",
-                  d.kind().name(),
-                  "saved",
-                  d.saved())));
-    var text =
-        "{\"open\":"
-            + open
-            + ",\"checkpoint\":"
-            + store.current().map(Checkpoint::id).orElse(0L)
-            + ",\"undo\":"
-            + undoable
-            + ",\"prior_undo\":"
-            + priorUndoable
-            + ",\"accepted_solve\":"
-            + Json.encode(acceptedSolve)
-            + (namedSource == null
-                ? ""
-                : ",\"source\":"
-                    + Json.encode(
-                        java.util.Map.of(
-                            "title", namedSource.title(), "extension", namedSource.extension())))
-            + ",\"manual\":"
-            + manualCheckpoint
-            + ",\"agent\":"
-            + acceptedAgent
-            + ",\"decisions\":"
-            + Json.encode(rows)
-            + "}\n";
-    var folder = state.getParent();
-    Files.createDirectories(folder);
-    var temporary = Files.createTempFile(folder, STATE, ".tmp");
-    try {
-      Files.writeString(temporary, text, StandardCharsets.UTF_8);
-      Files.move(
-          temporary, state, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    } finally {
-      Files.deleteIfExists(temporary);
-    }
+    new ProposalState(
+            currentId(),
+            open,
+            undoable,
+            manualCheckpoint,
+            acceptedAgent,
+            namedSource,
+            acceptedSolve,
+            store.isTentative() ? prior : Prior.NONE,
+            decisions)
+        .write(state);
   }
 }

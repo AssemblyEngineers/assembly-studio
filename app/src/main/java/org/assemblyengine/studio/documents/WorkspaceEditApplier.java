@@ -1,13 +1,14 @@
 package org.assemblyengine.studio.documents;
 
+import static org.assemblyengine.studio.documents.EditTransaction.run;
+import static org.assemblyengine.studio.documents.LocalDocumentWrite.confined;
+import static org.assemblyengine.studio.documents.LocalDocumentWrite.diskText;
+
 import java.io.IOException;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -19,8 +20,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
-import org.assemblyengine.studio.contracts.DesignFiles;
+import java.util.function.BooleanSupplier;
 import org.assemblyengine.studio.diff.TextPatch;
+import org.assemblyengine.studio.documents.EditTransaction.Write;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 
@@ -272,6 +274,25 @@ public final class WorkspaceEditApplier {
     return apply(edit, true);
   }
 
+  /// Publishes a local proposal to disk as one guarded edit. The editor reconciles open tabs from
+  /// the saved files only after all writes succeed.
+  public synchronized ReviewDraft saveDraft(WorkspaceEdit edit, BooleanSupplier active) {
+    try {
+      var root = realSiteRoot();
+      var files = new LinkedHashMap<Path, WorkspaceEdit.LocalFile>();
+      for (var change : edit.changes()) {
+        if (!(change instanceof WorkspaceEdit.LocalFile local))
+          throw new Refusal("Only complete local documents can be saved for review.");
+        var file = relative(root, local.uri());
+        if (files.putIfAbsent(file, local) != null)
+          throw new Refusal(name(file) + " is named twice by the edit.");
+      }
+      return ReviewDraft.save(root, files, open, active);
+    } catch (Refusal refusal) {
+      return ReviewDraft.refused(new Refused(refusal.getMessage(), refusal.details));
+    }
+  }
+
   private Outcome apply(WorkspaceEdit edit, boolean printed) {
     try {
       var plan = plan(edit, printed);
@@ -496,24 +517,6 @@ public final class WorkspaceEditApplier {
     }
   }
 
-  private static String diskText(Path file) throws IOException {
-    if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
-    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
-      throw new IOException("the path is not a regular document");
-    return Files.readString(file, StandardCharsets.UTF_8);
-  }
-
-  private static void confined(Path root, Path file) throws IOException {
-    var at = root;
-    for (var part : file) {
-      at = at.resolve(part);
-      if (Files.isSymbolicLink(at))
-        throw new IOException("symbolic links are not editable documents");
-      if (Files.exists(at, LinkOption.NOFOLLOW_LINKS) && !at.toRealPath().startsWith(root))
-        throw new IOException("the document is outside the site");
-    }
-  }
-
   /// The site-relative path of a `file:` URI, which must be a file inside the site.
   private Path relative(Path root, String uri) throws Refusal {
     Path absolute;
@@ -684,16 +687,6 @@ public final class WorkspaceEditApplier {
 
   // The steps
 
-  /// One reversible change. Apply and revert leave nothing behind when they fail.
-  private interface Write {
-    void apply() throws IOException;
-
-    void revert() throws IOException;
-
-    /// The path the step changes, for what is said of it.
-    String name();
-  }
-
   private interface Step extends Write {
     Path file();
 
@@ -712,56 +705,18 @@ public final class WorkspaceEditApplier {
     DiskCheck checkDisk();
   }
 
-  /// Runs the steps in order, and if one fails puts back those already made in the opposite order.
-  /// `forward` false runs [Step#revert] and puts back with [Step#apply].
-  private static Optional<Refused> run(List<? extends Write> order, boolean forward) {
-    var done = new ArrayList<Write>();
-    for (Write step : order) {
-      try {
-        if (forward) step.apply();
-        else step.revert();
-        done.add(step);
-      } catch (IOException | RuntimeException e) {
-        var stuck = new ArrayList<String>();
-        for (int i = done.size() - 1; i >= 0; i--) {
-          try {
-            if (forward) done.get(i).revert();
-            else done.get(i).apply();
-          } catch (IOException | RuntimeException again) {
-            stuck.add(done.get(i).name());
-          }
-        }
-        var message =
-            (forward ? "Studio couldn't apply the edit to " : "Studio couldn't undo the edit to ")
-                + step.name()
-                + ".";
-        if (!stuck.isEmpty())
-          message +=
-              " Studio couldn't restore "
-                  + String.join(", ", stuck)
-                  + ". Check those files before trying again.";
-        else
-          message +=
-              done.isEmpty()
-                  ? " Nothing was changed."
-                  : " Studio restored the files it had changed.";
-        return Optional.of(new Refused(message, e.toString()));
-      }
-    }
-    return Optional.empty();
-  }
-
   private final class LocalStep implements Step {
     private final Path root;
     private final Path file;
     private final WorkspaceEdit.LocalFile change;
     private final boolean initiallyOpen;
     private RemovableBuffer detached;
-    private final List<Path> made = new ArrayList<>();
+    private final LocalDocumentWrite diskWrite;
     private boolean appliedBefore;
 
     LocalStep(Path root, Path file, WorkspaceEdit.LocalFile change, boolean initiallyOpen) {
       this.root = root;
+      diskWrite = new LocalDocumentWrite(root, file);
       this.file = file;
       this.change = change;
       this.initiallyOpen = initiallyOpen;
@@ -790,7 +745,7 @@ public final class WorkspaceEditApplier {
       if (replacement()) replace(buffer, change.text(), change.expectedText());
       else if (change.text() == null) restore(buffer, change.diskText());
       else remove(buffer, change.text(), change.text());
-      removeMade();
+      diskWrite.removeMade();
     }
 
     private OpenBuffer liveBuffer() {
@@ -803,7 +758,7 @@ public final class WorkspaceEditApplier {
     }
 
     private void replace(OpenBuffer live, String expected, String next) throws IOException {
-      if (live == null) write(expected, next);
+      if (live == null) diskWrite.write(expected, next);
       else if (!live.replace(expected, next)) throw new IOException("the open document changed");
     }
 
@@ -812,7 +767,7 @@ public final class WorkspaceEditApplier {
         throw new IOException("the open document changed or cannot be removed");
       var removed = (RemovableBuffer) live;
       try {
-        write(disk, null);
+        diskWrite.write(disk, null);
         detached = removed;
       } catch (IOException | RuntimeException failure) {
         if (removed != null && !removed.restore())
@@ -823,63 +778,13 @@ public final class WorkspaceEditApplier {
 
     private void restore(OpenBuffer live, String text) throws IOException {
       if (live != null) throw new IOException("the document is open");
-      write(null, text);
+      diskWrite.write(null, text);
       if (detached == null) return;
       if (!detached.restore()) {
-        write(text, null);
+        diskWrite.write(text, null);
         throw new IOException("the removed editor could not be restored");
       }
       detached = null;
-    }
-
-    private void write(String expected, String text) throws IOException {
-      confined(root, file);
-      var target = root.resolve(file);
-      if (!Objects.equals(diskText(target), expected))
-        throw new IOException("the saved document changed");
-      if (text == null) {
-        Files.delete(target);
-        return;
-      }
-      if (expected != null) {
-        var document = StudioDocument.openInSite(root, file);
-        if (!document.text().equals(expected)) throw new IOException("the saved document changed");
-        document.setText(text);
-        if (document.save() == StudioDocument.SaveResult.CONFLICT)
-          throw new IOException("the saved document changed");
-        return;
-      }
-      var missing = new ArrayDeque<Path>();
-      for (var dir = target.getParent(); !Files.exists(dir); dir = dir.getParent())
-        missing.push(dir);
-      try {
-        for (var dir : missing) {
-          Files.createDirectory(dir);
-          made.add(dir);
-        }
-        var temporary = DesignFiles.temporaryBeside(target, ".studio-edit-");
-        try {
-          Files.writeString(temporary, text, StandardCharsets.UTF_8);
-          confined(root, file);
-          Files.move(temporary, target);
-        } finally {
-          Files.deleteIfExists(temporary);
-        }
-      } catch (IOException failed) {
-        removeMade();
-        throw failed;
-      }
-    }
-
-    private void removeMade() {
-      for (int i = made.size() - 1; i >= 0; i--) {
-        try {
-          Files.deleteIfExists(made.get(i));
-        } catch (IOException ignored) {
-          // A directory populated by another writer is not ours to remove.
-        }
-      }
-      made.clear();
     }
 
     @Override

@@ -64,6 +64,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
 import org.assemblyengine.studio.diff.TextPatch;
+import org.assemblyengine.studio.documents.ReviewDraft;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor;
@@ -1218,9 +1219,52 @@ final class EditorPanel extends ToolWindow {
         printed);
   }
 
-  /// A draft under Review is not a history step until the builder accepts it.
-  void applyReviewEdit(WorkspaceEdit edit, Consumer<WorkspaceEditApplier.Outcome> done) {
-    applyWorkspaceEdit(edit, done, null, false);
+  /// A local proposal owns its listed files only. Keep typing available while the worker writes
+  /// them. A newer revision stays in its tab above the exact saved version.
+  void saveReviewDraft(WorkspaceEdit edit, BooleanSupplier active, Consumer<ReviewDraft> done) {
+    if (disposed || isBusy() || drawingEdit != null || designHistory.replaying()) {
+      done.accept(
+          ReviewDraft.refused(
+              new WorkspaceEditApplier.Refused("Finish the current edit before starting Review.")));
+      return;
+    }
+    var revisions = TabRevisions.capture(orderedTabs);
+    var applier = new WorkspaceEditApplier(site.root(), this::openBuffer);
+    busy = true;
+    stateChanged.run();
+    fileQueue.submit(
+        () ->
+            applier.saveDraft(edit, () -> onEventThread(() -> !disposed && active.getAsBoolean())),
+        draft -> {
+          if (disposed) return;
+          if (draft.refusal().isPresent()) {
+            finishFileReconciliation();
+            if (draft.changed()) {
+              siteWritten.run();
+              followDisk();
+            }
+            done.accept(draft);
+            return;
+          }
+          syncAfterRestore(
+              draft.written(),
+              draft.deleted(),
+              revisions,
+              true,
+              failures -> {
+                finishFileReconciliation();
+                if (failures.isEmpty()) done.accept(draft);
+                else
+                  done.accept(
+                      new ReviewDraft(
+                          draft.written(),
+                          draft.deleted(),
+                          Optional.of(
+                              new WorkspaceEditApplier.Refused(
+                                  "The proposal was saved, but Studio couldn’t reload "
+                                      + String.join(", ", failures)))));
+              });
+        });
   }
 
   private void rememberWorkspaceEdit(String title, WorkspaceEditApplier.Applied edit) {
@@ -2185,17 +2229,14 @@ final class EditorPanel extends ToolWindow {
     return true;
   }
 
-  void endRestore() {
+  void finishFileReconciliation() {
     busy = false;
     fileOperations.startFollowingDisk(operations);
     stateChanged.run();
   }
 
-  /// Brings the open tabs in line with files a restore put back or removed: a tab of a file that
-  /// was written is loaded again from disk, and the edits in it are dropped, since the caller has
-  /// asked for that; a tab of a file that was deleted is closed. Other tabs are left as they are.
-  /// `done` runs on the UI thread with a line for each tab that could not be loaded again, which is
-  /// empty when all were.
+  /// Reconcile the affected tabs after recovering a site, before editing begins. Subsequent
+  /// asynchronous restores carry the approved revisions from the confirmation instead.
   void syncAfterRestore(
       java.util.Collection<Path> written,
       java.util.Collection<Path> deleted,

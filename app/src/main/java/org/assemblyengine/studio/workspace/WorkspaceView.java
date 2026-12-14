@@ -5589,7 +5589,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         operations.formatLocked(),
         mutationRuns.active(site.root()),
         proposals.solveAcceptanceDeferred(),
-        editor.isBusy() || editor.writes().pending(),
+        editor.isBusy() || editor.writes().pending() || proposals.changingFiles(),
         kitPanes != null && kitPanes.saving());
   }
 

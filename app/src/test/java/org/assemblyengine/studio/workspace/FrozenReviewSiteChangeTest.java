@@ -494,7 +494,7 @@ class FrozenReviewSiteChangeTest {
                         "// accepted\n")));
         view[0]
             .editorPanel()
-            .applyReviewEdit(
+            .applyWorkspaceEdit(
                 new org.assemblyengine.studio.serve.WorkspaceEdit(java.util.List.of(edit)),
                 outcome::set);
       });
