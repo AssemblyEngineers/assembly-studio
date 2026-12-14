@@ -1,0 +1,150 @@
+package org.assemblyengine.studio.view3d;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.SceneProjection.Sight;
+import org.assemblyengine.studio.view3d.SliceSource.Extent;
+import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
+import org.junit.jupiter.api.Test;
+
+class ViewSelectionTest {
+  private static final Extent POST = new Extent(2, 80, 3, 2, 89, 3);
+  private static final Extent BEAM = new Extent(2, 90, 3, 8, 90, 3);
+
+  @Test
+  void aHiddenSelectionKeepsItsRecoveryMessageWhenAlsoOutOfView() {
+    var selection = new ViewSelection(new OutlineLayer());
+    selection.select("post", new LanguageServer.Box(2, 80, 3, 2, 89, 3));
+    var cutBelowPost = situation(ViewMode.SCENE, false, false, 70);
+    var outside = selection.visibility(cutBelowPost, box -> Sight.OUT, () -> false);
+    assertEquals(Sight.OUT, outside.sight());
+    assertEquals("The cutaway at Y 70 hides post, which starts at Y 80.", outside.footerText());
+    assertEquals("post", outside.footerName());
+
+    selection.designLayerShown(false);
+    selection.unseen().add("post", POST);
+    var hiddenNew = selection.visibility(cutBelowPost, box -> Sight.OUT, () -> false);
+    assertEquals(
+        "The design layer is hidden and the cutaway at Y 70 is below post.",
+        hiddenNew.footerText());
+    assertEquals("post", hiddenNew.footerName(), "the new-elements overlay has no layer recovery");
+
+    selection.designLayerShown(true);
+    var cutAtPost = situation(ViewMode.SCENE, false, false, 80);
+    var newOutside = selection.visibility(cutAtPost, box -> Sight.OUT, () -> false);
+    assertNull(newOutside.footerName(), "a visible layer leaves the new element to its overlay");
+    assertEquals(Sight.OUT, newOutside.sight());
+  }
+
+  @Test
+  void scaleMattersOnlyUntilAnElementHasBeenSeenAndPlansSuppressSelectionNotices() {
+    var selection = new ViewSelection(new OutlineLayer());
+    selection.select("post", null);
+    selection.unseen().add("post", POST);
+    var scene = situation(ViewMode.SCENE, false, false, 500);
+    assertEquals(Sight.TOO_SMALL, selection.sight(scene, box -> Sight.TOO_SMALL, () -> false));
+    assertEquals(Sight.UNKNOWN, selection.sight(scene, box -> Sight.UNKNOWN, () -> false));
+
+    selection.select("post", new LanguageServer.Box(2, 80, 3, 2, 89, 3));
+    selection.unseen().forget("post");
+    assertEquals(Sight.IN, selection.sight(scene, box -> Sight.TOO_SMALL, () -> false));
+    var slice = situation(ViewMode.PLAN, false, false, 500);
+    assertEquals(Sight.OUT, selection.sight(slice, box -> Sight.IN, () -> true));
+    var plan = situation(ViewMode.PLAN, false, true, 500);
+    var comparison = situation(ViewMode.SCENE, true, false, 500);
+    assertEquals(Sight.IN, selection.sight(plan, box -> Sight.OUT, () -> true));
+    assertEquals(Sight.IN, selection.sight(comparison, box -> Sight.OUT, () -> true));
+  }
+
+  @Test
+  void lateCellReportsCannotForgetAnUnseenElementOrResurrectADismissedOne() {
+    var unseen = new UnseenElements();
+    unseen.add("post", POST);
+    unseen.add("beam", BEAM);
+    unseen.add("removed", POST);
+    assertTrue(unseen.updateCells(Map.of("beam", BEAM), false, "removed"::equals));
+    assertEquals(Set.of("post", "beam"), unseen.names());
+    assertNull(unseen.bounds("post"), "the late report has no cells for the new post");
+    assertEquals(List.of("beam"), unseen.refresh(null, Sight.IN, true, box -> Sight.OUT).names());
+
+    assertTrue(unseen.updateCells(Map.of("post", POST, "beam", BEAM), true, name -> false));
+    assertEquals(
+        List.of("post", "beam"),
+        unseen.refresh("post", Sight.OUT, true, box -> Sight.TOO_SMALL).names());
+    assertEquals("2 new elements are out of view", unseen.notice().text());
+    unseen.refresh("post", Sight.IN, true, box -> Sight.TOO_SMALL);
+    unseen.dismissNotice();
+    assertFalse(unseen.updateCells(Map.of("post", POST, "beam", BEAM), false, name -> false));
+    assertEquals(Set.of("post"), unseen.names());
+    assertTrue(unseen.updateCells(Map.of(), true, name -> false));
+    assertTrue(unseen.names().isEmpty());
+  }
+
+  @Test
+  void anUnmeasurableSceneKeepsTrackingUntilThereIsAViewToJudge() {
+    var unseen = new UnseenElements();
+    unseen.add("post", POST);
+    unseen.add("beam", BEAM);
+    var waiting = unseen.refresh(null, Sight.IN, true, box -> Sight.UNKNOWN);
+    assertTrue(waiting.awaitingProjection());
+    assertEquals(List.of(), waiting.names());
+    assertEquals(Set.of("post", "beam"), unseen.names());
+
+    var measured =
+        unseen.refresh(null, Sight.IN, true, box -> box.equals(POST) ? Sight.TOO_SMALL : Sight.IN);
+    assertFalse(measured.awaitingProjection());
+    assertEquals("The new element post is too far away to see", measured.text());
+    assertEquals(Set.of("post"), unseen.names());
+  }
+
+  @Test
+  void aLateReportCanChangeTheNoticeWhileTheBuildersCameraStaysPut() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new View3dPane(new TestScene(), ignored -> {});
+      try {
+        pane.setSize(640, 480);
+        pane.doLayout();
+        pane.showPreviewProgress(new PreviewProgress("Loading the world", 0, 0, null, null, null));
+        var held = new Camera(0.5, 80.5, 0.5, 0, 0, 40);
+        pane.moveTo(held);
+        var moves = new ArrayList<Camera>();
+        pane.onCameraChange(moves::add);
+        var distant = new Extent(500, 80, 0, 500, 89, 0);
+        pane.newElement("post", distant);
+        assertEquals("The new element post is out of view", pane.newElementsNotice());
+
+        pane.elementCells(Map.of(), false, name -> false);
+        assertNull(pane.newElementsNotice());
+        assertEquals(Set.of("post"), pane.newElementsForTest());
+        pane.elementCells(Map.of("post", distant), true, name -> false);
+        assertEquals("The new element post is out of view", pane.newElementsNotice());
+        assertEquals(held, pane.camera());
+        assertTrue(moves.isEmpty());
+
+        pane.showNewElements();
+        assertEquals(500.5, pane.camera().x());
+        assertEquals(List.of(pane.camera()), moves);
+        assertNull(pane.newElementsNotice());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static ViewSelection.Situation situation(
+      ViewMode mode, boolean comparing, boolean plan, int cut) {
+    return new ViewSelection.Situation(mode, false, comparing, false, plan, cut);
+  }
+}

@@ -1,0 +1,453 @@
+package org.assemblyengine.studio.view3d;
+
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.Timer;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.lsp.DesignState;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.PaneContent;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
+
+/// Owns the shared footer slot and the notices that compete for it on the event thread.
+final class PreviewNotices {
+  record Context(
+      ViewMode mode,
+      boolean opening,
+      boolean hasTools,
+      boolean gripReadout,
+      boolean readoutLeads,
+      boolean drawing,
+      DesignState.Facts design) {
+    boolean sliced() {
+      return mode == ViewMode.PLAN || mode == ViewMode.ELEVATION;
+    }
+  }
+
+  private static final long ANNOUNCE_INTERVAL_NANOS = TimeUnit.SECONDS.toNanos(10);
+  private final JComponent owner;
+  private final SlicePane slices;
+  private final BiConsumer<String, Runnable> dispatch;
+  private final PreviewLoading loading = new PreviewLoading();
+  private final JPanel slot = new StudioPanel(new BorderLayout());
+  private final JPanel address = new StudioPanel(new BorderLayout());
+  private boolean designFinding;
+
+  private final Prose progressText = Prose.small("", "text-secondary");
+  private final JButton cancelLoading = Buttons.secondary("Cancel loading", Buttons.Height.COMPACT);
+  private final JButton retryLoading = Buttons.secondary("Retry", Buttons.Height.COMPACT);
+  private final JButton loadingDetails = Buttons.quiet("Details", Buttons.Height.COMPACT);
+  private final PaneContent loadingBar =
+      PaneContent.bar(
+          new WrappingNoticeRow(
+              progressText,
+              Ui.row(StudioTheme.px("space-6"), cancelLoading, retryLoading, loadingDetails)));
+  private LongSupplier announceClock = System::nanoTime;
+  private String announced = "";
+  private String pendingAnnouncement = "";
+  private long announcedAt;
+  private final Timer announceLater = new Timer(0, event -> announceNow(announceClock.getAsLong()));
+
+  private final JLabel bannerText = Ui.small("Untextured preview", "text-secondary");
+  private final JButton bannerAction =
+      Buttons.quiet("Choose asset archive…", Buttons.Height.COMPACT);
+  private final JButton bannerDetails = Buttons.quiet("Details", Buttons.Height.COMPACT);
+  private final JButton dismissAssetHint =
+      Buttons.quiet(Icons.get("close"), "Dismiss asset archive hint", Buttons.Height.COMPACT);
+  private final JPanel banner = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
+  private final PaneContent bannerBar = PaneContent.bar(banner);
+  private PreviewProgress bannerDiagnostic;
+  private Runnable bannerCallback = () -> {};
+  private Runnable dismissAsset;
+  private boolean assetHint;
+
+  private final Prose saveText = Prose.small("", "text-secondary");
+  private final JButton saveRetry = Buttons.link("Retry", Buttons.Height.COMPACT);
+  private final JButton saveCancel = Buttons.link("Cancel", Buttons.Height.COMPACT);
+  private final PaneContent saveBar =
+      PaneContent.bar(new WrappingNoticeRow(saveText, Ui.row(0, saveRetry, saveCancel)));
+  private BooleanSupplier canRetryEdit;
+  private Runnable editRetry;
+
+  private final JLabel selectionText = Ui.small("", "text-secondary");
+  private final JButton selectionAction =
+      Buttons.link(Actions.get("view.show-selection").name(), Buttons.Height.COMPACT);
+  private final JPanel selectionRow =
+      new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
+  private final PaneContent selectionBar = PaneContent.bar(selectionRow);
+  private String selectionName;
+
+  private final Prose solveText = Prose.small("", "text-secondary");
+  private final JButton solveAction = Buttons.link("Go to element", Buttons.Height.COMPACT);
+  private final PaneContent solveBar =
+      PaneContent.bar(new WrappingNoticeRow(solveText, Ui.row(0, solveAction)));
+  private boolean hasSolveOwners;
+
+  PreviewNotices(JComponent owner, SlicePane slices, BiConsumer<String, Runnable> dispatch) {
+    this.owner = owner;
+    this.slices = slices;
+    this.dispatch = dispatch;
+    slot.setOpaque(false);
+    slot.setVisible(false);
+    FocusReturn.install(slot);
+    address.setOpaque(false);
+    progressText.setName("previewLoadingText");
+    announceLater.setRepeats(false);
+    mountBanner();
+    mountSelection();
+    mountSave();
+    mountSolve();
+  }
+
+  private void mountBanner() {
+    banner.setOpaque(false);
+    bannerText.putClientProperty("html.disable", true);
+    bannerAction.setVisible(false);
+    bannerAction.addActionListener(event -> bannerCallback.run());
+    dismissAssetHint.setToolTipText("Dismiss this hint for this site");
+    dismissAssetHint.setFocusable(true);
+    dismissAssetHint.addActionListener(event -> dismissAsset.run());
+    bannerDetails.setVisible(false);
+    banner.add(bannerText, BorderLayout.CENTER);
+    banner.add(
+        Ui.row(StudioTheme.px("space-6"), bannerAction, bannerDetails, dismissAssetHint),
+        BorderLayout.LINE_END);
+  }
+
+  private void mountSelection() {
+    selectionRow.setOpaque(false);
+    selectionText.putClientProperty("html.disable", true);
+    selectionText.setName("previewOutOfView");
+    selectionAction.setName("previewShowSelection");
+    selectionRow.add(selectionText, BorderLayout.CENTER);
+    selectionRow.add(selectionAction, BorderLayout.LINE_END);
+  }
+
+  private void mountSolve() {
+    solveText.setName("previewSolvingElements");
+    solveAction.setName("previewGoToSolvingElement");
+    bind(solveAction, "scene.go-to-solving-element", () -> {});
+  }
+
+  private void mountSave() {
+    saveText.setName("previewSavingEdit");
+    saveText.setFocusable(false);
+    saveRetry.setName("previewRetryEdit");
+    saveRetry.setActionCommand("scene.retry-edit");
+    saveRetry.setVisible(false);
+    saveCancel.setName("previewCancelSave");
+    saveCancel.setActionCommand("design.cancel-save");
+    saveCancel.setVisible(false);
+    bind(saveCancel, "design.cancel-save", () -> {});
+  }
+
+  void bindActions(Runnable showSelection, Runnable retryEdit, Supplier<ViewMode> mode) {
+    bind(selectionAction, "view.show-selection", showSelection);
+    bind(saveRetry, "scene.retry-edit", retryEdit);
+    bind(
+        cancelLoading, PreviewLoading.CANCEL, () -> runProgress(mode.get(), PreviewLoading.CANCEL));
+    bind(retryLoading, PreviewLoading.RETRY, () -> runProgress(mode.get(), PreviewLoading.RETRY));
+    bind(
+        loadingDetails,
+        PreviewLoading.DETAILS,
+        () -> runProgress(mode.get(), PreviewLoading.DETAILS));
+    bind(
+        bannerDetails,
+        PreviewLoading.DETAILS,
+        () -> runProgress(mode.get(), PreviewLoading.DETAILS));
+  }
+
+  private void bind(JButton button, String id, Runnable fallback) {
+    button.putClientProperty("studio.actionId", id);
+    button.addActionListener(event -> dispatch.accept(id, fallback));
+  }
+
+  JPanel slot() {
+    return slot;
+  }
+
+  PreviewLoading loading() {
+    return loading;
+  }
+
+  void designMessage(JComponent message) {
+    address.removeAll();
+    if (message != null) address.add(message, BorderLayout.CENTER);
+    designFinding = message != null && message.getClientProperty(View3dPane.FINDING_NOTICE) != null;
+    slices.findingNotice(designFinding);
+    address.revalidate();
+    address.repaint();
+  }
+
+  void solveOwners(List<String> owners) {
+    hasSolveOwners = !owners.isEmpty();
+    solveText.setText(hasSolveOwners ? "Solved with " + String.join(", ", owners) + "." : "");
+    solveText.getAccessibleContext().setAccessibleName(solveText.getText());
+    solveAction.setText(owners.size() > 1 ? "Go to element…" : "Go to element");
+  }
+
+  boolean selection(String name, String message) {
+    if (Objects.equals(name, selectionName) && message.equals(selectionText.getText()))
+      return false;
+    selectionName = name;
+    selectionText.setText(message);
+    selectionText.setToolTipText(message.isEmpty() ? null : message);
+    return true;
+  }
+
+  void editSave(String message, BooleanSupplier stillCurrent, Runnable retry) {
+    editRetry = retry;
+    canRetryEdit = stillCurrent;
+    saveCancel.setVisible(false);
+    saveText.setText(message == null ? "" : message);
+    saveText.getAccessibleContext().setAccessibleName(message);
+    saveRetry.setVisible(retry != null);
+  }
+
+  void saveCancel(boolean visible) {
+    saveCancel.setVisible(visible);
+    saveBar.revalidate();
+  }
+
+  boolean editRetryObsolete() {
+    return canRetryEdit != null && !canRetryEdit.getAsBoolean();
+  }
+
+  Runnable currentEditRetry() {
+    return editRetry != null && canRetryEdit.getAsBoolean() && saveBar.getParent() == slot
+        ? editRetry
+        : null;
+  }
+
+  void dismissAssetWith(Runnable dismiss) {
+    dismissAsset = dismiss;
+  }
+
+  void assetHint(boolean visible) {
+    dismissAssetHint.setVisible(visible);
+    assetHint = visible;
+  }
+
+  void banner(String text, String label, String id, Runnable callback, String details) {
+    assetHint = false;
+    bannerCallback = callback;
+    dismissAssetHint.setVisible(false);
+    bannerText.setText(text);
+    bannerText.setToolTipText(text);
+    bannerAction.setText(label);
+    bannerAction.putClientProperty("studio.actionId", id);
+    bannerDiagnostic =
+        details == null ? null : new PreviewProgress(text, 0, 0, details, null, null);
+    bannerAction.setVisible(label != null);
+    bannerDetails.setVisible(details != null);
+    banner.setVisible(label != null || details != null);
+  }
+
+  boolean bannerRuns(String id) {
+    return id.equals(bannerAction.getClientProperty("studio.actionId"));
+  }
+
+  boolean canRetryOverlay(Context context) {
+    return showBanner(context) && bannerRuns("scene.retry-overlay");
+  }
+
+  void retryOverlay(Context context) {
+    if (canRetryOverlay(context)) bannerCallback.run();
+  }
+
+  void syncBanner(Context context) {
+    bannerBar.setVisible(showBanner(context));
+  }
+
+  private boolean showBanner(Context context) {
+    return !context.opening()
+        && (bannerAction.isVisible() || bannerDetails.isVisible())
+        && (!assetHint || context.mode() == ViewMode.SCENE || context.mode() == ViewMode.RENDER);
+  }
+
+  void refresh(Context context, Component readout) {
+    var next = nextNotice(context);
+    if (hasNotice() && slot.getComponent(0) == next) return;
+    slot.removeAll();
+    if (next != null) slot.add(next, BorderLayout.CENTER);
+    slot.setVisible(next != null);
+    if (context.hasTools())
+      readout.setVisible(
+          (next == null || keepsReadout(context.mode()))
+              && context.mode() != ViewMode.RENDER
+              && !context.opening());
+    slot.revalidate();
+    slot.repaint();
+  }
+
+  boolean hasNotice() {
+    return slot.getComponentCount() != 0;
+  }
+
+  /// A standing report leaves the readout and the cell under the pointer available.
+  boolean keepsReadout(ViewMode mode) {
+    if (loadingBar.getParent() != slot) return false;
+    var display = loading.display(mode);
+    return display != null && display.standing();
+  }
+
+  private Component nextNotice(Context context) {
+    // Fixing the source can unblock the design even while the world is loading.
+    if (designFinding) return address;
+    if (!saveText.getText().isEmpty()) return saveBar;
+    if (loading.display(context.mode()) != null) return loadingBar;
+    if (address.getComponentCount() != 0) return address;
+    // A gesture that just ended takes the readout over hints and selection notices.
+    if (context.readoutLeads()) return null;
+    var review = context.sliced() ? slices.reviewNotice() : null;
+    if (review != null) return review;
+    var selection = selectionNotice(context);
+    if (selection != null) return selection;
+    if (showSolveOwner(context)) return solveBar;
+    if (showBanner(context)) return bannerBar;
+    return context.hasTools() && !context.gripReadout() && context.sliced()
+        ? slices.sliceNotice()
+        : null;
+  }
+
+  private Component selectionNotice(Context context) {
+    if (selectionName == null) return null;
+    if (context.sliced() && slices.selectionOutsideSlice(selectionName) != null) {
+      // An outline can be outside the cut even when its cells come from another element.
+      if (showSolveOwner(context)) return solveBar;
+      var recovery = context.hasTools() ? slices.sliceRecoveryNotice() : null;
+      if (recovery != null) return recovery;
+    }
+    return selectionBar;
+  }
+
+  private boolean showSolveOwner(Context context) {
+    var design = context.design();
+    return hasSolveOwners
+        && !context.drawing()
+        && design != null
+        && design.engine() == DesignState.Engine.READY
+        && design.errors() == 0
+        && !design.reviewOpen()
+        && !slices.isPlanShowing()
+        && (context.sliced() || context.mode() == ViewMode.SCENE);
+  }
+
+  void refreshProgress(ViewMode mode) {
+    var display = loading.display(mode);
+    if (display == null) return;
+    var progress = display.progress();
+    progressText.setText(progress.message());
+    announce(progress);
+    cancelLoading.setVisible(progress.stop() != null);
+    retryLoading.setVisible(progress.retry() != null);
+    loadingDetails.setVisible(progress.details() != null);
+    loadingBar.revalidate();
+  }
+
+  /// The visible percentage always updates. Assistive technology hears changes in kind immediately
+  /// and percentage changes at most once every ten seconds.
+  private void announce(PreviewProgress progress) {
+    long now = announceClock.getAsLong();
+    progressText.getAccessibleContext().setAccessibleDescription(tileCount(progress));
+    pendingAnnouncement = progress.message();
+    boolean kindChanged = !withoutPercent(pendingAnnouncement).equals(withoutPercent(announced));
+    if (kindChanged || now - announcedAt >= ANNOUNCE_INTERVAL_NANOS) {
+      announceNow(now);
+    } else if (!announceLater.isRunning()) {
+      long wait = ANNOUNCE_INTERVAL_NANOS - (now - announcedAt);
+      announceLater.setInitialDelay((int) TimeUnit.NANOSECONDS.toMillis(wait) + 1);
+      announceLater.restart();
+    }
+  }
+
+  private void announceNow(long now) {
+    announceLater.stop();
+    announced = pendingAnnouncement;
+    announcedAt = now;
+    progressText.getAccessibleContext().setAccessibleName(announced);
+  }
+
+  private static String withoutPercent(String sentence) {
+    return sentence.replaceAll(": \\d+%$", "");
+  }
+
+  void useAnnouncementClock(LongSupplier clock) {
+    announceClock = clock;
+  }
+
+  void close() {
+    announceLater.stop();
+  }
+
+  String progressDetails(ViewMode mode) {
+    var display = loading.display(mode);
+    return display == null ? null : display.progress().details();
+  }
+
+  String progressUnavailable(ViewMode mode, String id) {
+    return PreviewLoading.unavailable(id, progressForAction(mode, id));
+  }
+
+  private PreviewProgress progressForAction(ViewMode mode, String id) {
+    return loading.forAction(mode, id, bannerBar.getParent() == slot ? bannerDiagnostic : null);
+  }
+
+  void runProgress(ViewMode mode, String id) {
+    var progress = progressForAction(mode, id);
+    if (PreviewLoading.unavailable(id, progress) != null) return;
+    switch (id) {
+      case PreviewLoading.CANCEL -> progress.stop().run();
+      case PreviewLoading.RETRY -> progress.retry().run();
+      case PreviewLoading.DETAILS ->
+          showDetails(
+              "Preview details", progress.message(), progress.details(), tileCount(progress));
+      default -> throw new IllegalArgumentException(id);
+    }
+  }
+
+  void showDetails(String title, String headline, String diagnostic, String status) {
+    var dialog =
+        new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY)
+            .heading(headline);
+    var output = new JTextArea(diagnostic, 8, 1);
+    output.setEditable(false);
+    output.setFont(StudioTheme.font("code"));
+    output.getAccessibleContext().setAccessibleName("Exact output");
+    var copy = Buttons.secondary("Copy");
+    copy.putClientProperty("studio.actionId", "edit.copy");
+    copy.addActionListener(event -> {
+      output.selectAll();
+      output.copy();
+    });
+    var detail = new JScrollPane(output);
+    if (!status.isEmpty())
+      dialog.body(Ui.column(StudioTheme.px("space-6"), Ui.small(status, "text-secondary"), detail));
+    else dialog.body(detail);
+    dialog.secondary(copy).showModal(owner, title);
+  }
+
+  private static String tileCount(PreviewProgress progress) {
+    return progress.total() > 0 ? progress.completed() + " of " + progress.total() + " tiles" : "";
+  }
+}
