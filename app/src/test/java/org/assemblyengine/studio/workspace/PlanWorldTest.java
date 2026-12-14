@@ -39,6 +39,19 @@ class PlanWorldTest {
   }
 
   @Test
+  void aRollbackUpdatesOnlyTheServerItRestored() {
+    var sandbox =
+        new SiteArtifacts.Receipt("r-000000000001", PLAN, "rollback", "done", "sandbox", AT);
+    var other = new SiteArtifacts.Receipt("r-000000000002", PLAN, "rollback", "done", "other", AT);
+    var receipts = List.of(sandbox, other);
+    var plans = List.of(new SiteArtifacts.Plan(PLAN, AT, false, true));
+    assertEquals(
+        sandbox, PlanList.rollbackOf(new SiteArtifacts.Snapshot(plans, receipts, "sandbox"), PLAN));
+    assertNull(PlanList.rollbackOf(new SiteArtifacts.Snapshot(plans, receipts, "third"), PLAN));
+    assertEquals(other, PlanList.rollbackOf(new SiteArtifacts.Snapshot(plans, receipts), PLAN));
+  }
+
+  @Test
   void aRunThatFinishedAfterTheSnapshotChangedTheWorld() {
     var made = new CommandFlow.Inputs(MADE, null);
     var apply = receipt("r-000000000001", "apply", 2_575_000L);

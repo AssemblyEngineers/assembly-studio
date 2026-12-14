@@ -245,6 +245,7 @@ final class PlanList extends StudioPanel {
     SiteArtifacts.Receipt newest = null;
     for (var receipt : catalog.receipts())
       if (receipt.planId().equals(plan)
+          && (catalog.server() == null || catalog.server().equals(receipt.server()))
           && receipt.kind().equals("rollback")
           && receipt.state().equals("done")
           && (newest == null || receipt.id().compareTo(newest.id()) > 0)) newest = receipt;
