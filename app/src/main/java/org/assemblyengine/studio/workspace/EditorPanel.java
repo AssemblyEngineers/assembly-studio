@@ -6,6 +6,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.HeadlessException;
 import java.awt.KeyboardFocusManager;
 import java.awt.LayoutManager;
 import java.awt.Point;
@@ -32,6 +33,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -1058,25 +1060,29 @@ final class EditorPanel extends ToolWindow {
         text ->
             lsp.connectionGeneration() == snapshot.connectionGeneration()
                 && selected.range().fits(text),
-        result -> {
-          languageNavigationPending = false;
-          if (!disposed
-              && lsp.connectionGeneration() == snapshot.connectionGeneration()
-              && result != DiagnosticNavigation.OPENED)
-            showEditorProblem(
-                this,
-                id.equals("go.references") ? "Find references" : "Go to definition",
-                selected.label() + " is no longer available.",
-                null,
-                null,
-                id,
-                current(snapshot)
-                    ? () -> {
-                      if (current(snapshot))
-                        navigate(id, id.equals("go.references") ? REFERENCE_CONTEXT : Map.of());
-                    }
-                    : null);
-        });
+        result -> finishLanguageNavigation(id, snapshot, selected, result));
+  }
+
+  /// A failed destination may be retried only while the original request still applies.
+  private void finishLanguageNavigation(
+      String id, RequestSnapshot snapshot, LanguageLocation selected, DiagnosticNavigation result) {
+    languageNavigationPending = false;
+    if (disposed
+        || lsp.connectionGeneration() != snapshot.connectionGeneration()
+        || result == DiagnosticNavigation.OPENED) return;
+    showEditorProblem(
+        this,
+        id.equals("go.references") ? "Find references" : "Go to definition",
+        selected.label() + " is no longer available.",
+        null,
+        null,
+        id,
+        current(snapshot)
+            ? () -> {
+              if (current(snapshot))
+                navigate(id, id.equals("go.references") ? REFERENCE_CONTEXT : Map.of());
+            }
+            : null);
   }
 
   void formatDocument() {
@@ -1617,7 +1623,7 @@ final class EditorPanel extends ToolWindow {
       Path to,
       boolean create,
       boolean saveUnsaved,
-      java.util.function.BooleanSupplier stale,
+      BooleanSupplier stale,
       Consumer<String> refused,
       Consumer<String> notSaved,
       Consumer<WorkspaceEditApplier.Outcome> done) {
@@ -1641,21 +1647,11 @@ final class EditorPanel extends ToolWindow {
     // is read on another thread, and the edit replaces it only if it still holds that text.
     var fromOpen = openMoveText(from);
     var toOpen = create ? Optional.<EditBuffer>empty() : openMoveText(to);
-    if (fromOpen.isPresent() && fromOpen.get() == null
-        || toOpen.isPresent() && toOpen.get() == null) {
-      refused.accept("The engine hasn't checked the latest edit yet. Try again in a moment.");
-      return;
-    }
     Thread.ofVirtual()
         .name("studio-move-block")
         .start(() -> {
           var fromText = fromOpen.isPresent() ? fromOpen.get() : diskMoveText(from);
-          var toText =
-              create
-                  ? Files.exists(site.root().resolve(to), LinkOption.NOFOLLOW_LINKS)
-                      ? null
-                      : new EditBuffer("", null)
-                  : toOpen.isPresent() ? toOpen.get() : diskMoveText(to);
+          var toText = moveDestination(to, create, toOpen);
           SwingUtilities.invokeLater(() -> {
             if (fromText == null || toText == null) {
               refused.accept(
@@ -1690,6 +1686,14 @@ final class EditorPanel extends ToolWindow {
                 outcome -> saveMoved(outcome, List.of(from, to), notSaved, done));
           });
         });
+  }
+
+  /// A new destination must still be absent when the move reads its inputs off the event thread.
+  private EditBuffer moveDestination(Path file, boolean create, Optional<EditBuffer> open) {
+    if (!create) return open.orElseGet(() -> diskMoveText(file));
+    return Files.exists(site.root().resolve(file), LinkOption.NOFOLLOW_LINKS)
+        ? null
+        : new EditBuffer("", null);
   }
 
   /// What the Move block dialog says when any of `files` has unsaved edits, or null when none has.
@@ -1761,8 +1765,7 @@ final class EditorPanel extends ToolWindow {
         + ". Its tab holds the move. Save it to keep the move on disk.";
   }
 
-  /// An open tab's text and version for a move: empty when the file is not open, and holding null
-  /// when it is open but the engine has no version of it yet.
+  /// Only a versioned tab can supply an open-buffer edit; other files use the disk baseline.
   private Optional<EditBuffer> openMoveText(Path file) {
     var open = openBuffer(file).orElse(null);
     if (open == null) return Optional.empty();
@@ -2810,37 +2813,25 @@ final class EditorPanel extends ToolWindow {
     openLocation(destination, record, completed, null, ignored -> {});
   }
 
+  /// The text validation and result callback travel together for finding and LSP navigation.
+  private record LocationRequest(
+      Location destination,
+      boolean recordHistory,
+      Runnable completed,
+      Predicate<String> diagnostic,
+      Consumer<DiagnosticNavigation> diagnosticDone) {}
+
   private void openLocation(
       Location destination,
       boolean record,
       Runnable completed,
-      java.util.function.Predicate<String> diagnostic,
+      Predicate<String> diagnostic,
       Consumer<DiagnosticNavigation> diagnosticDone) {
+    var request = new LocationRequest(destination, record, completed, diagnostic, diagnosticDone);
     Path file = destination.file();
-    int line = destination.line();
-    int column = destination.column();
     int at = indexOf(file);
     if (at >= 0) {
-      if (diagnostic != null && !diagnostic.test(openTabs.get(at).editor.area().getText())) {
-        diagnosticDone.accept(DiagnosticNavigation.INVALID);
-        return;
-      }
-      if (diagnostic != null) rememberCurrentPosition(current());
-      pauseForSourceNavigation(navigationGeneration);
-      navigating = true;
-      try {
-        var area = openTabs.get(at).editor.area();
-        // The tab change reports the caret, so it must see the destination, not its old position.
-        positionCaret(area, line, column);
-        tabs.setSelectedIndex(at);
-        if (takesFocus(navigationGeneration)) FocusReturn.request(area);
-      } finally {
-        navigating = false;
-      }
-      if (record) recordLocation(location(current()));
-      completed.run();
-      if (diagnostic != null) diagnosticDone.accept(DiagnosticNavigation.OPENED);
-      stateChanged.run();
+      openExistingLocation(at, request);
       return;
     }
     if (operations.formatLocked() || busy || disposed || !loading.add(file)) return;
@@ -2858,117 +2849,168 @@ final class EditorPanel extends ToolWindow {
       }
       var loaded = document;
       var error = failure;
-      Runnable delivery =
-          () -> {
-            if (disposed) return;
-            loading.remove(file);
-            boolean superseded = generation != navigationGeneration;
-            if (superseded && (!record || diagnostic != null)) {
-              stateChanged.run();
-              return;
-            }
-            if (error != null && diagnostic != null) {
-              diagnosticDone.accept(DiagnosticNavigation.UNAVAILABLE);
-            } else if (error != null) {
-              showEditorProblem(
-                  this,
-                  "Open file",
-                  "Studio couldn't open " + file + ".",
-                  openFailureReason(error),
-                  error.toString(),
-                  "file.open-design",
-                  () -> openLocation(destination, record, completed));
-            } else if (diagnostic != null && !diagnostic.test(loaded.text())) {
-              diagnosticDone.accept(DiagnosticNavigation.INVALID);
-            } else {
-              if (diagnostic != null) rememberCurrentPosition(current());
-              if (!superseded) pauseForSourceNavigation(generation);
-              boolean design =
-                  file.toString().endsWith(".ae")
-                      && (site.designFiles().contains(file) || !site.editorFiles().contains(file));
-              var tab =
-                  new Tab(
-                      design
-                          ? new AeEditor(file, loaded.text(), lsp)
-                          : AeEditor.plainText(file, loaded.text()),
-                      loaded,
-                      () -> MenuBars.dispatch(actionContext, "go.source-change"),
-                      () -> MenuBars.dispatch(actionContext, "view.soft-wrap-source"));
-              tab.editor.area().setLineWrap(softWrap);
-              designHistory.attach(tab.editor);
-              tab.editor.onTypingRecorded(() -> {
-                if (design) StudioDiagnostics.interaction(Interaction.DESIGN_TYPING);
-                designHistory.invalidateRedo(List.of(tab.editor.file()));
-              });
-              if (!superseded) positionCaret(tab.editor.area(), line, column);
-              if (design) {
-                lsp.openDocument(file, loaded.text());
-                tab.editor.setAutomaticCompletion(site.isDemo());
-              }
-              installActionBindings(tab.editor);
-              tab.editor
-                  .area()
-                  .addCaretListener(e -> {
-                    tab.caretGeneration++;
-                    if (current() != tab) return;
-                    if (languageNavigationPending && !navigating) {
-                      languageNavigationPending = false;
-                      navigationGeneration++;
-                    }
-                    caretMoved();
-                  });
-              tab.editor
-                  .area()
-                  .getDocument()
-                  .addDocumentListener(
-                      new DocumentListener() {
-                        public void insertUpdate(DocumentEvent e) {
-                          changed();
-                        }
-
-                        public void removeUpdate(DocumentEvent e) {
-                          changed();
-                        }
-
-                        public void changedUpdate(DocumentEvent e) {
-                          changed();
-                        }
-
-                        private void changed() {
-                          tab.editGeneration++;
-                          refreshTab(tab);
-                          if (design) {
-                            designEditGeneration++;
-                            if (languageNavigationPending) {
-                              languageNavigationPending = false;
-                              navigationGeneration++;
-                            }
-                            lsp.changeDocument(tab.editor.file(), tab.bufferText());
-                          }
-                          stateChanged.run();
-                        }
-                      });
-              navigating = true;
-              try {
-                openTabs.add(tab);
-                var path = fileName(file);
-                tabs.addTab(path, null, tab, path);
-                tabs.setTabComponentAt(openTabs.size() - 1, tab.title);
-                if (!superseded) tabs.setSelectedIndex(openTabs.size() - 1);
-                refreshTab(tab);
-                if (!superseded && takesFocus(generation)) FocusReturn.request(tab.editor.area());
-              } finally {
-                navigating = false;
-              }
-              if (record && !superseded) recordLocation(location(current()));
-              completed.run();
-              if (diagnostic != null) diagnosticDone.accept(DiagnosticNavigation.OPENED);
-            }
-            stateChanged.run();
-          };
       deliver.accept(
-          diagnostic != null ? diagnosticDelivery : SwingUtilities::invokeLater, delivery);
+          diagnostic != null ? diagnosticDelivery : SwingUtilities::invokeLater,
+          () -> deliverLocation(request, generation, loaded, error));
     });
+  }
+
+  /// The tab change reports the caret, so it must see the destination before selection changes.
+  private void openExistingLocation(int index, LocationRequest request) {
+    var diagnostic = request.diagnostic();
+    if (diagnostic != null && !diagnostic.test(openTabs.get(index).editor.area().getText())) {
+      request.diagnosticDone().accept(DiagnosticNavigation.INVALID);
+      return;
+    }
+    if (diagnostic != null) rememberCurrentPosition(current());
+    pauseForSourceNavigation(navigationGeneration);
+    navigating = true;
+    try {
+      var area = openTabs.get(index).editor.area();
+      var destination = request.destination();
+      positionCaret(area, destination.line(), destination.column());
+      tabs.setSelectedIndex(index);
+      if (takesFocus(navigationGeneration)) FocusReturn.request(area);
+    } finally {
+      navigating = false;
+    }
+    if (request.recordHistory()) recordLocation(location(current()));
+    completeLocation(request);
+    stateChanged.run();
+  }
+
+  /// A superseded plain open can finish in the background, but a jump cannot move the caret.
+  private void deliverLocation(
+      LocationRequest request, long generation, StudioDocument loaded, IOException error) {
+    if (disposed) return;
+    var destination = request.destination();
+    Path file = destination.file();
+    loading.remove(file);
+    boolean superseded = generation != navigationGeneration;
+    var diagnostic = request.diagnostic();
+    if (superseded && (!request.recordHistory() || diagnostic != null)) {
+      stateChanged.run();
+      return;
+    }
+    if (error != null && diagnostic != null) {
+      request.diagnosticDone().accept(DiagnosticNavigation.UNAVAILABLE);
+    } else if (error != null) {
+      showEditorProblem(
+          this,
+          "Open file",
+          "Studio couldn't open " + file + ".",
+          openFailureReason(error),
+          error.toString(),
+          "file.open-design",
+          () -> openLocation(destination, request.recordHistory(), request.completed()));
+    } else if (diagnostic != null && !diagnostic.test(loaded.text())) {
+      request.diagnosticDone().accept(DiagnosticNavigation.INVALID);
+    } else {
+      if (diagnostic != null) rememberCurrentPosition(current());
+      if (!superseded) pauseForSourceNavigation(generation);
+      var tab = createLocationTab(destination, loaded, superseded);
+      mountLocationTab(file, tab, generation, superseded);
+      if (request.recordHistory() && !superseded) recordLocation(location(current()));
+      completeLocation(request);
+    }
+    stateChanged.run();
+  }
+
+  private static void completeLocation(LocationRequest request) {
+    request.completed().run();
+    if (request.diagnostic() != null) request.diagnosticDone().accept(DiagnosticNavigation.OPENED);
+  }
+
+  /// Registers the server buffer before attaching listeners that forward edits or caret changes.
+  private Tab createLocationTab(Location destination, StudioDocument loaded, boolean superseded) {
+    Path file = destination.file();
+    boolean design =
+        file.toString().endsWith(".ae")
+            && (site.designFiles().contains(file) || !site.editorFiles().contains(file));
+    var tab =
+        new Tab(
+            design
+                ? new AeEditor(file, loaded.text(), lsp)
+                : AeEditor.plainText(file, loaded.text()),
+            loaded,
+            () -> MenuBars.dispatch(actionContext, "go.source-change"),
+            () -> MenuBars.dispatch(actionContext, "view.soft-wrap-source"));
+    tab.editor.area().setLineWrap(softWrap);
+    designHistory.attach(tab.editor);
+    tab.editor.onTypingRecorded(() -> {
+      if (design) StudioDiagnostics.interaction(Interaction.DESIGN_TYPING);
+      designHistory.invalidateRedo(List.of(tab.editor.file()));
+    });
+    if (!superseded) positionCaret(tab.editor.area(), destination.line(), destination.column());
+    if (design) {
+      lsp.openDocument(file, loaded.text());
+      tab.editor.setAutomaticCompletion(site.isDemo());
+    }
+    installActionBindings(tab.editor);
+    observeLocationTab(tab, design);
+    return tab;
+  }
+
+  /// Caret movement or a design edit invalidates a pending language-server jump.
+  private void observeLocationTab(Tab tab, boolean design) {
+    tab.editor
+        .area()
+        .addCaretListener(e -> {
+          tab.caretGeneration++;
+          if (current() != tab) return;
+          if (languageNavigationPending && !navigating) {
+            languageNavigationPending = false;
+            navigationGeneration++;
+          }
+          caretMoved();
+        });
+    tab.editor
+        .area()
+        .getDocument()
+        .addDocumentListener(
+            new DocumentListener() {
+              public void insertUpdate(DocumentEvent e) {
+                changed();
+              }
+
+              public void removeUpdate(DocumentEvent e) {
+                changed();
+              }
+
+              public void changedUpdate(DocumentEvent e) {
+                changed();
+              }
+
+              private void changed() {
+                tab.editGeneration++;
+                refreshTab(tab);
+                if (design) {
+                  designEditGeneration++;
+                  if (languageNavigationPending) {
+                    languageNavigationPending = false;
+                    navigationGeneration++;
+                  }
+                  lsp.changeDocument(tab.editor.file(), tab.bufferText());
+                }
+                stateChanged.run();
+              }
+            });
+  }
+
+  /// Keeps the tab model and Swing tabs in lockstep before exposing the new selection.
+  private void mountLocationTab(Path file, Tab tab, long generation, boolean superseded) {
+    navigating = true;
+    try {
+      openTabs.add(tab);
+      var path = fileName(file);
+      tabs.addTab(path, null, tab, path);
+      tabs.setTabComponentAt(openTabs.size() - 1, tab.title);
+      if (!superseded) tabs.setSelectedIndex(openTabs.size() - 1);
+      refreshTab(tab);
+      if (!superseded && takesFocus(generation)) FocusReturn.request(tab.editor.area());
+    } finally {
+      navigating = false;
+    }
   }
 
   private void showEditorProblem(
@@ -3174,39 +3216,48 @@ final class EditorPanel extends ToolWindow {
                 tab.editGeneration != editGeneration
                     || navigationGeneration != selectionGeneration
                     || current() != tab;
-            if (error == null && !stale) {
-              // Dropping edits for the file's text is a step of the design's history, as in
-              // JetBrains: Undo brings the builder's version back, and the older steps keep
-              // their places behind it.
-              var kept = discard && dirty(tab) ? ReloadState.of(tab) : null;
-              tab.document.publishReload(staged);
-              tab.savedText = tab.document.text();
-              tab.diskChanged = null;
-              tab.keptOver = null;
-              if (kept == null) {
-                showReloaded(tab);
-              } else {
-                tab.editor.withoutHistory(
-                    () -> replaceChangedMiddle(tab.editor.area(), kept.text(), tab.savedText));
-                rememberReload(tab, kept, ReloadState.of(tab));
-              }
-            } else if (stale) {
-              tab.document.setText(tab.editor.area().getText());
-            }
-            tab.editor.area().setEditable(true);
-            refreshTab(tab);
-            stateChanged.run();
-            done.accept(
-                new SaveOutcome(
-                    tab.editor.file(),
-                    error != null
-                        ? null
-                        : stale
-                            ? StudioDocument.SaveResult.CONFLICT
-                            : StudioDocument.SaveResult.SAVED,
-                    error));
+            finishReload(tab, discard, staged, error, stale, done);
           });
     });
+  }
+
+  /// A superseded reload restores the buffer as the document's source of truth.
+  private void finishReload(
+      Tab tab,
+      boolean discard,
+      StudioDocument.ReloadSnapshot staged,
+      IOException error,
+      boolean stale,
+      Consumer<SaveOutcome> done) {
+    if (error == null && !stale) {
+      publishReload(tab, discard, staged);
+    } else if (stale) {
+      tab.document.setText(tab.editor.area().getText());
+    }
+    tab.editor.area().setEditable(true);
+    refreshTab(tab);
+    stateChanged.run();
+    var result =
+        error != null
+            ? null
+            : stale ? StudioDocument.SaveResult.CONFLICT : StudioDocument.SaveResult.SAVED;
+    done.accept(new SaveOutcome(tab.editor.file(), result, error));
+  }
+
+  /// A discarded buffer is one undo step, keeping the earlier history in place.
+  private void publishReload(Tab tab, boolean discard, StudioDocument.ReloadSnapshot staged) {
+    var kept = discard && dirty(tab) ? ReloadState.of(tab) : null;
+    tab.document.publishReload(staged);
+    tab.savedText = tab.document.text();
+    tab.diskChanged = null;
+    tab.keptOver = null;
+    if (kept == null) {
+      showReloaded(tab);
+    } else {
+      tab.editor.withoutHistory(
+          () -> replaceChangedMiddle(tab.editor.area(), kept.text(), tab.savedText));
+      rememberReload(tab, kept, ReloadState.of(tab));
+    }
   }
 
   /// What a tab holds on either side of a reload that dropped its edits.
@@ -3410,10 +3461,7 @@ final class EditorPanel extends ToolWindow {
     var target = clipboardTarget();
     if (target == null || !target.isEnabled()) return "Focus a text field or open a file.";
     if ((id.equals("edit.cut") || id.equals("edit.paste") || id.equals("edit.delete"))
-        && (!target.isEditable()
-            || (selectedEditor() != null
-                && target == selectedEditor().area()
-                && !canEdit(current())))) return "This text cannot be edited.";
+        && !clipboardEditable(target)) return "This text cannot be edited.";
     if ((id.equals("edit.cut") || id.equals("edit.copy") || id.equals("edit.delete"))
         && target.getSelectionStart() == target.getSelectionEnd()) return "Select text first.";
     if (id.equals("edit.paste")) {
@@ -3422,11 +3470,18 @@ final class EditorPanel extends ToolWindow {
             .getSystemClipboard()
             .isDataFlavorAvailable(DataFlavor.stringFlavor))
           return "There is no text on the clipboard.";
-      } catch (java.awt.HeadlessException | IllegalStateException | SecurityException unavailable) {
+      } catch (HeadlessException | IllegalStateException | SecurityException unavailable) {
         return "The clipboard is not available.";
       }
     }
     return null;
+  }
+
+  /// The selected file can be write-locked even when its Swing text component is editable.
+  private boolean clipboardEditable(JTextComponent target) {
+    if (!target.isEditable()) return false;
+    var editor = selectedEditor();
+    return editor == null || target != editor.area() || canEdit(current());
   }
 
   void clipboardAction(String id) {

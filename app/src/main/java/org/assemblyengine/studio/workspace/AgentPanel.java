@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.GridBagConstraints;
 import java.awt.Insets;
@@ -19,9 +20,11 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import javax.swing.BorderFactory;
+import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -58,15 +61,18 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.EmptyState;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.ui.WrapRow;
 
 /// Owns a session for this workspace, not for a docking attachment. All view state belongs to EDT.
 final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff {
@@ -366,6 +372,66 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     this.context = context;
     this.connect = connect;
     demo = mode == WorkspaceToolbar.Mode.RECORDED_DEMO;
+    configureConnectionLabels();
+    var gap = StudioTheme.px("space-6");
+    configureComposerAndReceiptNotice();
+    configurePermissionFocus();
+    var send = button("agent.send", "Send message", "agentSend");
+    var attach = button("agent.attach-annotation", "Attach annotation", "agentAttach");
+    var remove = button("agent.remove-annotation", "Remove", "agentRemove");
+    remove.getAccessibleContext().setAccessibleName("Remove attached annotation");
+    attachmentRow = Ui.row(gap, chip, remove);
+    configureAttachmentChip();
+    var cancel = button("agent.cancel", "Stop turn", "agentCancel");
+    connectionDetails = createConnectionDetails(gap);
+    configureConnectionNotices();
+    sendProblem = createSendProblem(gap);
+    configureTranscript(gap);
+    var compose = new StudioPanel(new BorderLayout(0, gap));
+    compose.setOpaque(false);
+    var editor = new JViewport();
+    editor.setView(composer);
+    int inset = StudioTheme.px("space-6");
+    var ring = StudioTheme.px("stroke-focus");
+    var rest = StudioTheme.px("stroke-hairline");
+    var bezel = Ui.outline("border-control", rest, true);
+    var padding = Ui.pad(inset, inset, inset, inset);
+    var base = BorderFactory.createCompoundBorder(bezel, padding);
+    var normal = BorderFactory.createCompoundBorder(Ui.pad(ring, ring, ring, ring), base);
+    var focused = BorderFactory.createCompoundBorder(Ui.outline("focus-ring", ring, true), base);
+    input = new StudioPanel(new BorderLayout());
+    input.setBorder(normal);
+    StudioTheme.bg(input, "surface-editor");
+    input.setOpaque(true);
+    input.add(editor);
+    composer.addFocusListener(
+        new java.awt.event.FocusAdapter() {
+          @Override
+          public void focusGained(java.awt.event.FocusEvent event) {
+            input.setBorder(focused);
+          }
+
+          @Override
+          public void focusLost(java.awt.event.FocusEvent event) {
+            input.setBorder(normal);
+          }
+        });
+    compose.add(Ui.column(gap, sendProblem, input), BorderLayout.NORTH);
+    messageActions = Ui.row(gap, attach, Box.createHorizontalGlue(), send);
+    compose.add(Ui.column(gap, attachmentRow, messageActions), BorderLayout.CENTER);
+    compose.add(Ui.row(0, Box.createHorizontalGlue(), cancel), BorderLayout.SOUTH);
+    composeContent = new StudioPanel(new BorderLayout(0, gap));
+    composeContent.setOpaque(false);
+    turnNote.setName("agentTurnNote");
+    composeContent.add(busyBar, BorderLayout.NORTH);
+    composeContent.add(compose, BorderLayout.CENTER);
+
+    mountAgentContent(gap);
+    startPresentation(discover);
+    refresh();
+  }
+
+  private void configureConnectionLabels() {
     discovery.setName("agentDiscovery");
     location.setName("agentLocation");
     state.setName("agentState");
@@ -381,7 +447,9 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     receiptNotice.setName("agentReceiptNotice");
     receiptNotice.setVisible(false);
     receiptNotice.setOpaque(true);
-    var gap = StudioTheme.px("space-6");
+  }
+
+  private void configureComposerAndReceiptNotice() {
     var noticeInset = StudioTheme.px("space-8");
     receiptNotice.setBorder(Ui.pad(noticeInset, noticeInset, noticeInset, noticeInset));
     StudioTheme.bg(receiptNotice, "warning-bg");
@@ -391,6 +459,9 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     composer.setFont(StudioTheme.font("ui-body"));
     composer.getAccessibleContext().setAccessibleName("Message to agent");
     transcriptText.limit(AgentLimits.TRANSCRIPT);
+  }
+
+  private void configurePermissionFocus() {
     permissions.setOpaque(false);
     permissions.setVisible(false);
     permissions.setFocusable(true);
@@ -423,21 +494,17 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             permissions.setBorder(hiddenRing);
           }
         });
-    var send = button("agent.send", "Send message", "agentSend");
-    var attach = button("agent.attach-annotation", "Attach annotation", "agentAttach");
-    var remove = button("agent.remove-annotation", "Remove", "agentRemove");
-    remove.getAccessibleContext().setAccessibleName("Remove attached annotation");
-    attachmentRow = Ui.row(gap, chip, remove);
+  }
+
+  private void configureAttachmentChip() {
     chip.setName("attachedAnnotation");
-    chip.setIcon(org.assemblyengine.studio.ui.Icons.get("annotation"));
+    chip.setIcon(Icons.get("annotation"));
     StudioTheme.bg(chip, "surface-selected");
     chip.setOpaque(true);
-    var cancel = button("agent.cancel", "Stop turn", "agentCancel");
-    var options =
-        Buttons.quiet(
-            org.assemblyengine.studio.ui.Icons.get("more"),
-            "Agent options",
-            Buttons.Height.COMPACT);
+  }
+
+  private JPanel createConnectionDetails(int gap) {
+    var options = Buttons.quiet(Icons.get("more"), "Agent options", Buttons.Height.COMPACT);
     options.setFocusable(true);
     var menu = new javax.swing.JPopupMenu();
     var showLog = Buttons.secondary("Show transcript", Buttons.Height.COMPACT);
@@ -456,7 +523,10 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     heading.setOpaque(false);
     heading.add(discovery, BorderLayout.CENTER);
     heading.add(options, BorderLayout.EAST);
-    connectionDetails = Ui.column(gap, heading, location, state, displayRecovery, receiptNotice);
+    return Ui.column(gap, heading, location, state, displayRecovery, receiptNotice);
+  }
+
+  private void configureConnectionNotices() {
     pendingReview.setVisible(false);
     pendingReview.setName("agentPendingReview");
     pendingReviewButton.setName("agentReviewEdits");
@@ -470,6 +540,9 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     connectionDetails.add(displayDetails);
     connectionDetails.add(receiptDetails);
     connectionDetails.add(receiptProblem);
+  }
+
+  private JPanel createSendProblem(int gap) {
     sendNotice.setName("agentSendNotice");
     retrySend.setName("agentRetrySend");
     retrySend.setActionCommand("agent.send");
@@ -477,7 +550,10 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
       if (retryMessage != null && !saving && !working && activeTurn == null && session != null)
         retryMessage.run();
     });
-    sendProblem = FocusReturn.install(Ui.column(gap, sendNotice, Ui.row(gap, retrySend)));
+    return FocusReturn.install(Ui.column(gap, sendNotice, Ui.row(gap, retrySend)));
+  }
+
+  private void configureTranscript(int gap) {
     emptyAgent.setName("agentEmptyAction");
     emptyAgent.addActionListener(
         event -> actions.run(found == null ? "agent.configure" : "agent.start"));
@@ -511,45 +587,9 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         });
     StudioTheme.bg(messages.getViewport(), "surface-panel");
     transcriptContent.add(messages, "messages");
-    var compose = new StudioPanel(new BorderLayout(0, gap));
-    compose.setOpaque(false);
-    var editor = new JViewport();
-    editor.setView(composer);
-    int inset = StudioTheme.px("space-6");
-    var ring = StudioTheme.px("stroke-focus");
-    var rest = StudioTheme.px("stroke-hairline");
-    var bezel = Ui.outline("border-control", rest, true);
-    var padding = Ui.pad(inset, inset, inset, inset);
-    var base = BorderFactory.createCompoundBorder(bezel, padding);
-    var normal = BorderFactory.createCompoundBorder(Ui.pad(ring, ring, ring, ring), base);
-    var focused = BorderFactory.createCompoundBorder(Ui.outline("focus-ring", ring, true), base);
-    input = new StudioPanel(new BorderLayout());
-    input.setBorder(normal);
-    StudioTheme.bg(input, "surface-editor");
-    input.setOpaque(true);
-    input.add(editor);
-    composer.addFocusListener(
-        new java.awt.event.FocusAdapter() {
-          @Override
-          public void focusGained(java.awt.event.FocusEvent event) {
-            input.setBorder(focused);
-          }
+  }
 
-          @Override
-          public void focusLost(java.awt.event.FocusEvent event) {
-            input.setBorder(normal);
-          }
-        });
-    compose.add(Ui.column(gap, sendProblem, input), BorderLayout.NORTH);
-    messageActions = Ui.row(gap, attach, javax.swing.Box.createHorizontalGlue(), send);
-    compose.add(Ui.column(gap, attachmentRow, messageActions), BorderLayout.CENTER);
-    compose.add(Ui.row(0, javax.swing.Box.createHorizontalGlue(), cancel), BorderLayout.SOUTH);
-    composeContent = new StudioPanel(new BorderLayout(0, gap));
-    composeContent.setOpaque(false);
-    turnNote.setName("agentTurnNote");
-    composeContent.add(busyBar, BorderLayout.NORTH);
-    composeContent.add(compose, BorderLayout.CENTER);
-
+  private void mountAgentContent(int gap) {
     var content = new StudioPanel(new BorderLayout(0, gap));
     content.setOpaque(false);
     content.add(Ui.stack(gap, connectionDetails, pendingReview), BorderLayout.NORTH);
@@ -572,6 +612,9 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
                 scheduleRefresh();
               }
             });
+  }
+
+  private void startPresentation(Supplier<AgentDiscovery.Result> discover) {
     if (demo) {
       discoveryText.setText("Recorded Claude Agent session");
       locationText.setText("Read-only demo. No commands run.");
@@ -586,7 +629,6 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     } else {
       discover(discover);
     }
-    refresh();
   }
 
   private Path site() {
@@ -705,9 +747,20 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     details.setOpaque(false);
     details.setVisible(false);
     form.full(details);
+    bindSetupCommand(scaffold, command, choose, feedback, details, connect);
+    return scaffold;
+  }
+
+  private void bindSetupCommand(
+      DialogScaffold scaffold,
+      JTextField command,
+      JButton choose,
+      Prose feedback,
+      JPanel details,
+      Consumer<AgentDiscovery.Found> connect) {
     var connectButton = scaffold.primary("Connect agent");
     connectButton.setActionCommand("agent.configure");
-    var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+    var cancelled = new AtomicBoolean();
     scaffold.onDismiss(() -> cancelled.set(true));
     connectButton.setName("agentConnect");
     connectButton.addActionListener(event -> {
@@ -765,7 +818,6 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             });
           });
     });
-    return scaffold;
   }
 
   private static void setupError(JTextField command, Prose feedback, String error) {
@@ -944,86 +996,95 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     policy
         .thenCompose(ready -> connect.start(found, ready, this::requestPermission))
         .whenComplete((opened, failure) ->
-            SwingUtilities.invokeLater(() -> {
-              if (disposed || epoch != generation) {
-                if (opened != null) opened.close();
-                return;
-              }
-              if (failure != null) {
-                starting = false;
-                connectionFailed(failure);
-                return;
-              }
-              client = opened;
-              opened
-                  .exit()
-                  .thenAccept(exit ->
-                      edt(() -> {
-                        if (client == opened) {
-                          client = null;
-                          unsubscribe.run();
-                          unsubscribe = () -> {};
-                          starting = working = saving = false;
-                          session = null;
-                          cancelPermissions();
-                          showProblem(
-                              agentProblem,
-                              "The agent stopped.",
-                              "Exit status " + exit.code() + "\n" + exit.said(),
-                              "Connect agent",
-                              "agent.start",
-                              () -> actions.run("agent.start"));
-                          if (!exit.said().isEmpty())
-                            append("\nAgent diagnostics\n" + AgentSaid.code(exit.said()));
-                          refresh();
-                        }
-                        var turn = activeTurn;
-                        if (turn != null && turn.owner == opened) finishTurn(turn);
-                      }));
-              try {
-                unsubscribe =
-                    opened.subscribe(update ->
-                        edt(() -> {
-                          if (client == opened) update(update);
-                        }));
-              } catch (RuntimeException failureToSubscribe) {
-                connectionFailed(failureToSubscribe);
-                return;
-              }
-              opened
-                  .initialize()
-                  .thenCompose(ignored -> opened.newSession())
-                  .thenCompose(
-                      created -> opened.setMode(created, "default").thenApply(ignored -> created))
-                  .whenComplete((created, error) ->
-                      edt(() -> {
-                        if (client != opened || epoch != generation) return;
-                        starting = false;
-                        if (error != null) connectionFailed(error);
-                        else {
-                          // Rows of an earlier session are still on the pane,
-                          // and this agent process knows nothing of them. The
-                          // line goes in before the session is taken, so nothing
-                          // of the new one can come above it.
-                          if (thread.divide(NEW_CONVERSATION))
-                            append("\n" + NEW_CONVERSATION + "\n");
-                          session = created;
-                          sessionEngine = policy.join().engine();
-                          sessionSecrets = policy.join().secrets();
-                          serversChanged = false;
-                          engineNoted = false;
-                          if (policy.join().engineShut()) {
-                            thread.note("agentEngineShut", ENGINE_SHUT);
-                            append("\n" + ENGINE_SHUT + "\n");
-                          }
-                          textRole = "";
-                          ignoredFiles.thenAccept(files -> edt(() -> noteIgnored(opened, files)));
-                          stateText.setText("Ready");
-                          refresh();
-                          render(composer::requestFocusInWindow);
-                        }
-                      }));
-            }));
+            SwingUtilities.invokeLater(
+                () -> connectSession(epoch, policy, ignoredFiles, opened, failure)));
+  }
+
+  private void connectSession(
+      long epoch,
+      CompletableFuture<AgentPolicy> policy,
+      CompletableFuture<List<Path>> ignoredFiles,
+      AgentClient opened,
+      Throwable failure) {
+    if (disposed || epoch != generation) {
+      if (opened != null) opened.close();
+      return;
+    }
+    if (failure != null) {
+      starting = false;
+      connectionFailed(failure);
+      return;
+    }
+    client = opened;
+    opened.exit().thenAccept(exit -> edt(() -> agentExited(opened, exit)));
+    try {
+      unsubscribe =
+          opened.subscribe(update ->
+              edt(() -> {
+                if (client == opened) update(update);
+              }));
+    } catch (RuntimeException failureToSubscribe) {
+      connectionFailed(failureToSubscribe);
+      return;
+    }
+    opened
+        .initialize()
+        .thenCompose(ignored -> opened.newSession())
+        .thenCompose(created -> opened.setMode(created, "default").thenApply(ignored -> created))
+        .whenComplete((created, error) ->
+            edt(() -> sessionReady(epoch, policy, ignoredFiles, opened, created, error)));
+  }
+
+  private void agentExited(AgentClient opened, AgentClient.Exit exit) {
+    if (client == opened) {
+      client = null;
+      unsubscribe.run();
+      unsubscribe = () -> {};
+      starting = working = saving = false;
+      session = null;
+      cancelPermissions();
+      showProblem(
+          agentProblem,
+          "The agent stopped.",
+          "Exit status " + exit.code() + "\n" + exit.said(),
+          "Connect agent",
+          "agent.start",
+          () -> actions.run("agent.start"));
+      if (!exit.said().isEmpty()) append("\nAgent diagnostics\n" + AgentSaid.code(exit.said()));
+      refresh();
+    }
+    var turn = activeTurn;
+    if (turn != null && turn.owner == opened) finishTurn(turn);
+  }
+
+  private void sessionReady(
+      long epoch,
+      CompletableFuture<AgentPolicy> policy,
+      CompletableFuture<List<Path>> ignoredFiles,
+      AgentClient opened,
+      Session created,
+      Throwable error) {
+    if (client != opened || epoch != generation) return;
+    starting = false;
+    if (error != null) connectionFailed(error);
+    else {
+      // Insert the divider before publishing the session so its first message appears below it.
+      if (thread.divide(NEW_CONVERSATION)) append("\n" + NEW_CONVERSATION + "\n");
+      session = created;
+      sessionEngine = policy.join().engine();
+      sessionSecrets = policy.join().secrets();
+      serversChanged = false;
+      engineNoted = false;
+      if (policy.join().engineShut()) {
+        thread.note("agentEngineShut", ENGINE_SHUT);
+        append("\n" + ENGINE_SHUT + "\n");
+      }
+      textRole = "";
+      ignoredFiles.thenAccept(files -> edt(() -> noteIgnored(opened, files)));
+      stateText.setText("Ready");
+      refresh();
+      render(composer::requestFocusInWindow);
+    }
   }
 
   /// Where the panel reads the engine the window checks the site with, as a session starts.
@@ -1134,6 +1195,14 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     presentationChanged();
   }
 
+  private record OutgoingMessage(
+      long epoch,
+      String message,
+      Origin origin,
+      Annotation attachment,
+      String subject,
+      AgentClient owner) {}
+
   private void send(String message, Origin origin) {
     if (saving) return;
     long epoch = generation;
@@ -1149,9 +1218,16 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     saving = true;
     stateText.setText("Saving design files…");
     refresh();
-    // The servers files the session was told to refuse are the ones Studio knew as it started. A
-    // file chosen since, in the Servers window or by a command, is not refused to it, so no turn
-    // goes to that session. They are read off the event thread while the tabs are saved.
+    var outgoing = new OutgoingMessage(epoch, message, origin, attachment, subject, opened);
+    var unchanged = checkSessionServers();
+    saveTabs.save(
+        () -> unchanged.thenAccept(fine -> edt(() -> prepareTurn(outgoing, fine))),
+        reason -> edt(() -> saveForTurnFailed(epoch, message, origin, reason)));
+  }
+
+  private CompletableFuture<Boolean> checkSessionServers() {
+    // The agent only knows which server files to refuse from the start of its session.
+    // Compare off the EDT while the tabs save, before handing it a turn.
     var known = secrets;
     var told = sessionSecrets;
     var unchanged = new CompletableFuture<Boolean>();
@@ -1167,128 +1243,135 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             unchanged.complete(true);
           }
         });
-    saveTabs.save(
-        () ->
-            unchanged.thenAccept(fine ->
-                edt(() -> {
-                  if (disposed || epoch != generation || session == null) return;
-                  if (!fine) {
-                    saving = false;
-                    serversChanged(origin);
-                    refresh();
-                    return;
-                  }
-                  stateText.setText("Taking a checkpoint…");
-                  var preparation =
-                      proposals == null
-                          ? CompletableFuture.<ProposalController.AgentTurn>completedFuture(null)
-                          : proposals.prepareAgentTurn();
-                  preparation.whenComplete((checkpoint, failure) ->
-                      SwingUtilities.invokeLater(() -> {
-                        if (disposed || epoch != generation || client != opened) {
-                          if (checkpoint != null) proposals.finishAgentTurn(checkpoint);
-                          return;
-                        }
-                        if (failure != null) {
-                          saving = false;
-                          sendFailed(epoch, message, origin, "save a checkpoint", failure);
-                          refresh();
-                          return;
-                        }
-                        var turn = new Turn(opened, checkpoint);
-                        activeTurn = turn;
-                        CompletableFuture.supplyAsync(
-                                () -> {
-                                  try {
-                                    return AgentReceipts.begin(site);
-                                  } catch (IOException problem) {
-                                    throw new CompletionException(problem);
-                                  }
-                                },
-                                receiptWorker)
-                            .whenComplete((receipts, problem) ->
-                                edt(() -> {
-                                  if (activeTurn != turn || turn.finishing) return;
-                                  if (problem != null) {
-                                    sendFailed(
-                                        epoch,
-                                        message,
-                                        origin,
-                                        "check for existing receipts",
-                                        problem);
-                                    finishTurn(turn);
-                                    return;
-                                  }
-                                  turn.receipts = receipts;
-                                  if (epoch != generation || client != opened) {
-                                    finishTurn(turn);
-                                    return;
-                                  }
-                                  saving = false;
-                                  working = true;
-                                  turnActivity = "Waiting for the agent";
-                                  cancelling = false;
-                                  user(message);
-                                  if (attachment != null)
-                                    thread.attachment(annotationLabel(attachment));
-                                  stateText.setText("Working…");
-                                  receiptTimer.start();
-                                  CompletableFuture<PromptResult> prompt;
-                                  try {
-                                    var blocks =
-                                        attachment == null
-                                            ? List.of(subject, message)
-                                            : List.of(
-                                                subject,
-                                                AnnotationsPanel.copyText(attachment),
-                                                message);
-                                    prompt = opened.prompt(session, blocks);
-                                  } catch (RuntimeException error) {
-                                    sendFailed(epoch, message, origin, null, error);
-                                    finishTurn(turn);
-                                    return;
-                                  }
-                                  prompt.whenComplete((result, error) ->
-                                      edt(() -> {
-                                        if (activeTurn != turn
-                                            || turn.finishing
-                                            || client != opened) return;
-                                        if (error != null) {
-                                          var cause = rootCause(error);
-                                          if (needsLogin(cause)) connectionFailed(cause);
-                                          else
-                                            showProblem(
-                                                agentProblem,
-                                                "The agent couldn't finish this turn.",
-                                                cause.toString(),
-                                                null,
-                                                null,
-                                                null);
-                                        } else if (cancelling
-                                            && "cancelled".equals(result.stopReason()))
-                                          actions.status("Agent turn stopped.");
-                                        stateText.setText("Ready");
-                                        finishTurn(turn);
-                                      }));
-                                  if (origin == Origin.COMPOSER) {
-                                    attached = null;
-                                    clearComposer(message);
-                                  }
-                                  refresh();
-                                }));
-                      }));
-                })),
-        reason ->
-            edt(() -> {
-              if (disposed || epoch != generation) return;
-              saving = false;
-              if (session != null) {
-                sendNotice.setText(reason + " Studio didn’t send your message.");
-                retryOrigin = origin;
-                retryMessage = origin == Origin.COMPOSER ? this::send : () -> send(message, origin);
+    return unchanged;
+  }
+
+  private void saveForTurnFailed(long epoch, String message, Origin origin, String reason) {
+    if (disposed || epoch != generation) return;
+    saving = false;
+    if (session != null) {
+      sendNotice.setText(reason + " Studio didn’t send your message.");
+      retryOrigin = origin;
+      retryMessage = origin == Origin.COMPOSER ? this::send : () -> send(message, origin);
+    }
+    refresh();
+  }
+
+  private void prepareTurn(OutgoingMessage outgoing, boolean serversUnchanged) {
+    if (disposed || outgoing.epoch() != generation || session == null) return;
+    if (!serversUnchanged) {
+      saving = false;
+      serversChanged(outgoing.origin());
+      refresh();
+      return;
+    }
+    stateText.setText("Taking a checkpoint…");
+    var preparation =
+        proposals == null
+            ? CompletableFuture.<ProposalController.AgentTurn>completedFuture(null)
+            : proposals.prepareAgentTurn();
+    preparation.whenComplete((checkpoint, failure) ->
+        SwingUtilities.invokeLater(() -> checkpointReady(outgoing, checkpoint, failure)));
+  }
+
+  private void checkpointReady(
+      OutgoingMessage outgoing, ProposalController.AgentTurn checkpoint, Throwable failure) {
+    // A checkpoint reserved before disconnect still needs to be released by its original turn.
+    if (disposed || outgoing.epoch() != generation || client != outgoing.owner()) {
+      if (checkpoint != null) proposals.finishAgentTurn(checkpoint);
+      return;
+    }
+    if (failure != null) {
+      saving = false;
+      sendFailed(
+          outgoing.epoch(), outgoing.message(), outgoing.origin(), "save a checkpoint", failure);
+      refresh();
+      return;
+    }
+    var turn = new Turn(outgoing.owner(), checkpoint);
+    activeTurn = turn;
+    CompletableFuture.supplyAsync(
+            () -> {
+              try {
+                return AgentReceipts.begin(site);
+              } catch (IOException problem) {
+                throw new CompletionException(problem);
               }
-              refresh();
-            }));
+            },
+            receiptWorker)
+        .whenComplete(
+            (receipts, problem) -> edt(() -> receiptsReady(outgoing, turn, receipts, problem)));
+  }
+
+  private void receiptsReady(
+      OutgoingMessage outgoing, Turn turn, AgentReceipts receipts, Throwable problem) {
+    if (activeTurn != turn || turn.finishing) return;
+    if (problem != null) {
+      sendFailed(
+          outgoing.epoch(),
+          outgoing.message(),
+          outgoing.origin(),
+          "check for existing receipts",
+          problem);
+      finishTurn(turn);
+      return;
+    }
+    turn.receipts = receipts;
+    if (outgoing.epoch() != generation || client != outgoing.owner()) {
+      finishTurn(turn);
+      return;
+    }
+    promptAgent(outgoing, turn);
+  }
+
+  private void promptAgent(OutgoingMessage outgoing, Turn turn) {
+    saving = false;
+    working = true;
+    turnActivity = "Waiting for the agent";
+    cancelling = false;
+    var message = outgoing.message();
+    var attachment = outgoing.attachment();
+    user(message);
+    if (attachment != null) thread.attachment(annotationLabel(attachment));
+    stateText.setText("Working…");
+    receiptTimer.start();
+    CompletableFuture<PromptResult> prompt;
+    try {
+      var blocks =
+          attachment == null
+              ? List.of(outgoing.subject(), message)
+              : List.of(outgoing.subject(), AnnotationsPanel.copyText(attachment), message);
+      prompt = outgoing.owner().prompt(session, blocks);
+    } catch (RuntimeException error) {
+      sendFailed(outgoing.epoch(), message, outgoing.origin(), null, error);
+      finishTurn(turn);
+      return;
+    }
+    prompt.whenComplete((result, error) -> edt(() -> promptFinished(turn, result, error)));
+    if (outgoing.origin() == Origin.COMPOSER) {
+      attached = null;
+      clearComposer(message);
+    }
+    refresh();
+  }
+
+  private void promptFinished(Turn turn, PromptResult result, Throwable error) {
+    if (activeTurn != turn || turn.finishing || client != turn.owner) return;
+    if (error != null) {
+      var cause = rootCause(error);
+      if (needsLogin(cause)) connectionFailed(cause);
+      else
+        showProblem(
+            agentProblem,
+            "The agent couldn't finish this turn.",
+            cause.toString(),
+            null,
+            null,
+            null);
+    } else if (cancelling && "cancelled".equals(result.stopReason()))
+      actions.status("Agent turn stopped.");
+    stateText.setText("Ready");
+    finishTurn(turn);
   }
 
   private void pollReceipts() {
@@ -1495,6 +1578,18 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
 
   private void renderPermission() {
     permissions.removeAll();
+    releaseAnsweredPermission();
+    buttons.remove("agent.allow");
+    buttons.remove("agent.reject");
+    if (waiting.isEmpty()) {
+      pinned = null;
+      permissions.setVisible(false);
+    } else installPermissionCard(waiting.getFirst());
+    permissions.revalidate();
+    permissions.repaint();
+  }
+
+  private void releaseAnsweredPermission() {
     if (pendingRow != null) {
       pendingRow.decision.removeAll();
       if (waiting.isEmpty() || waiting.getFirst() != carded) {
@@ -1510,275 +1605,306 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         holdTicket++;
       }
     }
-    buttons.remove("agent.allow");
-    buttons.remove("agent.reject");
-    if (!waiting.isEmpty()) {
-      var pending = waiting.getFirst();
-      var request = pending.request();
-      if (pending != carded) {
-        // The request's own account of the call is merged into the row once, and the row is then
-        // held as it is: the card is drawn from it, and what the agent sends afterwards changes
-        // neither until the builder asks to see it.
-        pendingRow = thread.callFor(request.tool());
-        pendingRow.hold();
-        carded = pending;
-        // A request new to the card cannot be allowed before it has been on the screen long
-        // enough to read: the first one, and one that takes the place of another just answered,
-        // where a press meant for the one before would otherwise land.
-        changedShown = false;
-        holdAllow();
-      }
-      var call = pendingRow;
-      // Everything the card says of the call is read from the row's fields: what kind of call it
-      // is, the exact command or file, and the lines written. It is the agent's account. Studio
-      // cannot check that the agent will run this and nothing else, and the card says so.
-      var asked = AgentToolText.asked(call.fields, site, request.network());
-      int gap = StudioTheme.px("space-6");
-      int inset = StudioTheme.px("space-8");
-      var parts = new java.util.ArrayList<java.awt.Component>();
-      var heading = Ui.title("Permission requested · " + asked.kind().card());
-      heading.setName("agentPermissionTitle");
-      parts.add(heading);
-      if (unseen) {
-        var again =
-            note(
-                "The agent changed this request after asking. This is what it asked first, and it"
-                    + " can no longer be allowed.",
-                "text-primary");
-        again.setName("agentPermissionChanged");
-        parts.add(again);
-        var show = Buttons.secondary("Show the changed request", Buttons.Height.COMPACT);
-        show.setName("agentPermissionShowChange");
-        show.setDefaultCapable(false);
-        show.addActionListener(event -> {
-          if (!waiting.isEmpty() && waiting.getFirst() == pending) showChangedRequest();
-        });
-        parts.add(Ui.row(0, show));
-      } else if (allowHeld && changedShown) {
-        var read =
-            note("This is the changed request. Read it before you allow it.", "text-primary");
-        read.setName("agentPermissionChanged");
-        parts.add(read);
-      }
-      boolean runs = asked.kind() == AgentToolText.Kind.TERMINAL;
-      // What is to be allowed: the command, or every file the call names. Several files are
-      // counted in the line over them, which is Studio's, and each has a line of its own.
-      var exact = exactText(asked);
-      if (!exact.isEmpty()) {
-        var says = note(asked.says(), "text-primary");
-        says.setName("agentPermissionSays");
-        parts.add(says);
-        var command =
-            new CodeScroll(
-                "agentPermissionCommand",
-                runs ? "Command to allow" : "What to allow",
-                runs ? 8 : Math.max(8, asked.files().size() + 1));
-        command.setText(exact);
-        parts.add(command);
-      } else {
-        // Nothing stands in for a command the agent did not give: not its title, which is free
-        // text, and not a guess.
-        var unsaid = note(asked.unsaid(), "text-primary");
-        unsaid.setName("agentPermissionUnsaid");
-        parts.add(unsaid);
-      }
-      if (!asked.places().isEmpty()) {
-        var differ = note("The agent names different files for this request:", "text-primary");
-        differ.setName("agentPermissionPlacesDiffer");
-        parts.add(differ);
-        var places = new CodeScroll("agentPermissionPlaces", "Files the request names", 6);
-        var lines = new StringBuilder();
-        for (var place : asked.places())
-          lines.append(lines.isEmpty() ? "" : "\n").append(place.codeLine(AgentLimits.TITLE));
-        places.setText(lines.toString());
-        parts.add(places);
-      }
-      if (!asked.changes().isEmpty()) {
-        if (runs) {
-          // A command that also writes files: every one of them is named here, by Studio.
-          var also =
-              note(
-                  asked.files().size() == 1
-                      ? "The agent says it will also write 1 file:"
-                      : "The agent says it will also write " + asked.files().size() + " files:",
-                  "text-primary");
-          also.setName("agentPermissionAlso");
-          parts.add(also);
-          var files =
-              new CodeScroll("agentPermissionFiles", "Files the agent says it will write", 21);
-          files.setText(fileLines(asked.files()));
-          parts.add(files);
-        }
-        // Each write is under its own file, whatever the request is headed with.
-        var content =
-            thread.writes("agentPermissionContent", "Lines the agent says it will write", 8, 5);
-        var written = asked.changes();
-        // The lines are compared off the event thread. Until they are here each block shows where
-        // the new text starts and ends, and the request can be answered all the while.
-        Runnable[] fill = new Runnable[1];
-        fill[0] =
-            () -> {
-              boolean first = content.isEmpty();
-              if (!first && !content.isDisplayable() && content.getParent() == null) return;
-              content.set(written, fill[0]);
-              if (!first) {
-                permissions.revalidate();
-                changed.run();
-              }
-            };
-        fill[0].run();
-        parts.add(content);
-      }
-      if (asked.moreContent() > 0) {
-        var more =
-            note(
-                String.format(
-                    "The agent sent %,d more parts of content with this request. Studio does not"
-                        + " show them.",
-                    asked.moreContent()),
-                "text-primary");
-        more.setName("agentPermissionMoreContent");
-        parts.add(more);
-      }
-      if (!asked.described().isBlank()) {
-        parts.add(note("The agent describes this as:", "text-primary"));
-        var described = new CodeScroll("agentPermissionDescribed", "The agent’s description", 3);
-        described.setText(asked.described().codeLine(200));
-        parts.add(AgentThread.agents(described));
-      }
-      if (request.network()) {
-        // Claude Code asks this of a command in its sandbox that tries to reach a host. The host
-        // in the request is the agent's word, so the card says what kind of request it is.
-        var network = note(NETWORK, "text-primary");
-        network.setName("agentPermissionNetwork");
-        parts.add(network);
-      }
-      if (!asked.caution().isEmpty()) {
-        var caution = note(asked.caution(), "text-primary");
-        caution.setName("agentPermissionCaution");
-        parts.add(caution);
-      }
-      // Each choice is named by Studio for what its kind does. The agent's own label for it is
-      // never on the button, and is under the choices for whoever wants to read it.
-      boolean mayAllow = !unseen && !allowHeld;
-      var choices = new java.util.ArrayList<java.awt.Component>();
-      var labels = new StringBuilder();
-      boolean denies = false;
-      java.util.Optional<String> allowOnce = option(request, "agent.allow");
-      java.util.Optional<String> rejectOnce = option(request, "agent.reject");
-      // Deny first, then allow, then the others in the order they came.
-      var ordered = new java.util.ArrayList<PermissionOption>();
-      for (var first : List.of(rejectOnce, allowOnce))
-        first.ifPresent(id ->
-            ordered.add(
-                request.options().stream()
-                    .filter(item -> item.id().equals(id))
-                    .findFirst()
-                    .orElseThrow()));
-      for (var offered : request.options()) if (!ordered.contains(offered)) ordered.add(offered);
-      for (var offered : ordered) {
-        boolean deny = offered.kind().startsWith("reject");
-        denies |= deny;
-        JButton choice;
-        if (rejectOnce.isPresent() && offered.id().equals(rejectOnce.get()))
-          choice = button("agent.reject", choiceName("reject_once"), "agentReject");
-        else if (allowOnce.isPresent() && offered.id().equals(allowOnce.get()))
-          choice = button("agent.allow", choiceName("allow_once"), "agentAllow");
-        else {
-          choice = Buttons.secondary(choiceName(offered.kind()), Buttons.Height.COMPACT);
-          choice.setName("agentChoice:" + choices.size());
-          choice.setDefaultCapable(false);
-          choice.addActionListener(e -> {
-            if (!waiting.isEmpty() && waiting.getFirst() == pending) answer(pending, offered.id());
-          });
-        }
-        // Only a denial stays live while a changed request is unread.
-        if (!deny) choice.setEnabled(mayAllow);
-        if (!offered.name().isBlank())
-          labels
-              .append(labels.isEmpty() ? "" : "\n")
-              .append(choiceName(offered.kind()))
-              .append(": ")
-              .append(offered.name().codeLine(AgentLimits.OPTION_LABEL));
-        choices.add(choice);
-      }
-      if (!denies) {
-        // A request can always be turned down, whatever the agent offered.
-        var deny = Buttons.secondary("Deny", Buttons.Height.COMPACT);
-        deny.setName("agentDeny");
-        deny.setDefaultCapable(false);
-        deny.addActionListener(e -> {
-          if (!waiting.isEmpty() && waiting.getFirst() == pending) deny(pending);
-        });
-        choices.addFirst(deny);
-      }
-      for (var choice : choices) {
-        var button = (JButton) choice;
-        // Even a look and feel that maps Enter on a focused button cannot approve a tool.
-        button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "none");
-        button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0, true), "none");
-      }
-      var optionList =
-          new org.assemblyengine.studio.ui.WrapRow(
-              StudioTheme.px("space-4"), choices.toArray(java.awt.Component[]::new));
-      optionList.setName("agentPermissionChoices");
-      // What comes after the choices is under them, and the choices stay in view over a request
-      // that is taller than its space.
-      var after = new java.util.ArrayList<java.awt.Component>();
-      if (request.onlyPermanent()) {
-        var permanent = note(ONLY_PERMANENT, "text-primary");
-        permanent.setName("agentPermissionPermanentOnly");
-        after.add(permanent);
-      }
-      if (request.moreOptions() > 0) {
-        var more =
-            note(
-                String.format(
-                    "The agent sent %,d more choices than Studio offers.", request.moreOptions()),
-                "text-primary");
-        more.setName("agentPermissionMoreChoices");
-        after.add(more);
-      }
-      if (!labels.isEmpty()) {
-        var said = new CodeScroll("agentChoiceLabels", "The agent’s labels for the choices", 6);
-        said.setText(labels.toString());
-        var disclosure =
-            new org.assemblyengine.studio.ui.Disclosure(
-                "The agent’s labels",
-                "agentChoiceLabelsToggle",
-                AgentThread.agents(said),
-                shown -> {
-                  permissions.revalidate();
-                  if (pendingRow != null) pendingRow.revalidate();
-                });
-        after.add(disclosure);
-      }
-      var card =
-          new PinnedFoot(
-              Ui.column(gap, parts.toArray(java.awt.Component[]::new)),
-              optionList,
-              after.isEmpty() ? null : Ui.column(gap, after.toArray(java.awt.Component[]::new)),
-              gap,
-              inset,
-              "warning-bg");
-      pinned = card;
-      permissions
-          .getAccessibleContext()
-          .setAccessibleDescription(exact.isEmpty() ? asked.unsaid() : asked.says() + " " + exact);
-      permissions.add(card, BorderLayout.CENTER);
-      permissions.setVisible(true);
-      call.decision.add(permissions);
-      call.status();
-      call.revalidate();
-      var root = SwingUtilities.getRootPane(this);
-      if (root != null) root.setDefaultButton(null);
-      call.refreshDetails();
-    } else {
-      pinned = null;
-      permissions.setVisible(false);
+  }
+
+  private void installPermissionCard(PendingPermission pending) {
+    var request = pending.request();
+    holdPermissionRow(pending, request);
+    var call = pendingRow;
+    // The card describes the agent's account of the call. It does not verify what the agent runs.
+    var asked = AgentToolText.asked(call.fields, site, request.network());
+    int gap = StudioTheme.px("space-6");
+    int inset = StudioTheme.px("space-8");
+    var parts = new ArrayList<Component>();
+    var heading = Ui.title("Permission requested · " + asked.kind().card());
+    heading.setName("agentPermissionTitle");
+    parts.add(heading);
+    addPermissionChangeNotice(parts, pending);
+    boolean runs = asked.kind() == AgentToolText.Kind.TERMINAL;
+    var exact = exactText(asked);
+    addPermissionSubject(parts, asked, runs, exact);
+    addPermissionWrites(parts, asked, runs);
+    addPermissionContext(parts, request, asked);
+    var choices = permissionChoices(pending, request);
+    var after = permissionChoiceDetails(request, choices.labels());
+    var card =
+        new PinnedFoot(
+            Ui.column(gap, parts.toArray(Component[]::new)),
+            choices.row(),
+            after.isEmpty() ? null : Ui.column(gap, after.toArray(Component[]::new)),
+            gap,
+            inset,
+            "warning-bg");
+    pinned = card;
+    permissions
+        .getAccessibleContext()
+        .setAccessibleDescription(exact.isEmpty() ? asked.unsaid() : asked.says() + " " + exact);
+    permissions.add(card, BorderLayout.CENTER);
+    permissions.setVisible(true);
+    call.decision.add(permissions);
+    call.status();
+    call.revalidate();
+    var root = SwingUtilities.getRootPane(this);
+    if (root != null) root.setDefaultButton(null);
+    call.refreshDetails();
+  }
+
+  private void holdPermissionRow(PendingPermission pending, PermissionRequest request) {
+    if (pending != carded) {
+      // The request's own account of the call is merged into the row once, and the row is then
+      // held as it is: the card is drawn from it, and what the agent sends afterwards changes
+      // neither until the builder asks to see it.
+      pendingRow = thread.callFor(request.tool());
+      pendingRow.hold();
+      carded = pending;
+      // A request new to the card cannot be allowed before it has been on the screen long
+      // enough to read: the first one, and one that takes the place of another just answered,
+      // where a press meant for the one before would otherwise land.
+      changedShown = false;
+      holdAllow();
     }
-    permissions.revalidate();
-    permissions.repaint();
+  }
+
+  private void addPermissionChangeNotice(List<Component> parts, PendingPermission pending) {
+    if (unseen) {
+      var again =
+          note(
+              "The agent changed this request after asking. This is what it asked first, and it"
+                  + " can no longer be allowed.",
+              "text-primary");
+      again.setName("agentPermissionChanged");
+      parts.add(again);
+      var show = Buttons.secondary("Show the changed request", Buttons.Height.COMPACT);
+      show.setName("agentPermissionShowChange");
+      show.setDefaultCapable(false);
+      show.addActionListener(event -> {
+        if (!waiting.isEmpty() && waiting.getFirst() == pending) showChangedRequest();
+      });
+      parts.add(Ui.row(0, show));
+    } else if (allowHeld && changedShown) {
+      var read = note("This is the changed request. Read it before you allow it.", "text-primary");
+      read.setName("agentPermissionChanged");
+      parts.add(read);
+    }
+  }
+
+  private static void addPermissionSubject(
+      List<Component> parts, AgentToolText.Asked asked, boolean runs, String exact) {
+    if (!exact.isEmpty()) {
+      var says = note(asked.says(), "text-primary");
+      says.setName("agentPermissionSays");
+      parts.add(says);
+      var command =
+          new CodeScroll(
+              "agentPermissionCommand",
+              runs ? "Command to allow" : "What to allow",
+              runs ? 8 : Math.max(8, asked.files().size() + 1));
+      command.setText(exact);
+      parts.add(command);
+    } else {
+      // Nothing stands in for a command the agent did not give: not its title, which is free
+      // text, and not a guess.
+      var unsaid = note(asked.unsaid(), "text-primary");
+      unsaid.setName("agentPermissionUnsaid");
+      parts.add(unsaid);
+    }
+    if (!asked.places().isEmpty()) {
+      var differ = note("The agent names different files for this request:", "text-primary");
+      differ.setName("agentPermissionPlacesDiffer");
+      parts.add(differ);
+      var places = new CodeScroll("agentPermissionPlaces", "Files the request names", 6);
+      var lines = new StringBuilder();
+      for (var place : asked.places())
+        lines.append(lines.isEmpty() ? "" : "\n").append(place.codeLine(AgentLimits.TITLE));
+      places.setText(lines.toString());
+      parts.add(places);
+    }
+  }
+
+  private void addPermissionWrites(List<Component> parts, AgentToolText.Asked asked, boolean runs) {
+    if (!asked.changes().isEmpty()) {
+      if (runs) {
+        // A command that also writes files: every one of them is named here, by Studio.
+        var also =
+            note(
+                asked.files().size() == 1
+                    ? "The agent says it will also write 1 file:"
+                    : "The agent says it will also write " + asked.files().size() + " files:",
+                "text-primary");
+        also.setName("agentPermissionAlso");
+        parts.add(also);
+        var files =
+            new CodeScroll("agentPermissionFiles", "Files the agent says it will write", 21);
+        files.setText(fileLines(asked.files()));
+        parts.add(files);
+      }
+      // Each write is under its own file, whatever the request is headed with.
+      var content =
+          thread.writes("agentPermissionContent", "Lines the agent says it will write", 8, 5);
+      var written = asked.changes();
+      // The lines are compared off the event thread. Until they are here each block shows where
+      // the new text starts and ends, and the request can be answered all the while.
+      Runnable[] fill = new Runnable[1];
+      fill[0] =
+          () -> {
+            boolean first = content.isEmpty();
+            if (!first && !content.isDisplayable() && content.getParent() == null) return;
+            content.set(written, fill[0]);
+            if (!first) {
+              permissions.revalidate();
+              changed.run();
+            }
+          };
+      fill[0].run();
+      parts.add(content);
+    }
+  }
+
+  private static void addPermissionContext(
+      List<Component> parts, PermissionRequest request, AgentToolText.Asked asked) {
+    if (asked.moreContent() > 0) {
+      var more =
+          note(
+              String.format(
+                  "The agent sent %,d more parts of content with this request. Studio does not"
+                      + " show them.",
+                  asked.moreContent()),
+              "text-primary");
+      more.setName("agentPermissionMoreContent");
+      parts.add(more);
+    }
+    if (!asked.described().isBlank()) {
+      parts.add(note("The agent describes this as:", "text-primary"));
+      var described = new CodeScroll("agentPermissionDescribed", "The agent’s description", 3);
+      described.setText(asked.described().codeLine(200));
+      parts.add(AgentThread.agents(described));
+    }
+    if (request.network()) {
+      // Claude Code asks this of a command in its sandbox that tries to reach a host. The host
+      // in the request is the agent's word, so the card says what kind of request it is.
+      var network = note(NETWORK, "text-primary");
+      network.setName("agentPermissionNetwork");
+      parts.add(network);
+    }
+    if (!asked.caution().isEmpty()) {
+      var caution = note(asked.caution(), "text-primary");
+      caution.setName("agentPermissionCaution");
+      parts.add(caution);
+    }
+  }
+
+  private record PermissionChoices(WrapRow row, String labels) {}
+
+  private PermissionChoices permissionChoices(
+      PendingPermission pending, PermissionRequest request) {
+    // Each choice is named by Studio for what its kind does. The agent's own label for it is
+    // never on the button, and is under the choices for whoever wants to read it.
+    boolean mayAllow = !unseen && !allowHeld;
+    var choices = new ArrayList<JButton>();
+    var labels = new StringBuilder();
+    boolean denies = false;
+    Optional<String> allowOnce = option(request, "agent.allow");
+    Optional<String> rejectOnce = option(request, "agent.reject");
+    var ordered = orderedPermissionOptions(request, rejectOnce, allowOnce);
+    for (var offered : ordered) {
+      boolean deny = offered.kind().startsWith("reject");
+      denies |= deny;
+      var choice = permissionOptionButton(pending, offered, choices.size(), rejectOnce, allowOnce);
+      // Only a denial stays live while a changed request is unread.
+      if (!deny) choice.setEnabled(mayAllow);
+      if (!offered.name().isBlank())
+        labels
+            .append(labels.isEmpty() ? "" : "\n")
+            .append(choiceName(offered.kind()))
+            .append(": ")
+            .append(offered.name().codeLine(AgentLimits.OPTION_LABEL));
+      choices.add(choice);
+    }
+    if (!denies) {
+      // A request can always be turned down, whatever the agent offered.
+      var deny = Buttons.secondary("Deny", Buttons.Height.COMPACT);
+      deny.setName("agentDeny");
+      deny.setDefaultCapable(false);
+      deny.addActionListener(e -> {
+        if (!waiting.isEmpty() && waiting.getFirst() == pending) deny(pending);
+      });
+      choices.addFirst(deny);
+    }
+    for (var button : choices) {
+      // Even a look and feel that maps Enter on a focused button cannot approve a tool.
+      button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "none");
+      button.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0, true), "none");
+    }
+    var optionList = new WrapRow(StudioTheme.px("space-4"), choices.toArray(Component[]::new));
+    optionList.setName("agentPermissionChoices");
+    return new PermissionChoices(optionList, labels.toString());
+  }
+
+  private JButton permissionOptionButton(
+      PendingPermission pending,
+      PermissionOption offered,
+      int position,
+      Optional<String> rejectOnce,
+      Optional<String> allowOnce) {
+    if (rejectOnce.isPresent() && offered.id().equals(rejectOnce.get()))
+      return button("agent.reject", choiceName("reject_once"), "agentReject");
+    if (allowOnce.isPresent() && offered.id().equals(allowOnce.get()))
+      return button("agent.allow", choiceName("allow_once"), "agentAllow");
+    var choice = Buttons.secondary(choiceName(offered.kind()), Buttons.Height.COMPACT);
+    choice.setName("agentChoice:" + position);
+    choice.setDefaultCapable(false);
+    choice.addActionListener(e -> {
+      if (!waiting.isEmpty() && waiting.getFirst() == pending) answer(pending, offered.id());
+    });
+    return choice;
+  }
+
+  private static List<PermissionOption> orderedPermissionOptions(
+      PermissionRequest request, Optional<String> rejectOnce, Optional<String> allowOnce) {
+    // Deny first, then allow, then the others in the order they came.
+    var ordered = new ArrayList<PermissionOption>();
+    for (var first : List.of(rejectOnce, allowOnce))
+      first.ifPresent(id ->
+          ordered.add(
+              request.options().stream()
+                  .filter(item -> item.id().equals(id))
+                  .findFirst()
+                  .orElseThrow()));
+    for (var offered : request.options()) if (!ordered.contains(offered)) ordered.add(offered);
+    return ordered;
+  }
+
+  private List<Component> permissionChoiceDetails(PermissionRequest request, String labels) {
+    var after = new ArrayList<Component>();
+    if (request.onlyPermanent()) {
+      var permanent = note(ONLY_PERMANENT, "text-primary");
+      permanent.setName("agentPermissionPermanentOnly");
+      after.add(permanent);
+    }
+    if (request.moreOptions() > 0) {
+      var more =
+          note(
+              String.format(
+                  "The agent sent %,d more choices than Studio offers.", request.moreOptions()),
+              "text-primary");
+      more.setName("agentPermissionMoreChoices");
+      after.add(more);
+    }
+    if (!labels.isEmpty()) {
+      var said = new CodeScroll("agentChoiceLabels", "The agent’s labels for the choices", 6);
+      said.setText(labels);
+      var disclosure =
+          new Disclosure(
+              "The agent’s labels",
+              "agentChoiceLabelsToggle",
+              AgentThread.agents(said),
+              shown -> {
+                permissions.revalidate();
+                if (pendingRow != null) pendingRow.revalidate();
+              });
+      after.add(disclosure);
+    }
+    return after;
   }
 
   /// The exact text of what a request asks to allow, in code mode: the command of a call that runs
@@ -1846,7 +1972,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
     };
   }
 
-  private static java.util.Optional<String> option(PermissionRequest request, String action) {
+  private static Optional<String> option(PermissionRequest request, String action) {
     var kind = action.equals("agent.allow") ? "allow_once" : "reject_once";
     return request.options().stream()
         .filter(item -> item.kind().equals(kind))
@@ -1940,61 +2066,69 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   void update(Update update) {
     // What a closed session, or one Studio never opened, still sends has no place here.
     if (!demo && (session == null || !session.id().equals(update.sessionId()))) return;
-    if (update instanceof TextUpdate text) {
-      var role =
-          switch (text.kind()) {
-            case "agent_message_chunk" -> "Agent";
-            // The builder's own messages are shown as they are sent and never come back from
-            // the agent. Words the agent sends marked as the builder's are the agent's.
-            case "user_message_chunk" -> AS_YOURS;
-            default -> "Agent thinking";
-          };
-      if (!textRole.equals(role)) append("\n" + role + "\n");
-      String speaker =
-          role.equals("Agent")
-              ? (demo ? "Claude Agent" : found == null ? role : found.name())
-              : role;
-      thread.text(speaker, text.text());
-      append(text.text().prosePart());
-      textRole = role;
-    } else if (update instanceof ToolUpdate tool) {
-      var updated = thread.call(tool.tool());
-      // An open request is not redrawn under the builder's hand. It says the agent changed it,
-      // and nothing can be allowed until the change has been shown and read.
-      if (updated != null
-          && updated == pendingRow
-          && !waiting.isEmpty()
-          && !unseen
-          && updated.changedWhileHeld()) {
-        var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
-        boolean focused = focus != null && SwingUtilities.isDescendingFrom(focus, permissions);
-        unseen = true;
-        allowHeld = false;
-        holdTicket++;
-        showPermission();
-        refresh();
-        if (focused) focusPermission();
-      }
-      turnActivity = "Using a tool";
-      if (working && waiting.isEmpty() && !cancelling) activity.setText(turnActivity);
-      var merged = updated != null ? updated.latest() : tool.tool().fields();
-      var title = AgentToolText.title(merged);
-      var command =
-          AgentToolText.command(merged)
-              ? AgentToolText.subject(merged, site).orElse(AgentSaid.nothing())
-              : AgentSaid.nothing();
-      append(
-          "\nTool · "
-              + toolName(tool.tool())
-              + " · "
-              + AgentToolText.status(merged)
-              + "\n"
-              + (title.isBlank() ? "Tool call" : title.code())
-              + "\n"
-              + (command.isBlank() || command.equals(title) ? "" : command.code() + "\n"));
-      textRole = "";
-    } else return;
+    if (update instanceof TextUpdate text) updateText(text);
+    else if (update instanceof ToolUpdate tool) updateTool(tool);
+    else return;
     presentationChanged();
+  }
+
+  private void updateText(TextUpdate text) {
+    var role =
+        switch (text.kind()) {
+          case "agent_message_chunk" -> "Agent";
+          // The builder's own messages are shown as they are sent and never come back from
+          // the agent. Words the agent sends marked as the builder's are the agent's.
+          case "user_message_chunk" -> AS_YOURS;
+          default -> "Agent thinking";
+        };
+    if (!textRole.equals(role)) append("\n" + role + "\n");
+    String speaker =
+        role.equals("Agent") ? (demo ? "Claude Agent" : found == null ? role : found.name()) : role;
+    thread.text(speaker, text.text());
+    append(text.text().prosePart());
+    textRole = role;
+  }
+
+  private void updateTool(ToolUpdate tool) {
+    var updated = thread.call(tool.tool());
+    updatePermissionForTool(updated);
+    turnActivity = "Using a tool";
+    if (working && waiting.isEmpty() && !cancelling) activity.setText(turnActivity);
+    var merged = updated != null ? updated.latest() : tool.tool().fields();
+    var title = AgentToolText.title(merged);
+    var command =
+        AgentToolText.command(merged)
+            ? AgentToolText.subject(merged, site).orElse(AgentSaid.nothing())
+            : AgentSaid.nothing();
+    append(
+        "\nTool · "
+            + toolName(tool.tool())
+            + " · "
+            + AgentToolText.status(merged)
+            + "\n"
+            + (title.isBlank() ? "Tool call" : title.code())
+            + "\n"
+            + (command.isBlank() || command.equals(title) ? "" : command.code() + "\n"));
+    textRole = "";
+  }
+
+  private void updatePermissionForTool(AgentThread.CallRow updated) {
+    // An open request is not redrawn under the builder's hand. It says the agent changed it,
+    // and nothing can be allowed until the change has been shown and read.
+    if (updated != null
+        && updated == pendingRow
+        && !waiting.isEmpty()
+        && !unseen
+        && updated.changedWhileHeld()) {
+      var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+      boolean focused = focus != null && SwingUtilities.isDescendingFrom(focus, permissions);
+      unseen = true;
+      allowHeld = false;
+      holdTicket++;
+      showPermission();
+      refresh();
+      if (focused) focusPermission();
+    }
   }
 
   /// The tool's name as the complete transcript writes it, in code mode.
@@ -2124,6 +2258,16 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
         focus != null && focus != cancel && SwingUtilities.isDescendingFrom(focus, composeContent);
     boolean wasCancelling = focus == cancel;
     updateTranscriptState();
+    refreshComposerControls();
+    refreshButtons();
+    cancel.setVisible(working || cancelling);
+    refreshComposerEditability();
+    if (working && waiting.isEmpty() && wasComposing) cancel.requestFocusInWindow();
+    else if (!working && wasCancelling && session != null) composer.requestFocusInWindow();
+    changed.run();
+  }
+
+  private void refreshComposerControls() {
     busyBar.setVisible(working);
     activity.setText(
         !waiting.isEmpty()
@@ -2143,13 +2287,18 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
                 ? "Attach annotation"
                 : "Choose annotation…");
     buttons.get("agent.send").setText(saving ? "Preparing…" : "Send message");
+  }
+
+  private void refreshButtons() {
     buttons.forEach((id, button) -> {
       var reason = unavailableReason(id);
       button.setEnabled(reason == null);
       button.setToolTipText(reason);
       button.getAccessibleContext().setAccessibleDescription(reason);
     });
-    cancel.setVisible(working || cancelling);
+  }
+
+  private void refreshComposerEditability() {
     composer.setEditable(!demo && !saving && !working && !disposed);
     composer.setEnabled(!working);
     composer
@@ -2162,9 +2311,6 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
                 ? "Wait for the turn to finish or stop it before sending another message."
                 : "Answer the permission request or stop the turn before sending another message."
             : null);
-    if (working && waiting.isEmpty() && wasComposing) cancel.requestFocusInWindow();
-    else if (!working && wasCancelling && session != null) composer.requestFocusInWindow();
-    changed.run();
   }
 
   private void clearComposer(String sent) {
@@ -2193,16 +2339,7 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
   private void updateTranscriptState() {
     boolean connected = session != null;
     boolean empty = !demo && !connected;
-    boolean sendFailed = retryMessage != null && connected;
-    sendNotice.setVisible(sendFailed);
-    retrySend.setVisible(sendFailed);
-    sendProblem.setVisible(sendFailed);
-    retrySend.setEnabled(
-        sendFailed
-            && !saving
-            && !working
-            && activeTurn == null
-            && (retryOrigin == Origin.REVIEW || !composer.getText().isBlank()));
+    refreshSendRetry(connected);
     transcriptCards.show(transcriptContent, empty ? "empty" : "messages");
     state.setVisible(starting || saving);
     location.setVisible(demo);
@@ -2215,6 +2352,23 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
             || agentProblem.isVisible());
     composeContent.setVisible(connected);
     showConnection(connected);
+    refreshEmptyState(empty);
+  }
+
+  private void refreshSendRetry(boolean connected) {
+    boolean sendFailed = retryMessage != null && connected;
+    sendNotice.setVisible(sendFailed);
+    retrySend.setVisible(sendFailed);
+    sendProblem.setVisible(sendFailed);
+    retrySend.setEnabled(
+        sendFailed
+            && !saving
+            && !working
+            && activeTurn == null
+            && (retryOrigin == Origin.REVIEW || !composer.getText().isBlank()));
+  }
+
+  private void refreshEmptyState(boolean empty) {
     // Once connected the empty state is not just hidden: its words are cleared too, so a screen
     // reader never reads "Agent found" beside a live session.
     emptyTitle.setText(
@@ -2233,6 +2387,10 @@ final class AgentPanel extends ToolWindow implements AutoCloseable, AgentHandoff
                     : found == null
                         ? "Set up an agent to work on design files."
                         : "Connect the agent Studio found. " + NOT_KEPT);
+    refreshEmptyStateActions(empty);
+  }
+
+  private void refreshEmptyStateActions(boolean empty) {
     emptyAgent.setText(found == null ? "Set up agent…" : "Connect " + found.name());
     emptyAgent.setVisible(empty && !starting && !discovering);
     emptyAgent.setToolTipText(found == null ? null : String.join(" ", found.command()));

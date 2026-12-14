@@ -658,31 +658,11 @@ public final class ToolSession implements AutoCloseable {
   public void addCell(Point point) {
     if (!available("place") || placement() == null) return;
     if (hostDraft != null && hostDraft.pickLevel()) {
-      if (pendingLevelPick != null) return;
-      var range = levelRange().orElse(null);
-      if (range == null && hostDraft.reach() != null && !levelCheckExpired) {
-        pendingLevelPick = point;
-        drawingError = null;
-        if (!checkingLevelRange()) startLevelCheck();
-        changed();
-        return;
-      }
-      levelCheck.stop();
-      if (range != null) levelCheckExpired = false;
-      submitLevelPick(point, range);
+      pickDraftLevel(point);
       return;
     }
     if (footprintLevelStep()) {
-      var reason = heightError(point.y());
-      if (reason == null) reason = levelError(point.y());
-      if (reason != null) {
-        drawingError(reason);
-        return;
-      }
-      pickedLevel = footprintLevel().at(point.y());
-      levelPick = point;
-      drawingError = null;
-      changed();
+      pickFootprintLevel(point);
       return;
     }
     if (redrawingBox()) {
@@ -697,6 +677,10 @@ public final class ToolSession implements AutoCloseable {
       setHeight(point.y(), true);
       return;
     }
+    appendCell(point);
+  }
+
+  private void appendCell(Point point) {
     if (drawing.size() >= placement().max()) {
       say("Remove a point before adding another.");
       return;
@@ -716,6 +700,34 @@ public final class ToolSession implements AutoCloseable {
         placement() instanceof ToolClient.Box && drawing.size() == 1
             ? "Place the opposite corner."
             : drawing.size() + (drawing.size() == 1 ? " point placed." : " points placed."));
+  }
+
+  private void pickFootprintLevel(Point point) {
+    var reason = heightError(point.y());
+    if (reason == null) reason = levelError(point.y());
+    if (reason != null) {
+      drawingError(reason);
+      return;
+    }
+    pickedLevel = footprintLevel().at(point.y());
+    levelPick = point;
+    drawingError = null;
+    changed();
+  }
+
+  private void pickDraftLevel(Point point) {
+    if (pendingLevelPick != null) return;
+    var range = levelRange().orElse(null);
+    if (range == null && hostDraft.reach() != null && !levelCheckExpired) {
+      pendingLevelPick = point;
+      drawingError = null;
+      if (!checkingLevelRange()) startLevelCheck();
+      changed();
+      return;
+    }
+    levelCheck.stop();
+    if (range != null) levelCheckExpired = false;
+    submitLevelPick(point, range);
   }
 
   public void setHeight(long y, boolean fixed) {
@@ -1474,43 +1486,7 @@ public final class ToolSession implements AutoCloseable {
       }
     }
     if (hostDraft != null) {
-      var level = footprintLevelStep() ? levelValue() : null;
-      if (level != null) {
-        String reason = LevelValidation.refusal(level, levelRange().orElse(null));
-        if (reason != null) {
-          drawingError(reason);
-          return;
-        }
-      }
-      var points = gesturePoints();
-      if (heightOnly() && points.equals(originalHeight)) {
-        endTool();
-        say("Drawing finished.");
-        return;
-      }
-      phase = Phase.APPLYING;
-      drawingError = null;
-      long owner = ownership;
-      var draft = hostDraft;
-      changed();
-      draft
-          .print()
-          .write(
-              points,
-              level,
-              reason ->
-                  onEdt(() -> {
-                    if (!owns(owner)) return;
-                    if (reason == null) {
-                      endTool();
-                      if (draft.heightPrint() != null)
-                        completedRedraw = new CompletedRedraw(draft, points);
-                      say("");
-                    } else {
-                      phase = Phase.ACTIVE;
-                      drawingError(reason);
-                    }
-                  }));
+      commitHostDraft();
       return;
     }
     if (placement() != null) {
@@ -1525,6 +1501,46 @@ public final class ToolSession implements AutoCloseable {
     commitWorker(List.of(), false);
   }
 
+  private void commitHostDraft() {
+    var level = footprintLevelStep() ? levelValue() : null;
+    if (level != null) {
+      String reason = LevelValidation.refusal(level, levelRange().orElse(null));
+      if (reason != null) {
+        drawingError(reason);
+        return;
+      }
+    }
+    var points = gesturePoints();
+    if (heightOnly() && points.equals(originalHeight)) {
+      endTool();
+      say("Drawing finished.");
+      return;
+    }
+    phase = Phase.APPLYING;
+    drawingError = null;
+    long owner = ownership;
+    var draft = hostDraft;
+    changed();
+    draft
+        .print()
+        .write(
+            points,
+            level,
+            reason ->
+                onEdt(() -> {
+                  if (!owns(owner)) return;
+                  if (reason == null) {
+                    endTool();
+                    if (draft.heightPrint() != null)
+                      completedRedraw = new CompletedRedraw(draft, points);
+                    say("");
+                  } else {
+                    phase = Phase.ACTIVE;
+                    drawingError(reason);
+                  }
+                }));
+  }
+
   private void commitWorker(List<Point> points, boolean retried) {
     phase = Phase.COMMITTING;
     long owner = ownership;
@@ -1536,28 +1552,7 @@ public final class ToolSession implements AutoCloseable {
         .whenComplete((edit, failure) ->
             onEdt(() -> {
               if (!owns(owner)) return;
-              if (failure != null) {
-                if (!points.isEmpty()) {
-                  session = null;
-                  refusedDrawing(failure, retried);
-                  return;
-                }
-                endTool();
-                tools.cancel(committing);
-                if (unwrap(failure) instanceof ServeError.ContentModified) say(EDIT_NOT_APPLIED);
-                else fail("The edit wasn’t saved to the design file.", failure, null);
-                return;
-              }
-              if (!Objects.equals(baseline, host.text(path))) {
-                if (!points.isEmpty()) {
-                  session = null;
-                  rebase(true);
-                  return;
-                }
-                endTool();
-                say(EDIT_NOT_APPLIED);
-                return;
-              }
+              if (!workerCommitReady(points, retried, committing, failure)) return;
               phase = Phase.APPLYING;
               session = null;
               handles = List.of();
@@ -1577,28 +1572,58 @@ public final class ToolSession implements AutoCloseable {
                 host.apply(
                     edit,
                     refusal ->
-                        onEdt(() -> {
-                          if (!owns(owner)) return;
-                          if (refusal != null && !points.isEmpty()) {
-                            if (!Objects.equals(baseline, host.text(path))) rebase(true);
-                            else {
-                              phase = Phase.ACTIVE;
-                              drawingError(refusal);
-                            }
-                            return;
-                          }
-                          if (refusal == null && !points.isEmpty())
-                            finished.accept(points, !Objects.equals(originalText, host.text(path)));
-                          endTool();
-                          if (refusal == null) say("");
-                          else problem(refusal, null, null);
-                        }));
+                        onEdt(() -> finishWorkerApply(owner, points, originalText, refusal)));
               } catch (RuntimeException failed) {
                 if (!owns(owner)) return;
                 endTool();
                 fail("Studio couldn’t save the edit to the design file.", failed, null);
               }
             }));
+  }
+
+  private void finishWorkerApply(
+      long owner, List<Point> points, String originalText, String refusal) {
+    if (!owns(owner)) return;
+    if (refusal != null && !points.isEmpty()) {
+      if (!Objects.equals(baseline, host.text(path))) rebase(true);
+      else {
+        phase = Phase.ACTIVE;
+        drawingError(refusal);
+      }
+      return;
+    }
+    if (refusal == null && !points.isEmpty())
+      finished.accept(points, !Objects.equals(originalText, host.text(path)));
+    endTool();
+    if (refusal == null) say("");
+    else problem(refusal, null, null);
+  }
+
+  private boolean workerCommitReady(
+      List<Point> points, boolean retried, String committing, Throwable failure) {
+    if (failure != null) {
+      if (!points.isEmpty()) {
+        session = null;
+        refusedDrawing(failure, retried);
+        return false;
+      }
+      endTool();
+      tools.cancel(committing);
+      if (unwrap(failure) instanceof ServeError.ContentModified) say(EDIT_NOT_APPLIED);
+      else fail("The edit wasn’t saved to the design file.", failure, null);
+      return false;
+    }
+    if (!Objects.equals(baseline, host.text(path))) {
+      if (!points.isEmpty()) {
+        session = null;
+        rebase(true);
+        return false;
+      }
+      endTool();
+      say(EDIT_NOT_APPLIED);
+      return false;
+    }
+    return true;
   }
 
   public void cancel() {
@@ -1762,24 +1787,18 @@ public final class ToolSession implements AutoCloseable {
 
   private void workerStopped(Map<String, Object> params, long arrived) {
     if (closed) return;
-    if (!(params.get("reason") instanceof String reason)
-        || !STOP_REASONS.contains(reason)
-        || !(params.get("sessions") instanceof List<?> sessions)
-        || sessions.stream().anyMatch(id -> !(id instanceof String))
-        || !(params.get("jobs") instanceof List<?> stoppedJobs)
-        || stoppedJobs.stream().anyMatch(id -> !(id instanceof String))) {
+    if (!validWorkerStop(params)) {
       problem(
           "Studio couldn’t tell whether the tool or job stopped.",
           "ae/worker/stopped: " + Json.encode(params),
           null);
       return;
     }
+    String reason = (String) params.get("reason");
+    var sessions = (List<?>) params.get("sessions");
+    var stoppedJobs = (List<?>) params.get("jobs");
     // Ids are per connection, so a stop read from another one says nothing about these.
-    boolean toolStopped =
-        arrived == toolGeneration
-            && ((phase == Phase.STARTING && hostDraft == null)
-                || phase == Phase.CANCELLING
-                || (session != null && sessions.contains(session)));
+    boolean toolStopped = workerToolStopped(arrived, sessions);
     boolean jobStopped =
         arrived == jobGeneration
             && (jobPhase == JobPhase.STARTING || (job != null && stoppedJobs.contains(job)));
@@ -1799,6 +1818,22 @@ public final class ToolSession implements AutoCloseable {
     if (jobStopped) endJob();
     if (toolStopped) problem("The tool stopped. The edit wasn’t saved.", reason, null);
     else if (jobStopped) problem("The job stopped.", reason, null);
+  }
+
+  private boolean workerToolStopped(long arrived, List<?> sessions) {
+    return arrived == toolGeneration
+        && ((phase == Phase.STARTING && hostDraft == null)
+            || phase == Phase.CANCELLING
+            || (session != null && sessions.contains(session)));
+  }
+
+  private static boolean validWorkerStop(Map<String, Object> params) {
+    return params.get("reason") instanceof String reason
+        && STOP_REASONS.contains(reason)
+        && params.get("sessions") instanceof List<?> sessions
+        && sessions.stream().allMatch(id -> id instanceof String)
+        && params.get("jobs") instanceof List<?> jobs
+        && jobs.stream().allMatch(id -> id instanceof String);
   }
 
   private void notificationFailure(Throwable failure) {
@@ -1934,10 +1969,10 @@ public final class ToolSession implements AutoCloseable {
     if (!endsTool && !endsJob) return;
     boolean tool = endsTool && toolActive();
     boolean job = endsJob && jobPhase != JobPhase.IDLE;
-    boolean hadNotice = endsTool && (notice != null || drawingError != null);
+    boolean hadNotice = endsTool && hasNotice();
     boolean hadResult = endsJob && jobResult != null;
     // The points are Studio's own, so they outlive the engine session, as when a worker stops.
-    boolean draft = tool && hostDraft == null && placement() != null && !drawing.isEmpty();
+    boolean draft = tool && hasWorkerDraft();
     connectionOwnership++;
     if (endsJob) {
       endJob();
@@ -1953,6 +1988,14 @@ public final class ToolSession implements AutoCloseable {
       if (tool || job) say(reason);
       else if (hadResult || hadNotice) changed();
     }
+  }
+
+  private boolean hasNotice() {
+    return notice != null || drawingError != null;
+  }
+
+  private boolean hasWorkerDraft() {
+    return hostDraft == null && placement() != null && !drawing.isEmpty();
   }
 
   /// Ends the engine session of a drawing but keeps its points, and offers to reopen it.

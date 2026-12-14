@@ -51,6 +51,30 @@ class SlicePaneControlsTest {
   }
 
   @Test
+  void firstTopLayerUsesTheWorkHeightWhenOutlinesArriveBeforeCells() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new SlicePane(ignored -> {}, ignored -> {});
+      try {
+        var outlines = new OutlineLayer();
+        outlines.siteBounds(OutlineFramingTest.SITE);
+        pane.outlines(outlines, () -> {});
+        outlines.use(OutlineFramingTest.fixtureDeclarations());
+        pane.outlinesChanged();
+        pane.enter(Mode.PLAN);
+        assertEquals(-60, pane.view().layerY());
+
+        // Once the builder moves the cut, late arrivals must leave it alone.
+        pane.view().setLayerY(-57);
+        pane.useSource(source());
+        assertEquals(-57, pane.view().layerY());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
   void resettingFiltersRestoresDefaultsIncludingTheLayerBelow() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);

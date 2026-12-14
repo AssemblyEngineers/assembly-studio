@@ -64,12 +64,8 @@ final class MeshBuilder {
   /// kept when it reaches within that depth of the ground of its own column, and for a wall of the
   /// ground of the lower of the two columns it stands between, so a cliff keeps its whole wall.
   ///
-  /// What a shell leaves out is seen through two kinds of opening, and both showed the canvas
-  /// behind the world. Where the terrain ends, at the edge of a snapshot or beside a chunk it does
-  /// not hold, its side is the cut through the ground, and a cave the cut goes through is an
-  /// opening in it, which a shell closes with caps ([#capQuads]). The mouth of a cave in the open
-  /// ground is the other, and a shell lays a dark floor under the tile for it ([#floorQuads]), as a
-  /// skin does.
+  /// Caps cover cave openings at the cut edge of the terrain. A floor under the tile backs cave
+  /// mouths that remain visible from above, for both the shell and the skin.
   static Built build(String key, SceneTile tile, AtlasBuilder atlas, Form form) {
     var quads = tile.quads();
     int[] slots = atlas.slots(tile.textures());
@@ -79,8 +75,7 @@ final class MeshBuilder {
     if (skin) {
       var skinned = skinQuads(quads, tile.tx(), tile.tz(), slots, atlas);
       keep = skinned.keep();
-      // A skin has the floor too. Its walls stand in bands whose ends do not all meet those of
-      // the walls beside them, and a pixel between two of them showed the canvas.
+      // The floor covers gaps where wall bands meet at different heights.
       added = skinned.walls().and(floorQuads(quads, tile.tx(), tile.tz()));
     } else if (form == Form.SHELL) {
       keep = shellQuads(quads, tile.tx(), tile.tz());
@@ -88,118 +83,143 @@ final class MeshBuilder {
           capQuads(quads, tile.tx(), tile.tz(), slots, atlas)
               .and(floorQuads(quads, tile.tx(), tile.tz()));
     }
-    int walls = added.count();
+    var writer = new MeshWriter(tile, atlas, slots, skin, selectedCount(quads, keep, added));
+    // The opaque prefix includes the generated walls, caps, and floor.
+    writer.writeTileQuads(keep, false);
+    writer.writeAddedQuads(added);
+    int opaque = writer.kept;
+    writer.writeTileQuads(keep, true);
+    return writer.finish(key, tile, opaque);
+  }
+
+  private static int selectedCount(SceneTile.Quads quads, boolean[] keep, Added added) {
     int capacity = quads.count();
     if (keep != null) {
-      capacity = walls;
+      capacity = added.count();
       for (boolean one : keep) if (one) capacity++;
     }
-    long originX = tile.tx() * VertexLayout.TILE_UNITS;
-    long originZ = tile.tz() * VertexLayout.TILE_UNITS;
-    ByteBuffer out =
-        ByteBuffer.allocateDirect(capacity * VertexLayout.BYTES_PER_QUAD)
-            .order(ByteOrder.LITTLE_ENDIAN);
-    int kept = 0;
-    int opaque = 0;
-    int dropped = 0;
-    long lowest = Long.MAX_VALUE;
-    long highest = Long.MIN_VALUE;
-    long minX = 0, maxX = VertexLayout.TILE_UNITS;
-    long minZ = 0, maxZ = VertexLayout.TILE_UNITS;
-    long[] x = new long[4];
-    long[] y = new long[4];
-    long[] z = new long[4];
-    // The opaque quads, the quads added to them, which are opaque, and then the translucent
-    // quads.
-    for (int phase = 0; phase < 3; phase++) {
-      if (phase == 2) opaque = kept;
-      boolean wall = phase == 1;
-      for (int at = 0; at < (wall ? walls : quads.count()); at++) {
-        // An added quad is drawn at the corners worked out for it, shaded and marked as the quad
-        // of the tile it is given, when it is given one.
-        int q = wall ? added.sources()[at] : at;
-        if (!wall) {
-          if ((quads.translucent(q) != 0) != (phase == 2)) continue;
-          if (keep != null && !keep[q]) continue;
-        }
-        boolean fits = true;
-        for (int k = 0; k < 4; k++) {
-          if (wall) {
-            x[k] = added.corners()[12 * at + 3 * k];
-            y[k] = added.corners()[12 * at + 3 * k + 1];
-            z[k] = added.corners()[12 * at + 3 * k + 2];
-          } else {
-            x[k] = quads.vertex(q, 5 * k) - originX;
-            y[k] = quads.vertex(q, 5 * k + 1);
-            z[k] = quads.vertex(q, 5 * k + 2) - originZ;
-          }
-          fits &= fits(x[k]) && fits(y[k]) && fits(z[k]);
-        }
-        if (!fits) {
+    return capacity;
+  }
+
+  /// Owns one tile's buffer and reuses the same corner arrays for every quad.
+  private static final class MeshWriter {
+    private final SceneTile.Quads quads;
+    private final AtlasBuilder atlas;
+    private final int[] slots;
+    private final boolean skin;
+    private final long originX, originZ;
+    private final ByteBuffer out;
+    private int kept, dropped;
+    private long lowest = Long.MAX_VALUE, highest = Long.MIN_VALUE;
+    private long minX = 0, maxX = VertexLayout.TILE_UNITS;
+    private long minZ = 0, maxZ = VertexLayout.TILE_UNITS;
+    private final long[] x = new long[4], y = new long[4], z = new long[4];
+
+    MeshWriter(SceneTile tile, AtlasBuilder atlas, int[] slots, boolean skin, int capacity) {
+      quads = tile.quads();
+      this.atlas = atlas;
+      this.slots = slots;
+      this.skin = skin;
+      originX = tile.tx() * VertexLayout.TILE_UNITS;
+      originZ = tile.tz() * VertexLayout.TILE_UNITS;
+      out =
+          ByteBuffer.allocateDirect(capacity * VertexLayout.BYTES_PER_QUAD)
+              .order(ByteOrder.LITTLE_ENDIAN);
+    }
+
+    void writeTileQuads(boolean[] keep, boolean translucent) {
+      for (int q = 0; q < quads.count(); q++) {
+        if ((quads.translucent(q) != 0) != translucent || (keep != null && !keep[q])) continue;
+        if (!corners(quads, q, originX, originZ, x, y, z)) {
           dropped++;
           continue;
         }
-        if (skin && !wall) widen(x, z);
-        // A block model can extend across a tile edge, and a distant skin can widen it.
-        minX = Math.min(minX, min(x));
-        maxX = Math.max(maxX, max(x));
-        minZ = Math.min(minZ, min(z));
-        maxZ = Math.max(maxZ, max(z));
-        // An added quad may have a flat color of its own. Anything else has its quad's texture and
-        // tint.
-        int color = wall ? added.colors()[at] : Added.AS_SOURCE;
-        boolean floor = color == Added.FLOOR;
-        boolean flat = color != Added.AS_SOURCE;
-        int texture = flat ? -1 : quads.texture(q);
-        int slot = texture < 0 ? AtlasBuilder.WHITE : slots[texture];
-        var cell = atlas.cellOf(slot);
-        int tint = floor ? FLOOR_RGB : flat ? color : quads.tint(q);
-        boolean tinted = tint >= 0;
-        boolean shaded = q >= 0 && quads.shade(q) != 0;
-        int kinds =
-            (shaded ? VertexLayout.FLAG_SHADED : 0)
-                | (tinted ? VertexLayout.FLAG_TINTED : 0)
-                | (texture < 0 ? VertexLayout.FLAG_UNTEXTURED : 0)
-                | (floor ? VertexLayout.FLAG_BACKSTOP : 0)
-                | (phase == 2 ? VertexLayout.FLAG_TRANSLUCENT : 0);
-        int flags =
-            VertexLayout.flags(
-                kinds, q >= 0 ? quads.mark(q) : 0, shaded ? brightness(x, y, z) : 255);
-        for (int k = 0; k < 4; k++) {
-          out.putShort((short) x[k]).putShort((short) y[k]).putShort((short) z[k]);
-          if (texture < 0) {
-            // The white block is flat, so its middle serves whatever the tile wrote for u and v.
-            out.putShort((short) atlasCoordinate(atlas, cell.column(), TEXTURE_UNITS / 2));
-            out.putShort((short) atlasCoordinate(atlas, cell.row(), TEXTURE_UNITS / 2));
-          } else {
-            out.putShort((short) atlasCoordinate(atlas, cell.column(), quads.vertex(q, 5 * k + 3)));
-            out.putShort((short) atlasCoordinate(atlas, cell.row(), quads.vertex(q, 5 * k + 4)));
-          }
-          out.putShort((short) flags);
-          int rgb = tinted ? tint : 0xFFFFFF;
-          out.put((byte) (rgb >> 16)).put((byte) (rgb >> 8)).put((byte) rgb).put((byte) 0xff);
-          // The bounds are of the tile's own faces: the floor is a sixty-fourth under them.
-          if (!floor) {
-            lowest = Math.min(lowest, y[k]);
-            highest = Math.max(highest, y[k]);
-          }
-        }
-        kept++;
+        if (skin) widen(x, z);
+        writeQuad(q, Added.AS_SOURCE, translucent);
       }
     }
-    out.flip();
-    var bounds =
-        new Bounds(
-            Math.toIntExact(tile.tx() * 64),
-            Math.toIntExact(tile.tz() * 64),
-            kept == 0 ? 0 : (int) Math.floorDiv(lowest, (long) VertexLayout.UNITS),
-            kept == 0 ? 0 : (int) Math.ceilDiv(highest, VertexLayout.UNITS),
-            Math.floorDiv(originX + minX, VertexLayout.UNITS),
-            Math.ceilDiv(originX + maxX, VertexLayout.UNITS),
-            Math.floorDiv(originZ + minZ, VertexLayout.UNITS),
-            Math.ceilDiv(originZ + maxZ, VertexLayout.UNITS));
-    int detail = skin ? TilePlan.SKIN : tile.detail();
-    return new Built(new TileMesh(key, detail, out, kept, kept - opaque, bounds), dropped);
+
+    void writeAddedQuads(Added added) {
+      for (int at = 0; at < added.count(); at++) {
+        if (addedCorners(added, at)) writeQuad(added.sources()[at], added.colors()[at], false);
+        else dropped++;
+      }
+    }
+
+    private boolean addedCorners(Added added, int at) {
+      boolean fits = true;
+      for (int k = 0; k < 4; k++) {
+        x[k] = added.corners()[12 * at + 3 * k];
+        y[k] = added.corners()[12 * at + 3 * k + 1];
+        z[k] = added.corners()[12 * at + 3 * k + 2];
+        fits &= fits(x[k]) && fits(y[k]) && fits(z[k]);
+      }
+      return fits;
+    }
+
+    private void writeQuad(int q, int color, boolean translucent) {
+      // A block model can extend across a tile edge, and a distant skin can widen it.
+      minX = Math.min(minX, min(x));
+      maxX = Math.max(maxX, max(x));
+      minZ = Math.min(minZ, min(z));
+      maxZ = Math.max(maxZ, max(z));
+      boolean floor = color == Added.FLOOR;
+      boolean flat = color != Added.AS_SOURCE;
+      int texture = flat ? -1 : quads.texture(q);
+      int slot = texture < 0 ? AtlasBuilder.WHITE : slots[texture];
+      var cell = atlas.cellOf(slot);
+      int tint = floor ? FLOOR_RGB : flat ? color : quads.tint(q);
+      boolean tinted = tint >= 0;
+      boolean shaded = q >= 0 && quads.shade(q) != 0;
+      int kinds =
+          (shaded ? VertexLayout.FLAG_SHADED : 0)
+              | (tinted ? VertexLayout.FLAG_TINTED : 0)
+              | (texture < 0 ? VertexLayout.FLAG_UNTEXTURED : 0)
+              | (floor ? VertexLayout.FLAG_BACKSTOP : 0)
+              | (translucent ? VertexLayout.FLAG_TRANSLUCENT : 0);
+      int flags =
+          VertexLayout.flags(kinds, q >= 0 ? quads.mark(q) : 0, shaded ? brightness(x, y, z) : 255);
+      writeVertices(q, texture, cell, flags, tinted ? tint : 0xFFFFFF, floor);
+      kept++;
+    }
+
+    private void writeVertices(
+        int q, int texture, AtlasBuilder.Cell cell, int flags, int rgb, boolean floor) {
+      for (int k = 0; k < 4; k++) {
+        out.putShort((short) x[k]).putShort((short) y[k]).putShort((short) z[k]);
+        if (texture < 0) {
+          // The white block is flat, so its middle serves whatever the tile wrote for u and v.
+          out.putShort((short) atlasCoordinate(atlas, cell.column(), TEXTURE_UNITS / 2));
+          out.putShort((short) atlasCoordinate(atlas, cell.row(), TEXTURE_UNITS / 2));
+        } else {
+          out.putShort((short) atlasCoordinate(atlas, cell.column(), quads.vertex(q, 5 * k + 3)));
+          out.putShort((short) atlasCoordinate(atlas, cell.row(), quads.vertex(q, 5 * k + 4)));
+        }
+        out.putShort((short) flags);
+        out.put((byte) (rgb >> 16)).put((byte) (rgb >> 8)).put((byte) rgb).put((byte) 0xff);
+        // The bounds are of the tile's own faces: the floor is a sixty-fourth under them.
+        if (!floor) {
+          lowest = Math.min(lowest, y[k]);
+          highest = Math.max(highest, y[k]);
+        }
+      }
+    }
+
+    Built finish(String key, SceneTile tile, int opaque) {
+      out.flip();
+      var bounds =
+          new Bounds(
+              Math.toIntExact(tile.tx() * 64),
+              Math.toIntExact(tile.tz() * 64),
+              kept == 0 ? 0 : (int) Math.floorDiv(lowest, (long) VertexLayout.UNITS),
+              kept == 0 ? 0 : (int) Math.ceilDiv(highest, VertexLayout.UNITS),
+              Math.floorDiv(originX + minX, VertexLayout.UNITS),
+              Math.ceilDiv(originX + maxX, VertexLayout.UNITS),
+              Math.floorDiv(originZ + minZ, VertexLayout.UNITS),
+              Math.ceilDiv(originZ + maxZ, VertexLayout.UNITS));
+      int detail = skin ? TilePlan.SKIN : tile.detail();
+      return new Built(new TileMesh(key, detail, out, kept, kept - opaque, bounds), dropped);
+    }
   }
 
   /// Quads a mesh has that its tile does not: the walls of a skin, and the caps and the floor of a
@@ -272,6 +292,44 @@ final class MeshBuilder {
     // a tile of tens of thousands of quads makes no garbage for the collector to stop for.
     int cells = (int) (VertexLayout.TILE_UNITS / SKIN_CELL);
     int columns = VertexLayout.TILE_UNITS / VertexLayout.UNITS;
+    var tops = findSkinTops(quads, originX, originZ, cells, columns);
+    int[] best = tops.quads();
+    long[] top = tops.heights();
+    var keep = new boolean[quads.count()];
+    for (int q : best) if (q >= 0) keep[q] = true;
+
+    // The lowest face standing on each side of each cell.
+    int sides = 4 * cells * cells;
+    long[] low = new long[sides];
+    Arrays.fill(low, Long.MAX_VALUE);
+    standingFaces(
+        quads, originX, originZ, best, (at, foot, head, q) -> low[at] = Math.min(low[at], foot));
+    var foot = wallFeet(cells, columns, best, top, tops.floor(), low);
+    var materials = new SkinWallMaterials(sides);
+    standingFaces(
+        quads,
+        originX,
+        originZ,
+        best,
+        (side, lowFace, highFace, q) ->
+            materials.addFace(quads, side, foot[side], top[side / 4], lowFace, highFace, q));
+
+    var walls = new SkinWalls(sides);
+    for (int side = 0; side < sides; side++) {
+      if (foot[side] == Long.MAX_VALUE) continue;
+      int source = best[side / 4];
+      long height = top[side / 4];
+      int[] bands = materials.bands[side];
+      if (bands == null) walls.add(side, materials.dominantQuad(side, source), foot[side], height);
+      else walls.addBands(quads, side, bands, source, foot[side], height);
+    }
+    return new Skin(keep, walls.toQuads(quads, cells, slots, atlas));
+  }
+
+  private record SkinTops(int[] quads, long[] heights, long[] floor) {}
+
+  private static SkinTops findSkinTops(
+      SceneTile.Quads quads, long originX, long originZ, int cells, int columns) {
     int n = quads.count();
     int[] best = new int[2 * cells * cells];
     long[] top = new long[best.length];
@@ -305,18 +363,12 @@ final class MeshBuilder {
         floor[column] = Math.min(floor[column], height);
       }
     }
-    var keep = new boolean[n];
-    for (int q : best) if (q >= 0) keep[q] = true;
+    return new SkinTops(best, top, floor);
+  }
 
-    // The lowest face standing on each side of each cell.
-    int sides = 4 * cells * cells;
-    long[] low = new long[sides];
-    Arrays.fill(low, Long.MAX_VALUE);
-    standingFaces(
-        quads, originX, originZ, best, (at, foot, head, q) -> low[at] = Math.min(low[at], foot));
-
-    // Where the wall of each side ends, for the sides that have one.
-    long[] foot = new long[sides];
+  private static long[] wallFeet(
+      int cells, int columns, int[] best, long[] top, long[] floor, long[] low) {
+    long[] foot = new long[low.length];
     Arrays.fill(foot, Long.MAX_VALUE);
     for (int cz = 0; cz < cells; cz++) {
       for (int cx = 0; cx < cells; cx++) {
@@ -327,95 +379,107 @@ final class MeshBuilder {
           int nz = cz + SIDE_Z[side];
           boolean edge = nx < 0 || nx >= cells || nz < 0 || nz >= cells;
           long bottom = low[4 * cell + side];
-          if (!edge && best[nz * cells + nx] >= 0) {
-            bottom = top[nz * cells + nx];
-          } else if (edge) {
-            for (int block = 0; block < 2; block++) {
-              int bx = SIDE_X[side] == 0 ? 2 * cx + block : 2 * cx + (SIDE_X[side] > 0 ? 1 : 0);
-              int bz = SIDE_Z[side] == 0 ? 2 * cz + block : 2 * cz + (SIDE_Z[side] > 0 ? 1 : 0);
-              bottom = Math.min(bottom, floor[bz * columns + bx]);
-            }
-          }
+          if (edge) bottom = edgeFoot(cx, cz, side, columns, floor, bottom);
+          else if (best[nz * cells + nx] >= 0) bottom = top[nz * cells + nx];
           if (bottom >= top[cell]) continue;
           foot[4 * cell + side] = bottom;
         }
       }
     }
+    return foot;
+  }
 
-    // What stands on the side of each wall. A wall of a few blocks is one quad, colored as most of
-    // what stands there: the leaves of a tree and not its trunk, the rock of a step and not the
-    // strip of grass or snow at its top. Each side remembers the first few looks it meets, which
-    // are a texture and a tint, and how much of the wall each covers. A taller wall, such as a
-    // cliff or the cut side of the terrain, remembers the face on each of its blocks instead, so
-    // that it can be drawn in bands: stone over deepslate, as the whole tile beside it shows.
-    int[] lookKey = new int[LOOKS * sides];
-    int[] lookTint = new int[LOOKS * sides];
-    long[] lookCover = new long[LOOKS * sides];
-    int[] lookQuad = new int[LOOKS * sides];
-    int[][] bands = new int[sides][];
-    int units = VertexLayout.UNITS;
-    standingFaces(
-        quads,
-        originX,
-        originZ,
-        best,
-        (at, low0, high0, q) -> {
-          if (foot[at] == Long.MAX_VALUE) return;
-          long from = Math.max(low0, foot[at]);
-          long to = Math.min(high0, top[at / 4]);
-          if (to <= from) return;
-          int blocks = (int) -Math.floorDiv(-(top[at / 4] - foot[at]), (long) units);
-          if (blocks > TALL_WALL) {
-            if (bands[at] == null) bands[at] = new int[blocks];
-            int first = (int) Math.floorDiv(from - foot[at], (long) units);
-            int last = (int) -Math.floorDiv(-(to - foot[at]), (long) units) - 1;
-            for (int block = first; block <= last; block++)
-              if (bands[at][block] == 0) bands[at][block] = q + 1;
-            return;
-          }
-          int key = quads.texture(q) + 2;
-          int tint = quads.tint(q);
-          for (int slot = LOOKS * at; slot < LOOKS * at + LOOKS; slot++) {
-            if (lookKey[slot] == 0) {
-              lookKey[slot] = key;
-              lookTint[slot] = tint;
-              lookQuad[slot] = q;
-            }
-            if (lookKey[slot] == key && lookTint[slot] == tint) {
-              lookCover[slot] += to - from;
-              return;
-            }
-          }
-        });
+  private static long edgeFoot(int cx, int cz, int side, int columns, long[] floor, long bottom) {
+    for (int block = 0; block < 2; block++) {
+      int bx = SIDE_X[side] == 0 ? 2 * cx + block : 2 * cx + (SIDE_X[side] > 0 ? 1 : 0);
+      int bz = SIDE_Z[side] == 0 ? 2 * cz + block : 2 * cz + (SIDE_Z[side] > 0 ? 1 : 0);
+      bottom = Math.min(bottom, floor[bz * columns + bx]);
+    }
+    return bottom;
+  }
 
-    // The walls: for each its quad, its lowest and highest y, and its side.
-    int walls = 0;
-    int[] sources = new int[sides];
-    long[] spans = new long[2 * sides];
-    int[] wallSides = new int[sides];
-    for (int at = 0; at < sides; at++) {
-      if (foot[at] == Long.MAX_VALUE) continue;
-      int[] band = bands[at];
-      if (band == null) {
-        int source = best[at / 4];
-        long most = 0;
-        for (int slot = LOOKS * at; slot < LOOKS * at + LOOKS; slot++) {
-          if (lookCover[slot] > most) {
-            most = lookCover[slot];
-            source = lookQuad[slot];
-          }
-        }
-        if (walls == sources.length) {
-          sources = Arrays.copyOf(sources, 2 * walls);
-          spans = Arrays.copyOf(spans, 4 * walls);
-          wallSides = Arrays.copyOf(wallSides, 2 * walls);
-        }
-        sources[walls] = source;
-        spans[2 * walls] = foot[at];
-        spans[2 * walls + 1] = top[at / 4];
-        wallSides[walls++] = at;
-        continue;
+  /// Short walls use the most represented material. Tall walls track the first face per band.
+  private static final class SkinWallMaterials {
+    private final int[] lookKey, lookTint, lookQuad;
+    private final long[] lookCover;
+    private final int[][] bands;
+
+    SkinWallMaterials(int sides) {
+      lookKey = new int[LOOKS * sides];
+      lookTint = new int[LOOKS * sides];
+      lookQuad = new int[LOOKS * sides];
+      lookCover = new long[LOOKS * sides];
+      bands = new int[sides][];
+    }
+
+    void addFace(SceneTile.Quads quads, int at, long foot, long top, long low, long high, int q) {
+      if (foot == Long.MAX_VALUE) return;
+      long from = Math.max(low, foot);
+      long to = Math.min(high, top);
+      if (to <= from) return;
+      int units = VertexLayout.UNITS;
+      int blocks = (int) -Math.floorDiv(-(top - foot), (long) units);
+      if (blocks > TALL_WALL) {
+        if (bands[at] == null) bands[at] = new int[blocks];
+        int first = (int) Math.floorDiv(from - foot, (long) units);
+        int last = (int) -Math.floorDiv(-(to - foot), (long) units) - 1;
+        for (int block = first; block <= last; block++)
+          if (bands[at][block] == 0) bands[at][block] = q + 1;
+        return;
       }
+      int key = quads.texture(q) + 2;
+      int tint = quads.tint(q);
+      for (int slot = LOOKS * at; slot < LOOKS * at + LOOKS; slot++) {
+        if (lookKey[slot] == 0) {
+          lookKey[slot] = key;
+          lookTint[slot] = tint;
+          lookQuad[slot] = q;
+        }
+        if (lookKey[slot] == key && lookTint[slot] == tint) {
+          lookCover[slot] += to - from;
+          return;
+        }
+      }
+    }
+
+    int dominantQuad(int at, int source) {
+      long most = 0;
+      for (int slot = LOOKS * at; slot < LOOKS * at + LOOKS; slot++) {
+        if (lookCover[slot] > most) {
+          most = lookCover[slot];
+          source = lookQuad[slot];
+        }
+      }
+      return source;
+    }
+  }
+
+  /// Accumulates wall spans in paint order without allocating an object per wall.
+  private static final class SkinWalls {
+    private int walls;
+    private int[] sources, wallSides;
+    private long[] spans;
+
+    SkinWalls(int sides) {
+      sources = new int[sides];
+      spans = new long[2 * sides];
+      wallSides = new int[sides];
+    }
+
+    void add(int side, int source, long bottom, long top) {
+      if (walls == sources.length) {
+        sources = Arrays.copyOf(sources, 2 * walls);
+        spans = Arrays.copyOf(spans, 4 * walls);
+        wallSides = Arrays.copyOf(wallSides, 2 * walls);
+      }
+      sources[walls] = source;
+      spans[2 * walls] = bottom;
+      spans[2 * walls + 1] = top;
+      wallSides[walls++] = side;
+    }
+
+    void addBands(SceneTile.Quads quads, int at, int[] band, int fallback, long foot, long top) {
+      int units = VertexLayout.UNITS;
       // A block with no face is a cave the wall passes, drawn as the band it is in. A band of one
       // block, a vein of ore, joins the band under it, since a skin is for a camera too far to
       // see it.
@@ -428,55 +492,53 @@ final class MeshBuilder {
           if (source == 0) source = band[end];
           else if (!sameLook(quads, band[end], source)) break;
         }
-        // It joins the band under it, too, when the vein between them did and they look alike.
-        boolean under = walls > 0 && wallSides[walls - 1] == at;
-        boolean joins =
-            under
-                && (end - start < 2
-                    || (source != 0 && sameLook(quads, source, sources[walls - 1] + 1)));
-        if (joins) {
-          spans[2 * walls - 1] = foot[at] + (long) end * units;
+        if (joinsBand(quads, at, source, end - start)) {
+          spans[2 * walls - 1] = foot + (long) end * units;
         } else {
-          if (walls == sources.length) {
-            sources = Arrays.copyOf(sources, 2 * walls);
-            spans = Arrays.copyOf(spans, 4 * walls);
-            wallSides = Arrays.copyOf(wallSides, 2 * walls);
-          }
-          sources[walls] = source == 0 ? best[at / 4] : source - 1;
-          spans[2 * walls] = foot[at] + (long) start * units;
-          spans[2 * walls + 1] = foot[at] + (long) end * units;
-          wallSides[walls++] = at;
+          add(
+              at,
+              source == 0 ? fallback : source - 1,
+              foot + (long) start * units,
+              foot + (long) end * units);
         }
         start = end;
       }
-      // The last band ends where the top is, which need not be at the top of a block.
-      spans[2 * walls - 1] = top[at / 4];
+      // The last band ends at the top of the face, which may be inside a block.
+      spans[2 * walls - 1] = top;
     }
 
-    long[] corners = new long[12 * walls];
-    int[] colors = new int[walls];
-    for (int wall = 0; wall < walls; wall++) {
-      int at = wallSides[wall];
-      int cell = at / 4;
-      int side = at % 4;
-      long x0 = (cell % cells) * SKIN_CELL;
-      long z0 = (cell / cells) * SKIN_CELL;
-      long x1 = x0 + SKIN_CELL;
-      long z1 = z0 + SKIN_CELL;
-      // The two ends of the side, along the cell's edge.
-      long ax = side == 1 ? x1 : x0;
-      long az = side == 3 ? z1 : z0;
-      long bx = side == 0 ? x0 : x1;
-      long bz = side == 2 ? z0 : z1;
-      long[] ys = {spans[2 * wall + 1], spans[2 * wall], spans[2 * wall], spans[2 * wall + 1]};
-      for (int k = 0; k < 4; k++) {
-        corners[12 * wall + 3 * k] = k < 2 ? ax : bx;
-        corners[12 * wall + 3 * k + 1] = ys[k];
-        corners[12 * wall + 3 * k + 2] = k < 2 ? az : bz;
-      }
-      colors[wall] = color(quads, sources[wall], slots, atlas);
+    private boolean joinsBand(SceneTile.Quads quads, int at, int source, int blocks) {
+      return walls > 0
+          && wallSides[walls - 1] == at
+          && (blocks < 2 || (source != 0 && sameLook(quads, source, sources[walls - 1] + 1)));
     }
-    return new Skin(keep, new Added(Arrays.copyOf(sources, walls), corners, colors));
+
+    Added toQuads(SceneTile.Quads quads, int cells, int[] slots, AtlasBuilder atlas) {
+      long[] corners = new long[12 * walls];
+      int[] colors = new int[walls];
+      for (int wall = 0; wall < walls; wall++) {
+        int at = wallSides[wall];
+        int cell = at / 4;
+        int side = at % 4;
+        long x0 = (cell % cells) * SKIN_CELL;
+        long z0 = (cell / cells) * SKIN_CELL;
+        long x1 = x0 + SKIN_CELL;
+        long z1 = z0 + SKIN_CELL;
+        // The two ends of the side, along the cell's edge.
+        long ax = side == 1 ? x1 : x0;
+        long az = side == 3 ? z1 : z0;
+        long bx = side == 0 ? x0 : x1;
+        long bz = side == 2 ? z0 : z1;
+        long[] ys = {spans[2 * wall + 1], spans[2 * wall], spans[2 * wall], spans[2 * wall + 1]};
+        for (int k = 0; k < 4; k++) {
+          corners[12 * wall + 3 * k] = k < 2 ? ax : bx;
+          corners[12 * wall + 3 * k + 1] = ys[k];
+          corners[12 * wall + 3 * k + 2] = k < 2 ? az : bz;
+        }
+        colors[wall] = color(quads, sources[wall], slots, atlas);
+      }
+      return new Added(Arrays.copyOf(sources, walls), corners, colors);
+    }
   }
 
   /// Whether two faces, given as a quad's index and one, have one texture and one tint.
@@ -517,26 +579,48 @@ final class MeshBuilder {
       boolean alongZ = min(x) == max(x);
       boolean alongX = min(z) == max(z);
       if (alongZ == alongX || min(y) == max(y)) continue;
-      // The plane the face stands in, across it, and where it is along it.
-      long plane = alongZ ? x[0] : z[0];
-      long along = alongZ ? min(z) : min(x);
-      if (Math.floorMod(plane, (long) VertexLayout.UNITS) != 0) continue;
-      long row = Math.floorDiv(along, SKIN_CELL);
-      if (row < 0 || row >= cells) continue;
-      long before = Math.floorDiv(plane - 1, SKIN_CELL);
-      long after = Math.floorDiv(plane, SKIN_CELL);
-      for (int half = 0; half < (before == after ? 1 : 2); half++) {
-        long across = half == 0 ? before : after;
-        if (across < 0 || across >= cells) continue;
-        int cell = (int) (alongZ ? row * cells + across : across * cells + row);
-        if (best[cell] < 0) continue;
-        for (int side = alongZ ? 0 : 2; side < (alongZ ? 2 : 4); side++) {
-          boolean far = (side & 1) == 1;
-          if (before != after && far != (half == 0)) continue;
-          found.on(4 * cell + side, min(y), max(y), q);
-        }
-      }
+      emitStandingFace(q, alongZ, cells, best, found, x, y, z);
     }
+  }
+
+  private static void emitStandingFace(
+      int q,
+      boolean alongZ,
+      int cells,
+      int[] best,
+      StandingFace found,
+      long[] x,
+      long[] y,
+      long[] z) {
+    // The plane the face stands in, across it, and where it is along it.
+    long plane = alongZ ? x[0] : z[0];
+    long along = alongZ ? min(z) : min(x);
+    if (Math.floorMod(plane, (long) VertexLayout.UNITS) != 0) return;
+    long row = Math.floorDiv(along, SKIN_CELL);
+    if (row < 0 || row >= cells) return;
+    long before = Math.floorDiv(plane - 1, SKIN_CELL);
+    long after = Math.floorDiv(plane, SKIN_CELL);
+    for (int half = 0; half < (before == after ? 1 : 2); half++) {
+      long across = half == 0 ? before : after;
+      if (across < 0 || across >= cells) continue;
+      int cell = (int) (alongZ ? row * cells + across : across * cells + row);
+      if (best[cell] < 0) continue;
+      emitStandingSides(found, q, cell, alongZ, before == after, half == 0, min(y), max(y));
+    }
+  }
+
+  private static void emitStandingSides(
+      StandingFace found,
+      int quad,
+      int cell,
+      boolean alongZ,
+      boolean insideCell,
+      boolean beforeBoundary,
+      long low,
+      long high) {
+    int first = 4 * cell + (alongZ ? 0 : 2);
+    if (insideCell || !beforeBoundary) found.on(first, low, high, quad);
+    if (insideCell || beforeBoundary) found.on(first + 1, low, high, quad);
   }
 
   /// Reads the corners of a quad, in units from the tile's corner, and says whether they all fit a
@@ -570,57 +654,13 @@ final class MeshBuilder {
     long originX = tx * VertexLayout.TILE_UNITS;
     long originZ = tz * VertexLayout.TILE_UNITS;
     int columns = VertexLayout.TILE_UNITS / VertexLayout.UNITS;
+    var faces = classifyShellFaces(quads, originX, originZ, columns);
+    var ground = faces.ground();
+    var column = faces.column();
+    var height = faces.height();
+    var facing = faces.facing();
+    var known = faces.known();
     int n = quads.count();
-    int[] ground = new int[columns * columns];
-    Arrays.fill(ground, Integer.MIN_VALUE);
-    // Where each quad is: its column, its highest block, and which way it faces: 0 up, 1 down, 2
-    // along x, 3 along z.
-    int[] column = new int[n];
-    int[] height = new int[n];
-    byte[] facing = new byte[n];
-    boolean[] known = new boolean[n];
-    long[] x = new long[4];
-    long[] y = new long[4];
-    long[] z = new long[4];
-    for (int q = 0; q < n; q++) {
-      long left = Long.MAX_VALUE;
-      long front = Long.MAX_VALUE;
-      long top = Long.MIN_VALUE;
-      boolean fits = true;
-      for (int k = 0; k < 4; k++) {
-        x[k] = quads.vertex(q, 5 * k) - originX;
-        y[k] = quads.vertex(q, 5 * k + 1);
-        z[k] = quads.vertex(q, 5 * k + 2) - originZ;
-        fits &= fits(x[k]) && fits(y[k]) && fits(z[k]);
-        left = Math.min(left, x[k]);
-        front = Math.min(front, z[k]);
-        top = Math.max(top, y[k]);
-      }
-      if (!fits) continue;
-      long bx = Math.floorDiv(left, (long) VertexLayout.UNITS);
-      long bz = Math.floorDiv(front, (long) VertexLayout.UNITS);
-      // A quad outside the tile's own columns is kept, as its neighbors are not known.
-      if (bx < 0 || bx >= columns || bz < 0 || bz >= columns) continue;
-      long ax = x[2] - x[0];
-      long ay = y[2] - y[0];
-      long az = z[2] - z[0];
-      long cx = x[3] - x[1];
-      long cy = y[3] - y[1];
-      long cz = z[3] - z[1];
-      long nx = Math.abs(ay * cz - az * cy);
-      long ny = az * cx - ax * cz;
-      long nz = Math.abs(ax * cy - ay * cx);
-      known[q] = true;
-      column[q] = (int) (bz * columns + bx);
-      height[q] = (int) Math.floorDiv(top, (long) VertexLayout.UNITS);
-      if (Math.abs(ny) >= nx && Math.abs(ny) >= nz) {
-        facing[q] = (byte) (ny > 0 ? 0 : 1);
-        if (ny > 0 && quads.translucent(q) == 0)
-          ground[column[q]] = Math.max(ground[column[q]], height[q]);
-      } else {
-        facing[q] = (byte) (nz >= nx ? 3 : 2);
-      }
-    }
     var keep = new boolean[n];
     for (int q = 0; q < n; q++) {
       keep[q] = true;
@@ -643,89 +683,159 @@ final class MeshBuilder {
     return keep;
   }
 
-  /// The caps a shell adds: a face over each cell of the cut side of the terrain that has none and
-  /// is shut in by solid ones.
+  private record ShellFaces(
+      int[] ground, int[] column, int[] height, byte[] facing, boolean[] known) {}
+
+  private static ShellFaces classifyShellFaces(
+      SceneTile.Quads quads, long originX, long originZ, int columns) {
+    int n = quads.count();
+    int[] ground = new int[columns * columns];
+    Arrays.fill(ground, Integer.MIN_VALUE);
+    // Where each quad is: its column, its highest block, and which way it faces: 0 up, 1 down, 2
+    // along x, 3 along z.
+    int[] column = new int[n];
+    int[] height = new int[n];
+    byte[] facing = new byte[n];
+    boolean[] known = new boolean[n];
+    long[] x = new long[4];
+    long[] y = new long[4];
+    long[] z = new long[4];
+    for (int q = 0; q < quads.count(); q++) {
+      if (!corners(quads, q, originX, originZ, x, y, z)) continue;
+      long bx = Math.floorDiv(min(x), (long) VertexLayout.UNITS);
+      long bz = Math.floorDiv(min(z), (long) VertexLayout.UNITS);
+      // A quad outside the tile's own columns is kept, as its neighbors are not known.
+      if (bx < 0 || bx >= columns || bz < 0 || bz >= columns) continue;
+      long ax = x[2] - x[0];
+      long ay = y[2] - y[0];
+      long az = z[2] - z[0];
+      long cx = x[3] - x[1];
+      long cy = y[3] - y[1];
+      long cz = z[3] - z[1];
+      long nx = Math.abs(ay * cz - az * cy);
+      long ny = az * cx - ax * cz;
+      long nz = Math.abs(ax * cy - ay * cx);
+      known[q] = true;
+      column[q] = (int) (bz * columns + bx);
+      height[q] = (int) Math.floorDiv(max(y), (long) VertexLayout.UNITS);
+      if (Math.abs(ny) >= nx && Math.abs(ny) >= nz) {
+        facing[q] = (byte) (ny > 0 ? 0 : 1);
+        if (ny > 0 && quads.translucent(q) == 0)
+          ground[column[q]] = Math.max(ground[column[q]], height[q]);
+      } else {
+        facing[q] = (byte) (nz >= nx ? 3 : 2);
+      }
+    }
+    return new ShellFaces(ground, column, height, facing, known);
+  }
+
+  /// Caps fill enclosed openings on a cut edge. The tile identifies an edge by the exposed lowest
+  /// face of a grounded column with no known terrain beside it.
   ///
-  /// The cut side is found from the tile itself, which does not say where its snapshot ends. A
-  /// column stands at the cut when nothing is known of the column beside it, which is one with no
-  /// ground in the tile or one over the tile's edge, and the lowest cell of the column has its face
-  /// on that side. Between two columns of terrain the lowest cell of neither shows a side, since
-  /// the bottom of the world is solid. On such a side every solid cell has its face, so a cell with
-  /// none is not solid: a cave, or a pool in one, or the open air.
-  ///
-  /// Which it is, is read off the cut itself. The air over the highest face that hides what is
-  /// behind it ([AtlasBuilder#hides]) is open, and so is every cell without such a face that is
-  /// joined to it through cells of the same kind, above, below and to either side along the cut:
-  /// the air under a bridge or an overhang, which reaches the sky sideways, and the air under the
-  /// leaves of a tree, since leaves do not hide. A cell that is not joined to it is the inside of a
-  /// cave, and is capped however near the ground it is: a cave near the ground runs on under higher
-  /// ground, where its faces are left out, and a camera level with it saw through its opening to
-  /// the canvas. A cap is drawn as the nearest face below it on the same side.
-  ///
-  /// The cut is followed only inside the tile. The air under an overhang that reaches the sky only
-  /// in the tile beside this one is capped, as if it were a cave.
+  /// Flood outward air from the sky row across each cut. An untextured or opaque face blocks that
+  /// path. An enclosed opening takes its cap's appearance from the nearest face below it. The flood
+  /// stays within this tile, so an opening that reaches the sky only in another tile is capped
+  /// here.
   private static Added capQuads(
       SceneTile.Quads quads, long tx, long tz, int[] slots, AtlasBuilder atlas) {
     long originX = tx * VertexLayout.TILE_UNITS;
     long originZ = tz * VertexLayout.TILE_UNITS;
     int units = VertexLayout.UNITS;
     int columns = VertexLayout.TILE_UNITS / units;
-    int n = quads.count();
-    // Whether each column has ground, as a shell finds it, and the lowest face up or down in it.
-    boolean[] ground = new boolean[columns * columns];
-    long[] bottom = new long[columns * columns];
-    Arrays.fill(bottom, Long.MAX_VALUE);
-    long lowest = Long.MAX_VALUE;
-    long highest = Long.MIN_VALUE;
-    long[] x = new long[4];
-    long[] y = new long[4];
-    long[] z = new long[4];
-    for (int q = 0; q < n; q++) {
-      if (!corners(quads, q, originX, originZ, x, y, z)) continue;
-      lowest = Math.min(lowest, min(y));
-      highest = Math.max(highest, max(y));
-      if (min(y) != max(y)) continue;
-      long bx = Math.floorDiv(min(x), (long) units);
-      long bz = Math.floorDiv(min(z), (long) units);
-      if (bx < 0 || bx >= columns || bz < 0 || bz >= columns) continue;
-      int column = (int) (bz * columns + bx);
-      bottom[column] = Math.min(bottom[column], y[0]);
-      if (quads.translucent(q) == 0 && facesUp(x, y, z)) ground[column] = true;
+    var cut = new TerrainCut(quads, originX, originZ, columns, slots, atlas);
+    if (cut.faces.length == 0) return Added.NONE;
+    cut.collectSides();
+    int[] foot = cut.findFeet();
+    return cut.caps(foot, cut.openToSky(foot));
+  }
+
+  /// Reads and seals the exposed cut of one tile. Zero face entries are empty cells.
+  private static final class TerrainCut {
+    private final SceneTile.Quads quads;
+    private final long originX, originZ;
+    private final int units = VertexLayout.UNITS;
+    private final int columns, base, rows;
+    private final boolean[] ground, hides;
+    private final long[] bottom;
+    private final int[][] faces;
+    private final int[] solid;
+    private final long[] x = new long[4], y = new long[4], z = new long[4];
+
+    TerrainCut(
+        SceneTile.Quads quads,
+        long originX,
+        long originZ,
+        int columns,
+        int[] slots,
+        AtlasBuilder atlas) {
+      this.quads = quads;
+      this.originX = originX;
+      this.originZ = originZ;
+      this.columns = columns;
+      ground = new boolean[columns * columns];
+      bottom = new long[columns * columns];
+      Arrays.fill(bottom, Long.MAX_VALUE);
+      long lowest = Long.MAX_VALUE;
+      long highest = Long.MIN_VALUE;
+      for (int q = 0; q < quads.count(); q++) {
+        if (!corners(quads, q, originX, originZ, x, y, z)) continue;
+        lowest = Math.min(lowest, min(y));
+        highest = Math.max(highest, max(y));
+        if (min(y) != max(y)) continue;
+        long bx = Math.floorDiv(min(x), (long) units);
+        long bz = Math.floorDiv(min(z), (long) units);
+        if (bx < 0 || bx >= columns || bz < 0 || bz >= columns) continue;
+        int column = (int) (bz * columns + bx);
+        bottom[column] = Math.min(bottom[column], y[0]);
+        if (quads.translucent(q) == 0 && facesUp(x, y, z)) ground[column] = true;
+      }
+      boolean empty = lowest == Long.MAX_VALUE;
+      base = empty ? 0 : (int) Math.floorDiv(lowest, (long) units);
+      // Reserve a sky row above the highest face as the flood-fill seed.
+      rows = empty ? 0 : (int) -Math.floorDiv(-highest, (long) units) - base + 1;
+      faces = new int[empty ? 0 : 4 * columns * columns][];
+      solid = new int[faces.length];
+      Arrays.fill(solid, Integer.MIN_VALUE);
+      hides = new boolean[empty ? 0 : slots.length];
+      for (int texture = 0; texture < hides.length; texture++)
+        hides[texture] = atlas.hides(slots[texture]);
     }
-    if (lowest == Long.MAX_VALUE) return Added.NONE;
-    int base = (int) Math.floorDiv(lowest, (long) units);
-    // A row more than the faces reach, which is the sky over the highest of them.
-    int rows = (int) -Math.floorDiv(-highest, (long) units) - base + 1;
-    // For each side of each column that may be at the cut, the face on each of its cells, as the
-    // quad's index and one, and the highest cell with a face that hides. The sides are as a
-    // skin's: 0 toward lower x, 1 higher x, 2 lower z, 3 higher z.
-    int[][] faces = new int[4 * columns * columns][];
-    int[] solid = new int[faces.length];
-    Arrays.fill(solid, Integer.MIN_VALUE);
-    boolean[] hides = new boolean[slots.length];
-    for (int texture = 0; texture < slots.length; texture++)
-      hides[texture] = atlas.hides(slots[texture]);
-    for (int q = 0; q < n; q++) {
-      if (quads.translucent(q) != 0 || !corners(quads, q, originX, originZ, x, y, z)) continue;
+
+    void collectSides() {
+      for (int q = 0; q < quads.count(); q++) {
+        if (quads.translucent(q) != 0 || !corners(quads, q, originX, originZ, x, y, z)) continue;
+        int side = sideForFace();
+        if (side >= 0) recordFace(side, q);
+      }
+    }
+
+    private int sideForFace() {
       boolean alongZ = min(x) == max(x);
       boolean alongX = min(z) == max(z);
-      if (alongZ == alongX || min(y) == max(y)) continue;
+      if (alongZ == alongX || min(y) == max(y)) return -1;
       long plane = alongZ ? x[0] : z[0];
       long along = alongZ ? min(z) : min(x);
       long width = (alongZ ? max(z) : max(x)) - along;
       // Only a face that covers the side of its block says the block is solid.
       if (Math.floorMod(plane, (long) units) != 0
           || Math.floorMod(along, (long) units) != 0
-          || width != units) continue;
+          || width != units) return -1;
       long p = Math.floorDiv(plane, (long) units);
       long r = Math.floorDiv(along, (long) units);
-      if (r < 0 || r >= columns || p < 0 || p > columns) continue;
+      if (r < 0 || r >= columns || p < 0 || p > columns) return -1;
+      return boundarySide(alongZ, p, r);
+    }
+
+    private int boundarySide(boolean alongZ, long p, long r) {
       int before = p > 0 ? (int) (alongZ ? r * columns + p - 1 : (p - 1) * columns + r) : -1;
       int after = p < columns ? (int) (alongZ ? r * columns + p : p * columns + r) : -1;
       boolean beforeKnown = before >= 0 && ground[before];
       boolean afterKnown = after >= 0 && ground[after];
-      if (beforeKnown == afterKnown) continue;
-      int side = beforeKnown ? 4 * before + (alongZ ? 1 : 3) : 4 * after + (alongZ ? 0 : 2);
+      if (beforeKnown == afterKnown) return -1;
+      return beforeKnown ? 4 * before + (alongZ ? 1 : 3) : 4 * after + (alongZ ? 0 : 2);
+    }
+
+    private void recordFace(int side, int q) {
       int first = (int) Math.floorDiv(min(y), (long) units);
       int last = (int) -Math.floorDiv(-max(y), (long) units) - 1;
       if (faces[side] == null) faces[side] = new int[rows];
@@ -737,31 +847,40 @@ final class MeshBuilder {
         if (hiding || faces[side][cell - base] == 0) faces[side][cell - base] = q + 1;
       if (hiding) solid[side] = Math.max(solid[side], last);
     }
-    // The sides at the cut: the lowest cell of the column shows its side only where nothing is
-    // beside it.
-    int[] foot = new int[faces.length];
-    Arrays.fill(foot, Integer.MIN_VALUE);
-    for (int side = 0; side < faces.length; side++) {
-      int[] on = faces[side];
-      if (on == null || bottom[side / 4] == Long.MAX_VALUE) continue;
-      int lowestCell = (int) Math.floorDiv(bottom[side / 4], (long) units);
-      if (lowestCell < base || lowestCell >= base + rows || on[lowestCell - base] == 0) continue;
-      foot[side] = lowestCell;
-    }
-    // The cells of the cut that the sky reaches. A cell lets the air through when it has no face
-    // or one that does not hide.
-    boolean[][] open = new boolean[faces.length][];
-    var reached = new ArrayDeque<int[]>();
-    for (int side = 0; side < faces.length; side++) {
-      if (foot[side] == Integer.MIN_VALUE) continue;
-      open[side] = new boolean[rows];
-      for (int cell = Math.max(solid[side] + 1, base); cell < base + rows; cell++) {
-        open[side][cell - base] = true;
-        reached.add(new int[] {side, cell});
+
+    int[] findFeet() {
+      // The sides at the cut: the lowest cell of the column shows its side only where nothing is
+      // beside it.
+      int[] foot = new int[faces.length];
+      Arrays.fill(foot, Integer.MIN_VALUE);
+      for (int side = 0; side < faces.length; side++) {
+        int[] on = faces[side];
+        if (on == null || bottom[side / 4] == Long.MAX_VALUE) continue;
+        int lowestCell = (int) Math.floorDiv(bottom[side / 4], (long) units);
+        if (lowestCell < base || lowestCell >= base + rows || on[lowestCell - base] == 0) continue;
+        foot[side] = lowestCell;
       }
+      return foot;
     }
-    while (!reached.isEmpty()) {
-      int[] from = reached.poll();
+
+    boolean[][] openToSky(int[] foot) {
+      // The cells of the cut that the sky reaches. A cell lets the air through when it has no face
+      // or one that does not hide.
+      boolean[][] open = new boolean[faces.length][];
+      var reached = new ArrayDeque<int[]>();
+      for (int side = 0; side < faces.length; side++) {
+        if (foot[side] == Integer.MIN_VALUE) continue;
+        open[side] = new boolean[rows];
+        for (int cell = Math.max(solid[side] + 1, base); cell < base + rows; cell++) {
+          open[side][cell - base] = true;
+          reached.add(new int[] {side, cell});
+        }
+      }
+      while (!reached.isEmpty()) visitNeighbors(reached, open, reached.poll());
+      return open;
+    }
+
+    private void visitNeighbors(ArrayDeque<int[]> reached, boolean[][] open, int[] from) {
       int side = from[0];
       int column = side / 4;
       // Along the cut the next column is the next along z for a side that looks along x, and the
@@ -779,46 +898,60 @@ final class MeshBuilder {
         if (to < 0 || open[to] == null || cell < base || cell >= base + rows) continue;
         if (open[to][cell - base]) continue;
         int face = faces[to][cell - base];
-        if (face != 0 && (quads.texture(face - 1) < 0 || hides[quads.texture(face - 1)])) continue;
+        if (blocksAir(face)) continue;
         open[to][cell - base] = true;
         reached.add(new int[] {to, cell});
       }
     }
-    int caps = 0;
-    for (int pass = 0; pass < 2; pass++) {
-      int[] sources = new int[caps];
-      long[] cornersOf = new long[12 * caps];
-      int[] colors = new int[caps];
-      Arrays.fill(colors, Added.AS_SOURCE);
-      int at = 0;
-      for (int side = 0; side < faces.length; side++) {
-        if (foot[side] == Integer.MIN_VALUE) continue;
-        int[] on = faces[side];
-        int source = 0;
-        for (int cell = foot[side]; cell < solid[side]; cell++) {
-          int face = on[cell - base];
-          if (face != 0) {
-            source = face - 1;
-            continue;
-          }
-          if (open[side][cell - base]) continue;
-          if (pass == 1) {
-            corners(quads, source, originX, originZ, x, y, z);
-            long low = min(y);
-            for (int k = 0; k < 4; k++) {
-              cornersOf[12 * at + 3 * k] = x[k];
-              cornersOf[12 * at + 3 * k + 1] = (long) (y[k] == low ? cell : cell + 1) * units;
-              cornersOf[12 * at + 3 * k + 2] = z[k];
-            }
-            sources[at] = source;
-          }
-          at++;
-        }
-      }
-      if (pass == 0) caps = at;
-      else return new Added(sources, cornersOf, colors);
+
+    // The grid stores source indices plus one so zero can represent an empty cell.
+    private boolean blocksAir(int face) {
+      if (face == 0) return false;
+      int texture = quads.texture(face - 1);
+      return texture < 0 || hides[texture];
     }
-    throw new AssertionError();
+
+    Added caps(int[] foot, boolean[][] open) {
+      int caps = 0;
+      for (int pass = 0; pass < 2; pass++) {
+        int[] sources = new int[caps];
+        long[] cornersOf = new long[12 * caps];
+        int[] colors = new int[caps];
+        Arrays.fill(colors, Added.AS_SOURCE);
+        int at = 0;
+        for (int side = 0; side < faces.length; side++) {
+          if (foot[side] == Integer.MIN_VALUE) continue;
+          int[] on = faces[side];
+          int source = 0;
+          for (int cell = foot[side]; cell < solid[side]; cell++) {
+            int face = on[cell - base];
+            if (face != 0) {
+              source = face - 1;
+              continue;
+            }
+            if (open[side][cell - base]) continue;
+            if (pass == 1) {
+              writeCap(cornersOf, at, cell, source);
+              sources[at] = source;
+            }
+            at++;
+          }
+        }
+        if (pass == 0) caps = at;
+        else return new Added(sources, cornersOf, colors);
+      }
+      throw new AssertionError();
+    }
+
+    private void writeCap(long[] cornersOf, int at, int cell, int source) {
+      corners(quads, source, originX, originZ, x, y, z);
+      long low = min(y);
+      for (int k = 0; k < 4; k++) {
+        cornersOf[12 * at + 3 * k] = x[k];
+        cornersOf[12 * at + 3 * k + 1] = (long) (y[k] == low ? cell : cell + 1) * units;
+        cornersOf[12 * at + 3 * k + 2] = z[k];
+      }
+    }
   }
 
   /// The floor a shell and a skin add: dark quads under every column of the tile that has ground, a
@@ -852,10 +985,33 @@ final class MeshBuilder {
       if (bx < 0 || bx >= columns || bz < 0 || bz >= columns) continue;
       ground[(int) (bz * columns + bx)] = true;
     }
+    var rectangles = new int[4 * columns * columns];
+    int count = mergeFloorRuns(ground, columns, rectangles);
+    int[] sources = new int[count];
+    Arrays.fill(sources, -1);
+    int[] colors = new int[count];
+    Arrays.fill(colors, Added.FLOOR);
+    long[] cornersOf = new long[12 * count];
+    for (int at = 0; at < count; at++) {
+      long x0 = (long) rectangles[4 * at] * units;
+      long x1 = (long) rectangles[4 * at + 1] * units;
+      long z0 = (long) rectangles[4 * at + 2] * units;
+      long z1 = (long) rectangles[4 * at + 3] * units;
+      long[] xs = {x0, x0, x1, x1};
+      long[] zs = {z0, z1, z1, z0};
+      for (int k = 0; k < 4; k++) {
+        cornersOf[12 * at + 3 * k] = xs[k];
+        cornersOf[12 * at + 3 * k + 1] = lowest - 1;
+        cornersOf[12 * at + 3 * k + 2] = zs[k];
+      }
+    }
+    return new Added(sources, cornersOf, colors);
+  }
+
+  private static int mergeFloorRuns(boolean[] ground, int columns, int[] rectangles) {
     // Rectangles that cover the columns with ground: the runs of each row, each joined to the same
     // run of the rows before it. A tile that is all ground has one.
     int count = 0;
-    int[] rectangles = new int[4 * columns * columns];
     int[] openAt = new int[columns];
     Arrays.fill(openAt, -1);
     for (int row = 0; row < columns; row++) {
@@ -881,25 +1037,7 @@ final class MeshBuilder {
         start = end;
       }
     }
-    int[] sources = new int[count];
-    Arrays.fill(sources, -1);
-    int[] colors = new int[count];
-    Arrays.fill(colors, Added.FLOOR);
-    long[] cornersOf = new long[12 * count];
-    for (int at = 0; at < count; at++) {
-      long x0 = (long) rectangles[4 * at] * units;
-      long x1 = (long) rectangles[4 * at + 1] * units;
-      long z0 = (long) rectangles[4 * at + 2] * units;
-      long z1 = (long) rectangles[4 * at + 3] * units;
-      long[] xs = {x0, x0, x1, x1};
-      long[] zs = {z0, z1, z1, z0};
-      for (int k = 0; k < 4; k++) {
-        cornersOf[12 * at + 3 * k] = xs[k];
-        cornersOf[12 * at + 3 * k + 1] = lowest - 1;
-        cornersOf[12 * at + 3 * k + 2] = zs[k];
-      }
-    }
-    return new Added(sources, cornersOf, colors);
+    return count;
   }
 
   /// A skin's column is this many units across, two blocks, and its quad is stretched to fill it.

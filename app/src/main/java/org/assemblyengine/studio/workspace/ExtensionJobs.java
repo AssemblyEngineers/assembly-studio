@@ -124,7 +124,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
     requireEdt();
     if (closed) throw new IllegalStateException("The module's jobs are closed.");
     requireRunningEngine();
-    // The module's own solve is still running: its notice stays, and asking again is its mistake.
+    // A second request cannot replace the active solve or its notice.
     if (busy()) throw new IllegalStateException("This extension already has a solve in progress.");
     Objects.requireNonNull(request);
     if (request.jobId() == null || !request.jobId().matches("[a-z][a-z0-9_]*")) {
@@ -132,18 +132,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
           "jobId must name a published solver, not a worker job id.");
     }
     var target = target(request);
-    var element = request.arguments().get("element");
-    if (element == null && target != null && lsp != null) {
-      element =
-          lsp.elements().stream()
-              .filter(e ->
-                  e.path().equals(target.path())
-                      && e.first() == target.start().line()
-                      && e.firstCharacter() == target.start().character())
-              .map(LanguageServer.Element::name)
-              .findFirst()
-              .orElse(null);
-    }
+    var element = requestedElement(request, target);
     if (element != null) stoppedElements.remove(element);
     var handle = new Handle(element, request.stopReasonsForBuilders());
     handles.add(handle);
@@ -174,6 +163,22 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
             }));
     changed.run();
     return handle;
+  }
+
+  private String requestedElement(Request request, Target target) {
+    var element = request.arguments().get("element");
+    if (element == null && target != null && lsp != null) {
+      element =
+          lsp.elements().stream()
+              .filter(e ->
+                  e.path().equals(target.path())
+                      && e.first() == target.start().line()
+                      && e.firstCharacter() == target.start().character())
+              .map(LanguageServer.Element::name)
+              .findFirst()
+              .orElse(null);
+    }
+    return element;
   }
 
   private void saveAndStart(Handle handle, Request request, Target target) {
@@ -412,7 +417,19 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
         throw new IllegalArgumentException("Unexpected job argument: " + key + ".");
       }
     }
-    var path = args.get("path");
+    var path = validatedTargetPath(args.get("path"));
+    var snapshot = Optional.ofNullable(args.get("snapshot"));
+    if (snapshot.isPresent() && !snapshot.orElseThrow().matches("[0-9a-f]{64}")) {
+      throw new IllegalArgumentException("snapshot must be a lowercase 64-digit SHA-256 digest.");
+    }
+    return new Target(
+        path,
+        new Position(
+            position(args.get("line"), "line"), position(args.get("character"), "character")),
+        snapshot);
+  }
+
+  private static String validatedTargetPath(String path) {
     if (path == null
         || path.isBlank()
         || path.indexOf('\\') >= 0
@@ -425,15 +442,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
         throw new IllegalArgumentException("path must not contain empty, dot or parent segments.");
       }
     }
-    var snapshot = Optional.ofNullable(args.get("snapshot"));
-    if (snapshot.isPresent() && !snapshot.orElseThrow().matches("[0-9a-f]{64}")) {
-      throw new IllegalArgumentException("snapshot must be a lowercase 64-digit SHA-256 digest.");
-    }
-    return new Target(
-        path,
-        new Position(
-            position(args.get("line"), "line"), position(args.get("character"), "character")),
-        snapshot);
+    return path;
   }
 
   private ExtensionCalls.Refusal unlocated(String element) {
@@ -705,20 +714,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
         unsubscribe =
             ownedClient.subscribeProgress(
                 progress -> onEdt(() -> progress(progress)),
-                failure ->
-                    onEdt(() -> {
-                      if (!closed
-                          && !terminal
-                          && !released
-                          && contactFailure == null
-                          && currentConnection())
-                        notice.accept(
-                            new Notice(
-                                "Studio couldn’t read a progress update for " + solve() + ".",
-                                explanation(failure),
-                                id == null ? null : "tools.cancel-job",
-                                id == null ? null : this::stopIfCurrent));
-                    }));
+                failure -> onEdt(() -> progressFailed(failure)));
       } catch (RuntimeException | LinkageError failure) {
         fail(failure);
         return;
@@ -729,49 +725,54 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
                 if (lsp == null) startSent = true;
                 return ownedClient.startForReview(componentId, solver, target);
               })
-          .whenComplete((started, failure) ->
-              onEdt(() -> {
-                if (!currentConnection()) {
-                  connectionChanged();
-                  return;
-                }
-                if (failure != null) {
-                  if (!terminal) {
-                    var cause = unwrap(failure);
-                    if (startSent
-                        && !(cause instanceof ServeError)
-                        && !(cause instanceof LanguageServer.EngineRestartedException)
-                        && !closed) {
-                      lostContact(
-                          "Studio couldn’t confirm that " + solve() + " started.",
-                          describe(cause),
-                          "language.disconnect");
-                    } else {
-                      fail(cause);
-                    }
-                  }
-                  return;
-                }
-                id = started.started().job();
-                previews.started(id, componentId, generation, started.binding());
-                // Never cancel the start future: its late reply is the only way to cancel
-                // its job.
-                if (cancelled || closed || released) {
-                  cancelStarted();
-                  return;
-                }
-                var message = solving() + ".";
-                publish(new Update("running", message, -1));
-                if (!released && !cancelled)
-                  notice.accept(
-                      new Notice(
-                          message,
-                          "Job ID: " + id,
-                          "tools.cancel-job",
-                          this::stopIfCurrent,
-                          false));
-                observeResult();
-              }));
+          .whenComplete((started, failure) -> onEdt(() -> startedJob(started, failure)));
+    }
+
+    private void progressFailed(Throwable failure) {
+      if (!closed && !terminal && !released && contactFailure == null && currentConnection())
+        notice.accept(
+            new Notice(
+                "Studio couldn’t read a progress update for " + solve() + ".",
+                explanation(failure),
+                id == null ? null : "tools.cancel-job",
+                id == null ? null : this::stopIfCurrent));
+    }
+
+    private void startedJob(JobClient.BoundStart started, Throwable failure) {
+      if (!currentConnection()) {
+        connectionChanged();
+        return;
+      }
+      if (failure != null) {
+        if (!terminal) {
+          var cause = unwrap(failure);
+          if (startSent
+              && !(cause instanceof ServeError)
+              && !(cause instanceof LanguageServer.EngineRestartedException)
+              && !closed) {
+            lostContact(
+                "Studio couldn’t confirm that " + solve() + " started.",
+                describe(cause),
+                "language.disconnect");
+          } else {
+            fail(cause);
+          }
+        }
+        return;
+      }
+      id = started.started().job();
+      previews.started(id, componentId, generation, started.binding());
+      // A late start reply supplies the job ID needed to stop it after cancellation or release.
+      if (cancelled || closed || released) {
+        cancelStarted();
+        return;
+      }
+      var message = solving() + ".";
+      publish(new Update("running", message, -1));
+      if (!released && !cancelled)
+        notice.accept(
+            new Notice(message, "Job ID: " + id, "tools.cancel-job", this::stopIfCurrent, false));
+      observeResult();
     }
 
     private void observeResult() {
@@ -812,19 +813,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
         return;
       }
       if (failure != null || !id.equals(result.job())) {
-        resultUnavailable = true;
-        String detail =
-            failure != null ? explanation(failure) : "Received result for " + result.job() + ".";
-        if (cancelConfirmed) {
-          finish("cancelled", "The solve is no longer running.", update.progress());
-        } else {
-          lostContact(
-              failure != null
-                  ? "Studio couldn’t read the result of " + solve() + "."
-                  : "The engine returned a result for a different solve.",
-              detail,
-              "tools.cancel-job");
-        }
+        missingResult(result, failure);
         return;
       }
       // Do not release ownership while an outstanding cancel can still affect the same job id.
@@ -838,6 +827,34 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
         return;
       }
       var report = JobReport.of(result, Instant.now());
+      boolean preview = retainResultForReview(result);
+      String message = resultMessage(result, preview);
+      if (!released) runs.solverReport(startedAt, report, result.outcome());
+      boolean reportAvailable = showResultReport(result, report, message, preview);
+      finish(
+          new Update(report.outcome(), message, 1, Optional.of(asReport(result.report()))),
+          !reportAvailable);
+      // Publish the terminal update first so any notice from opening the result stays visible.
+      if (preview) completedJob.accept(id);
+    }
+
+    private void missingResult(JobClient.Result result, Throwable failure) {
+      resultUnavailable = true;
+      String detail =
+          failure != null ? explanation(failure) : "Received result for " + result.job() + ".";
+      if (cancelConfirmed) {
+        finish("cancelled", "The solve is no longer running.", update.progress());
+      } else {
+        lostContact(
+            failure != null
+                ? "Studio couldn’t read the result of " + solve() + "."
+                : "The engine returned a result for a different solve.",
+            detail,
+            "tools.cancel-job");
+      }
+    }
+
+    private boolean retainResultForReview(JobClient.Result result) {
       boolean preview =
           result.outcome() == JobClient.Outcome.DONE
               && result.edit().isPresent()
@@ -852,20 +869,26 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
             element, new Stops(generation, sourceRevision, builderReason, result.report().stops()));
       }
       if (preview) data = previews.offer(componentId, result, generation);
-      String message =
-          switch (result.outcome()) {
-            case DONE ->
-                preview
-                    ? "Opening the solve result for review."
-                    : result.edit().isPresent()
-                        ? "Studio requested a stop and didn’t open the solve result for review."
-                        : noReview(result);
-            case CANCELLED -> "Solve stopped.";
-            case STOPPED ->
-                element == null ? "The solve stopped." : "Solve stopped for " + element + ".";
-            case FAILED -> "Studio couldn’t finish " + solve() + ".";
-          };
-      if (!released) runs.solverReport(startedAt, report, result.outcome());
+      return preview;
+    }
+
+    private String resultMessage(JobClient.Result result, boolean preview) {
+      return switch (result.outcome()) {
+        case DONE ->
+            preview
+                ? "Opening the solve result for review."
+                : result.edit().isPresent()
+                    ? "Studio requested a stop and didn’t open the solve result for review."
+                    : noReview(result);
+        case CANCELLED -> "Solve stopped.";
+        case STOPPED ->
+            element == null ? "The solve stopped." : "Solve stopped for " + element + ".";
+        case FAILED -> "Studio couldn’t finish " + solve() + ".";
+      };
+    }
+
+    private boolean showResultReport(
+        JobClient.Result result, JobReport report, String message, boolean preview) {
       boolean addressedStop =
           result.outcome() == JobClient.Outcome.STOPPED
               && element != null
@@ -889,11 +912,7 @@ final class ExtensionJobs implements Jobs, AutoCloseable {
                 "view.runs",
                 () -> runs.select(run)));
       }
-      finish(
-          new Update(report.outcome(), message, 1, Optional.of(asReport(result.report()))),
-          !reportAvailable);
-      // After the notice, so a review that cannot open yet has the last word on what to do.
-      if (preview) completedJob.accept(id);
+      return reportAvailable;
     }
 
     private static String noReview(JobClient.Result result) {

@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Consumer;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
@@ -39,6 +40,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.EmptyState;
+import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Popover;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -192,6 +194,20 @@ final class SlicePane extends StudioPanel {
     this.note = note;
     this.modeChanged = modeChanged;
     StudioTheme.bg(this, "surface-canvas");
+    installFocusRing();
+    bindCutControls();
+    filters = new Popover(filterChoices());
+    mountCutControls();
+    mountSliceCards();
+    legend = buildLegend();
+    add(legend, BorderLayout.SOUTH);
+    view.onViewChange(this::viewChanged);
+    throttle = new Timer(THROTTLE_MILLIS, e -> refresh(true));
+    throttle.setRepeats(false);
+    syncControls();
+  }
+
+  private void installFocusRing() {
     view.setBorder(
         new AbstractBorder() {
           @Override
@@ -223,7 +239,9 @@ final class SlicePane extends StudioPanel {
             view.repaint();
           }
         });
+  }
 
+  private void bindCutControls() {
     value.setFont(StudioTheme.font("numeric"));
     slider.setOpaque(false);
     axis.setLabelFor(slider);
@@ -235,6 +253,9 @@ final class SlicePane extends StudioPanel {
       if (view.mode() == Mode.PLAN) view.setLayerY(slider.getValue());
       else view.setSectionZ(slider.getValue());
     });
+  }
+
+  private JComponent filterChoices() {
     var choices = Ui.column(StudioTheme.px("space-2"), Ui.title("Show"));
     int inset = StudioTheme.px("space-12");
     choices.setBorder(Ui.pad(inset, inset, inset, inset));
@@ -266,11 +287,12 @@ final class SlicePane extends StudioPanel {
     chooseArchive.setVisible(false);
     bindFilter(chooseArchive, "scene.choose-assets");
     addFilter(choices, chooseArchive);
-    filters = new Popover(choices);
+    return choices;
+  }
+
+  private void mountCutControls() {
     var show = Buttons.secondary("Layers", Buttons.Height.COMPACT);
-    show.setIcon(
-        org.assemblyengine.studio.ui.Icons.get(
-            "inspect", StudioTheme.px("icon-sm"), "text-secondary"));
+    show.setIcon(Icons.get("inspect", StudioTheme.px("icon-sm"), "text-secondary"));
     show.setToolTipText("Choose which layers to show");
     show.getAccessibleContext().setAccessibleName("Show or hide slice layers");
     show.addActionListener(event -> filters.showAt(show, world));
@@ -284,7 +306,9 @@ final class SlicePane extends StudioPanel {
     sliceActions.add(show, BorderLayout.EAST);
     controls.add(sliceActions, BorderLayout.EAST);
     add(StudioTheme.bg(PaneContent.bar(controls), "surface-header"), BorderLayout.NORTH);
+  }
 
+  private void mountSliceCards() {
     emptyAction.addActionListener(event -> {
       if (emptyStep != null) emptyStep.run();
     });
@@ -297,6 +321,9 @@ final class SlicePane extends StudioPanel {
         PaneContent.fill(View3dPane.slowEngineLink(() -> engineDetails.run())), "slow-engine");
     cards.add(emptyCards, EMPTY);
     add(cards, BorderLayout.CENTER);
+  }
+
+  private PaneContent buildLegend() {
     recoveryActions.setVisible(false);
     nearestLayer.putClientProperty("studio.actionId", "view.nearest-design-layer");
     nearestLayer.addActionListener(event -> {
@@ -320,18 +347,14 @@ final class SlicePane extends StudioPanel {
       if (entry == recoveryActions) row.insets.top = StudioTheme.px("space-4");
       footer.add(entry, row);
     }
-    legend = PaneContent.bar(footer);
+    var legend = PaneContent.bar(footer);
     legend.setBorder(
         Ui.pad(
             StudioTheme.px("space-6"),
             PaneContent.inset(),
             StudioTheme.px("space-6"),
             PaneContent.inset()));
-    add(legend, BorderLayout.SOUTH);
-    view.onViewChange(this::viewChanged);
-    throttle = new Timer(THROTTLE_MILLIS, e -> refresh(true));
-    throttle.setRepeats(false);
-    syncControls();
+    return legend;
   }
 
   void consolidateNotice(Runnable changed) {
@@ -839,7 +862,8 @@ final class SlicePane extends StudioPanel {
     note.accept(
         cells.isEmpty()
             ? "No cells to show for the selected plan."
-            : "Showing the selected plan's cells. Use the left and right arrow keys to select a cell.");
+            : "Showing the selected plan's cells. Use the left and right arrow keys to select a"
+                + " cell.");
   }
 
   /// Goes back to the design's cells.
@@ -1025,39 +1049,80 @@ final class SlicePane extends StudioPanel {
     if (closed || batching || planShowing) return;
     throttle.stop();
     var sourceExtent = source == null ? null : source.extent().orElse(null);
-    var outlineExtent = outlines == null ? null : outlines.extent();
-    var designExtent =
-        union(
-            union(union(union(sourceExtent, findingExtent), outlineExtent), selectedBounds),
-            stop == null ? null : stopFrame(stop, stopSetting));
+    var designExtent = designExtent(sourceExtent);
     var extent = union(designExtent, proposalExtent);
     if (extent == null) {
-      if (source != null && last != null && (updating || source.loading())) return;
-      sliceHasCells = false;
-      sliceRoles = 0;
-      last = null;
-      batching = true;
-      try {
-        view.setSlice(new Box(0, 0, 0, 0, 0, 0), Map.of(), null, framedModes.contains(view.mode()));
-      } finally {
-        batching = false;
-      }
-      syncControls();
-      show(EMPTY);
-      showFitCells(null);
-      updateCellNotice();
-      note.accept("");
+      clearMissingSlice();
       return;
     }
+    initializeCuts(designExtent, sourceExtent);
+    int y = view.layerY();
+    int z = view.sectionZ();
+    boolean plan = view.mode() == Mode.PLAN;
+    boolean withBelow = plan && view.layerBelow();
+    var plane = plan ? SliceSource.Plane.LAYER : SliceSource.Plane.SECTION;
+    var key = new Key(view.mode(), plan ? y : z, withBelow);
+    boolean keepFrame = framedModes.contains(key.mode());
+    if (canReuseSlice(force, keepFrame, key)) return;
+    last = key;
+
+    var slice =
+        source == null
+            ? new SliceSource.Slice(List.of(), false)
+            : source.slice(plane, key.at(), RUN_LIMIT);
+    var cells = sliceCells(slice, plan, withBelow, y, z);
+    installSlice(extent, plane, key, cells, keepFrame, fitDesign);
+    syncControls();
+    show(VIEW);
+    showFitCells(recoveryCut(sourceExtent, plane, key));
+    updateCellNotice();
+    note.accept(
+        slice.truncated()
+            ? String.format(
+                Locale.ROOT,
+                "This %s holds more than %,d runs. Showing the first %,d.",
+                plan ? "layer" : "section",
+                RUN_LIMIT,
+                RUN_LIMIT)
+            : "");
+  }
+
+  private SliceSource.Extent designExtent(SliceSource.Extent sourceExtent) {
+    var outlineExtent = outlines == null ? null : outlines.extent();
+    return union(
+        union(union(union(sourceExtent, findingExtent), outlineExtent), selectedBounds),
+        stop == null ? null : stopFrame(stop, stopSetting));
+  }
+
+  private boolean canReuseSlice(boolean force, boolean keepFrame, Key key) {
+    // Keep a framed slice stable while its replacement is being checked.
+    return (!force || updating && keepFrame) && key.equals(last);
+  }
+
+  private void clearMissingSlice() {
+    if (source != null && last != null && (updating || source.loading())) return;
+    sliceHasCells = false;
+    sliceRoles = 0;
+    last = null;
+    batching = true;
+    try {
+      view.setSlice(new Box(0, 0, 0, 0, 0, 0), Map.of(), null, framedModes.contains(view.mode()));
+    } finally {
+      batching = false;
+    }
+    syncControls();
+    show(EMPTY);
+    showFitCells(null);
+    updateCellNotice();
+    note.accept("");
+  }
+
+  private void initializeCuts(SliceSource.Extent designExtent, SliceSource.Extent sourceExtent) {
     if (initializedCuts.size() < 2 && designExtent != null) {
       batching = true;
       try {
         if (initializedCuts.add(Mode.PLAN))
-          view.setLayerY(
-              nearest(
-                  SliceSource.Plane.LAYER,
-                  midpoint(designExtent.minY(), designExtent.maxY()),
-                  sourceExtent));
+          view.setLayerY(initialLayer(designExtent, sourceExtent));
         if (initializedCuts.add(Mode.ELEVATION))
           view.setSectionZ(
               nearest(
@@ -1068,20 +1133,18 @@ final class SlicePane extends StudioPanel {
         batching = false;
       }
     }
-    int y = view.layerY();
-    int z = view.sectionZ();
-    boolean plan = view.mode() == Mode.PLAN;
-    boolean withBelow = plan && view.layerBelow();
-    var plane = plan ? SliceSource.Plane.LAYER : SliceSource.Plane.SECTION;
-    var key = new Key(view.mode(), plan ? y : z, withBelow);
-    boolean keepFrame = framedModes.contains(key.mode());
-    if ((!force || updating && keepFrame) && key.equals(last)) return;
-    last = key;
+  }
 
-    var slice =
-        source == null
-            ? new SliceSource.Slice(List.of(), false)
-            : source.slice(plane, key.at(), RUN_LIMIT);
+  private int initialLayer(SliceSource.Extent designExtent, SliceSource.Extent sourceExtent) {
+    // A footprint can be drawn on every layer. Its full drawing range would center Top
+    // halfway up the site, so use the same work heights as the first 3D frame.
+    var work = outlines != null && outlines.visible() ? outlines.framingExtent() : null;
+    var extent = work == null ? designExtent : union(work, sourceExtent);
+    return nearest(SliceSource.Plane.LAYER, midpoint(extent.minY(), extent.maxY()), sourceExtent);
+  }
+
+  private Map<String, List<Run>> sliceCells(
+      SliceSource.Slice slice, boolean plan, boolean withBelow, int y, int z) {
     var cells = new LinkedHashMap<String, List<Run>>();
     add(cells, slice.runs(), true);
     if (withBelow && source != null && y > Integer.MIN_VALUE)
@@ -1093,6 +1156,16 @@ final class SlicePane extends StudioPanel {
       if (plan ? run.y() == y : run.z() == z)
         cells.computeIfAbsent(findingElement, name -> new ArrayList<>()).add(run);
     }
+    return cells;
+  }
+
+  private void installSlice(
+      SliceSource.Extent extent,
+      SliceSource.Plane plane,
+      Key key,
+      Map<String, List<Run>> cells,
+      boolean keepFrame,
+      boolean fitDesign) {
     var outlineSlice = outlines == null ? null : outlines.sliceExtent(plane, key.at());
     batching = true;
     try {
@@ -1107,25 +1180,16 @@ final class SlicePane extends StudioPanel {
       batching = false;
     }
     framedModes.add(key.mode());
-    syncControls();
-    show(VIEW);
+  }
+
+  private Integer recoveryCut(SliceSource.Extent sourceExtent, SliceSource.Plane plane, Key key) {
     // Keep the world slice visible even if there are no design cells at this coordinate.
     Integer recovery = null;
     if (!sliceHasCells && sourceExtent != null && !source.loading()) {
       int nearest = source.nearest(plane, key.at());
       if (nearest != key.at()) recovery = nearest;
     }
-    showFitCells(recovery);
-    updateCellNotice();
-    note.accept(
-        slice.truncated()
-            ? String.format(
-                Locale.ROOT,
-                "This %s holds more than %,d runs. Showing the first %,d.",
-                plan ? "layer" : "section",
-                RUN_LIMIT,
-                RUN_LIMIT)
-            : "");
+    return recovery;
   }
 
   private int nearest(SliceSource.Plane plane, int at, SliceSource.Extent sourceExtent) {
@@ -1188,10 +1252,7 @@ final class SlicePane extends StudioPanel {
       updatePlanNotice();
       return;
     }
-    boolean stopped =
-        engineState == null
-            ? source == null
-            : engineState == State.STOPPED || engineState == State.UNAVAILABLE;
+    boolean stopped = engineStopped();
     boolean hasDesignCells = source != null && source.extent().isPresent();
     var state =
         new DesignState(
@@ -1200,14 +1261,39 @@ final class SlicePane extends StudioPanel {
                 cellsInView(sliceHasCells, hasDesignCells)),
             selectedHasOwnSolve,
             elementSelected);
-    boolean findingWithoutCells =
-        !stopped
-            && !updating
-            && !drawing
-            && findings
-            && !sliceHasCells
-            && !hasDesignCells
-            && (source == null || !source.loading());
+    boolean findingWithoutCells = findingWithoutCells(stopped, hasDesignCells);
+    var older = updateOlderCells(state);
+    boolean overlayShows = overlaySuppliesSlice(findingWithoutCells);
+    view.setDimmed(older.cells() && !updating);
+    boolean explain = !planShowing && !showingEmpty && !overlayShows && findingWithoutCells;
+    noCellsNotice.setVisible(explain);
+    boolean showRecovery = jumpLayer() != null && !stopped && !planShowing && !drawing;
+    nearestLayer.setVisible(jumpLayer() != null);
+    var layer = updateLayerNotice(state, stopped, findingWithoutCells, older.cells(), showRecovery);
+    // Publish the notice row before replacing the empty card's action and message.
+    updateLegendVisibility(older, explain, overlayShows, layer.recovery());
+    updateEmptyCard(state, stopped, findingWithoutCells, explain, layer.sentence());
+  }
+
+  private boolean engineStopped() {
+    return engineState == null
+        ? source == null
+        : engineState == State.STOPPED || engineState == State.UNAVAILABLE;
+  }
+
+  private boolean findingWithoutCells(boolean stopped, boolean hasDesignCells) {
+    return !stopped
+        && !updating
+        && !drawing
+        && findings
+        && !sliceHasCells
+        && !hasDesignCells
+        && (source == null || !source.loading());
+  }
+
+  private record OlderSlice(boolean cells, boolean outlines) {}
+
+  private OlderSlice updateOlderCells(DesignState state) {
     boolean showOlder =
         !planShowing
             && sliceHasCells
@@ -1217,28 +1303,46 @@ final class SlicePane extends StudioPanel {
     View3dPane.olderCaption(
         olderCells, showOlder, olderShapes, engineState == State.RELOADING, state);
     olderCells.setVisible(showOlder || olderShapes);
-    boolean overlayShows =
-        !planShowing
-            && !sliceHasCells
-            && (proposalExtent != null || findingWithoutCells || jumpLayer() != null)
-            && overlays != null
-            && overlays.hasSliceContent(
-                view.mode(), view.mode() == Mode.PLAN ? view.layerY() : view.sectionZ());
-    view.setDimmed(showOlder && !updating);
-    boolean explain = !planShowing && !showingEmpty && !overlayShows && findingWithoutCells;
-    noCellsNotice.setVisible(explain);
-    boolean showRecovery = jumpLayer() != null && !stopped && !planShowing && !drawing;
-    nearestLayer.setVisible(jumpLayer() != null);
+    return new OlderSlice(showOlder, olderShapes);
+  }
+
+  private boolean overlaySuppliesSlice(boolean findingWithoutCells) {
+    return !planShowing
+        && !sliceHasCells
+        && (proposalExtent != null || findingWithoutCells || jumpLayer() != null)
+        && overlays != null
+        && overlays.hasSliceContent(
+            view.mode(), view.mode() == Mode.PLAN ? view.layerY() : view.sectionZ());
+  }
+
+  private record LayerNotice(Optional<String> sentence, boolean recovery) {}
+
+  private LayerNotice updateLayerNotice(
+      DesignState state,
+      boolean stopped,
+      boolean findingWithoutCells,
+      boolean showOlder,
+      boolean showRecovery) {
     var sentence = state.preview();
     var hiddenRole = hiddenRole(sliceRoles);
     boolean filtered = hiddenRole != null && !stopped && !drawing && !updating && !findings;
     if (filtered) {
       sentence =
-          java.util.Optional.of(
+          Optional.of(
               "The cell filters hide the design cells at " + coordinate(currentCut()) + ".");
       offerRole(hiddenRole);
       showRecovery = true;
     }
+    sentence = describeEmptyCut(state, sentence);
+    boolean showEmptyLayer = showEmptyLayer(stopped, findingWithoutCells, showOlder);
+    emptyLayerText.setText(sentence.orElse(""));
+    emptyLayerText.setVisible(
+        (filtered || showEmptyLayer) && sentence.isPresent() && !showingEmpty);
+    recoveryActions.setVisible(showRecovery);
+    return new LayerNotice(sentence, showRecovery);
+  }
+
+  private Optional<String> describeEmptyCut(DesignState state, Optional<String> sentence) {
     if (sentence.isPresent()
         && state.facts().cells() == Cells.ELSEWHERE
         && state.standing() != DesignState.Standing.BROKEN_SOURCE) {
@@ -1249,46 +1353,48 @@ final class SlicePane extends StudioPanel {
               : state.standing() == DesignState.Standing.STOPPED
                   ? " in the last solve. The latest attempt stopped."
                   : ".";
-      sentence = java.util.Optional.of("No design cells at " + cut + hint);
+      sentence = Optional.of("No design cells at " + cut + hint);
     }
-    boolean showEmptyLayer =
-        !stopped
-            && !planShowing
-            && !findingWithoutCells
-            && !drawing
-            && !updating
-            && (source == null || !source.loading())
-            // Cells drawn from before the last change already carry their own caption.
-            && !(sliceHasCells && showOlder);
-    emptyLayerText.setText(sentence.orElse(""));
-    emptyLayerText.setVisible(
-        (filtered || showEmptyLayer) && sentence.isPresent() && !showingEmpty);
-    recoveryActions.setVisible(showRecovery);
+    return sentence;
+  }
+
+  private boolean showEmptyLayer(boolean stopped, boolean findingWithoutCells, boolean showOlder) {
+    return !stopped
+        && !planShowing
+        && !findingWithoutCells
+        && !drawing
+        && !updating
+        && (source == null || !source.loading())
+        // Cells drawn from before the last change already carry their own caption.
+        && !(sliceHasCells && showOlder);
+  }
+
+  private void updateLegendVisibility(
+      OlderSlice older, boolean explain, boolean overlayShows, boolean showRecovery) {
     boolean showLegend =
         noticeChanged == null
             && !drawing
             && (planShowing || sliceHasCells && !showingEmpty && !explain && !overlayShows);
     legendText.setVisible(showLegend);
     legend.setVisible(
-        showOlder
-            || olderShapes
+        older.cells()
+            || older.outlines()
             || explain
             || showLegend
             || showRecovery
             || emptyLayerText.isVisible());
     if (noticeChanged != null) noticeChanged.run();
+  }
+
+  private void updateEmptyCard(
+      DesignState state,
+      boolean stopped,
+      boolean findingWithoutCells,
+      boolean explain,
+      Optional<String> sentence) {
     var findingLabel =
         "scene.open-blocking-finding".equals(findingActionId) ? "Open finding" : "All findings";
-    // With nothing drawn and no tools to draw with, the next step is a design file to write in.
-    boolean firstElement =
-        !stopped && !findingWithoutCells && !planShowing && state.wantsFirstElement();
-    emptyStep =
-        stopped ? fix : findingWithoutCells ? openFinding : firstElement ? newDesignFile : null;
-    String stepId =
-        stopped ? "engine.settings" : firstElement ? "file.new-design" : findingActionId;
-    emptyAction.setText(stopped || firstElement ? Actions.get(stepId).name() : findingLabel);
-    emptyAction.putClientProperty("studio.actionId", stepId);
-    emptyAction.setVisible(emptyStep != null);
+    bindEmptyAction(state, stopped, findingWithoutCells, findingLabel);
     findingAction.setText(findingLabel);
     findingAction.putClientProperty("studio.actionId", findingActionId);
     findingAction.setVisible(explain && openFinding != null);
@@ -1301,6 +1407,20 @@ final class SlicePane extends StudioPanel {
       noCellsReason.setText(emptyReason);
       noCellsReason.setToolTipText(emptyReason);
     }
+  }
+
+  private void bindEmptyAction(
+      DesignState state, boolean stopped, boolean findingWithoutCells, String findingLabel) {
+    // With nothing drawn and no tools to draw with, the next step is a design file to write in.
+    boolean firstElement =
+        !stopped && !findingWithoutCells && !planShowing && state.wantsFirstElement();
+    emptyStep =
+        stopped ? fix : findingWithoutCells ? openFinding : firstElement ? newDesignFile : null;
+    String stepId =
+        stopped ? "engine.settings" : firstElement ? "file.new-design" : findingActionId;
+    emptyAction.setText(stopped || firstElement ? Actions.get(stepId).name() : findingLabel);
+    emptyAction.putClientProperty("studio.actionId", stepId);
+    emptyAction.setVisible(emptyStep != null);
   }
 
   private java.util.NavigableMap<Integer, Integer> planCuts() {
@@ -1379,7 +1499,7 @@ final class SlicePane extends StudioPanel {
         .withCells(cells);
   }
 
-  /// Takes what the workspace knows and the pane cannot: solve standing, an open Review.
+  /// Uses workspace state to choose which solve and comparison notices belong in the slice.
   void designFacts(DesignState.Facts base) {
     if (java.util.Objects.equals(designBase, base)) return;
     designBase = base;

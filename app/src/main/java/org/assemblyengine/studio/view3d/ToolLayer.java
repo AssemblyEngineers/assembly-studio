@@ -7,20 +7,30 @@ import java.awt.RenderingHints;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.Ellipse2D;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
+import java.nio.ByteBuffer;
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.swing.AbstractAction;
 import javax.swing.JComponent;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.tools.MeasurementModel;
 import org.assemblyengine.studio.tools.ToolSession;
 
@@ -45,17 +55,16 @@ public final class ToolLayer {
   private final Path2D.Double overlayPath = new Path2D.Double();
   private final double[] segment = new double[8];
   private BasicStroke overlayStroke;
-  private final org.assemblyengine.studio.tools.DrawingPrompt prompt =
-      new org.assemblyengine.studio.tools.DrawingPrompt();
+  private final DrawingPrompt prompt = new DrawingPrompt();
   private final DrawingMeasurements.HeightInset heightInset;
   private final MeasurementModel measurement;
   private Runnable changeHeight;
   private ToolSession.HostDraft appendDraft;
   private boolean appendClosed;
-  private java.util.function.Function<String, String> drawingRefusal = this::drawingReason;
-  private java.util.function.Consumer<String> drawingCommand = this::runDrawingCommand;
-  private java.util.function.Supplier<List<TileMesh>> terrain = List::of;
-  private java.util.function.Supplier<ToolSession.Notice> externalNotice = () -> null;
+  private Function<String, String> drawingRefusal = this::drawingReason;
+  private Consumer<String> drawingCommand = this::runDrawingCommand;
+  private Supplier<List<TileMesh>> terrain = List::of;
+  private Supplier<ToolSession.Notice> externalNotice = () -> null;
   private Point hover;
   private int pointerX, pointerY, heightStartY;
   private long heightStart;
@@ -83,7 +92,7 @@ public final class ToolLayer {
     changeHeight = session::changeHeight;
     heightInset = new DrawingMeasurements.HeightInset(session, this::focusCanvas);
     heightInset.addMouseListener(
-        new java.awt.event.MouseAdapter() {
+        new MouseAdapter() {
           @Override
           public void mouseReleased(MouseEvent event) {
             pane.positionDrawingPrompt();
@@ -96,7 +105,21 @@ public final class ToolLayer {
     bindMeasurementField();
     pane.toolLayer(this);
     pane.prompt(prompt, heightInset);
-    var top = pane.sliceView();
+    var slice = pane.sliceView();
+    bindCanvasDrawing(slice);
+    bindFinishKey(slice);
+    session.onChange(() -> sessionChanged(slice));
+    pane.addFocusListener(
+        new FocusAdapter() {
+          @Override
+          public void focusLost(FocusEvent event) {
+            heightInset.endDrag();
+            cancelDrag();
+          }
+        });
+  }
+
+  private void bindCanvasDrawing(SchematicView top) {
     bindMeasurementKeys(top);
     top.placement(
         e ->
@@ -120,6 +143,9 @@ public final class ToolLayer {
             heightInset.endDrag();
           }
         });
+  }
+
+  private void bindFinishKey(SchematicView top) {
     var finishKey = Actions.get("tools.commit").keyStroke();
     if (finishKey != null) pane.getInputMap(JComponent.WHEN_FOCUSED).put(finishKey, "tools.commit");
     pane.getActionMap()
@@ -135,52 +161,48 @@ public final class ToolLayer {
       top.getInputMap(JComponent.WHEN_FOCUSED).put(finishKey, "tools.commit");
       top.getActionMap().put("tools.commit", pane.getActionMap().get("tools.commit"));
     }
-    session.onChange(() -> {
-      if (focused >= session.handles().size()) {
-        focused = Math.max(0, session.handles().size() - 1);
-        dragging = -1;
-        moved = false;
-      }
-      if (session.session() == null) dragging = -1;
-      if (appendDraft != session.hostDraft()) appendDraft = null;
-      if (!session.adjustableHeight()) trackingHeight = false;
-      if (session.placement() == null || session.drawing().isEmpty() && session.busy()) {
-        sampledCorner = sampledOpposite = terrainLevel = null;
-        hover = null;
-        measurementPointer = false;
-        pane.drawingPointer(null);
-      }
-      if (session.placement() != null
-          && hover == null
-          && session.drawing().isEmpty()
-          && !session.busy()) {
-        boolean slice = pane.mode() == ViewMode.PLAN || pane.mode() == ViewMode.ELEVATION;
-        var component = slice ? top : pane;
-        var mouse = component.isShowing() ? component.getMousePosition() : null;
-        if (mouse != null && !pane.drawingPromptContains(component, mouse)) {
-          pointerX = mouse.x;
-          pointerY = mouse.y;
-          hover =
-              pickingLevel()
-                  ? levelCell(pointerX, pointerY, slice)
-                  : placementCell(pointerX, pointerY, slice);
-          pane.drawingPointer(hover);
-        }
-      }
-      refreshPrompt();
-      pane.drawing(session.placement() != null);
-      top.repaint();
-      pane.refreshHandleTraversal();
-      pane.repaint();
-    });
-    pane.addFocusListener(
-        new FocusAdapter() {
-          @Override
-          public void focusLost(FocusEvent event) {
-            heightInset.endDrag();
-            cancelDrag();
-          }
-        });
+  }
+
+  private void sessionChanged(SchematicView top) {
+    if (focused >= session.handles().size()) {
+      focused = Math.max(0, session.handles().size() - 1);
+      dragging = -1;
+      moved = false;
+    }
+    if (session.session() == null) dragging = -1;
+    if (appendDraft != session.hostDraft()) appendDraft = null;
+    if (!session.adjustableHeight()) trackingHeight = false;
+    if (session.placement() == null || session.drawing().isEmpty() && session.busy()) {
+      sampledCorner = sampledOpposite = terrainLevel = null;
+      hover = null;
+      measurementPointer = false;
+      pane.drawingPointer(null);
+    }
+    seedDrawingPointer(top);
+    refreshPrompt();
+    pane.drawing(session.placement() != null);
+    top.repaint();
+    pane.refreshHandleTraversal();
+    pane.repaint();
+  }
+
+  /// A newly armed tool needs a snap point even when the pointer has not moved.
+  private void seedDrawingPointer(SchematicView top) {
+    if (session.placement() == null
+        || hover != null
+        || !session.drawing().isEmpty()
+        || session.busy()) return;
+    boolean slice = pane.mode() == ViewMode.PLAN || pane.mode() == ViewMode.ELEVATION;
+    var component = slice ? top : pane;
+    var mouse = component.isShowing() ? component.getMousePosition() : null;
+    if (mouse == null || pane.drawingPromptContains(component, mouse)) return;
+    pointerX = mouse.x;
+    pointerY = mouse.y;
+    hover =
+        pickingLevel()
+            ? levelCell(pointerX, pointerY, slice)
+            : placementCell(pointerX, pointerY, slice);
+    pane.drawingPointer(hover);
   }
 
   private void bindMeasurementKeys(JComponent component) {
@@ -188,7 +210,7 @@ public final class ToolLayer {
     var actions = component.getActionMap();
     for (char character : "0123456789-".toCharArray()) {
       String id = "measurement.type." + (int) character;
-      input.put(javax.swing.KeyStroke.getKeyStroke(character), id);
+      input.put(KeyStroke.getKeyStroke(character), id);
       actions.put(
           id,
           new AbstractAction() {
@@ -234,7 +256,7 @@ public final class ToolLayer {
 
   private void bindMeasurementKey(JComponent component, String key, String id, Runnable action) {
     var input = component.getInputMap(JComponent.WHEN_FOCUSED);
-    var stroke = javax.swing.KeyStroke.getKeyStroke(key);
+    var stroke = KeyStroke.getKeyStroke(key);
     var previous = input.get(stroke);
     var fallback = previous == null ? null : component.getActionMap().get(previous);
     input.put(stroke, id);
@@ -323,14 +345,12 @@ public final class ToolLayer {
     changeHeight = action;
   }
 
-  public void drawingCommands(
-      java.util.function.Function<String, String> refusal,
-      java.util.function.Consumer<String> run) {
+  public void drawingCommands(Function<String, String> refusal, Consumer<String> run) {
     drawingRefusal = refusal;
     drawingCommand = run;
   }
 
-  public void notices(java.util.function.Supplier<ToolSession.Notice> provider) {
+  public void notices(Supplier<ToolSession.Notice> provider) {
     externalNotice = provider;
     drawingInputChanged();
   }
@@ -442,7 +462,7 @@ public final class ToolLayer {
     prompt.workerResult(label);
   }
 
-  public void terrain(java.util.function.Supplier<List<TileMesh>> visibleMeshes) {
+  public void terrain(Supplier<List<TileMesh>> visibleMeshes) {
     terrain = visibleMeshes;
     session.refreshFootprintGround();
   }
@@ -617,10 +637,7 @@ public final class ToolLayer {
   }
 
   private boolean placementMouse(MouseEvent e, boolean top) {
-    if (session.placement() == null
-        || session.busy()
-        || externalJobs.getAsBoolean()
-        || e.isAltDown()) return false;
+    if (!acceptsPlacementInput(e)) return false;
     int type = e.getID();
     if (pickingLevel()) return levelMouse(e, top);
     if (type == MouseEvent.MOUSE_EXITED) {
@@ -632,78 +649,118 @@ public final class ToolLayer {
       e.getComponent().repaint();
       return false;
     }
-    if (!e.getComponent().contains(e.getPoint())
-        || pane.drawingPromptContains(e.getComponent(), e.getPoint())) return false;
+    if (!overDrawingCanvas(e)) return false;
     boolean redraw = session.redrawingBox();
     if (type == MouseEvent.MOUSE_RELEASED || type == MouseEvent.MOUSE_CLICKED && !redraw)
       return SwingUtilities.isLeftMouseButton(e);
-    if (type != MouseEvent.MOUSE_PRESSED
-        && type != MouseEvent.MOUSE_CLICKED
-        && type != MouseEvent.MOUSE_MOVED
-        && type != MouseEvent.MOUSE_DRAGGED) return false;
+    if (!tracksPlacement(type)) return false;
+    return updateDrawingFromPointer(e, top, redraw, type);
+  }
+
+  private boolean updateDrawingFromPointer(MouseEvent e, boolean top, boolean redraw, int type) {
     boolean press = type == MouseEvent.MOUSE_PRESSED;
     boolean click = type == MouseEvent.MOUSE_CLICKED;
     if ((press || click) && !SwingUtilities.isLeftMouseButton(e)) return false;
     boolean place = redraw ? click : press;
-    pointerX = e.getX();
-    pointerY = e.getY();
-    measurementPointer = true;
+    trackPlacementPointer(e);
     var points = session.drawing();
     if (press) e.getComponent().requestFocusInWindow();
-    if (session.heightStep() && (session.heightOnly() || top && pane.mode() == ViewMode.PLAN))
-      return true;
-    if (session.adjustableHeight()) {
-      var b = points.getLast();
-      if (!trackingHeight) {
-        heightStart = b.y();
+    if (heightUsesInset(top)) return true;
+    if (session.adjustableHeight()) adjustDrawingHeight(points, top, place);
+    else trackDrawingCell(points, top, place);
+    refreshPlacementPointer(e);
+    return true;
+  }
+
+  private boolean acceptsPlacementInput(MouseEvent event) {
+    return session.placement() != null
+        && !session.busy()
+        && !externalJobs.getAsBoolean()
+        && !event.isAltDown();
+  }
+
+  private boolean overDrawingCanvas(MouseEvent event) {
+    return event.getComponent().contains(event.getPoint())
+        && !pane.drawingPromptContains(event.getComponent(), event.getPoint());
+  }
+
+  private static boolean tracksPlacement(int type) {
+    return switch (type) {
+      case MouseEvent.MOUSE_PRESSED,
+          MouseEvent.MOUSE_CLICKED,
+          MouseEvent.MOUSE_MOVED,
+          MouseEvent.MOUSE_DRAGGED ->
+          true;
+      default -> false;
+    };
+  }
+
+  private void trackPlacementPointer(MouseEvent event) {
+    pointerX = event.getX();
+    pointerY = event.getY();
+    measurementPointer = true;
+  }
+
+  private boolean heightUsesInset(boolean slice) {
+    return session.heightStep() && (session.heightOnly() || slice && pane.mode() == ViewMode.PLAN);
+  }
+
+  private void adjustDrawingHeight(List<Point> points, boolean top, boolean place) {
+    var b = points.getLast();
+    if (!trackingHeight) {
+      heightStart = b.y();
+      heightStartY = pointerY;
+      trackingHeight = true;
+    }
+    double pixelsPerBlock = StudioTheme.px("space-4");
+    if (top && pane.mode() == ViewMode.ELEVATION) {
+      var low = pane.sliceView().placementPixel(b.x(), b.y(), b.z());
+      var high = pane.sliceView().placementPixel(b.x(), b.y() + 1, b.z());
+      pixelsPerBlock = Math.max(1, Math.abs(high[1] - low[1]));
+    } else if (!top) {
+      var low = screen(b.x(), points.getFirst().y(), b.z());
+      var high = screen(b.x(), points.getFirst().y() + 1.0, b.z());
+      if (low != null && high != null) pixelsPerBlock = Math.max(1, Math.abs(high[1] - low[1]));
+    }
+    session.setHeight(
+        Math.round(heightStart + (heightStartY - (double) pointerY) / pixelsPerBlock), place);
+    hover = points.getLast();
+    if (place && measurement.state().dimension() == MeasurementModel.Dimension.LENGTH)
+      measurement.pointerPlaced();
+  }
+
+  private void trackDrawingCell(List<Point> points, boolean top, boolean place) {
+    hover = placementCell(pointerX, pointerY, top);
+    if (hover != null && session.redrawingBox()) hover = redrawPick(hover);
+    if (hover == null || !place) return;
+    if (session.placement() instanceof ToolClient.Box && points.size() == 1) {
+      session.oppositeCorner(hover);
+      measurement.pointerPlaced();
+      if (session.adjustableHeight() && pane.mode() != ViewMode.PLAN) {
+        heightStart = points.getLast().y();
         heightStartY = pointerY;
         trackingHeight = true;
       }
-      double pixelsPerBlock = StudioTheme.px("space-4");
-      if (top && pane.mode() == ViewMode.ELEVATION) {
-        var low = pane.sliceView().placementPixel(b.x(), b.y(), b.z());
-        var high = pane.sliceView().placementPixel(b.x(), b.y() + 1, b.z());
-        pixelsPerBlock = Math.max(1, Math.abs(high[1] - low[1]));
-      } else if (!top) {
-        var low = screen(b.x(), points.getFirst().y(), b.z());
-        var high = screen(b.x(), points.getFirst().y() + 1.0, b.z());
-        if (low != null && high != null) pixelsPerBlock = Math.max(1, Math.abs(high[1] - low[1]));
-      }
-      session.setHeight(
-          Math.round(heightStart + (heightStartY - (double) pointerY) / pixelsPerBlock), place);
-      hover = points.getLast();
-      if (place && measurement.state().dimension() == MeasurementModel.Dimension.LENGTH)
-        measurement.pointerPlaced();
-    } else {
-      hover = placementCell(pointerX, pointerY, top);
-      if (hover != null && session.redrawingBox()) hover = redrawPick(hover);
-      if (hover != null && place) {
-        if (session.placement() instanceof ToolClient.Box && points.size() == 1) {
-          session.oppositeCorner(hover);
-          measurement.pointerPlaced();
-          if (session.adjustableHeight() && pane.mode() != ViewMode.PLAN) {
-            heightStart = points.getLast().y();
-            heightStartY = pointerY;
-            trackingHeight = true;
-          }
-        } else if (session.placement() instanceof ToolClient.Sequence seq
-            && session.tool() != null
-            && seq.closed()
-            && points.size() >= seq.min()
-            && nearFirst(points.getFirst(), top)) {
-          session.commit();
-        } else if (points.size() < session.placement().max()) {
-          session.addCell(hover);
-        }
-      }
+    } else if (closesSequence(points, top)) {
+      session.commit();
+    } else if (points.size() < session.placement().max()) {
+      session.addCell(hover);
     }
+  }
+
+  private boolean closesSequence(List<Point> points, boolean top) {
+    return session.placement() instanceof ToolClient.Sequence seq
+        && session.tool() != null
+        && seq.closed()
+        && points.size() >= seq.min()
+        && nearFirst(points.getFirst(), top);
+  }
+
+  private void refreshPlacementPointer(MouseEvent event) {
     measurement.refresh(hover);
-    if (session.placement() != null
-        && !(session.heightStep() && (session.heightOnly() || pane.mode() == ViewMode.PLAN)))
-      pane.drawingPointer(hover);
-    pane.drawingPromptPointer(e, hover != null);
-    e.getComponent().repaint();
-    return true;
+    if (session.placement() != null && !heightUsesInset(true)) pane.drawingPointer(hover);
+    pane.drawingPromptPointer(event, hover != null);
+    event.getComponent().repaint();
   }
 
   private Point redrawPick(Point pick) {
@@ -726,8 +783,7 @@ public final class ToolLayer {
       event.getComponent().repaint();
       return false;
     }
-    if (!event.getComponent().contains(event.getPoint())
-        || pane.drawingPromptContains(event.getComponent(), event.getPoint())) return false;
+    if (!overDrawingCanvas(event)) return false;
     if (type == MouseEvent.MOUSE_PRESSED || type == MouseEvent.MOUSE_RELEASED) {
       if (!SwingUtilities.isLeftMouseButton(event)) return false;
       if (type == MouseEvent.MOUSE_PRESSED) {
@@ -738,28 +794,28 @@ public final class ToolLayer {
     }
     if (type != MouseEvent.MOUSE_MOVED && type != MouseEvent.MOUSE_CLICKED) return false;
     if (type == MouseEvent.MOUSE_CLICKED && !SwingUtilities.isLeftMouseButton(event)) return false;
-    pointerX = event.getX();
-    pointerY = event.getY();
-    measurementPointer = true;
+    trackPlacementPointer(event);
     var at = levelCell(pointerX, pointerY, slice);
-    if (!java.util.Objects.equals(hover, at)) {
+    if (!Objects.equals(hover, at)) {
       hover = at;
       prompt.pointerLevel(at == null ? null : at.y());
       pane.drawingPointer(at);
       event.getComponent().repaint();
     }
-    if (type == MouseEvent.MOUSE_CLICKED) {
-      if (!session.footprintLevelStep() || footprintLevelPress) {
-        if (at != null) {
-          session.addCell(at);
-        } else if (pane.mode() != ViewMode.ELEVATION)
-          session.drawingError("Only loaded ground can be picked.");
-      }
-      footprintLevelPress = false;
-    }
+    if (type == MouseEvent.MOUSE_CLICKED) placeLevel(at);
     measurement.refresh(hover);
     pane.drawingPromptPointer(event, hover != null);
     return true;
+  }
+
+  /// The click that advances a footprint to its level step cannot also choose the level.
+  private void placeLevel(Point at) {
+    if (!session.footprintLevelStep() || footprintLevelPress) {
+      if (at != null) session.addCell(at);
+      else if (pane.mode() != ViewMode.ELEVATION)
+        session.drawingError("Only loaded ground can be picked.");
+    }
+    footprintLevelPress = false;
   }
 
   private Point levelCell(int x, int y, boolean slice) {
@@ -797,30 +853,34 @@ public final class ToolLayer {
           session.drawingFootprint()
               ? session.footprintY()
               : session.hostDraft().ghost().getFirst().y();
-      var at = horizontal(x, yPixel, y);
-      return at == null ? null : new Point(Math.round(at[0]), y, Math.round(at[1]));
+      return cellAtHeight(x, yPixel, y);
     }
     if (appendDraft != null && !appendDraft.ghost().isEmpty() && session.drawing().isEmpty()) {
       long y = appendDraft.ghost().getLast().y();
-      var at = horizontal(x, yPixel, y);
-      return at == null ? null : new Point(Math.round(at[0]), y, Math.round(at[1]));
+      return cellAtHeight(x, yPixel, y);
     }
-    if (session.drawing().isEmpty() && pane.getWidth() > 0 && pane.getHeight() > 0) {
-      var hit =
-          ground(
-              pane.camera()
-                  .rayThrough(
-                      2.0 * (x + 0.5) / pane.getWidth() - 1,
-                      1 - 2.0 * (yPixel + 0.5) / pane.getHeight(),
-                      (double) pane.getWidth() / pane.getHeight()));
-      if (hit != null) return hit;
-    }
+    var firstGround = firstPlacementGround(x, yPixel);
+    if (firstGround != null) return firstGround;
     long y =
         session.drawing().isEmpty()
             ? Math.round(pane.camera().y())
             : session.drawing().getLast().y();
+    return cellAtHeight(x, yPixel, y);
+  }
+
+  private Point cellAtHeight(int x, int yPixel, long y) {
     var at = horizontal(x, yPixel, y);
     return at == null ? null : new Point(Math.round(at[0]), y, Math.round(at[1]));
+  }
+
+  private Point firstPlacementGround(int x, int y) {
+    if (!session.drawing().isEmpty() || pane.getWidth() <= 0 || pane.getHeight() <= 0) return null;
+    return ground(
+        pane.camera()
+            .rayThrough(
+                2.0 * (x + 0.5) / pane.getWidth() - 1,
+                1 - 2.0 * (y + 0.5) / pane.getHeight(),
+                (double) pane.getWidth() / pane.getHeight()));
   }
 
   // Snap the first click to the nearest visible upward terrain face. Use only resident world
@@ -837,47 +897,19 @@ public final class ToolLayer {
     int stride = TileMesh.VERTEX_BYTES;
     for (var mesh : meshes) {
       var bounds = mesh.bounds();
-      double enter = Math.max(0, (bounds.maxY() + 1.0 - origin[1]) / direction[1]);
-      double leave = Math.min(best, (bounds.minY() - origin[1]) / direction[1]);
-      if (leave < enter) continue;
-      double x0 = origin[0] + enter * direction[0], x1 = origin[0] + leave * direction[0];
-      double z0 = origin[2] + enter * direction[2], z1 = origin[2] + leave * direction[2];
-      if (Math.max(x0, x1) < bounds.ox()
-          || Math.min(x0, x1) > (long) bounds.ox() + TilePlan.TILE_BLOCKS
-          || Math.max(z0, z1) < bounds.oz()
-          || Math.min(z0, z1) > (long) bounds.oz() + TilePlan.TILE_BLOCKS) continue;
+      if (!rayCanReachTile(origin, direction, best, bounds)) continue;
       var vertices = mesh.vertices();
       for (int q = 0; q < mesh.quadCount(); q++) {
         int at = vertices.position() + q * 4 * stride;
-        // The floor under a tile looks up like ground and lies under all of it. Down a cave
-        // mouth or into a cutaway it is all the ray meets, and a drawing started there would
-        // start at the bottom of the world.
-        if (VertexLayout.isBackstop(vertices, at)) continue;
+        if (!couldBeGround(vertices, at, stride)) continue;
         int depth = vertices.getShort(at + 2);
-        if (vertices.getShort(at + stride + 2) != depth
-            || vertices.getShort(at + 2 * stride + 2) != depth
-            || vertices.getShort(at + 3 * stride + 2) != depth) continue;
         double y = (double) depth / VertexLayout.UNITS;
         if (cut != null && y > (long) cut + 1) continue;
         double t = (y - origin[1]) / direction[1];
         if (t < 0 || t >= best) continue;
         double x = (origin[0] + t * direction[0] - bounds.ox()) * VertexLayout.UNITS;
         double z = (origin[2] + t * direction[2] - bounds.oz()) * VertexLayout.UNITS;
-        boolean inside = true;
-        long area = 0;
-        for (int k = 0; k < 4; k++) {
-          int a = at + k * stride, b = at + ((k + 1) % 4) * stride;
-          long ax = vertices.getShort(a),
-              az = vertices.getShort(a + 4),
-              bx = vertices.getShort(b),
-              bz = vertices.getShort(b + 4);
-          if ((bx - ax) * (z - az) - (bz - az) * (x - ax) > 0) {
-            inside = false;
-            break;
-          }
-          area += ax * bz - bx * az;
-        }
-        if (inside && area < 0) best = t;
+        if (insideUpwardFace(vertices, at, stride, x, z)) best = t;
       }
     }
     return Double.isFinite(best)
@@ -886,6 +918,42 @@ public final class ToolLayer {
             Math.round(origin[1] + best * direction[1]),
             (long) Math.floor(origin[2] + best * direction[2]))
         : null;
+  }
+
+  private static boolean rayCanReachTile(
+      double[] origin, double[] direction, double best, Bounds bounds) {
+    double enter = Math.max(0, (bounds.maxY() + 1.0 - origin[1]) / direction[1]);
+    double leave = Math.min(best, (bounds.minY() - origin[1]) / direction[1]);
+    if (leave < enter) return false;
+    double x0 = origin[0] + enter * direction[0], x1 = origin[0] + leave * direction[0];
+    double z0 = origin[2] + enter * direction[2], z1 = origin[2] + leave * direction[2];
+    return !(Math.max(x0, x1) < bounds.ox()
+        || Math.min(x0, x1) > (long) bounds.ox() + TilePlan.TILE_BLOCKS
+        || Math.max(z0, z1) < bounds.oz()
+        || Math.min(z0, z1) > (long) bounds.oz() + TilePlan.TILE_BLOCKS);
+  }
+
+  /// The artificial floor can face upward through a cave or cutaway, but cannot anchor a drawing.
+  private static boolean couldBeGround(ByteBuffer vertices, int at, int stride) {
+    if (VertexLayout.isBackstop(vertices, at)) return false;
+    int y = vertices.getShort(at + 2);
+    return vertices.getShort(at + stride + 2) == y
+        && vertices.getShort(at + 2 * stride + 2) == y
+        && vertices.getShort(at + 3 * stride + 2) == y;
+  }
+
+  /// Negative winding is the upward face in the tile's X/Z vertex order.
+  private static boolean insideUpwardFace(
+      ByteBuffer vertices, int at, int stride, double x, double z) {
+    long area = 0;
+    for (int k = 0; k < 4; k++) {
+      int a = at + k * stride, b = at + ((k + 1) % 4) * stride;
+      long ax = vertices.getShort(a), az = vertices.getShort(a + 4);
+      long bx = vertices.getShort(b), bz = vertices.getShort(b + 4);
+      if ((bx - ax) * (z - az) - (bz - az) * (x - ax) > 0) return false;
+      area += ax * bz - bx * az;
+    }
+    return area < 0;
   }
 
   @FunctionalInterface
@@ -899,6 +967,30 @@ public final class ToolLayer {
     var draft = session.hostDraft();
     boolean footprint = session.drawingFootprint();
     long footprintY = footprint ? session.footprintY() : 0;
+    paintDraftGhost(g, projection, draft, footprint, footprintY);
+    g.setColor(StudioTheme.color("cad-snap"));
+    g.setStroke(draftStroke);
+    Point firstPoint = points.isEmpty() ? null : points.getFirst();
+    Point end = points.size() == 2 ? points.getLast() : hover;
+    boolean box = session.placement() instanceof ToolClient.Box;
+    if (box && firstPoint != null && end != null)
+      drawBox(g, projection, firstPoint, end, footprint, footprintY);
+    int radius = StudioTheme.px("space-4");
+    var previous = paintDraftPoints(g, projection, points, footprint, footprintY, radius);
+    // The elevation inset already gives measurements for Top and explicit height edits.
+    if (heightUsesInset(true)) return;
+    if (box && firstPoint != null && end != null)
+      paintBoxMeasurements(g, projection, firstPoint, end, footprint, footprintY);
+    paintMeasurement(g);
+    paintPlacementPointer(g, projection, points, previous, box, radius);
+  }
+
+  private void paintDraftGhost(
+      Graphics2D g,
+      Projection projection,
+      ToolSession.HostDraft draft,
+      boolean footprint,
+      long footprintY) {
     if (draft != null && !draft.ghost().isEmpty()) {
       // The prefix remains a reference while the appended segment is drafted in the active ink.
       g.setColor(StudioTheme.color("cad-dimension"));
@@ -924,14 +1016,16 @@ public final class ToolLayer {
         }
       }
     }
-    g.setColor(StudioTheme.color("cad-snap"));
-    g.setStroke(draftStroke);
-    Point firstPoint = points.isEmpty() ? null : points.getFirst();
-    Point end = points.size() == 2 ? points.getLast() : hover;
-    boolean box = session.placement() instanceof ToolClient.Box;
-    if (box && firstPoint != null && end != null)
-      drawBox(g, projection, firstPoint, end, footprint, footprintY);
-    int radius = StudioTheme.px("space-4");
+  }
+
+  /// Paints the active path and returns its last projected point for the hover segment.
+  private double[] paintDraftPoints(
+      Graphics2D g,
+      Projection projection,
+      List<Point> points,
+      boolean footprint,
+      long footprintY,
+      int radius) {
     Point prefix =
         appendDraft != null && !appendDraft.ghost().isEmpty()
             ? appendDraft.ghost().getLast()
@@ -948,6 +1042,17 @@ public final class ToolLayer {
             new Ellipse2D.Double(current[0] - radius, current[1] - radius, 2 * radius, 2 * radius));
       previous = current;
     }
+    paintDraftClosure(g, projection, points, previous, first, prefix);
+    return previous;
+  }
+
+  private void paintDraftClosure(
+      Graphics2D g,
+      Projection projection,
+      List<Point> points,
+      double[] previous,
+      double[] first,
+      Point prefix) {
     if (session.placement() instanceof ToolClient.Sequence seq
         && (appendDraft == null ? seq.closed() : appendClosed)) {
       if (prefix != null && !points.isEmpty()) {
@@ -957,29 +1062,42 @@ public final class ToolLayer {
         segment(g, previous, first);
       }
     }
-    // Top and explicit height edits have a separate elevation inset.
-    if (session.heightStep() && (pane.mode() == ViewMode.PLAN || session.heightOnly())) return;
-    if (box && firstPoint != null && end != null) {
-      var a =
-          projection.pixel(firstPoint.x(), footprint ? footprintY : firstPoint.y(), firstPoint.z());
-      var b = projection.pixel(end.x(), footprint ? footprintY : end.y(), end.z());
-      if (a != null && b != null) {
-        var anchor = DrawingMeasurements.size(g, firstPoint, end, a, b, footprint);
-        if (session.heightStep()) {
-          sampleGround(firstPoint, end);
-          DrawingMeasurements.elevation(
-              g,
-              anchor,
-              hover == null ? (int) b[0] : pointerX,
-              hover == null ? (int) b[1] : pointerY,
-              firstPoint,
-              end,
-              terrainLevel,
-              session.groundCorner());
-        }
+  }
+
+  private void paintBoxMeasurements(
+      Graphics2D g,
+      Projection projection,
+      Point firstPoint,
+      Point end,
+      boolean footprint,
+      long footprintY) {
+    var a =
+        projection.pixel(firstPoint.x(), footprint ? footprintY : firstPoint.y(), firstPoint.z());
+    var b = projection.pixel(end.x(), footprint ? footprintY : end.y(), end.z());
+    if (a != null && b != null) {
+      var anchor = DrawingMeasurements.size(g, firstPoint, end, a, b, footprint);
+      if (session.heightStep()) {
+        sampleGround(firstPoint, end);
+        DrawingMeasurements.elevation(
+            g,
+            anchor,
+            hover == null ? (int) b[0] : pointerX,
+            hover == null ? (int) b[1] : pointerY,
+            firstPoint,
+            end,
+            terrainLevel,
+            session.groundCorner());
       }
     }
-    paintMeasurement(g);
+  }
+
+  private void paintPlacementPointer(
+      Graphics2D g,
+      Projection projection,
+      List<Point> points,
+      double[] previous,
+      boolean box,
+      int radius) {
     if (hover == null) return;
     g.setColor(StudioTheme.color("cad-snap"));
     if (session.placement() instanceof ToolClient.Sequence
@@ -987,25 +1105,28 @@ public final class ToolLayer {
       segment(g, previous, projection.pixel(hover.x(), hover.y(), hover.z()));
     g.drawLine(pointerX - radius, pointerY, pointerX + radius, pointerY);
     g.drawLine(pointerX, pointerY - radius, pointerX, pointerY + radius);
-    String measurement;
-    if (firstPoint == null) {
-      measurement = "X " + hover.x() + "  Y " + hover.y() + "  Z " + hover.z();
-    } else if (box) {
-      return;
-    } else {
-      var last = points.getLast();
-      double length =
-          Math.hypot(
-              Math.hypot((double) hover.x() - last.x(), (double) hover.z() - last.z()),
-              (double) hover.y() - last.y());
-      measurement =
-          String.format(
-              java.util.Locale.ROOT,
-              "%.1f blocks · %d %s",
-              length,
-              points.size(),
-              points.size() == 1 ? "point" : "points");
+    if (points.isEmpty()) {
+      paintPointerChip(g, "X " + hover.x() + "  Y " + hover.y() + "  Z " + hover.z());
+    } else if (!box) {
+      paintPointerChip(g, segmentMeasurement(points));
     }
+  }
+
+  private String segmentMeasurement(List<Point> points) {
+    var last = points.getLast();
+    double length =
+        Math.hypot(
+            Math.hypot((double) hover.x() - last.x(), (double) hover.z() - last.z()),
+            (double) hover.y() - last.y());
+    return String.format(
+        Locale.ROOT,
+        "%.1f blocks · %d %s",
+        length,
+        points.size(),
+        points.size() == 1 ? "point" : "points");
+  }
+
+  private void paintPointerChip(Graphics2D g, String measurement) {
     g.setFont(StudioTheme.font("numeric"));
     var metrics = g.getFontMetrics();
     int pad = StudioTheme.px("space-4");
@@ -1182,7 +1303,29 @@ public final class ToolLayer {
   }
 
   boolean mouse(MouseEvent event) {
-    if (pointerOwned && event.getID() == MouseEvent.MOUSE_RELEASED) {
+    // An owned gesture keeps its release even if the session changes while the pointer is down.
+    if (pointerOwned && updateOwnedHandleGesture(event)) return true;
+    if (!active() || pane.mode() != ViewMode.SCENE) {
+      showHoveredHandle(-1);
+      return false;
+    }
+    if (session.placement() != null) return placementMouse(event, false);
+    if (event.getID() == MouseEvent.MOUSE_EXITED) {
+      showHoveredHandle(-1);
+      return false;
+    }
+    if (event.getID() == MouseEvent.MOUSE_MOVED) {
+      showHoveredHandle(hit(event.getX(), event.getY()));
+      return false;
+    }
+    return event.getID() == MouseEvent.MOUSE_PRESSED
+        && SwingUtilities.isLeftMouseButton(event)
+        && !event.isAltDown()
+        && pressHandle(event);
+  }
+
+  private boolean updateOwnedHandleGesture(MouseEvent event) {
+    if (event.getID() == MouseEvent.MOUSE_RELEASED) {
       pointerOwned = false;
       if (dragging >= 0 && moved) session.commit();
       hovered = dragging;
@@ -1191,36 +1334,21 @@ public final class ToolLayer {
       pane.repaint();
       return true;
     }
-    if (pointerOwned && event.getID() == MouseEvent.MOUSE_DRAGGED) {
+    if (event.getID() == MouseEvent.MOUSE_DRAGGED) {
       if (dragging >= 0) drag(event);
       pane.handleReadoutChanged();
       return true;
     }
-    if (!active() || pane.mode() != ViewMode.SCENE) {
-      if (hovered >= 0) {
-        hovered = -1;
-        pane.repaint();
-      }
-      return false;
-    }
-    if (session.placement() != null) return placementMouse(event, false);
-    if (event.getID() == MouseEvent.MOUSE_EXITED) {
-      if (hovered >= 0) {
-        hovered = -1;
-        pane.repaint();
-      }
-      return false;
-    }
-    if (event.getID() == MouseEvent.MOUSE_MOVED) {
-      int next = hit(event.getX(), event.getY());
-      if (next != hovered) {
-        hovered = next;
-        pane.repaint();
-      }
-      return false;
-    }
-    if (event.getID() != MouseEvent.MOUSE_PRESSED) return false;
-    if (!SwingUtilities.isLeftMouseButton(event) || event.isAltDown()) return false;
+    return false;
+  }
+
+  private void showHoveredHandle(int handle) {
+    if (handle == hovered) return;
+    hovered = handle;
+    pane.repaint();
+  }
+
+  private boolean pressHandle(MouseEvent event) {
     int hit = hit(event.getX(), event.getY());
     if (hit < 0) return false;
     pane.requestFocusInWindow();
@@ -1250,7 +1378,7 @@ public final class ToolLayer {
     double x = start.x() / 1000.0, y = start.y() / 1000.0, z = start.z() / 1000.0;
     try {
       Point candidate;
-      if (event.isShiftDown() || spec.axes().equals(java.util.List.of(ToolClient.Axis.Y))) {
+      if (event.isShiftDown() || spec.axes().equals(List.of(ToolClient.Axis.Y))) {
         var a = screen(x, y, z);
         var b = screen(x, y + 1, z);
         if (a == null || b == null || Math.abs(b[1] - a[1]) < 0.001) return;
@@ -1340,6 +1468,11 @@ public final class ToolLayer {
         pane.camera().viewProjection((double) pane.getWidth() / Math.max(1, pane.getHeight()));
     paintOverlay(g, matrix);
     paintDrawing(g, (x, y, z) -> screen(matrix, x, y, z));
+    paintToolHandles(g, matrix);
+    g.dispose();
+  }
+
+  private void paintToolHandles(Graphics2D g, float[] matrix) {
     String previousHandle = null;
     double[] previous = null;
     int radius = StudioTheme.px("cad-handle") / 2;
@@ -1358,55 +1491,65 @@ public final class ToolLayer {
         g.setColor(StudioTheme.color("cad-selection"));
         g.draw(new Line2D.Double(last[0], last[1], point[0], point[1]));
       }
-      boolean focus = index == focused && pane.isFocusOwner();
-      boolean hover = index == hovered;
-      boolean activeDrag = index == dragging;
-      boolean refused = session.drawingError() != null;
-      var marker =
-          new Ellipse2D.Double(point[0] - radius, point[1] - radius, radius * 2, radius * 2);
-      g.setColor(
-          StudioTheme.color(
-              unavailable
-                  ? "surface-canvas"
-                  : focus || activeDrag
-                      ? "cad-selection"
-                      : hover ? "cad-hover" : "surface-canvas"));
-      g.fill(marker);
-      g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
-      g.setColor(
-          StudioTheme.color(
-              refused
-                  ? "danger-text"
-                  : unavailable ? "cad-plan-adopt" : hover ? "cad-hover" : "cad-selection"));
-      g.draw(marker);
-      if (focus) {
-        g.setStroke(new BasicStroke(focusWidth));
-        g.setColor(StudioTheme.color("focus-ring"));
-        int reach = radius + 2 * focusWidth;
-        g.drawOval((int) point[0] - reach, (int) point[1] - reach, reach * 2, reach * 2);
-      }
-      if (focus || hover || activeDrag || refused) {
-        String value =
-            "X "
-                + coordinate(p.x() / 1000.0)
-                + ", Y "
-                + coordinate(p.y() / 1000.0)
-                + ", Z "
-                + coordinate(p.z() / 1000.0);
-        paintHandleLabel(
-            g,
-            handle.handle() + " " + (handle.index() + 1),
-            value,
-            point[0],
-            point[1],
-            focus,
-            hover,
-            activeDrag,
-            unavailable,
-            refused);
-      }
+      paintToolHandle(g, handle, point, index, radius, focusWidth, unavailable);
     }
-    g.dispose();
+  }
+
+  private void paintToolHandle(
+      Graphics2D g,
+      ToolClient.HandlePoint handle,
+      double[] point,
+      int index,
+      int radius,
+      int focusWidth,
+      boolean unavailable) {
+    boolean focus = index == focused && pane.isFocusOwner();
+    boolean hover = index == hovered;
+    boolean activeDrag = index == dragging;
+    boolean refused = session.drawingError() != null;
+    var marker = new Ellipse2D.Double(point[0] - radius, point[1] - radius, radius * 2, radius * 2);
+    g.setColor(StudioTheme.color(toolHandleFill(unavailable, focus || activeDrag, hover)));
+    g.fill(marker);
+    g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
+    g.setColor(
+        StudioTheme.color(
+            refused
+                ? "danger-text"
+                : unavailable ? "cad-plan-adopt" : hover ? "cad-hover" : "cad-selection"));
+    g.draw(marker);
+    if (focus) {
+      g.setStroke(new BasicStroke(focusWidth));
+      g.setColor(StudioTheme.color("focus-ring"));
+      int reach = radius + 2 * focusWidth;
+      g.drawOval((int) point[0] - reach, (int) point[1] - reach, reach * 2, reach * 2);
+    }
+    if (focus || hover || activeDrag || refused) {
+      var p = handle.position();
+      String value =
+          "X "
+              + coordinate(p.x() / 1000.0)
+              + ", Y "
+              + coordinate(p.y() / 1000.0)
+              + ", Z "
+              + coordinate(p.z() / 1000.0);
+      paintHandleLabel(
+          g,
+          handle.handle() + " " + (handle.index() + 1),
+          value,
+          point[0],
+          point[1],
+          focus,
+          hover,
+          activeDrag,
+          unavailable,
+          refused);
+    }
+  }
+
+  private static String toolHandleFill(boolean unavailable, boolean active, boolean hover) {
+    if (unavailable) return "surface-canvas";
+    if (active) return "cad-selection";
+    return hover ? "cad-hover" : "surface-canvas";
   }
 
   private void paintHandleLabel(

@@ -4,14 +4,18 @@ import java.awt.BasicStroke;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.RenderingHints;
+import java.awt.Shape;
 import java.awt.event.ActionEvent;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
 import java.awt.event.MouseEvent;
 import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
 import java.awt.geom.Rectangle2D;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -55,7 +59,7 @@ public final class HandleLayer {
   private String path;
   private WorkspaceClient.ElementTarget shownTarget;
   private WorkspaceClient.Members shownMembers;
-  private Consumer<java.nio.file.Path> openDesignFile;
+  private Consumer<Path> openDesignFile;
   private String fileToOpen;
   private int focused = -1;
   private int hovered = -1;
@@ -177,7 +181,7 @@ public final class HandleLayer {
     if (previewWorkInFlight()
         && members != null
         && shownMembers != null
-        && java.util.Objects.equals(target, shownTarget)
+        && Objects.equals(target, shownTarget)
         && members.retained().snapshot().equals(shownMembers.retained().snapshot())
         && members.members().equals(shownMembers.members())
         && members.presentation().equals(shownMembers.presentation())
@@ -196,7 +200,7 @@ public final class HandleLayer {
     } else resetModel(null);
   }
 
-  public void onOpenDesignFile(Consumer<java.nio.file.Path> action) {
+  public void onOpenDesignFile(Consumer<Path> action) {
     openDesignFile = action;
   }
 
@@ -214,7 +218,7 @@ public final class HandleLayer {
 
   public void openDesignFile() {
     if (openDesignFileUnavailable() != null) return;
-    var file = java.nio.file.Path.of(fileToOpen);
+    var file = Path.of(fileToOpen);
     clearFileNotice();
     openDesignFile.accept(file);
   }
@@ -313,28 +317,7 @@ public final class HandleLayer {
     if (!slice() && pane.mode() != ViewMode.SCENE) pane.setMode(ViewMode.SCENE);
     int first = firstVisible();
     if (slice() && (first < 0 || first >= gripCount())) {
-      var view = pane.sliceView();
-      boolean top = pane.mode() == ViewMode.PLAN;
-      int at = top ? view.layerY() : view.sectionZ();
-      var value = model.value();
-      long closest = at;
-      if (value instanceof MemberValue.BoxValue box) {
-        var min = box.span().min();
-        var max = box.span().max();
-        closest = Math.clamp(at, top ? min.y() : min.z(), top ? max.y() : max.z());
-      } else if (value instanceof MemberValue.PositionsValue positions) {
-        double distance = Double.POSITIVE_INFINITY;
-        for (var point : positions.points()) {
-          long layer = top ? point.y() : point.z();
-          double gap = Math.abs(layer - (double) at);
-          if (gap >= distance) continue;
-          distance = gap;
-          closest = layer;
-        }
-      }
-      int coordinate = Math.clamp(closest, Integer.MIN_VALUE, Integer.MAX_VALUE);
-      if (top) view.setLayerY(coordinate);
-      else view.setSectionZ(coordinate);
+      bringGripsIntoSlice();
       first = firstVisible();
     }
     focused = first < gripCount() ? first : -1;
@@ -345,30 +328,60 @@ public final class HandleLayer {
     pane.repaint();
   }
 
+  /// Moves the slice only when it has no visible position grip to focus.
+  private void bringGripsIntoSlice() {
+    var view = pane.sliceView();
+    boolean top = pane.mode() == ViewMode.PLAN;
+    int at = top ? view.layerY() : view.sectionZ();
+    var value = model.value();
+    long closest = at;
+    if (value instanceof MemberValue.BoxValue box) {
+      var min = box.span().min();
+      var max = box.span().max();
+      closest = Math.clamp(at, top ? min.y() : min.z(), top ? max.y() : max.z());
+    } else if (value instanceof MemberValue.PositionsValue positions) {
+      double distance = Double.POSITIVE_INFINITY;
+      for (var point : positions.points()) {
+        long coordinate = top ? point.y() : point.z();
+        double gap = Math.abs(coordinate - (double) at);
+        if (gap >= distance) continue;
+        distance = gap;
+        closest = coordinate;
+      }
+    }
+    int coordinate = Math.clamp(closest, Integer.MIN_VALUE, Integer.MAX_VALUE);
+    if (top) view.setLayerY(coordinate);
+    else view.setSectionZ(coordinate);
+  }
+
   private boolean visible(int index) {
     if (!slice()) return pane.mode() == ViewMode.SCENE;
     if (!editableSlice()) return false;
     boolean top = pane.mode() == ViewMode.PLAN;
-    int hidden = top ? 1 : 2;
     int at = top ? pane.sliceView().layerY() : pane.sliceView().sectionZ();
     if (index >= gripCount()) return levelInSlice();
     var handle = model.handles().get(index);
-    if (model.value() instanceof MemberValue.BoxValue box) {
-      var min = box.span().min();
-      var max = box.span().max();
-      if (active.footprint()) {
-        if (top) return true;
-        if (at < min.z() || at > max.z() || handle.shape() != TypedHandles.Shape.CORNER)
-          return false;
-        return ((handle.sides() & 4) != 0) == (max.z() - (double) at < at - (double) min.z());
-      }
-      long low = top ? min.y() : min.z(), high = top ? max.y() : max.z();
-      if (at < low || at > high) return false;
-      if (handle.shape() == TypedHandles.Shape.FACE) return handle.axes() != (1 << hidden);
-      return ((handle.sides() >> hidden) & 1) == (high - (double) at < at - (double) low ? 1 : 0);
-    }
+    if (model.value() instanceof MemberValue.BoxValue box)
+      return boxGripVisible(box, handle, top, at);
     var point = ((MemberValue.PositionsValue) model.value()).points().get(handle.index());
     return (top ? point.y() : point.z()) == at;
+  }
+
+  /// Projected corners coincide in pairs. Keep the corner on the nearer side of the slice.
+  private boolean boxGripVisible(
+      MemberValue.BoxValue box, TypedHandles.Handle handle, boolean top, int at) {
+    var min = box.span().min();
+    var max = box.span().max();
+    if (active.footprint()) {
+      if (top) return true;
+      if (at < min.z() || at > max.z() || handle.shape() != TypedHandles.Shape.CORNER) return false;
+      return ((handle.sides() & 4) != 0) == (max.z() - (double) at < at - (double) min.z());
+    }
+    int hidden = top ? 1 : 2;
+    long low = top ? min.y() : min.z(), high = top ? max.y() : max.z();
+    if (at < low || at > high) return false;
+    if (handle.shape() == TypedHandles.Shape.FACE) return handle.axes() != (1 << hidden);
+    return ((handle.sides() >> hidden) & 1) == (high - (double) at < at - (double) low ? 1 : 0);
   }
 
   private boolean levelInSlice() {
@@ -388,7 +401,20 @@ public final class HandleLayer {
 
   public String unavailableReason(String id) {
     if (pane.hasToolSession()) return pane.toolHandleUnavailableReason(id);
-    if (path != null && readOnly && !id.equals("handles.next") && !id.equals("handles.previous")) {
+    var editReason = editUnavailableReason(id);
+    if (editReason != null) return editReason;
+    if (!canvas().isFocusOwner() || ((focused < 0 || !visible(focused)) && !traversesGrips(id)))
+      return "Focus a grip in the preview first.";
+    if (id.equals("handles.cancel") && dragging < 0) return "There is no drag to cancel.";
+    return axisUnavailableReason(id);
+  }
+
+  private static boolean traversesGrips(String id) {
+    return id.equals("handles.next") || id.equals("handles.previous");
+  }
+
+  private String editUnavailableReason(String id) {
+    if (path != null && readOnly && !traversesGrips(id)) {
       return path.replace('\\', '/').startsWith(".ae/libraries/")
           ? "Shapes in a locked library cannot be edited."
           : "Fix the findings before editing these out-of-date shapes.";
@@ -400,25 +426,23 @@ public final class HandleLayer {
     if (pending) return "Wait for this edit to finish.";
     if (dragging >= 0 && !id.equals("handles.cancel"))
       return "Finish or cancel the current drag first.";
-    if (!canvas().isFocusOwner()
-        || ((focused < 0 || !visible(focused))
-            && !id.equals("handles.next")
-            && !id.equals("handles.previous"))) return "Focus a grip in the preview first.";
-    if (id.equals("handles.cancel") && dragging < 0) return "There is no drag to cancel.";
-    if (active.footprint() && levelGrip(focused) == null) {
+    return null;
+  }
+
+  private String axisUnavailableReason(String id) {
+    if (levelGrip(focused) == null) {
+      if (!active.footprint()) return null;
       boolean movesY =
           pane.mode() == ViewMode.ELEVATION
               ? id.equals("handles.forward") || id.equals("handles.back")
               : id.equals("handles.up") || id.equals("handles.down");
-      if (movesY) return "Footprints move in X and Z.";
+      return movesY ? "Footprints move in X and Z." : null;
     }
-    if (levelGrip(focused) != null
-        && (id.equals("handles.left")
-            || id.equals("handles.right")
-            || pane.mode() == ViewMode.PLAN
-                && (id.equals("handles.forward") || id.equals("handles.back"))
-            || pane.mode() != ViewMode.PLAN
-                && (id.equals("handles.up") || id.equals("handles.down"))))
+    if (id.equals("handles.left")
+        || id.equals("handles.right")
+        || pane.mode() == ViewMode.PLAN
+            && (id.equals("handles.forward") || id.equals("handles.back"))
+        || pane.mode() != ViewMode.PLAN && (id.equals("handles.up") || id.equals("handles.down")))
       return "Use " + levelKeys() + " to change the level.";
     return null;
   }
@@ -651,10 +675,10 @@ public final class HandleLayer {
   }
 
   /// An outside reload can clear members before the editor publishes its replacement text.
-  public void externalReload(java.nio.file.Path file, String replacement) {
+  public void externalReload(Path file, String replacement) {
     if (pointerOwned
         && cancelledFile != null
-        && java.nio.file.Path.of(cancelledFile).equals(file)
+        && Path.of(cancelledFile).equals(file)
         && !replacement.equals(cancelledText)) {
       pane.leadingNotice(changedWhileDragging(cancelledFile));
       cancelledFile = null;
@@ -676,7 +700,28 @@ public final class HandleLayer {
   }
 
   boolean mouse(MouseEvent event) {
-    if (event.getID() == MouseEvent.MOUSE_RELEASED && pointerOwned) {
+    // Finish the claimed gesture before checking visibility, which can change during a drag.
+    if (pointerOwned && updateOwnedDrag(event)) return true;
+    if (event.getID() == MouseEvent.MOUSE_EXITED) {
+      showHoveredGrip(-1);
+      return false;
+    }
+    boolean available = hasHandles() && (pane.mode() == ViewMode.SCENE || editableSlice());
+    if (event.getID() == MouseEvent.MOUSE_MOVED) {
+      showHoveredGrip(
+          available && overEditableGeometry(event) ? hit(event.getX(), event.getY()) : -1);
+      return false;
+    }
+    return available
+        && overEditableGeometry(event)
+        && event.getID() == MouseEvent.MOUSE_PRESSED
+        && SwingUtilities.isLeftMouseButton(event)
+        && !event.isAltDown()
+        && pressGrip(event);
+  }
+
+  private boolean updateOwnedDrag(MouseEvent event) {
+    if (event.getID() == MouseEvent.MOUSE_RELEASED) {
       observeDrag();
       pointerOwned = false;
       cancelledFile = null;
@@ -684,61 +729,47 @@ public final class HandleLayer {
       release();
       return true;
     }
-    if (event.getID() == MouseEvent.MOUSE_DRAGGED && pointerOwned) {
+    if (event.getID() == MouseEvent.MOUSE_DRAGGED) {
       observeDrag();
       if (dragging >= 0) drag(event);
       return true;
     }
-    if (event.getID() == MouseEvent.MOUSE_EXITED) {
-      if (hovered >= 0) {
-        hovered = -1;
-        pane.repaint();
-      }
-      return false;
-    }
-    boolean available = hasHandles() && (pane.mode() == ViewMode.SCENE || editableSlice());
-    if (event.getID() == MouseEvent.MOUSE_MOVED) {
-      int next =
-          available
-                  && (!slice()
-                      || pane.sliceView().placementCell(event.getX(), event.getY()) != null)
-              ? hit(event.getX(), event.getY())
-              : -1;
-      if (next != hovered) {
-        hovered = next;
-        pane.repaint();
-      }
-      return false;
-    }
-    if (!available) return false;
-    if (slice() && pane.sliceView().placementCell(event.getX(), event.getY()) == null) return false;
-    if (event.getID() == MouseEvent.MOUSE_PRESSED
-        && SwingUtilities.isLeftMouseButton(event)
-        && !event.isAltDown()) {
-      int hit = hit(event.getX(), event.getY());
-      if (hit < 0) {
-        waitForTab = true;
-        focused = -1;
-        hovered = -1;
-        pane.handleReadoutChanged();
-        pane.repaint();
-        return false;
-      }
-      observeDrag();
-      shapes.selectInCanvas(gripAddress(hit));
-      waitForTab = false;
-      focused = hit;
-      hovered = hit;
-      canvas().requestFocusInWindow();
-      pointerOwned = true;
-      pressX = event.getX();
-      pressY = event.getY();
-      begin(hit);
+    return false;
+  }
+
+  private boolean overEditableGeometry(MouseEvent event) {
+    return !slice() || pane.sliceView().placementCell(event.getX(), event.getY()) != null;
+  }
+
+  private void showHoveredGrip(int grip) {
+    if (grip == hovered) return;
+    hovered = grip;
+    pane.repaint();
+  }
+
+  private boolean pressGrip(MouseEvent event) {
+    int hit = hit(event.getX(), event.getY());
+    if (hit < 0) {
+      waitForTab = true;
+      focused = -1;
+      hovered = -1;
       pane.handleReadoutChanged();
       pane.repaint();
-      return true;
+      return false;
     }
-    return false;
+    observeDrag();
+    shapes.selectInCanvas(gripAddress(hit));
+    waitForTab = false;
+    focused = hit;
+    hovered = hit;
+    canvas().requestFocusInWindow();
+    pointerOwned = true;
+    pressX = event.getX();
+    pressY = event.getY();
+    begin(hit);
+    pane.handleReadoutChanged();
+    pane.repaint();
+    return true;
   }
 
   private void observeDrag() {
@@ -822,6 +853,11 @@ public final class HandleLayer {
         nearest = distance;
       }
     }
+    return hitLevelGrip(x, y, radius, matrix, found, nearest);
+  }
+
+  /// A level label claims the hit even when a position grip is closer.
+  private int hitLevelGrip(int x, int y, int radius, float[] matrix, int found, double nearest) {
     if (!levels.isEmpty()) {
       var obstacles = gripBounds(matrix);
       var marks = levelMarks(matrix, obstacles);
@@ -1067,91 +1103,114 @@ public final class HandleLayer {
     int radius = StudioTheme.px("cad-handle") / 2;
     int ring = StudioTheme.px("stroke-focus");
     String role = "cad-role-" + active.role();
-    // Trace only the moving wire; the outline layer owns the complete resting shape.
-    if (dragging >= 0 && dragging < gripCount()) {
-      g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
-      g.setColor(StudioTheme.color("cad-selection"));
-      for (int index = 0; index < model.handles().size(); index++) {
-        var handle = model.handles().get(index);
-        if (handle.shape() != TypedHandles.Shape.CORNER) continue;
-        var point = model.position(handle);
-        var from = screen(matrix, point);
-        if (from == null) continue;
-        for (int axis = 0; axis < 3; axis++) {
-          if ((handle.index() & (1 << axis)) != 0) continue;
-          var other = model.handles().get(index - handle.index() + (handle.index() | (1 << axis)));
-          var endpoint = model.position(other);
-          var to = screen(matrix, endpoint);
-          if (to != null) g.draw(new java.awt.geom.Line2D.Double(from[0], from[1], to[0], to[1]));
-        }
-      }
+    paintMovingWire(g, matrix);
+    // Draw the focused grip last so it stays legible over coincident marks.
+    for (int index = 0; index < gripCount(); index++) {
+      if (index != focused) paintGrip(g, matrix, index, radius, ring, role);
     }
-    for (int slot = 0; slot < gripCount() + 1; slot++) {
-      if (slot == focused) continue;
-      int index = slot == gripCount() ? focused : slot;
-      if (index < 0 || index >= gripCount() || !visible(index)) continue;
-      var handle = model.handles().get(index);
-      var point = model.position(handle);
-      var screen = screen(matrix, point);
-      if (screen == null) continue;
-      double x = screen[0], y = screen[1];
-      boolean focus = index == focused && canvas().isFocusOwner();
-      boolean hover = index == hovered;
-      boolean activeDrag = index == dragging;
-      boolean unavailable = readOnly || pending;
-      boolean refused = index == refusedIndex && refusedMessage != null;
-      int reach = radius + (focus ? 3 * ring : hover || activeDrag ? ring : 0);
-      paintedBounds.add((int) Math.floor(x) - reach, (int) Math.floor(y) - reach);
-      paintedBounds.add((int) Math.ceil(x) + reach, (int) Math.ceil(y) + reach);
-      java.awt.Shape mark = handleShape(handle, x, y, radius);
-      g.setColor(
-          StudioTheme.color(
-              unavailable
-                  ? "surface-canvas"
-                  : focus || activeDrag
-                      ? "cad-selection"
-                      : hover ? "cad-hover" : "surface-canvas"));
-      g.fill(mark);
-      g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
-      g.setColor(
-          StudioTheme.color(
-              refused
-                  ? "danger-text"
-                  : unavailable
-                      ? "cad-plan-adopt"
-                      : focus ? "cad-selection" : hover ? "cad-hover" : role));
-      g.draw(mark);
-      if (focus) {
-        g.setStroke(new BasicStroke(ring));
-        g.setColor(StudioTheme.color("focus-ring"));
-        g.draw(handleShape(handle, x, y, radius + 2 * ring));
-      }
-      if (focus || hover || activeDrag || refused)
-        paintedBounds.add(
-            paintHandleLabel(g, handle, x, y, focus, hover, activeDrag, unavailable, refused));
-    }
-    if (!levels.isEmpty()) {
-      var marks = levelMarks(matrix, gripBounds(matrix));
-      for (int index = 0; index < marks.size(); index++) {
-        var mark = marks.get(index);
-        if (mark == null) continue;
-        paintedBounds.add(mark.label());
-        if (mark.plane() != null) paintedBounds.add(mark.plane().getBounds());
-        if (mark.line() != null) paintedBounds.add(mark.line().getBounds());
-        if (mark.bracket() != null) paintedBounds.add(mark.bracket().getBounds());
-        for (var range : mark.rangeLabels()) paintedBounds.add(range.bounds());
-        boolean focus = focused == gripCount() + index && canvas().isFocusOwner();
-        boolean hover = hovered == gripCount() + index;
-        boolean activeDrag = dragging == gripCount() + index;
-        boolean refused = refusedIndex == gripCount() + index && refusedMessage != null;
-        levels.get(index).paint(g, mark, focus, hover, activeDrag, readOnly || pending, refused);
-      }
-    }
+    paintGrip(g, matrix, focused, radius, ring, role);
+    paintLevels(g, matrix);
     g.dispose();
   }
 
-  private static java.awt.Shape handleShape(
-      TypedHandles.Handle handle, double x, double y, int radius) {
+  private void paintMovingWire(Graphics2D g, float[] matrix) {
+    // Trace only the moving wire; the outline layer owns the complete resting shape.
+    if (dragging < 0 || dragging >= gripCount()) return;
+    g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
+    g.setColor(StudioTheme.color("cad-selection"));
+    for (int index = 0; index < model.handles().size(); index++) {
+      var handle = model.handles().get(index);
+      if (handle.shape() != TypedHandles.Shape.CORNER) continue;
+      var point = model.position(handle);
+      var from = screen(matrix, point);
+      if (from == null) continue;
+      for (int axis = 0; axis < 3; axis++) {
+        if ((handle.index() & (1 << axis)) != 0) continue;
+        var other = model.handles().get(index - handle.index() + (handle.index() | (1 << axis)));
+        var endpoint = model.position(other);
+        var to = screen(matrix, endpoint);
+        if (to != null) g.draw(new Line2D.Double(from[0], from[1], to[0], to[1]));
+      }
+    }
+  }
+
+  private void paintGrip(
+      Graphics2D g, float[] matrix, int index, int radius, int ring, String role) {
+    if (index < 0 || index >= gripCount() || !visible(index)) return;
+    var handle = model.handles().get(index);
+    var point = model.position(handle);
+    var screen = screen(matrix, point);
+    if (screen == null) return;
+    double x = screen[0], y = screen[1];
+    boolean focus = index == focused && canvas().isFocusOwner();
+    boolean hover = index == hovered;
+    boolean activeDrag = index == dragging;
+    boolean unavailable = readOnly || pending;
+    boolean refused = index == refusedIndex && refusedMessage != null;
+    var appearance = new GripAppearance(focus, hover, activeDrag, unavailable, refused);
+    int reach = radius + appearance.ringReach(ring);
+    paintedBounds.add((int) Math.floor(x) - reach, (int) Math.floor(y) - reach);
+    paintedBounds.add((int) Math.ceil(x) + reach, (int) Math.ceil(y) + reach);
+    Shape mark = handleShape(handle, x, y, radius);
+    g.setColor(StudioTheme.color(appearance.fillToken()));
+    g.fill(mark);
+    g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
+    g.setColor(StudioTheme.color(appearance.outlineToken(role)));
+    g.draw(mark);
+    if (focus) {
+      g.setStroke(new BasicStroke(ring));
+      g.setColor(StudioTheme.color("focus-ring"));
+      g.draw(handleShape(handle, x, y, radius + 2 * ring));
+    }
+    if (appearance.showsLabel())
+      paintedBounds.add(
+          paintHandleLabel(g, handle, x, y, focus, hover, activeDrag, unavailable, refused));
+  }
+
+  private record GripAppearance(
+      boolean focus, boolean hover, boolean dragging, boolean unavailable, boolean refused) {
+    int ringReach(int ring) {
+      return focus ? 3 * ring : hover || dragging ? ring : 0;
+    }
+
+    String fillToken() {
+      if (unavailable) return "surface-canvas";
+      if (focus || dragging) return "cad-selection";
+      return hover ? "cad-hover" : "surface-canvas";
+    }
+
+    String outlineToken(String role) {
+      if (refused) return "danger-text";
+      if (unavailable) return "cad-plan-adopt";
+      if (focus) return "cad-selection";
+      return hover ? "cad-hover" : role;
+    }
+
+    boolean showsLabel() {
+      return focus || hover || dragging || refused;
+    }
+  }
+
+  private void paintLevels(Graphics2D g, float[] matrix) {
+    if (levels.isEmpty()) return;
+    var marks = levelMarks(matrix, gripBounds(matrix));
+    for (int index = 0; index < marks.size(); index++) {
+      var mark = marks.get(index);
+      if (mark == null) continue;
+      paintedBounds.add(mark.label());
+      if (mark.plane() != null) paintedBounds.add(mark.plane().getBounds());
+      if (mark.line() != null) paintedBounds.add(mark.line().getBounds());
+      if (mark.bracket() != null) paintedBounds.add(mark.bracket().getBounds());
+      for (var range : mark.rangeLabels()) paintedBounds.add(range.bounds());
+      boolean focus = focused == gripCount() + index && canvas().isFocusOwner();
+      boolean hover = hovered == gripCount() + index;
+      boolean activeDrag = dragging == gripCount() + index;
+      boolean refused = refusedIndex == gripCount() + index && refusedMessage != null;
+      levels.get(index).paint(g, mark, focus, hover, activeDrag, readOnly || pending, refused);
+    }
+  }
+
+  private static Shape handleShape(TypedHandles.Handle handle, double x, double y, int radius) {
     return switch (handle.shape()) {
       case POINT, FACE -> new Ellipse2D.Double(x - radius, y - radius, radius * 2, radius * 2);
       case CORNER -> new Rectangle2D.Double(x - radius, y - radius, radius * 2, radius * 2);

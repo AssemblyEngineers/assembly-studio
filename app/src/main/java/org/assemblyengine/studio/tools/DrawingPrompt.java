@@ -13,6 +13,7 @@ import java.awt.Insets;
 import java.awt.Point;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.swing.AbstractAction;
 import javax.swing.BoxLayout;
@@ -83,7 +84,7 @@ public final class DrawingPrompt extends StudioPanel {
   private JComponent coordinateField;
   private MeasurementModel.State measurementState =
       new MeasurementModel.State(false, MeasurementModel.Dimension.NONE, "", 0, null, null);
-  private java.util.function.Consumer<String> measurementEdit = text -> {};
+  private Consumer<String> measurementEdit = text -> {};
 
   public DrawingPrompt() {
     super(new BorderLayout(StudioTheme.px("space-8"), StudioTheme.px("space-4")));
@@ -92,10 +93,24 @@ public final class DrawingPrompt extends StudioPanel {
     setBorder(
         javax.swing.BorderFactory.createCompoundBorder(
             Ui.line(StudioTheme.px("stroke-hairline"), 0, 0, 0), Ui.pad(y, x, y, x)));
+    initializeSummary();
+    trailing.setOpaque(false);
+    changeHeight.setVisible(false);
+    changeHeight.setToolTipText("Change height (H)");
+    changeHeight.setActionCommand("inspector.changeHeight");
+    changeHeight.putClientProperty("studio.actionId", "inspector.changeHeight");
+    trailing.add(changeHeight, BorderLayout.NORTH);
+    add(trailing, BorderLayout.EAST);
+    initializeFooter();
+    setVisible(false);
+    FocusReturn.install(this);
+  }
+
+  private void initializeSummary() {
     copy.setOpaque(false);
     copy.setLayout(new BorderLayout(StudioTheme.px("space-8"), 0));
     summary.setOpaque(false);
-    summary.setLayout(new java.awt.GridBagLayout());
+    summary.setLayout(new GridBagLayout());
     heading.setOpaque(false);
     heading.setVisible(false);
     stage.setFont(StudioTheme.font("ui-caption"));
@@ -113,24 +128,20 @@ public final class DrawingPrompt extends StudioPanel {
     error.setVisible(false);
     var summaryRows = List.of(heading, step, instruction, error);
     for (int rowIndex = 0; rowIndex < summaryRows.size(); rowIndex++) {
-      var constraints = new java.awt.GridBagConstraints();
+      var constraints = new GridBagConstraints();
       constraints.gridx = 0;
       constraints.gridy = rowIndex;
       constraints.weightx = 1;
-      constraints.fill = java.awt.GridBagConstraints.HORIZONTAL;
-      constraints.anchor = java.awt.GridBagConstraints.NORTHWEST;
+      constraints.fill = GridBagConstraints.HORIZONTAL;
+      constraints.anchor = GridBagConstraints.NORTHWEST;
       summary.add(summaryRows.get(rowIndex), constraints);
     }
     copy.add(summary, BorderLayout.CENTER);
     copy.add(keys, BorderLayout.LINE_END);
     add(copy, BorderLayout.CENTER);
-    trailing.setOpaque(false);
-    changeHeight.setVisible(false);
-    changeHeight.setToolTipText("Change height (H)");
-    changeHeight.setActionCommand("inspector.changeHeight");
-    changeHeight.putClientProperty("studio.actionId", "inspector.changeHeight");
-    trailing.add(changeHeight, BorderLayout.NORTH);
-    add(trailing, BorderLayout.EAST);
+  }
+
+  private void initializeFooter() {
     footer.setOpaque(false);
     actions.setOpaque(false);
     recovery.setOpaque(false);
@@ -169,15 +180,13 @@ public final class DrawingPrompt extends StudioPanel {
     buttons.add(finish, buttonGap);
     footer.add(buttons, BorderLayout.LINE_END);
     add(footer, BorderLayout.SOUTH);
-    setVisible(false);
-    FocusReturn.install(this);
   }
 
   public NumberField measurementField() {
     return measurementField;
   }
 
-  public void onMeasurementEdit(java.util.function.Consumer<String> listener) {
+  public void onMeasurementEdit(Consumer<String> listener) {
     measurementEdit = listener;
     measurementField.onEdit(() -> measurementEdit.accept(measurementField.input().getText()));
   }
@@ -348,34 +357,10 @@ public final class DrawingPrompt extends StudioPanel {
     backWhy.setVisible(false);
     finishWhy.setVisible(false);
     if (!pickLevel) {
-      var draft = session.hostDraft();
-      String label =
-          draft != null
-              ? draft.finishLabel()
-              : workerResult == null || workerResult.isBlank()
-                  ? session.writesDesign() ? "Save edit" : "Keep drawing"
-                  : workerResult;
-      if (session.footprintLevelStep()
-          && (!measurementState.visible()
-              || measurementState.dimension() == MeasurementModel.Dimension.LEVEL)) {
-        var level = session.footprintLevelText();
-        if (level != null)
-          label +=
-              " at level "
-                  + level
-                  + (defaultLevel
-                      ? " (default)"
-                      : session.usesGroundFootprintLevel() ? " (ground)" : "");
-      }
+      String label = finishLabel(session);
       finish.putClientProperty("studio.fullLabel", label);
       if (!label.equals(finish.getText())) finish.setText(label);
-      String reason = session.unavailableReason("commit");
-      if (reason == null && measurementState.visible()) {
-        if (measurementState.error() != null) reason = measurementState.error();
-        else if (measurementState.dimension() == MeasurementModel.Dimension.WIDTH
-            || measurementState.dimension() == MeasurementModel.Dimension.LENGTH)
-          reason = "Set the remaining dimensions first.";
-      }
+      String reason = finishReason(session);
       buttonState(finish, "tools.commit", "Enter", reason);
       showReason(finishWhy, unavailable(finish), "");
       if (session.writesDesign())
@@ -385,6 +370,40 @@ public final class DrawingPrompt extends StudioPanel {
       if (!session.drawing().isEmpty()) showReason(backWhy, unavailable(back), "");
     }
     buttonState(cancel, "tools.cancel", "Esc", session.unavailableReason("cancel"));
+  }
+
+  private String finishLabel(ToolSession session) {
+    var draft = session.hostDraft();
+    String label =
+        draft != null
+            ? draft.finishLabel()
+            : workerResult == null || workerResult.isBlank()
+                ? session.writesDesign() ? "Save edit" : "Keep drawing"
+                : workerResult;
+    if (session.footprintLevelStep()
+        && (!measurementState.visible()
+            || measurementState.dimension() == MeasurementModel.Dimension.LEVEL)) {
+      var level = session.footprintLevelText();
+      if (level != null)
+        label +=
+            " at level "
+                + level
+                + (defaultLevel
+                    ? " (default)"
+                    : session.usesGroundFootprintLevel() ? " (ground)" : "");
+    }
+    return label;
+  }
+
+  private String finishReason(ToolSession session) {
+    String reason = session.unavailableReason("commit");
+    if (reason == null && measurementState.visible()) {
+      if (measurementState.error() != null) reason = measurementState.error();
+      else if (measurementState.dimension() == MeasurementModel.Dimension.WIDTH
+          || measurementState.dimension() == MeasurementModel.Dimension.LENGTH)
+        reason = "Set the remaining dimensions first.";
+    }
+    return reason;
   }
 
   private void showReason(JLabel label, String reason, String prefix) {
@@ -474,17 +493,20 @@ public final class DrawingPrompt extends StudioPanel {
     externalNotice = next;
   }
 
+  private static String noticeLabel(String action) {
+    return switch (action == null ? "" : action) {
+      case "tools.retry-drawing", "tools.retry-list" -> "Retry";
+      case "tools.coordinates" -> "Move tool point with coordinates…";
+      case "tools.open-design-file" -> "Open design file";
+      case "tools.cancel-job" -> "Cancel tool job";
+      case "go.element" -> "Go to element…";
+      default -> null;
+    };
+  }
+
   private void noticeControls(ToolSession session, ToolSession.Notice notice) {
     String action = notice == null ? null : notice.actionId();
-    String label =
-        switch (action == null ? "" : action) {
-          case "tools.retry-drawing", "tools.retry-list" -> "Retry";
-          case "tools.coordinates" -> "Move tool point with coordinates…";
-          case "tools.open-design-file" -> "Open design file";
-          case "tools.cancel-job" -> "Cancel tool job";
-          case "go.element" -> "Go to element…";
-          default -> null;
-        };
+    String label = noticeLabel(action);
     String reason = label == null || refusal == null ? null : refusal.apply(action);
     nextStep.setVisible(label != null && reason == null);
     if (nextStep.isVisible()) {
@@ -569,23 +591,7 @@ public final class DrawingPrompt extends StudioPanel {
     instruction.setVisible(false);
     standaloneLevelPick = false;
     if (pickEditor != null) {
-      compact(false);
-      setVisible(true);
-      trailing.setVisible(false);
-      changeHeight.setVisible(false);
-      footer.setVisible(true);
-      buttons.setVisible(true);
-      finish.setVisible(true);
-      back.setVisible(true);
-      finish.setText("Preview selection");
-      buttonState(finish, "tools.pick", "Enter", null);
-      buttonState(back, "tools.draw-remove", "Backspace", null);
-      buttonState(cancel, "tools.cancel", "Esc", null);
-      noticeControls(session, notice);
-      copy(
-          "Pick elements for this tool.",
-          "Select an element in the preview or Site, then add it.",
-          notice == null ? null : notice.text());
+      updatePickEditor(session, notice);
       return;
     }
     var placement = session.placement();
@@ -594,12 +600,7 @@ public final class DrawingPrompt extends StudioPanel {
     boolean offerHeight = session.hasRedrawHeightOffer();
     compact(placement != null);
     defaultLevel = session.footprintLevelStep() && session.usesDefaultFootprintLevel();
-    setVisible(
-        placement != null
-            || session.tool() != null
-            || session.drawingError() != null
-            || notice != null
-            || offerHeight);
+    setVisible(promptVisible(session, notice, placement, offerHeight));
     // LINE_END holds the active commands; EAST is used only after a redraw.
     changeHeight.setVisible(offerHeight);
     trailing.setVisible(offerHeight);
@@ -613,7 +614,7 @@ public final class DrawingPrompt extends StudioPanel {
           null);
       return;
     }
-    if (notice != null && placement == null && session.tool() == null) {
+    if (noticeOnly(session, notice, placement)) {
       copy(notice.text(), dismiss.isVisible() ? "Esc dismisses the notice" : "", null);
       return;
     }
@@ -631,37 +632,38 @@ public final class DrawingPrompt extends StudioPanel {
       updateBox(session, side);
       return;
     }
+    updateSequence(session, appendingPoints, side, notice, placement, draft, pickLevel, title);
+  }
+
+  private static boolean noticeOnly(
+      ToolSession session, ToolSession.Notice notice, ToolClient.Placement placement) {
+    return notice != null && placement == null && session.tool() == null;
+  }
+
+  private boolean promptVisible(
+      ToolSession session,
+      ToolSession.Notice notice,
+      ToolClient.Placement placement,
+      boolean offerHeight) {
+    return placement != null
+        || session.tool() != null
+        || session.drawingError() != null
+        || notice != null
+        || offerHeight;
+  }
+
+  private void updateSequence(
+      ToolSession session,
+      boolean appendingPoints,
+      boolean side,
+      ToolSession.Notice notice,
+      ToolClient.Placement placement,
+      ToolSession.HostDraft draft,
+      boolean pickLevel,
+      String title) {
     int count = session.drawing().size();
-    String next;
-    if (session.tool() == null && placement == null) next = session.drawingError();
-    else if (placement == null) next = session.message();
-    else if (pickLevel) {
-      String range = session.checkingLevelRange() ? CHECKING_LEVELS : session.levelRangeText();
-      next =
-          session.busy()
-              ? "Setting the level."
-              : join(
-                  range == null ? "" : range,
-                  side ? sidePickInstruction(draft.instructions()) : PICK_LEVEL);
-    } else if (count < placement.min()) {
-      int need = placement.min() - count;
-      next =
-          "Click to add a point. "
-              + need
-              + (need == 1 ? " more point needed." : " more points needed.");
-    } else if (session.tool() != null && ((ToolClient.Sequence) placement).closed()) {
-      next = "Click the first point to finish the outline, or use the finish button.";
-    } else next = count < placement.max() ? "Click to add another point." : "";
-    if (draft != null && !pickLevel && !draft.instructions().isEmpty())
-      next = draft.instructions() + " " + next;
-    String hints =
-        pickLevel
-            ? "Esc cancels"
-            : placement == null
-                ? session.tool() == null
-                    ? "Esc dismisses the notice"
-                    : "Enter finishes · Esc cancels"
-                : keyHints(count != 0, count < placement.max() ? "Type X, Y, Z" : "");
+    String next = sequenceInstruction(session, side, placement, draft, pickLevel, count);
+    String hints = sequenceHints(session, placement, pickLevel, count);
     if (appendingPoints) {
       var existing = draft.ghost();
       if (count == 0 && !existing.isEmpty()) {
@@ -680,18 +682,84 @@ public final class DrawingPrompt extends StudioPanel {
         copy(problem != null || next.isEmpty() ? title : title + ": " + next, hints, problem);
       }
     } else {
-      String stepTitle =
-          pickLevel
-              ? "Set level"
-              : count < placement.min()
-                  ? step(count + 1, placement.min(), count == 0 ? "First point" : "Next point")
-                  : ((ToolClient.Sequence) placement).closed()
-                      ? "Close outline"
-                      : "Add another point";
+      String stepTitle = sequenceStep(placement, pickLevel, count);
       compactCopy(stepTitle, title, join(next, hints), session.drawingError());
       standaloneLevelPick = pickLevel && !session.busy();
       if (standaloneLevelPick) showInstruction(next);
     }
+  }
+
+  private static String sequenceStep(ToolClient.Placement placement, boolean pickLevel, int count) {
+    return pickLevel
+        ? "Set level"
+        : count < placement.min()
+            ? step(count + 1, placement.min(), count == 0 ? "First point" : "Next point")
+            : ((ToolClient.Sequence) placement).closed() ? "Close outline" : "Add another point";
+  }
+
+  private String sequenceHints(
+      ToolSession session, ToolClient.Placement placement, boolean pickLevel, int count) {
+    return pickLevel
+        ? "Esc cancels"
+        : placement == null
+            ? session.tool() == null ? "Esc dismisses the notice" : "Enter finishes · Esc cancels"
+            : keyHints(count != 0, count < placement.max() ? "Type X, Y, Z" : "");
+  }
+
+  private String sequenceInstruction(
+      ToolSession session,
+      boolean side,
+      ToolClient.Placement placement,
+      ToolSession.HostDraft draft,
+      boolean pickLevel,
+      int count) {
+    String next;
+    if (session.tool() == null && placement == null) next = session.drawingError();
+    else if (placement == null) next = session.message();
+    else if (pickLevel) {
+      next = levelPickInstruction(session, side, draft);
+    } else if (count < placement.min()) {
+      int need = placement.min() - count;
+      next =
+          "Click to add a point. "
+              + need
+              + (need == 1 ? " more point needed." : " more points needed.");
+    } else if (session.tool() != null && ((ToolClient.Sequence) placement).closed()) {
+      next = "Click the first point to finish the outline, or use the finish button.";
+    } else next = count < placement.max() ? "Click to add another point." : "";
+    if (draft != null && !pickLevel && !draft.instructions().isEmpty())
+      next = draft.instructions() + " " + next;
+    return next;
+  }
+
+  private String levelPickInstruction(
+      ToolSession session, boolean side, ToolSession.HostDraft draft) {
+    String range = session.checkingLevelRange() ? CHECKING_LEVELS : session.levelRangeText();
+    return session.busy()
+        ? "Setting the level."
+        : join(
+            range == null ? "" : range,
+            side ? sidePickInstruction(draft.instructions()) : PICK_LEVEL);
+  }
+
+  private void updatePickEditor(ToolSession session, ToolSession.Notice notice) {
+    compact(false);
+    setVisible(true);
+    trailing.setVisible(false);
+    changeHeight.setVisible(false);
+    footer.setVisible(true);
+    buttons.setVisible(true);
+    finish.setVisible(true);
+    back.setVisible(true);
+    finish.setText("Preview selection");
+    buttonState(finish, "tools.pick", "Enter", null);
+    buttonState(back, "tools.draw-remove", "Backspace", null);
+    buttonState(cancel, "tools.cancel", "Esc", null);
+    noticeControls(session, notice);
+    copy(
+        "Pick elements for this tool.",
+        "Select an element in the preview or Site, then add it.",
+        notice == null ? null : notice.text());
   }
 
   private static String sidePickInstruction(String level) {
@@ -700,7 +768,6 @@ public final class DrawingPrompt extends StudioPanel {
 
   private void updateBox(ToolSession session, boolean side) {
     var points = session.drawing();
-    var draft = session.hostDraft();
     boolean firstCorner = points.isEmpty();
     boolean measuringSize =
         measurementState.visible()
@@ -708,61 +775,18 @@ public final class DrawingPrompt extends StudioPanel {
                 || measurementState.dimension() == MeasurementModel.Dimension.LENGTH);
     String failure =
         measurementState.error() == null ? session.drawingError() : measurementState.error();
-    String heading;
-    String directions;
-    String facts = "";
+    BoxInstructions instructions;
     if (session.redrawingBox()) {
-      heading = step(firstCorner ? 1 : 2, 2, firstCorner ? "First corner" : "Opposite corner");
-      directions =
-          points.size() == 2
-              ? ""
-              : firstCorner
-                  ? session.drawingFootprint()
-                      ? "Click the ground or type X and Z."
-                      : "Click a corner or type X, Y, and Z."
-                  : "Move the pointer or type a size.";
-      if (!session.drawingFootprint())
-        facts = boxLevels(draft.ghost().getFirst().y(), draft.ghost().getLast().y()) + " kept";
-      if (!draft.instructions().isEmpty() && firstCorner) directions += " " + draft.instructions();
+      instructions = redrawBoxInstructions(session, firstCorner);
     } else if (session.footprintLevelStep()
         && (!measurementState.visible()
             || measurementState.dimension() == MeasurementModel.Dimension.LEVEL)) {
-      var level = session.footprintLevel().name().toLowerCase(Locale.ROOT);
-      directions =
-          side
-              ? sidePickInstruction(level)
-              : "Click ground to set the " + level + ", or switch to Side for an exact height";
-      compactCopy(
-          step(3, 3, "Pick " + level),
-          name(session) + (defaultLevel ? " · default " + session.footprintLevelText() : ""),
-          join(
-              session.levelRangeText() == null ? "" : session.levelRangeText(),
-              directions,
-              measurementHints()),
-          failure);
-      if (session.needsFootprintLevelPick()) showInstruction(directions);
+      updateBoxLevel(session, side, failure);
       return;
     } else if (measuringSize || !session.heightStep()) {
-      int total = session.drawingFootprint() && session.footprintLevel() == null ? 2 : 3;
-      heading = step(firstCorner ? 1 : 2, total, firstCorner ? "First corner" : "Opposite corner");
-      directions =
-          measuringSize
-              ? "Move the pointer or type the "
-                  + measurementState.label().toLowerCase(Locale.ROOT)
-                  + "."
-              : firstCorner
-                  ? session.drawingFootprint()
-                      ? "Click the ground or type X and Z."
-                      : "Click a corner or type X, Y, and Z."
-                  : "Move the pointer or type a size.";
+      instructions = boxCornerInstructions(session, firstCorner, measuringSize);
     } else {
-      var name = name(session);
-      var title = session.heightOnly() ? name : step(3, 3, "Change height");
-      var suffix = session.heightOnly() ? "" : name;
-      long first = points.getFirst().y(), last = points.getLast().y();
-      facts = boxLevels(Math.min(first, last), Math.max(first, last));
-      directions = session.adjustableHeight() ? "Drag up or down, or type a height." : "";
-      compactCopy(title, suffix, join(facts, directions, measurementHints()), failure);
+      updateBoxHeight(session, failure);
       return;
     }
     String hints =
@@ -773,7 +797,77 @@ public final class DrawingPrompt extends StudioPanel {
                     ? ""
                     : session.drawingFootprint() ? "Type X, Z" : "Type X, Y, Z")
             : measurementHints();
-    compactCopy(heading, name(session), join(directions, facts, hints), failure);
+    compactCopy(
+        instructions.heading(),
+        name(session),
+        join(instructions.directions(), instructions.facts(), hints),
+        failure);
+  }
+
+  private record BoxInstructions(String heading, String directions, String facts) {}
+
+  private BoxInstructions redrawBoxInstructions(ToolSession session, boolean firstCorner) {
+    var draft = session.hostDraft();
+    String heading = step(firstCorner ? 1 : 2, 2, firstCorner ? "First corner" : "Opposite corner");
+    String directions =
+        session.drawing().size() == 2
+            ? ""
+            : firstCorner
+                ? session.drawingFootprint()
+                    ? "Click the ground or type X and Z."
+                    : "Click a corner or type X, Y, and Z."
+                : "Move the pointer or type a size.";
+    String facts = "";
+    if (!session.drawingFootprint())
+      facts = boxLevels(draft.ghost().getFirst().y(), draft.ghost().getLast().y()) + " kept";
+    if (!draft.instructions().isEmpty() && firstCorner) directions += " " + draft.instructions();
+    return new BoxInstructions(heading, directions, facts);
+  }
+
+  private BoxInstructions boxCornerInstructions(
+      ToolSession session, boolean firstCorner, boolean measuringSize) {
+    int total = session.drawingFootprint() && session.footprintLevel() == null ? 2 : 3;
+    String heading =
+        step(firstCorner ? 1 : 2, total, firstCorner ? "First corner" : "Opposite corner");
+    String directions =
+        measuringSize
+            ? "Move the pointer or type the "
+                + measurementState.label().toLowerCase(Locale.ROOT)
+                + "."
+            : firstCorner
+                ? session.drawingFootprint()
+                    ? "Click the ground or type X and Z."
+                    : "Click a corner or type X, Y, and Z."
+                : "Move the pointer or type a size.";
+    return new BoxInstructions(heading, directions, "");
+  }
+
+  private void updateBoxLevel(ToolSession session, boolean side, String failure) {
+    var level = session.footprintLevel().name().toLowerCase(Locale.ROOT);
+    String directions =
+        side
+            ? sidePickInstruction(level)
+            : "Click ground to set the " + level + ", or switch to Side for an exact height";
+    compactCopy(
+        step(3, 3, "Pick " + level),
+        name(session) + (defaultLevel ? " · default " + session.footprintLevelText() : ""),
+        join(
+            session.levelRangeText() == null ? "" : session.levelRangeText(),
+            directions,
+            measurementHints()),
+        failure);
+    if (session.needsFootprintLevelPick()) showInstruction(directions);
+  }
+
+  private void updateBoxHeight(ToolSession session, String failure) {
+    var points = session.drawing();
+    var name = name(session);
+    var title = session.heightOnly() ? name : step(3, 3, "Change height");
+    var suffix = session.heightOnly() ? "" : name;
+    long first = points.getFirst().y(), last = points.getLast().y();
+    String facts = boxLevels(Math.min(first, last), Math.max(first, last));
+    String directions = session.adjustableHeight() ? "Drag up or down, or type a height." : "";
+    compactCopy(title, suffix, join(facts, directions, measurementHints()), failure);
   }
 
   private String measurementHints() {
@@ -844,18 +938,21 @@ public final class DrawingPrompt extends StudioPanel {
     render(instructions, hints, failure);
   }
 
+  private static boolean keyboardHint(String text) {
+    return text.startsWith("Enter")
+        || text.startsWith("Backspace")
+        || text.startsWith("Esc")
+        || text.startsWith("Tab")
+        || text.contains("(Esc)");
+  }
+
   private void render(String name, String guidance, String failure) {
     var sentence = new StringBuilder();
     var keyHints = new StringBuilder();
     for (var line : guidance.split("\\n")) {
       String text = line.trim();
       if (text.isEmpty()) continue;
-      boolean keyboard =
-          text.startsWith("Enter")
-              || text.startsWith("Backspace")
-              || text.startsWith("Esc")
-              || text.startsWith("Tab")
-              || text.contains("(Esc)");
+      boolean keyboard = keyboardHint(text);
       var destination = keyboard ? keyHints : sentence;
       if (!destination.isEmpty()) destination.append('\n');
       destination.append(text);
@@ -984,69 +1081,29 @@ public final class DrawingPrompt extends StudioPanel {
             : 0;
     int minimumCopyWidth =
         minimumTextWidth + (keys.isVisible() ? keyWidth + copyLayout.getHgap() : 0);
-    boolean inline =
-        compact
-            && buttons.isVisible()
-            && !trailing.isVisible()
-            && minimumCopyWidth + layout.getHgap() + footerWidth <= width;
+    boolean inline = inlineFooter(minimumCopyWidth, layout, footerWidth, width);
     int actionWidth = inline ? shareMeasurementRow ? buttonWidth : footerWidth : width;
-    if (buttons.isVisible() && finish.isVisible()) {
-      if (backWhy.isVisible() && buttonWidth > actionWidth) backWhy.setVisible(false);
-      int gap = StudioTheme.px("space-2");
-      int backWidth = back.isVisible() ? back.getPreferredSize().width : 0;
-      int cancelWidth = cancel.isVisible() ? cancel.getPreferredSize().width : 0;
-      int finishWidth = finish.getPreferredSize().width;
-      int backReasonWidth = backWhy.isVisible() ? backWhy.getPreferredSize().width : 0;
-      int finishReasonWidth = finishWhy.isVisible() ? finishWhy.getPreferredSize().width : 0;
-      int unstackedWidth =
-          backWidth
-              + backReasonWidth
-              + cancelWidth
-              + finishReasonWidth
-              + finishWidth
-              + gap
-                  * ((back.isVisible() ? 1 : 0)
-                      + (backWhy.isVisible() ? 1 : 0)
-                      + (cancel.isVisible() ? 1 : 0)
-                      + (finishWhy.isVisible() ? 1 : 0));
-      int reasonCapacity =
-          actionWidth
-              - backWidth
-              - backReasonWidth
-              - cancelWidth
-              - finishWidth
-              - gap
-                  * ((back.isVisible() ? 1 : 0)
-                      + (backWhy.isVisible() ? 1 : 0)
-                      + (cancel.isVisible() ? 1 : 0)
-                      + 1);
-      boolean wrapButtons =
-          unstackedWidth > actionWidth
-              || finishWhy.isVisible() && reasonCapacity < 2 * StudioTheme.px("control-height");
-      if (wrapButtons && backWhy.isVisible()) {
-        int backRowWidth =
-            backWidth
-                + backReasonWidth
-                + cancelWidth
-                + gap * ((back.isVisible() ? 1 : 0) + (backWhy.isVisible() ? 1 : 0));
-        if (backRowWidth > actionWidth) backWhy.setVisible(false);
-      }
-      if (wrapButtons)
-        reasonCapacity = actionWidth - finishWidth - (finishWhy.isVisible() ? gap : 0);
-      wrapReason(finishWhy, finishWhy.getToolTipText(), Math.max(1, reasonCapacity));
-      stackButtons(wrapButtons);
-      var natural = finish.getPreferredSize();
-      int buttonWidthAfterLayout = buttons.getPreferredSize().width;
-      int maxFinish =
-          wrapButtons
-              ? actionWidth - (finishWhy.isVisible() ? finishWhy.getPreferredSize().width + gap : 0)
-              : actionWidth - (buttonWidthAfterLayout - natural.width);
-      maxFinish = Math.max(StudioTheme.px("control-height-compact"), maxFinish);
-      if (natural.width > maxFinish)
-        finish.setPreferredSize(new Dimension(maxFinish, natural.height));
-    }
+    fitButtons(actionWidth, buttonWidth);
     placeMeasurement(shareMeasurementRow);
     placeFooter(inline);
+    return measurePrompt(width, insets, layout, copyLayout, inline, keyWidth);
+  }
+
+  private boolean inlineFooter(
+      int minimumCopyWidth, BorderLayout layout, int footerWidth, int width) {
+    return compact
+        && buttons.isVisible()
+        && !trailing.isVisible()
+        && minimumCopyWidth + layout.getHgap() + footerWidth <= width;
+  }
+
+  private Dimension measurePrompt(
+      int width,
+      Insets insets,
+      BorderLayout layout,
+      BorderLayout copyLayout,
+      boolean inline,
+      int keyWidth) {
     int accessoryWidth = 0;
     int accessoryHeight = 0;
     if (inline) {
@@ -1090,25 +1147,78 @@ public final class DrawingPrompt extends StudioPanel {
     return new Dimension(width + insets.left + insets.right, height);
   }
 
-  private Dimension fitCompact(int available) {
-    var insets = getInsets();
-    int width = Math.max(1, available - insets.left - insets.right);
-    int gap = StudioTheme.px("space-16");
-    int buttonGap = StudioTheme.px("space-8");
-    int fieldWidth =
-        measurementControl.isVisible() ? measurementControl.getPreferredSize().width : 0;
-    int actionGap = StudioTheme.px("space-8");
-    int maxButtons = Math.max(1, width - fieldWidth - (fieldWidth == 0 ? 0 : 3 * actionGap));
+  private static int visibleWidth(JComponent component) {
+    return component.isVisible() ? component.getPreferredSize().width : 0;
+  }
+
+  private static int visibleCount(JComponent... components) {
+    int count = 0;
+    for (var component : components) if (component.isVisible()) count++;
+    return count;
+  }
+
+  private void fitButtons(int actionWidth, int buttonWidth) {
+    if (buttons.isVisible() && finish.isVisible()) {
+      if (backWhy.isVisible() && buttonWidth > actionWidth) backWhy.setVisible(false);
+      int gap = StudioTheme.px("space-2");
+      int backWidth = visibleWidth(back);
+      int cancelWidth = visibleWidth(cancel);
+      int finishWidth = finish.getPreferredSize().width;
+      int backReasonWidth = visibleWidth(backWhy);
+      int finishReasonWidth = visibleWidth(finishWhy);
+      int unstackedWidth =
+          backWidth
+              + backReasonWidth
+              + cancelWidth
+              + finishReasonWidth
+              + finishWidth
+              + gap * visibleCount(back, backWhy, cancel, finishWhy);
+      int reasonCapacity =
+          actionWidth
+              - backWidth
+              - backReasonWidth
+              - cancelWidth
+              - finishWidth
+              - gap * (visibleCount(back, backWhy, cancel) + 1);
+      boolean wrapButtons =
+          unstackedWidth > actionWidth
+              || finishWhy.isVisible() && reasonCapacity < 2 * StudioTheme.px("control-height");
+      if (wrapButtons && backWhy.isVisible()) {
+        int backRowWidth =
+            backWidth + backReasonWidth + cancelWidth + gap * visibleCount(back, backWhy);
+        if (backRowWidth > actionWidth) backWhy.setVisible(false);
+      }
+      if (wrapButtons)
+        reasonCapacity = actionWidth - finishWidth - (finishWhy.isVisible() ? gap : 0);
+      wrapReason(finishWhy, finishWhy.getToolTipText(), Math.max(1, reasonCapacity));
+      stackButtons(wrapButtons);
+      limitFinishWidth(actionWidth, gap, wrapButtons);
+    }
+  }
+
+  private void limitFinishWidth(int actionWidth, int gap, boolean wrapButtons) {
+    var natural = finish.getPreferredSize();
+    int buttonWidthAfterLayout = buttons.getPreferredSize().width;
+    int maxFinish =
+        wrapButtons
+            ? actionWidth - (finishWhy.isVisible() ? finishWhy.getPreferredSize().width + gap : 0)
+            : actionWidth - (buttonWidthAfterLayout - natural.width);
+    maxFinish = Math.max(StudioTheme.px("control-height-compact"), maxFinish);
+    if (natural.width > maxFinish)
+      finish.setPreferredSize(new Dimension(maxFinish, natural.height));
+  }
+
+  private void fitCompactButtons(int maxButtons, int buttonGap) {
     if (buttons.isVisible() && finish.isVisible()) {
       finish.setPreferredSize(null);
       if (finish.getClientProperty("studio.fullLabel") instanceof String label)
         finish.setText(label);
       if (finishWhy.isVisible()) wrapReason(finishWhy, finishWhy.getToolTipText(), maxButtons);
       stackButtons(false);
-      int backWidth = back.isVisible() ? back.getPreferredSize().width : 0;
-      int cancelWidth = cancel.isVisible() ? cancel.getPreferredSize().width : 0;
+      int backWidth = visibleWidth(back);
+      int cancelWidth = visibleWidth(cancel);
       int finishWidth = finish.getPreferredSize().width;
-      int backReasonWidth = backWhy.isVisible() ? backWhy.getPreferredSize().width : 0;
+      int backReasonWidth = visibleWidth(backWhy);
       if (backWhy.isVisible()
           && backWidth + backReasonWidth + cancelWidth + 2 * buttonGap > maxButtons) {
         backWhy.setVisible(false);
@@ -1132,62 +1242,31 @@ public final class DrawingPrompt extends StudioPanel {
         stackedFinish = unstackedWidth > maxButtons;
       }
       stackButtons(stackedFinish);
-      var natural = finish.getPreferredSize();
-      int buttonWidthAfterLayout = buttons.getPreferredSize().width;
-      int maxFinish =
-          stackedFinish && !finishWhy.isVisible()
-              ? maxButtons
-              : maxButtons - (buttonWidthAfterLayout - natural.width);
-      maxFinish = Math.max(StudioTheme.px("control-height-compact"), maxFinish);
-      if (natural.width > maxFinish
-          && finish.getClientProperty("studio.fullLabel") instanceof String label) {
-        int suffix = label.indexOf(" at level ");
-        if (suffix > 0) {
-          finish.setText(label.substring(0, suffix));
-          natural = finish.getPreferredSize();
-        }
+      limitCompactFinishWidth(maxButtons, stackedFinish);
+    }
+  }
+
+  private void limitCompactFinishWidth(int maxButtons, boolean stackedFinish) {
+    var natural = finish.getPreferredSize();
+    int buttonWidthAfterLayout = buttons.getPreferredSize().width;
+    int maxFinish =
+        stackedFinish && !finishWhy.isVisible()
+            ? maxButtons
+            : maxButtons - (buttonWidthAfterLayout - natural.width);
+    maxFinish = Math.max(StudioTheme.px("control-height-compact"), maxFinish);
+    if (natural.width > maxFinish
+        && finish.getClientProperty("studio.fullLabel") instanceof String label) {
+      int suffix = label.indexOf(" at level ");
+      if (suffix > 0) {
+        finish.setText(label.substring(0, suffix));
+        natural = finish.getPreferredSize();
       }
-      if (natural.width > maxFinish)
-        finish.setPreferredSize(new Dimension(maxFinish, natural.height));
     }
+    if (natural.width > maxFinish)
+      finish.setPreferredSize(new Dimension(maxFinish, natural.height));
+  }
 
-    int buttonWidth = buttons.isVisible() ? buttons.getPreferredSize().width : 0;
-    int buttonHeight = buttons.isVisible() ? buttons.getPreferredSize().height : 0;
-    int fieldHeight = fieldWidth == 0 ? 0 : measurementControl.getPreferredSize().height;
-    boolean stackedActions =
-        fieldWidth > 0 && buttonWidth > 0 && fieldWidth + 3 * actionGap + buttonWidth > width;
-    arrangeCompactActions(stackedActions);
-    int actionWidth =
-        stackedActions
-            ? Math.max(fieldWidth, buttonWidth)
-            : buttonWidth + (fieldWidth == 0 ? 2 * actionGap : fieldWidth + 3 * actionGap);
-    int actionHeight =
-        stackedActions
-            ? fieldHeight + StudioTheme.px("space-4") + buttonHeight
-            : Math.max(buttonHeight, fieldHeight);
-    actions.setPreferredSize(new Dimension(actionWidth, actionHeight));
-
-    String fullKeys = keys.getToolTipText();
-    keys.setVisible(fullKeys != null && !fullKeys.isEmpty());
-    if (keys.isVisible()) keys.setText(compactKeys(fullKeys));
-    int keyWidth = keys.isVisible() ? preferredTextWidth(keys) : 0;
-    int stepMinimum =
-        fieldWidth > 0
-            ? Math.min(fieldWidth, width)
-            : StudioTheme.px("inspector-label-max-width") + StudioTheme.px("space-32");
-    int groupGap = keys.isVisible() && actionWidth > 0 ? 2 * gap : gap;
-    if (keys.isVisible() && stepMinimum + keyWidth + actionWidth + groupGap > width) {
-      keys.setVisible(false);
-      keyWidth = 0;
-    }
-    int groupCount = 1 + (keys.isVisible() ? 1 : 0) + (actionWidth > 0 ? 1 : 0);
-    int inlineWidth = width - keyWidth - actionWidth - Math.max(0, groupCount - 1) * gap;
-    int stepWidth =
-        inlineWidth >= stepMinimum
-            ? inlineWidth
-            : actionWidth > 0 && width - actionWidth - gap >= stepMinimum
-                ? width - actionWidth - gap
-                : width;
+  private void measureCompactSummary(int stepWidth) {
     summary.setSize(stepWidth, Short.MAX_VALUE);
     int summaryHeight = 0;
     for (var component : summary.getComponents()) {
@@ -1213,6 +1292,70 @@ public final class DrawingPrompt extends StudioPanel {
     summary.setSize(stepWidth, summaryHeight);
     summary.doLayout();
     heading.doLayout();
+  }
+
+  private int measureCompactActions(int width, int fieldWidth, int actionGap) {
+    int buttonWidth = buttons.isVisible() ? buttons.getPreferredSize().width : 0;
+    int buttonHeight = buttons.isVisible() ? buttons.getPreferredSize().height : 0;
+    int fieldHeight = fieldWidth == 0 ? 0 : measurementControl.getPreferredSize().height;
+    boolean stackedActions =
+        fieldWidth > 0 && buttonWidth > 0 && fieldWidth + 3 * actionGap + buttonWidth > width;
+    arrangeCompactActions(stackedActions);
+    int actionWidth =
+        stackedActions
+            ? Math.max(fieldWidth, buttonWidth)
+            : buttonWidth + (fieldWidth == 0 ? 2 * actionGap : fieldWidth + 3 * actionGap);
+    int actionHeight =
+        stackedActions
+            ? fieldHeight + StudioTheme.px("space-4") + buttonHeight
+            : Math.max(buttonHeight, fieldHeight);
+    actions.setPreferredSize(new Dimension(actionWidth, actionHeight));
+    return actionWidth;
+  }
+
+  private record GuidanceWidth(int step, int keys) {}
+
+  private GuidanceWidth compactGuidanceWidth(int width, int fieldWidth, int actionWidth, int gap) {
+    String fullKeys = keys.getToolTipText();
+    keys.setVisible(fullKeys != null && !fullKeys.isEmpty());
+    if (keys.isVisible()) keys.setText(compactKeys(fullKeys));
+    int keyWidth = keys.isVisible() ? preferredTextWidth(keys) : 0;
+    int stepMinimum =
+        fieldWidth > 0
+            ? Math.min(fieldWidth, width)
+            : StudioTheme.px("inspector-label-max-width") + StudioTheme.px("space-32");
+    int groupGap = keys.isVisible() && actionWidth > 0 ? 2 * gap : gap;
+    if (keys.isVisible() && stepMinimum + keyWidth + actionWidth + groupGap > width) {
+      keys.setVisible(false);
+      keyWidth = 0;
+    }
+    int groupCount = 1 + (keys.isVisible() ? 1 : 0) + (actionWidth > 0 ? 1 : 0);
+    int inlineWidth = width - keyWidth - actionWidth - Math.max(0, groupCount - 1) * gap;
+    int stepWidth =
+        inlineWidth >= stepMinimum
+            ? inlineWidth
+            : actionWidth > 0 && width - actionWidth - gap >= stepMinimum
+                ? width - actionWidth - gap
+                : width;
+    return new GuidanceWidth(stepWidth, keyWidth);
+  }
+
+  private Dimension fitCompact(int available) {
+    var insets = getInsets();
+    int width = Math.max(1, available - insets.left - insets.right);
+    int gap = StudioTheme.px("space-16");
+    int buttonGap = StudioTheme.px("space-8");
+    int fieldWidth =
+        measurementControl.isVisible() ? measurementControl.getPreferredSize().width : 0;
+    int actionGap = StudioTheme.px("space-8");
+    int maxButtons = Math.max(1, width - fieldWidth - (fieldWidth == 0 ? 0 : 3 * actionGap));
+    fitCompactButtons(maxButtons, buttonGap);
+
+    int actionWidth = measureCompactActions(width, fieldWidth, actionGap);
+
+    var guidance = compactGuidanceWidth(width, fieldWidth, actionWidth, gap);
+    int keyWidth = guidance.keys();
+    measureCompactSummary(guidance.step());
     if (keys.isVisible()) {
       var metrics = keys.getFontMetrics(keys.getFont());
       keys.setPreferredSize(new Dimension(keyWidth, metrics.getHeight()));
