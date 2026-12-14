@@ -80,7 +80,7 @@ final class CheckpointCells {
     if (inputs.snapshot() == null || inputs.registry() == null) return Now.NONE;
     var paths = new HashSet<String>();
     for (var file : review.files()) {
-      if (file.data() || !file.text() || file.path().startsWith(".ae/"))
+      if (!canSupplyCheckpointText(file))
         return new Now(Optional.empty(), Optional.of(new Review.Again(DATA_CHANGED, "", false)));
       paths.add(file.path());
     }
@@ -90,21 +90,38 @@ final class CheckpointCells {
             inputs.snapshot().selector(),
             inputs.registry().selector(),
             Set.copyOf(paths));
-    boolean failed =
-        reading != null && reading.isCompletedExceptionally() && !reading.isCancelled();
-    if (!key.equals(asked) || failed && retrying) {
-      if (reading != null) reading.cancel(true);
-      asked = key;
-      reading = read(review, inputs);
-      reading.whenComplete((cells, failure) -> done.run());
-    }
+    if (needsRead(key)) startRead(key, review, inputs, done);
     retrying = false;
-    var now = reading;
-    if (!now.isDone())
+    return readStatus(reading);
+  }
+
+  private static boolean canSupplyCheckpointText(Review.FileDiff file) {
+    return !file.data() && file.text() && !file.path().startsWith(".ae/");
+  }
+
+  private boolean needsRead(Key key) {
+    if (!key.equals(asked)) return true;
+    // A refresh may retry a failed read, but it must not restart an in-flight read.
+    return retrying
+        && reading != null
+        && reading.isCompletedExceptionally()
+        && !reading.isCancelled();
+  }
+
+  private void startRead(Key key, Review review, LanguageContext inputs, Runnable done) {
+    if (reading != null) reading.cancel(true);
+    asked = key;
+    reading = read(review, inputs);
+    reading.whenComplete((cells, failure) -> done.run());
+  }
+
+  private static Now readStatus(CompletableFuture<DesignCellsFile> read) {
+    if (!read.isDone())
       return new Now(Optional.empty(), Optional.of(new Review.Again(READING, "", false)));
-    if (!now.isCompletedExceptionally()) return new Now(Optional.of(now.join()), Optional.empty());
+    if (!read.isCompletedExceptionally())
+      return new Now(Optional.of(read.join()), Optional.empty());
     return new Now(
-        Optional.empty(), Optional.of(new Review.Again(FAILED, detail(failure(now)), true)));
+        Optional.empty(), Optional.of(new Review.Again(FAILED, detail(failure(read)), true)));
   }
 
   /// Lets the next call read again after a read failed, as Retry and a refresh ask.

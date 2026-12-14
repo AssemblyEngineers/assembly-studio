@@ -10,7 +10,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
@@ -94,7 +96,7 @@ public final class Proposal {
 
   private record Decision(boolean kept, String digest, FileChange.Kind kind, long saved) {}
 
-  private final java.util.Map<String, Decision> decisions = new java.util.LinkedHashMap<>();
+  private final Map<String, Decision> decisions = new LinkedHashMap<>();
   private boolean manualCheckpoint;
   // Whether the last accept took in an agent turn, which a Command Z that reopens it must say.
   private boolean acceptedAgent;
@@ -235,51 +237,97 @@ public final class Proposal {
       if (store.isTentative()) store.discardTentative();
       return;
     }
-    boolean recordedUndo;
+    var recorded = readState();
+    open = recorded.open();
+    undoable = recorded.undoable();
+    priorUndoable = recorded.priorUndoable();
+    acceptedSolve = recorded.acceptedSolve();
+    namedSource = recorded.source();
+    manualCheckpoint = recorded.manual();
+    acceptedAgent = recorded.agent();
+    decisions.putAll(recorded.decisions());
+    if (!open && store.isTentative()) {
+      // Discard restores the preceding checkpoint, which determines whether the saved undo is
+      // usable.
+      store.discardTentative();
+      undoable = recorded.recordedUndo() && store.previous().isPresent();
+    }
+  }
+
+  private RecordedState readState() throws IOException {
     try {
-      var json = Json.object(Json.read(state));
-      recordedUndo = Boolean.TRUE.equals(json.get("undo"));
-      var current = store.current();
-      open =
-          Boolean.TRUE.equals(json.get("open"))
-              && current.isPresent()
-              && Long.valueOf(current.get().id()).equals(json.get("checkpoint"));
-      priorUndoable = Boolean.TRUE.equals(json.get("prior_undo"));
-      undoable = (recordedUndo || (!open && priorUndoable)) && store.previous().isPresent();
-      if ((undoable || priorUndoable)
-          && json.get("accepted_solve") instanceof List<?> paths
-          && current.isPresent()
-          && Long.valueOf(current.get().id()).equals(json.get("checkpoint"))) {
-        acceptedSolve = paths.stream().map(String.class::cast).toList();
-        if (!acceptedSolve.isEmpty()
-            && !SolverOffer.DATA.matcher(acceptedSolve.getFirst()).matches())
-          throw new IllegalArgumentException("Invalid accepted solve result path");
-      }
-      if ((open || undoable) && json.get("source") != null) {
-        var source = Json.object(json.get("source"));
-        namedSource =
-            new NamedSource((String) source.get("title"), (String) source.get("extension"));
-      }
-      manualCheckpoint = Boolean.TRUE.equals(json.get("manual"));
-      acceptedAgent = Boolean.TRUE.equals(json.get("agent"));
-      if (open && json.get("decisions") instanceof java.util.Map<?, ?> rows) {
-        for (var entry : rows.entrySet()) {
-          var item = Json.object(entry.getValue());
-          decisions.put(
-              (String) entry.getKey(),
-              new Decision(
-                  Boolean.TRUE.equals(item.get("kept")),
-                  (String) item.get("digest"),
-                  FileChange.Kind.valueOf((String) item.get("kind")),
-                  (Long) item.get("saved")));
-        }
-      }
+      return RecordedState.read(
+          Json.object(Json.read(state)), store.current(), store.previous().isPresent());
     } catch (RuntimeException unreadable) {
       throw new IOException("The proposal state is unreadable: " + state, unreadable);
     }
-    if (!open && store.isTentative()) {
-      store.discardTentative();
-      undoable = recordedUndo && store.previous().isPresent();
+  }
+
+  /// Only a state recorded against the current checkpoint can reopen a review or name its solve
+  /// artifacts. An ordinary undo can also survive a completed discard of a tentative turn.
+  private record RecordedState(
+      boolean open,
+      boolean recordedUndo,
+      boolean undoable,
+      boolean priorUndoable,
+      List<String> acceptedSolve,
+      NamedSource source,
+      boolean manual,
+      boolean agent,
+      Map<String, Decision> decisions) {
+    static RecordedState read(
+        Map<String, Object> json, Optional<Checkpoint> current, boolean hasPrevious) {
+      boolean sameCheckpoint =
+          current.isPresent() && Long.valueOf(current.get().id()).equals(json.get("checkpoint"));
+      boolean open = Boolean.TRUE.equals(json.get("open")) && sameCheckpoint;
+      boolean recordedUndo = Boolean.TRUE.equals(json.get("undo"));
+      boolean priorUndoable = Boolean.TRUE.equals(json.get("prior_undo"));
+      boolean undoable = (recordedUndo || (!open && priorUndoable)) && hasPrevious;
+      var paths =
+          sameCheckpoint && (undoable || priorUndoable)
+              ? readAcceptedSolve(json.get("accepted_solve"))
+              : List.<String>of();
+      var source = open || undoable ? readSource(json.get("source")) : null;
+      return new RecordedState(
+          open,
+          recordedUndo,
+          undoable,
+          priorUndoable,
+          paths,
+          source,
+          Boolean.TRUE.equals(json.get("manual")),
+          Boolean.TRUE.equals(json.get("agent")),
+          open ? readDecisions(json.get("decisions")) : Map.of());
+    }
+
+    private static List<String> readAcceptedSolve(Object value) {
+      if (!(value instanceof List<?> paths)) return List.of();
+      var accepted = paths.stream().map(String.class::cast).toList();
+      if (!accepted.isEmpty() && !SolverOffer.DATA.matcher(accepted.getFirst()).matches())
+        throw new IllegalArgumentException("Invalid accepted solve result path");
+      return accepted;
+    }
+
+    private static NamedSource readSource(Object value) {
+      if (value == null) return null;
+      var source = Json.object(value);
+      return new NamedSource((String) source.get("title"), (String) source.get("extension"));
+    }
+
+    private static Map<String, Decision> readDecisions(Object value) {
+      if (!(value instanceof Map<?, ?> rows)) return Map.of();
+      var result = new LinkedHashMap<String, Decision>();
+      for (var entry : rows.entrySet()) {
+        var item = Json.object(entry.getValue());
+        result.put(
+            (String) entry.getKey(),
+            new Decision(
+                Boolean.TRUE.equals(item.get("kept")),
+                (String) item.get("digest"),
+                FileChange.Kind.valueOf((String) item.get("kind")),
+                (Long) item.get("saved")));
+      }
+      return result;
     }
   }
 
@@ -575,54 +623,79 @@ public final class Proposal {
     if (!agentProposal() || expected.isEmpty())
       throw new IllegalStateException("No agent file selected.");
     var checkpoint = requireOpen();
+    boolean last = checkReviewSelection(expected, all);
+    var scope = restorationFor(expected);
+    long saved = keep ? 0 : archiveReviewedFiles(expected, scope);
+    if (last) finishFileDecisions(checkpoint, keep, scope);
+    else recordPartialDecision(expected, keep, scope, saved);
+    return keep ? new Restoration(List.of(), List.of()) : scope;
+  }
+
+  private boolean checkReviewSelection(List<Review.FileDiff> expected, boolean all)
+      throws IOException {
     var live =
         review(Optional.empty(), "").files().stream()
-            .filter(f -> !decisions.containsKey(f.path()))
+            .filter(file -> !decisions.containsKey(file.path()))
             .toList();
     if (!live.containsAll(expected) || (all && live.size() != expected.size()))
       throw new IOException("The proposed files changed. Refresh the review and decide again.");
-    boolean last = expected.size() == live.size();
+    return expected.size() == live.size();
+  }
+
+  private static Restoration restorationFor(List<Review.FileDiff> files) throws IOException {
     var writes = new ArrayList<String>();
     var deletes = new ArrayList<String>();
-    for (var f : expected) {
-      if (f.path().startsWith(".ae/"))
+    for (var file : files) {
+      if (file.path().startsWith(".ae/"))
         throw new IOException("Restore an extension store with the whole checkpoint.");
-      (f.kind() == FileChange.Kind.ADDED ? deletes : writes).add(f.path());
+      (file.kind() == FileChange.Kind.ADDED ? deletes : writes).add(file.path());
     }
-    var scope = new Restoration(writes, deletes);
-    long saved = keep ? 0 : store.saveProposed(scope);
-    if (!keep) {
-      // Recheck after copying too: an external editor is not serialized by this proposal's lock.
-      for (var f : expected) {
-        var target = site.resolve(f.path());
-        String actual = Files.notExists(target) ? "deleted" : digest(Files.readAllBytes(target));
-        var archived = store.savedVersions(saved).resolve(f.path());
-        String savedDigest =
-            Files.notExists(archived) ? "deleted" : digest(Files.readAllBytes(archived));
-        if (!actual.equals(f.digest()) || !savedDigest.equals(f.digest()))
-          throw new IOException("The file changed before restore: " + f.path());
-      }
+    return new Restoration(writes, deletes);
+  }
+
+  private long archiveReviewedFiles(List<Review.FileDiff> expected, Restoration scope)
+      throws IOException {
+    long saved = store.saveProposed(scope);
+    var savedFiles = store.savedVersions(saved);
+    // An external editor can change either the bytes we copied or the bytes still on disk.
+    // Both must agree with what the reviewer saw before the restore can run.
+    for (var file : expected) {
+      String actual = reviewedDigest(site.resolve(file.path()));
+      String archived = reviewedDigest(savedFiles.resolve(file.path()));
+      if (!actual.equals(file.digest()) || !archived.equals(file.digest()))
+        throw new IOException("The file changed before restore: " + file.path());
     }
-    if (last && !keep) store.restoreReviewed(scope, true);
-    if (!last) {
-      for (var f : expected)
-        decisions.put(f.path(), new Decision(keep, f.digest(), f.kind(), saved));
-      write();
-      if (!keep) store.restoreReviewed(scope, false);
+    return saved;
+  }
+
+  private static String reviewedDigest(Path path) throws IOException {
+    return Files.notExists(path) ? "deleted" : digest(Files.readAllBytes(path));
+  }
+
+  private void recordPartialDecision(
+      List<Review.FileDiff> expected, boolean keep, Restoration scope, long saved)
+      throws IOException {
+    for (var file : expected)
+      decisions.put(file.path(), new Decision(keep, file.digest(), file.kind(), saved));
+    // Persist the decision before a partial restore can be interrupted.
+    write();
+    if (!keep) store.restoreReviewed(scope, false);
+  }
+
+  private void finishFileDecisions(Checkpoint checkpoint, boolean keep, Restoration scope)
+      throws IOException {
+    if (!keep) store.restoreReviewed(scope, true);
+    manualCheckpoint = false;
+    if (keep) {
+      accept(Optional.empty());
+      return;
     }
-    if (last) {
-      manualCheckpoint = false;
-      if (keep) accept(Optional.empty());
-      else {
-        store.keepTentative();
-        open = false;
-        undoable = false;
-        priorUndoable = false;
-        write();
-        Annotations.removeProposal(site, checkpoint.id());
-      }
-    }
-    return keep ? new Restoration(List.of(), List.of()) : scope;
+    store.keepTentative();
+    open = false;
+    undoable = false;
+    priorUndoable = false;
+    write();
+    Annotations.removeProposal(site, checkpoint.id());
   }
 
   private static String decode(byte[] bytes) {

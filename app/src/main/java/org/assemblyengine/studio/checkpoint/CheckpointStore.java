@@ -12,7 +12,9 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -475,13 +477,7 @@ public final class CheckpointStore {
       if (!previous.contains(path)) delete.add(path);
       else if (!previous.digests().get(path).equals(current.digests().get(path))) write.add(path);
     }
-    var affected = new java.util.HashSet<String>();
-    for (var path : paths) {
-      for (var parent = Path.of(path).getParent();
-          parent != null && SiteFiles.solveDirectory(parent.toString());
-          parent = parent.getParent()) affected.add(parent.toString());
-    }
-    var scope = directoryPlan(previous, write, delete, affected::contains);
+    var scope = directoryPlan(previous, write, delete, solveParents(paths)::contains);
     check(previous, scope);
     replace(folder.resolve(RECORD), recordText(previous.id(), scope));
     apply(previous, scope);
@@ -554,52 +550,66 @@ public final class CheckpointStore {
         || !current.directory().equals(from.directory())
         || !to.directory().equals(checkpoints.resolve(Long.toString(to.id()))))
       throw new IOException("The checkpoint changed. This acceptance cannot be replayed.");
-    var written = new ArrayList<String>();
-    var deleted = new ArrayList<String>();
     var changed = new LinkedHashSet<String>();
     for (var change : decision.changes()) changed.add(change.path());
     if (discard != null) {
-      if (redo
-          || !discard.file().endsWith(".ae")
-          || !discard.stepFiles().contains(discard.file())
-          || !from.contains(discard.file())
-          || !to.contains(discard.file()))
-        throw new IOException(
-            "Studio doesn't have both saved versions of " + discard.file() + ". Nothing changed.");
-      for (String path : discard.stepFiles()) {
-        if (!changed.contains(path) && !path.equals(discard.file()))
-          checkDecisionFile(path, from.digests().get(path));
-      }
+      checkDiscardScope(from, to, redo, discard, changed);
       changed.add(discard.file());
     }
-    var affected = new java.util.HashSet<String>();
+
+    var written = new ArrayList<String>();
+    var deleted = new ArrayList<String>();
     for (String path : changed) {
-      if (discard != null && path.equals(discard.file())) {
-        var file = SiteFiles.required(site, Path.of(path));
-        file.read(input -> {
-          if (!java.util.Arrays.equals(
-              input.readAllBytes(), discard.laterText().getBytes(StandardCharsets.UTF_8)))
-            throw new IOException(path + " changed after it was closed. Nothing changed.");
-          return null;
-        });
-      } else {
-        checkDecisionFile(path, from.digests().get(path));
-      }
+      if (discard != null && path.equals(discard.file())) checkDiscardedText(discard);
+      else checkDecisionFile(path, from.digests().get(path));
       (to.contains(path) ? written : deleted).add(path);
-      for (var parent = Path.of(path).getParent();
-          parent != null && SiteFiles.solveDirectory(parent.toString());
-          parent = parent.getParent()) affected.add(parent.toString());
     }
-    var scope = directoryPlan(to, written, deleted, affected::contains);
+    var scope = directoryPlan(to, written, deleted, solveParents(changed)::contains);
     check(to, scope);
     return scope;
   }
 
+  private void checkDiscardScope(
+      Checkpoint from, Checkpoint to, boolean redo, Discard discard, Set<String> changed)
+      throws IOException {
+    String file = discard.file();
+    if (redo
+        || !file.endsWith(".ae")
+        || !discard.stepFiles().contains(file)
+        || !from.contains(file)
+        || !to.contains(file))
+      throw new IOException(
+          "Studio doesn't have both saved versions of " + file + ". Nothing changed.");
+    // Even an unchanged companion of the editor step must agree with the saved checkpoint.
+    for (String path : discard.stepFiles()) {
+      if (!changed.contains(path) && !path.equals(file))
+        checkDecisionFile(path, from.digests().get(path));
+    }
+  }
+
+  private void checkDiscardedText(Discard discard) throws IOException {
+    var file = SiteFiles.required(site, Path.of(discard.file()));
+    file.read(input -> {
+      if (!Arrays.equals(
+          input.readAllBytes(), discard.laterText().getBytes(StandardCharsets.UTF_8)))
+        throw new IOException(discard.file() + " changed after it was closed. Nothing changed.");
+      return null;
+    });
+  }
+
+  /// For a scoped undo or redo, only folders of the affected solves may be restored.
+  private static Set<String> solveParents(Iterable<String> paths) {
+    var parents = new HashSet<String>();
+    for (var path : paths) {
+      for (var parent = Path.of(path).getParent();
+          parent != null && SiteFiles.solveDirectory(parent.toString());
+          parent = parent.getParent()) parents.add(parent.toString());
+    }
+    return parents;
+  }
+
   private void checkDecisionFile(String path, String expected) throws IOException {
-    Path file = SiteFiles.inside(site, path);
-    String present =
-        SiteFiles.regularFile(site, file) ? SiteFiles.digest(site, Path.of(path)) : null;
-    if (!java.util.Objects.equals(present, expected))
+    if (!java.util.Objects.equals(present(path), expected))
       throw new IOException(path + " changed since this decision. No files changed.");
   }
 
@@ -680,50 +690,57 @@ public final class CheckpointStore {
   /// Checks every path of `plan` before any is changed, so a bad one stops a restore, or the
   /// finishing of one, before it has written anything.
   private void check(Checkpoint from, Restoration plan) throws IOException {
-    var removed = new java.util.HashSet<>(plan.deleted());
+    var removed = new HashSet<>(plan.deleted());
     removed.addAll(plan.removeFolders());
-    for (var dir : plan.createFolders()) {
-      if (!SiteFiles.solveDirectory(dir)
-          || !from.solveDirectories().orElse(List.of()).contains(dir))
-        throw new IOException("Not a checkpoint folder: " + dir);
-      SitePath.requireWritable(site, Path.of(dir));
-      SiteFiles.directoryExists(site, dir);
+    for (var dir : plan.createFolders()) checkFolderCreation(from, dir);
+    for (var dir : plan.removeFolders()) checkFolderRemoval(from, dir, removed);
+    for (var path : plan.written()) checkWrite(from, path);
+    for (var path : plan.deleted()) checkDelete(from, path);
+  }
+
+  private void checkFolderCreation(Checkpoint from, String dir) throws IOException {
+    if (!SiteFiles.solveDirectory(dir) || !from.solveDirectories().orElse(List.of()).contains(dir))
+      throw new IOException("Not a checkpoint folder: " + dir);
+    SitePath.requireWritable(site, Path.of(dir));
+    SiteFiles.directoryExists(site, dir);
+  }
+
+  private void checkFolderRemoval(Checkpoint from, String dir, Set<String> removed)
+      throws IOException {
+    if (!SiteFiles.solveDirectory(dir)
+        || from.solveDirectories().isEmpty()
+        || from.solveDirectories().get().contains(dir))
+      throw new IOException("Cannot remove this checkpoint folder: " + dir);
+    if (!SiteFiles.directoryExists(site, dir)) return;
+    try (var children = Files.newDirectoryStream(site.resolve(dir))) {
+      for (var child : children)
+        if (!removed.contains(site.relativize(child).toString()))
+          throw new IOException(
+              "The folder contains another file or folder: " + dir + ". Nothing was restored.");
     }
-    for (var dir : plan.removeFolders()) {
-      if (!SiteFiles.solveDirectory(dir)
-          || from.solveDirectories().isEmpty()
-          || from.solveDirectories().get().contains(dir))
-        throw new IOException("Cannot remove this checkpoint folder: " + dir);
-      if (SiteFiles.directoryExists(site, dir)) {
-        try (var children = Files.newDirectoryStream(site.resolve(dir))) {
-          for (var child : children)
-            if (!removed.contains(site.relativize(child).toString()))
-              throw new IOException(
-                  "The folder contains another file or folder: " + dir + ". Nothing was restored.");
-        }
-      }
-    }
-    for (var path : plan.written()) {
-      if (!from.contains(path))
-        throw new IOException("The restore names a file the checkpoint lacks: " + path);
-      SitePath.requireWritable(site, Path.of(path));
-      SiteFiles.regularFile(site, SiteFiles.inside(site, path));
-      var copy = from.stored(path);
-      if (!SiteFiles.digest(folder, folder.relativize(copy)).equals(from.digests().get(path)))
-        throw new IOException("The checkpoint copy has changed: " + path);
-    }
-    for (var path : plan.deleted()) {
-      var target = SiteFiles.inside(site, path);
-      // Replaying an interrupted restore may no longer see the design that named new data.
-      boolean covered =
-          SiteFiles.designPath(path)
-              || (SiteFiles.namedDataPath(path) && !from.knownData().contains(path))
-              || SiteFiles.coveringStore(from.storePaths(), path) != null;
-      if (!covered || from.contains(path))
-        throw new IOException("The restore cannot delete a file outside its changes: " + path);
-      SitePath.requireWritable(site, Path.of(path));
-      SiteFiles.regularFile(site, target);
-    }
+  }
+
+  private void checkWrite(Checkpoint from, String path) throws IOException {
+    if (!from.contains(path))
+      throw new IOException("The restore names a file the checkpoint lacks: " + path);
+    SitePath.requireWritable(site, Path.of(path));
+    SiteFiles.regularFile(site, SiteFiles.inside(site, path));
+    var copy = from.stored(path);
+    if (!SiteFiles.digest(folder, folder.relativize(copy)).equals(from.digests().get(path)))
+      throw new IOException("The checkpoint copy has changed: " + path);
+  }
+
+  private void checkDelete(Checkpoint from, String path) throws IOException {
+    var target = SiteFiles.inside(site, path);
+    // Replaying an interrupted restore may no longer see the design that named new data.
+    boolean covered =
+        SiteFiles.designPath(path)
+            || (SiteFiles.namedDataPath(path) && !from.knownData().contains(path))
+            || SiteFiles.coveringStore(from.storePaths(), path) != null;
+    if (!covered || from.contains(path))
+      throw new IOException("The restore cannot delete a file outside its changes: " + path);
+    SitePath.requireWritable(site, Path.of(path));
+    SiteFiles.regularFile(site, target);
   }
 
   private void apply(Checkpoint from, Restoration plan) throws IOException {

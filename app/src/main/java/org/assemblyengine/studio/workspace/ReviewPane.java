@@ -239,14 +239,7 @@ final class ReviewPane extends ToolWindow {
     setName("reviewPane");
     var gap = StudioTheme.px("space-6");
 
-    var noneTitle = Ui.heading("Nothing to review");
-    noneTitle.setName("reviewNoneTitle");
-    var none = Ui.small(NO_REVIEW, "text-secondary");
-    none.setName("reviewNone");
-    none.getAccessibleContext().setAccessibleName(NO_REVIEW);
-    emptyNext.setName("reviewEmptyNext");
-    emptyNext.addActionListener(event -> context.run(emptyNextAction));
-    var nonePanel = new EmptyState("proposal", noneTitle, none, emptyNext);
+    var nonePanel = emptyCard();
     reviewTitle.setName("reviewSourceTitle");
     extension.setName("reviewSourceExtension");
 
@@ -266,6 +259,28 @@ final class ReviewPane extends ToolWindow {
         "acceptedSolve");
     content.add(reviewPanel, REVIEW_CARD);
     content.add(storeReview, "solverStore");
+    setupSolveReview();
+    content.add(agentCard(), "agentReview");
+    body().add(content, BorderLayout.CENTER);
+    setPreferredSize(new Dimension(440, 640));
+    // The pane shares a tab group with the agent, and a minimum of its own would stop the dividers
+    // around that group from moving; its content scrolls when there is little room.
+    setMinimumSize(new Dimension(0, 0));
+    cards.show(content, NONE_CARD);
+  }
+
+  private JComponent emptyCard() {
+    var title = Ui.heading("Nothing to review");
+    title.setName("reviewNoneTitle");
+    var message = Ui.small(NO_REVIEW, "text-secondary");
+    message.setName("reviewNone");
+    message.getAccessibleContext().setAccessibleName(NO_REVIEW);
+    emptyNext.setName("reviewEmptyNext");
+    emptyNext.addActionListener(event -> context.run(emptyNextAction));
+    return new EmptyState("proposal", title, message, emptyNext);
+  }
+
+  private void setupSolveReview() {
     acceptStore.setName("reviewSolveAccept");
     declineStore.setName("reviewSolveReject");
     solveAcceptanceButton(ACCEPT, "Accept");
@@ -302,20 +317,17 @@ final class ReviewPane extends ToolWindow {
     prepareChoice(previewProposed, Jobs.PreviewSide.PROPOSED, "solvePreviewProposed");
     solveSummary.setName("solvePreviewSummary");
     solveSummary.setFont(StudioTheme.font("ui-title"));
-    var agentPanel = new StudioPanel(new BorderLayout());
+  }
+
+  private JComponent agentCard() {
+    var panel = new StudioPanel(new BorderLayout());
     resumeComparison.setName("resumeComparison");
     resumeComparison.putClientProperty("studio.actionId", REVIEW_FILES);
     resumeComparison.addActionListener(e -> context.run(REVIEW_FILES));
     resumeBar.setVisible(false);
-    agentPanel.add(resumeBar, BorderLayout.NORTH);
-    agentPanel.add(proposalFiles, BorderLayout.CENTER);
-    content.add(agentPanel, "agentReview");
-    body().add(content, BorderLayout.CENTER);
-    setPreferredSize(new Dimension(440, 640));
-    // The pane shares a tab group with the agent, and a minimum of its own would stop the dividers
-    // around that group from moving; its content scrolls when there is little room.
-    setMinimumSize(new Dimension(0, 0));
-    cards.show(content, NONE_CARD);
+    panel.add(resumeBar, BorderLayout.NORTH);
+    panel.add(proposalFiles, BorderLayout.CENTER);
+    return panel;
   }
 
   private static void describe(JTextArea area) {
@@ -383,7 +395,31 @@ final class ReviewPane extends ToolWindow {
       updateAbout();
     });
     changes.onActivate(host::changeActivated);
+    var files = fileTab();
+    setupFindingList();
+    tabs.setName("reviewTabs");
+    tabs.addTab("Changes", comparisonTab());
+    tabs.addTab("Files", PaneContent.fill(files));
+    tabs.addTab("Findings", findingTab());
+    tabs.addChangeListener(e -> updateAbout());
+    return tabs;
+  }
 
+  private JComponent comparisonTab() {
+    var comparison = new StudioPanel(new BorderLayout());
+    comparison.setOpaque(false);
+    changeAddresses.onSelect(change -> host.addressSelected(change));
+    addressScroll.setVisible(false);
+    comparison.add(addressScroll, BorderLayout.NORTH);
+    comparison.add(changes, BorderLayout.CENTER);
+    actionButton(REVIEW_FILES, reviewFiles, "reviewFilesButton");
+    actionButton("engine.settings", engineSettings, "reviewEngineSettings");
+    comparisonActions.setVisible(false);
+    comparison.add(comparisonActions, BorderLayout.SOUTH);
+    return comparison;
+  }
+
+  private JComponent fileTab() {
     fileList.setName("reviewFiles");
     fileList.getAccessibleContext().setAccessibleName("Files changed since the checkpoint");
     ListRows.install(fileList, this::fileRow);
@@ -421,7 +457,10 @@ final class ReviewPane extends ToolWindow {
     files.setOpaque(false);
     files.add(fileScroll, BorderLayout.NORTH);
     files.add(diffHolder, BorderLayout.CENTER);
+    return files;
+  }
 
+  private void setupFindingList() {
     findingList.setName("reviewFindings");
     findingList.getAccessibleContext().setAccessibleName("Findings in the changed files");
     findingList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -456,20 +495,9 @@ final class ReviewPane extends ToolWindow {
     findingList.addListSelectionListener(event -> {
       if (!event.getValueIsAdjusting()) showSelectedFinding(findingList.getSelectedValue());
     });
+  }
 
-    tabs.setName("reviewTabs");
-    var comparison = new StudioPanel(new BorderLayout());
-    comparison.setOpaque(false);
-    changeAddresses.onSelect(change -> host.addressSelected(change));
-    addressScroll.setVisible(false);
-    comparison.add(addressScroll, BorderLayout.NORTH);
-    comparison.add(changes, BorderLayout.CENTER);
-    actionButton(REVIEW_FILES, reviewFiles, "reviewFilesButton");
-    actionButton("engine.settings", engineSettings, "reviewEngineSettings");
-    comparisonActions.setVisible(false);
-    comparison.add(comparisonActions, BorderLayout.SOUTH);
-    tabs.addTab("Changes", comparison);
-    tabs.addTab("Files", PaneContent.fill(files));
+  private JComponent findingTab() {
     var findingScroll = new JScrollPane(findingList);
     findingScroll.setBorder(null);
     findingScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
@@ -483,9 +511,7 @@ final class ReviewPane extends ToolWindow {
     message.setName("reviewNoFindings");
     findings.add(new EmptyState("findings", Ui.heading("No findings"), message, null), "empty");
     findingCards.show(findings, "empty");
-    tabs.addTab("Findings", findings);
-    tabs.addChangeListener(e -> updateAbout());
-    return tabs;
+    return findings;
   }
 
   private JComponent footer(int gap) {
@@ -856,17 +882,46 @@ final class ReviewPane extends ToolWindow {
     }
   }
 
+  private enum Refresh {
+    SAME_FILES,
+    SAME_REVIEW,
+    NEW_REVIEW
+  }
+
   /// Keeps the reviewer's selection, tab and comment on refresh.
   void showReview(Review next, Source source) {
-    boolean sameReview =
-        review != null
-            && !agentReview
-            && review.checkpoint() == next.checkpoint()
-            && source.equals(reviewSource);
-    boolean sameFiles = sameReview && review.files().equals(next.files());
+    var refresh = refreshKind(next, source);
     agentReview = false;
     reviewSource = source;
     proposalFiles.clear();
+    showSource(source, !next.files().isEmpty());
+    var selectedFile = fileList.getSelectedValue();
+    var selectedPath =
+        refresh == Refresh.NEW_REVIEW || selectedFile == null ? null : selectedFile.path();
+    // Selection listeners must not act on a model that is still being replaced.
+    quiet = true;
+    try {
+      review = next;
+      showComparison(next);
+      showFiles(next.files(), refresh, selectedPath);
+      showAvailableViews(next);
+    } finally {
+      quiet = false;
+    }
+    cards.show(content, REVIEW_CARD);
+    updateAbout();
+    refreshActions();
+  }
+
+  private Refresh refreshKind(Review next, Source source) {
+    if (review == null
+        || agentReview
+        || review.checkpoint() != next.checkpoint()
+        || !source.equals(reviewSource)) return Refresh.NEW_REVIEW;
+    return review.files().equals(next.files()) ? Refresh.SAME_FILES : Refresh.SAME_REVIEW;
+  }
+
+  private void showSource(Source source, boolean restores) {
     reviewTitle.setText(source.title());
     extension.setText(source.extension());
     extension.setVisible(!source.extension().isEmpty());
@@ -875,67 +930,59 @@ final class ReviewPane extends ToolWindow {
     boolean checkpoint = source == Source.CHECKPOINT;
     boolean agent = source == Source.AGENT;
     buttons.get(ACCEPT).setText(checkpoint || agent ? "Keep changes" : "Accept");
-    boolean restores = !next.files().isEmpty();
     buttons
         .get(REJECT)
         .setText(
             (checkpoint ? "Restore checkpoint" : agent ? "Undo changes" : "Reject")
                 + (restores ? "…" : ""));
-    var selectedFile = fileList.getSelectedValue();
-    var selectedPath = !sameReview || selectedFile == null ? null : selectedFile.path();
-    quiet = true;
-    try {
-      review = next;
-      checkpointLabel.setText(
-          "Checkpoint "
-              + next.checkpoint()
-              + " · Saved "
-              + org.assemblyengine.studio.ui.Dates.format(next.created()));
-      summary.setText(summaryText(next));
-      checkpointLabel.setToolTipText(checkpointLabel.getText());
-      designNote.setText(next.designNote());
-      designNote.setVisible(!next.designNote().isEmpty());
-      if (next.design().isPresent()) changes.setChanges(next.design().get());
-      else changes.showMessage("Not compared", next.designNote());
-      reviewFiles.setVisible(
-          next.design().isEmpty()
-              || next.design().get().outcome()
-                  != org.assemblyengine.studio.review.DesignChanges.Outcome.COMPARED);
-      engineSettings.setVisible(next.after().isEmpty());
-      comparisonActions.setVisible(reviewFiles.isVisible() || engineSettings.isVisible());
+  }
 
-      if (!sameFiles) {
-        if (!sameReview) displayedFile = null;
-        fileModel.clear();
-        for (var file : next.files()) fileModel.addElement(file);
-      }
-      fileScroll.setVisible(!next.files().isEmpty());
-      fileScroll.setPreferredSize(
-          new Dimension(0, ListRows.height() * Math.min(next.files().size(), FILE_ROWS) + 1));
-      tabs.setTitleAt(1, next.files().isEmpty() ? "Files" : "Files " + next.files().size());
-      if (!sameFiles) {
-        if (selectedPath != null) selectFile(selectedPath);
-        if (fileList.isSelectionEmpty() && !next.files().isEmpty()) fileList.setSelectedIndex(0);
-        showDiff(fileList.getSelectedValue());
-      }
+  private void showComparison(Review next) {
+    checkpointLabel.setText(
+        "Checkpoint " + next.checkpoint() + " · Saved " + Dates.format(next.created()));
+    summary.setText(summaryText(next));
+    checkpointLabel.setToolTipText(checkpointLabel.getText());
+    designNote.setText(next.designNote());
+    designNote.setVisible(!next.designNote().isEmpty());
+    var design = next.design();
+    if (design.isPresent()) changes.setChanges(design.get());
+    else changes.showMessage("Not compared", next.designNote());
+    reviewFiles.setVisible(
+        design.isEmpty()
+            || design.get().outcome()
+                != org.assemblyengine.studio.review.DesignChanges.Outcome.COMPARED);
+    engineSettings.setVisible(next.after().isEmpty());
+    comparisonActions.setVisible(reviewFiles.isVisible() || engineSettings.isVisible());
+  }
 
-      viewButtons.get(ReviewView.BEFORE).setEnabled(next.before().isPresent());
-      viewButtons
-          .get(ReviewView.BEFORE)
-          .setToolTipText(next.before().isPresent() ? null : "The checkpoint has no cells.");
-      viewButtons.get(ReviewView.AFTER).setEnabled(next.after().isPresent());
-      viewButtons
-          .get(ReviewView.AFTER)
-          .setToolTipText(
-              next.after().isPresent() ? null : "The engine has not provided cells yet.");
-      if (!viewButtons.get(view).isEnabled()) view = ReviewView.CHANGES;
-      viewButtons.get(view).setSelected(true);
-    } finally {
-      quiet = false;
+  private void showFiles(List<Review.FileDiff> files, Refresh refresh, String selectedPath) {
+    if (refresh != Refresh.SAME_FILES) {
+      if (refresh == Refresh.NEW_REVIEW) displayedFile = null;
+      fileModel.clear();
+      for (var file : files) fileModel.addElement(file);
     }
-    cards.show(content, REVIEW_CARD);
-    updateAbout();
-    refreshActions();
+    fileScroll.setVisible(!files.isEmpty());
+    fileScroll.setPreferredSize(
+        new Dimension(0, ListRows.height() * Math.min(files.size(), FILE_ROWS) + 1));
+    tabs.setTitleAt(1, files.isEmpty() ? "Files" : "Files " + files.size());
+    if (refresh == Refresh.SAME_FILES) return;
+    if (selectedPath != null) selectFile(selectedPath);
+    if (fileList.isSelectionEmpty() && !files.isEmpty()) fileList.setSelectedIndex(0);
+    showDiff(fileList.getSelectedValue());
+  }
+
+  private void showAvailableViews(Review next) {
+    viewAvailability(ReviewView.BEFORE, next.before().isPresent(), "The checkpoint has no cells.");
+    viewAvailability(
+        ReviewView.AFTER, next.after().isPresent(), "The engine has not provided cells yet.");
+    if (!viewButtons.get(view).isEnabled()) view = ReviewView.CHANGES;
+    viewButtons.get(view).setSelected(true);
+  }
+
+  private void viewAvailability(ReviewView side, boolean available, String reason) {
+    var button = viewButtons.get(side);
+    button.setEnabled(available);
+    button.setToolTipText(available ? null : reason);
   }
 
   private static String summaryText(Review review) {

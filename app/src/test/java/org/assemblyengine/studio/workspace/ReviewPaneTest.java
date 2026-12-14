@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Container;
+import java.awt.Dimension;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
@@ -16,7 +18,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import javax.swing.JButton;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.demo.DemoChanges;
@@ -224,43 +228,9 @@ class ReviewPaneTest {
       assertEquals(ProposalFiles.keepMeaning(1, 0), meaning.getText());
       assertTrue(meaning.getText().startsWith("1 finding in these files stops a plan."));
     });
-    for (var size : List.of(new java.awt.Dimension(460, 760), new java.awt.Dimension(300, 760))) {
+    for (var size : List.of(new Dimension(460, 760), new Dimension(300, 760))) {
       ReviewScreenshotTest.shoot("review-agent-findings-" + size.width, theme, made.get(), size);
-      SwingUtilities.invokeAndWait(() -> {
-        var pane = made.get();
-        var list = (java.awt.Container) find(pane, "agentFindings");
-        assertEquals(2, rows(list).size());
-        var first = rows(list).get(0);
-        var open = (javax.swing.JButton) find(first, "agentFinding");
-        var message = (javax.swing.text.JTextComponent) find(first, "agentFindingMessage");
-        assertEquals("AE4090 · plots/east.ae:14:3", open.getText(), "the code and the place");
-        assertEquals(
-            "platform_east is not supported: 21 of its blocks have nothing under them.",
-            message.getText());
-        for (var part : List.of(open, message)) {
-          var bounds = SwingUtilities.convertRectangle(part.getParent(), part.getBounds(), pane);
-          assertTrue(
-              bounds.width > 0 && bounds.x >= 0 && bounds.x + bounds.width <= size.width,
-              "a finding runs out of the pane at " + size.width + ": " + bounds);
-        }
-        assertTrue(
-            open.getPreferredSize().width <= open.getWidth(),
-            "the code and place are not cut short at " + size.width);
-        int line = message.getFontMetrics(message.getFont()).getHeight();
-        int lines =
-            message.getFontMetrics(message.getFont()).stringWidth(message.getText())
-                    > message.getWidth()
-                ? 2
-                : 1;
-        assertTrue(
-            message.getHeight() >= lines * line,
-            "the message has the lines it needs at " + size.width + ": " + message.getBounds());
-        var keep = find(pane, "agentKeepMeaning");
-        var buttons = action(pane, "proposal.accept");
-        assertTrue(
-            keep.getY() + keep.getHeight() <= buttons.getParent().getY() && keep.getHeight() > 0,
-            "what keeping means is whole and above the decision at " + size.width);
-      });
+      SwingUtilities.invokeAndWait(() -> assertFindingsFit(made.get(), size));
     }
     SwingUtilities.invokeAndWait(() -> {
       var pane = made.get();
@@ -281,6 +251,41 @@ class ReviewPaneTest {
           "once nothing stops a plan, Keep is the step again");
       assertFalse(find(pane, "agentKeepMeaning").isVisible());
     });
+  }
+
+  private static void assertFindingsFit(ReviewPane pane, Dimension size) {
+    var list = (Container) find(pane, "agentFindings");
+    assertEquals(2, rows(list).size());
+    var first = rows(list).get(0);
+    var open = (JButton) find(first, "agentFinding");
+    var message = (JTextComponent) find(first, "agentFindingMessage");
+    assertEquals("AE4090 · plots/east.ae:14:3", open.getText(), "the code and the place");
+    assertEquals(
+        "platform_east is not supported: 21 of its blocks have nothing under them.",
+        message.getText());
+    for (var part : List.of(open, message)) {
+      var bounds = SwingUtilities.convertRectangle(part.getParent(), part.getBounds(), pane);
+      assertTrue(
+          bounds.width > 0 && bounds.x >= 0 && bounds.x + bounds.width <= size.width,
+          "a finding runs out of the pane at " + size.width + ": " + bounds);
+    }
+    assertTrue(
+        open.getPreferredSize().width <= open.getWidth(),
+        "the code and place are not cut short at " + size.width);
+    int line = message.getFontMetrics(message.getFont()).getHeight();
+    int lines =
+        message.getFontMetrics(message.getFont()).stringWidth(message.getText())
+                > message.getWidth()
+            ? 2
+            : 1;
+    assertTrue(
+        message.getHeight() >= lines * line,
+        "the message has the lines it needs at " + size.width + ": " + message.getBounds());
+    var keep = find(pane, "agentKeepMeaning");
+    var buttons = action(pane, "proposal.accept");
+    assertTrue(
+        keep.getY() + keep.getHeight() <= buttons.getParent().getY() && keep.getHeight() > 0,
+        "what keeping means is whole and above the decision at " + size.width);
   }
 
   /// The rows of a list of findings, without the gaps between them.
@@ -458,10 +463,27 @@ class ReviewPaneTest {
       assertFalse(find(pane, "agentFindingsElsewhere").getParent().isVisible());
       assertEquals("Findings", ((javax.swing.JLabel) find(pane, "agentFindingsTitle")).getText());
       assertFalse(find(pane, "agentKeepMeaning").isVisible());
+    });
+  }
 
-      // A new review starts from nothing known, whatever the one before it showed.
-      files.setFindings(List.of(floating), 0, ProposalFiles.Standing.CURRENT);
+  @Test
+  void anAgentRefreshKeepsFindingsForItsCheckpointAndTheNextCheckpointWaitsForItsOwnCheck()
+      throws Exception {
+    onEdt(() -> {
+      var pane = new ReviewPane(new Context(), new Heard());
+      var floating = finding("error", "AE4090", "platform_east is not supported.", 14);
       var next = demoReview();
+      pane.showAgent(next, 2, Map.of(), "1 finding.", null, false, false);
+      var keep = (JButton) action(pane, "proposal.accept");
+      var files = pane.proposalFiles;
+      files.setFindings(List.of(floating), 0, ProposalFiles.Standing.CURRENT);
+
+      pane.showAgent(demoReview(), 2, Map.of(), "Checking the proposed files…", null, false, false);
+      files.setFindings(List.of(), 0, ProposalFiles.Standing.STALE);
+      assertTrue(find(pane, "agentFindingSection").isVisible());
+      assertEquals(1, rows((Container) find(pane, "agentFindings")).size());
+      assertEquals(org.assemblyengine.studio.ui.Buttons.Role.SECONDARY, role(keep));
+
       pane.showAgent(
           new Review(
               next.checkpoint() + 1,

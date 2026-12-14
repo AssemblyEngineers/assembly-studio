@@ -217,11 +217,13 @@ public final class SolverAcceptance {
     Check.PENDING_JOURNAL.checking(() -> recoverLocked(rollback));
     Check.UNSUPPORTED.checking(request::supported);
     Check.RETIRED.require(current.getAsBoolean());
-    return Check.INVALID_SOURCE.checking(() -> {
-      var offer = request.bind(siteAlias);
-      checkPaths(offer);
-      return offer;
-    });
+    return Check.INVALID_SOURCE.checking(() -> bind(request));
+  }
+
+  private SolverOffer bind(SolverOffer.Request request) throws IOException {
+    var offer = request.bind(siteAlias);
+    checkPaths(offer);
+    return offer;
   }
 
   public SolverOffer inspect(
@@ -276,135 +278,179 @@ public final class SolverAcceptance {
     return acceptAll(requests, host, step -> {});
   }
 
-  /// One destination and the staged file that is written to it: the last offer in solve order that
-  /// moves a store file wins, as the last job of that component left it.
-  private record Write(Path to, Path staged) {}
-
   List<SolverOffer> acceptAll(List<SolverOffer.Request> requests, Host host, Progress progress)
       throws IOException {
-    return locked(() -> {
-      Check.PENDING_JOURNAL.checking(() -> recoverLocked(host::checkpointRolledBack));
-      var work = disk.temporaryDirectory();
-      try {
-        var offers = new ArrayList<SolverOffer>();
-        var entries = new ArrayList<Original>();
-        var dirs = new LinkedHashSet<Path>();
-        var writes = new LinkedHashMap<Path, Write>();
-        var solvedDestinations = new HashSet<Path>();
-        // The store each component's earlier offers in the set leave, which a later offer's
-        // fingerprint is compared with instead of the destination.
-        var stores = new LinkedHashMap<Path, StoreSnapshot>();
-        int staged = 0;
-        for (var request : requests) {
-          Check.UNSUPPORTED.checking(request::supported);
-          Check.RETIRED.require(host.current());
-          var offer =
-              Check.INVALID_SOURCE.checking(() -> {
-                var bound = request.bind(siteAlias);
-                checkPaths(bound);
-                require(
-                    solvedDestinations.add(bound.solved().to()),
-                    "Two proposals of the set replace " + bound.solved().to() + ".");
-                return bound;
-              });
-          checkDesign(offer, host);
-          var solved = offer.solved();
-          Check.DESTINATION_MODIFIED.reading(
-              solved.to(),
-              false,
-              () -> {
-                backup(work, entries, dirs, solved.to());
-                Check.DESTINATION_MODIFIED.require(
-                    Objects.equals(entries.getLast().hash(), offer.previousFingerprint()));
-                return null;
-              });
-          var store = offer.store() == null ? null : storeBefore(offer, stores);
-          var solvedCopy = work.resolve("copy-" + staged++);
-          verified(solved, solvedCopy, Long.MAX_VALUE);
-          writes.put(solved.to(), new Write(solved.to(), solvedCopy));
-          for (var file : offer.companions()) {
-            var copy = work.resolve("copy-" + staged++);
-            var size = verified(file, copy, MAX_FILE);
-            var name = offer.store().relativize(file.to()).toString();
-            store.sizes().put(name, size);
-            store.hashes().put(name, file.fingerprint());
-            int slash = name.indexOf('/');
-            if (slash > 0) store.hashes().put(name.substring(0, slash + 1), null);
-            if (!writes.containsKey(file.to()))
-              Check.STORE_MODIFIED.reading(
-                  file.to(),
-                  false,
-                  () -> {
-                    backup(work, entries, dirs, file.to());
-                    return null;
-                  });
-            writes.put(file.to(), new Write(file.to(), copy));
-          }
-          if (store != null) Check.STAGED_MODIFIED.checking(() -> limits(store.sizes()));
-          offers.add(offer);
-        }
-        var checkpoint = host.checkpoint();
-        var storeRoots =
-            offers.stream().map(SolverOffer::store).filter(Objects::nonNull).distinct();
-        var journal =
-            new Journal(
-                checkpoint, storeRoots.toList(), entries, List.copyOf(dirs), offers.size() > 1);
-        var manifest = journal.bytes();
-        // Each destination's new bytes sit beside its backup under the same index.
-        int index = 0;
-        for (var original : entries) {
-          disk.move(writes.get(original.path()).staged(), work.resolve("new-" + index++));
-        }
-        // A store file a later offer of the set replaced left its copy behind, and recovery
-        // refuses any entry the journal does not name.
-        for (int i = 0; i < staged; i++) disk.delete(work.resolve("copy-" + i), false);
-        disk.write(work.resolve("manifest"), manifest);
-        disk.sync(work);
-        Check.RETIRED.require(host.current());
-        for (var offer : offers) checkDesign(offer, host);
-        try {
-          disk.move(work, PENDING);
-          progress.durable("staged");
-          for (var dir : dirs) disk.mkdir(dir);
-          int i = 0;
-          for (var original : entries) {
-            disk.move(PENDING.resolve("new-" + i++), original.path());
-            progress.durable(original.path().toString());
-          }
-          progress.durable("synced");
-          host.checkpointAccepted(List.copyOf(offers));
-          progress.durable("checkpointed");
-          disk.write(PENDING.resolve("commit.tmp"), StoreDisk.hash(manifest).getBytes(UTF_8));
-          disk.move(PENDING.resolve("commit.tmp"), PENDING.resolve("committed"));
-        } catch (IOException | RuntimeException failure) {
-          // A marker whose directory sync failed is not a committed acceptance.
-          try {
-            Check.PENDING_JOURNAL.checking(() -> {
-              disk.delete(PENDING.resolve("committed"), false);
-              recoverLocked(host::checkpointRolledBack);
-            });
-          } catch (Refusal restoring) {
-            restoring.addSuppressed(failure);
-            throw restoring;
-          }
-          throw failure;
-        }
-        progress.durable("committed");
-        // Cleanup cannot reverse a durable commit.
-        try {
-          retire();
-        } catch (IOException cleanup) {
-          System.getLogger(SolverAcceptance.class.getName())
-              .log(
-                  System.Logger.Level.WARNING,
-                  "The result is committed; its journal could not be retired.",
-                  cleanup);
-        }
-        return List.copyOf(offers);
-      } finally {
-        disk.removeWork(work);
+    return locked(() -> acceptLocked(requests, host, progress));
+  }
+
+  private List<SolverOffer> acceptLocked(
+      List<SolverOffer.Request> requests, Host host, Progress progress) throws IOException {
+    Check.PENDING_JOURNAL.checking(() -> recoverLocked(host::checkpointRolledBack));
+    var work = disk.temporaryDirectory();
+    try {
+      var staging = new Staging(work);
+      for (var request : requests) staging.stage(request, host);
+      var offers = List.copyOf(staging.offers);
+      var journal = staging.journal(host.checkpoint());
+      byte[] manifest = staging.seal(journal);
+      // Taking the checkpoint and syncing the staged files can outlast the design we checked.
+      Check.RETIRED.require(host.current());
+      for (var offer : offers) checkDesign(offer, host);
+      publish(work, journal, manifest, offers, host, progress);
+      return offers;
+    } finally {
+      disk.removeWork(work);
+    }
+  }
+
+  private void publish(
+      Path work,
+      Journal journal,
+      byte[] manifest,
+      List<SolverOffer> offers,
+      Host host,
+      Progress progress)
+      throws IOException {
+    try {
+      disk.move(work, PENDING);
+      progress.durable("staged");
+      for (var dir : journal.dirs()) disk.mkdir(dir);
+      int i = 0;
+      for (var original : journal.entries()) {
+        disk.move(PENDING.resolve("new-" + i++), original.path());
+        progress.durable(original.path().toString());
       }
-    });
+      progress.durable("synced");
+      host.checkpointAccepted(offers);
+      progress.durable("checkpointed");
+      disk.write(PENDING.resolve("commit.tmp"), StoreDisk.hash(manifest).getBytes(UTF_8));
+      disk.move(PENDING.resolve("commit.tmp"), PENDING.resolve("committed"));
+    } catch (IOException | RuntimeException failure) {
+      rollbackPublication(host, failure);
+      throw failure;
+    }
+    progress.durable("committed");
+    // Cleanup cannot reverse a durable commit.
+    try {
+      retire();
+    } catch (IOException cleanup) {
+      System.getLogger(SolverAcceptance.class.getName())
+          .log(
+              System.Logger.Level.WARNING,
+              "The result is committed; its journal could not be retired.",
+              cleanup);
+    }
+  }
+
+  private void rollbackPublication(Host host, Exception failure) throws IOException {
+    try {
+      Check.PENDING_JOURNAL.checking(() -> {
+        // A marker whose directory sync failed is not a committed acceptance.
+        disk.delete(PENDING.resolve("committed"), false);
+        recoverLocked(host::checkpointRolledBack);
+      });
+    } catch (Refusal restoring) {
+      restoring.addSuppressed(failure);
+      throw restoring;
+    }
+  }
+
+  /// Private work under the site lock. Each destination has one original backup and one final
+  /// write. Later offers see the store left by earlier offers in solve order.
+  private final class Staging {
+    private final Path work;
+    private final List<SolverOffer> offers = new ArrayList<>();
+    private final List<Original> entries = new ArrayList<>();
+    private final Set<Path> dirs = new LinkedHashSet<>();
+    private final Map<Path, Path> writes = new LinkedHashMap<>();
+    private final Set<Path> solvedDestinations = new HashSet<>();
+    private final Map<Path, StoreSnapshot> stores = new LinkedHashMap<>();
+    private int staged;
+
+    Staging(Path work) {
+      this.work = work;
+    }
+
+    void stage(SolverOffer.Request request, Host host) throws IOException {
+      Check.UNSUPPORTED.checking(request::supported);
+      Check.RETIRED.require(host.current());
+      var offer =
+          Check.INVALID_SOURCE.checking(() -> {
+            var bound = bind(request);
+            require(
+                solvedDestinations.add(bound.solved().to()),
+                "Two proposals of the set replace " + bound.solved().to() + ".");
+            return bound;
+          });
+      checkDesign(offer, host);
+      var solved = offer.solved();
+      Check.DESTINATION_MODIFIED.reading(
+          solved.to(),
+          false,
+          () -> {
+            var original = backup(solved.to());
+            Check.DESTINATION_MODIFIED.require(
+                Objects.equals(original.hash(), offer.previousFingerprint()));
+            return null;
+          });
+      var store = offer.store() == null ? null : storeBefore(offer, stores);
+      var solvedCopy = nextCopy();
+      verified(solved, solvedCopy, Long.MAX_VALUE);
+      writes.put(solved.to(), solvedCopy);
+      stageCompanions(offer, store);
+      if (store != null) Check.STAGED_MODIFIED.checking(() -> limits(store.sizes()));
+      offers.add(offer);
+    }
+
+    private void stageCompanions(SolverOffer offer, StoreSnapshot store) throws IOException {
+      for (var file : offer.companions()) {
+        var copy = nextCopy();
+        var size = verified(file, copy, MAX_FILE);
+        store.overlay(offer.store().relativize(file.to()).toString(), size, file.fingerprint());
+        if (!writes.containsKey(file.to()))
+          Check.STORE_MODIFIED.reading(file.to(), false, () -> backup(file.to()));
+        writes.put(file.to(), copy);
+      }
+    }
+
+    private Original backup(Path target) throws IOException {
+      var missing = new ArrayDeque<Path>();
+      for (Path parent = target.getParent();
+          parent != null && disk.stat(parent) == null;
+          parent = parent.getParent()) missing.push(parent);
+      dirs.addAll(missing);
+      var hash =
+          disk.stat(target) == null
+              ? null
+              : disk.copy(target, work.resolve("old-" + entries.size()), Long.MAX_VALUE).digest();
+      var original = new Original(target, hash);
+      entries.add(original);
+      return original;
+    }
+
+    private Path nextCopy() {
+      return work.resolve("copy-" + staged++);
+    }
+
+    Journal journal(String checkpoint) {
+      var roots =
+          offers.stream().map(SolverOffer::store).filter(Objects::nonNull).distinct().toList();
+      return new Journal(
+          checkpoint, roots, List.copyOf(entries), List.copyOf(dirs), offers.size() > 1);
+    }
+
+    byte[] seal(Journal journal) throws IOException {
+      var manifest = journal.bytes();
+      // Pair each final write with its original, even if a later offer supplied the final write.
+      int index = 0;
+      for (var original : journal.entries())
+        disk.move(writes.get(original.path()), work.resolve("new-" + index++));
+      // A superseded copy is unnamed in the journal, which would prevent recovery.
+      for (int i = 0; i < staged; i++) disk.delete(work.resolve("copy-" + i), false);
+      disk.write(work.resolve("manifest"), manifest);
+      disk.sync(work);
+      return manifest;
+    }
   }
 
   /// Checks an offer's store fingerprint and guards, against the destination store for the first
@@ -480,6 +526,13 @@ public final class SolverAcceptance {
 
   /// Directory markers participate in the fingerprint, but not in the file count or byte budget.
   record StoreSnapshot(SortedMap<String, String> hashes, Map<String, Long> sizes) {
+    void overlay(String name, long size, String fingerprint) {
+      sizes.put(name, size);
+      hashes.put(name, fingerprint);
+      int slash = name.indexOf('/');
+      if (slash > 0) hashes.put(name.substring(0, slash + 1), null);
+    }
+
     String fingerprint() {
       var rows =
           hashes.entrySet().stream().map(e -> Arrays.asList(e.getKey(), e.getValue())).toList();
@@ -538,19 +591,6 @@ public final class SolverAcceptance {
 
   private record Original(Path path, String hash) {}
 
-  private void backup(Path work, List<Original> entries, Set<Path> dirs, Path target)
-      throws IOException {
-    var missing = new ArrayDeque<Path>();
-    for (Path p = target.getParent(); p != null && disk.stat(p) == null; p = p.getParent())
-      missing.push(p);
-    dirs.addAll(missing);
-    var old =
-        disk.stat(target) == null
-            ? null
-            : disk.copy(target, work.resolve("old-" + entries.size()), Long.MAX_VALUE).digest();
-    entries.add(new Original(target, old));
-  }
-
   /// Version 2 records one solve and its store. Version 3 records a review set: several solved
   /// files, each followed by its store files, and every store the set writes.
   private record Journal(
@@ -572,78 +612,124 @@ public final class SolverAcceptance {
 
     static Journal parse(byte[] bytes) throws IOException {
       try {
-        var obj = Json.object(Json.parse(new String(bytes, UTF_8)));
-        boolean set = Long.valueOf(3).equals(obj.get("version"));
-        require(
-            set
-                ? obj.keySet()
-                    .equals(Set.of("version", "checkpoint", "stores", "files", "directories"))
-                : obj.keySet()
-                        .equals(Set.of("version", "checkpoint", "store", "files", "directories"))
-                    && Long.valueOf(2).equals(obj.get("version")),
-            "Unsupported journal format.");
-        String checkpoint = (String) obj.get("checkpoint");
+        var object = Json.object(Json.parse(new String(bytes, UTF_8)));
+        boolean set = reviewSet(object);
+        String checkpoint = (String) object.get("checkpoint");
         require(SolverOffer.HASH.matcher(checkpoint).matches(), "Invalid checkpoint identifier.");
-        var roots = new ArrayList<String>();
-        if (set) Json.array(obj.get("stores")).forEach(root -> roots.add((String) root));
-        else if (!((String) obj.get("store")).isEmpty()) roots.add((String) obj.get("store"));
-        var stores = new ArrayList<Path>();
-        for (var root : roots) {
-          require(SolverOffer.ROOT.matcher(root).matches(), "Invalid journal store.");
-          require(!stores.contains(Path.of(root)), "Invalid journal store.");
-          stores.add(Path.of(root));
-        }
-        var rows = Json.array(obj.get("files"));
-        require(
-            !rows.isEmpty() && rows.size() <= (set ? 1025 * 1024 : 1025),
-            "Invalid journal file count.");
-        var entries = new ArrayList<Original>();
-        var paths = new HashSet<Path>();
-        var owners = new HashSet<String>();
-        for (var row : rows) {
-          var pair = Json.array(row);
-          require(pair.size() == 2, "Invalid journal entry.");
-          String name = (String) pair.get(0);
-          var p = Path.of(name);
-          var hash = (String) pair.get(1);
-          require(
-              p.toString().equals(name)
-                  && paths.add(p)
-                  && ("absent".equals(hash) || SolverOffer.HASH.matcher(hash).matches()),
-              "Invalid journal backup.");
-          var data = SolverOffer.DATA.matcher(name);
-          boolean solved = data.matches() && (entries.isEmpty() || set);
-          require(!entries.isEmpty() || solved, "Invalid journal destination.");
-          if (solved) owners.add(data.group(1));
-          entries.add(new Original(p, "absent".equals(hash) ? null : hash));
-        }
-        for (var entry : entries) {
-          var p = entry.path();
-          if (SolverOffer.DATA.matcher(p.toString()).matches()
-              && (set || entry == entries.getFirst())) continue;
-          boolean valid = false;
-          for (var store : stores)
-            if (p.startsWith(store))
-              for (var owner : owners)
-                valid |= SolverOffer.writablePath(store.relativize(p).toString(), owner);
-          require(valid, "Invalid journal destination.");
-        }
-        var dirs = new LinkedHashSet<Path>();
-        for (var name : Json.array(obj.get("directories"))) {
-          var dir = Path.of((String) name);
-          boolean known = dir.equals(Path.of("data")) || dir.equals(Path.of("data/solved"));
-          for (var store : stores) {
-            known |= dir.equals(store) || dir.equals(store.getParent());
-            for (var owner : owners) known |= dir.equals(store.resolve(owner));
-          }
-          require(
-              known && dirs.add(dir) && paths.stream().anyMatch(p -> p.startsWith(dir)),
-              "Invalid journal directory.");
-        }
-        return new Journal(checkpoint, List.copyOf(stores), entries, List.copyOf(dirs), set);
+        var stores = readStores(object, set);
+        var files = JournalFiles.read(Json.array(object.get("files")), set);
+        files.checkDestinations(stores, set);
+        var dirs = files.readDirectories(Json.array(object.get("directories")), stores);
+        return new Journal(checkpoint, stores, files.entries(), dirs, set);
       } catch (RuntimeException invalid) {
         throw new IOException("Invalid solver acceptance journal.", invalid);
       }
+    }
+
+    private static boolean reviewSet(Map<String, Object> object) throws IOException {
+      boolean set = Long.valueOf(3).equals(object.get("version"));
+      var storeKey = set ? "stores" : "store";
+      require(
+          (set || Long.valueOf(2).equals(object.get("version")))
+              && object
+                  .keySet()
+                  .equals(Set.of("version", "checkpoint", storeKey, "files", "directories")),
+          "Unsupported journal format.");
+      return set;
+    }
+
+    private static List<Path> readStores(Map<String, Object> object, boolean set)
+        throws IOException {
+      List<String> roots;
+      if (set) roots = Json.array(object.get("stores")).stream().map(String.class::cast).toList();
+      else {
+        String root = (String) object.get("store");
+        roots = root.isEmpty() ? List.of() : List.of(root);
+      }
+      var stores = new LinkedHashSet<Path>();
+      for (var root : roots) {
+        require(SolverOffer.ROOT.matcher(root).matches(), "Invalid journal store.");
+        require(stores.add(Path.of(root)), "Invalid journal store.");
+      }
+      return List.copyOf(stores);
+    }
+  }
+
+  /// The solved entries name the owners whose stores recovery may touch. Collect them all before
+  /// validating companions, since a later solve may share files with an earlier one.
+  private record JournalFiles(List<Original> entries, Set<Path> paths, Set<String> owners) {
+    static JournalFiles read(List<Object> rows, boolean set) throws IOException {
+      require(
+          !rows.isEmpty() && rows.size() <= (set ? 1025 * 1024 : 1025),
+          "Invalid journal file count.");
+      var entries = new ArrayList<Original>();
+      var paths = new HashSet<Path>();
+      var owners = new HashSet<String>();
+      for (var row : rows) {
+        var entry = readOriginal(row, paths);
+        var data = SolverOffer.DATA.matcher(entry.path().toString());
+        boolean solved = data.matches() && (entries.isEmpty() || set);
+        require(!entries.isEmpty() || solved, "Invalid journal destination.");
+        if (solved) owners.add(data.group(1));
+        entries.add(entry);
+      }
+      return new JournalFiles(List.copyOf(entries), paths, owners);
+    }
+
+    private static Original readOriginal(Object row, Set<Path> paths) throws IOException {
+      var pair = Json.array(row);
+      require(pair.size() == 2, "Invalid journal entry.");
+      String name = (String) pair.get(0);
+      var path = Path.of(name);
+      var hash = (String) pair.get(1);
+      boolean absent = "absent".equals(hash);
+      require(
+          path.toString().equals(name)
+              && paths.add(path)
+              && (absent || SolverOffer.HASH.matcher(hash).matches()),
+          "Invalid journal backup.");
+      return new Original(path, absent ? null : hash);
+    }
+
+    void checkDestinations(List<Path> stores, boolean set) throws IOException {
+      for (var entry : entries) {
+        var path = entry.path();
+        if (SolverOffer.DATA.matcher(path.toString()).matches()
+            && (set || entry == entries.getFirst())) continue;
+        require(inStore(path, stores), "Invalid journal destination.");
+      }
+    }
+
+    private boolean inStore(Path path, List<Path> stores) {
+      for (var store : stores) {
+        if (!path.startsWith(store)) continue;
+        String name = store.relativize(path).toString();
+        if (owners.stream().anyMatch(owner -> SolverOffer.writablePath(name, owner))) return true;
+      }
+      return false;
+    }
+
+    List<Path> readDirectories(List<Object> names, List<Path> stores) throws IOException {
+      var dirs = new LinkedHashSet<Path>();
+      for (var name : names) {
+        var dir = Path.of((String) name);
+        require(
+            knownDirectory(dir, stores)
+                && dirs.add(dir)
+                && paths.stream().anyMatch(p -> p.startsWith(dir)),
+            "Invalid journal directory.");
+      }
+      return List.copyOf(dirs);
+    }
+
+    private boolean knownDirectory(Path dir, List<Path> stores) {
+      if (dir.equals(Path.of("data")) || dir.equals(Path.of("data/solved"))) return true;
+      for (var store : stores) {
+        if (dir.equals(store)
+            || dir.equals(store.getParent())
+            || owners.stream().anyMatch(owner -> dir.equals(store.resolve(owner)))) return true;
+      }
+      return false;
     }
   }
 

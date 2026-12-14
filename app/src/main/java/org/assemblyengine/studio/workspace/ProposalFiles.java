@@ -20,6 +20,7 @@ import javax.swing.ListSelectionModel;
 import javax.swing.Scrollable;
 import javax.swing.ToolTipManager;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.findings.Findings;
@@ -112,6 +113,27 @@ final class ProposalFiles extends StudioPanel {
     rejectAll = action("proposal.reject", Buttons.quiet("Undo changes…", Buttons.Height.COMPACT));
     addresses.onSelect(change -> addressSelected.accept(change));
     changesTitle.setName("agentChangesTitle");
+    setupFileList();
+
+    elsewhereRow = createElsewhereRow();
+    findingSection = createFindingSection(gap);
+    blocking.setName("agentKeepMeaning");
+    blocking.setVisible(false);
+    decision = Ui.stack(gap, blocking, Ui.row(gap, acceptAll, rejectAll));
+    setupCheckAction();
+
+    conflictNote.setName("agentEditConflict");
+    openConflict =
+        action(
+            "proposal.open-conflicting-file",
+            Buttons.secondary("Open your edits", Buttons.Height.COMPACT));
+    conflictCard = Ui.column(StudioTheme.px("space-4"), conflictNote, Ui.row(0, openConflict));
+    conflictCard.setVisible(false);
+    add(reviewPage(gap));
+    add(decisionFooter(gap), BorderLayout.SOUTH);
+  }
+
+  private void setupFileList() {
     list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
     list.setName("proposalFiles");
     list.getAccessibleContext().setAccessibleName("Changed design files");
@@ -122,23 +144,30 @@ final class ProposalFiles extends StudioPanel {
     list.addListSelectionListener(e -> {
       if (!changing && !e.getValueIsAdjusting()) selection();
     });
+  }
+
+  private JPanel createElsewhereRow() {
+    elsewhere.setName("agentFindingsElsewhere");
+    showAll.setName("agentFindingsAll");
+    showAll.setText(Actions.get("view.findings").name());
+    showAll.putClientProperty("studio.actionId", "view.findings");
+    showAll.addActionListener(e -> actions.run("view.findings"));
+    return Ui.stack(StudioTheme.px("space-4"), elsewhere, Ui.row(0, showAll));
+  }
+
+  private JPanel createFindingSection(int gap) {
     findingsTitle.setName("agentFindingsTitle");
     findingRows.setName("agentFindings");
     findingRows.setOpaque(false);
-    elsewhere.setName("agentFindingsElsewhere");
-    showAll.setName("agentFindingsAll");
-    showAll.setText(org.assemblyengine.studio.actions.Actions.get("view.findings").name());
-    showAll.putClientProperty("studio.actionId", "view.findings");
-    showAll.addActionListener(e -> actions.run("view.findings"));
-    elsewhereRow = Ui.stack(StudioTheme.px("space-4"), elsewhere, Ui.row(0, showAll));
     standingNote.setName("agentFindingsStanding");
-    findingSection = Ui.stack(gap, findingsTitle, standingNote, findingRows, elsewhereRow);
-    findingSection.setName("agentFindingSection");
-    findingSection.setOpaque(false);
-    findingSection.setVisible(false);
-    blocking.setName("agentKeepMeaning");
-    blocking.setVisible(false);
-    decision = Ui.stack(gap, blocking, Ui.row(gap, acceptAll, rejectAll));
+    var section = Ui.stack(gap, findingsTitle, standingNote, findingRows, elsewhereRow);
+    section.setName("agentFindingSection");
+    section.setOpaque(false);
+    section.setVisible(false);
+    return section;
+  }
+
+  private void setupCheckAction() {
     checkStep.setName("agentCheckStep");
     checkStepRow.setBorder(
         javax.swing.BorderFactory.createEmptyBorder(StudioTheme.px("space-4"), 0, 0, 0));
@@ -146,6 +175,9 @@ final class ProposalFiles extends StudioPanel {
     checkStep.addActionListener(e -> {
       if (checkStepId != null) actions.run(checkStepId);
     });
+  }
+
+  private JComponent reviewPage(int gap) {
     applied.setName("agentApplied");
     cellResult.setName("agentCellResult");
     cellResult.setVisible(false);
@@ -160,13 +192,6 @@ final class ProposalFiles extends StudioPanel {
     savedAddresses.setVisible(false);
     unreadBefore.setName("agentBeforeUnavailable");
     unreadBefore.setVisible(false);
-    conflictNote.setName("agentEditConflict");
-    openConflict =
-        action(
-            "proposal.open-conflicting-file",
-            Buttons.secondary("Open your edits", Buttons.Height.COMPACT));
-    conflictCard = Ui.column(StudioTheme.px("space-4"), conflictNote, Ui.row(0, openConflict));
-    conflictCard.setVisible(false);
     var banner =
         new Banner(
             Banner.Kind.INFO,
@@ -206,7 +231,10 @@ final class ProposalFiles extends StudioPanel {
             main, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
     scroll.setBorder(null);
     StudioTheme.bg(scroll.getViewport(), "surface-panel");
-    add(scroll);
+    return scroll;
+  }
+
+  private JComponent decisionFooter(int gap) {
     comments.setOpaque(false);
     var footer =
         Ui.column(
@@ -216,7 +244,7 @@ final class ProposalFiles extends StudioPanel {
             comments,
             decision);
     footer.setName("agentDecision");
-    add(PaneContent.fill(footer), BorderLayout.SOUTH);
+    return PaneContent.fill(footer);
   }
 
   void showComments(JComponent editor) {
@@ -343,15 +371,10 @@ final class ProposalFiles extends StudioPanel {
       boolean reopened,
       boolean cellsPending) {
     boolean newReview = review == null || next.checkpoint() != review.checkpoint();
-    String path = list.getSelectedValue() == null ? null : list.getSelectedValue().path();
-    if (review == null || next.checkpoint() != review.checkpoint()) {
-      path = null;
-      diffFile = null;
-    }
-    boolean filesChanged =
-        review == null
-            || review.checkpoint() != next.checkpoint()
-            || !review.files().equals(next.files());
+    var selectedFile = list.getSelectedValue();
+    String path = newReview || selectedFile == null ? null : selectedFile.path();
+    if (newReview) diffFile = null;
+    boolean filesChanged = newReview || !review.files().equals(next.files());
     review = next;
     decisions = new java.util.HashMap<>();
     states.forEach(
@@ -359,25 +382,40 @@ final class ProposalFiles extends StudioPanel {
     this.reopened = reopened;
     changing = true;
     try {
-      if (filesChanged) {
-        rows.clear();
-        counts.clear();
-        int index = 0;
-        for (var f : next.files()) {
-          if (f.path().equals(path)) index = rows.size();
-          rows.addElement(f);
-          if (f.text()) {
-            var delta =
-                TextDiff.of(
-                    f.before() == null ? "" : f.before(), f.after() == null ? "" : f.after());
-            counts.put(f.path(), new Counts(delta.added(), delta.removed()));
-          }
-        }
-        if (!rows.isEmpty()) list.setSelectedIndex(index);
-      } else list.repaint();
+      if (filesChanged) replaceFileRows(next.files(), path);
+      else list.repaint();
     } finally {
       changing = false;
     }
+    showReviewSummary(next, saved, reopened, cellsPending);
+    if (newReview) {
+      setAddresses(List.of());
+      forgetFindings();
+    }
+    remaining.setText(files(pending().size()) + " to decide");
+    showCheck(check, checkAction);
+    selection();
+  }
+
+  private void replaceFileRows(List<Review.FileDiff> files, String selectedPath) {
+    rows.clear();
+    counts.clear();
+    int selectedIndex = 0;
+    for (var file : files) {
+      if (file.path().equals(selectedPath)) selectedIndex = rows.size();
+      rows.addElement(file);
+      if (file.text()) {
+        var delta =
+            TextDiff.of(
+                file.before() == null ? "" : file.before(),
+                file.after() == null ? "" : file.after());
+        counts.put(file.path(), new Counts(delta.added(), delta.removed()));
+      }
+    }
+    if (!rows.isEmpty()) list.setSelectedIndex(selectedIndex);
+  }
+
+  private void showReviewSummary(Review next, int saved, boolean reopened, boolean cellsPending) {
     applied.setText(
         reopened
             ? "Not in your files now. Keep changes puts them back."
@@ -393,21 +431,18 @@ final class ProposalFiles extends StudioPanel {
             + " local design "
             + (saved == 1 ? "file" : "files"));
     files.setText("Files changed  " + rows.size());
-    if (newReview) setAddresses(List.of());
-    if (newReview) forgetFindings();
-    int n = pending().size();
-    remaining.setText(files(n) + " to decide");
+  }
+
+  private void showCheck(String check, String checkAction) {
     checked.setText(check);
     checkStepId = checkAction;
     checkStep.putClientProperty("studio.actionId", checkAction);
-    if (checkAction != null)
-      checkStep.setText(org.assemblyengine.studio.actions.Actions.get(checkAction).name());
+    if (checkAction != null) checkStep.setText(Actions.get(checkAction).name());
     if ((checkAction != null) != (checkStepRow.getParent() == checkBlock)) {
       if (checkAction != null) checkBlock.add(checkStepRow);
       else checkBlock.remove(checkStepRow);
       checkBlock.revalidate();
     }
-    selection();
   }
 
   /// How the findings the pane has stand to the files being reviewed.

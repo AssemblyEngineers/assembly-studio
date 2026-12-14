@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.SitePath;
 
 /// Which files of a site a checkpoint covers, and how they are found.
@@ -54,25 +55,49 @@ public final class SiteFiles {
   /// been confined by the caller. This method performs blocking disk reads.
   public static void requireCheckpointCoverage(Path site, Map<String, String> replacements)
       throws IOException {
+    if (!validateReplacementPaths(site, replacements)) return;
+    var designs = designFiles(site);
+    var namedBefore = new TreeSet<>(namedData(site, designs, dataFiles(site)));
+    var namedAfter = prospectiveData(site, designs, replacements);
+    for (var entry : replacements.entrySet()) {
+      var path = entry.getKey();
+      if (designPath(path)) continue;
+      var relative = Path.of(path);
+      SitePath.requireWritable(site, relative);
+      boolean existing = SitePath.observe(site, relative) != null;
+      if (!path.startsWith(DATA + "/")
+          || (existing
+              ? !namedBefore.contains(path)
+              : entry.getValue() != null && !namedAfter.contains(path)))
+        throw outsideCoverage(path);
+    }
+  }
+
+  private static boolean validateReplacementPaths(Path site, Map<String, String> replacements)
+      throws IOException {
     boolean touchesData = false;
     for (var path : replacements.keySet()) {
       inside(site, path);
       if (designPath(path)) continue;
       if (solveData(path))
         throw new IOException(path + " belongs to a solve. Review the solver result instead.");
-      if (!path.startsWith(DATA + "/"))
-        throw new IOException(
-            path
-                + " is outside checkpoint coverage. Proposed edits support "
-                + ".ae design files and only the data files they name.");
+      if (!path.startsWith(DATA + "/")) throw outsideCoverage(path);
       touchesData = true;
     }
-    if (!touchesData) return;
-    var design = designFiles(site);
-    var data = dataFiles(site);
-    var before = new TreeSet<>(namedData(site, design, data));
+    return touchesData;
+  }
+
+  private static IOException outsideCoverage(String path) {
+    return new IOException(
+        path
+            + " is outside checkpoint coverage. Proposed edits support "
+            + ".ae design files and only the data files they name.");
+  }
+
+  private static TreeSet<String> prospectiveData(
+      Path site, List<String> designs, Map<String, String> replacements) throws IOException {
     var prospective = new LinkedHashMap<String, String>();
-    for (var path : design) {
+    for (var path : designs) {
       if (replacements.containsKey(path)) prospective.put(path, replacements.get(path));
       else {
         var text = scanText(site, path);
@@ -83,38 +108,28 @@ public final class SiteFiles {
       if (designPath(entry.getKey())) prospective.put(entry.getKey(), entry.getValue());
     var namedAfter = new TreeSet<String>();
     for (var text : prospective.values()) {
-      if (text == null) continue;
-      long bytes = 0;
-      for (int i = 0; i < text.length(); i++) {
-        char c = text.charAt(i);
-        if (c < 0x80) bytes++;
-        else if (c < 0x800) bytes += 2;
-        else if (Character.isHighSurrogate(c)
-            && i + 1 < text.length()
-            && Character.isLowSurrogate(text.charAt(i + 1))) {
-          bytes += 4;
-          i++;
-        } else bytes += 3;
-      }
-      if (bytes > MAX_SCAN_BYTES) continue;
-      for (var value : topLevelStrings(text))
-        if (DATA_PATH.matcher(value).matches()) namedAfter.add(DATA + "/" + value);
+      if (text != null && withinScanLimit(text)) dataReferences(text).forEach(namedAfter::add);
     }
-    for (var entry : replacements.entrySet()) {
-      var path = entry.getKey();
-      if (designPath(path)) continue;
-      var relative = Path.of(path);
-      SitePath.requireWritable(site, relative);
-      boolean existing = SitePath.observe(site, relative) != null;
-      if (!path.startsWith(DATA + "/")
-          || (existing
-              ? !before.contains(path)
-              : entry.getValue() != null && !namedAfter.contains(path)))
-        throw new IOException(
-            path
-                + " is outside checkpoint coverage. Proposed edits support "
-                + ".ae design files and only the data files they name.");
+    return namedAfter;
+  }
+
+  private static boolean withinScanLimit(String text) {
+    // Count bytes without allocating a UTF-8 copy, conservatively allowing three bytes
+    // for an unpaired surrogate.
+    long bytes = 0;
+    for (int i = 0; i < text.length(); i++) {
+      char c = text.charAt(i);
+      if (c < 0x80) bytes++;
+      else if (c < 0x800) bytes += 2;
+      else if (Character.isHighSurrogate(c)
+          && i + 1 < text.length()
+          && Character.isLowSurrogate(text.charAt(i + 1))) {
+        bytes += 4;
+        i++;
+      } else bytes += 3;
+      if (bytes > MAX_SCAN_BYTES) return false;
     }
+    return true;
   }
 
   static boolean designPath(String path) {
@@ -329,12 +344,15 @@ public final class SiteFiles {
     for (var design : designFiles) {
       var text = scanText(site, design);
       if (text == null) continue;
-      for (var path : topLevelStrings(text)) {
-        if (DATA_PATH.matcher(path).matches() && existing.contains(DATA + "/" + path))
-          named.add(DATA + "/" + path);
-      }
+      dataReferences(text).filter(existing::contains).forEach(named::add);
     }
     return List.copyOf(named);
+  }
+
+  private static Stream<String> dataReferences(String text) {
+    return topLevelStrings(text).stream()
+        .filter(value -> DATA_PATH.matcher(value).matches())
+        .map(value -> DATA + "/" + value);
   }
 
   private static String scanText(Path site, String path) throws IOException {
@@ -355,19 +373,14 @@ public final class SiteFiles {
     while (i < text.length()) {
       char c = text.charAt(i);
       if (c == '#') {
-        while (i < text.length() && text.charAt(i) != '\n') i++;
+        int newline = text.indexOf('\n', i);
+        i = newline < 0 ? text.length() : newline;
       } else if (c == '"') {
-        int start = ++i;
-        boolean escaped = false;
-        while (i < text.length() && text.charAt(i) != '"') {
-          if (text.charAt(i) == '\\') {
-            escaped = true;
-            i++;
-          }
-          i++;
-        }
-        if (depth == 1 && !escaped && i < text.length()) found.add(text.substring(start, i));
-        i++;
+        int start = i + 1;
+        var quoted = scanQuotedString(text, start);
+        if (depth == 1 && !quoted.escaped() && quoted.end() < text.length())
+          found.add(text.substring(start, quoted.end()));
+        i = quoted.end() + 1;
       } else {
         if (c == '{' || c == '[') depth++;
         else if (c == '}' || c == ']') depth--;
@@ -375,6 +388,21 @@ public final class SiteFiles {
       }
     }
     return found;
+  }
+
+  private record QuotedString(int end, boolean escaped) {}
+
+  private static QuotedString scanQuotedString(String text, int start) {
+    int end = start;
+    boolean escaped = false;
+    while (end < text.length() && text.charAt(end) != '"') {
+      if (text.charAt(end) == '\\') {
+        escaped = true;
+        end++;
+      }
+      end++;
+    }
+    return new QuotedString(end, escaped);
   }
 
   /// The SHA-256 of a file as lowercase hex.

@@ -31,11 +31,13 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.CompletionException;
 import java.util.stream.Stream;
+import org.assemblyengine.studio.StaleSetSite;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.MalformedReply;
+import org.assemblyengine.studio.serve.StaleSolveEvents;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -63,6 +65,7 @@ class SolverAcceptanceTest {
   private SolverAcceptance.Buffer buffer;
   private boolean retired;
   private int checkpoints;
+  private String editDuringCheckpoint;
   private final SolverAcceptance.Host host =
       new SolverAcceptance.Host() {
         public boolean current() {
@@ -76,7 +79,9 @@ class SolverAcceptanceTest {
 
         public String checkpoint() throws IOException {
           checkpoints++;
-          return proposal.checkpointBeforeSolve();
+          var before = proposal.checkpointBeforeSolve();
+          if (editDuringCheckpoint != null) put("design.ae", editDuringCheckpoint);
+          return before;
         }
 
         public void checkpointRolledBack(String before) throws IOException {
@@ -151,7 +156,7 @@ class SolverAcceptanceTest {
         : site.resolve(path).toUri().toString();
   }
 
-  private SolverOffer.Request offer(Map<String, Object> row) throws IOException {
+  private Map<String, Object> solvedChange(Map<String, Object> row) {
     var solved = new LinkedHashMap<String, Object>();
     solved.put("kind", "solvedFile");
     solved.put("oldUri", uri(row, "solvedSource", SOLUTION));
@@ -167,8 +172,12 @@ class SolverAcceptanceTest {
         row.containsKey("previous") ? hash((String) row.get("previous")) : null);
     solved.put("designFingerprint", hash("old design"));
     solved.put("solutionFingerprint", hash("new solved"));
+    return solved;
+  }
+
+  private SolverOffer.Request offer(Map<String, Object> row) throws IOException {
     var changes = new ArrayList<Object>();
-    changes.add(solved);
+    changes.add(solvedChange(row));
     var files = new ArrayList<String>();
     files.add(SOLUTION);
     if (!Boolean.TRUE.equals(row.get("noStore"))) {
@@ -283,22 +292,16 @@ class SolverAcceptanceTest {
   @MethodSource("traces")
   void replay(String id, Map<String, Object> row) throws Exception {
     switch ((String) row.get("phase")) {
-      case "entry" -> {
-        replayEntry(row);
-        return;
-      }
-      case "read" -> {
-        replayRead(row);
-        return;
-      }
-      case "overlay" -> {
-        replayOverlay(row);
-        return;
-      }
-      case "accept" -> {}
+      case "entry" -> replayEntry(row);
+      case "read" -> replayRead(row);
+      case "overlay" -> replayOverlay(row);
+      case "accept" -> replayAcceptance(row);
       default -> throw new AssertionError("Unsupported fixture phase: " + row.get("phase"));
     }
-    var steps = Json.array(row.get("steps"));
+  }
+
+  private void replayAcceptance(Map<String, Object> row) throws Exception {
+    var steps = Json.array(row.get("steps")).stream().map(String.class::cast).toList();
     var expected = Json.array(row.get("expected"));
     var outcome = (String) expected.getFirst();
     arrange(row);
@@ -312,52 +315,8 @@ class SolverAcceptanceTest {
       Files.createDirectories(site.resolve(listed));
     }
     for (int i = 0; i < steps.size(); i++) {
-      switch ((String) steps.get(i)) {
-        case "accept" -> {
-          var remaining = steps.subList(i, steps.size());
-          var before = snapshot();
-          SolverAcceptance.Progress trace =
-              durable -> {
-                String event =
-                    switch (durable) {
-                      case "staged" -> "accept";
-                      case DATA -> "data";
-                      case "synced" -> "sync";
-                      case "checkpointed" -> "after checkpoint";
-                      case "committed" -> "commit";
-                      default -> {
-                        assertTrue(durable.startsWith(STORE + "/"), durable);
-                        yield "store";
-                      }
-                    };
-                int at = remaining.indexOf(event);
-                if (at < 0 || at + 1 == remaining.size()) return;
-                switch ((String) remaining.get(at + 1)) {
-                  case "compete" ->
-                      assertThrows(
-                          IOException.class, () -> new SolverAcceptance(site).accept(offer, host));
-                  case "fail" -> throw new IOException("simulated write failure");
-                  case "crash" -> throw new Crash();
-                }
-              };
-          if (remaining.contains("crash"))
-            assertThrows(Crash.class, () -> accept.accept(offer, host, trace));
-          else if (remaining.contains("fail")) {
-            assertThrows(IOException.class, () -> accept.accept(offer, host, trace));
-            assertEquals(before, snapshot());
-          } else if (remaining.contains("commit")) {
-            accept.accept(offer, host, trace);
-            assertEquals(2, checkpoints);
-          } else {
-            int prior = checkpoints;
-            var refused =
-                assertThrows(SolverAcceptance.Refusal.class, () -> accept.accept(offer, host));
-            assertEquals(
-                outcome, refused.check.name().toLowerCase(Locale.ROOT), refused.getMessage());
-            assertEquals(prior, checkpoints);
-            assertEquals(before, snapshot());
-          }
-        }
+      switch (steps.get(i)) {
+        case "accept" -> replayAcceptStep(steps.subList(i, steps.size()), outcome);
         case "discard" -> {
           put(SOLUTION, null);
           for (var file : companions(row)) put(staged((String) file.get("path")), null);
@@ -378,6 +337,55 @@ class SolverAcceptanceTest {
         default -> throw new AssertionError(steps.get(i));
       }
     }
+    assertEquals(Json.object(expected.get(1)), acceptanceFiles(listed));
+    if (listed == null)
+      assertEquals("leave alone", Files.readString(site.resolve("data/unrelated.bin")));
+  }
+
+  private void replayAcceptStep(List<String> remaining, String outcome) throws IOException {
+    var before = snapshot();
+    SolverAcceptance.Progress trace = durable -> replayDurableStep(remaining, durable);
+    if (remaining.contains("crash"))
+      assertThrows(Crash.class, () -> accept.accept(offer, host, trace));
+    else if (remaining.contains("fail")) {
+      assertThrows(IOException.class, () -> accept.accept(offer, host, trace));
+      assertEquals(before, snapshot());
+    } else if (remaining.contains("commit")) {
+      accept.accept(offer, host, trace);
+      assertEquals(2, checkpoints);
+    } else {
+      int prior = checkpoints;
+      var refused = assertThrows(SolverAcceptance.Refusal.class, () -> accept.accept(offer, host));
+      assertEquals(outcome, refused.check.name().toLowerCase(Locale.ROOT), refused.getMessage());
+      assertEquals(prior, checkpoints);
+      assertEquals(before, snapshot());
+    }
+  }
+
+  private void replayDurableStep(List<String> remaining, String durable) throws IOException {
+    String event =
+        switch (durable) {
+          case "staged" -> "accept";
+          case DATA -> "data";
+          case "synced" -> "sync";
+          case "checkpointed" -> "after checkpoint";
+          case "committed" -> "commit";
+          default -> {
+            assertTrue(durable.startsWith(STORE + "/"), durable);
+            yield "store";
+          }
+        };
+    int at = remaining.indexOf(event);
+    if (at < 0 || at + 1 == remaining.size()) return;
+    switch (remaining.get(at + 1)) {
+      case "compete" ->
+          assertThrows(IOException.class, () -> new SolverAcceptance(site).accept(offer, host));
+      case "fail" -> throw new IOException("simulated write failure");
+      case "crash" -> throw new Crash();
+    }
+  }
+
+  private Map<String, String> acceptanceFiles(String listed) throws IOException {
     var finalFiles = new TreeMap<String, String>();
     finalFiles.put("design.ae", Files.readString(site.resolve("design.ae")));
     if (Files.exists(site.resolve(DATA)))
@@ -405,9 +413,7 @@ class SolverAcceptanceTest {
         for (var p : list.toList())
           finalFiles.put(site.relativize(p).toString(), Files.readString(p));
       }
-    assertEquals(Json.object(expected.get(1)), finalFiles);
-    if (listed == null)
-      assertEquals("leave alone", Files.readString(site.resolve("data/unrelated.bin")));
+    return finalFiles;
   }
 
   private void replayEntry(Map<String, Object> row) throws IOException {
@@ -720,6 +726,25 @@ class SolverAcceptanceTest {
   }
 
   @Test
+  void anEditWhileCheckpointingRefusesPublicationAndPreservesTheEdit() throws Exception {
+    put(DATA, "earlier solution");
+    var request = offer(Map.of("previous", "earlier solution"));
+    var expected = snapshot();
+    editDuringCheckpoint = "builder saved while checkpointing";
+    expected.put("design.ae", hash(editDuringCheckpoint));
+
+    var steps = new ArrayList<String>();
+    var refusal =
+        assertThrows(
+            SolverAcceptance.Refusal.class, () -> accept.accept(request, host, steps::add));
+    assertEquals(SolverAcceptance.Check.DESIGN_MODIFIED, refusal.check);
+    assertTrue(steps.isEmpty(), "no pending transaction was published");
+    assertEquals(1, checkpoints);
+    assertEquals(expected, snapshot());
+    assertFalse(Proposal.open(temp.resolve("checkpoints"), site).canUndoSolve());
+  }
+
+  @Test
   void crashAfterTheAfterCheckpointDoesNotOfferUndoOfARolledBackSolve() throws Exception {
     offer = offer(Map.of());
     assertThrows(
@@ -735,6 +760,50 @@ class SolverAcceptanceTest {
     assertFalse(reopened.canUndoAccept());
     assertFalse(Files.exists(site.resolve(DATA)));
     assertEquals("old store", Files.readString(site.resolve(GROUND)));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"checkpointed", "committed"})
+  void theCommitMarkerDeterminesWhetherReopeningKeepsTheWholeSet(String interruptedAt)
+      throws Exception {
+    var elements = List.of("trunk", "bridge", "cut");
+    var fixture = StaleSetSite.create(site, elements);
+    var set =
+        assertInstanceOf(
+            StaleSolveEvents.ReviewSet.class, StaleSolveEvents.parse(fixture.stdout(), 0));
+    var requests =
+        set.jobs().stream()
+            .map(job ->
+                new SolverOffer.Request(
+                    job.id(),
+                    job.component(),
+                    new JobClient.Binding("design.ae", job.element(), Set.of("solved")),
+                    job.result().orElseThrow()))
+            .toList();
+    var before = snapshot();
+
+    assertThrows(
+        Crash.class,
+        () ->
+            accept.acceptAll(
+                requests,
+                host,
+                step -> {
+                  if (step.equals(interruptedAt)) throw new Crash();
+                }));
+    var reopened = Proposal.open(temp.resolve("checkpoints"), site);
+
+    if (interruptedAt.equals("committed")) {
+      assertTrue(reopened.canUndoSolve());
+      for (var element : elements)
+        assertEquals(
+            "solved " + element, Files.readString(site.resolve(StaleSetSite.data(element))));
+      assertEquals("ground after cut", Files.readString(site.resolve(StaleSetSite.GROUND)));
+      reopened.undoSolve();
+    } else {
+      assertFalse(reopened.canUndoSolve());
+    }
+    assertEquals(before, snapshot());
   }
 
   @Test
