@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.tools;
 
+import java.io.Serial;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -7,9 +8,11 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
+import java.util.function.LongFunction;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.api.Contributions;
@@ -26,6 +29,7 @@ import org.assemblyengine.studio.serve.Target;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.ToolClient.HandlePoint;
 import org.assemblyengine.studio.serve.ToolClient.HandleSpec;
+import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.LevelValidation;
@@ -44,6 +48,8 @@ public final class ToolSession implements AutoCloseable {
   public record Notice(String text, String details, String actionId) {}
 
   public interface Host {
+    /// Resolves the original drawing's element in the current binding, or returns null while it has
+    /// no safe address to reopen.
     default Target currentTarget(Target original) {
       return Target.of(original.path(), original.start());
     }
@@ -132,7 +138,7 @@ public final class ToolSession implements AutoCloseable {
   private MemberValue footprintGround;
   private java.util.function.BiFunction<Point, Point, Point> footprintGroundAt = (a, b) -> null;
   private String drawingError;
-  private java.util.function.Supplier<CompletableFuture<ToolClient.Session>> reopen;
+  private LongFunction<CompletableFuture<ToolClient.Session>> reopen;
   private Runnable retryStart;
   private String fileToOpen;
   private Notice notice;
@@ -969,7 +975,7 @@ public final class ToolSession implements AutoCloseable {
             return;
           }
           reopen
-              .get()
+              .apply(owner)
               .whenComplete((fresh, failure) ->
                   onEdt(() -> {
                     if (!owns(owner)) {
@@ -979,10 +985,8 @@ public final class ToolSession implements AutoCloseable {
                     }
                     if (failure != null) {
                       phase = Phase.ACTIVE;
-                      fail(
-                          "Studio couldn’t reopen the drawing. Your draft is still here.",
-                          failure,
-                          "tools.retry-drawing");
+                      reopenFailed(
+                          "Studio couldn’t reopen the drawing. Your draft is still here.", failure);
                       return;
                     }
                     session = fresh.session();
@@ -997,6 +1001,22 @@ public final class ToolSession implements AutoCloseable {
                     }
                   }));
         }));
+  }
+
+  private void reopenFailed(String fallback, Throwable failure) {
+    if (unwrap(failure) instanceof ReopenRefused refusal) {
+      problem(refusal.getMessage(), null, "tools.retry-drawing");
+    } else {
+      fail(fallback, failure, "tools.retry-drawing");
+    }
+  }
+
+  private static final class ReopenRefused extends RuntimeException {
+    @Serial private static final long serialVersionUID = 1L;
+
+    ReopenRefused(String message) {
+      super(message);
+    }
   }
 
   private String path;
@@ -1164,6 +1184,10 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public void begin(ToolClient.ToolInfo info, Target target) {
+    begin(info, target, false);
+  }
+
+  private void begin(ToolClient.ToolInfo info, Target target, boolean refresh) {
     if (!available("begin")) return;
     String text = host.text(target.path());
     if (text == null) {
@@ -1172,15 +1196,45 @@ public final class ToolSession implements AutoCloseable {
     }
     long owner = start(info, target.path(), text);
     if (!owns(owner)) return;
-    Runnable restart = () -> begin(info, host.currentTarget(target));
+    Runnable restart = () -> begin(info, target, true);
     retryStart = restart;
-    reopen = () -> tools.begin(info.component(), info.name(), host.currentTarget(target));
+    reopen = attempt -> beginCurrent(attempt, info, target);
     begun(
         owner,
         connectionOwnership,
-        tools.begin(info.component(), info.name(), target),
+        refresh ? reopen.apply(owner) : tools.begin(info.component(), info.name(), target),
         restart,
         false);
+  }
+
+  /// A bound draft can only reopen as a bound edit. Read its shape in the same snapshot as the new
+  /// address, then check both the attempt and the binding again before sending begin.
+  private CompletableFuture<ToolClient.Session> beginCurrent(
+      long owner, ToolClient.ToolInfo info, Target original) {
+    var current = host.currentTarget(original);
+    if (current == null)
+      return CompletableFuture.failedFuture(
+          new ReopenRefused("Studio couldn’t find the original element in the checked design."));
+    var client = tools;
+    if (!(info.gesture().orElse(null) instanceof ToolClient.Sequence)
+        || current.snapshot().isEmpty()
+        || current.equals(original)) return client.begin(info.component(), info.name(), current);
+    String snapshot = current.snapshot().orElseThrow();
+    return new WorkspaceClient(pinned(toolGeneration))
+        .members(current.path(), current.start(), snapshot)
+        .thenComposeAsync(
+            members -> {
+              if (!owns(owner)) return CompletableFuture.failedFuture(new CancellationException());
+              if (!current.equals(host.currentTarget(original))
+                  || !snapshot.equals(members.retained().snapshot()))
+                throw new ReopenRefused("The design changed again. Retry the drawing.");
+              if (DrawingShape.read(members).filter(shape -> !shape.accepts(info)).isPresent())
+                throw new ReopenRefused(
+                    members.element().name()
+                        + " changed shape. Choose a tool for its current shape.");
+              return client.begin(info.component(), info.name(), current);
+            },
+            ToolSession::onEdt);
   }
 
   public void scratch(
@@ -1200,7 +1254,7 @@ public final class ToolSession implements AutoCloseable {
     if (!owns(owner)) return;
     Runnable restart = () -> scratch(info, path, kind, name, null);
     retryStart = restart;
-    reopen = () -> tools.scratch(info.component(), info.name(), path, kind, name, null);
+    reopen = attempt -> tools.scratch(info.component(), info.name(), path, kind, name, null);
     begun(
         owner,
         connectionOwnership,
@@ -1248,7 +1302,7 @@ public final class ToolSession implements AutoCloseable {
               fail("The tool couldn’t start on a new element.", cause, "go.element");
             } else {
               retryStart = restart;
-              fail("The tool couldn’t start.", cause, "tools.retry-drawing");
+              reopenFailed("The tool couldn’t start.", cause);
             }
             return;
           }

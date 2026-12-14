@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -68,6 +69,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.shapes.MemberNames;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
+import org.assemblyengine.studio.tools.DrawingShape;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -164,6 +166,7 @@ final class ToolPanel {
   private Consumer<Path> openDesignFile;
   private BiConsumer<Path, Runnable> openDesignFileForDrawing;
   private String scratchFileToOpen;
+  private long drawingRequest;
   private Presenter presenter;
 
   /// How the panel opens its dialogs. Headless tests drive the same dialogs without a window.
@@ -181,6 +184,8 @@ final class ToolPanel {
 
   private record FinishedBox(
       String file, String buffer, WorkspaceClient.Members before, MemberValue.BoxValue drawn) {}
+
+  private record NewDrawing(String path, String kind, String snapshot, String guidance) {}
 
   ToolPanel(
       LanguageServer lsp,
@@ -239,17 +244,12 @@ final class ToolPanel {
 
           @Override
           public boolean editsDesign() {
-            return moduleToolOwner == null || moduleToolOwner.declaration.editsDesign();
+            return workerEditsDesign();
           }
 
           @Override
           public Target currentTarget(Target original) {
-            if (element == null) return Target.of(original.path(), original.start());
-            return lsp.retainedTarget(element)
-                .filter(key -> key.path().equals(original.path()))
-                .map(key ->
-                    Target.of(key.path(), new WorkspaceEdit.Position(key.line(), key.character())))
-                .orElseGet(() -> Target.of(original.path(), elementStart(original)));
+            return currentDrawingTarget(original);
           }
 
           @Override
@@ -257,6 +257,25 @@ final class ToolPanel {
             apply.accept(edit, done);
           }
         });
+  }
+
+  private boolean workerEditsDesign() {
+    return moduleToolOwner == null || moduleToolOwner.declaration.editsDesign();
+  }
+
+  private Target currentDrawingTarget(Target original) {
+    if (element == null) return Target.of(original.path(), original.start());
+    var key = lsp.retainedTarget(element).orElse(null);
+    if (key != null) {
+      // A draft keeps its original element and file. Coordinates belong to the new binding.
+      return key.path().equals(original.path())
+          ? Target.of(key.path(), new WorkspaceEdit.Position(key.line(), key.character()))
+              .at(key.snapshot())
+          : null;
+    }
+    if (lsp.checkingDesign() || lsp.elementsSnapshot().isPresent()) return null;
+    // Demo and recorded sessions may have source text without a language-server binding.
+    return Target.of(original.path(), elementStart(original));
   }
 
   /// Publishes drawing state before updating the editors tied to the worker session.
@@ -656,11 +675,11 @@ final class ToolPanel {
     }
 
     private ToolClient.ToolInfo workerTool() {
-      return tools.stream()
-          .filter(tool ->
-              tool.component().equals(component) && tool.name().equals(declaration.workerToolId()))
-          .findFirst()
-          .orElse(null);
+      return tools.stream().filter(this::matches).findFirst().orElse(null);
+    }
+
+    private boolean matches(ToolClient.ToolInfo tool) {
+      return tool.component().equals(component) && tool.name().equals(declaration.workerToolId());
     }
 
     @Override
@@ -695,7 +714,13 @@ final class ToolPanel {
         session.cancel();
         return;
       }
+      var requestedSelection = selection;
+      var requestedName = selectedName.get();
       session.switchTool(() -> {
+        if (!sameDrawingSelection(requestedSelection, requestedName)) {
+          session.drawingError("The selection changed. Choose a drawing tool again.");
+          return;
+        }
         var reason = unavailableReason();
         if (reason.isPresent()) {
           layer.title(declaration.title());
@@ -729,6 +754,17 @@ final class ToolPanel {
         session.cancel();
       }
     }
+  }
+
+  private boolean sameDrawingSelection(ElementInspector.MemberSelection original, String name) {
+    if (!Objects.equals(name, selectedName.get())) return false;
+    if (original == null || selection == null) return original == selection;
+    return original.target().equals(selection.target())
+        && original
+            .members()
+            .retained()
+            .snapshot()
+            .equals(selection.members().retained().snapshot());
   }
 
   void select(ElementInspector.MemberSelection selected) {
@@ -1061,11 +1097,21 @@ final class ToolPanel {
 
   private String selectedReason(List<String> kinds) {
     if (!EngineReadiness.accepts(lsp.state())) return catalogNote;
-    if (selection == null) return "Select an element first.";
+    if (selectedName.get() == null) return "Select an element first.";
+    if (!currentSelection()) return "Wait for the selected element to finish loading.";
     if (selection.readOnly()) return readOnlyReason("element");
     if (!kinds.contains(selection.members().element().kind()))
       return "Select an element this tool can edit: " + String.join(", ", kinds) + ".";
     return null;
+  }
+
+  private boolean currentSelection() {
+    return selection != null
+        && selection.members().element().name().equals(selectedName.get())
+        && !lsp.checkingDesign()
+        && lsp.elementsSnapshot()
+            .map(selection.members().retained().snapshot()::equals)
+            .orElse(true);
   }
 
   private String readOnlyReason(String object) {
@@ -1080,23 +1126,39 @@ final class ToolPanel {
     if (externalJobs.getAsBoolean()) return externalJobReason();
     if (catalogState != CatalogState.READY) return catalogNote;
     var reason = session.unavailableReason("begin");
-    return reason != null ? reason : selectedReason(tool.kinds());
+    if (reason == null) reason = selectedReason(tool.kinds());
+    return reason != null ? reason : mismatchFileReason(tool);
   }
 
   private String activationReason(ToolClient.ToolInfo tool) {
     if (externalJobs.getAsBoolean()) return externalJobReason();
     var reason = session.unavailableReason("switch");
     if (reason != null) return reason;
-    if (selection != null && tool.kinds().contains(selection.members().element().kind()))
-      return selectedReason(tool.kinds());
+    if (currentSelection() && tool.kinds().contains(selection.members().element().kind())) {
+      reason = selectedReason(tool.kinds());
+      return reason != null ? reason : mismatchFileReason(tool);
+    }
     String selected = selectedName.get();
-    if (selected != null && selection == null) {
+    if (selected != null && !currentSelection()) {
       var bound = lsp.elements().stream().filter(e -> e.name().equals(selected)).findFirst();
       if (bound.isEmpty() || tool.kinds().contains(bound.get().kind()))
         return "Wait for the selected element to finish loading.";
     }
     if (tool.kinds().size() != 1) return "Select a compatible element first.";
     return designFileForScratch().isBlank() ? "Create a design file to draw in." : null;
+  }
+
+  private String mismatchFileReason(ToolClient.ToolInfo tool) {
+    return drawingShape(tool).filter(shape -> !shape.accepts(tool)).isPresent()
+            && designFileForScratch().isBlank()
+        ? "Create a design file to draw in."
+        : null;
+  }
+
+  private Optional<DrawingShape> drawingShape(ToolClient.ToolInfo tool) {
+    return tool.gesture().orElse(null) instanceof ToolClient.Sequence
+        ? DrawingShape.read(selection.members())
+        : Optional.empty();
   }
 
   private WorkspaceEdit.Position elementStart(Target fallback) {
@@ -1239,55 +1301,127 @@ final class ToolPanel {
   }
 
   private void start(ToolClient.ToolInfo tool) {
-    boolean editing =
-        selection != null && tool.kinds().contains(selection.members().element().kind());
-    String file = editing ? null : designFileForScratch();
-    if (!editing && !file.isBlank() && text.apply(file) == null) {
-      if (openDesignFileForDrawing != null) {
-        var owner = moduleToolOwner;
-        openDesignFileForDrawing.accept(
-            Path.of(file),
-            () -> {
-              if (!closed
-                  && moduleToolOwner == owner
-                  && session.unavailableReason("switch") == null
-                  && text.apply(file) != null) start(tool, file);
-            });
-      }
+    long request = ++drawingRequest;
+    if (!currentSelection() || !tool.kinds().contains(selection.members().element().kind())) {
+      startNew(
+          request, tool, new NewDrawing(designFileForScratch(), tool.kinds().getFirst(), null, ""));
       return;
     }
-    start(tool, file);
+    var shape = drawingShape(tool);
+    if (shape.isPresent() && !shape.get().accepts(tool)) {
+      var bound = selection.members();
+      startNew(
+          request,
+          tool,
+          new NewDrawing(
+              designFileForScratch(),
+              bound.element().kind(),
+              bound.retained().snapshot(),
+              mismatchGuidance(tool, bound.element().kind(), shape.get())));
+    } else {
+      startBound(tool, shape.isPresent());
+    }
   }
 
-  private void start(ToolClient.ToolInfo tool, String newFile) {
+  private String mismatchGuidance(
+      ToolClient.ToolInfo tool, String selectedKind, DrawingShape shape) {
+    String title = toolTitle(tool).toLowerCase(Locale.ROOT);
+    var alternatives =
+        tools.stream()
+            .filter(candidate -> candidate.component().equals(tool.component()))
+            .filter(
+                candidate -> candidate.kinds().contains(selectedKind) && shape.accepts(candidate))
+            .filter(candidate ->
+                moduleTools.stream()
+                    .noneMatch(
+                        entry -> entry.matches(candidate) && !entry.declaration.editsDesign()))
+            .map(this::toolTitle)
+            .distinct()
+            .toList();
+    String drawing =
+        workerEditsDesign() ? "Drawing a new " + title + "." : "Drawing " + title + " separately.";
+    return alternatives.isEmpty()
+        ? drawing
+        : drawing
+            + " Use "
+            + String.join(" or ", alternatives)
+            + " to redraw the selected "
+            + shape.word().replace('_', ' ')
+            + ".";
+  }
+
+  private void startNew(long request, ToolClient.ToolInfo tool, NewDrawing draft) {
+    String file = draft.path();
+    if (file.isBlank()) return;
     rememberFocus();
+    if (text.apply(file) != null) {
+      startScratch(tool, draft, uniqueName(draft.kind(), file));
+      return;
+    }
+    if (openDesignFileForDrawing == null) return;
+    var owner = moduleToolOwner;
+    var requestedSelection = selection;
+    var requestedName = selectedName.get();
+    openDesignFileForDrawing.accept(
+        Path.of(file),
+        () -> {
+          if (closed
+              || drawingRequest != request
+              || moduleToolOwner != owner
+              || externalJobs.getAsBoolean()
+              || session.unavailableReason("scratch") != null
+              || text.apply(file) == null) return;
+          if (draft.snapshot() != null
+              && !sameDrawingSelection(requestedSelection, requestedName)) {
+            session.drawingError("The selection changed. Choose a drawing tool again.");
+            return;
+          }
+          startScratch(tool, draft, uniqueName(draft.kind(), file));
+        });
+  }
+
+  private void startBound(ToolClient.ToolInfo tool, boolean shaped) {
+    var target = target();
+    rememberFocus();
+    drawingMembers = selection.members();
+    kind = drawingMembers.element().kind();
+    drawingFile = target.path();
+    element = drawingMembers.element().name();
+    prepareDrawing(
+        tool,
+        resultLabel("Update " + element),
+        shaped && workerEditsDesign() ? "Redrawing " + element + "." : "");
+    session.begin(tool, target);
+    showWorkerDrawing(tool);
+  }
+
+  private void startScratch(ToolClient.ToolInfo tool, NewDrawing draft, String name) {
+    drawingMembers = null;
+    kind = draft.kind();
+    drawingFile = draft.path();
+    element = name;
+    prepareDrawing(tool, resultLabel("Add " + element), draft.guidance());
+    session.scratch(tool, drawingFile, kind, element, draft.snapshot());
+    showWorkerDrawing(tool);
+  }
+
+  private void prepareDrawing(ToolClient.ToolInfo tool, String label, String guidance) {
     focusCanvas();
     finishedBox = null;
-    drawingMembers = null;
     before = selectionSnapshot();
     layer.title(toolTitle(tool));
-    if (newFile == null) {
-      drawingMembers = selection.members();
-      kind = selection.members().element().kind();
-      drawingFile = selection.target().path();
-      element = selection.members().element().name();
-      layer.resultLabel(resultLabel("Update " + element));
-      session.begin(tool, target());
-    } else {
-      kind = tool.kinds().getFirst();
-      drawingFile = newFile;
-      element = uniqueName(kind, drawingFile);
-      layer.resultLabel(resultLabel("Add " + element));
-      session.scratch(tool, drawingFile, kind, element, null);
-    }
+    layer.resultLabel(label);
+    layer.drawingGuidance(guidance);
+  }
+
+  private void showWorkerDrawing(ToolClient.ToolInfo tool) {
     if (tool.gesture().isEmpty() || view.mode() != ViewMode.PLAN) context.run("scene.mode-3d");
     focusCanvas();
   }
 
   private String toolTitle(ToolClient.ToolInfo tool) {
     for (var entry : moduleTools) {
-      if (entry.component.equals(tool.component())
-          && entry.declaration.workerToolId().equals(tool.name())) return entry.declaration.title();
+      if (entry.matches(tool)) return entry.declaration.title();
     }
     return humanTitle(tool.name());
   }
@@ -1550,6 +1684,7 @@ final class ToolPanel {
   private void scratch() {
     var availableTools = tools;
     if (availableTools.isEmpty()) return;
+    drawingRequest++;
     rememberFocus();
     var fields = scratchFields(availableTools);
     var scaffold = scratchDialog(fields);
@@ -1652,23 +1787,13 @@ final class ToolPanel {
 
     scaffold.dismiss();
     var tool = availableTools.get(fields.tools().getSelectedIndex());
-    drawingFile = path;
-    finishedBox = null;
-    drawingMembers = null;
-    this.element = element;
-    this.kind = (String) fields.kinds().getSelectedItem();
-    before = selectionSnapshot();
     moduleToolOwner = null;
-    layer.title(toolTitle(tool));
-    layer.resultLabel("Add " + element);
-    focusCanvas();
-    session.scratch(tool, path, (String) fields.kinds().getSelectedItem(), element, null);
-    if (tool.gesture().isEmpty() || view.mode() != ViewMode.PLAN) context.run("scene.mode-3d");
-    focusCanvas();
+    startScratch(
+        tool, new NewDrawing(path, (String) fields.kinds().getSelectedItem(), null, ""), element);
   }
 
   private String designFileForScratch() {
-    if (selection != null
+    if (currentSelection()
         && !selection.readOnly()
         && DesignFiles.acceptsElements(Path.of(selection.target().path()))
         && text.apply(selection.target().path()) != null) return selection.target().path();

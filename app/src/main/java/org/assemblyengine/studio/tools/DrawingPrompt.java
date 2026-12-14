@@ -77,6 +77,7 @@ public final class DrawingPrompt extends StudioPanel {
   private boolean drawing;
   private Point drawingPointer;
   private String workerResult;
+  private String workerGuidance = "";
   private Function<String, String> refusal;
   private String title;
   private boolean standaloneLevelPick;
@@ -266,6 +267,10 @@ public final class DrawingPrompt extends StudioPanel {
 
   public void workerResult(String label) {
     workerResult = label;
+  }
+
+  public void workerGuidance(String guidance) {
+    workerGuidance = guidance;
   }
 
   public void commands(
@@ -625,7 +630,7 @@ public final class DrawingPrompt extends StudioPanel {
       finish.setVisible(false);
       back.setVisible(false);
       cancel.setVisible(session.unavailableReason("cancel") == null);
-      copy(progress, cancel.isVisible() ? "Esc cancels" : "", null);
+      copy(progress, join(workerGuidance(session), cancel.isVisible() ? "Esc cancels" : ""), null);
       return;
     }
     if (placement instanceof ToolClient.Box) {
@@ -683,10 +688,15 @@ public final class DrawingPrompt extends StudioPanel {
       }
     } else {
       String stepTitle = sequenceStep(placement, pickLevel, count);
-      compactCopy(stepTitle, title, join(next, hints), session.drawingError());
+      compactCopy(
+          stepTitle, title, join(workerGuidance(session), next, hints), session.drawingError());
       standaloneLevelPick = pickLevel && !session.busy();
       if (standaloneLevelPick) showInstruction(next);
     }
+  }
+
+  private String workerGuidance(ToolSession session) {
+    return session.tool() == null ? "" : workerGuidance;
   }
 
   private static String sequenceStep(ToolClient.Placement placement, boolean pickLevel, int count) {

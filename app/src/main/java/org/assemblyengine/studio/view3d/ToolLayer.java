@@ -462,6 +462,10 @@ public final class ToolLayer {
     prompt.workerResult(label);
   }
 
+  public void drawingGuidance(String guidance) {
+    prompt.workerGuidance(guidance);
+  }
+
   public void terrain(Supplier<List<TileMesh>> visibleMeshes) {
     terrain = visibleMeshes;
     session.refreshFootprintGround();
