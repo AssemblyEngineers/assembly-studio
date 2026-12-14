@@ -76,7 +76,7 @@ final class WorkspaceClosing implements AutoCloseable {
     var request = new CloseRequest(accept, cancel);
     pendingCloseRequests.add(request);
     var prompted = capture();
-    var approval = CloseSaveApproval.capture(editor.openTabs());
+    var approval = TabRevisions.capture(editor.openTabs());
     var choice = DocumentDialogs.Unsaved.from(decide.getAsInt());
     if (request.finished) return;
     if (choice == DocumentDialogs.Unsaved.CANCEL || blocked()) {
@@ -115,7 +115,7 @@ final class WorkspaceClosing implements AutoCloseable {
     return true;
   }
 
-  private void saveForClose(CloseRequest request, CloseSaveApproval approval) {
+  private void saveForClose(CloseRequest request, TabRevisions approval) {
     if (editor.dirty()) {
       documents.saveAllForClose(approval, () -> saveKits(request), () -> request.finish(false));
     } else saveKits(request);

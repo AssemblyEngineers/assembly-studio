@@ -6,22 +6,22 @@ import java.util.Map;
 import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.workspace.EditorPanel.Tab;
 
-/// Freezes the buffer revisions approved by the close prompt. A reopened tab or a replacement
-/// document needs its own approval even when its path and text match.
-final class CloseSaveApproval {
+/// Freezes the buffer revisions covered by a save or restore decision. A reopened tab or a
+/// replacement document needs its own approval even when its path and text match.
+final class TabRevisions {
   private final Map<Tab, Revision> revisions;
 
-  private CloseSaveApproval(Map<Tab, Revision> revisions) {
+  private TabRevisions(Map<Tab, Revision> revisions) {
     this.revisions = Map.copyOf(revisions);
   }
 
-  static CloseSaveApproval capture(List<Tab> tabs) {
+  static TabRevisions capture(List<Tab> tabs) {
     var revisions = new HashMap<Tab, Revision>();
     for (var tab : tabs) {
       var buffer = tab.buffer;
       revisions.put(tab, new Revision(buffer.document(), buffer.editRevision(), buffer.liveText()));
     }
-    return new CloseSaveApproval(revisions);
+    return new TabRevisions(revisions);
   }
 
   boolean matchesOpenTabs(List<Tab> tabs) {

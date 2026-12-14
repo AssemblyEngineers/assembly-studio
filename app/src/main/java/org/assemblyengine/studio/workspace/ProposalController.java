@@ -1917,37 +1917,42 @@ final class ProposalController implements AutoCloseable {
   private void decideFiles(boolean keep, boolean all) {
     var scope = all ? pane.proposalFiles.pending() : List.of(pane.proposalFiles.selectedFile());
     if (scope.isEmpty()) return;
-    if (!keep && !confirmFileRestore(scope)) return;
-    long savedNumber = keep ? 0 : proposal.nextNumber();
     boolean agent = proposal.agentReview();
-    background(
-        () -> checkpoints.decide(proposal, scope, keep, all),
-        decision -> {
-          if (keep) finishKeptFiles(decision.acceptance());
-          else syncRestoredFiles(decision.restoration());
-          var named = scope.size() == 1 ? scope.getFirst().path() : count(scope.size(), "file");
-          if (keep) decided(agent, all ? "Changes kept." : "Kept " + named + ".");
-          else
-            decided(
-                agent,
-                (all ? "Changes undone. " : "Undid the agent’s changes to " + named + ". ")
-                    + "The agent’s version is saved as checkpoint "
-                    + savedNumber
-                    + ".",
-                savedNumber);
+    var named = scope.size() == 1 ? scope.getFirst().path() : count(scope.size(), "file");
+    if (keep) {
+      background(
+          () -> checkpoints.keepFiles(proposal, scope, all),
+          acceptance -> {
+            finishKeptFiles(acceptance);
+            decided(agent, all ? "Changes kept." : "Kept " + named + ".");
+          });
+      return;
+    }
+    var plan = restorationFor(scope);
+    var approval = new RestoreApproval(editor, plan);
+    if (!confirmation.reject(plan, approval.unsaved())) return;
+    restore(
+        approval,
+        () -> checkpoints.rejectFiles(proposal, scope, all),
+        result -> {
+          if (isOpen()) refresh();
+          else closeReview();
+          decided(
+              agent,
+              (all ? "Changes undone. " : "Undid the agent’s changes to " + named + ". ")
+                  + "The agent’s version is saved as checkpoint "
+                  + result.backup()
+                  + ".",
+              result.backup());
         });
   }
 
-  private boolean confirmFileRestore(List<Review.FileDiff> files) {
+  private static Restoration restorationFor(List<Review.FileDiff> files) {
     var written = new ArrayList<String>();
     var deleted = new ArrayList<String>();
     for (var file : files)
       (file.kind() == FileChange.Kind.ADDED ? deleted : written).add(file.path());
-    var dirty =
-        editor.dirtyFiles().stream()
-            .filter(p -> written.contains(p.toString()) || deleted.contains(p.toString()))
-            .toList();
-    return confirmation.reject(new Restoration(written, deleted), dirty);
+    return new Restoration(written, deleted);
   }
 
   private void finishKeptFiles(Proposal.Acceptance acceptance) {
@@ -1959,79 +1964,89 @@ final class ProposalController implements AutoCloseable {
     closeReview();
   }
 
-  private void syncRestoredFiles(Restoration done) {
-    previewing = true;
-    editor.syncAfterRestore(
-        paths(done.written()),
-        paths(done.deleted()),
-        errors -> {
-          previewing = false;
-          if (!isOpen()) closeReview();
-          if (!errors.isEmpty()) status.message(String.join("; ", errors));
-          background(
-              site::discoverDesignFiles,
-              files -> {
-                links.sitePublished(files);
-                if (isOpen()) refresh();
-              });
-        });
-  }
-
   private void reject() {
     background(proposal::pendingReject, this::confirmReject);
   }
 
-  private void confirmReject(Restoration plan) {
+  private void confirmReject(CheckpointStore.Recovery confirmed) {
     boolean agent = proposal.agentReview();
-    long savedNumber = proposal.nextNumber();
-    var affected = new ArrayList<Path>();
-    for (var path : paths(plan.written())) affected.add(path);
-    for (var path : paths(plan.deleted())) affected.add(path);
-    var unsaved = editor.dirtyFiles().stream().filter(affected::contains).toList();
-    boolean nothing = plan.empty();
-    if (!nothing && !confirmation.reject(plan, unsaved)) {
+    var plan = confirmed.plan();
+    var approval = new RestoreApproval(editor, plan);
+    if (!plan.empty() && !confirmation.reject(plan, approval.unsaved())) {
       status.message("The proposal is kept.");
       return;
     }
+    restore(
+        approval,
+        () -> checkpoints.reject(proposal, confirmed),
+        result -> {
+          boolean letGo = history.dropReopened();
+          closeReview();
+          decided(agent, rejectionMessage(agent, letGo, result), result.backup());
+        });
+  }
+
+  private static String rejectionMessage(
+      boolean agent, boolean letGo, CheckpointReview.Restored result) {
+    if (agent && letGo) return "Changes undone. Your files are as they were before the agent turn.";
+    var done = result.restoration();
+    return (agent ? "Changes undone. " : "Proposal rejected. ")
+        + count(done.written().size(), "file")
+        + " put back, "
+        + count(done.deleted().size(), "file")
+        + (agent ? " removed. The agent’s version" : " deleted. The proposed version")
+        + " is saved as checkpoint "
+        + result.backup()
+        + ".";
+  }
+
+  /// Whole proposals, file decisions and saved copies share the same two guards. The editor
+  /// reserves the approved tabs on the event thread. The store verifies the bytes on its worker.
+  private void restore(
+      RestoreApproval approval,
+      ProposalWork.Operation<CheckpointReview.Restored> operation,
+      Consumer<CheckpointReview.Restored> complete) {
+    if (closed || busy() || !editor.beginRestore(approval)) {
+      status.message("The open files changed or are busy. Review them before restoring.");
+      return;
+    }
+    previewing = true;
     background(
-        () -> checkpoints.reject(proposal, plan),
+        operation,
         result -> {
           var done = result.restoration();
-          boolean letGo = history.dropReopened();
-          decided(
-              agent,
-              agent
-                  ? letGo
-                      ? "Changes undone. Your files are as they were before the agent turn."
-                      : "Changes undone. "
-                          + count(done.written().size(), "file")
-                          + " put back, "
-                          + count(done.deleted().size(), "file")
-                          + " removed. The agent’s version is saved as checkpoint "
-                          + savedNumber
-                          + "."
-                  : "Proposal rejected. "
-                      + count(done.written().size(), "file")
-                      + " put back, "
-                      + count(done.deleted().size(), "file")
-                      + " deleted. The proposed version is saved as checkpoint "
-                      + savedNumber
-                      + ".",
-              savedNumber);
-          links.sitePublished(result.files());
-          previewing = true;
           editor.syncAfterRestore(
               paths(done.written()),
               paths(done.deleted()),
+              approval.revisions(),
+              false,
               failures -> {
-                previewing = false;
-                closeReview();
+                finishRestore();
+                links.sitePublished(result.files());
+                complete.accept(result);
                 if (!failures.isEmpty())
                   status.message(
-                      "Proposal rejected. Some open files could not be loaded again: "
-                          + String.join("; ", failures));
+                      "The files were restored, but Studio couldn’t reload "
+                          + String.join(", ", failures));
               });
+        },
+        failure -> {
+          finishRestore();
+          reviewProblem(
+              "Studio couldn’t restore these files. Review them again.",
+              failure.toString(),
+              null,
+              null,
+              null);
         });
+  }
+
+  private void finishRestore() {
+    previewing = false;
+    editor.endRestore();
+    refreshActions();
+    links.changed();
+    scheduleWaitingJob();
   }
 
   String acceptUndoName() {
@@ -2497,9 +2512,8 @@ final class ProposalController implements AutoCloseable {
       status.message("Your files already match checkpoint " + recovery.id() + ".");
       return;
     }
-    var affected = new ArrayList<Path>(paths(plan.written()));
-    affected.addAll(paths(plan.deleted()));
-    var unsaved = editor.dirtyFiles().stream().filter(affected::contains).toList();
+    var approval = new RestoreApproval(editor, plan);
+    var unsaved = approval.unsaved();
     if (!unsaved.isEmpty()) {
       status.message(
           "Save or undo your edits to "
@@ -2512,17 +2526,16 @@ final class ProposalController implements AutoCloseable {
       return;
     }
     if (!recoveryConfirmation.confirm(recovery, proposal.nextNumber())) return;
-    background(
-        () -> proposal.recover(recovery),
-        backup -> {
+    restore(
+        approval,
+        () -> checkpoints.recover(proposal, recovery),
+        result -> {
           status.message(
               "Checkpoint "
                   + recovery.id()
                   + " recovered. Your files from before are saved as checkpoint "
-                  + backup
+                  + result.backup()
                   + ".");
-          // The file watcher brings open tabs and the site tree up to date.
-          links.changed();
         });
   }
 

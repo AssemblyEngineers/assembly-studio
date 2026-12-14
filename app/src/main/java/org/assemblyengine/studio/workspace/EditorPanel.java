@@ -2176,6 +2176,21 @@ final class EditorPanel extends ToolWindow {
     return openTabs.stream().filter(this::dirty).map(tab -> tab.editor.file()).toList();
   }
 
+  /// Reserves this editor between the confirmation and publication of all restored buffers. Normal
+  /// typing remains available. File commands, closing and formatting must wait.
+  boolean beginRestore(RestoreApproval approval) {
+    if (disposed || isBusy() || writes().pending() || !approval.current(this)) return false;
+    busy = true;
+    stateChanged.run();
+    return true;
+  }
+
+  void endRestore() {
+    busy = false;
+    fileOperations.startFollowingDisk(operations);
+    stateChanged.run();
+  }
+
   /// Brings the open tabs in line with files a restore put back or removed: a tab of a file that
   /// was written is loaded again from disk, and the edits in it are dropped, since the caller has
   /// asked for that; a tab of a file that was deleted is closed. Other tabs are left as they are.
@@ -2185,12 +2200,13 @@ final class EditorPanel extends ToolWindow {
       java.util.Collection<Path> written,
       java.util.Collection<Path> deleted,
       Consumer<List<String>> done) {
-    syncAfterRestore(written, deleted, false, done);
+    syncAfterRestore(written, deleted, TabRevisions.capture(orderedTabs), false, done);
   }
 
-  private void syncAfterRestore(
+  void syncAfterRestore(
       java.util.Collection<Path> written,
       java.util.Collection<Path> deleted,
+      TabRevisions approved,
       boolean keepHistory,
       Consumer<List<String>> done) {
     if (disposed) {
@@ -2198,8 +2214,15 @@ final class EditorPanel extends ToolWindow {
       return;
     }
     if (!written.isEmpty() || !deleted.isEmpty()) siteWritten.run();
-    for (var tab : List.copyOf(openTabs)) if (deleted.contains(tab.editor.file())) removeTab(tab);
-    fileOperations.reloadRestored(written, keepHistory, done);
+    for (var tab : List.copyOf(openTabs)) {
+      if (!deleted.contains(tab.editor.file())) continue;
+      if (approved.includes(tab)) removeTab(tab);
+      else {
+        tab.buffer.removedDuringEdit();
+        refreshTab(tab);
+      }
+    }
+    fileOperations.reloadRestored(written, approved, keepHistory, done);
   }
 
   void showRestored(Tab tab, boolean keepHistory) {
@@ -2260,6 +2283,7 @@ final class EditorPanel extends ToolWindow {
             syncAfterRestore(
                 result.written().stream().map(Path::of).toList(),
                 deleted,
+                TabRevisions.capture(orderedTabs),
                 true,
                 failures -> {
                   finishCheckpointReplay();
@@ -2863,7 +2887,7 @@ final class EditorPanel extends ToolWindow {
     fileOperations.saveAll(this::dirty, done);
   }
 
-  void saveAll(CloseSaveApproval approval, Consumer<SaveOutcome> done) {
+  void saveAll(TabRevisions approval, Consumer<SaveOutcome> done) {
     fileOperations.saveAll(this::dirty, approval, done);
   }
 

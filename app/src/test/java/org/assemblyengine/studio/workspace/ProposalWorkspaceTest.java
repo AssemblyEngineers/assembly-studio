@@ -37,6 +37,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// A proposal in a window on a local site: starting a turn, the files and cells that changed since
 /// it, the pane and the 3D view that show them, and the three ways to end the review.
@@ -687,6 +689,9 @@ class ProposalWorkspaceTest {
       throws Exception {
     startProposal();
     write("gate.ae", GATE.replace("[1, 1, 1]", "[2, 2, 2]"));
+    var editor = openForDecision("gate.ae");
+    SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append("# still typing\n"));
+    assertTrue(ui(editor::dirty));
     var asked = new ArrayList<Object[]>();
     SwingUtilities.invokeAndWait(() ->
         view.proposals()
@@ -698,10 +703,155 @@ class ProposalWorkspaceTest {
     step("proposal.reject");
 
     assertEquals(1, asked.size());
-    assertEquals(List.of(), asked.getFirst()[1]);
+    assertEquals(List.of(Path.of("gate.ae")), asked.getFirst()[1]);
+    assertTrue(ui(editor::currentText).endsWith("# still typing\n"));
     assertTrue(ui(() -> view.proposals().isOpen()), "declined, so still open");
     assertEquals(GATE.replace("[1, 1, 1]", "[2, 2, 2]"), read("gate.ae"));
     assertTrue(statusText().contains("The proposal is kept."), statusText());
+  }
+
+  private EditorPanel openForDecision(String file) throws Exception {
+    var editor = view.editorPanel();
+    var path = Path.of(file);
+    SwingUtilities.invokeAndWait(() -> editor.open(path));
+    until(() -> ui(() -> !editor.isBusy() && editor.selectPath(path)));
+    return editor;
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"proposal.reject", "proposal.reject-file", "checkpoint.recover"})
+  void typingAfterConfirmationSurvivesTheRestore(String command) throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var proposed = GATE + "\n# Changed by the agent\n";
+    boolean recover = command.equals("checkpoint.recover");
+    if (command.equals("proposal.reject-file")) {
+      startAgentReview();
+      SwingUtilities.invokeAndWait(() -> view.proposals().pane().selectFile("gate.ae"));
+    } else {
+      startProposal();
+      write("gate.ae", proposed);
+      if (recover) {
+        SwingUtilities.invokeAndWait(
+            () -> view.proposals().confirmationForTest((plan, dirty) -> true));
+        step("proposal.reject");
+        assertEquals(GATE, read("gate.ae"));
+      }
+    }
+    var editor = openForDecision("gate.ae");
+    var before = ui(editor::currentText);
+    assertEquals(recover ? GATE : proposed, before);
+    var release = new CompletableFuture<Void>();
+    var confirmed = new CompletableFuture<Void>();
+    var addition = "# keep my new typing\n";
+    try {
+      holdRestoreAfterConfirmation(confirmed, release);
+      assertNull(reason(command));
+      run(command);
+      confirmed.get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append(addition));
+      assertEquals(before + addition, ui(editor::currentText));
+    } finally {
+      release.complete(null);
+    }
+    until(() -> !ui(() -> view.proposals().busy() || editor.isBusy()));
+    assertEquals(recover ? proposed : GATE, read("gate.ae"));
+    assertTrue(ui(() -> editor.selectPath(Path.of("gate.ae"))));
+    assertEquals(before + addition, ui(editor::currentText));
+    assertEquals(recover ? proposed : GATE, ui(() -> editor.current().buffer.savedText()));
+    assertTrue(ui(editor::currentDirty));
+    SwingUtilities.invokeAndWait(editor::undoCurrent);
+    assertEquals(before, ui(editor::currentText), "Undo still belongs to the newer typing");
+  }
+
+  private void holdRestoreAfterConfirmation(
+      CompletableFuture<Void> confirmed, CompletableFuture<Void> release) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var controller = view.proposals();
+      Runnable hold =
+          () -> {
+            controller.holdWorkerForTest(release);
+            confirmed.complete(null);
+          };
+      controller.confirmationForTest((plan, dirty) -> {
+        hold.run();
+        return true;
+      });
+      controller.recoveryForTest(
+          saved -> Optional.of(saved.getFirst().id()),
+          (recovery, backup) -> {
+            hold.run();
+            return true;
+          });
+    });
+  }
+
+  @Test
+  void anApprovedRestoreBlocksCloseUntilTheOpenBuffersAreReconciled() throws Exception {
+    startProposal();
+    write("gate.ae", GATE + "# changed\n");
+    var editor = openForDecision("gate.ae");
+    var release = new CompletableFuture<Void>();
+    var confirmed = new CompletableFuture<Void>();
+    var closed = new CompletableFuture<Boolean>();
+    try {
+      holdRestoreAfterConfirmation(confirmed, release);
+      run("proposal.reject");
+      confirmed.get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(
+          () -> view.requestClose(() -> closed.complete(true), () -> closed.complete(false)));
+      assertFalse(closed.get(5, TimeUnit.SECONDS));
+    } finally {
+      release.complete(null);
+    }
+    until(() -> !ui(() -> view.proposals().busy() || editor.isBusy()));
+    assertTrue(ui(() -> editor.selectPath(Path.of("gate.ae"))));
+    assertEquals(GATE, ui(editor::currentText));
+  }
+
+  @Test
+  void restoringADeletedFileRetainsAnEditMadeAfterConfirmation() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    startProposal();
+    write("west.ae", "# proposed\n");
+    var editor = openForDecision("west.ae");
+    var release = new CompletableFuture<Void>();
+    var confirmed = new CompletableFuture<Void>();
+    try {
+      holdRestoreAfterConfirmation(confirmed, release);
+      run("proposal.reject");
+      confirmed.get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append("# keep this\n"));
+    } finally {
+      release.complete(null);
+    }
+
+    until(() -> !ui(() -> view.proposals().busy() || editor.isBusy()));
+    assertFalse(Files.exists(site.resolve("west.ae")));
+    assertTrue(ui(() -> editor.selectPath(Path.of("west.ae"))));
+    assertEquals("# proposed\n# keep this\n", ui(editor::currentText));
+    assertTrue(ui(editor::currentDirty));
+    SwingUtilities.invokeAndWait(editor::undoCurrent);
+    assertTrue(ui(editor::currentDirty), "The file no longer exists on disk");
+  }
+
+  @Test
+  void editsInsideTheConfirmationRequireANewDecision() throws Exception {
+    startProposal();
+    var replacement = GATE + "# proposed\n";
+    write("gate.ae", replacement);
+    var editor = openForDecision("gate.ae");
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .confirmationForTest((plan, dirty) -> {
+              editor.selectedEditor().area().append("# typed during confirmation\n");
+              return true;
+            }));
+
+    step("proposal.reject");
+
+    assertEquals(replacement, read("gate.ae"));
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    assertEquals(replacement + "# typed during confirmation\n", ui(editor::currentText));
   }
 
   @Test

@@ -129,12 +129,12 @@ final class EditorFileOperations {
     saveAll(needsSave, null, done);
   }
 
-  void saveAll(Predicate<Tab> needsSave, CloseSaveApproval approval, Consumer<SaveOutcome> done) {
+  void saveAll(Predicate<Tab> needsSave, TabRevisions approval, Consumer<SaveOutcome> done) {
     saveNext(0, needsSave, approval, done);
   }
 
   private void saveNext(
-      int index, Predicate<Tab> needsSave, CloseSaveApproval approval, Consumer<SaveOutcome> done) {
+      int index, Predicate<Tab> needsSave, TabRevisions approval, Consumer<SaveOutcome> done) {
     var tabs = editor.openTabs();
     int next = index;
     while (next < tabs.size() && !needsSave.test(tabs.get(next))) next++;
@@ -323,7 +323,11 @@ final class EditorFileOperations {
     if (file.after().equals(tab.buffer.diskChange())) showDiskChange(tab, null);
   }
 
-  void reloadRestored(Collection<Path> written, boolean keepHistory, Consumer<List<String>> done) {
+  void reloadRestored(
+      Collection<Path> written,
+      TabRevisions approved,
+      boolean keepHistory,
+      Consumer<List<String>> done) {
     var documents =
         editor.openTabs().stream()
             .filter(tab -> written.contains(tab.editor.file()))
@@ -335,11 +339,14 @@ final class EditorFileOperations {
     }
     queue.submit(
         () -> documents.stream().map(OpenDocument::read).toList(),
-        reads -> finishRestored(reads, keepHistory, done));
+        reads -> finishRestored(reads, approved, keepHistory, done));
   }
 
   private void finishRestored(
-      List<DiskRead> reads, boolean keepHistory, Consumer<List<String>> done) {
+      List<DiskRead> reads,
+      TabRevisions approved,
+      boolean keepHistory,
+      Consumer<List<String>> done) {
     if (editor.formatDisposed()) return;
     var failures = new ArrayList<String>();
     for (var read : reads) {
@@ -348,8 +355,14 @@ final class EditorFileOperations {
       if (read.failure() != null) {
         failures.add(tab.editor.file() + ": " + read.failure().getMessage());
       } else if (stillOpen(tab, target.document())) {
-        tab.buffer.publishCheckpoint(read.staged());
-        editor.showRestored(tab, keepHistory);
+        if (approved.includes(tab)) {
+          tab.buffer.publishCheckpoint(read.staged());
+          editor.showRestored(tab, keepHistory);
+        } else {
+          // Advance the saved version without replacing newer typing or its Undo history.
+          tab.buffer.publishReload(read.staged());
+          editor.refreshTab(tab);
+        }
       }
     }
     editor.notifyStateChanged();
@@ -371,7 +384,7 @@ final class EditorFileOperations {
     if (pendingDisk != DiskRequest.REFRESH) pendingDisk = request;
   }
 
-  private void startFollowingDisk(SessionOperations operations) {
+  void startFollowingDisk(SessionOperations operations) {
     if (editor.formatDisposed() || editor.disposalDeferred()) {
       pendingDisk = null;
       stopWaitingForDisk();

@@ -354,12 +354,36 @@ public final class CheckpointStore {
     return read(id, folder.resolve("saved-checkpoints").resolve(Long.toString(id)));
   }
 
-  /// A recovery as the builder is shown it: the saved copy, what it writes and deletes, and the
-  /// digest of each of those site files at the time, so a later change to one stops it.
+  /// Pins a proposed restore to a checkpoint and the exact site bytes it would replace. The same
+  /// file names with different contents require a new decision.
   public record Recovery(long id, Restoration plan, Map<String, String> found) {
     public Recovery {
       found = Map.copyOf(found);
     }
+  }
+
+  /// Captures a reject for confirmation. Only the current checkpoint can be rejected.
+  public synchronized Recovery pendingRestore() throws IOException {
+    var pending = plan();
+    return new Recovery(current.id(), pending, found(pending));
+  }
+
+  /// Keep the proposed bytes before restoring. Copying may take time, so verify the reviewed inputs
+  /// again before publishing the restore record. Never expand the scope after confirmation.
+  public synchronized Restoration reject(Recovery confirmed) throws IOException {
+    requireCurrent(confirmed);
+    var scope = confirmed.plan();
+    saveProposed(scope);
+    var record = recordText(confirmed.id(), scope);
+    requireCurrent(confirmed);
+    replace(folder.resolve(RECORD), record);
+    apply(current, scope);
+    return scope;
+  }
+
+  private void requireCurrent(Recovery confirmed) throws IOException {
+    if (!pendingRestore().equals(confirmed))
+      throw new IOException("The files to restore have changed. Review them again.");
   }
 
   /// What recovering saved copy `id` would write and delete now, without changing anything.
@@ -408,6 +432,9 @@ public final class CheckpointStore {
     var destination = savedVersions(backup.id()).getParent();
     Files.createDirectories(destination.getParent());
     Files.move(backup.directory(), destination, StandardCopyOption.ATOMIC_MOVE);
+    // The site remains editable outside Studio while the backup is being made.
+    if (!plan(from).equals(plan) || !found(plan).equals(expected.found()))
+      throw new IOException("The files changed while saving a copy. Review the recovery again.");
     apply(from, plan, false);
     return backup.id();
   }

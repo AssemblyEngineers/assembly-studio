@@ -814,9 +814,9 @@ public final class Proposal {
   ///
   /// @throws IllegalStateException if no proposal is open
   /// @throws IOException if a file cannot be read
-  public synchronized Restoration pendingReject() throws IOException {
+  public synchronized CheckpointStore.Recovery pendingReject() throws IOException {
     requireOpen();
-    return store.pending();
+    return store.pendingRestore();
   }
 
   /// Rejects the changes: puts the checkpoint's files back, deletes covered files created since,
@@ -826,6 +826,11 @@ public final class Proposal {
   /// @throws IllegalStateException if no proposal is open
   /// @throws IOException if a file cannot be written or deleted
   public synchronized Restoration reject() throws IOException {
+    return reject(pendingReject());
+  }
+
+  /// Rejects only the bytes and checkpoint shown in the confirmation.
+  public synchronized Restoration reject(CheckpointStore.Recovery confirmed) throws IOException {
     var checkpoint = requireOpen();
     if (reopenedAcceptance != null) {
       reopenedAcceptance = null;
@@ -834,8 +839,7 @@ public final class Proposal {
       write();
       return new Restoration(List.of(), List.of());
     }
-    store.saveProposed(store.pending());
-    var done = store.restore();
+    var done = store.reject(confirmed);
     store.keepTentative();
     open = false;
     manualCheckpoint = false;

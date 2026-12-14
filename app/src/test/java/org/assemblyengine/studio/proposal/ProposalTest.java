@@ -458,9 +458,9 @@ class ProposalTest {
     write("data/roads/curve.txt", "curve v2\n");
 
     var pending = proposal.pendingReject();
-    var done = proposal.reject();
+    var done = proposal.reject(pending);
 
-    assertEquals(pending, done, "the confirmation lists what the reject then does");
+    assertEquals(pending.plan(), done, "the confirmation lists what the reject then does");
     assertEquals(List.of("gate.ae", "plots/east.ae", "data/roads/curve.txt"), done.written());
     assertEquals(List.of("plots/west.ae"), done.deleted());
     assertEquals(before, read("gate.ae"));

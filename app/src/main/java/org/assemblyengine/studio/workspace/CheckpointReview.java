@@ -10,6 +10,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.Recovery;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
@@ -35,9 +36,7 @@ final class CheckpointReview {
 
   record FinishedTurn(Review review, DemoSite.Listing files, String message) {}
 
-  record FileDecision(Restoration restoration, Proposal.Acceptance acceptance) {}
-
-  record Rejected(Restoration restoration, DemoSite.Listing files) {}
+  record Restored(Restoration restoration, DemoSite.Listing files, long backup) {}
 
   private final DemoSite site;
   private final LanguageServer lsp;
@@ -150,18 +149,26 @@ final class CheckpointReview {
     return proposal.acceptForHistory(cellsPath().path());
   }
 
-  FileDecision decide(Proposal proposal, List<Review.FileDiff> scope, boolean keep, boolean all)
+  Proposal.Acceptance keepFiles(Proposal proposal, List<Review.FileDiff> scope, boolean all)
       throws IOException {
-    var restored = proposal.decide(scope, keep, all);
-    return new FileDecision(
-        restored, keep && !proposal.isOpen() ? proposal.keepAcceptedProposal() : null);
+    proposal.decide(scope, true, all);
+    return proposal.isOpen() ? null : proposal.keepAcceptedProposal();
   }
 
-  Rejected reject(Proposal proposal, Restoration confirmed) throws IOException {
-    // Confirmation covers the previewed restoration. The files can change while the dialog is open.
-    if (!proposal.pendingReject().equals(confirmed))
-      throw new IOException("The files to restore have changed. Review them again.");
-    return new Rejected(proposal.reject(), listFilesAfterRestore());
+  Restored rejectFiles(Proposal proposal, List<Review.FileDiff> scope, boolean all)
+      throws IOException {
+    var backup = proposal.nextNumber();
+    return new Restored(proposal.decide(scope, false, all), listFilesAfterRestore(), backup);
+  }
+
+  Restored reject(Proposal proposal, Recovery confirmed) throws IOException {
+    var backup = proposal.nextNumber();
+    return new Restored(proposal.reject(confirmed), listFilesAfterRestore(), backup);
+  }
+
+  Restored recover(Proposal proposal, Recovery confirmed) throws IOException {
+    var backup = proposal.recover(confirmed);
+    return new Restored(confirmed.plan(), listFilesAfterRestore(), backup);
   }
 
   private DemoSite.Listing listFilesAfterRestore() {

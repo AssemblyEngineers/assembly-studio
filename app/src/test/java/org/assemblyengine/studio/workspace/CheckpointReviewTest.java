@@ -38,6 +38,12 @@ class CheckpointReviewTest {
       assertEquals("added\n", Files.readString(added));
       assertTrue(proposal.savedCheckpoints().isEmpty());
 
+      var samePaths = proposal.pendingReject();
+      Files.writeString(design, "newer external save\n");
+      assertThrows(IOException.class, () -> checkpoints.reject(proposal, samePaths));
+      assertEquals("newer external save\n", Files.readString(design));
+      assertTrue(proposal.savedCheckpoints().isEmpty());
+
       var rejected = checkpoints.reject(proposal, proposal.pendingReject());
       assertEquals(List.of("bridge.ae"), rejected.restoration().written());
       assertEquals(List.of("ramp.ae"), rejected.restoration().deleted());

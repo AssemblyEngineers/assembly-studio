@@ -218,7 +218,7 @@ final class DocumentActions implements AutoCloseable {
     startBatch(new SaveRequest(afterSave, cancelled, Scope.ALL, null));
   }
 
-  void saveAllForClose(CloseSaveApproval approval, Runnable afterSave, Runnable cancelled) {
+  void saveAllForClose(TabRevisions approval, Runnable afterSave, Runnable cancelled) {
     startBatch(new SaveRequest(afterSave, cancelled, Scope.ALL, approval));
   }
 
@@ -237,7 +237,7 @@ final class DocumentActions implements AutoCloseable {
   }
 
   private record SaveRequest(
-      Runnable accepted, Runnable cancelled, Scope scope, CloseSaveApproval approval) {
+      Runnable accepted, Runnable cancelled, Scope scope, TabRevisions approval) {
     boolean batch() {
       return scope != Scope.ONE;
     }

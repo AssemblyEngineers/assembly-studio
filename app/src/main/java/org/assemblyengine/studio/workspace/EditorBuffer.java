@@ -22,6 +22,7 @@ final class EditorBuffer {
   private String cachedText;
   private String comparedWith;
   private boolean dirty;
+  private boolean removed;
 
   EditorBuffer(StudioDocument document, Supplier<String> source) {
     this.document = document;
@@ -37,6 +38,7 @@ final class EditorBuffer {
   void replaceDocument(StudioDocument replacement) {
     document = replacement;
     savedText = replacement.text();
+    removed = false;
   }
 
   void publishReload(StudioDocument.ReloadSnapshot staged) {
@@ -48,6 +50,15 @@ final class EditorBuffer {
   void publishCheckpoint(StudioDocument.ReloadSnapshot staged) {
     document.publishReload(staged);
     savedText = document.text();
+    removed = false;
+  }
+
+  /// A restore removed the file after the builder resumed editing. Even undoing that typing cannot
+  /// make the old saved text clean while the disk file is absent.
+  void removedDuringEdit() {
+    removed = true;
+    diskChange = null;
+    keptOver = null;
   }
 
   long editRevision() {
@@ -87,7 +98,7 @@ final class EditorBuffer {
       dirty = !text.equals(savedText);
       comparedWith = savedText;
     }
-    return dirty;
+    return removed || dirty;
   }
 
   String savedText() {
@@ -96,6 +107,7 @@ final class EditorBuffer {
 
   void saved(String snapshot) {
     savedText = snapshot;
+    removed = false;
     diskChange = null;
     keptOver = null;
   }
@@ -125,7 +137,8 @@ final class EditorBuffer {
   }
 
   boolean stillClean(long revision, String expectedText, String expectedSaved) {
-    return editRevision == revision
+    return !removed
+        && editRevision == revision
         && liveText().equals(expectedText)
         && savedText.equals(expectedSaved)
         && expectedText.equals(expectedSaved);
