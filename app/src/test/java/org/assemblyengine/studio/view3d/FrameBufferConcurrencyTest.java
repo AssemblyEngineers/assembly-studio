@@ -7,7 +7,6 @@ import static org.lwjgl.opengl.GL11C.glClear;
 import static org.lwjgl.opengl.GL11C.glClearColor;
 
 import java.awt.Color;
-import java.awt.image.BufferedImage;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -38,10 +37,12 @@ class FrameBufferConcurrencyTest {
     for (int pass = 0; pass < cycles; pass++) {
       try (var context = GlContext.create()) {
         var surface = new FrameBuffer();
+        var scene = new GlScene();
         try {
           for (int frame = 0; frame < 4; frame++) {
             surface.resize(321 + frame * 2, 251 + pass % 5);
             surface.bind();
+            if (frame == 0) scene.warmUp();
             glClearColor(channel == 0 ? 1 : 0, channel == 1 ? 1 : 0, channel == 2 ? 1 : 0, 1);
             glClear(GL_COLOR_BUFFER_BIT);
             if (frame == 0 && pass == 0) gate.await(10, TimeUnit.SECONDS);
@@ -49,10 +50,9 @@ class FrameBufferConcurrencyTest {
             // Each preview takes a turn checking the pixels. The others close with reads pending.
             if (frame < 3 || pass % gate.getParties() != channel) continue;
             GL11C.glFinish();
-            var image =
-                new BufferedImage(surface.width(), surface.height(), BufferedImage.TYPE_INT_RGB);
             var ready = surface.newest();
             assertNotNull(ready, context::description);
+            var image = ready.newImage();
             surface.copy(ready, image);
             int expected =
                 java.util.List.of(Color.RED, Color.GREEN, Color.BLUE).get(channel).getRGB();
@@ -64,6 +64,7 @@ class FrameBufferConcurrencyTest {
           }
         } finally {
           surface.release();
+          scene.release();
         }
       }
     }

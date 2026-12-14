@@ -5,8 +5,7 @@ import static org.lwjgl.opengl.GL11C.GL_RGBA;
 import static org.lwjgl.opengl.GL11C.GL_RGBA8;
 import static org.lwjgl.opengl.GL11C.GL_TEXTURE_2D;
 import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_BYTE;
-import static org.lwjgl.opengl.GL12C.GL_BGRA;
-import static org.lwjgl.opengl.GL12C.GL_UNSIGNED_INT_8_8_8_8_REV;
+import static org.lwjgl.opengl.GL11C.glFinish;
 import static org.lwjgl.opengl.GL30C.GL_COLOR_ATTACHMENT0;
 import static org.lwjgl.opengl.GL30C.GL_DEPTH_ATTACHMENT;
 import static org.lwjgl.opengl.GL30C.GL_DEPTH_COMPONENT24;
@@ -91,6 +90,12 @@ final class FrameBuffer {
       return height;
     }
 
+    /// RGBA bytes read as little-endian integers have red in the low byte. The image ignores the
+    /// alpha byte, so each row can be copied unchanged.
+    BufferedImage newImage() {
+      return new BufferedImage(width, height, BufferedImage.TYPE_INT_BGR);
+    }
+
     /// Whether the scene had nothing to draw.
     boolean empty() {
       return empty;
@@ -172,8 +177,9 @@ final class FrameBuffer {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, buffers[slot]);
     glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    // Blue first, in the byte order of a little-endian int, is the layout of a TYPE_INT_RGB image.
-    glReadPixels(0, 0, width, height, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, 0L);
+    // Match the RGBA8 attachment. Requesting BGRA here invokes a macOS driver conversion
+    // that can crash when multiple previews resize or close at once.
+    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     long fence = GL32C.glFenceSync(GL32C.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     // The fence is only reached once the commands before it are on their way to the GPU.
@@ -213,15 +219,15 @@ final class FrameBuffer {
     return done;
   }
 
-  /// Copies the frame [#newest] returned into the image, which must be its size, and frees its
-  /// slot. GL rows run from the bottom, so they are written bottom to top.
+  /// Copies the frame [#newest] returned into an image from [Readback#newImage] of the same size,
+  /// and frees its slot. GL rows run from the bottom, so they are written bottom to top.
   void copy(Readback frame, BufferedImage image) {
     inFlight.removeFirst();
     glBindBuffer(GL_PIXEL_PACK_BUFFER, buffers[frame.slot]);
     var mapped =
         glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, 4L * frame.width * frame.height, GL_MAP_READ_BIT);
     if (mapped != null) {
-      var pixels = mapped.order(ByteOrder.nativeOrder()).asIntBuffer();
+      var pixels = mapped.order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
       int[] target = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
       for (int row = 0; row < frame.height; row++) {
         pixels.position((frame.height - 1 - row) * frame.width);
@@ -236,7 +242,9 @@ final class FrameBuffer {
 
   /// Deletes the GL objects and frees the readback memory.
   void release() {
-    // Frames still in flight are of a surface that is gone, and are not delivered.
+    // A resize can replace the surface while both sides of a transfer are still in use.
+    // Drain those reads before deleting the buffers, outside the normal frame loop.
+    if (pending()) glFinish();
     for (var frame : inFlight) GL32C.glDeleteSync(frame.fence);
     inFlight.clear();
     if (framebuffer != 0) {

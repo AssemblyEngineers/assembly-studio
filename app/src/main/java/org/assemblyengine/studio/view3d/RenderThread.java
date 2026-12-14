@@ -120,7 +120,7 @@ final class RenderThread implements AutoCloseable {
     private BufferedImage image;
     private boolean empty;
 
-    /// The pixels, a `TYPE_INT_RGB` image.
+    /// The rendered pixels, valid until the frame is returned.
     BufferedImage image() {
       return image;
     }
@@ -420,7 +420,7 @@ final class RenderThread implements AutoCloseable {
     if (frame.image == null
         || frame.image.getWidth() != done.width()
         || frame.image.getHeight() != done.height()) {
-      frame.image = new BufferedImage(done.width(), done.height(), BufferedImage.TYPE_INT_RGB);
+      frame.image = done.newImage();
     }
     long copyBegun = System.nanoTime();
     frameBuffer.copy(done, frame.image);
