@@ -8,8 +8,10 @@ checkstyle {
 
 // One report also covers included builds and fixture components without compiling them.
 def sourceRoots = allprojects.collect { it.file('src') }
-sourceRoots.addAll(['build-logic/src', 'gate-checks/src', 'fixtures', 'conformance',
-                    'tools', 'tests'].collect { file(it) })
+sourceRoots.addAll(['build-logic/src', 'gate-checks/src', 'fixtures', 'conformance', 'tools']
+        .collect { file(it) })
+// Nested test projects contribute their own src roots above. Omit their build directories.
+sourceRoots.add(fileTree('tests') { include '*.java' })
 
 def javaQuality = tasks.register('javaQuality', Checkstyle) {
     group = 'verification'
