@@ -25,13 +25,13 @@ final class ApplyDryRunPanel extends LocalCommandPanel {
       StudioPreferences preferences,
       LocalCommandRuns owner,
       WorkspaceEngine engines,
-      CommandDefaults defaults) {
+      CommandForm.Selection selection) {
     return showDialog(
         parent,
         "Apply dry run",
         withEngine(
             withOwner(
-                withDefaults(new ApplyDryRunPanel(site, preferences, () -> {}), defaults), owner),
+                withSelection(new ApplyDryRunPanel(site, preferences, () -> {}), selection), owner),
             engines));
   }
 
@@ -74,7 +74,7 @@ final class ApplyDryRunPanel extends LocalCommandPanel {
     configuration = newField("applyDryRunConfiguration");
     server = newField("applyDryRunServer");
     serverFields(form, configuration, server);
-    plan = choiceField(form, "Plan", "applyDryRunPlan");
+    plan = targetField(form, "Plan", "applyDryRunPlan");
   }
 
   @Override
@@ -90,6 +90,12 @@ final class ApplyDryRunPanel extends LocalCommandPanel {
   protected String inputProblem() {
     if (plan == null || !plan.getText().isBlank()) return null;
     return noPlans ? CommandDefaults.NO_PLAN : "Choose a saved plan.";
+  }
+
+  @Override
+  protected LocalCommandRuns.Entry submit(java.util.List<Invocation> frozen) {
+    var selected = selectedArtifact();
+    return submit(frozen, () -> CommandForm.DRY_RUN.recheck(selected));
   }
 
   @Override

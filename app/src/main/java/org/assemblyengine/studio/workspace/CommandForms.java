@@ -136,10 +136,10 @@ final class CommandForms implements AutoCloseable {
         switch (form) {
           case PLAN -> PlanGenerationPanel.show(workspace, root, runs, engines, defaults);
           case RENDER -> RenderAllPanel.show(workspace, root, runs, engines, selection);
-          case NOTE -> ReceiptNotePanel.show(workspace, root, runs, engines, defaults);
+          case NOTE -> ReceiptNotePanel.show(workspace, root, runs, engines, selection);
           case CHECK -> CheckEvidencePanel.show(workspace, root, runs, engines, selection);
           case DRY_RUN ->
-              ApplyDryRunPanel.show(workspace, root, preferences, runs, engines, defaults);
+              ApplyDryRunPanel.show(workspace, root, preferences, runs, engines, selection);
           case FETCH ->
               FetchWorldPanel.show(
                   workspace, root, preferences, runs, workspace.siteMemory(), engines, defaults);

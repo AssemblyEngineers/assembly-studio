@@ -36,6 +36,17 @@ enum CommandForm {
     };
   }
 
+  /// Read under the site lease, immediately before the worker starts the frozen command. Only a
+  /// deliberate new choice may replace the version passed in by another surface.
+  String recheck(CommandTarget target) {
+    if (target.version() == null) return null;
+    var current =
+        usesPlan()
+            ? PlanInspection.inspect(target.site(), target.id()).version()
+            : ReceiptInspection.inspect(target.site(), target.id()).version();
+    return target.changed(current) ? selectionChangedReason() : null;
+  }
+
   String selectionChangedReason() {
     return usesPlan()
         ? "This plan changed. Choose it again or choose another plan."

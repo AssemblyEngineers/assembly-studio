@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
+import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
@@ -67,6 +68,62 @@ class CommandSelectionTest {
     executable = Files.writeString(root.resolve("ae"), "engine fixture");
     assertTrue(executable.toFile().setExecutable(true));
     engines = WorkspaceEngine.fixed(new Engine(executable));
+  }
+
+  private static final class CountingRun implements ReceiptNotePanel.Run, ApplyDryRunPanel.Run {
+    private final AtomicInteger calls = new AtomicInteger();
+
+    @Override
+    public CommandReport run(Invocation invocation) {
+      assertFalse(SwingUtilities.isEventDispatchThread());
+      calls.incrementAndGet();
+      return new CommandReport("Finished", "", "");
+    }
+
+    @Override
+    public void cancel() {}
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = CommandForm.class,
+      names = {"NOTE", "DRY_RUN"})
+  void aReplacedPlanCannotBeNotedOrSentToADryRun(CommandForm form) throws Exception {
+    var manifest = savePlan();
+    var image = ".ae/plans/" + PLAN + "/renders/iso.change.png";
+    Files.createDirectories(site.resolve(image).getParent());
+    Files.writeString(site.resolve(image), "render from the selected plan");
+    var selection = inspect(form, PLAN, defaults().renders(Map.of(PLAN, List.of(image))).build());
+    var owner = new LocalCommandRuns();
+    var adapter = new CountingRun();
+    String operation = form == CommandForm.NOTE ? "receiptNote" : "applyDryRun";
+    var panel =
+        onEdt(() -> {
+          LocalCommandPanel commands =
+              form == CommandForm.NOTE
+                  ? new ReceiptNotePanel(site, () -> adapter, () -> {})
+                  : new ApplyDryRunPanel(site, () -> adapter, () -> {}, 6000);
+          LocalCommandPanel.withOwner(commands, owner);
+          LocalCommandPanel.withEngine(commands, engines);
+          commands.applySelection(selection);
+          if (form == CommandForm.NOTE) {
+            named(commands, "receiptNoteRememberBy", JCheckBox.class).setSelected(false);
+            named(commands, "receiptNoteAvailableRenders", JList.class).setSelectedIndex(0);
+          }
+          return commands;
+        });
+    try {
+      var start = onEdt(() -> button(panel, operation + "Run"));
+      awaitEnabled(start);
+      replaceManifest(manifest);
+      SwingUtilities.invokeAndWait(() -> start.doClick(0));
+      var entry = owner.history(site, operation).getFirst();
+      awaitCompletion(entry);
+      assertEquals(0, adapter.calls.get(), entry.resultText());
+      assertTrue(entry.resultText().contains("plan changed"), entry.resultText());
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
   }
 
   @Test

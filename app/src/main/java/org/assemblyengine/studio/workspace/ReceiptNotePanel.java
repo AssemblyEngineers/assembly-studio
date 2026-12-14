@@ -36,12 +36,12 @@ final class ReceiptNotePanel extends LocalCommandPanel {
       Path site,
       LocalCommandRuns owner,
       WorkspaceEngine engines,
-      CommandDefaults defaults) {
+      CommandForm.Selection selection) {
     return showDialog(
         parent,
         "Note inspected renders",
         withEngine(
-            withOwner(withDefaults(new ReceiptNotePanel(site, () -> {}), defaults), owner),
+            withOwner(withSelection(new ReceiptNotePanel(site, () -> {}), selection), owner),
             engines));
   }
 
@@ -83,7 +83,7 @@ final class ReceiptNotePanel extends LocalCommandPanel {
 
   @Override
   protected void addFields(FormLayout.Form form) {
-    plan = choiceField(form, "Plan", "receiptNotePlan");
+    plan = targetField(form, "Plan", "receiptNotePlan");
     by = choiceField(form, "By", "receiptNoteBy");
     rollback = new JCheckBox("Note renders for roll back");
     rollback.setName("receiptNoteRollback");
@@ -254,7 +254,8 @@ final class ReceiptNotePanel extends LocalCommandPanel {
             "Could not remember your name. Turn off Remember my name to continue.");
       }
     }
-    return super.submit(frozen);
+    var selected = selectedArtifact();
+    return submit(frozen, () -> CommandForm.NOTE.recheck(selected));
   }
 
   @Override

@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.function.Supplier;
 import javax.swing.JDialog;
 import javax.swing.JTextField;
-import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.cli.CheckEvidence;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
@@ -105,14 +104,6 @@ final class CheckEvidencePanel extends LocalCommandPanel {
   @Override
   protected LocalCommandRuns.Entry submit(List<Invocation> frozen) {
     var selected = selectedArtifact();
-    if (selected.version() == null) return super.submit(frozen);
-    return submit(
-        frozen,
-        () -> {
-          var current = ReceiptInspection.inspect(selected.site(), selected.id());
-          return selected.changed(current.version())
-              ? CommandForm.CHECK.selectionChangedReason()
-              : null;
-        });
+    return submit(frozen, () -> CommandForm.CHECK.recheck(selected));
   }
 }
