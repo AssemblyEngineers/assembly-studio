@@ -122,14 +122,21 @@ final class CheckpointReview {
     return found.note();
   }
 
-  ProposalController.AgentTurn prepareTurn(Proposal proposal)
-      throws IOException, InterruptedException {
-    if (proposal.isOpen())
-      return new ProposalController.AgentTurn(proposal.checkpoint().orElseThrow().id(), false);
+  /// Loading optional geometry can involve a slow engine request. Until it returns, quitting can
+  /// retire the request without creating a checkpoint or sending a prompt.
+  ProposalWork.Operation<ProposalController.AgentTurn> prepareTurn(Proposal proposal)
+      throws InterruptedException {
+    if (proposal.isOpen()) {
+      var existing =
+          new ProposalController.AgentTurn(proposal.checkpoint().orElseThrow().id(), false);
+      return () -> existing;
+    }
     var found = cellsPath();
-    var made = proposal.startAgentTurn(found.path());
-    keptCells(made.id(), found);
-    return new ProposalController.AgentTurn(made.id(), true);
+    return () -> {
+      var made = proposal.startAgentTurn(found.path());
+      keptCells(made.id(), found);
+      return new ProposalController.AgentTurn(made.id(), true);
+    };
   }
 
   FinishedTurn finishTurn(Proposal proposal, ProposalController.AgentTurn turn)

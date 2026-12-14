@@ -80,6 +80,10 @@ public final class FormatSession {
           new Admission(null, "Wait for site and file operations or formatting to finish."));
       return;
     }
+    if (editors.stream().anyMatch(EditorPanel::diskOwnedElsewhere)) {
+      completed.accept(new Admission(null, "Wait for the agent to finish before formatting."));
+      return;
+    }
     if (editors.stream().anyMatch(EditorPanel::dirty)) {
       completed.accept(
           new Admission(

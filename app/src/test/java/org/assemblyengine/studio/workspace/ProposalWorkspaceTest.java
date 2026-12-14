@@ -409,11 +409,17 @@ class ProposalWorkspaceTest {
   void closingTheControllerCompletesPendingPreparationExceptionally() throws Exception {
     var entered = new CountDownLatch(1);
     var release = new CountDownLatch(1);
+    var interrupted = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() ->
         view.proposals()
             .cellsForTest(() -> {
               entered.countDown();
-              release.await();
+              try {
+                release.await();
+              } catch (InterruptedException stopped) {
+                interrupted.countDown();
+                throw stopped;
+              }
               return BEFORE_CELLS;
             }));
     var prepared = ui(() -> view.proposals().prepareAgentTurn());
@@ -422,11 +428,12 @@ class ProposalWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> view.proposals().close());
       assertThrows(ExecutionException.class, () -> prepared.get(20, TimeUnit.SECONDS));
       assertNotNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
-      assertTrue(ui(() -> view.editorPanel().writes().pending()));
+      assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+      assertFalse(ui(() -> view.editorPanel().writes().pending()));
+      assertFalse(ui(() -> view.proposals().isOpen()));
     } finally {
       release.countDown();
     }
-    until(() -> ui(() -> !view.editorPanel().writes().pending()));
   }
 
   @Test
@@ -449,9 +456,11 @@ class ProposalWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> view.proposals().close());
       assertThrows(ExecutionException.class, () -> finished.get(20, TimeUnit.SECONDS));
       assertEquals("changed before closing\n", read("gate.ae"));
+      assertTrue(ui(() -> view.editorPanel().writes().pending()));
     } finally {
       release.countDown();
     }
+    until(() -> ui(() -> !view.editorPanel().writes().pending()));
   }
 
   @Test

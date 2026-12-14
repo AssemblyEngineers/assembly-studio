@@ -109,6 +109,57 @@ class ProposalWorkTest {
     }
   }
 
+  @Test
+  void closingBeforeTheReadIsPublishedNeverReservesOrWritesACheckpoint() throws Exception {
+    BlockingQueue<Runnable> events = new LinkedBlockingQueue<>();
+    var attempts = new ArrayList<String>();
+    Runnable deliver;
+    try (var work = new ProposalWork(events::add)) {
+      work.prepareWrite(
+          () -> () -> attempts.add("write"),
+          admitted -> attempts.add("reserve"),
+          () -> assertTrue(work.busy()),
+          (value, failure) -> attempts.add("publish"));
+      deliver = next(events);
+      assertTrue(work.busy());
+    }
+    deliver.run();
+    assertTrue(attempts.isEmpty());
+  }
+
+  @Test
+  void anAdmittedWriteFinishesEvenAfterDisposal() throws Exception {
+    BlockingQueue<Runnable> events = new LinkedBlockingQueue<>();
+    var writing = new CompletableFuture<Void>();
+    var release = new java.util.concurrent.CountDownLatch(1);
+    var committed = new CompletableFuture<Boolean>();
+    try (var work = new ProposalWork(events::add)) {
+      work.prepareWrite(
+          () ->
+              () -> {
+                writing.complete(null);
+                try {
+                  return committed.complete(release.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException interrupted) {
+                  committed.completeExceptionally(interrupted);
+                  throw interrupted;
+                }
+              },
+          admitted -> admitted.accept(null),
+          () -> {},
+          (value, failure) -> {
+            throw new AssertionError("The window is closed.");
+          });
+      next(events).run();
+      writing.get(5, TimeUnit.SECONDS);
+      assertTrue(work.busy());
+    } finally {
+      release.countDown();
+    }
+    assertTrue(committed.get(5, TimeUnit.SECONDS));
+    next(events).run();
+  }
+
   private static Runnable next(BlockingQueue<Runnable> events) throws InterruptedException {
     var event = events.poll(5, TimeUnit.SECONDS);
     assertNotNull(event, "the worker posts a completion");

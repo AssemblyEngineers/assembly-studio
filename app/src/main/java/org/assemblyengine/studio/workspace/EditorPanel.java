@@ -426,8 +426,8 @@ final class EditorPanel extends ToolWindow {
     placeChanged = listener;
   }
 
-  /// Says while a change to the site's files on disk is reported elsewhere, as an agent turn's are
-  /// by Review: a tab with edits then takes the change as known and shows no banner for it.
+  // Review already reports an agent turn's writes against the builder's edits.
+  private java.util.function.BooleanSupplier diskOwnedElsewhere = () -> false;
   private Runnable siteWritten = () -> {};
 
   /// Sets what is told, on the event thread, each time this editor has written files of the site
@@ -438,7 +438,11 @@ final class EditorPanel extends ToolWindow {
   }
 
   void diskOwnedElsewhere(java.util.function.BooleanSupplier owned) {
-    fileOperations.diskOwnedElsewhere(owned);
+    diskOwnedElsewhere = owned;
+  }
+
+  boolean diskOwnedElsewhere() {
+    return diskOwnedElsewhere.getAsBoolean();
   }
 
   // Another program may write a file while Studio is in the background without the watcher

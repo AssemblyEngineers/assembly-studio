@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -820,19 +821,24 @@ final class ProposalController implements AutoCloseable {
     if (why != null) return CompletableFuture.failedFuture(new IllegalStateException(why));
     agent.reserve();
     var boundaries = editor.historyBoundaries();
-    return agentBackground(
-            () -> checkpoints.prepareTurn(proposal),
+    var prepared = agent.<AgentTurn>begin();
+    work.prepareWrite(
+        () -> checkpoints.prepareTurn(proposal),
+        editor::reserveSiteWrite,
+        this::agentStepStarted,
+        agentResult(
+            prepared,
             turn -> {
               agent.prepared(turn);
               if (turn.created()) history.markDraft(turn.checkpoint(), boundaries);
             },
-            false)
-        .thenCompose(turn ->
-            turn.created()
-                ? addresses
-                    .captureWhenCurrent(turn.checkpoint(), () -> !editor.dirty())
-                    .thenApply(ignored -> turn)
-                : CompletableFuture.completedFuture(turn));
+            false));
+    return prepared.thenCompose(turn ->
+        turn.created()
+            ? addresses
+                .captureWhenCurrent(turn.checkpoint(), () -> !editor.dirty())
+                .thenApply(ignored -> turn)
+            : CompletableFuture.completedFuture(turn));
   }
 
   /// Inspects the disk even when the prompt failed or was cancelled. A changed proposal is ready
@@ -848,11 +854,13 @@ final class ProposalController implements AutoCloseable {
     if (!agent.canFinish(turn))
       return CompletableFuture.failedFuture(
           new IllegalStateException("This agent turn does not own the proposal checkpoint."));
-    return agentBackground(
-            () -> checkpoints.finishTurn(proposal, turn),
-            finished -> publishFinishedTurn(turn, finished, openComparison),
-            true)
-        .thenApply(CheckpointReview.FinishedTurn::message);
+    var result = agent.<CheckpointReview.FinishedTurn>begin();
+    work.step(
+        () -> checkpoints.finishTurn(proposal, turn),
+        editor::reserveSiteWrite,
+        this::agentStepStarted,
+        agentResult(result, finished -> publishFinishedTurn(turn, finished, openComparison), true));
+    return result.thenApply(CheckpointReview.FinishedTurn::message);
   }
 
   private void publishFinishedTurn(
@@ -939,28 +947,24 @@ final class ProposalController implements AutoCloseable {
     handoff = Objects.requireNonNull(next);
   }
 
-  private <T> CompletableFuture<T> agentBackground(
-      ProposalWork.Operation<T> operation, Consumer<T> done, boolean finishing) {
-    var future = agent.<T>begin();
-    work.step(
-        operation,
-        editor::reserveSiteWrite,
-        () -> {
-          refreshTimer.stop();
-          present(pane::refreshActions);
-          present(links::changed);
-        },
-        (value, problem) -> {
-          if (closed || !agent.finished(future, finishing || problem != null)) return;
-          // A completed checkpoint is not an agent failure if its presentation fails.
-          if (problem == null) present(() -> done.accept(value));
-          present(pane::refreshActions);
-          present(links::changed);
-          scheduleWaitingJob();
-          if (problem == null) future.complete(value);
-          else future.completeExceptionally(problem);
-        });
-    return future;
+  private void agentStepStarted() {
+    refreshTimer.stop();
+    present(pane::refreshActions);
+    present(links::changed);
+  }
+
+  private <T> BiConsumer<T, Throwable> agentResult(
+      CompletableFuture<T> future, Consumer<T> done, boolean finishing) {
+    return (value, problem) -> {
+      if (closed || !agent.finished(future, finishing || problem != null)) return;
+      // A completed checkpoint is not an agent failure if its presentation fails.
+      if (problem == null) present(() -> done.accept(value));
+      present(pane::refreshActions);
+      present(links::changed);
+      scheduleWaitingJob();
+      if (problem == null) future.complete(value);
+      else future.completeExceptionally(problem);
+    };
   }
 
   private static void present(Runnable update) {

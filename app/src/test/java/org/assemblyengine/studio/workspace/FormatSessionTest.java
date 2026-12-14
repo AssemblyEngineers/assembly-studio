@@ -113,6 +113,30 @@ class FormatSessionTest {
   }
 
   @Test
+  void anAgentPreparingItsCheckpointKeepsFormattingOutWithoutPreventingQuit() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "original");
+    var ownership = new SiteCommandOwnership();
+    var operations = new SessionOperations();
+    var session = new FormatSession(ownership, operations);
+    var editor = open(session, operations, site);
+    try {
+      SwingUtilities.invokeAndWait(() -> editor.diskOwnedElsewhere(() -> true));
+      var refused = reserve(session, site);
+      assertNull(refused.reservation());
+      assertTrue(refused.refusal().contains("agent"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(operations.pending());
+        assertFalse(operations.formatLocked());
+        assertTrue(area(editor).isEditable());
+      });
+      assertTrue(ownership.prepareQuit());
+    } finally {
+      SwingUtilities.invokeAndWait(editor::dispose);
+    }
+  }
+
+  @Test
   void pendingAndDirtyWorkRefuseAndResolverFailureUnlocks() throws Exception {
     var site = Files.createDirectory(root.resolve("site"));
     Files.writeString(site.resolve("site.ae"), "original");

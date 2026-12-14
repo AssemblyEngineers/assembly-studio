@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -25,6 +26,7 @@ final class ProposalWork implements AutoCloseable {
   private final ExecutorService worker;
   private final Executor publish;
 
+  private Future<?> preparation;
   private boolean reading;
   private Runnable pendingRefresh;
   private long revision;
@@ -80,6 +82,32 @@ final class ProposalWork implements AutoCloseable {
     step(operation, null, started, completed);
   }
 
+  /// Discard a pending read on close. Only the publishing thread can accept its continuation as a
+  /// site write, and disposal cannot interrupt a write once accepted.
+  <T> void prepareWrite(
+      Operation<Operation<T>> prepare,
+      Reservation reservation,
+      Runnable started,
+      BiConsumer<T, Throwable> completed) {
+    if (!startStep(started)) return;
+    try {
+      BiConsumer<Operation<T>, Throwable> prepared =
+          (write, failure) -> {
+            preparation = null;
+            if (failure == null) {
+              reservation.acquire(token -> runStep(write, token, completed));
+            } else {
+              busy = false;
+              completed.accept(null, failure);
+            }
+          };
+      preparation = worker.submit(() -> run(prepare, null, prepared));
+    } catch (RejectedExecutionException refused) {
+      busy = false;
+      completed.accept(null, refused);
+    }
+  }
+
   /// A checkpoint owns its site reservation until the worker returns and the UI has either
   /// reconciled the result or transferred the remaining work to the editor's tracked file queue.
   <T> void step(
@@ -87,13 +115,23 @@ final class ProposalWork implements AutoCloseable {
       Reservation reservation,
       Runnable started,
       BiConsumer<T, Throwable> completed) {
-    if (closed) return;
+    if (!startStep(started)) return;
+    try {
+      if (reservation == null) runStep(operation, null, completed);
+      else reservation.acquire(write -> runStep(operation, write, completed));
+    } catch (RuntimeException failure) {
+      busy = false;
+      throw failure;
+    }
+  }
+
+  private boolean startStep(Runnable started) {
+    if (closed) return false;
     busy = true;
     retireRefresh();
     try {
       started.run();
-      if (reservation == null) runStep(operation, null, completed);
-      else reservation.acquire(write -> runStep(operation, write, completed));
+      return !closed;
     } catch (RuntimeException failure) {
       busy = false;
       throw failure;
@@ -165,6 +203,8 @@ final class ProposalWork implements AutoCloseable {
     closed = true;
     busy = false;
     retireRefresh();
+    if (preparation != null) preparation.cancel(true);
+    preparation = null;
     // The job may already have moved some of the checkpoint files. Let it finish and retire only
     // its presentation, so even a forced disposal cannot interrupt an accepted restore.
     worker.shutdown();

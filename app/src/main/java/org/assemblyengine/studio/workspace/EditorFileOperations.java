@@ -9,7 +9,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.BiConsumer;
-import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
@@ -35,8 +34,6 @@ final class EditorFileOperations {
   private Consumer<Runnable> saveDelivery = SwingUtilities::invokeLater;
   private Consumer<Runnable> reloadDelivery = SwingUtilities::invokeLater;
   private BiConsumer<Path, String> externalReload = (file, text) -> {};
-  // Review already reports an agent turn's writes against the builder's edits.
-  private BooleanSupplier diskOwnedElsewhere = () -> false;
   private DiskRequest pendingDisk;
   private boolean readingDisk;
   private DiskWait diskWait;
@@ -64,10 +61,6 @@ final class EditorFileOperations {
 
   void onExternalReload(BiConsumer<Path, String> listener) {
     externalReload = listener;
-  }
-
-  void diskOwnedElsewhere(BooleanSupplier owned) {
-    diskOwnedElsewhere = owned;
   }
 
   record OpenResult(StudioDocument document, IOException error) {}
@@ -517,7 +510,7 @@ final class EditorFileOperations {
       externalReload.accept(tab.editor.file(), disk.text());
       return DiskCheck.RELOADED;
     }
-    if (diskOwnedElsewhere.getAsBoolean()) tab.buffer.keepOver(disk.text());
+    if (editor.diskOwnedElsewhere()) tab.buffer.keepOver(disk.text());
     if (tab.buffer.keptOver(disk.text())) {
       showDiskChange(tab, null);
       return DiskCheck.SAME;
