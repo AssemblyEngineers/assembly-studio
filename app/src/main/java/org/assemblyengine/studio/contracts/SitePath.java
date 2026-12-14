@@ -108,7 +108,7 @@ public final class SitePath {
     var data = observeDirectory(root, dataPath);
     if (data == null || relative.getNameCount() < 2) return;
     var child = relative.getName(1).toString();
-    if (child.equals("solved") || child.equals("stores")) {
+    if (reservedDataFolder(child)) {
       checkSpelling(root, root.resolve("data"), child);
       verifyDirectory(data, dataPath);
     }
@@ -158,38 +158,66 @@ public final class SitePath {
 
   private static Observation observe(Path root, Path relative, boolean checkDirectories)
       throws IOException {
+    requireRelative(relative);
+    if (caseVariant(relative)) return null;
+    var entries = new ArrayList<BasicFileAttributes>(relative.getNameCount() + 1);
+    var owner = attributes(root, root, true, checkDirectories);
+    if (owner == null || !owner.isDirectory()) throw unsafe(relative);
+    if (checkDirectories) readableDirectory(root, root);
+    entries.add(owner);
+    if (relative.toString().isEmpty()) return new Observation(root, relative, entries);
+    Path parent = root;
+    for (int index = 0; index < relative.getNameCount(); index++) {
+      var name = relative.getName(index).toString();
+      boolean reserved = reservedDirectory(relative, index, name);
+      // A lookup can resolve a wrong-case alias on some volumes. Require the exact listed name.
+      if (reserved && !containsExact(root, parent, name, checkDirectories)) return null;
+      // The path supplies names, while the site root supplies the filesystem.
+      var entry = parent.resolve(name);
+      boolean directory = reserved || index < relative.getNameCount() - 1;
+      var seen = observeEntry(root, relative, entry, reserved, directory, checkDirectories);
+      if (seen == null) return null;
+      entries.add(seen);
+      parent = entry;
+    }
+    return new Observation(root, relative, entries);
+  }
+
+  private static void requireRelative(Path relative) throws IOException {
     if (relative.isAbsolute()
         || !relative.normalize().equals(relative)
         || relative.startsWith(".."))
       throw new IOException("Path is outside the site: " + relative);
-    if (caseVariant(relative)) return null;
-    var entries = new ArrayList<BasicFileAttributes>(relative.getNameCount() + 1);
-    Path entry = root;
-    var owner = attributes(root, entry, true, checkDirectories);
-    if (owner == null || !owner.isDirectory()) throw unsafe(relative);
-    if (checkDirectories) readableDirectory(root, entry);
-    entries.add(owner);
-    if (relative.toString().isEmpty()) return new Observation(root, relative, entries);
-    for (int i = 0; i < relative.getNameCount(); i++) {
-      var name = relative.getName(i).toString();
-      boolean reserved =
-          (i == 0 && name.equals("data"))
-              || (i == 1
-                  && relative.getName(0).toString().equals("data")
-                  && (name.equals("solved") || name.equals("stores")));
-      if (reserved && !containsExact(root, entry, name, checkDirectories)) return null;
-      entry = entry.resolve(name);
-      boolean directory = reserved || i < relative.getNameCount() - 1;
-      var seen = attributes(root, entry, directory, checkDirectories);
-      if (seen == null) {
-        if (reserved) throw unsafe(relative);
-        return null;
-      }
-      if (seen.isSymbolicLink() || (directory && !seen.isDirectory())) throw unsafe(relative);
-      if (checkDirectories && seen.isDirectory()) readableDirectory(root, entry);
-      entries.add(seen);
+  }
+
+  private static BasicFileAttributes observeEntry(
+      Path root,
+      Path relative,
+      Path entry,
+      boolean listed,
+      boolean directory,
+      boolean checkDirectories)
+      throws IOException {
+    var seen = attributes(root, entry, directory, checkDirectories);
+    if (seen == null) {
+      // A reserved folder that was listed and then disappeared changed during the walk.
+      if (listed) throw unsafe(relative);
+      return null;
     }
-    return new Observation(root, relative, entries);
+    if (seen.isSymbolicLink() || (directory && !seen.isDirectory())) throw unsafe(relative);
+    if (checkDirectories && seen.isDirectory()) readableDirectory(root, entry);
+    return seen;
+  }
+
+  private static boolean reservedDirectory(Path relative, int index, String name) {
+    return (index == 0 && name.equals("data"))
+        || (index == 1
+            && relative.getName(0).toString().equals("data")
+            && reservedDataFolder(name));
+  }
+
+  private static boolean reservedDataFolder(String name) {
+    return name.equals("solved") || name.equals("stores");
   }
 
   private static void readableDirectory(Path root, Path directory) throws IOException {

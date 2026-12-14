@@ -258,7 +258,7 @@ final class DesignHistory {
       }
       var expected = step.expectedSaved.get(file);
       var actual = closedSaved.get(file);
-      if (expected == null || actual == null || expected.equals(actual)) continue;
+      if (!laterSavedText(expected, actual)) continue;
       if (discard != null) return null;
       discard = new Discard(file, actual);
     }
@@ -277,35 +277,38 @@ final class DesignHistory {
     if (unavailable != null) return unavailable;
     if (step.textOnly) return null;
     for (var file : step.files) {
-      var editor = open.apply(file);
-      var expected = step.expectedSaved.get(file);
-      var actual = editor == null ? closedSaved.get(file) : savedText.apply(file);
-      if (expected != null && actual != null && !expected.equals(actual)) {
-        if (discard != null && file.equals(discard.file())) continue;
-        return action(step, redo)
-            + " would replace later saved text in "
-            + file
-            + ". Your changes are kept.";
-      }
-      var bundled = step.bundledTyping.get(file);
-      if (editor == null && bundled != null)
-        return "Open "
-            + file
-            + " to "
-            + (redo ? "redo " : "undo ")
-            + step.name
-            + " with its typing.";
-      if (editor == null) continue;
-      if (redo ? editor.linkedEdit(true) == step : editor.typingAboveHistoryStep(step) >= 0)
-        continue;
-      return action(step, redo)
-          + " needs "
-          + file
-          + " as it was "
-          + (redo ? "before" : "after")
-          + " the edit. Your later changes are kept.";
+      var blocker = fileBlocker(step, redo, file, discard);
+      if (blocker != null) return blocker;
     }
     return null;
+  }
+
+  private String fileBlocker(Step step, boolean redo, Path file, Discard discard) {
+    var editor = open.apply(file);
+    var actual = editor == null ? closedSaved.get(file) : savedText.apply(file);
+    if (laterSavedText(step.expectedSaved.get(file), actual)) {
+      if (discard != null && file.equals(discard.file())) return null;
+      return action(step, redo)
+          + " would replace later saved text in "
+          + file
+          + ". Your changes are kept.";
+    }
+    if (editor == null) {
+      if (!step.bundledTyping.containsKey(file)) return null;
+      return "Open " + file + " to " + (redo ? "redo " : "undo ") + step.name + " with its typing.";
+    }
+    if (redo ? editor.linkedEdit(true) == step : editor.typingAboveHistoryStep(step) >= 0)
+      return null;
+    return action(step, redo)
+        + " needs "
+        + file
+        + " as it was "
+        + (redo ? "before" : "after")
+        + " the edit. Your later changes are kept.";
+  }
+
+  private static boolean laterSavedText(String expected, String actual) {
+    return expected != null && actual != null && !expected.equals(actual);
   }
 
   private static String action(Step step, boolean redo) {
@@ -369,52 +372,65 @@ final class DesignHistory {
       CompletableFuture<Optional<String>> result) {
     replaying = true;
     var typing = step.bundledTyping;
-    var tailUntyped = tails.isEmpty() ? Map.<Path, String>of() : new HashMap<Path, String>();
-    if (!redo) {
-      tails.forEach(tail -> tail.roll(false));
-      typing.forEach((file, saved) -> saved.apply(open.apply(file), false));
-      for (var tail : tails) tailUntyped.put(tail.file(), tail.editor().area().getText());
-    }
+    var pendingBundle = redo ? typing : rewindTyping(typing, tails);
     step.replay.run(
         redo,
         discard,
         problem -> {
           if (problem == null) {
-            if (discard != null) closedSaved.remove(discard.file());
-            captureSaved(step);
-            (redo ? undone : applied).remove(step);
-            (redo ? applied : undone).add(step);
-            for (var file : step.files) {
-              var editor = open.apply(file);
-              if (editor == null) continue;
-              if (editor.linkedEdit(redo) == step) {
-                editor.completeLinkedEdit(redo);
-              } else if (editor.linkedEdit(!redo) instanceof Inverse inverse
-                  && inverse.step() == step) {
-                editor.completeLinkedEdit(!redo);
-              } else {
-                if (!redo) step.retainedInverse = true;
-                append(editor, redo ? step : new Inverse(step));
-              }
-            }
+            recordReplay(step, redo, discard);
             if (redo) {
-              typing.forEach((file, saved) -> saved.apply(open.apply(file), true));
+              applyTyping(typing, true);
             } else if (!tails.isEmpty()) {
-              var bundled = new HashMap<>(typing);
-              for (var tail : tails) {
-                tail.editor().discardRedoAfterHistoryStep(step);
-                bundled.put(
-                    tail.file(), new Typing(tailUntyped.get(tail.file()), tail.originalText()));
-              }
-              step.bundledTyping = bundled;
+              // Only a successful undo can move the typing out of the native redo stacks.
+              for (var tail : tails) tail.editor().discardRedoAfterHistoryStep(step);
+              step.bundledTyping = pendingBundle;
             }
           } else if (!redo) {
-            typing.forEach((file, saved) -> saved.apply(open.apply(file), true));
+            applyTyping(typing, true);
             tails.forEach(tail -> tail.roll(true));
           }
           replaying = false;
           changed.run();
           result.complete(Optional.ofNullable(problem));
         });
+  }
+
+  private Map<Path, Typing> rewindTyping(Map<Path, Typing> typing, List<Tail> tails) {
+    tails.forEach(tail -> tail.roll(false));
+    applyTyping(typing, false);
+    if (tails.isEmpty()) return typing;
+    var bundle = new HashMap<>(typing);
+    for (var tail : tails)
+      bundle.put(tail.file(), new Typing(tail.editor().area().getText(), tail.originalText()));
+    return bundle;
+  }
+
+  private void applyTyping(Map<Path, Typing> typing, boolean redo) {
+    typing.forEach((file, saved) -> saved.apply(open.apply(file), redo));
+  }
+
+  private void recordReplay(Step step, boolean redo, Discard discard) {
+    if (discard != null) closedSaved.remove(discard.file());
+    captureSaved(step);
+    (redo ? undone : applied).remove(step);
+    (redo ? applied : undone).add(step);
+    for (var file : step.files) {
+      var editor = open.apply(file);
+      if (editor != null) advanceHistoryMark(editor, step, redo);
+    }
+  }
+
+  private void advanceHistoryMark(AeEditor editor, Step step, boolean redo) {
+    if (editor.linkedEdit(redo) == step) {
+      editor.completeLinkedEdit(redo);
+    } else if (editor.linkedEdit(!redo) instanceof Inverse inverse && inverse.step() == step) {
+      editor.completeLinkedEdit(!redo);
+    } else {
+      // A selective undo may be surrounded by later native edits. Its inverse records the
+      // replay without moving past or discarding those edits.
+      if (!redo) step.retainedInverse = true;
+      append(editor, redo ? step : new Inverse(step));
+    }
   }
 }

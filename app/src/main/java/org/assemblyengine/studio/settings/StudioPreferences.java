@@ -496,65 +496,12 @@ public final class StudioPreferences {
   }
 
   private void persist(StoredPreferences stored) throws IOException {
-    var sites = stored.recentSites();
-    if (sites.size() > MAX_RECENT_SITES) {
-      throw new IllegalArgumentException("recent sites must not exceed " + MAX_RECENT_SITES);
-    }
     var properties = new Properties();
     properties.setProperty("version", FORMAT_VERSION);
-    properties.setProperty("recent.count", Integer.toString(sites.size()));
-    for (int index = 0; index < sites.size(); index++) {
-      var recent = sites.get(index);
-      var key = "recent." + index;
-      properties.setProperty(key, recent.path().toString());
-      if (recent.lastOpened() != null) {
-        properties.setProperty(key + ".opened", recent.lastOpened().toString());
-      }
-      if (recent.demo()) properties.setProperty(key + ".demo", "true");
-    }
-    if (stored.selectedTheme() != null) {
-      properties.setProperty("theme", stored.selectedTheme());
-    }
-    var selection = stored.serverSelection();
-    if (selection != null) {
-      properties.setProperty("server.configuration", selection.configuration().toString());
-      properties.setProperty("server.name", selection.serverName());
-    }
-    if (stored.enginePath() != null) {
-      properties.setProperty("engine.path", stored.enginePath().toString());
-    }
-    if (stored.agentCommand() != null)
-      properties.setProperty("agent.command", stored.agentCommand());
-    if (stored.viewControlsUsed()) properties.setProperty("hint.view-controls-used", "true");
-    if (!stored.labels().workspace()) properties.setProperty("labels.workspace", "false");
-    if (!stored.labels().preview()) properties.setProperty("labels.preview", "false");
-    var startup = stored.startup();
-    if (!startup.reopen()) properties.setProperty("startup.reopen-sites", "false");
-    properties.setProperty("startup.count", Integer.toString(startup.sites().size()));
-    for (int i = 0; i < startup.sites().size(); i++) {
-      var site = startup.sites().get(i);
-      var prefix = "startup." + i;
-      properties.setProperty(prefix, site.path().toString());
-      if (site.demo()) properties.setProperty(prefix + ".demo", "true");
-    }
-    properties.setProperty("site.count", Integer.toString(stored.sites().size()));
-    int index = 0;
-    for (var entry : stored.sites().entrySet()) {
-      var prefix = "site." + index++ + ".";
-      var settings = entry.getValue();
-      properties.setProperty(prefix + "path", entry.getKey().toString());
-      if (settings.trust() != SiteTrust.UNASKED) {
-        properties.setProperty(
-            prefix + "trust", settings.trust() == SiteTrust.TRUSTED ? "trusted" : "declined");
-      }
-      if (settings.context().snapshot() != null) {
-        properties.setProperty(prefix + "snapshot", settings.context().snapshot());
-      }
-      if (settings.context().registry() != null) {
-        properties.setProperty(prefix + "registry", settings.context().registry());
-      }
-      if (settings.sourceSoftWrap()) properties.setProperty(prefix + "soft-wrap", "true");
-    }
+    writeRecentSites(properties, stored.recentSites());
+    writeApplicationSettings(properties, stored);
+    writeStartup(properties, stored.startup());
+    writeSiteSettings(properties, stored.sites());
 
     var parent = file.getParent();
     if (parent == null) {
@@ -578,6 +525,73 @@ public final class StudioPreferences {
     }
   }
 
+  private static void writeRecentSites(Properties properties, List<RecentSite> sites) {
+    if (sites.size() > MAX_RECENT_SITES) {
+      throw new IllegalArgumentException("recent sites must not exceed " + MAX_RECENT_SITES);
+    }
+    properties.setProperty("recent.count", Integer.toString(sites.size()));
+    for (int index = 0; index < sites.size(); index++) {
+      var recent = sites.get(index);
+      var key = "recent." + index;
+      properties.setProperty(key, recent.path().toString());
+      if (recent.lastOpened() != null) {
+        properties.setProperty(key + ".opened", recent.lastOpened().toString());
+      }
+      if (recent.demo()) properties.setProperty(key + ".demo", "true");
+    }
+  }
+
+  private static void writeApplicationSettings(Properties properties, StoredPreferences stored) {
+    if (stored.selectedTheme() != null) {
+      properties.setProperty("theme", stored.selectedTheme());
+    }
+    var selection = stored.serverSelection();
+    if (selection != null) {
+      properties.setProperty("server.configuration", selection.configuration().toString());
+      properties.setProperty("server.name", selection.serverName());
+    }
+    if (stored.enginePath() != null) {
+      properties.setProperty("engine.path", stored.enginePath().toString());
+    }
+    if (stored.agentCommand() != null)
+      properties.setProperty("agent.command", stored.agentCommand());
+    if (stored.viewControlsUsed()) properties.setProperty("hint.view-controls-used", "true");
+    if (!stored.labels().workspace()) properties.setProperty("labels.workspace", "false");
+    if (!stored.labels().preview()) properties.setProperty("labels.preview", "false");
+  }
+
+  private static void writeStartup(Properties properties, Startup startup) {
+    if (!startup.reopen()) properties.setProperty("startup.reopen-sites", "false");
+    properties.setProperty("startup.count", Integer.toString(startup.sites().size()));
+    for (int i = 0; i < startup.sites().size(); i++) {
+      var site = startup.sites().get(i);
+      var prefix = "startup." + i;
+      properties.setProperty(prefix, site.path().toString());
+      if (site.demo()) properties.setProperty(prefix + ".demo", "true");
+    }
+  }
+
+  private static void writeSiteSettings(Properties properties, Map<Path, SiteSettings> sites) {
+    properties.setProperty("site.count", Integer.toString(sites.size()));
+    int index = 0;
+    for (var entry : sites.entrySet()) {
+      var prefix = "site." + index++ + ".";
+      var settings = entry.getValue();
+      properties.setProperty(prefix + "path", entry.getKey().toString());
+      if (settings.trust() != SiteTrust.UNASKED) {
+        properties.setProperty(
+            prefix + "trust", settings.trust() == SiteTrust.TRUSTED ? "trusted" : "declined");
+      }
+      if (settings.context().snapshot() != null) {
+        properties.setProperty(prefix + "snapshot", settings.context().snapshot());
+      }
+      if (settings.context().registry() != null) {
+        properties.setProperty(prefix + "registry", settings.context().registry());
+      }
+      if (settings.sourceSoftWrap()) properties.setProperty(prefix + "soft-wrap", "true");
+    }
+  }
+
   private static StoredPreferences read(Path file) {
     if (!Files.isRegularFile(file)) {
       return StoredPreferences.empty();
@@ -588,49 +602,12 @@ public final class StudioPreferences {
       if (!FORMAT_VERSION.equals(properties.getProperty("version"))) {
         return StoredPreferences.empty();
       }
-      int count = Integer.parseInt(properties.getProperty("recent.count"));
-      if (count < 0 || count > MAX_RECENT_SITES) {
-        return StoredPreferences.empty();
-      }
-      var sites = new LinkedHashMap<Path, RecentSite>();
-      for (int index = 0; index < count; index++) {
-        var key = "recent." + index;
-        var value = properties.getProperty(key);
-        if (value == null || value.isBlank()) {
-          return StoredPreferences.empty();
-        }
-        var path = Path.of(value);
-        if (!path.isAbsolute()) {
-          return StoredPreferences.empty();
-        }
-        path = path.normalize();
-        sites.putIfAbsent(
-            path,
-            new RecentSite(
-                path,
-                openedAt(properties.getProperty(key + ".opened")),
-                "true".equals(properties.getProperty(key + ".demo"))));
-      }
+      var sites = readRecentSites(properties);
       var theme = properties.getProperty("theme");
-      var configuration = properties.getProperty("server.configuration");
-      var serverName = properties.getProperty("server.name");
-      ServerSelection selection = null;
-      if (configuration != null
-          && ServerConfiguration.validName(serverName)
-          && !configuration.isBlank()) {
-        try {
-          var path = Path.of(configuration);
-          if (path.isAbsolute()) {
-            selection = new ServerSelection(path.normalize(), serverName);
-          }
-        } catch (IllegalArgumentException ignored) {
-          // An invalid server path does not invalidate unrelated preferences.
-        }
-      }
       return new StoredPreferences(
-          List.copyOf(sites.values()),
+          sites,
           theme == null || theme.isBlank() ? null : theme,
-          selection,
+          readServerSelection(properties),
           enginePath(properties),
           readSites(properties),
           properties.getProperty("agent.command"),
@@ -642,6 +619,34 @@ public final class StudioPreferences {
     } catch (IOException | IllegalArgumentException exception) {
       return StoredPreferences.empty();
     }
+  }
+
+  /// The base format requires a recent site count and absolute paths. Optional settings such as the
+  /// last server selection can be recovered independently.
+  private static List<RecentSite> readRecentSites(Properties properties) {
+    int count = Integer.parseInt(properties.getProperty("recent.count"));
+    if (count < 0 || count > MAX_RECENT_SITES)
+      throw new IllegalArgumentException("Invalid recent site count: " + count);
+    var sites = new LinkedHashMap<Path, RecentSite>();
+    for (int index = 0; index < count; index++) {
+      var key = "recent." + index;
+      var path = absolute(properties.getProperty(key));
+      if (path == null) throw new IllegalArgumentException("Invalid recent site path: " + key);
+      sites.putIfAbsent(
+          path,
+          new RecentSite(
+              path,
+              openedAt(properties.getProperty(key + ".opened")),
+              "true".equals(properties.getProperty(key + ".demo"))));
+    }
+    return List.copyOf(sites.values());
+  }
+
+  private static ServerSelection readServerSelection(Properties properties) {
+    var name = properties.getProperty("server.name");
+    if (!ServerConfiguration.validName(name)) return null;
+    var path = absolute(properties.getProperty("server.configuration"));
+    return path == null ? null : new ServerSelection(path, name);
   }
 
   private static Startup readStartup(Properties properties) {

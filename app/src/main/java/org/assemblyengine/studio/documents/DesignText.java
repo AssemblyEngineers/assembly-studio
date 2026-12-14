@@ -174,48 +174,49 @@ final class DesignText {
     private void updateList(Items before, Items after) {
       var old = before.values();
       var next = after.values();
-      int prefix = 0, end = old.size(), newEnd = next.size();
-      if (end != newEnd) {
-        while (prefix < end && prefix < newEnd && same(old.get(prefix), next.get(prefix))) prefix++;
-        while (end > prefix && newEnd > prefix && same(old.get(end - 1), next.get(newEnd - 1))) {
-          end--;
-          newEnd--;
-        }
-      }
-      int index = prefix;
-      while (index < end && index < newEnd) {
+      var alignment = ListAlignment.between(old, next);
+      int pairedEnd = Math.min(alignment.oldEnd(), alignment.newEnd());
+      for (int index = alignment.start(); index < pairedEnd; index++) {
         update(old.get(index), next.get(index));
-        index++;
       }
-      if (index < end) {
-        if (end < old.size()) remove(old.get(index).start(), old.get(end).start());
-        else
-          remove(
-              index == 0 ? old.getFirst().start() : old.get(index - 1).end(), old.getLast().end());
-      } else if (index < newEnd) {
-        boolean multiline = multiline(before);
-        String indent = childIndent(before, old.isEmpty() ? -1 : old.getFirst().start());
-        String gap = multiline ? newline() + indent : " ";
-        var insertion = new StringBuilder();
-        for (int row = index; row < newEnd; row++) {
-          if (row != index) insertion.append(',').append(gap);
-          render(next.get(row), insertion, multiline, indent);
-        }
-        int close = before.end() - 1;
-        int closingLine = lineStart(close);
-        if (index < old.size())
-          replace(
-              old.get(index).start(),
-              old.get(index).start(),
-              insertion.append(',').append(gap).toString());
-        else if (multiline && source.substring(closingLine, close).isBlank()) {
-          // Keep a last row's end-of-line comment attached to that row.
-          if (index != 0) replace(old.getLast().end(), old.getLast().end(), ",");
-          replace(closingLine, closingLine, indent + insertion + newline());
-        } else if (index != 0)
-          replace(old.getLast().end(), old.getLast().end(), "," + gap + insertion);
-        else replace(close, close, insertion.toString());
+      if (pairedEnd < alignment.oldEnd()) removeItems(old, pairedEnd, alignment.oldEnd());
+      if (pairedEnd < alignment.newEnd())
+        insertItems(before, pairedEnd, next.subList(pairedEnd, alignment.newEnd()));
+    }
+
+    private void removeItems(List<Value> items, int start, int end) {
+      if (end < items.size()) {
+        remove(items.get(start).start(), items.get(end).start());
+        return;
       }
+      int first = start == 0 ? items.getFirst().start() : items.get(start - 1).end();
+      remove(first, items.getLast().end());
+    }
+
+    private void insertItems(Items before, int index, List<Value> added) {
+      var old = before.values();
+      boolean multiline = multiline(before);
+      String indent = childIndent(before, old.isEmpty() ? -1 : old.getFirst().start());
+      String gap = multiline ? newline() + indent : " ";
+      var insertion = new StringBuilder();
+      for (int row = 0; row < added.size(); row++) {
+        if (row != 0) insertion.append(',').append(gap);
+        render(added.get(row), insertion, multiline, indent);
+      }
+      if (index < old.size()) {
+        int at = old.get(index).start();
+        replace(at, at, insertion.append(',').append(gap).toString());
+        return;
+      }
+      int close = before.end() - 1;
+      int closingLine = lineStart(close);
+      if (multiline && source.substring(closingLine, close).isBlank()) {
+        // Keep a last row's end-of-line comment attached to that row.
+        if (index != 0) replace(old.getLast().end(), old.getLast().end(), ",");
+        replace(closingLine, closingLine, indent + insertion + newline());
+      } else if (index != 0)
+        replace(old.getLast().end(), old.getLast().end(), "," + gap + insertion);
+      else replace(close, close, insertion.toString());
     }
 
     private void render(Value value, StringBuilder output, boolean multiline, String indent) {
@@ -306,30 +307,55 @@ final class DesignText {
     return c == ' ' || c == '\t';
   }
 
-  private static boolean same(Value before, Value after) {
-    if (before instanceof Scalar a && after instanceof Scalar b) {
-      if (a.text().equals(b.text())) return true;
-      // Canonical print can shorten identical exact numbers in an unrelated field.
-      return (a.text().indexOf('/') >= 0 || a.text().indexOf('.') >= 0)
-          && number(a.text())
-          && number(b.text())
-          && ExactNumber.parse(a.text()).canonical().equals(b.text());
-    }
-    if (before instanceof Entries a && after instanceof Entries b) {
-      if (a.fields().size() != b.fields().size()) return false;
-      for (var entry : a.fields().entrySet()) {
-        var next = b.fields().get(entry.getKey());
-        if (next == null || !same(entry.getValue().value(), next.value())) return false;
+  /// Equal-length lists pair by position. When the length changes, matching edges anchor the
+  /// insertion or removal so those entries keep their original spelling and layout.
+  private record ListAlignment(int start, int oldEnd, int newEnd) {
+    private static ListAlignment between(List<Value> old, List<Value> next) {
+      int start = 0;
+      int oldEnd = old.size();
+      int newEnd = next.size();
+      if (oldEnd == newEnd) return new ListAlignment(start, oldEnd, newEnd);
+      while (start < oldEnd && start < newEnd && same(old.get(start), next.get(start))) start++;
+      while (oldEnd > start && newEnd > start && same(old.get(oldEnd - 1), next.get(newEnd - 1))) {
+        oldEnd--;
+        newEnd--;
       }
-      return true;
+      return new ListAlignment(start, oldEnd, newEnd);
     }
-    if (before instanceof Items a && after instanceof Items b) {
-      if (a.values().size() != b.values().size()) return false;
-      for (int index = 0; index < a.values().size(); index++)
-        if (!same(a.values().get(index), b.values().get(index))) return false;
-      return true;
+  }
+
+  private static boolean same(Value before, Value after) {
+    return switch (before) {
+      case Scalar scalar -> after instanceof Scalar next && sameScalar(scalar.text(), next.text());
+      case Entries entries ->
+          after instanceof Entries next && sameFields(entries.fields(), next.fields());
+      case Items items -> after instanceof Items next && sameItems(items.values(), next.values());
+    };
+  }
+
+  private static boolean sameScalar(String before, String after) {
+    if (before.equals(after)) return true;
+    // Canonical print can shorten identical exact numbers in an unrelated field.
+    return (before.indexOf('/') >= 0 || before.indexOf('.') >= 0)
+        && number(before)
+        && number(after)
+        && ExactNumber.parse(before).canonical().equals(after);
+  }
+
+  private static boolean sameFields(Map<String, Entry> before, Map<String, Entry> after) {
+    if (before.size() != after.size()) return false;
+    for (var entry : before.entrySet()) {
+      var next = after.get(entry.getKey());
+      if (next == null || !same(entry.getValue().value(), next.value())) return false;
     }
-    return false;
+    return true;
+  }
+
+  private static boolean sameItems(List<Value> before, List<Value> after) {
+    if (before.size() != after.size()) return false;
+    for (int index = 0; index < before.size(); index++)
+      if (!same(before.get(index), after.get(index))) return false;
+    return true;
   }
 
   private static boolean number(String text) {

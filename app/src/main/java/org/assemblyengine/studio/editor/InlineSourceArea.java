@@ -119,18 +119,21 @@ class InlineSourceArea extends OffscreenTextArea {
       if (offset == getDocument().getLength()) return -1;
       var next = modelToView2D(offset + 1);
       if (next == null) return -1;
-      if (next.getY() == caret.getY()) return point.x < next.getX() ? offset : -1;
-      var token = modelToToken(offset);
-      return token != null
-              && point.x
-                  < caret.getX()
-                      + getFontMetricsForTokenType(token.getType())
-                          .charWidth(token.charAt(offset - token.getOffset()))
-          ? offset
-          : -1;
+      double right =
+          next.getY() == caret.getY() ? next.getX() : wrappedCharacterRight(offset, caret);
+      return point.x < right ? offset : -1;
     } catch (BadLocationException impossible) {
       throw new IllegalStateException(impossible);
     }
+  }
+
+  private double wrappedCharacterRight(int offset, Rectangle2D caret) {
+    // The next caret belongs to another row, so use this character's width instead.
+    var token = modelToToken(offset);
+    if (token == null) return caret.getX();
+    return caret.getX()
+        + getFontMetricsForTokenType(token.getType())
+            .charWidth(token.charAt(offset - token.getOffset()));
   }
 
   void onGapChanged(Runnable listener) {

@@ -7,11 +7,13 @@ import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
+import javax.swing.JButton;
 import javax.swing.JTextField;
 import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.ui.Prose;
 
 /// Asks for the name of a new design file and creates it in the site.
 ///
@@ -23,6 +25,7 @@ final class NewDesignFileDialog {
   private static final String HINT =
       "Put a folder before the name to group design files, such as plots/east.ae."
           + " Studio adds .ae when you leave it out.";
+  private static final String CANNOT_CHECK = "Studio couldn’t check the name. Try again.";
 
   private NewDesignFileDialog() {}
 
@@ -51,91 +54,73 @@ final class NewDesignFileDialog {
       Io io,
       Consumer<Path> created,
       Consumer<Path> left) {
-    var field = new JTextField(suggested);
-    field.setName(FIELD);
-    // A suggested folder keeps its place so the name is typed after it. A whole suggested name is
-    // selected so typing replaces it.
-    if (suggested.endsWith("/")) field.setCaretPosition(suggested.length());
-    else field.selectAll();
-    var form = FormLayout.form().field("Name", field, HINT);
     var dialog =
         new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
             .heading("What should the design file be named?")
-            .body(form)
-            .closeLabel("Cancel")
-            .initialFocus(field);
-    var create = dialog.primary("Create");
-    create.setActionCommand(ACTION);
+            .closeLabel("Cancel");
+    var submission = namedSubmission(dialog, "Create", suggested);
+    var creation = new Creation(root, io, submission, created, left);
     // Read by the worker, which must not start writing for a dialog that has been cancelled.
     var cancelled = new AtomicBoolean();
     dialog.onDismiss(() -> cancelled.set(true));
-    Consumer<String> refuse =
-        problem -> {
-          var hint = form.hintAt(0, 0);
-          hint.setText(problem);
-          StudioTheme.fg(hint, "danger-text");
-          field.getAccessibleContext().setAccessibleDescription(problem);
-          dialog.fit();
-          field.requestFocusInWindow();
-        };
-    Consumer<Boolean> working =
-        busy -> {
-          create.setEnabled(!busy);
-          field.setEditable(!busy);
-        };
-    // A whole suggested name is checked as the dialog opens, so a name the site already has is
-    // refused before the builder presses Create.
-    if (!suggested.isBlank() && !suggested.endsWith("/")) {
+    creation.checkSuggestion(suggested);
+    submission.action().addActionListener(event -> creation.submit(blocked, cancelled));
+    return dialog;
+  }
+
+  private record Creation(
+      Path root, Io io, Submission submission, Consumer<Path> created, Consumer<Path> left) {
+    void checkSuggestion(String suggested) {
+      // A whole suggestion may already name a file. A suggested folder needs no early check.
+      if (suggested.isBlank() || suggested.endsWith("/")) return;
       try {
-        io.<String>run(
+        io.run(
             () -> refusalOf(root, suggested),
             problem -> {
               // Said only while the suggestion is still in the field and nothing is being created,
               // so a name typed since is not blamed for it.
               if (problem != null
-                  && !dialog.dismissed()
-                  && create.isEnabled()
-                  && field.getText().equals(suggested)) refuse.accept(problem);
+                  && !submission.dialog().dismissed()
+                  && submission.action().isEnabled()
+                  && submission.field().getText().equals(suggested))
+                submission.showRefusal(problem);
             });
       } catch (RuntimeException notStarted) {
         // Create checks the name again, so an early check that could not start loses nothing.
       }
     }
-    create.addActionListener(event -> {
-      if (!create.isEnabled()) return;
-      var typed = field.getText();
+
+    void submit(Supplier<String> blocked, AtomicBoolean cancelled) {
+      if (!submission.action().isEnabled()) return;
+      var typed = submission.field().getText();
       var problem = blocked.get();
-      // The spelling needs no folder, so a misspelt name is refused without waiting.
-      if (problem == null && NewDesignFile.spelled(typed) instanceof NewDesignFile.Refused no)
-        problem = no.reason();
       if (problem != null) {
-        refuse.accept(problem);
+        submission.showRefusal(problem);
         return;
       }
-      working.accept(true);
+      if (submission.refuseSpelling(typed)) return;
+      submission.working(true);
       try {
-        io.<Attempt>run(
-            () -> attempt(root, typed, cancelled),
-            attempt -> {
-              if (dialog.dismissed()) {
-                // Cancel came while the file was being made, so nobody will open it.
-                if (attempt.created() != null) takeBack(io, attempt.created(), left);
-                return;
-              }
-              working.accept(false);
-              if (attempt.problem() != null) {
-                refuse.accept(attempt.problem());
-                return;
-              }
-              dialog.dismiss();
-              created.accept(attempt.created().file());
-            });
+        io.run(() -> attempt(root, typed, cancelled), this::completed);
       } catch (RuntimeException notStarted) {
-        working.accept(false);
-        refuse.accept("Studio couldn’t check the name. Try again.");
+        submission.retry(CANNOT_CHECK);
       }
-    });
-    return dialog;
+    }
+
+    private void completed(Attempt attempt) {
+      if (submission.dialog().dismissed()) {
+        // Cancel came while the file was being made, so nobody will open it.
+        if (attempt.created() != null) takeBack(io, attempt.created(), left);
+        return;
+      }
+      submission.working(false);
+      if (attempt.problem() != null) {
+        submission.showRefusal(attempt.problem());
+        return;
+      }
+      submission.dialog().dismiss();
+      created.accept(attempt.created().file());
+    }
   }
 
   /// What Move block asks of the workspace once the builder has said where the block goes.
@@ -172,103 +157,134 @@ final class NewDesignFileDialog {
                     : "Move the block to " + existing.toString().replace('\\', '/') + "?")
             .closeLabel("Cancel");
     if (unsaved != null) dialog.intro(unsaved);
-    var field = new JTextField(suggested);
-    field.setName(FIELD);
-    var said = org.assemblyengine.studio.ui.Prose.small("", "danger-text");
-    said.setName("moveBlockProblem");
-    javax.swing.JComponent body;
-    Consumer<String> refuse;
-    if (existing == null) {
-      if (suggested.endsWith("/")) field.setCaretPosition(suggested.length());
-      else field.selectAll();
-      var form = FormLayout.form().field("Name", field, HINT);
-      body = form;
-      refuse =
-          reason -> {
-            var hint = form.hintAt(0, 0);
-            hint.setText(reason);
-            StudioTheme.fg(hint, "danger-text");
-            field.getAccessibleContext().setAccessibleDescription(reason);
-            dialog.fit();
-            field.requestFocusInWindow();
-          };
-      dialog.initialFocus(field);
-    } else {
-      body = said;
-      refuse =
-          reason -> {
-            said.setText(reason);
-            said.getAccessibleContext().setAccessibleName(reason);
-            said.setVisible(true);
-            dialog.fit();
-          };
-    }
-    said.setVisible(false);
-    dialog.body(body);
-    var move = dialog.primary(unsaved == null ? "Move" : "Save and move");
-    move.setActionCommand(ACTION);
-    if (problem != null) refuse.accept(problem);
-    Consumer<Boolean> working =
-        busy -> {
-          move.setEnabled(!busy);
-          field.setEditable(!busy);
-        };
-    Consumer<Path> moveTo =
-        file ->
-            mover.move(
-                file,
-                reason -> {
-                  if (dialog.dismissed()) return;
-                  working.accept(false);
-                  refuse.accept(reason);
-                },
-                notSaved -> {
-                  if (dialog.dismissed()) return;
-                  if (notSaved == null) {
-                    dialog.dismiss();
-                    return;
-                  }
-                  // The move is made: the button that would make it again stays off.
-                  refuse.accept(notSaved);
-                  dialog.closeLabel("Close");
-                });
-    move.addActionListener(event -> {
-      if (!move.isEnabled()) return;
+    var label = unsaved == null ? "Move" : "Save and move";
+    var submission =
+        existing == null
+            ? namedSubmission(dialog, label, suggested)
+            : existingFileSubmission(dialog, label);
+    if (problem != null) submission.showRefusal(problem);
+    var movement = new Movement(root, io, submission, mover);
+    submission.action().addActionListener(event -> movement.submit(existing, blocked));
+    return dialog;
+  }
+
+  private record Movement(Path root, Io io, Submission submission, Mover mover) {
+    void submit(Path existing, Supplier<String> blocked) {
+      if (!submission.action().isEnabled()) return;
       var reason = blocked.get();
       if (reason != null) {
-        refuse.accept(reason);
+        submission.showRefusal(reason);
         return;
       }
       if (existing != null) {
-        working.accept(true);
-        moveTo.accept(existing);
+        submission.working(true);
+        moveTo(existing);
         return;
       }
-      var typed = field.getText();
-      if (NewDesignFile.spelled(typed) instanceof NewDesignFile.Refused no) {
-        refuse.accept(no.reason());
-        return;
-      }
-      working.accept(true);
+      var typed = submission.field().getText();
+      if (submission.refuseSpelling(typed)) return;
+      submission.working(true);
       try {
-        io.<NewDesignFile.Answer>run(
-            () -> checked(root, typed),
-            answer -> {
-              if (dialog.dismissed()) return;
-              switch (answer) {
-                case NewDesignFile.Refused no -> {
-                  working.accept(false);
-                  refuse.accept(no.reason());
-                }
-                case NewDesignFile.Accepted named -> moveTo.accept(named.file());
-              }
-            });
+        io.run(() -> checked(root, typed), this::nameChecked);
       } catch (RuntimeException notStarted) {
-        working.accept(false);
-        refuse.accept("Studio couldn’t check the name. Try again.");
+        submission.retry(CANNOT_CHECK);
       }
-    });
-    return dialog;
+    }
+
+    private void nameChecked(NewDesignFile.Answer answer) {
+      if (submission.dialog().dismissed()) return;
+      switch (answer) {
+        case NewDesignFile.Refused no -> submission.retry(no.reason());
+        case NewDesignFile.Accepted named -> moveTo(named.file());
+      }
+    }
+
+    private void moveTo(Path file) {
+      mover.move(file, this::moveRefused, this::moveCompleted);
+    }
+
+    private void moveRefused(String reason) {
+      if (!submission.dialog().dismissed()) submission.retry(reason);
+    }
+
+    private void moveCompleted(String saveProblem) {
+      var dialog = submission.dialog();
+      if (dialog.dismissed()) return;
+      if (saveProblem == null) {
+        dialog.dismiss();
+        return;
+      }
+      // The move is already made, so leave its button disabled after a save failure.
+      submission.showRefusal(saveProblem);
+      dialog.closeLabel("Close");
+    }
+  }
+
+  private record Submission(
+      DialogScaffold dialog, JButton action, JTextField field, Consumer<String> refusal) {
+    void working(boolean busy) {
+      action.setEnabled(!busy);
+      if (field != null) field.setEditable(!busy);
+    }
+
+    void showRefusal(String reason) {
+      refusal.accept(reason);
+    }
+
+    void retry(String reason) {
+      working(false);
+      showRefusal(reason);
+    }
+
+    boolean refuseSpelling(String typed) {
+      // Spelling requires no disk access, so report errors before starting the worker.
+      if (!(NewDesignFile.spelled(typed) instanceof NewDesignFile.Refused refused)) return false;
+      showRefusal(refused.reason());
+      return true;
+    }
+  }
+
+  private static Submission namedSubmission(DialogScaffold dialog, String label, String suggested) {
+    var field = new JTextField(suggested);
+    field.setName(FIELD);
+    // Keep the folder prefix when typing starts. A suggested file name is ready to replace.
+    if (suggested.endsWith("/")) field.setCaretPosition(suggested.length());
+    else field.selectAll();
+    var form = FormLayout.form().field("Name", field, HINT);
+    dialog.body(form).initialFocus(field);
+    var action = dialog.primary(label);
+    action.setActionCommand(ACTION);
+    return new Submission(
+        dialog,
+        action,
+        field,
+        reason -> {
+          var hint = form.hintAt(0, 0);
+          hint.setText(reason);
+          StudioTheme.fg(hint, "danger-text");
+          field.getAccessibleContext().setAccessibleDescription(reason);
+          dialog.fit();
+          field.requestFocusInWindow();
+        });
+  }
+
+  private static Submission existingFileSubmission(DialogScaffold dialog, String label) {
+    var said = Prose.small("", "danger-text");
+    said.setName("moveBlockProblem");
+    said.setVisible(false);
+    dialog.body(said);
+    var action = dialog.primary(label);
+    action.setActionCommand(ACTION);
+    return new Submission(
+        dialog,
+        action,
+        null,
+        reason -> {
+          said.setText(reason);
+          said.getAccessibleContext().setAccessibleName(reason);
+          said.setVisible(true);
+          dialog.fit();
+        });
   }
 
   /// The site's answer for a name, read on the worker. A name that can't be checked is refused.
@@ -276,7 +292,7 @@ final class NewDesignFileDialog {
     try {
       return NewDesignFile.check(root, typed);
     } catch (RuntimeException unknown) {
-      return new NewDesignFile.Refused("Studio couldn’t check the name. Try again.");
+      return new NewDesignFile.Refused(CANNOT_CHECK);
     }
   }
 

@@ -536,18 +536,7 @@ public final class SiteStateStore {
       top.put("regions", saved);
     }
     top.putAll(viewFields(state, true));
-    var open = new ArrayList<Object>();
-    for (var tab : state.tabs().open()) {
-      var map = new LinkedHashMap<String, Object>();
-      map.put("file", tab.file());
-      map.put("line", (long) tab.line());
-      map.put("column", (long) tab.column());
-      open.add(map);
-    }
-    var tabs = new LinkedHashMap<String, Object>();
-    tabs.put("open", open);
-    if (state.tabs().active() != null) tabs.put("active", state.tabs().active());
-    top.put("tabs", tabs);
+    top.put("tabs", tabFields(state.tabs()));
     if (state.planned() != null) {
       var planned = state.planned();
       var saved = new LinkedHashMap<String, Object>();
@@ -581,6 +570,21 @@ public final class SiteStateStore {
     var out = new StringBuilder();
     write(out, top, 0);
     return out.append('\n').toString();
+  }
+
+  private static Map<String, Object> tabFields(SiteState.Tabs state) {
+    var open = new ArrayList<Map<String, Object>>();
+    for (var tab : state.open()) {
+      var entry = new LinkedHashMap<String, Object>();
+      entry.put("file", tab.file());
+      entry.put("line", (long) tab.line());
+      entry.put("column", (long) tab.column());
+      open.add(entry);
+    }
+    var tabs = new LinkedHashMap<String, Object>();
+    tabs.put("open", open);
+    if (state.active() != null) tabs.put("active", state.active());
+    return tabs;
   }
 
   private static Map<String, Object> slice(SiteState.Slice slice) {

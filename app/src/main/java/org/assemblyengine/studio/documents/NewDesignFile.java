@@ -40,7 +40,34 @@ public final class NewDesignFile {
   public static Answer spelled(String typed) {
     // The engine stops a site whose paths are not composed, so a decomposed name a keyboard or a
     // paste supplies is composed rather than refused: the builder sees the same letters.
-    var text = Normalizer.normalize(typed.strip(), Normalizer.Form.NFC);
+    var text = composed(typed.strip());
+    var refusal = pathTextRefusal(text);
+    if (refusal != null) return refusal;
+    var parts = new ArrayList<>(List.of(text.split("/", -1)));
+    for (var part : parts) {
+      refusal = componentRefusal(part);
+      if (refusal != null) return refusal;
+    }
+    var name = parts.getLast();
+    if (!name.endsWith(SUFFIX)) {
+      // The engine compares the ending exactly, so a file named east.AE would not be read.
+      if (name.regionMatches(true, name.length() - SUFFIX.length(), SUFFIX, 0, SUFFIX.length()))
+        return new Refused("End the name with .ae in lower case.");
+      parts.set(parts.size() - 1, name + SUFFIX);
+    }
+    refusal = designLocationRefusal(parts);
+    if (refusal != null) return refusal;
+    refusal = lengthRefusal(parts);
+    if (refusal != null) return refusal;
+    try {
+      return new Accepted(
+          Path.of(parts.getFirst(), parts.subList(1, parts.size()).toArray(String[]::new)));
+    } catch (InvalidPathException invalid) {
+      return new Refused("Remove the characters that can’t be in a file name.");
+    }
+  }
+
+  private static Refused pathTextRefusal(String text) {
     if (text.isEmpty()) return new Refused("Enter a name for the design file.");
     if (text.chars().anyMatch(Character::isISOControl))
       return new Refused("Remove the characters that can’t be in a file name.");
@@ -51,60 +78,60 @@ public final class NewDesignFile {
     if (text.startsWith("/") || text.startsWith("~/"))
       return new Refused("Name the file from the site folder, such as plots/east.ae.");
     if (text.endsWith("/")) return new Refused("Add a file name after the folder.");
-    var parts = new ArrayList<>(List.of(text.split("/", -1)));
-    for (var part : parts) {
-      if (part.isEmpty()) return new Refused("Remove the empty folder name between the slashes.");
-      if (!part.equals(part.strip())) return new Refused("Remove the spaces around /.");
-      if (part.equals(".") || part.equals(".."))
-        return new Refused(
-            "The name can’t use . or .. as a folder. A design file stays in the site folder.");
-    }
-    var name = parts.getLast();
-    if (!name.endsWith(SUFFIX)) {
-      // The engine compares the ending exactly, so a file named east.AE would not be read.
-      if (name.regionMatches(true, name.length() - SUFFIX.length(), SUFFIX, 0, SUFFIX.length()))
-        return new Refused("End the name with .ae in lower case.");
-      name += SUFFIX;
-      parts.set(parts.size() - 1, name);
-    }
+    return null;
+  }
+
+  private static Refused componentRefusal(String part) {
+    if (part.isEmpty()) return new Refused("Remove the empty folder name between the slashes.");
+    if (!part.equals(part.strip())) return new Refused("Remove the spaces around /.");
+    if (part.equals(".") || part.equals(".."))
+      return new Refused(
+          "The name can’t use . or .. as a folder. A design file stays in the site folder.");
+    return null;
+  }
+
+  private static Refused designLocationRefusal(List<String> parts) {
     for (var folder : parts.subList(0, parts.size() - 1)) {
       if (folder.startsWith("."))
         return new Refused(
             "The engine doesn’t read design files in a folder whose name starts with a dot."
                 + " Choose another folder.");
     }
+    var name = parts.getLast();
     if (name.startsWith("."))
       return new Refused(
           "Studio doesn’t list files whose names start with a dot. Choose another name.");
-    if (parts.size() == 1 && name.equals("site.ae"))
-      return new Refused("site.ae holds the site block. Choose another name.");
-    if (parts.size() > 1 && parts.getFirst().equalsIgnoreCase("data"))
+    if (parts.size() == 1)
+      return name.equals("site.ae")
+          ? new Refused("site.ae holds the site block. Choose another name.")
+          : null;
+    var top = parts.getFirst();
+    if (top.equalsIgnoreCase("data"))
       return new Refused(
           "The engine reads the files in data as data, not as design files."
               + " Choose another folder.");
-    if (parts.size() > 1 && parts.getFirst().equalsIgnoreCase("receipts"))
+    if (top.equalsIgnoreCase("receipts"))
       return new Refused(
           "Studio doesn’t make design files in receipts, which holds saved engine results."
               + " Choose another folder.");
-    if (parts.size() > 1 && parts.getFirst().equalsIgnoreCase("index"))
+    if (top.equalsIgnoreCase("index"))
       return new Refused(
           "Studio doesn’t make design files in index, which holds the engine's ownership index."
               + " Choose another folder.");
-    for (var part : parts) {
+    return null;
+  }
+
+  private static Refused lengthRefusal(List<String> parts) {
+    for (int index = 0; index < parts.size(); index++) {
       // The limit of the volumes Studio runs on, counted as they count it. Without this the
       // builder would only learn that the file could not be created.
-      if (part.getBytes(StandardCharsets.UTF_8).length <= MAX_NAME_BYTES) continue;
+      if (parts.get(index).getBytes(StandardCharsets.UTF_8).length <= MAX_NAME_BYTES) continue;
       return new Refused(
-          part == parts.getLast()
+          index == parts.size() - 1
               ? "The file name is too long. Shorten it to 255 bytes or fewer, counting .ae."
               : "A folder name is too long. Shorten it to 255 bytes or fewer.");
     }
-    try {
-      return new Accepted(
-          Path.of(parts.getFirst(), parts.subList(1, parts.size()).toArray(String[]::new)));
-    } catch (InvalidPathException invalid) {
-      return new Refused("Remove the characters that can’t be in a file name.");
-    }
+    return null;
   }
 
   /// Checks a typed name as [#spelled] does, then against the files the site already holds.

@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import javax.swing.Box;
 import javax.swing.Icon;
 import javax.swing.ImageIcon;
@@ -49,6 +50,8 @@ final class CellEditor implements MemberForm.CellControls {
       Integer file, String snapshot, Path registry, long edits, String written) {}
 
   private record Draft(Version version, String text) {}
+
+  private record BrowseRequest(int ticket, JTextField field, Path file, String text) {}
 
   private final Map<Subject, Draft> drafts = new HashMap<>();
 
@@ -181,7 +184,13 @@ final class CellEditor implements MemberForm.CellControls {
       return;
     }
     var before = field.getText();
-    int ticket = ++request;
+    var target = new BrowseRequest(++request, field, file, before);
+    catalog(file)
+        .whenCompleteAsync(
+            (blocks, error) -> catalogReady(target, blocks, error), SwingUtilities::invokeLater);
+  }
+
+  private CompletableFuture<List<String>> catalog(Path file) {
     if (!file.equals(source) || pending == null || pending.isCompletedExceptionally()) {
       source = file;
       pending =
@@ -189,37 +198,36 @@ final class CellEditor implements MemberForm.CellControls {
             try {
               return BlockCatalog.load(file);
             } catch (IOException failure) {
-              throw new java.util.concurrent.CompletionException(failure);
+              throw new CompletionException(failure);
             }
           });
     }
-    pending.whenCompleteAsync(
-        (blocks, error) -> {
-          if (ticket != request
-              || !valid(field)
-              || !file.equals(owner.blockListFile())
-              || !before.equals(field.getText())) return;
-          if (error != null) {
-            owner.status(
-                "Studio could not verify the block list. Check world inputs or type a block ID.");
-            return;
-          }
-          var scene = owner.localScene();
-          var assets = scene == null ? null : scene.selectedArchive().orElse(null);
-          if (!Objects.equals(archive, assets)) {
-            swatches.clear();
-            archive = assets;
-          }
-          var picker =
-              picker(
-                  blocks,
-                  field,
-                  () -> valid(field) && file.equals(owner.blockListFile()),
-                  swatches);
-          dialog = picker.show(field);
-          if (assets != null) loadTextures(assets, picker, ticket);
-        },
-        SwingUtilities::invokeLater);
+    return pending;
+  }
+
+  private boolean sameTarget(BrowseRequest target) {
+    return valid(target.field()) && target.file().equals(owner.blockListFile());
+  }
+
+  private void catalogReady(BrowseRequest target, List<String> blocks, Throwable error) {
+    // The catalog can finish after the builder changes the selection, file or typed ID.
+    if (target.ticket() != request
+        || !sameTarget(target)
+        || !target.text().equals(target.field().getText())) return;
+    if (error != null) {
+      owner.status(
+          "Studio could not verify the block list. Check world inputs or type a block ID.");
+      return;
+    }
+    var scene = owner.localScene();
+    var assets = scene == null ? null : scene.selectedArchive().orElse(null);
+    if (!Objects.equals(archive, assets)) {
+      swatches.clear();
+      archive = assets;
+    }
+    var picker = picker(blocks, target.field(), () -> sameTarget(target), swatches);
+    dialog = picker.show(target.field());
+    if (assets != null) loadTextures(assets, picker, target.ticket());
   }
 
   QuickPicker<String> picker(
