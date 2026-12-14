@@ -1257,8 +1257,13 @@ final class ProposalController implements AutoCloseable {
 
   /// Asks for the id of an earlier job, suggesting the latest one, and previews its result.
   private void previewJob() {
+    long connection = lsp.connectionGeneration();
     var chosen = jobChoice.job(results.lastJob());
     if (chosen.isEmpty()) return;
+    if (connection != lsp.connectionGeneration()) {
+      status.message("The engine connection changed. Choose a job from the current connection.");
+      return;
+    }
     var id = chosen.get().strip();
     if (!JOB_ID.matcher(id).matches()) {
       status.message("A job's id is 64 lowercase hexadecimal digits.");
@@ -1274,6 +1279,7 @@ final class ProposalController implements AutoCloseable {
         () -> results.prepare(proposal, query),
         prepared -> preview(prepared, query),
         problem -> {
+          if (retired(query)) return;
           previews.decide(id, query.origin(), "discarded");
           if (problem instanceof ServeError.Unknown) {
             reviewProblem(
@@ -1304,22 +1310,23 @@ final class ProposalController implements AutoCloseable {
         });
   }
 
+  private boolean retired(SolveResults.JobQuery query) {
+    if (results.current(query)) return false;
+    previews.revokeData(query.id(), query.origin(), "discarded");
+    status.message("This solve was replaced or disconnected. Solve again.");
+    return true;
+  }
+
   private void preview(SolveResults.PreviewResult prepared, SolveResults.JobQuery query) {
+    if (retired(query)) return;
     var fetched = prepared.fetched();
     var report = fetched.report();
-    var origin = query.origin();
-    if (!results.current(query)) {
-      // The result can never open now; ending it lets its module solve again.
-      previews.revokeData(report.job(), origin, "discarded");
-      status.message("This solve was replaced or disconnected. Solve again.");
-      return;
-    }
     previews.received(report.job(), query.connection(), report.received());
     if (fetched.store() != null && fetched.store().changesNothing()) {
-      previews.decide(report.job(), origin, "discarded");
       background(
-          () -> results.discard(report.job()),
-          note -> status.message("Solved. Same result as before." + note));
+          () -> results.discard(fetched.store()).join(),
+          ignored -> finishUnchanged(query, null),
+          failure -> finishUnchanged(query, failure));
       return;
     }
     var data = previews.reviewing(report.job(), fetched.edit());
@@ -1364,6 +1371,16 @@ final class ProposalController implements AutoCloseable {
             dialog.showModal(SwingUtilities.getWindowAncestor(pane), "Job result");
           });
     }
+  }
+
+  private void finishUnchanged(SolveResults.JobQuery query, Throwable failure) {
+    if (retired(query)) return;
+    previews.decide(query.id(), query.origin(), "discarded");
+    String outcome = "Solved. Same result as before.";
+    if (failure == null) status.message(outcome);
+    else
+      reviewProblem(
+          outcome + " The engine couldn’t discard the job.", failure.toString(), null, null, null);
   }
 
   private Optional<String> askJob(String suggested) {
@@ -1490,21 +1507,22 @@ final class ProposalController implements AutoCloseable {
         proposal.keepAcceptedSolve(),
         accepted.stream().map(SolverOffer::design).distinct().toList());
     var decision = history.last();
-    if (review instanceof SolveReviews.Single single)
+    if (review instanceof SolveReviews.Single single) {
+      discardAcceptedJob(single, decision);
       previews.decide(single.offer().job(), single.origin(), "accepted");
+    }
     solves.clear();
     previewing = false;
     closeReview();
     showSolveConfirmation();
     links.changed();
-    if (review instanceof SolveReviews.Single single)
-      discardAcceptedJob(single.offer().job(), decision);
   }
 
-  private void discardAcceptedJob(String job, DesignHistory.Step decision) {
+  private void discardAcceptedJob(SolveReviews.Single review, DesignHistory.Step decision) {
     // Discard is engine housekeeping after the local acceptance and its undo are durable.
+    var job = review.offer().job();
     results
-        .discardJob(job)
+        .discard(review)
         .whenComplete((ignored, failure) -> {
           if (failure == null) return;
           SwingUtilities.invokeLater(() -> {
@@ -1827,25 +1845,35 @@ final class ProposalController implements AutoCloseable {
   private void declineStore(String outcome) {
     if (solveAcceptanceDeferred()) clearDeferredSolveAcceptance();
     var review = solves.single();
-    var offer = review.offer();
-    if (!results.owns(review)) {
-      previews.revokeData(offer.job(), review.origin(), "discarded");
-      solves.clear();
-      closeReview();
-      status.message("This solve was replaced or disconnected. No files changed.");
-      return;
-    }
+    if (retired(review)) return;
     background(
-        () -> {
-          results.reject(offer.job());
-          return true;
-        },
+        () -> results.discard(review).join(),
         discarded -> {
-          previews.decide(offer.job(), review.origin(), "rejected");
+          if (retired(review)) return;
+          previews.decide(review.offer().job(), review.origin(), "rejected");
           solves.clear();
           closeReview();
           status.message(outcome);
+        },
+        failure -> {
+          if (!retired(review))
+            reviewProblem(
+                "The engine couldn’t discard this job. Try Reject again.",
+                failure.toString(),
+                null,
+                null,
+                null);
         });
+  }
+
+  private boolean retired(SolveReviews.Single review) {
+    if (solves.single() != review) return true;
+    if (results.owns(review)) return false;
+    previews.revokeData(review.offer().job(), review.origin(), "discarded");
+    solves.clear();
+    closeReview();
+    status.message("This solve was replaced or disconnected. No files changed.");
+    return true;
   }
 
   private void accept() {

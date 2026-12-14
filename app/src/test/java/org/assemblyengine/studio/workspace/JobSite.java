@@ -11,6 +11,7 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
+import java.util.function.LongSupplier;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.serve.ServeChannel;
 
@@ -41,8 +42,7 @@ final class JobSite {
           "decks.ae", "crossing", java.util.Set.of("solution"));
   static final byte[] BYTES = {1, 2, 3, 0, (byte) 0xff, 9};
 
-  /// The deck as the design has it before the result, in the shape the Engine formats it
-  /// (serve/print at 5ea55f6d1). The recorded `designFingerprint` is the hash of these bytes.
+  /// The recorded `designFingerprint` covers these exact bytes as printed by the engine.
   static final String BEFORE =
       """
       deck crossing {
@@ -89,6 +89,22 @@ final class JobSite {
     private final boolean discardFails;
     private Object storeResult;
     private CompletableFuture<Object> discardResponse;
+    private final CompletableFuture<Void> discardSent = new CompletableFuture<>();
+
+    private LongSupplier connection = () -> 0;
+
+    void follow(LongSupplier connection) {
+      this.connection = connection;
+    }
+
+    @Override
+    public long generation() {
+      return connection.getAsLong();
+    }
+
+    void awaitDiscard() throws Exception {
+      discardSent.get(10, java.util.concurrent.TimeUnit.SECONDS);
+    }
 
     CompletableFuture<Object> deferDiscard() {
       discardResponse = new CompletableFuture<>();
@@ -182,6 +198,7 @@ final class JobSite {
     @Override
     public CompletableFuture<Object> request(String method, Map<String, Object> params) {
       sent.add(new Sent(method, params));
+      if (method.equals("ae/job/discard")) discardSent.complete(null);
       if (storeResult != null && method.equals("ae/job/result") && DONE.equals(params.get("job")))
         return CompletableFuture.completedFuture(storeResult);
       if (discardResponse != null && method.equals("ae/job/discard")) return discardResponse;

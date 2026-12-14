@@ -123,6 +123,7 @@ class JobResultWorkspaceTest {
       view.proposals().cellsForTest(cellsPath::get);
       view.proposals().noticeForTest(text -> {});
       view.proposals().confirmationForTest((plan, unsaved) -> true);
+      channel.follow(model.lsp()::connectionGeneration);
       view.proposals().jobsForTest(new JobClient(channel));
       view.proposals().jobChoiceForTest(suggested -> Optional.of(chosen.get()));
       view.view3dPane().setSize(800, 520);
@@ -686,6 +687,96 @@ class JobResultWorkspaceTest {
       data.onDecision(decisions::add);
       return data;
     });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"job.preview-result", "proposal.reject"})
+  void aQueuedRequestNeverFollowsAJobIdOntoAnotherConnection(String command) throws Exception {
+    if (command.equals("proposal.reject")) preview(JobSite.DONE);
+    channel.sent.clear();
+    var release = new CompletableFuture<Void>();
+    try {
+      SwingUtilities.invokeAndWait(() -> view.proposals().holdWorkerForTest(release));
+      runWhenAvailable(command);
+      SwingUtilities.invokeAndWait(() -> {
+        ((LanguageServerSession) model.lsp()).disconnect();
+        view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING);
+      });
+    } finally {
+      release.complete(null);
+    }
+
+    until(this::settled);
+    assertEquals(List.of(), channel.methods());
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertNotNull(ui(this::currentOrigin));
+    assertEquals(JobSite.BEFORE, read("decks.ae"));
+  }
+
+  @Test
+  void aLateDiscardReplyCannotRejectAReplacementJob() throws Exception {
+    var decisions = new ArrayList<String>();
+    observeProposedData(decisions);
+    preview(JobSite.DONE);
+    var discard = channel.deferDiscard();
+    runWhenAvailable("proposal.reject");
+    channel.awaitDiscard();
+    var replacement =
+        ui(() -> {
+          view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING);
+          return currentOrigin();
+        });
+    discard.complete(null);
+
+    until(this::settled);
+    assertEquals(List.of("discarded"), decisions);
+    assertSame(replacement, ui(this::currentOrigin));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertTrue(statusText().contains("replaced"), statusText());
+  }
+
+  @Test
+  void aReplacedSolveCannotPublishAnUnchangedResultAfterCleanup() throws Exception {
+    var ground = site.resolve("data/stores/org.example.solver/crossing/ground.bin");
+    Files.createDirectories(ground.getParent());
+    Files.writeString(ground, "ground");
+    var solved = site.resolve(JobSite.DATA);
+    Files.createDirectories(solved.getParent());
+    Files.write(solved, JobSite.BYTES);
+    channel.enableStore(site);
+    var discard = channel.deferDiscard();
+    runWhenAvailable("job.preview-result");
+    channel.awaitDiscard();
+    var replacement =
+        ui(() -> {
+          ((LanguageServerSession) model.lsp()).disconnect();
+          view.proposals().jobStarted(JobSite.DONE, "org.example.solver", JobSite.BINDING);
+          return currentOrigin();
+        });
+    discard.complete(null);
+
+    until(this::settled);
+    assertSame(replacement, ui(this::currentOrigin));
+    assertFalse(statusText().contains("Same result as before"), statusText());
+    assertArrayEquals(JobSite.BYTES, Files.readAllBytes(solved));
+    assertEquals("ground", Files.readString(ground));
+  }
+
+  @Test
+  void theJobChooserCannotSendAnIdToAReplacementConnection() throws Exception {
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .jobChoiceForTest(suggested -> {
+              ((LanguageServerSession) model.lsp()).disconnect();
+              return Optional.of(JobSite.DONE);
+            }));
+    step("job.preview-result");
+    assertEquals(List.of(), channel.methods());
+    assertTrue(statusText().contains("connection changed"), statusText());
+  }
+
+  private JobPreviews.Origin currentOrigin() {
+    return view.proposals().previews().origin(JobSite.DONE, model.lsp().connectionGeneration());
   }
 
   @Test

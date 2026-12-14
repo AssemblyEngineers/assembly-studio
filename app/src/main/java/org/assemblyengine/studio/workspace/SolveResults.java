@@ -65,7 +65,10 @@ final class SolveResults {
   private final JobPreviews previews;
   private JobClient jobs;
   private Runnable unsubscribeProgress = () -> {};
-  private volatile String lastJob = "";
+
+  private record Suggestion(String job, long connection) {}
+
+  private volatile Suggestion lastJob;
   private Run running;
   private Function<Invocation, StaleSolveEvents.Outcome> staleRunner;
   private Function<String, JobClient.Binding> setBindings;
@@ -85,7 +88,12 @@ final class SolveResults {
     try {
       // Progress supplies the suggested job. If unavailable, the builder enters the id.
       unsubscribeProgress =
-          jobs.subscribeProgress(progress -> lastJob = progress.job(), malformed -> {});
+          jobs.subscribeProgressWithGeneration(
+              (progress, connection) -> {
+                if (connection == lsp.connectionGeneration())
+                  lastJob = new Suggestion(progress.job(), connection);
+              },
+              malformed -> {});
     } catch (RuntimeException unavailable) {
       // The service has nothing to subscribe to.
     }
@@ -96,11 +104,14 @@ final class SolveResults {
   }
 
   String lastJob() {
-    return lastJob;
+    var suggestion = lastJob;
+    return suggestion != null && suggestion.connection() == lsp.connectionGeneration()
+        ? suggestion.job()
+        : "";
   }
 
   void suggest(String job) {
-    lastJob = job;
+    lastJob = new Suggestion(job, lsp.connectionGeneration());
   }
 
   JobQuery query(String id) {
@@ -138,16 +149,11 @@ final class SolveResults {
     return new PreviewResult(fetched, preview, preview == null);
   }
 
-  private JobClient jobClient() throws IOException {
+  private JobClient jobClient(long connection) throws IOException {
     if (jobs == null)
       throw new IOException(
           "Studio is not connected to the engine. Open Engine settings to connect.");
-    return jobs;
-  }
-
-  /// Reject waits for the engine to discard this undecided result.
-  void reject(String job) throws IOException {
-    jobClient().discard(job).join();
+    return jobs.onConnection(connection);
   }
 
   /// Gets the result and, when it has an edit, starts the proposal that previews it. Runs off the
@@ -158,7 +164,8 @@ final class SolveResults {
     var origin = query.origin();
     JobClient.Result result;
     try {
-      result = jobClient().result(id).get(JOB_WAIT_SECONDS, TimeUnit.SECONDS);
+      if (!current(query)) throw new LanguageServer.EngineRestartedException();
+      result = jobClient(query.connection()).result(id).get(JOB_WAIT_SECONDS, TimeUnit.SECONDS);
     } catch (ExecutionException | TimeoutException e) {
       var cause = e.getCause() == null ? e : e.getCause();
       if (cause instanceof MalformedReply) result = null;
@@ -269,23 +276,15 @@ final class SolveResults {
     }
   }
 
-  /// Tells the Engine the job is applied, so it removes the job's directory. Says in words,
-  /// starting with a space, how that went.
-  String discard(String job) {
+  /// A job id is meaningful only to the engine that issued it. Recheck the binding at dispatch
+  /// because Review can queue this behind another operation.
+  CompletableFuture<Void> discard(SolveReviews.Single review) {
+    if (!owns(review))
+      return CompletableFuture.failedFuture(new LanguageServer.EngineRestartedException());
     try {
-      discardJob(job).get();
-      return "";
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-      return " The engine was not asked to discard job " + job.substring(0, SHORT_JOB) + ".";
-    } catch (ExecutionException e) {
-      return discardFailure(job, e);
-    }
-  }
-
-  CompletableFuture<Void> discardJob(String job) {
-    try {
-      return jobClient().discard(job).orTimeout(DISCARD_WAIT_SECONDS, TimeUnit.SECONDS);
+      return jobClient(review.origin().generation())
+          .discard(review.offer().job())
+          .orTimeout(DISCARD_WAIT_SECONDS, TimeUnit.SECONDS);
     } catch (IOException | RuntimeException e) {
       return CompletableFuture.failedFuture(e);
     }

@@ -31,6 +31,11 @@ public final class JobClient {
     this.channel = channel;
   }
 
+  /// Confines requests and replies for ids issued by one engine connection.
+  public JobClient onConnection(long generation) {
+    return new JobClient(ServeChannel.pinned(channel, generation, () -> {}));
+  }
+
   /// A solver a component's authoring module registered.
   ///
   /// @param kinds the element kinds it works on
