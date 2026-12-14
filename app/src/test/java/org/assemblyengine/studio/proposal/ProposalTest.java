@@ -1,0 +1,605 @@
+package org.assemblyengine.studio.proposal;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.demo.DemoChanges;
+import org.assemblyengine.studio.review.DesignChanges;
+import org.assemblyengine.studio.serve.DesignCellsFile;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/// The life of a proposal over a real checkpoint store in a temporary site: start, change files,
+/// review, and the three ways to end it.
+class ProposalTest {
+  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+  private static final Path DEMO_SITE = ROOT.resolve("demo/sites/neotrains-east");
+  private static final String BEFORE_CELLS = ".ae/scene/cells/" + "aa".repeat(32) + ".json";
+  private static final String AFTER_CELLS = ".ae/scene/cells/" + "bb".repeat(32) + ".json";
+
+  @TempDir Path temp;
+  private Path cache;
+  private Path site;
+
+  @BeforeEach
+  void layOutASite() throws IOException {
+    cache = temp.resolve("checkpoints");
+    site = temp.resolve("gate");
+    write("site.ae", "site gate {\n  language = 1\n}\n");
+    write("gate.ae", "block deck {\n  box = [0, 0, 0]\n}\nblock rail {\n  box = [1, 1, 1]\n}\n");
+    write("plots/east.ae", "road curve {\n  source = \"roads/curve.txt\"\n}\n");
+    write("data/roads/curve.txt", "curve v1\n");
+    copy(
+        DEMO_SITE.getParent().getParent().resolve("changes/neotrains-east/before.json"),
+        BEFORE_CELLS);
+    copy(
+        DEMO_SITE.getParent().getParent().resolve("changes/neotrains-east/after.json"),
+        AFTER_CELLS);
+  }
+
+  private void write(String path, String text) throws IOException {
+    var file = site.resolve(path);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, text, StandardCharsets.UTF_8);
+  }
+
+  private void copy(Path from, String path) throws IOException {
+    var file = site.resolve(path);
+    Files.createDirectories(file.getParent());
+    Files.copy(from, file);
+  }
+
+  private String read(String path) throws IOException {
+    return Files.readString(site.resolve(path), StandardCharsets.UTF_8);
+  }
+
+  private Proposal open() throws IOException {
+    return Proposal.open(cache, site);
+  }
+
+  private static Review.FileDiff file(Review review, String path) {
+    return review.files().stream().filter(f -> f.path().equals(path)).findFirst().orElseThrow();
+  }
+
+  @Test
+  void restoringGlassKeepsTheReviewedGoldAcrossReopening() throws Exception {
+    String glass =
+        "cells deck {\n  box = { min = [1, 70, 1] max = [2, 70, 2] }\n  block = \"minecraft:glass\"\n}\n";
+    String gold = glass.replace("minecraft:glass", "minecraft:gold_block");
+    write("gate.ae", glass);
+    var proposal = open();
+    proposal.start(Optional.empty());
+    write("gate.ae", gold);
+    var diff = file(proposal.review(Optional.empty(), ""), "gate.ae");
+    assertEquals(glass, diff.before());
+    assertEquals(gold, diff.after());
+    long saved = proposal.nextNumber();
+    proposal.reject();
+    assertEquals(glass, read("gate.ae"));
+    var reopened = open();
+    assertEquals(saved, reopened.savedCheckpoints().getFirst().id());
+    long before = reopened.recover(reopened.pendingRecovery(saved));
+    assertEquals(gold, read("gate.ae"));
+    assertTrue(before > saved);
+    assertEquals(glass, Files.readString(reopened.savedVersions(before).resolve("gate.ae")));
+  }
+
+  @Test
+  void failingToSaveThePreRestoreCopyLeavesGoldAndTheReviewIntact() throws Exception {
+    write("gate.ae", "cells deck { block = \"minecraft:glass\" }\n");
+    var proposal = open();
+    proposal.start(Optional.empty());
+    String gold = "cells deck { block = \"minecraft:gold_block\" }\n";
+    write("gate.ae", gold);
+    // A file in place of the backup folder also exercises the failure on writable test machines.
+    var folder = proposal.savedVersions(proposal.nextNumber()).getParent().getParent();
+    Files.createFile(folder);
+    assertThrows(IOException.class, proposal::reject);
+    assertEquals(gold, read("gate.ae"));
+    assertTrue(proposal.isOpen());
+    Files.delete(folder);
+    var reopened = open();
+    assertTrue(reopened.isOpen());
+    assertEquals(gold, file(reopened.review(Optional.empty(), ""), "gate.ae").after());
+  }
+
+  @Test
+  void fileDecisionsSurviveReopenAndBulkRejectOnlyRestoresUndecidedFiles() throws Exception {
+    var proposal = open();
+    var first = proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "Keep me");
+    write("site.ae", "Reject me");
+    write("added.ae", "Remove me");
+    var original = proposal.review(Optional.empty(), "");
+    proposal.decide(List.of(file(original, "gate.ae")), true, false);
+    long saved = proposal.nextNumber();
+    proposal.decide(List.of(file(original, "site.ae")), false, false);
+    assertEquals(first.text("site.ae"), read("site.ae"));
+    assertEquals("Reject me", Files.readString(proposal.savedVersions(saved).resolve("site.ae")));
+    proposal = open();
+    var reopened = proposal.review(Optional.empty(), "");
+    assertEquals("Reject me", file(reopened, "site.ae").after());
+    assertEquals("Rejected", proposal.decidedFiles().get("site.ae"));
+    assertEquals("Accepted", proposal.decidedFiles().get("gate.ae"));
+    proposal.decide(List.of(file(reopened, "added.ae")), false, true);
+    assertFalse(open().isOpen());
+    assertEquals("Keep me", read("gate.ae"));
+    assertFalse(Files.exists(site.resolve("added.ae")));
+  }
+
+  @Test
+  void changedBytesOrANewFileAfterReviewNeverWidenTheDecision() throws Exception {
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "shown");
+    var shown = proposal.review(Optional.empty(), "");
+    write("gate.ae", "different");
+    assertThrows(IOException.class, () -> proposal.decide(shown.files(), false, false));
+    assertEquals("different", read("gate.ae"));
+    write("gate.ae", "shown");
+    write("extra.ae", "new file");
+    assertThrows(IOException.class, () -> proposal.decide(shown.files(), false, true));
+    assertEquals("new file", read("extra.ae"));
+  }
+
+  @Test
+  void savingACheckpointDoesNotOpenAProposalUntilCompared() throws Exception {
+    var proposal = open();
+    proposal.saveCheckpoint(Optional.empty());
+    assertFalse(proposal.isOpen());
+    write("gate.ae", "local edits");
+    proposal = open();
+    proposal.compareCheckpoint();
+    assertEquals("local edits", file(proposal.review(Optional.empty(), ""), "gate.ae").after());
+  }
+
+  @Test
+  void aProposalIsClosedUntilOneIsStartedAndOpenAfter() throws Exception {
+    var proposal = open();
+    assertFalse(proposal.isOpen());
+    assertFalse(proposal.canUndoAccept());
+    assertEquals(Optional.empty(), proposal.checkpoint());
+    assertThrows(IllegalStateException.class, () -> proposal.review(Optional.empty(), "none"));
+    assertThrows(IllegalStateException.class, () -> proposal.accept(Optional.empty()));
+    assertThrows(IllegalStateException.class, proposal::reject);
+    assertThrows(IllegalStateException.class, proposal::undoAccept);
+    assertThrows(
+        IllegalStateException.class,
+        () -> proposal.sendBack(List.of(Proposal.Comment.general("x"))));
+
+    var checkpoint = proposal.start(Optional.of(BEFORE_CELLS));
+
+    assertTrue(proposal.isOpen());
+    assertEquals(Optional.of(checkpoint), proposal.checkpoint());
+    assertTrue(checkpoint.hasDesignCells());
+    assertThrows(IllegalStateException.class, () -> proposal.start(Optional.empty()));
+  }
+
+  @Test
+  void anOpenProposalIsStillOpenWhenTheSiteIsOpenedAgain() throws Exception {
+    var started = open().start(Optional.empty());
+
+    var again = open();
+
+    assertTrue(again.isOpen());
+    assertEquals(started.id(), again.checkpoint().orElseThrow().id());
+    assertTrue(again.recovered().isEmpty());
+  }
+
+  @Test
+  void anUnusedAgentProposalIsDroppedAndThePrecedingAcceptRemainsUndoable() throws Exception {
+    var proposal = open();
+    var first = proposal.start(Optional.empty());
+    write("gate.ae", "accepted design\n");
+    proposal.accept(Optional.empty());
+    var turn = proposal.startAgentTurn(Optional.of(BEFORE_CELLS));
+    assertFalse(proposal.hasChanges());
+    var timestamp = Files.getLastModifiedTime(site.resolve("gate.ae"));
+
+    var reopened = open();
+    reopened.discardUnchanged();
+
+    assertFalse(reopened.isOpen());
+    assertTrue(reopened.canUndoAccept());
+    assertFalse(Files.exists(turn.directory()));
+    assertEquals(timestamp, Files.getLastModifiedTime(site.resolve("gate.ae")));
+    assertEquals("accepted design\n", read("gate.ae"));
+    var again = open();
+    assertTrue(again.canUndoAccept());
+    assertEquals(first.id(), again.undoAccept().id());
+    assertEquals("accepted design\n", read("gate.ae"));
+  }
+
+  @Test
+  void aChangedAgentProposalCannotBeDiscardedWithoutReview() throws Exception {
+    var proposal = open();
+    var turn = proposal.startAgentTurn(Optional.empty());
+    write("data/roads/curve.txt", "agent changed data\n");
+
+    assertTrue(proposal.hasChanges());
+    assertThrows(IllegalStateException.class, proposal::discardUnchanged);
+    assertTrue(proposal.isOpen());
+    assertTrue(Files.exists(turn.directory()));
+    assertEquals("agent changed data\n", read("data/roads/curve.txt"));
+    assertTrue(open().isOpen());
+  }
+
+  @Test
+  void anUnusedFirstAgentProposalLeavesNoUndoAndDeletesItsStorage() throws Exception {
+    var proposal = open();
+    var turn = proposal.startAgentTurn(Optional.empty());
+
+    proposal.discardUnchanged();
+
+    assertFalse(Files.exists(turn.directory()));
+    assertFalse(proposal.isOpen());
+    assertFalse(proposal.canUndoAccept());
+    assertFalse(open().isOpen());
+    assertFalse(open().canUndoAccept());
+  }
+
+  @Test
+  void reopeningAfterDiscardCommittedButBeforeProposalWriteKeepsThePriorUndo() throws Exception {
+    var proposal = open();
+    var first = proposal.start(Optional.empty());
+    write("gate.ae", "accepted design\n");
+    proposal.accept(Optional.empty());
+    proposal.startAgentTurn(Optional.empty());
+    org.assemblyengine.studio.checkpoint.CheckpointStore.open(cache, site).discardTentative();
+
+    var reopened = open();
+
+    assertFalse(reopened.isOpen());
+    assertTrue(reopened.canUndoAccept());
+    assertEquals(first.id(), reopened.undoAccept().id());
+    assertEquals("accepted design\n", read("gate.ae"));
+  }
+
+  @Test
+  void aRejectedAgentProposalDoesNotResurrectThePriorUndoOnReopen() throws Exception {
+    var proposal = open();
+    proposal.start(Optional.empty());
+    proposal.accept(Optional.empty());
+    proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "changed\n");
+
+    proposal.reject();
+
+    assertFalse(open().isOpen());
+    assertFalse(open().canUndoAccept());
+  }
+
+  @Test
+  void acceptingAnAgentProposalKeepsItsCheckpointForUndoAndDropsOlderHistory() throws Exception {
+    var proposal = open();
+    var oldest = proposal.start(Optional.empty());
+    proposal.accept(Optional.empty());
+    var turn = proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "accepted agent edit\n");
+
+    proposal.accept(Optional.empty());
+
+    assertFalse(Files.exists(oldest.directory()));
+    var reopened = open();
+    assertTrue(reopened.canUndoAccept());
+    assertEquals(turn.id(), reopened.undoAccept().id());
+    assertTrue(reopened.hasChanges());
+  }
+
+  @Test
+  void aReviewListsTheFilesThatWereChangedAddedAndDeletedAndTheirTexts() throws Exception {
+    var proposal = open();
+    proposal.start(Optional.empty());
+    write("gate.ae", "block deck {\n  box = [0, 0, 0]\n}\nblock rail {\n  box = [2, 2, 2]\n}\n");
+    write("plots/west.ae", "block fence {\n  box = [9, 9, 9]\n}\n");
+    Files.delete(site.resolve("plots/east.ae"));
+    write("data/roads/curve.txt", "curve v2\n");
+
+    var review = proposal.review(Optional.empty(), "No language service.");
+
+    assertEquals(
+        List.of("data/roads/curve.txt", "gate.ae", "plots/east.ae", "plots/west.ae"),
+        review.files().stream().map(Review.FileDiff::path).toList());
+    var gate = file(review, "gate.ae");
+    assertEquals(FileChange.Kind.CHANGED, gate.kind());
+    assertTrue(gate.before().contains("[1, 1, 1]"));
+    assertTrue(gate.after().contains("[2, 2, 2]"));
+    var west = file(review, "plots/west.ae");
+    assertEquals(FileChange.Kind.ADDED, west.kind());
+    assertEquals(null, west.before());
+    assertTrue(west.after().contains("fence"));
+    var east = file(review, "plots/east.ae");
+    assertEquals(FileChange.Kind.DELETED, east.kind());
+    assertTrue(east.before().contains("roads/curve.txt"));
+    assertEquals(null, east.after());
+    var data = file(review, "data/roads/curve.txt");
+    assertTrue(data.data());
+    assertEquals("curve v1\n", data.before());
+    assertEquals("curve v2\n", data.after());
+    assertEquals(Optional.empty(), review.design());
+    assertEquals("No language service.", review.designNote());
+    assertFalse(review.unchanged());
+  }
+
+  @Test
+  void aSavedFileThatIsUnchangedIsNotListedAndAFreshProposalReviewsAsUnchanged() throws Exception {
+    var proposal = open();
+    proposal.start(Optional.of(BEFORE_CELLS));
+    write("gate.ae", read("gate.ae"));
+
+    var review = proposal.review(Optional.of(DesignCellsFile.read(site, BEFORE_CELLS)), "unused");
+
+    assertEquals(List.of(), review.files());
+    assertTrue(review.design().orElseThrow().isEmpty());
+    assertTrue(review.unchanged());
+  }
+
+  @Test
+  void aReviewComparesTheCheckpointsDesignCellsWithTodays() throws Exception {
+    var proposal = open();
+    proposal.start(Optional.of(BEFORE_CELLS));
+    var today = DesignCellsFile.read(site, AFTER_CELLS);
+
+    var review = proposal.review(Optional.of(today), "From the last compile that finished.");
+
+    var expected = DemoChanges.changes(DEMO_SITE);
+    assertEquals(expected, review.design().orElseThrow());
+    assertFalse(expected.isEmpty());
+    assertEquals("From the last compile that finished.", review.designNote());
+    assertEquals(DesignChanges.Outcome.COMPARED, review.design().orElseThrow().outcome());
+    assertTrue(review.before().isPresent());
+    assertEquals(Optional.of(today), review.after());
+  }
+
+  @Test
+  void aCheckpointWithNoDesignCellsSaysSoInsteadOfCallingEveryCellAdded() throws Exception {
+    var proposal = open();
+    proposal.start(Optional.empty());
+
+    var review = proposal.review(Optional.of(DesignCellsFile.read(site, AFTER_CELLS)), "unused");
+
+    assertEquals(
+        DesignChanges.Outcome.NO_CHECKPOINT_CELLS, review.design().orElseThrow().outcome());
+    assertTrue(review.before().isEmpty());
+  }
+
+  @Test
+  void aFileThatIsNotTextIsListedWithNoTextToCompare() throws Exception {
+    var proposal = open();
+    proposal.start(Optional.empty());
+    Files.write(site.resolve("data/roads/curve.txt"), new byte[] {(byte) 0xff, (byte) 0xfe, 1});
+
+    var review = proposal.review(Optional.empty(), "none");
+
+    var data = file(review, "data/roads/curve.txt");
+    assertFalse(data.text());
+    assertEquals(null, data.before());
+    assertEquals(null, data.after());
+  }
+
+  @Test
+  void acceptingMovesTheCheckpointForwardClosesTheProposalAndKeepsTheFiles() throws Exception {
+    var proposal = open();
+    var first = proposal.start(Optional.of(BEFORE_CELLS));
+    write("gate.ae", "block deck {\n  box = [4, 4, 4]\n}\n");
+
+    var second = proposal.accept(Optional.of(AFTER_CELLS));
+
+    assertNotEquals(first.id(), second.id());
+    assertFalse(proposal.isOpen());
+    assertTrue(proposal.canUndoAccept());
+    assertEquals(Optional.empty(), proposal.checkpoint());
+    assertEquals("block deck {\n  box = [4, 4, 4]\n}\n", read("gate.ae"));
+    assertEquals(
+        "block deck {\n  box = [4, 4, 4]\n}\n", second.text("gate.ae"), "the new checkpoint");
+    assertEquals(
+        "block deck {\n  box = [0, 0, 0]\n}\nblock rail {\n  box = [1, 1, 1]\n}\n",
+        first.text("gate.ae"),
+        "the old one is kept");
+    // The close is remembered, with the accept that can be undone.
+    var reopened = open();
+    assertFalse(reopened.isOpen());
+    assertTrue(reopened.canUndoAccept());
+  }
+
+  @Test
+  void undoingAnAcceptBringsBackTheOldCheckpointAndTheChangesSinceIt() throws Exception {
+    var proposal = open();
+    var first = proposal.start(Optional.empty());
+    write("gate.ae", "block deck {\n  box = [4, 4, 4]\n}\n");
+    proposal.accept(Optional.empty());
+    assertFalse(proposal.isOpen());
+
+    var back = proposal.undoAccept();
+
+    assertEquals(first.id(), back.id());
+    assertTrue(proposal.isOpen());
+    assertFalse(proposal.canUndoAccept());
+    assertEquals("block deck {\n  box = [4, 4, 4]\n}\n", read("gate.ae"), "no site file changes");
+    var review = proposal.review(Optional.empty(), "x");
+    assertEquals(List.of("gate.ae"), review.files().stream().map(Review.FileDiff::path).toList());
+    assertThrows(IllegalStateException.class, proposal::undoAccept);
+  }
+
+  @Test
+  void anAcceptCannotBeUndoneOnceAnotherProposalIsStarted() throws Exception {
+    var proposal = open();
+    proposal.start(Optional.empty());
+    proposal.accept(Optional.empty());
+    assertTrue(proposal.canUndoAccept());
+
+    proposal.start(Optional.empty());
+
+    assertFalse(proposal.canUndoAccept());
+    assertFalse(open().canUndoAccept());
+  }
+
+  @Test
+  void rejectingPutsTheCheckpointsFilesBackDeletesWhatWasCreatedAndClosesTheProposal()
+      throws Exception {
+    var proposal = open();
+    proposal.start(Optional.empty());
+    var before = read("gate.ae");
+    write("gate.ae", "block deck {\n  box = [9, 9, 9]\n}\n");
+    write("plots/west.ae", "block fence {\n  box = [9, 9, 9]\n}\n");
+    Files.delete(site.resolve("plots/east.ae"));
+    write("data/roads/curve.txt", "curve v2\n");
+
+    var pending = proposal.pendingReject();
+    var done = proposal.reject();
+
+    assertEquals(pending, done, "the confirmation lists what the reject then does");
+    assertEquals(List.of("gate.ae", "plots/east.ae", "data/roads/curve.txt"), done.written());
+    assertEquals(List.of("plots/west.ae"), done.deleted());
+    assertEquals(before, read("gate.ae"));
+    assertTrue(read("plots/east.ae").contains("roads/curve.txt"));
+    assertEquals("curve v1\n", read("data/roads/curve.txt"));
+    assertFalse(Files.exists(site.resolve("plots/west.ae")));
+    assertFalse(proposal.isOpen());
+    assertFalse(proposal.canUndoAccept());
+    assertFalse(open().isOpen(), "the close is remembered");
+  }
+
+  @Test
+  void sendingBackKeepsTheCommentsHandsThemOnAndLeavesTheProposalOpen() throws Exception {
+    var proposal = open();
+    var checkpoint = proposal.start(Optional.empty());
+    var handed = new ArrayList<List<Annotation>>();
+    var handedCheckpoints = new ArrayList<Long>();
+    proposal.handoff((id, comments) -> {
+      handedCheckpoints.add(id);
+      handed.add(comments);
+    });
+    write("gate.ae", "block deck {\n  box = [4, 4, 4]\n}\n");
+
+    var kept =
+        proposal.sendBack(
+            List.of(
+                new Proposal.Comment(
+                    Optional.of("deck"),
+                    Optional.of("gate.ae"),
+                    Optional.of(2),
+                    "  Keep it \"low\".\n"),
+                Proposal.Comment.general("Check the rail too.")));
+
+    assertEquals(2, kept.size());
+    assertEquals(List.of("a1", "a2"), kept.stream().map(Annotation::id).toList());
+    assertEquals("Keep it \"low\".", kept.get(0).note());
+    assertEquals(Optional.of(checkpoint.id()), kept.get(0).proposal());
+    assertEquals(Optional.of("deck"), kept.get(0).element());
+    assertEquals(Optional.of("gate.ae"), kept.get(0).file());
+    assertEquals(Optional.of(2), kept.get(0).line());
+    assertEquals(Optional.empty(), kept.get(1).element());
+    assertEquals(List.of(checkpoint.id()), handedCheckpoints);
+    assertEquals(List.of(kept), handed);
+    assertTrue(proposal.isOpen());
+    assertEquals(checkpoint, proposal.checkpoint().orElseThrow());
+    assertEquals(kept, Annotations.read(site));
+    assertTrue(Files.isRegularFile(site.resolve(".ae/studio/annotations.json")));
+    // The next review covers everything since, and carries the comments.
+    var review = proposal.review(Optional.empty(), "none");
+    assertEquals(List.of("gate.ae"), review.files().stream().map(Review.FileDiff::path).toList());
+    assertEquals(kept, review.annotations());
+  }
+
+  @Test
+  void anEmptyCommentOrNoCommentIsNotSentBack() throws Exception {
+    var proposal = open();
+    proposal.start(Optional.empty());
+
+    assertThrows(IllegalArgumentException.class, () -> proposal.sendBack(List.of()));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> proposal.sendBack(List.of(Proposal.Comment.general("   \n"))));
+    assertFalse(Files.exists(site.resolve(".ae/studio/annotations.json")));
+  }
+
+  @Test
+  void theAnnotationsFileKeepsIdsGrowingAndSurvivesAnyText() throws Exception {
+    var tricky = "line one\nline \"two\"\t\\ end \u0001";
+
+    var first =
+        Annotations.append(site, 3, Optional.empty(), Optional.empty(), Optional.empty(), tricky);
+    var second =
+        Annotations.append(site, 3, Optional.of("rail"), Optional.empty(), Optional.empty(), "b");
+
+    assertEquals("a1", first.id());
+    assertEquals("a2", second.id());
+    assertEquals(List.of(first, second), Annotations.read(site));
+    assertEquals(tricky, Annotations.read(site).get(0).note());
+    assertTrue(
+        Files.readString(Annotations.file(site)).startsWith("{\"version\":1,\"annotations\":["));
+  }
+
+  @Test
+  void anAnnotationsFileThatIsNotOneIsRefusedAndLeftAlone() throws Exception {
+    Files.createDirectories(Annotations.file(site).getParent());
+    Files.writeString(Annotations.file(site), "{\"format\":9,\"annotations\":[]}");
+
+    assertThrows(IOException.class, () -> Annotations.read(site));
+    assertThrows(
+        IOException.class,
+        () ->
+            Annotations.append(site, 1, Optional.empty(), Optional.empty(), Optional.empty(), "x"));
+    assertEquals("{\"format\":9,\"annotations\":[]}", Files.readString(Annotations.file(site)));
+  }
+
+  @Test
+  void acceptingAndRejectingRemoveReviewCommentsButPreserveGeneralNotes() throws Exception {
+    var proposal = open();
+    write(
+        ".ae/studio/annotations.json",
+        """
+        {"version":1,"annotations":[
+          {"id":"agent-note","note":"keep this","status":"open","agent":{"ticket":42}}
+        ]}
+        """);
+    for (boolean accept : List.of(true, false)) {
+      proposal.start(Optional.empty());
+      proposal.sendBack(List.of(Proposal.Comment.general("review this")));
+      assertEquals(2, Annotations.read(site).size(), "send back keeps review notes");
+      if (accept) proposal.accept(Optional.empty());
+      else proposal.reject();
+      assertEquals(
+          List.of("agent-note"), Annotations.read(site).stream().map(Annotation::id).toList());
+      assertTrue(Files.readString(Annotations.file(site)).contains("\"agent\":{\"ticket\":42}"));
+    }
+  }
+
+  @Test
+  void openingNeverPrunesDoneNotesOrCommentsFromAnEarlierProposal() throws Exception {
+    var proposal = open();
+    var checkpoint = proposal.start(Optional.empty());
+    proposal.accept(Optional.empty());
+    var comment =
+        Annotations.append(
+            site,
+            checkpoint.id(),
+            Optional.empty(),
+            Optional.empty(),
+            Optional.empty(),
+            "left over");
+    var note =
+        Annotations.appendAt(site, new Annotation.Position(1, 2, 3), "completed", Optional.empty())
+            .note();
+    var done = Annotations.setStatus(site, note, Annotation.Status.DONE).note();
+
+    assertFalse(open().isOpen());
+    assertEquals(List.of(comment, done), Annotations.read(site));
+    var next = open();
+    next.start(Optional.empty());
+    assertEquals(List.of(done), next.review(Optional.empty(), "next").annotations());
+  }
+}

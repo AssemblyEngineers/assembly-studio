@@ -1,0 +1,339 @@
+package org.assemblyengine.studio.documents;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.regex.Pattern;
+import org.assemblyengine.studio.diff.TextPatch;
+import org.assemblyengine.studio.serve.ExactNumber;
+
+/// Projects an engine-printed value or block onto its existing source. The engine decides the
+/// contents; matching entries keep their source spelling, comments and layout.
+final class DesignText {
+  private static final Pattern LEXEME =
+      Pattern.compile(
+          "(?<layout>[ \\t\\r\\n]+)|(?<comment>#[^\\r\\n]*)|\"(?:[^\"\\\\]|\\\\.)*\"|[a-z][a-z0-9_]*|-?[0-9]+(?:[./][0-9]+)?|[=,{}\\[\\]]");
+
+  private DesignText() {}
+
+  static String rewrite(String source, String printed) {
+    if (source.equals(printed)) return source;
+    var before = parse(source);
+    var after = parse(printed);
+    if (before == null || after == null || !Objects.equals(before.header(), after.header()))
+      return printed;
+    var changes = new ArrayList<TextPatch.Change>();
+    new Projection(source, printed, changes).update(before.value(), after.value());
+    return TextPatch.apply(source, changes);
+  }
+
+  private sealed interface Value permits Scalar, Entries, Items {
+    int start();
+
+    int end();
+  }
+
+  private record Scalar(int start, int end, String text) implements Value {}
+
+  private record Entry(int start, Value value) {}
+
+  private record Entries(int start, int end, Map<String, Entry> fields) implements Value {}
+
+  private record Items(int start, int end, List<Value> values) implements Value {}
+
+  private record Root(List<String> header, Value value) {}
+
+  private record Token(int start, int end, String text) {}
+
+  private static Root parse(String text) {
+    var tokens = new ArrayList<Token>();
+    var lex = LEXEME.matcher(text);
+    int at = 0;
+    while (lex.find()) {
+      if (lex.start() != at) return null;
+      at = lex.end();
+      if (lex.group("layout") == null && lex.group("comment") == null)
+        tokens.add(new Token(lex.start(), lex.end(), lex.group()));
+    }
+    if (at != text.length() || tokens.isEmpty()) return null;
+    try {
+      var parser = new Parser(tokens);
+      var header =
+          tokens.size() >= 3 && "{".equals(tokens.get(2).text())
+              ? List.of(parser.take().text(), parser.take().text())
+              : List.<String>of();
+      var value = parser.value();
+      return parser.index == tokens.size() ? new Root(header, value) : null;
+    } catch (IllegalArgumentException invalid) {
+      return null;
+    }
+  }
+
+  private static final class Parser {
+    private final List<Token> tokens;
+    private int index;
+
+    Parser(List<Token> tokens) {
+      this.tokens = tokens;
+    }
+
+    private boolean at(String text) {
+      return index < tokens.size() && tokens.get(index).text().equals(text);
+    }
+
+    private Token take() {
+      if (index >= tokens.size()) throw new IllegalArgumentException();
+      return tokens.get(index++);
+    }
+
+    private Token expect(String text) {
+      if (!at(text)) throw new IllegalArgumentException();
+      return take();
+    }
+
+    private Value value() {
+      var token = take();
+      return switch (token.text()) {
+        case "{" -> record(token.start());
+        case "[" -> list(token.start());
+        case "}", "]", "=", "," -> throw new IllegalArgumentException();
+        default -> new Scalar(token.start(), token.end(), token.text());
+      };
+    }
+
+    private Value record(int start) {
+      var fields = new LinkedHashMap<String, Entry>();
+      while (!at("}")) {
+        var name = take();
+        expect("=");
+        if (fields.put(name.text(), new Entry(name.start(), value())) != null)
+          throw new IllegalArgumentException();
+      }
+      return new Entries(start, take().end(), fields);
+    }
+
+    private Value list(int start) {
+      var items = new ArrayList<Value>();
+      if (!at("]")) {
+        items.add(value());
+        while (at(",")) {
+          take();
+          items.add(value());
+        }
+      }
+      return new Items(start, expect("]").end(), items);
+    }
+  }
+
+  private record Projection(String source, String printed, List<TextPatch.Change> changes) {
+    private void update(Value before, Value after) {
+      if (before instanceof Entries a && after instanceof Entries b) updateRecord(a, b);
+      else if (before instanceof Items a && after instanceof Items b) updateList(a, b);
+      else if (!same(before, after))
+        replace(before.start(), before.end(), printed.substring(after.start(), after.end()));
+    }
+
+    private void updateRecord(Entries before, Entries after) {
+      for (var field : before.fields().entrySet()) {
+        var entry = field.getValue();
+        var next = after.fields().get(field.getKey());
+        if (next != null) update(entry.value(), next.value());
+        else removeEntry(entry.start(), entry.value().end());
+      }
+      var added =
+          after.fields().keySet().stream().filter(k -> !before.fields().containsKey(k)).toList();
+      if (added.isEmpty()) return;
+      int close = before.end() - 1;
+      boolean multiline = multiline(before);
+      String indent =
+          childIndent(
+              before, before.fields().values().stream().findFirst().map(Entry::start).orElse(-1));
+      String separator = multiline ? newline() + indent : " ";
+      var insertion = new StringBuilder();
+      for (var key : added) {
+        var value = after.fields().get(key).value();
+        insertion.append(separator).append(key).append(" = ");
+        render(value, insertion, multiline, indent);
+      }
+      if (multiline) {
+        // Keep trailing comments above the new setting, as the engine does when it adds one.
+        int closingLine = lineStart(close);
+        if (closingLine > before.start() && source.substring(closingLine, close).isBlank()) {
+          replace(closingLine, closingLine, insertion.substring(newline().length()) + newline());
+          return;
+        }
+      }
+      int at = close;
+      while (at > before.start() + 1 && horizontal(source.charAt(at - 1))) at--;
+      if (at == close && !multiline) insertion.append(' ');
+      replace(at, at, insertion.toString());
+    }
+
+    private void updateList(Items before, Items after) {
+      var old = before.values();
+      var next = after.values();
+      int prefix = 0, end = old.size(), newEnd = next.size();
+      if (end != newEnd) {
+        while (prefix < end && prefix < newEnd && same(old.get(prefix), next.get(prefix))) prefix++;
+        while (end > prefix && newEnd > prefix && same(old.get(end - 1), next.get(newEnd - 1))) {
+          end--;
+          newEnd--;
+        }
+      }
+      int index = prefix;
+      while (index < end && index < newEnd) {
+        update(old.get(index), next.get(index));
+        index++;
+      }
+      if (index < end) {
+        if (end < old.size()) remove(old.get(index).start(), old.get(end).start());
+        else
+          remove(
+              index == 0 ? old.getFirst().start() : old.get(index - 1).end(), old.getLast().end());
+      } else if (index < newEnd) {
+        boolean multiline = multiline(before);
+        String indent = childIndent(before, old.isEmpty() ? -1 : old.getFirst().start());
+        String gap = multiline ? newline() + indent : " ";
+        var insertion = new StringBuilder();
+        for (int row = index; row < newEnd; row++) {
+          if (row != index) insertion.append(',').append(gap);
+          render(next.get(row), insertion, multiline, indent);
+        }
+        int close = before.end() - 1;
+        int closingLine = lineStart(close);
+        if (index < old.size())
+          replace(
+              old.get(index).start(),
+              old.get(index).start(),
+              insertion.append(',').append(gap).toString());
+        else if (multiline && source.substring(closingLine, close).isBlank()) {
+          // Keep a last row's end-of-line comment attached to that row.
+          if (index != 0) replace(old.getLast().end(), old.getLast().end(), ",");
+          replace(closingLine, closingLine, indent + insertion + newline());
+        } else if (index != 0)
+          replace(old.getLast().end(), old.getLast().end(), "," + gap + insertion);
+        else replace(close, close, insertion.toString());
+      }
+    }
+
+    private void render(Value value, StringBuilder output, boolean multiline, String indent) {
+      switch (value) {
+        case Scalar scalar -> output.append(scalar.text());
+        case Items items -> {
+          output.append('[');
+          for (var item : items.values()) {
+            if (item != items.values().getFirst()) output.append(", ");
+            render(item, output, false, indent);
+          }
+          output.append(']');
+        }
+        case Entries entries -> {
+          output.append('{');
+          String childIndent = indent + "  ";
+          for (var field : entries.fields().entrySet()) {
+            output.append(multiline ? newline() + childIndent : " ");
+            output.append(field.getKey()).append(" = ");
+            render(field.getValue().value(), output, multiline, childIndent);
+          }
+          if (!entries.fields().isEmpty()) output.append(multiline ? newline() + indent : " ");
+          output.append('}');
+        }
+      }
+    }
+
+    /// A setting alone on its line takes the line with it, so removing it leaves no blank line.
+    private void removeEntry(int start, int end) {
+      int line = lineStart(start);
+      int after = end;
+      while (after < source.length() && horizontal(source.charAt(after))) after++;
+      if (after < source.length() && source.charAt(after) == '\r') after++;
+      boolean alone =
+          source.substring(line, start).isBlank()
+              && (after == source.length() || source.charAt(after) == '\n');
+      if (!alone || after == source.length()) {
+        remove(start, end);
+        return;
+      }
+      remove(line, after + 1);
+    }
+
+    private void remove(int start, int end) {
+      // Comments inside a removed value still belong to the author's file. Leave them where
+      // they stood, with their line breaks, rather than moving nearby comments with the value.
+      var lex = LEXEME.matcher(source).region(start, end);
+      int first = start;
+      while (lex.find()) {
+        if (lex.group("comment") == null) continue;
+        replace(first, lex.start(), "");
+        first = lex.end();
+        while (first < end && source.charAt(first) != '\n') first++;
+        if (first < end) first++;
+      }
+      replace(first, end, "");
+    }
+
+    private void replace(int start, int end, String text) {
+      if (start != end || !text.isEmpty()) changes.add(new TextPatch.Change(start, end, text));
+    }
+
+    private int lineStart(int index) {
+      return source.lastIndexOf('\n', index - 1) + 1;
+    }
+
+    private String newline() {
+      int first = source.indexOf('\n');
+      return first > 0 && source.charAt(first - 1) == '\r' ? "\r\n" : "\n";
+    }
+
+    private boolean multiline(Value value) {
+      return lineStart(value.end()) > value.start();
+    }
+
+    private String childIndent(Value parent, int child) {
+      if (child >= 0 && lineStart(child) > parent.start()) {
+        String indent = source.substring(lineStart(child), child);
+        if (indent.isBlank()) return indent;
+      }
+      int line = lineStart(parent.start()), end = line;
+      while (end < parent.start() && horizontal(source.charAt(end))) end++;
+      return source.substring(line, end) + "  ";
+    }
+  }
+
+  private static boolean horizontal(char c) {
+    return c == ' ' || c == '\t';
+  }
+
+  private static boolean same(Value before, Value after) {
+    if (before instanceof Scalar a && after instanceof Scalar b) {
+      if (a.text().equals(b.text())) return true;
+      // Canonical print can shorten identical exact numbers in an unrelated field.
+      return (a.text().indexOf('/') >= 0 || a.text().indexOf('.') >= 0)
+          && number(a.text())
+          && number(b.text())
+          && ExactNumber.parse(a.text()).canonical().equals(b.text());
+    }
+    if (before instanceof Entries a && after instanceof Entries b) {
+      if (a.fields().size() != b.fields().size()) return false;
+      for (var entry : a.fields().entrySet()) {
+        var next = b.fields().get(entry.getKey());
+        if (next == null || !same(entry.getValue().value(), next.value())) return false;
+      }
+      return true;
+    }
+    if (before instanceof Items a && after instanceof Items b) {
+      if (a.values().size() != b.values().size()) return false;
+      for (int index = 0; index < a.values().size(); index++)
+        if (!same(a.values().get(index), b.values().get(index))) return false;
+      return true;
+    }
+    return false;
+  }
+
+  private static boolean number(String text) {
+    char first = text.charAt(0);
+    return first == '-' || first >= '0' && first <= '9';
+  }
+}

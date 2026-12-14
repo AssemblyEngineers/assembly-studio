@@ -1,0 +1,12 @@
+# East plot: the platform and its approach road
+cells platform_deck {
+  box = { min = [112, 64, -40] max = [143, 64, -32] }
+  block = "minecraft:smooth_stone"
+}
+
+road east_approach {
+  joins = platform_deck
+  width = 5
+  surface = "minecraft:stone_bricks"
+  bounds = { min = [96, 60, -39] max = [116, 66, -33] }
+}

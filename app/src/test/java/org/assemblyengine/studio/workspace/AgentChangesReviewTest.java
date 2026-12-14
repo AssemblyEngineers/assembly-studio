@@ -1,0 +1,1001 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.assemblyengine.studio.shapes.AddressFixtures.areas;
+import static org.assemblyengine.studio.shapes.AddressFixtures.reply;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.event.MouseEvent;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Predicate;
+import javax.swing.AbstractButton;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.shapes.DesignAddress;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+/// What an agent's changes look like to review, and what the decision leaves behind: one screen for
+/// the changes whether it opens first or again after Command Z, listed by address, kept or undone
+/// in one vocabulary, with the builder's element and address still where they were.
+class AgentChangesReviewTest {
+  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+  private static final Path CHANGES = ROOT.resolve("demo/changes/neotrains-east");
+  private static final String BEFORE_CELLS = ".ae/scene/cells/" + "aa".repeat(32) + ".json";
+  private static final String AFTER_CELLS = ".ae/scene/cells/" + "bb".repeat(32) + ".json";
+  private static final String GATE =
+      "block deck {\n  box = [0, 0, 0]\n}\nblock rail {\n  box = [1, 1, 1]\n}\n";
+  private static final String MOVED = "# The agent moved the area\n" + GATE;
+  private static final ShapeId AREA = new ShapeId("areas", 0, "box");
+  private static final String MOVE = "Area 1 moved 1 block east (min 96 → 97, max 106 → 107)";
+
+  @TempDir Path temp;
+  private Path site;
+  private StudioPreferences preferences;
+  private WorkspaceView view;
+  private final AtomicReference<String> cellsPath = new AtomicReference<>(BEFORE_CELLS);
+  // Where the engine says the area is: the agent's edit moves it, as the files it wrote would.
+  private final AtomicReference<Span> area = new AtomicReference<>(span(96, 106));
+  private final AtomicBoolean checking = new AtomicBoolean();
+  // While set, the engine's answers about members wait for it, as a slow check would make them.
+  private final AtomicReference<CompletableFuture<Void>> held = new AtomicReference<>();
+
+  private static Span span(long x0, long x1) {
+    return new Span(new Point(x0, 63, -38), new Point(x1, 66, -30));
+  }
+
+  private final ReviewAddresses.Source source =
+      new ReviewAddresses.Source() {
+        @Override
+        public List<LanguageServer.Element> elements() {
+          return List.of(
+              new LanguageServer.Element("gate", "earthwork", "earthworks", "gate.ae", 0, 6, null));
+        }
+
+        @Override
+        public Optional<String> snapshot() {
+          return Optional.of("snapshot");
+        }
+
+        @Override
+        public boolean ready() {
+          return !checking.get();
+        }
+
+        @Override
+        public boolean checking() {
+          return checking.get();
+        }
+
+        @Override
+        public CompletableFuture<WorkspaceClient.Members> members(
+            LanguageServer.Element element, String snapshot) {
+          var answer = reply("gate", areas(area.get()));
+          var wait = held.get();
+          return wait == null
+              ? CompletableFuture.completedFuture(answer)
+              : wait.thenApply(ignored -> answer);
+        }
+      };
+
+  @BeforeEach
+  void open() throws Exception {
+    site = Files.createDirectories(temp.resolve("gate")).toRealPath();
+    write("site.ae", "site gate {\n  language = 1\n}\n");
+    write("gate.ae", GATE);
+    Files.createDirectories(site.resolve(".ae/scene/cells"));
+    Files.copy(CHANGES.resolve("before.json"), site.resolve(BEFORE_CELLS));
+    Files.copy(CHANGES.resolve("after.json"), site.resolve(AFTER_CELLS));
+    preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
+    preferences.setSiteTrust(site, false);
+    openWindow(Theme.DARK);
+  }
+
+  private void openWindow(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      view = new WorkspaceView(DemoSite.openLocal(site), path -> {}, next -> {}, null, preferences);
+      view.proposals().cellsForTest(cellsPath::get);
+      view.proposals().noticeForTest(text -> {});
+      view.proposals().confirmationForTest((plan, unsaved) -> true);
+      view.proposals().addressesForTest(source);
+      view.view3dPane().setSize(800, 520);
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+    until(() -> view.proposals().proposal() != null);
+  }
+
+  @AfterEach
+  void close() throws Exception {
+    SwingUtilities.invokeAndWait(view::dispose);
+  }
+
+  private void write(String path, String text) throws IOException {
+    var file = site.resolve(path);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, text, StandardCharsets.UTF_8);
+  }
+
+  private String read(String path) throws IOException {
+    return Files.readString(site.resolve(path), StandardCharsets.UTF_8);
+  }
+
+  private interface Condition {
+    boolean holds() throws Exception;
+  }
+
+  private void until(Condition condition) throws Exception {
+    long deadline = System.nanoTime() + 20_000_000_000L;
+    while (!ui(
+        () -> {
+          try {
+            return condition.holds();
+          } catch (Exception e) {
+            throw new AssertionError(e);
+          }
+        })) {
+      if (System.nanoTime() > deadline)
+        throw new AssertionError("The condition never held. Status: " + statusText());
+      Thread.sleep(5);
+    }
+  }
+
+  private <T> T ui(java.util.function.Supplier<T> read) throws Exception {
+    var out = new AtomicReference<T>();
+    SwingUtilities.invokeAndWait(() -> out.set(read.get()));
+    return out.get();
+  }
+
+  private void run(String id) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.run(id));
+  }
+
+  private String statusText() throws Exception {
+    return ui(() -> {
+      var text = new StringBuilder();
+      texts(view.statusBar(), text);
+      return text.toString();
+    });
+  }
+
+  private static void texts(Component root, StringBuilder text) {
+    if (root instanceof JLabel label && label.getText() != null && !label.getText().isEmpty())
+      text.append(label.getText()).append(" | ");
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) texts(child, text);
+  }
+
+  private static void all(Component root, Predicate<Component> keep, List<Component> into) {
+    if (keep.test(root)) into.add(root);
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) all(child, keep, into);
+  }
+
+  private static void layout(Component component) {
+    component.invalidate();
+    component.doLayout();
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) layout(child);
+  }
+
+  private static boolean showsText(Component root, String text) {
+    var found = new ArrayList<Component>();
+    all(
+        root,
+        c ->
+            (c instanceof JLabel label && text.equals(label.getText()))
+                || (c instanceof JTextComponent area && text.equals(area.getText())),
+        found);
+    return !found.isEmpty();
+  }
+
+  /// Lays a tree out again until nothing moves, as a window does through revalidation: wrapped text
+  /// takes its height from a width the pass before gave it, and a width passes down one level of
+  /// nesting at a time, so a picture or a check after one or two passes sees a stale height. A pass
+  /// count that never ends is a layout that never settles.
+  private static void settle(Component root) {
+    String last = "";
+    for (int pass = 0; pass < 12; pass++) {
+      layout(root);
+      var parts = new ArrayList<Component>();
+      all(root, c -> true, parts);
+      var now = new StringBuilder();
+      for (var part : parts) now.append(part.getBounds()).append(';');
+      if (now.toString().equals(last)) return;
+      last = now.toString();
+    }
+    throw new AssertionError("The layout never settled.");
+  }
+
+  private AbstractButton button(String actionId) throws Exception {
+    return ui(() -> {
+      var found = new ArrayList<Component>();
+      all(
+          view.proposals().pane(),
+          c ->
+              c instanceof AbstractButton b
+                  && actionId.equals(b.getClientProperty("studio.actionId")),
+          found);
+      assertFalse(found.isEmpty(), actionId);
+      return (AbstractButton) found.getFirst();
+    });
+  }
+
+  /// The agent changes the area on disk, and the engine now says it moved.
+  private ProposalController.AgentTurn agentMovesTheArea() throws Exception {
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    write("gate.ae", MOVED);
+    area.set(span(97, 107));
+    cellsPath.set(AFTER_CELLS);
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    until(() ->
+        view.proposals().pane().showingAgent()
+            && !view.proposals().addressChangesForTest().isEmpty());
+    return turn;
+  }
+
+  @Test
+  void aFastAgentWriteComparesAgainstTheSavedSourceThatWasStillChecking() throws Exception {
+    checking.set(true);
+    var preparation = ui(() -> view.proposals().prepareAgentTurn());
+    until(() -> view.proposals().proposal().checkpoint().isPresent());
+    assertFalse(preparation.isDone(), "the saved version is not yet bound");
+    SwingUtilities.invokeAndWait(() -> {
+      checking.set(false);
+      view.proposals().languageChanged();
+    });
+    var turn = preparation.get(10, TimeUnit.SECONDS);
+    write("gate.ae", MOVED);
+    area.set(span(97, 107));
+    checking.set(true);
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    assertTrue(ui(() -> view.proposals().addressChangesForTest().isEmpty()));
+    SwingUtilities.invokeAndWait(() -> {
+      checking.set(false);
+      view.proposals().languageChanged();
+    });
+    until(() -> !view.proposals().addressChangesForTest().isEmpty());
+    assertEquals(MOVE, ui(() -> view.proposals().addressChangesForTest().getFirst().sentence()));
+  }
+
+  @Test
+  void aLongCheckLetsTheAgentStartAndReviewExplainsItsTextOnlyComparison() throws Exception {
+    checking.set(true);
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(10, TimeUnit.SECONDS);
+    write("gate.ae", MOVED);
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    until(() ->
+        showsText(
+            view.proposals().pane(),
+            "Studio couldn’t read the design before the agent’s change, so this shows the text difference."));
+    assertTrue(ui(() -> view.proposals().addressChangesForTest().isEmpty()));
+    assertEquals(MOVED, ui(() -> view.proposals().review().files().getFirst().after()));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void typingDuringTheTurnKeepsBothVersionsAndOpensTheBuildersEditsFromReview(Theme theme)
+      throws Exception {
+    SwingUtilities.invokeAndWait(view::dispose);
+    openWindow(theme);
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
+    until(() -> view.editorPanel().selectPath(Path.of("gate.ae")) && !view.editorPanel().isBusy());
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(10, TimeUnit.SECONDS);
+    String ownEdits = "# My unsaved work\n" + GATE;
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().selectedEditor().area().setText(ownEdits));
+    write("gate.ae", MOVED);
+    area.set(span(97, 107));
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    until(() -> view.proposals().pane().showingAgent());
+    var note =
+        (JTextComponent)
+            ui(() -> ExtensionUiFixture.named(view.proposals().pane(), "agentEditConflict"));
+    assertTrue(
+        ui(() ->
+            note.isVisible()
+                && note.getText().startsWith("You changed gate.ae while the agent was working.")));
+    until(() -> !view.proposals().addressChangesForTest().isEmpty());
+    assertEquals(MOVE, ui(() -> view.proposals().addressChangesForTest().getFirst().sentence()));
+    assertTrue(ui(() -> view.view3dPane().comparisonShowing()));
+    for (String action :
+        List.of(
+            "proposal.accept-file", "proposal.reject-file", "proposal.accept", "proposal.reject")) {
+      var decision = button(action);
+      assertTrue(ui(() -> decision.isVisible() && !decision.isEnabled()), action);
+      assertNotNull(ui(() -> view.unavailableReason(action)), action);
+    }
+    assertEquals(MOVED, ui(() -> view.proposals().review().files().getFirst().after()));
+    assertEquals(ownEdits, ui(() -> view.editorPanel().currentText()));
+    var open = button("proposal.open-conflicting-file");
+    assertTrue(ui(() -> open.isVisible() && open.isEnabled() && open.isFocusable()));
+    ReviewScreenshotTest.shoot(
+        "r9-agent-edit-conflict", theme, view, new java.awt.Dimension(1440, 900));
+    assertTrue(
+        ui(() ->
+            DockAreaTest.boundsIn(note, view).getMaxY()
+                <= DockAreaTest.boundsIn(
+                        ExtensionUiFixture.named(view, "agentAddressSection"), view)
+                    .getMinY()),
+        "the conflict leads the address rows");
+    SwingUtilities.invokeAndWait(open::doClick);
+    assertEquals(ownEdits, ui(() -> view.editorPanel().currentText()));
+    assertEquals(MOVED, read("gate.ae"));
+  }
+
+  /// B-1: when today's cells cannot be read, the After view says so and Retry, through Refresh
+  /// review, reads them again. The Before view keeps the checkpoint's cells.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void cellsThatCouldNotBeReadAreSaidAndRetryReadsThem(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(view::dispose);
+    openWindow(theme);
+    var failing = new AtomicBoolean();
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .cellsForTest(() -> {
+              if (failing.get()) throw new IOException("No answer.");
+              return cellsPath.get();
+            }));
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    failing.set(true);
+    write("gate.ae", MOVED);
+    area.set(span(97, 107));
+    cellsPath.set(AFTER_CELLS);
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    until(() ->
+        ExtensionUiFixture.named(view, "reviewCellsRetry") instanceof AbstractButton retry
+            && retry.isVisible());
+    assertTrue(
+        ui(() ->
+            showsText(view, "Studio couldn’t read the cells for this comparison. No answer.")));
+    ReviewScreenshotTest.shoot(
+        "r10-review-cells-unread", theme, view, new java.awt.Dimension(1440, 900));
+
+    failing.set(false);
+    var retry = (AbstractButton) ui(() -> ExtensionUiFixture.named(view, "reviewCellsRetry"));
+    SwingUtilities.invokeAndWait(retry::doClick);
+    until(() -> !retry.isVisible());
+    assertFalse(
+        ui(() ->
+            showsText(view, "Studio couldn’t read the cells for this comparison. No answer.")));
+  }
+
+  /// Why the cells could not be read is said in both views, Before as the checkpoint was saved and
+  /// After as today, with the engine's exact refusal under Details, and Retry stays on After.
+  @Test
+  void whyTheCellsCouldNotBeReadIsSaidInBothViewsWithDetails() throws Exception {
+    var refusal =
+        org.assemblyengine.studio.serve.ServeError.of(
+            -32602,
+            "Invalid params",
+            java.util.Map.of("finding", java.util.Map.of("cause", "no_design", "code", "AE7006")));
+    String reason = "No block list is chosen for design checks.";
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .cellsForTest(() -> {
+              throw new IOException(reason, refusal);
+            }));
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    write("gate.ae", MOVED);
+    area.set(span(97, 107));
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    var pane = view.view3dPane();
+    until(() -> pane.reviewSaysForTest(false).endsWith(reason));
+    assertEquals(
+        "Studio couldn’t read the cells when this checkpoint was saved. " + reason,
+        ui(() -> pane.reviewSaysForTest(true)));
+    assertEquals(
+        "Studio couldn’t read the cells for this comparison. " + reason,
+        ui(() -> pane.reviewSaysForTest(false)));
+    for (boolean was : List.of(true, false)) {
+      var details = ui(() -> pane.reviewDetailsForTest(was));
+      assertTrue(
+          details.startsWith("ae/scene/designCells: Invalid params (code -32602)\n")
+              && details.contains("\"cause\":\"no_design\"")
+              && details.contains("\"code\":\"AE7006\""),
+          details);
+    }
+    for (String name : List.of("reviewBeforeCellsDetails", "reviewAfterCellsDetails"))
+      assertEquals(
+          "Details",
+          ui(() -> ((AbstractButton) ExtensionUiFixture.named(pane, name)).getText()),
+          name);
+    assertTrue(ui(() -> ExtensionUiFixture.named(pane, "reviewCellsRetry").isVisible()));
+  }
+
+  @Test
+  void anAgentsChangesAreOneScreenListedByAddressWithKeepAndUndo() throws Exception {
+    agentMovesTheArea();
+
+    assertTrue(ui(() -> showsText(view.proposals().pane(), "Changes from the agent")));
+    assertEquals("Keep changes", button("proposal.accept").getText());
+    assertEquals("Undo changes…", button("proposal.reject").getText());
+    assertFalse(ui(() -> showsText(view.proposals().pane(), "Accept all 1 file")));
+    var listed = ui(() -> view.proposals().pane().addresses().changes());
+    assertEquals(List.of(MOVE), listed.stream().map(c -> c.sentence()).toList());
+    assertEquals(new DesignAddress("gate", AREA), listed.getFirst().designAddress());
+    assertTrue(statusText().contains("Agent changes · 1 file to decide"), statusText());
+  }
+
+  @Test
+  void wrappedAddressRowsNeverOverlapWhateverThePaneWidth() throws Exception {
+    agentMovesTheArea();
+    // Wide to narrow and back, as a resized pane goes: a row is laid out at the width before.
+    for (int width : List.of(460, 300, 340, 420, 300)) {
+      var overlaps =
+          ui(() -> {
+            var pane = view.proposals().pane();
+            pane.setSize(width, 640);
+            settle(pane);
+            var list = pane.addresses();
+            var row = list.row(list.changes().getFirst());
+            assertNotNull(row);
+            // The row holds its whole sentence and the element under it.
+            var inside = new ArrayList<Component>();
+            all(
+                row,
+                c -> c.isVisible() && (c instanceof JLabel || c instanceof JTextComponent),
+                inside);
+            for (var part : inside)
+              assertTrue(
+                  part.getY() + part.getHeight() <= row.getHeight(),
+                  "a part of the row is cut off at " + width + ": " + part.getBounds());
+            // And nothing in the pane draws over any other text.
+            var texts = new ArrayList<Component>();
+            all(
+                pane,
+                c ->
+                    isVisibleTo(pane, c)
+                        && ((c instanceof JLabel l && l.getText() != null && !l.getText().isBlank())
+                            || (c instanceof JTextComponent t && !t.getText().isBlank())),
+                texts);
+            var found = new StringBuilder();
+            for (int i = 0; i < texts.size(); i++)
+              for (int j = i + 1; j < texts.size(); j++) {
+                var a = bounds(texts.get(i), pane);
+                var b = bounds(texts.get(j), pane);
+                if (a.intersects(b))
+                  found
+                      .append(describe(texts.get(i)))
+                      .append(" over ")
+                      .append(describe(texts.get(j)))
+                      .append("; ");
+              }
+            return found.toString();
+          });
+      assertEquals("", overlaps, "text overlaps at " + width);
+    }
+  }
+
+  private static java.awt.Rectangle bounds(Component part, Component in) {
+    return SwingUtilities.convertRectangle(part.getParent(), part.getBounds(), in);
+  }
+
+  private static boolean isVisibleTo(Component root, Component c) {
+    for (var up = c; up != null && up != root; up = up.getParent())
+      if (!up.isVisible()) return false;
+    return c.getWidth() > 0 && c.getHeight() > 0;
+  }
+
+  private static String describe(Component c) {
+    return c instanceof JTextComponent t
+        ? "'" + t.getText() + "'"
+        : "'" + ((JLabel) c).getText() + "'";
+  }
+
+  @Test
+  void aChangesOwnCommandsActOnTheFileThatHoldsItAndKeepTheReviewForTheConversation()
+      throws Exception {
+    agentMovesTheArea();
+    SwingUtilities.invokeAndWait(() -> {
+      var list = view.proposals().pane().addresses();
+      list.selectQuietly(list.changes().getFirst());
+    });
+    assertNull(ui(() -> view.unavailableReason("review.reveal-change")));
+    run("review.reveal-change");
+    assertTrue(ui(() -> view.view3dPane().comparisonShowing()));
+    assertTrue(ui(() -> view.proposals().isOpen()), "showing a change decides nothing");
+
+    assertNull(ui(() -> view.unavailableReason("review.return-to-chat")));
+    run("review.return-to-chat");
+    assertTrue(ui(() -> view.proposals().isOpen()), "the comparison stays pending");
+
+    // The native host verifies an agent's work a file at a time, so a change is decided with the
+    // file that holds it, under the same conditions as Keep file.
+    for (var pair :
+        List.of(
+            List.of("review.accept-change", "proposal.accept-file"),
+            List.of("review.reject-change", "proposal.reject-file")))
+      assertEquals(
+          ui(() -> view.unavailableReason(pair.get(1))),
+          ui(() -> view.unavailableReason(pair.get(0))),
+          pair.get(0));
+  }
+
+  @Test
+  void aFinishedTurnLeavesWorkInPlaceAndTheAgentCanResumeTheSameComparison() throws Exception {
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    write("gate.ae", MOVED);
+    area.set(span(97, 107));
+    cellsPath.set(AFTER_CELLS);
+    ui(() -> view.proposals().finishAgentTurn(turn, () -> false)).get(20, TimeUnit.SECONDS);
+
+    var editor = view.editorPanel();
+    assertFalse(ui(editor::comparing));
+    var agent = view.agentPanelForTest();
+    var reviewEdits =
+        (AbstractButton) ui(() -> ExtensionUiFixture.named(agent, "agentReviewEdits"));
+    assertTrue(ui(() -> ExtensionUiFixture.named(agent, "agentPendingReview").isVisible()));
+    SwingUtilities.invokeAndWait(reviewEdits::doClick);
+    assertTrue(ui(editor::comparing));
+    var diff = ui(() -> view.proposals().pane().proposalFiles.diff());
+
+    var pause = (AbstractButton) ui(() -> ExtensionUiFixture.named(editor, "pauseComparison"));
+    SwingUtilities.invokeAndWait(pause::doClick);
+    assertFalse(ui(editor::comparing));
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    assertEquals(MOVED, read("gate.ae"));
+
+    run("proposal.review-files");
+    assertTrue(ui(editor::comparing));
+    assertSame(diff, ui(() -> view.proposals().pane().proposalFiles.diff()));
+    run("review.return-to-chat");
+    assertFalse(ui(editor::comparing));
+    assertTrue(ui(() -> view.proposals().isOpen()));
+  }
+
+  @Test
+  void selectingAChangeSelectsItsElementAndAddress() throws Exception {
+    agentMovesTheArea();
+    var row =
+        ui(() -> {
+          var list = view.proposals().pane().addresses();
+          return list.row(list.changes().getFirst());
+        });
+
+    SwingUtilities.invokeAndWait(() ->
+        row.dispatchEvent(
+            new MouseEvent(
+                row,
+                MouseEvent.MOUSE_PRESSED,
+                System.currentTimeMillis(),
+                0,
+                3,
+                3,
+                1,
+                false,
+                MouseEvent.BUTTON1)));
+
+    assertEquals("gate", ui(view::selectedElementForTest));
+    assertEquals(new DesignAddress("gate", AREA), ui(view::shownAddressForTest));
+  }
+
+  // Plant: Keep saving only the address changes that had arrived, with nowhere for a later answer
+  // to go, reopens the Undo's Review with an empty list for good.
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void addressChangesThatArriveAfterKeepAreListedWhenItIsUndone(boolean afterUndo)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.selectElementForTest("gate"));
+    SwingUtilities.invokeAndWait(() -> {
+      view.shapesForTest().rebuild(reply("gate", areas(area.get())));
+      view.shapesForTest().select(AREA, this);
+    });
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    var answers = new CompletableFuture<Void>();
+    held.set(answers);
+    write("gate.ae", MOVED);
+    area.set(span(97, 107));
+    cellsPath.set(AFTER_CELLS);
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    until(() -> view.proposals().pane().showingAgent() && !view.proposals().busy());
+    assertEquals(List.of(), ui(() -> view.proposals().addressChangesForTest()));
+
+    // The builder keeps the changes before the engine has said what moved.
+    run("proposal.accept");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    held.set(null);
+    if (!afterUndo) answers.complete(null);
+
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
+    until(() -> view.editorPanel().selectPath(Path.of("gate.ae")) && !view.editorPanel().isBusy());
+    undoKeptChanges();
+    until(() -> view.proposals().isOpen() && view.proposals().pane().showingAgent());
+    if (afterUndo) answers.complete(null);
+
+    until(() ->
+        view.proposals().addressChangesForTest().stream()
+            .map(c -> c.sentence())
+            .toList()
+            .equals(List.of(MOVE)));
+    assertEquals(
+        List.of(MOVE),
+        ui(() -> view.proposals().pane().addresses().changes()).stream()
+            .map(c -> c.sentence())
+            .toList());
+  }
+
+  /// The agent moves the area while the engine's answers about it wait for `answers`.
+  private void agentMovesTheAreaWithHeldAnswers(
+      CompletableFuture<Void> answers, Span to, String text) throws Exception {
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    held.set(answers);
+    write("gate.ae", text);
+    area.set(to);
+    cellsPath.set(AFTER_CELLS);
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    until(() -> view.proposals().pane().showingAgent() && !view.proposals().busy());
+    held.set(null);
+  }
+
+  private void selectTheArea() throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.selectElementForTest("gate"));
+    SwingUtilities.invokeAndWait(() -> {
+      view.shapesForTest().rebuild(reply("gate", areas(area.get())));
+      view.shapesForTest().select(AREA, this);
+    });
+  }
+
+  /// Keeps the changes so that the held answer runs once Review is closed and before Keep saves
+  /// what Review listed: Keep waits behind the held worker, the answer is queued for the event
+  /// thread, and the worker then closes Review while this event thread task still runs.
+  private void keepWhileTheAnswerArrives(CompletableFuture<Void> answers, Runnable meanwhile)
+      throws Exception {
+    var release = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> view.proposals().holdWorkerForTest(release));
+    SwingUtilities.invokeAndWait(() -> {
+      view.run("proposal.accept");
+      answers.complete(null);
+      release.complete(null);
+      var proposal = view.proposals().proposal();
+      while (proposal.isOpen()) Thread.onSpinWait();
+      meanwhile.run();
+    });
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+  }
+
+  private void undoTheKeep() throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
+    until(() -> view.editorPanel().selectPath(Path.of("gate.ae")) && !view.editorPanel().isBusy());
+    undoKeptChanges();
+    until(() -> view.proposals().isOpen() && view.proposals().pane().showingAgent());
+  }
+
+  private List<String> listed() throws Exception {
+    return ui(() -> view.proposals().addressChangesForTest()).stream()
+        .map(c -> c.sentence())
+        .toList();
+  }
+
+  // Plant: an answer that arrives after Keep closed Review but before it saved the list is
+  // dropped, and the Undo reopens Review with no changes listed. R10ReviewLiveTest met this
+  // against the real engine. The count pins the window: if the answer ever came another way,
+  // this would fail rather than pass by that other way.
+  @Test
+  void anAnswerArrivingWhileKeepClosesReviewIsListedWhenItIsUndone() throws Exception {
+    selectTheArea();
+    var answers = new CompletableFuture<Void>();
+    agentMovesTheAreaWithHeldAnswers(answers, span(97, 107), MOVED);
+    keepWhileTheAnswerArrives(answers, () -> {});
+    assertEquals(1, ui(() -> view.proposals().answersWhileClosingForTest()));
+    undoTheKeep();
+    assertEquals(List.of(MOVE), listed());
+  }
+
+  // Plant: keeping an answer that comes while the engine checks the design again, as the open
+  // Review never would, lists changes the engine no longer stands behind.
+  @Test
+  void anAnswerWhileKeepClosesReviewDuringANewCheckIsNotKept() throws Exception {
+    selectTheArea();
+    var answers = new CompletableFuture<Void>();
+    agentMovesTheAreaWithHeldAnswers(answers, span(97, 107), MOVED);
+    keepWhileTheAnswerArrives(answers, () -> checking.set(true));
+    assertEquals(0, ui(() -> view.proposals().answersWhileClosingForTest()));
+    checking.set(false);
+    undoTheKeep();
+    assertEquals(List.of(), listed());
+  }
+
+  // Plant: holding one pending Keep at a time lets the next decision replace it, and the first
+  // Keep's late answer is dropped.
+  @Test
+  void aLaterDecisionDoesNotTakeAnEarlierKeepsLateAnswer() throws Exception {
+    selectTheArea();
+    var first = new CompletableFuture<Void>();
+    agentMovesTheAreaWithHeldAnswers(first, span(97, 107), MOVED);
+    run("proposal.accept");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    var kept = ui(() -> view.proposals().lastAcceptanceForTest());
+    assertEquals(List.of(), ui(() -> view.proposals().acceptedChangesForTest(kept)));
+
+    // A second agent turn is kept, with its own answer at once, before the first answer lands.
+    agentMovesTheAreaWithHeldAnswers(
+        CompletableFuture.completedFuture(null), span(98, 108), "# Again\n" + MOVED);
+    until(() -> !view.proposals().addressChangesForTest().isEmpty());
+    run("proposal.accept");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    assertTrue(ui(() -> view.proposals().lastAcceptanceForTest()) != kept);
+
+    first.complete(null);
+    until(() ->
+        view.proposals().acceptedChangesForTest(kept) != null
+            && !view.proposals().acceptedChangesForTest(kept).isEmpty());
+    assertEquals(
+        List.of(MOVE),
+        ui(() -> view.proposals().acceptedChangesForTest(kept)).stream()
+            .map(c -> c.sentence())
+            .toList());
+  }
+
+  // Plant: a late answer for a Keep whose reopened Review was then undone writes a list for a
+  // decision no Undo can reach.
+  @Test
+  void aLateAnswerForAKeepThatWasUndoneAndDroppedKeepsNothing() throws Exception {
+    selectTheArea();
+    var answers = new CompletableFuture<Void>();
+    agentMovesTheAreaWithHeldAnswers(answers, span(97, 107), MOVED);
+    run("proposal.accept");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    var kept = ui(() -> view.proposals().lastAcceptanceForTest());
+    undoTheKeep();
+
+    // Undo changes lets the reopened Keep go, so it leaves the history.
+    run("proposal.reject");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    assertEquals(null, ui(() -> view.proposals().acceptedChangesForTest(kept)));
+
+    answers.complete(null);
+    SwingUtilities.invokeAndWait(() -> {});
+    SwingUtilities.invokeAndWait(() -> {});
+    assertEquals(null, ui(() -> view.proposals().acceptedChangesForTest(kept)));
+  }
+
+  @Test
+  void keepingLeavesTheElementAndAddressAndAnUndoOfTheKeepReopensTheSameScreen() throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.selectElementForTest("gate"));
+    SwingUtilities.invokeAndWait(() -> {
+      view.shapesForTest().rebuild(reply("gate", areas(area.get())));
+      view.shapesForTest().select(AREA, this);
+    });
+    assertEquals(Optional.of(AREA), ui(() -> view.shapesForTest().current()));
+    agentMovesTheArea();
+
+    run("proposal.accept");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+
+    assertTrue(statusText().contains("Changes kept."), statusText());
+    // Journey 8: the status bar's word had gone by the time the builder looked, and the Agent pane,
+    // where the changes were asked for, said nothing of the Keep.
+    assertTrue(ui(() -> showsText(view.agentPanelForTest(), "Changes kept.")));
+    assertEquals("gate", ui(view::selectedElementForTest));
+    assertEquals(new DesignAddress("gate", AREA), ui(view::shownAddressForTest));
+    // The members reload that follows a decision forgets the current shape, and it comes back.
+    SwingUtilities.invokeAndWait(() -> {
+      view.shapesForTest().clear();
+      view.shapesForTest().rebuild(reply("gate", areas(area.get())));
+    });
+    assertEquals(Optional.of(AREA), ui(() -> view.shapesForTest().current()));
+    assertEquals("Undo Keep agent changes", ui(view.proposals()::acceptUndoName));
+
+    // The builder's source opens now, and Command Z in it undoes the keep.
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
+    until(() -> view.editorPanel().selectPath(Path.of("gate.ae")) && !view.editorPanel().isBusy());
+    undoKeptChanges();
+    until(() -> view.proposals().isOpen() && view.proposals().review() != null);
+    until(() -> view.proposals().pane().showingAgent());
+
+    // The same screen, in the same words, with the same changes listed.
+    assertTrue(ui(() -> showsText(view.proposals().pane(), "Changes from the agent")));
+    assertEquals("Keep changes", button("proposal.accept").getText());
+    assertEquals("Undo changes…", button("proposal.reject").getText());
+    assertEquals(
+        List.of(MOVE),
+        ui(() -> view.proposals().pane().addresses().changes()).stream()
+            .map(c -> c.sentence())
+            .toList());
+    assertFalse(button("proposal.accept-file").isVisible(), "no per-file choice for held changes");
+    assertEquals(MOVED.replace("# The agent moved the area\n", ""), read("gate.ae"));
+
+    run("proposal.accept");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    assertEquals(MOVED, read("gate.ae"));
+    assertTrue(statusText().contains("Changes kept."), statusText());
+  }
+
+  @Test
+  void undoingNamesTheFilesAndTheCheckpointAndNeverAPath() throws Exception {
+    agentMovesTheArea();
+
+    var dialog =
+        ui(() ->
+            view.proposals()
+                .rejectDialog(
+                    new org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration(
+                        List.of("gate.ae"), List.of()),
+                    List.of(),
+                    () -> {}));
+    var words = new ArrayList<String>();
+    SwingUtilities.invokeAndWait(() -> {
+      var found = new ArrayList<Component>();
+      all(
+          dialog,
+          c -> c instanceof JLabel || c instanceof JTextComponent || c instanceof AbstractButton,
+          found);
+      for (var c : found) {
+        if (c instanceof JLabel label && label.getText() != null) words.add(label.getText());
+        if (c instanceof JTextComponent text) words.add(text.getText());
+        if (c instanceof AbstractButton b) words.add(b.getText());
+      }
+    });
+    var joined = String.join(" | ", words);
+    assertTrue(joined.contains("Undo the agent’s changes to gate.ae?"), joined);
+    assertTrue(joined.contains("Undo changes to gate.ae"), joined);
+    assertFalse(joined.contains("Reject"), joined);
+    assertFalse(joined.contains("Restore the local file"), joined);
+
+    run("proposal.reject");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    assertEquals(GATE, read("gate.ae"));
+    var status = statusText();
+    assertTrue(status.contains("Changes undone."), status);
+    // The Agent pane says the same as the status bar, as it does for a Keep.
+    // The status text holds the bar's other parts after the message, such as the caret's line.
+    var said = status.split(" \\| ")[0];
+    assertTrue(said.startsWith("Changes undone."), said);
+    assertTrue(ui(() -> showsText(view.agentPanelForTest(), said)), status);
+    assertTrue(status.contains("saved as checkpoint"), status);
+    assertFalse(status.contains("/"), "no path in the status: " + status);
+    assertNotNull(status);
+  }
+
+  @Test
+  void theAgentsUndoneVersionIsRecoveredByItsNumberAndTheUndoneFilesAreKeptInTurn()
+      throws Exception {
+    agentMovesTheArea();
+    run("proposal.reject");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    assertEquals(GATE, read("gate.ae"));
+
+    var offered = new ArrayList<Long>();
+    var shown = new ArrayList<org.assemblyengine.studio.checkpoint.CheckpointStore.Recovery>();
+    var backups = new ArrayList<Long>();
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .recoveryForTest(
+                saved -> {
+                  saved.forEach(copy -> offered.add(copy.id()));
+                  return java.util.Optional.of(saved.getFirst().id());
+                },
+                (recovery, backup) -> {
+                  shown.add(recovery);
+                  backups.add(backup);
+                  return true;
+                }));
+    assertNull(ui(() -> view.unavailableReason("checkpoint.recover")));
+    run("checkpoint.recover");
+    until(() -> !shown.isEmpty() && !view.proposals().busy());
+    until(() -> MOVED.equals(read("gate.ae")));
+    assertEquals(List.of("gate.ae"), shown.getFirst().plan().written());
+    var status = statusText();
+    assertTrue(
+        status.contains(
+            "Checkpoint "
+                + offered.getFirst()
+                + " recovered. Your files from before are saved as checkpoint "
+                + backups.getFirst()),
+        status);
+
+    // The copy kept before the recovery is offered next, newest first, and puts the undo back.
+    shown.clear();
+    run("checkpoint.recover");
+    until(() -> !shown.isEmpty() && !view.proposals().busy());
+    until(() -> GATE.equals(read("gate.ae")));
+    assertEquals(backups.getFirst(), offered.get(1), "the newest copy is first");
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void pictures(Theme theme) throws Exception {
+    if (theme != Theme.DARK) {
+      SwingUtilities.invokeAndWait(view::dispose);
+      openWindow(theme);
+    }
+    var pane = view.proposals().pane();
+    SwingUtilities.invokeAndWait(() -> view.selectElementForTest("gate"));
+    agentMovesTheArea();
+    var size = new java.awt.Dimension(1440, 900);
+    var deadline = System.nanoTime() + 20_000_000_000L;
+    boolean drawn = false;
+    while (!drawn && System.nanoTime() < deadline) {
+      drawn =
+          ui(() -> {
+            view.setSize(size);
+            var image =
+                new java.awt.image.BufferedImage(
+                    size.width, size.height, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            var g = image.createGraphics();
+            try {
+              layout(view);
+              view.printAll(g);
+            } finally {
+              g.dispose();
+            }
+            return view.view3dPane().comparisonDrawn();
+          });
+      if (!drawn) Thread.sleep(20);
+    }
+    assertTrue(drawn);
+    ReviewScreenshotTest.shoot("review-agent-workspace", theme, view, size);
+    ReviewScreenshotTest.shoot("review-agent", theme, pane, new java.awt.Dimension(460, 700));
+    ReviewScreenshotTest.shoot(
+        "review-agent-narrow", theme, pane, new java.awt.Dimension(340, 640));
+
+    run("proposal.accept");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
+    until(() -> view.editorPanel().selectPath(Path.of("gate.ae")) && !view.editorPanel().isBusy());
+    undoKeptChanges();
+    until(() -> view.proposals().isOpen() && view.proposals().pane().showingAgent());
+    ReviewScreenshotTest.shoot(
+        "review-agent-reopened", theme, pane, new java.awt.Dimension(460, 700));
+  }
+
+  private void undoKeptChanges() throws Exception {
+    until(() -> {
+      if (view.editorPanel().designHistoryReason(false) != null) return false;
+      var editor = view.editorPanel().selectedEditor().area();
+      assertEquals("Undo Keep agent changes", view.historyActionName(false, editor));
+      try (var focus = new DesignEditUndoTest.Focus()) {
+        focus.press(editor, "edit.undo");
+      }
+      return true;
+    });
+  }
+
+  @Test
+  void aMovedShapeMarksItsExactSpanOnEachSide() throws Exception {
+    var changes =
+        org.assemblyengine.studio.shapes.AddressChanges.compare(
+            java.util.Map.of("gate", reply("gate", areas(span(96, 106)))),
+            java.util.Map.of("gate", reply("gate", areas(span(97, 107)))),
+            name -> true);
+
+    var marks = ReviewScene.marks(changes);
+
+    assertEquals(List.of(changes.getFirst().before().orElseThrow()), marks.before());
+    assertEquals(List.of(changes.getFirst().after().orElseThrow()), marks.after());
+  }
+}

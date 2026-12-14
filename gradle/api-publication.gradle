@@ -1,0 +1,42 @@
+// Publish API modules only. The host supplies these classes when a component runs.
+apply plugin: 'maven-publish'
+
+group = 'org.assemblyengine'
+java.withSourcesJar()
+java.withJavadocJar()
+
+tasks.withType(Jar).configureEach {
+    from(rootProject.file(rootProject.name == 'assembly-engine' ? '../LICENSE' : 'LICENSE')) {
+        into 'META-INF'
+    }
+}
+
+publishing {
+    publications {
+        apiLibrary(MavenPublication) {
+            from components.java
+            pom {
+                name = project.name
+                description = project.description
+                url = "https://github.com/AssemblyEngineers/${rootProject.name}"
+                licenses {
+                    license {
+                        name = 'Apache License, Version 2.0'
+                        url = 'https://www.apache.org/licenses/LICENSE-2.0'
+                    }
+                }
+            }
+        }
+    }
+    repositories {
+        maven {
+            name = 'githubPackages'
+            url = uri("https://maven.pkg.github.com/assemblyengineers/${rootProject.name}")
+            credentials(PasswordCredentials)
+        }
+        maven {
+            name = 'staging'
+            url = rootProject.layout.buildDirectory.dir('api-repository')
+        }
+    }
+}

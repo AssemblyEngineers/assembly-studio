@@ -1,0 +1,506 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.Component;
+import java.awt.GraphicsEnvironment;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Optional;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.EngineChoice;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.EngineCheck;
+import org.assemblyengine.studio.cli.EngineLocator;
+import org.assemblyengine.studio.lifecycle.BackgroundRead;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FilePickers;
+import org.assemblyengine.studio.ui.ProblemDetails;
+
+/// The engine a Studio window offers for its commands.
+///
+/// In a workspace every form, the language service and the toolbar read it here. Studio finds it
+/// with [EngineLocator]. When the user chooses another, in any form, the editor banner or the
+/// language service dialog, it is remembered in the preferences, so it is the engine for every
+/// later command and every site opened after.
+///
+/// Everything but the [Locator] runs on the `foreground` executor, the event thread in the app.
+public final class WorkspaceEngine implements EngineChoice {
+  /// Looks for an engine. Runs off the event thread.
+  interface Locator {
+    Optional<Engine> locate() throws Exception;
+  }
+
+  private final StudioPreferences preferences;
+  private final Locator locator;
+  private final Supplier<Optional<Path>> chooser;
+  private final Consumer<String> refused;
+  private final Consumer<String> report;
+  private final Executor background;
+  private final Executor foreground;
+  private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
+  private volatile BackgroundRead<Optional<Located>> discovery;
+  private volatile Engine current;
+  private volatile boolean searching;
+  private Runnable settings;
+  private Supplier<State> sessionState = () -> null;
+  private Component parent;
+  private Problem searchProblem;
+  private Problem preferenceProblem;
+  private boolean savingPreferences;
+  private long preferenceWrite;
+
+  record Problem(
+      String headline, String reason, String details, String actionId, String actionLabel) {}
+
+  private record Located(Engine engine, Path remembered) {}
+
+  /// @param preferences where the engine is remembered, or null to remember nothing
+  /// @param locator finds an engine when none is set
+  /// @param chooser asks the user for an engine folder or `ae` file
+  /// @param refused tells the user why what they chose is not an engine
+  /// @param report says what went wrong in remembering it
+  WorkspaceEngine(
+      StudioPreferences preferences,
+      Locator locator,
+      Supplier<Optional<Path>> chooser,
+      Consumer<String> refused,
+      Consumer<String> report,
+      Executor background,
+      Executor foreground) {
+    this.preferences = preferences;
+    this.locator = locator;
+    this.chooser = chooser;
+    this.refused = refused;
+    this.report = report;
+    this.background = background;
+    this.foreground = foreground;
+  }
+
+  /// The engine of a Studio window: found where the preferences say, and chosen with the platform's
+  /// file chooser over `parent`.
+  public static WorkspaceEngine forWindow(
+      StudioPreferences preferences, Component parent, Consumer<String> report) {
+    var engines =
+        new WorkspaceEngine(
+            preferences,
+            () ->
+                EngineLocator.locate(
+                    null, preferences == null ? null : preferences.runtimesDirectory()),
+            () -> ask(parent),
+            report,
+            report,
+            BackgroundRead.readers(),
+            SwingUtilities::invokeLater);
+    engines.parent = parent;
+    return engines;
+  }
+
+  /// An engine that is set from the start and never looked for, for a form opened on its own.
+  static WorkspaceEngine fixed(Engine engine) {
+    var fixed = none();
+    fixed.current = engine;
+    return fixed;
+  }
+
+  /// No engine, and nowhere to find or remember one.
+  static WorkspaceEngine none() {
+    return new WorkspaceEngine(
+        null,
+        Optional::empty,
+        Optional::empty,
+        message -> {},
+        message -> {},
+        Runnable::run,
+        Runnable::run);
+  }
+
+  private static Optional<Path> ask(Component parent) {
+    if (GraphicsEnvironment.isHeadless()) return Optional.empty();
+    return FilePickers.file(parent, "Choose the ae program", "Use this engine", null);
+  }
+
+  /// The engine, if one is set.
+  public Optional<Engine> current() {
+    return Optional.ofNullable(current);
+  }
+
+  /// Whether Studio is still looking for an engine.
+  public boolean searching() {
+    return searching;
+  }
+
+  @Override
+  public boolean hasEngineOverride() {
+    return preferences != null && preferences.enginePath().isPresent();
+  }
+
+  public String defaultEngineUnavailable() {
+    if (searching) return "Studio is looking for the engine.";
+    return hasEngineOverride() ? null : "No custom engine program is set.";
+  }
+
+  @Override
+  public Optional<String> defaultEngineProblem() {
+    var problem = searchProblem;
+    return problem != null && problem.actionId().equals("language.use-default-engine")
+        ? Optional.of(problem.headline())
+        : Optional.empty();
+  }
+
+  public void useDefault() {
+    if (defaultEngineUnavailable() != null) return;
+    searchProblem = null;
+    discover(this::locateDefault, null, true, engine -> {});
+  }
+
+  void sessionState(Supplier<State> state) {
+    sessionState = state;
+  }
+
+  @Override
+  public State sessionState() {
+    return sessionState.get();
+  }
+
+  /// Looks for an engine when none is set, and uses the one it finds. Listeners hear when the
+  /// search ends, whether or not it found one.
+  public void locate() {
+    if (current != null || searching) return;
+    discover(this::locateRemembered, null, false, engine -> {});
+  }
+
+  private Optional<Located> locateRemembered() throws Exception {
+    if (preferences != null) {
+      preferences.loaded().get();
+      var remembered = preferences.enginePath().orElse(null);
+      if (remembered != null) {
+        var engine = EngineLocator.locate(remembered, null, null);
+        if (engine.isPresent()) return Optional.of(new Located(engine.orElseThrow(), remembered));
+      }
+    }
+    return locateDefault();
+  }
+
+  private Optional<Located> locateDefault() throws Exception {
+    return locator.locate().map(engine -> new Located(engine, null));
+  }
+
+  /// A closed window or newer explicit choice must not receive a late search result.
+  public void cancelDiscovery() {
+    var old = discovery;
+    discovery = null;
+    searching = false;
+    if (old != null) old.cancel();
+  }
+
+  private void discover(
+      Callable<Optional<Located>> read, Path chosen, boolean useDefault, Consumer<Engine> applied) {
+    cancelDiscovery();
+    searching = true;
+    changed();
+    var attempt = new BackgroundRead<>(background, Duration.ofSeconds(10), read);
+    discovery = attempt;
+    attempt
+        .result()
+        .whenComplete((result, failure) -> {
+          try {
+            foreground.execute(() -> {
+              if (discovery != attempt) return;
+              discovery = null;
+              searching = false;
+              if (failure == null && result.isPresent()) {
+                var located = result.orElseThrow();
+                var engine = located.engine();
+                if (chosen != null) {
+                  use(engine);
+                } else {
+                  current = engine;
+                  searchProblem = null;
+                  if (useDefault) {
+                    observePreferenceWrite(preferences.setEnginePathObserved(null));
+                  } else if (located.remembered() != null
+                      && !located.remembered().equals(engine.executable())
+                      && preferences
+                          .enginePath()
+                          .filter(located.remembered()::equals)
+                          .isPresent()) {
+                    // Migrate the existing override, but never turn a found default into
+                    // one.
+                    observePreferenceWrite(preferences.setEnginePathObserved(engine.executable()));
+                  }
+                  changed();
+                }
+                applied.accept(engine);
+              } else if (chosen != null) {
+                changed();
+                showRefusal(chosen, failure);
+              } else if (useDefault) {
+                String text =
+                    "Studio couldn’t find the default engine. Your chosen engine is still set.";
+                searchProblem =
+                    new Problem(
+                        text, null, null, "language.use-default-engine", "Use default engine");
+                changed();
+                report.accept(text);
+              } else {
+                searchProblem =
+                    failure == null
+                        ? null
+                        : new Problem(
+                            "Studio couldn’t finish looking for the engine.",
+                            null,
+                            LanguageConnectionPanel.failureDetails(failure),
+                            "language.choose-engine",
+                            "Choose engine…");
+                changed();
+                if (searchProblem != null && settings == null)
+                  showChoiceProblem(searchProblem, this::choose);
+              }
+            });
+          } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            if (discovery == attempt) {
+              discovery = null;
+              searching = false;
+            }
+          }
+        });
+  }
+
+  private void showRefusal(Path chosen, Throwable failure) {
+    var cause = LanguageConnectionPanel.unwrap(failure);
+    boolean validation = cause instanceof IllegalArgumentException;
+    var problem =
+        new Problem(
+            "Studio couldn’t use the engine at " + chosen + ".",
+            validation ? cause.getMessage() : null,
+            cause == null || validation ? null : cause.toString(),
+            "language.choose-engine",
+            "Choose engine…");
+    if (parent == null || GraphicsEnvironment.isHeadless()) {
+      refused.accept(problem.headline() + (validation ? " " + problem.reason() : ""));
+    } else {
+      showChoiceProblem(problem, this::choose);
+    }
+  }
+
+  private void showChoiceProblem(Problem problem, Runnable chooseAgain) {
+    if (parent == null || GraphicsEnvironment.isHeadless()) {
+      report.accept(problem.headline());
+      return;
+    }
+    var panel = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
+    panel.heading(problem.headline());
+    if (problem.reason() != null) panel.intro(problem.reason());
+    if (problem.details() != null)
+      panel.body(ProblemDetails.disclosure("engineChoiceDetails", problem.details()));
+    var choose = panel.primary(problem.actionLabel());
+    choose.putClientProperty("studio.actionId", problem.actionId());
+    choose.addActionListener(event -> {
+      panel.dismiss();
+      SwingUtilities.invokeLater(chooseAgain);
+    });
+    panel.showModal(parent, "Choose engine");
+  }
+
+  /// Makes `engine` the engine of this window and of every later site, and remembers it.
+  @Override
+  public void use(Engine engine) {
+    cancelDiscovery();
+    java.util.Objects.requireNonNull(engine);
+    current = engine;
+    searchProblem = null;
+    if (preferences != null)
+      observePreferenceWrite(preferences.setEnginePathObserved(engine.executable()));
+    changed();
+  }
+
+  Problem problem() {
+    return preferenceProblem != null ? preferenceProblem : searchProblem;
+  }
+
+  boolean canRetryPreferences() {
+    return preferenceProblem != null && !savingPreferences;
+  }
+
+  void retryPreferences() {
+    if (canRetryPreferences()) observePreferenceWrite(preferences.retryPersist());
+  }
+
+  @Override
+  public Optional<String> saveProblem() {
+    return Optional.ofNullable(preferenceProblem).map(Problem::headline);
+  }
+
+  @Override
+  public boolean retrySave() {
+    if (!canRetryPreferences()) return false;
+    retryPreferences();
+    return true;
+  }
+
+  @Override
+  public void findInstalled(Consumer<Optional<Engine>> found) {
+    var attempt = new BackgroundRead<>(background, Duration.ofSeconds(10), locator::locate);
+    attempt
+        .result()
+        .whenComplete((result, failure) -> {
+          try {
+            foreground.execute(
+                () -> found.accept(failure == null ? result : Optional.<Engine>empty()));
+          } catch (java.util.concurrent.RejectedExecutionException closed) {
+            // The window went away before the search ended.
+          }
+        });
+  }
+
+  @Override
+  public void usePath(Path picked, Consumer<Optional<String>> done) {
+    var attempt =
+        new BackgroundRead<>(background, Duration.ofSeconds(10), () -> resolvePickedEngine(picked));
+    attempt
+        .result()
+        .whenComplete((engine, failure) -> {
+          try {
+            foreground.execute(() -> {
+              if (failure != null) {
+                var cause = LanguageConnectionPanel.unwrap(failure);
+                done.accept(
+                    Optional.of(
+                        cause instanceof IllegalArgumentException
+                            ? cause.getMessage()
+                            : "Studio couldn’t read " + picked + "."));
+                return;
+              }
+              use(engine);
+              done.accept(Optional.empty());
+            });
+          } catch (java.util.concurrent.RejectedExecutionException closed) {
+            // The window went away before the choice was checked.
+          }
+        });
+  }
+
+  @Override
+  public void check(Engine engine, Consumer<EngineCheck.Result> done) {
+    Runnable run =
+        () -> {
+          var result = EngineCheck.run(engine);
+          try {
+            foreground.execute(() -> done.accept(result));
+          } catch (java.util.concurrent.RejectedExecutionException closed) {
+            // The window went away before the check ended.
+          }
+        };
+    try {
+      background.execute(run);
+    } catch (java.util.concurrent.RejectedExecutionException busy) {
+      Thread.ofVirtual().name("studio-check-engine").start(run);
+    }
+  }
+
+  private void observePreferenceWrite(CompletionStage<Void> written) {
+    long revision = ++preferenceWrite;
+    savingPreferences = true;
+    if (preferenceProblem != null) changed();
+    written.whenComplete((result, failure) ->
+        foreground.execute(() -> {
+          if (revision != preferenceWrite) return;
+          savingPreferences = false;
+          var previous = preferenceProblem;
+          preferenceProblem =
+              failure == null
+                  ? null
+                  : new Problem(
+                      "Studio couldn’t save your engine choice for future windows.",
+                      null,
+                      LanguageConnectionPanel.failureDetails(failure),
+                      "language.retry-preferences",
+                      "Retry");
+          if (previous != null || preferenceProblem != null) changed();
+          if (preferenceProblem != null && settings == null) {
+            if (parent == null || GraphicsEnvironment.isHeadless())
+              report.accept(preferenceProblem.headline());
+            else
+              ProblemDetails.show(
+                  parent,
+                  "Save engine choice",
+                  preferenceProblem.headline(),
+                  null,
+                  preferenceProblem.details(),
+                  preferenceProblem.actionId(),
+                  this::retryPreferences);
+          }
+        }));
+  }
+
+  /// Routes every "choose an engine" to the Engine page of Settings, which is the one place an
+  /// engine is chosen, including the choice in the problem dialogs. Only a flow with no Settings
+  /// window to open keeps its own file chooser.
+  public void bindSettings(Runnable open) {
+    settings = java.util.Objects.requireNonNull(open);
+  }
+
+  /// Opens bound workspace settings, or asks directly for an engine in a standalone flow. Invalid
+  /// direct choices leave the current engine unchanged and report the reason.
+  ///
+  /// @return whether an engine was chosen immediately; workspace settings choose asynchronously
+  public boolean choose() {
+    if (settings != null) {
+      settings.run();
+      return false;
+    }
+    return chooseInstallation();
+  }
+
+  /// Chooses an installation directly, without opening the workspace settings surface.
+  boolean chooseInstallation() {
+    return chooseInstallation(engine -> {});
+  }
+
+  boolean chooseInstallation(Consumer<Engine> applied) {
+    var chosen = chooser.get();
+    if (chosen.isEmpty()) return false;
+    var before = current;
+    var path = chosen.orElseThrow();
+    discover(() -> Optional.of(new Located(resolvePickedEngine(path), null)), path, false, applied);
+    return current != null && before != current;
+  }
+
+  static Engine resolvePickedEngine(Path path) {
+    if (Files.isDirectory(path) && !Files.exists(path.resolve(Engine.EXECUTABLE))) {
+      var bundled = path.resolve("bin").resolve(Engine.EXECUTABLE);
+      if (Files.isRegularFile(bundled)) return Engine.of(bundled);
+    }
+    return Engine.of(path);
+  }
+
+  /// One line naming the engine, for a form to show.
+  String describe() {
+    var engine = current;
+    if (engine != null) return "Engine: " + engine.name() + " (" + engine.executable() + ")";
+    return searching ? "Looking for the engine…" : NO_ENGINE;
+  }
+
+  /// What a command says when it cannot run for want of an engine.
+  static final String NO_ENGINE = "No engine chosen. Choose an engine to run this command.";
+
+  /// Registers a listener for a change of engine or the end of a search.
+  ///
+  /// @return what removes the listener
+  @Override
+  public Runnable onChange(Runnable listener) {
+    listeners.add(listener);
+    return () -> listeners.remove(listener);
+  }
+
+  private void changed() {
+    listeners.forEach(Runnable::run);
+  }
+}

@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Events of ae solve",
+  "oneOf": [
+    {"$ref": "#/$defs/started"},
+    {"$ref": "#/$defs/progress"},
+    {"$ref": "#/$defs/finished"},
+    {"$ref": "#/$defs/refused"},
+    {"$ref": "#/$defs/failed"},
+    {"$ref": "#/$defs/staleStarted"},
+    {"$ref": "#/$defs/job"},
+    {"$ref": "#/$defs/staleFinished"}
+  ],
+  "$defs": {
+    "staleStarted": {
+      "type": "object", "additionalProperties": false, "required": ["command", "event", "stale"],
+      "properties": {"command": {"const": "solve"}, "event": {"const": "started"}, "stale": {"const": true}}
+    },
+    "job": {
+      "type": "object", "additionalProperties": false,
+      "required": ["component", "element", "event", "job", "solver"],
+      "properties": {
+        "component": {"type": "string", "minLength": 1}, "element": {"type": "string", "minLength": 1},
+        "event": {"const": "job"}, "job": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"},
+        "solver": {"type": "string", "minLength": 1}
+      }
+    },
+    "staleFinished": {
+      "type": "object", "additionalProperties": false, "required": ["event", "review"],
+      "properties": {"event": {"const": "finished"}, "review": {"type": "array", "items": {"allOf": [
+        {"$ref": "#/$defs/result"}, {"properties": {"outcome": {"const": "done"}}}]}}}
+    },
+    "started": {
+      "type": "object", "additionalProperties": false,
+      "required": ["command", "component", "element", "event", "solver"],
+      "properties": {
+        "command": {"const": "solve"}, "component": {"type": "string", "minLength": 1},
+        "element": {"type": "string", "minLength": 1}, "event": {"const": "started"},
+        "solver": {"type": "string", "minLength": 1}
+      }
+    },
+    "progress": {
+      "type": "object", "additionalProperties": false, "required": ["done", "event", "total"],
+      "properties": {"done": {"type": "integer", "minimum": 0}, "event": {"const": "progress"},
+        "total": {"type": ["integer", "null"], "minimum": 0}}
+    },
+    "finished": {
+      "type": "object", "additionalProperties": false, "required": ["event", "result"],
+      "properties": {"event": {"const": "finished"}, "result": {"allOf": [
+        {"$ref": "#/$defs/result"}, {"properties": {"outcome": {"const": "done"}}}]}}
+    },
+    "refused": {
+      "type": "object", "additionalProperties": false, "required": ["event", "findings", "result"],
+      "properties": {"event": {"const": "refused"}, "findings": {"type": "array", "minItems": 1,
+        "items": {"$ref": "#/$defs/finding"}},
+        "result": {"oneOf": [{"type": "null"}, {"allOf": [
+          {"$ref": "#/$defs/result"}, {"properties": {"outcome": {"enum": ["stopped", "failed"]}}}]}]}}
+    },
+    "failed": {
+      "type": "object", "additionalProperties": false, "required": ["event", "fault"],
+      "properties": {"event": {"const": "failed"}, "fault": {"oneOf": [
+        {"type": "object", "additionalProperties": false, "required": ["invariant", "kind", "message"],
+          "properties": {"invariant": {"type": "string", "minLength": 1}, "kind": {"const": "engine"}, "message": {"type": "string"}}},
+        {"type": "object", "additionalProperties": false, "required": ["kind", "message", "path"],
+          "properties": {"kind": {"const": "io"}, "message": {"type": "string"}, "path": {"type": "string"}}}
+      ]}}
+    },
+    "finding": {
+      "type": "object", "additionalProperties": false, "required": ["cause", "code", "message"],
+      "properties": {"cause": {"type": "string", "minLength": 1}, "code": {"type": "string", "pattern": "^AE[1-8][0-9]{3}$"},
+        "message": {"type": "string", "minLength": 1}, "name": {"type": "string"}, "path": {"type": "string"},
+        "line": {"type": "integer", "minimum": 1}, "column": {"type": "integer", "minimum": 1}}
+    },
+    "result": {
+      "type": "object", "additionalProperties": false,
+      "required": ["edit", "files", "job", "outcome", "refused", "report"],
+      "properties": {
+        "edit": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/edit"}]}, "files": {"type": "array", "items": {"type": "string"}},
+        "job": {"type": "string", "pattern": "^[0-9a-f]{64}(?![\\s\\S])"},
+        "outcome": {"enum": ["done", "stopped", "failed"]},
+        "refused": {"enum": [null, "syntax", "locked_library", "unknown_element", "content_modified", "store_modified"]},
+        "report": {"type": "object", "additionalProperties": false, "required": ["stops", "summary"],
+          "properties": {"summary": {"type": "string"}, "stops": {"type": "array", "items": {"$ref": "#/$defs/stop"}}}}
+      },
+      "allOf": [
+        {"if": {"properties": {"outcome": {"const": "done"}}},
+          "then": {"oneOf": [{"properties": {"edit": {"type": "object"}}}, {"properties": {"refused": {"type": "string"}}}]},
+          "else": {"properties": {"edit": {"type": "null"}, "refused": {"type": "null"}}}}
+      ]
+    },
+    "edit": {
+      "type": "object", "additionalProperties": false, "required": ["documentChanges"],
+      "properties": {"documentChanges": {"type": "array", "minItems": 1,
+        "prefixItems": [{"$ref": "#/$defs/solvedFile"}, {"$ref": "#/$defs/solverStore"}], "items": false}}
+    },
+    "solvedFile": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "oldUri", "newUri", "designUri", "version", "designFingerprint", "previousFingerprint", "solutionFingerprint"],
+      "properties": {
+        "kind": {"const": "solvedFile"},
+        "oldUri": {"$ref": "#/$defs/localFileUri"},
+        "newUri": {"$ref": "#/$defs/localFileUri"},
+        "designUri": {"$ref": "#/$defs/localFileUri"},
+        "version": {"type": "null"},
+        "designFingerprint": {"$ref": "#/$defs/storeFingerprint"},
+        "previousFingerprint": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/storeFingerprint"}]},
+        "solutionFingerprint": {"$ref": "#/$defs/storeFingerprint"}
+      }
+    },
+    "solverStore": {
+      "type": "object", "additionalProperties": false,
+      "required": ["kind", "directory", "fingerprint", "solutionFingerprint", "designFingerprint", "files"],
+      "properties": {
+        "kind": {"const": "solverStore"},
+        "directory": {"type": "string", "pattern": "^data/stores/[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*(?![\\s\\S])"},
+        "fingerprint": {"$ref": "#/$defs/storeFingerprint"},
+        "solutionFingerprint": {"$ref": "#/$defs/storeFingerprint"},
+        "designFingerprint": {"$ref": "#/$defs/storeFingerprint"},
+        "files": {"type": "array", "maxItems": 1024, "uniqueItems": true,
+          "items": {"type": "object", "additionalProperties": false,
+            "required": ["path", "oldUri", "newUri", "fingerprint"],
+            "properties": {"path": {"type": "string", "pattern": "^([a-z][a-z0-9_]*/)?(?=[^/]{1,128}(?![\\s\\S]))[a-z][a-z0-9_]*(\\.[a-z0-9_]+)?(?![\\s\\S])"},
+              "oldUri": {"$ref": "#/$defs/localFileUri"},
+              "newUri": {"$ref": "#/$defs/localFileUri"},
+              "fingerprint": {"$ref": "#/$defs/storeFingerprint"}}}}
+      }
+    },
+    "localFileUri": {"type": "string", "pattern": "^[Ff][Ii][Ll][Ee]:(?://(?:[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt])?/|/(?!/))(?!.*/$)(?:[A-Za-z0-9._~!$&'()*+,;=:@/-]|%(?!2[Ff]|00)[0-9A-Fa-f]{2})+(?![\\s\\S])"},
+    "storeFingerprint": {"type": "string", "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"},
+    "stopSubject": {
+      "type": "object", "additionalProperties": false, "required": ["element", "member"],
+      "dependentRequired": {"field": ["row"]},
+      "properties": {
+        "element": {"$ref": "#/$defs/designName"},
+        "member": {"$ref": "#/$defs/designName"},
+        "row": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "field": {"$ref": "#/$defs/designName"}
+      }
+    },
+    "designName": {"type": "string", "pattern": "^[a-z][a-z0-9_]*(?![\\s\\S])"},
+    "stop": {
+      "type": "object", "additionalProperties": false, "required": ["box", "reason"],
+      "properties": {"reason": {"type": "string"}, "subject": {"$ref": "#/$defs/stopSubject"}, "box": {"type": "object",
+        "additionalProperties": false, "required": ["min", "max"],
+        "properties": {"min": {"$ref": "#/$defs/point"}, "max": {"$ref": "#/$defs/point"}}}}
+    },
+    "point": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}
+    }
+  }
+}

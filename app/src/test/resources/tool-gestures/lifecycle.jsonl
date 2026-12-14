@@ -1,0 +1,6 @@
+{"id":"pick-range-move-barriers","requirements":["R-SERVE-120"],"input":{"steps":["move:a","move:b","pick","move:c","range","move:d","move:e"]},"expected":{"calls":["move:b","pick","move:c","range","move:e"],"retained":true}}
+{"id":"pick-throw-stops-worker","requirements":["R-SERVE-120","R-AUTHOR-47"],"input":{"steps":["pick","throw","range"]},"expected":{"calls":["pick"],"failure":"tool_failure","edit":false,"restart":"lazy"}}
+{"id":"range-bad-state-stops-worker","requirements":["R-SERVE-120"],"input":{"steps":["range","bad-state","pick"]},"expected":{"calls":["range"],"failure":"tool_failure","edit":false,"restart":"lazy"}}
+{"id":"pick-bad-proposal-stops-worker","requirements":["R-SERVE-120"],"input":{"steps":["pick","bad-proposal","range"]},"expected":{"calls":["pick"],"failure":"tool_failure","edit":false,"restart":"lazy"}}
+{"id":"range-bad-overlay-stops-worker","requirements":["R-SERVE-120"],"input":{"steps":["range","bad-overlay","pick"]},"expected":{"calls":["range"],"failure":"tool_failure","edit":false,"restart":"lazy"}}
+{"id":"default-inputs-retain-session","requirements":["R-AUTHOR-46"],"input":{"steps":["default-pick","default-range","move:a"]},"expected":{"calls":["Input refused","Input refused","move:a"],"retained":true}}

@@ -1,0 +1,9 @@
+view hall {
+  look = iso
+  box = { min = [0, 0, 0] max = [7, 3, 7] }
+}
+
+view aerial {
+  box = { min = [0, 0, 0] max = [15, 15, 15] }
+  look = top
+}

@@ -1,0 +1,198 @@
+package org.assemblyengine.studio.proposal;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.review.DesignChanges;
+import org.assemblyengine.studio.serve.DesignCellsFile;
+
+/// What a reviewer looks at: the files and the design cells that changed since the checkpoint of an
+/// open proposal.
+///
+/// @param checkpoint the id of the checkpoint the changes are measured against
+/// @param created when that checkpoint was taken
+/// @param files the design, named data and extension store files that changed, by path
+/// @param design the changes by element and by cell, or empty when today's design cells are not
+///   known
+/// @param designNote what to say about `design`: why it is empty, or a caution about the cells it
+///   is made from, or the empty string
+/// @param before the design cells of the checkpoint, when it kept them
+/// @param after today's design cells, when they are known
+/// @param annotations the comments already sent back with this site
+/// @param beforeUnread why the checkpoint kept no cells, when that is known
+/// @param afterUnread why today's cells could not be read, when they could not
+/// @param beforeReadAgain whether `before` was not kept by the checkpoint but read later from the
+///   checkpoint's own files with the inputs chosen now
+/// @param beforeAgain where reading the checkpoint's cells again stands, when the inputs chosen now
+///   allow it: Before then says that rather than why the checkpoint kept none
+public record Review(
+    long checkpoint,
+    Instant created,
+    List<FileDiff> files,
+    Optional<DesignChanges> design,
+    String designNote,
+    Optional<DesignCellsFile> before,
+    Optional<DesignCellsFile> after,
+    List<Annotation> annotations,
+    Optional<Unread> beforeUnread,
+    Optional<Unread> afterUnread,
+    boolean beforeReadAgain,
+    Optional<Again> beforeAgain) {
+  /// The design note when today's cells could not be read, which Review offers to retry.
+  public static final String CELLS_UNREAD = "Studio couldn’t read the cells for this comparison.";
+
+  /// Why a set of design cells could not be read.
+  ///
+  /// @param reason a sentence for the reviewer that says what to change, if anything
+  /// @param detail the exact answer, such as the engine's refusal, for the Details area
+  public record Unread(String reason, String detail) {}
+
+  /// Where reading a checkpoint's cells again stands.
+  ///
+  /// @param says the sentence Before shows
+  /// @param detail the exact failure, for the Details area, or blank
+  /// @param retry whether Retry can read them again
+  public record Again(String says, String detail, boolean retry) {}
+
+  public Review {
+    files = List.copyOf(files);
+    annotations = List.copyOf(annotations);
+  }
+
+  /// A review whose cells were read, or whose reasons for missing cells are not known.
+  public Review(
+      long checkpoint,
+      Instant created,
+      List<FileDiff> files,
+      Optional<DesignChanges> design,
+      String designNote,
+      Optional<DesignCellsFile> before,
+      Optional<DesignCellsFile> after,
+      List<Annotation> annotations) {
+    this(
+        checkpoint,
+        created,
+        files,
+        design,
+        designNote,
+        before,
+        after,
+        annotations,
+        Optional.empty(),
+        Optional.empty(),
+        false,
+        Optional.empty());
+  }
+
+  /// The same review with the reasons its cells are missing.
+  public Review withUnread(Optional<Unread> before, Optional<Unread> after) {
+    return new Review(
+        checkpoint,
+        created,
+        files,
+        design,
+        designNote,
+        this.before,
+        this.after,
+        annotations,
+        before,
+        after,
+        beforeReadAgain,
+        beforeAgain);
+  }
+
+  /// The same review with other design changes and note, keeping why cells are missing.
+  public Review withDesign(
+      Optional<DesignChanges> design, String designNote, Optional<DesignCellsFile> after) {
+    return new Review(
+        checkpoint,
+        created,
+        files,
+        design,
+        designNote,
+        before,
+        after,
+        annotations,
+        beforeUnread,
+        afterUnread,
+        beforeReadAgain,
+        beforeAgain);
+  }
+
+  /// The same review measured against cells read later from the checkpoint's own files, for a
+  /// checkpoint that kept none.
+  public Review withBeforeReadAgain(DesignCellsFile cells, Optional<DesignChanges> design) {
+    return new Review(
+        checkpoint,
+        created,
+        files,
+        design,
+        designNote,
+        Optional.of(cells),
+        after,
+        annotations,
+        beforeUnread,
+        afterUnread,
+        true,
+        Optional.empty());
+  }
+
+  /// The same review with where reading the checkpoint's cells again stands.
+  public Review withBeforeAgain(Optional<Again> again) {
+    return new Review(
+        checkpoint,
+        created,
+        files,
+        design,
+        designNote,
+        before,
+        after,
+        annotations,
+        beforeUnread,
+        afterUnread,
+        beforeReadAgain,
+        again);
+  }
+
+  /// One file that differs from the checkpoint, with both texts when they can be shown.
+  ///
+  /// @param path the file's path relative to the site
+  /// @param kind what happened to it
+  /// @param data whether it is a named data or extension store file, not a design file
+  /// @param text whether the texts could be read as UTF-8; a data file that is not text has none
+  /// @param before the text at the checkpoint, or null when the file was added or has no text
+  /// @param after the text now, or null when the file was deleted or has no text
+  public record FileDiff(
+      String path,
+      FileChange.Kind kind,
+      boolean data,
+      boolean text,
+      String before,
+      String after,
+      String digest) {
+    public FileDiff(
+        String path,
+        FileChange.Kind kind,
+        boolean data,
+        boolean text,
+        String before,
+        String after) {
+      this(
+          path,
+          kind,
+          data,
+          text,
+          before,
+          after,
+          after == null
+              ? "deleted"
+              : Proposal.digest(after.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+    }
+  }
+
+  /// Whether nothing differs: no file and no design cell.
+  public boolean unchanged() {
+    return files.isEmpty() && design.map(DesignChanges::isEmpty).orElse(true);
+  }
+}

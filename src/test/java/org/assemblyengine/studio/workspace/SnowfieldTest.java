@@ -1,0 +1,200 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import javax.swing.JButton;
+import javax.swing.JList;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.PlanCells;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.cli.PlanGeneration;
+import org.assemblyengine.studio.cli.RenderGeneration;
+import org.assemblyengine.studio.cli.ServerInfo;
+import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+
+@EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_SNOWFIELD", matches = ".+")
+@EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
+class SnowfieldTest {
+  @Test
+  void shorteningThePostRemovesExactlyFourWritesAndReplanningReusesTheDestination(
+      @TempDir Path directory) throws Exception {
+    var site = directory.toRealPath();
+    var fixture = Path.of(System.getenv("STUDIO_NEXT_SNOWFIELD"));
+    Files.copy(fixture.resolve("site.ae"), site.resolve("site.ae"));
+    for (var store : List.of("registry", "manifests", "snapshots")) {
+      var destination = Files.createDirectories(site.resolve(".ae").resolve(store));
+      try (var files = Files.list(fixture.resolve(".ae").resolve(store))) {
+        for (var path :
+            files.filter(f -> f.getFileName().toString().matches("[0-9a-f]{64}\\.json")).toList())
+          Files.copy(path, destination.resolve(path.getFileName()));
+      }
+    }
+    var region = new SiteState.Region("minecraft:overworld", 0, 0, 16, 16);
+    StarterExample.create(site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
+    var post = site.resolve("plots/post.ae");
+    var revised = Files.readString(post);
+    var inputs = StoredInputs.list(site);
+    var snapshot = inputs.newestSnapshot().orElseThrow().digest();
+    var registry = inputs.newestRegistry().orElseThrow().digest();
+    var command =
+        PlanGeneration.invocation(
+            Path.of(System.getenv("AE_TEST_RUNTIME"), "ae"), site, snapshot, registry, "10");
+    Files.writeString(post, revised.replace("14, 70, 99", "14, 66, 99"));
+    var before = make(command);
+    Files.writeString(post, revised);
+    var after = make(command);
+    assertNotEquals(before, after);
+    var renders = new java.util.LinkedHashMap<Path, byte[]>();
+    var assets = System.getenv("STUDIO_NEXT_TEXTURES");
+    if (assets != null && !assets.isBlank()) {
+      for (String view : List.of("top", "iso")) {
+        var render =
+            RenderGeneration.invocation(
+                command.executable(),
+                site,
+                after,
+                Path.of(assets).toAbsolutePath().toString(),
+                view,
+                "change");
+        var result = new RenderGeneration().runOutcome(render);
+        assertTrue(result.rendered(), result.report().summary());
+        var image =
+            site.resolve(".ae/plans")
+                .resolve(after)
+                .resolve("renders")
+                .resolve(view + ".change.png");
+        assertNotNull(javax.imageio.ImageIO.read(image.toFile()));
+        renders.put(image, Files.readAllBytes(image));
+      }
+    }
+    assertEquals(after, make(command));
+    for (var entry : renders.entrySet())
+      assertArrayEquals(entry.getValue(), Files.readAllBytes(entry.getKey()));
+    try (var plans = Files.list(site.resolve(".ae/plans"))) {
+      assertEquals(2, plans.filter(p -> p.getFileName().toString().startsWith("p-")).count());
+    }
+    var comparison = PlanCellComparison.describe(site, before, after);
+    assertTrue(comparison.contains("Only in From: 4"), comparison);
+    assertTrue(comparison.contains("Only in To: 0"), comparison);
+    assertTrue(comparison.contains("Different in both plans: 0"), comparison);
+    for (int y = 66; y < 70; y++)
+      assertTrue(comparison.contains("(14, " + y + ", 99)"), comparison);
+    assertEquals(31, PlanInspection.inspect(site, before).cells().cells().size());
+    var expected = new HashMap<List<Integer>, String>();
+    for (int y = 70; y < 88; y++) expected.put(List.of(14, y, 99), "minecraft:stone");
+    for (int x = 14; x <= 16; x++)
+      for (int z = 99; z <= 101; z++) expected.put(List.of(x, 88, z), "minecraft:glass");
+    for (var cell : PlanInspection.inspect(site, after).cells().cells()) {
+      assertEquals(PlanCells.Kind.WRITE, cell.kind());
+      assertEquals("minecraft:air", cell.from().block());
+      assertEquals(expected.remove(List.of(cell.x(), cell.y(), cell.z())), cell.to().block());
+    }
+    assertTrue(expected.isEmpty());
+    var output = Files.createDirectories(Path.of("app/build/screenshots/workspace"));
+    var attachments = new StringBuilder();
+    for (var entry : renders.entrySet()) {
+      var digest = java.security.MessageDigest.getInstance("SHA-256").digest(entry.getValue());
+      attachments
+          .append("Unchanged after replanning: ")
+          .append(entry.getKey().getFileName())
+          .append(" ")
+          .append(java.util.HexFormat.of().formatHex(digest))
+          .append("\n");
+    }
+    Files.writeString(
+        output.resolve("snowfield.txt"),
+        "ae --json plan --snapshot "
+            + snapshot
+            + " --registry "
+            + registry
+            + " --stage 10\n"
+            + comparison
+            + "\n"
+            + attachments);
+    if (!renders.isEmpty()) checkInspection(site, after, command.executable());
+  }
+
+  private static void checkInspection(Path site, String plan, Path executable) throws Exception {
+    var preferences = new StudioPreferences(site.resolve(".studio-test/preferences.properties"));
+    var defaults = CommandDefaults.load(site, preferences, null, plan, null, SiteState.empty());
+    var top = ".ae/plans/" + plan + "/renders/top.change.png";
+    var attempts = new java.util.concurrent.atomic.AtomicInteger();
+    var dialog =
+        new java.util.concurrent.FutureTask<>(() -> {
+          StudioTheme.install(Theme.DARK);
+          var panel =
+              new ReceiptNotePanel(
+                  site,
+                  () -> {
+                    attempts.incrementAndGet();
+                    throw new IllegalStateException("Unexpected inspection submission");
+                  },
+                  () -> {});
+          LocalCommandPanel.withEngine(
+              panel, WorkspaceEngine.fixed(new Engine(executable.toAbsolutePath())));
+          LocalCommandPanel.withDefaults(panel, defaults);
+          return panel;
+        });
+    SwingUtilities.invokeAndWait(dialog);
+    var panel = dialog.get();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var available = StudioDeskTest.find(panel, JList.class, "receiptNoteAvailableRenders");
+        var run = StudioDeskTest.find(panel, JButton.class, "receiptNoteRun");
+        assertEquals(2, available.getModel().getSize());
+        assertTrue(available.isSelectionEmpty());
+        assertFalse(run.isEnabled());
+        assertEquals("Select at least one render you inspected.", panel.inputProblem());
+        available.setSelectedIndex(defaults.renders().get(plan).indexOf(top));
+        assertTrue(run.isEnabled());
+        assertEquals(List.of(top), available.getSelectedValuesList());
+      });
+      // The local file changes while the panel is open. The earlier selection is no longer proof.
+      var image = site.resolve(top);
+      var changed = Files.getLastModifiedTime(image).toMillis() + 2000;
+      Files.copy(
+          image.resolveSibling("iso.change.png"),
+          image,
+          java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+      Files.setLastModifiedTime(image, java.nio.file.attribute.FileTime.fromMillis(changed));
+      SwingUtilities.invokeAndWait(() -> {
+        var run = StudioDeskTest.find(panel, JButton.class, "receiptNoteRun");
+        run.doClick(0);
+        assertEquals(0, attempts.get());
+        assertTrue(
+            StudioDeskTest.find(panel, JList.class, "receiptNoteAvailableRenders")
+                .isSelectionEmpty());
+        assertFalse(run.isEnabled());
+        assertTrue(panel.inputProblem().contains("top.change.png changed"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  private static String make(Invocation command) {
+    var result = new PlanGeneration().run(command);
+    var plan = assertInstanceOf(CommandReport.Plan.class, result.observation(), result.summary());
+    return assertInstanceOf(PlanEvents.Finished.class, plan.result(), result.summary()).planId();
+  }
+}

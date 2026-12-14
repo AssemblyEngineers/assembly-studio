@@ -1,0 +1,1829 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.KeyEventDispatcher;
+import java.awt.KeyboardFocusManager;
+import java.awt.event.KeyEvent;
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletionException;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.MenuSelectionManager;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.contracts.DesignFiles;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.Member;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.ServeError;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.Target;
+import org.assemblyengine.studio.serve.ToolClient;
+import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.shapes.MemberNames;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.tools.ToolSession;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.view3d.ToolLayer;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.ViewMode;
+
+/// One worker session for toolbar commands, palette commands and the drawing in the view.
+final class ToolPanel {
+  private static final ToolSession.Notice RUNNING_JOB =
+      new ToolSession.Notice("An extension job is running.", null, "tools.cancel-job");
+  private static final List<String> RECOVERY_ACTIONS =
+      List.of(
+          "tools.retry-drawing",
+          "tools.retry-list",
+          "tools.open-design-file",
+          "tools.notice-details",
+          "tools.dismiss-notice");
+
+  private enum CatalogState {
+    WAITING,
+    LOADING,
+    READY,
+    FAILED
+  }
+
+  private record CatalogInput(
+      long connection, Map<String, Integer> versions, Optional<String> snapshot) {}
+
+  private final Timer catalogRetry;
+  private final LanguageServer lsp;
+  private final ServeChannel channel;
+  private final SiteActions actions;
+  private final ActionContext context;
+  private final View3dPane view;
+  private final ToolSession session;
+  private final ToolLayer layer;
+  private final List<String> declared = new ArrayList<>();
+  private final Runnable unsubscribe;
+  private ElementInspector.MemberSelection selection;
+  private List<ToolClient.ToolInfo> tools = List.of();
+  private CatalogInput catalogInput;
+  private CatalogState catalogState = CatalogState.WAITING;
+  private long observedConnection = Long.MIN_VALUE;
+  private long catalogRequest;
+  private String catalogNote = "Start the engine to load authoring tools.";
+  private ToolSession.Notice catalogProblem;
+  private boolean closed;
+  private Runnable changed = () -> {};
+  private BooleanSupplier externalJobs = () -> false;
+  private BooleanSupplier externalJobWaits = () -> false;
+  private KeyboardFocusManager escapeFocus;
+  private KeyEventDispatcher escapeDrawing;
+  private Runnable cancelExternalJobs = () -> {};
+  private PointEntry pointEntry;
+  private final ToolDrawingEditor drawingEditor;
+  private boolean finishing;
+  private org.assemblyengine.studio.api.Workspace.Selected before;
+  private Supplier<String> selectedName =
+      () -> selection == null ? null : selection.members().element().name();
+  private String element, drawingFile, kind;
+  private WorkspaceClient.Members drawingMembers;
+  private FinishedBox finishedBox;
+  private BiConsumer<org.assemblyengine.studio.api.Workspace.Element, WorkspaceEdit.Position>
+      selectElement = (ignored, point) -> {};
+  private ToolPickEditor pickEditor;
+  private JDialog rangeDialog;
+  private ToolRangeEditor rangeEditor;
+  private final List<RegisteredTool> moduleTools = new ArrayList<>();
+  private RegisteredTool moduleToolOwner;
+  private final Function<String, String> text;
+  private Supplier<String> activeFile = () -> null;
+
+  /// The origin distinguishes the starting control from focus moved during the drawing.
+  private java.awt.Component focusBeforeDrawing;
+
+  private boolean drawingOpen;
+  private boolean focusReturnPending;
+  private java.awt.Window activationWindow;
+  private final java.awt.event.WindowFocusListener drawingActivation =
+      new java.awt.event.WindowAdapter() {
+        @Override
+        public void windowGainedFocus(java.awt.event.WindowEvent event) {
+          clearDrawingActivation();
+          SwingUtilities.invokeLater(() -> {
+            var window = SwingUtilities.getWindowAncestor(view);
+            if (!closed && drawingOpen && window != null && window.isFocused()) focusCanvas();
+          });
+        }
+      };
+  private Supplier<List<Path>> designFiles = List::of;
+  private Consumer<Path> openDesignFile;
+  private BiConsumer<Path, Runnable> openDesignFileForDrawing;
+  private String scratchFileToOpen;
+  private Presenter presenter;
+
+  /// How the panel opens its dialogs. Headless tests drive the same dialogs without a window.
+  @FunctionalInterface
+  interface Presenter {
+    void show(DialogScaffold dialog, String title, boolean modal);
+  }
+
+  private record PointEntry(
+      DialogScaffold dialog,
+      JTextField coordinates,
+      JComboBox<String> handle,
+      Prose refusal,
+      boolean insert) {}
+
+  private record FinishedBox(
+      String file, String buffer, WorkspaceClient.Members before, MemberValue.BoxValue drawn) {}
+
+  ToolPanel(
+      LanguageServer lsp,
+      ServeChannel channel,
+      SiteActions actions,
+      ActionContext context,
+      View3dPane view,
+      Function<String, String> text,
+      BiConsumer<WorkspaceEdit, Consumer<String>> apply) {
+    this.lsp = lsp;
+    this.channel = channel;
+    this.actions = actions;
+    this.context = context;
+    this.view = view;
+    this.text = text;
+    presenter =
+        (dialog, title, modal) -> {
+          if (modal) dialog.showModal(view, title);
+          else dialog.show(view, title);
+        };
+    // A retained-snapshot race or a queued solve can settle without a language update.
+    catalogRetry =
+        new Timer(
+            150,
+            event -> {
+              ((Timer) event.getSource()).stop();
+              refresh();
+            });
+    catalogRetry.setRepeats(false);
+    session =
+        new ToolSession(
+            channel,
+            new ToolSession.Host() {
+              @Override
+              public String text(String path) {
+                return text.apply(path);
+              }
+
+              @Override
+              public boolean editsDesign() {
+                return moduleToolOwner == null || moduleToolOwner.declaration.editsDesign();
+              }
+
+              @Override
+              public Target currentTarget(Target original) {
+                if (element == null) return Target.of(original.path(), original.start());
+                return lsp.retainedTarget(element)
+                    .filter(key -> key.path().equals(original.path()))
+                    .map(key ->
+                        Target.of(
+                            key.path(), new WorkspaceEdit.Position(key.line(), key.character())))
+                    .orElseGet(() -> Target.of(original.path(), elementStart(original)));
+              }
+
+              @Override
+              public void apply(WorkspaceEdit edit, Consumer<String> done) {
+                apply.accept(edit, done);
+              }
+            });
+    layer = new ToolLayer(view, session);
+    layer.changeHeightAction(() -> MenuBars.dispatch(context, "inspector.changeHeight"));
+    drawingEditor =
+        new ToolDrawingEditor(session, context, this::focusCanvas, layer::drawingInputChanged);
+    layer.coordinateField(drawingEditor.component());
+    layer.drawingCommands(this::unavailableReason, id -> MenuBars.dispatch(context, id));
+    registerRecoveryActions();
+    layer.notices(this::externalNotice);
+    session.onFinished(this::finished);
+    session.onChange(() -> {
+      view.clearObsoleteEditRetry();
+      boolean open = session.tool() != null || session.hostDraft() != null;
+      if (drawingOpen && !open) {
+        moveFocusOffDrawingOrigin();
+        focusReturnPending = true;
+        clearDrawingActivation();
+      }
+      drawingOpen = open;
+      if (focusReturnPending && !open) returnFocus();
+      if (session.tool() == null && !session.canRetry()) moduleToolOwner = null;
+      if (session.placement() == null || session.busy() || !drawingEditor.matchesStep())
+        drawingEditor.close();
+      changed.run();
+      if (session.session() == null && pointEntry != null) pointEntry.dialog().dismiss();
+      if (session.session() == null) closeGestureEditors();
+      if (pickEditor != null && session.session() != null) {
+        pickEditor.states(session.picks());
+        updatePick();
+      }
+      if (rangeEditor != null && session.session() != null) {
+        rangeEditor.states(session.ranges());
+        var notice = session.notice();
+        rangeEditor.message(session.message(), notice != null && notice.details() != null);
+      }
+    });
+    var drawingKeys =
+        new java.awt.event.KeyAdapter() {
+          @Override
+          public void keyPressed(KeyEvent e) {
+            if (e.isAltDown() || e.isControlDown() || e.isMetaDown()) return;
+            int key = e.getKeyCode();
+            if (pickEditor != null && !e.isShiftDown()) {
+              String pickAction =
+                  switch (key) {
+                    case KeyEvent.VK_ENTER -> "tools.pick";
+                    case KeyEvent.VK_BACK_SPACE -> "tools.draw-remove";
+                    case KeyEvent.VK_ESCAPE -> "tools.cancel";
+                    default -> null;
+                  };
+              if (pickAction != null) {
+                e.consume();
+                MenuBars.dispatch(context, pickAction);
+                return;
+              }
+            }
+            if (key == KeyEvent.VK_TAB
+                && drawingEditor.editingHeight()
+                && unavailableReason("tools.draw") == null) {
+              e.consume();
+              if (e.isShiftDown()) e.getComponent().transferFocusBackward();
+              else MenuBars.dispatch(context, "tools.draw");
+              return;
+            }
+            if (key == KeyEvent.VK_ENTER && !e.isShiftDown() && session.placement() != null) {
+              e.consume();
+              if (measurementTyping()) layer.acceptMeasurement();
+              else layer.finishDrawing();
+              return;
+            }
+            if (key == KeyEvent.VK_ESCAPE && !e.isShiftDown() && session.placement() != null) {
+              e.consume();
+              if (!layer.escapeMeasurement()) MenuBars.dispatch(context, "tools.cancel");
+              return;
+            }
+            String id = drawingAction(key, e.isShiftDown());
+            if (id != null) {
+              e.consume();
+              MenuBars.dispatch(context, id);
+            } else if (key == KeyEvent.VK_ESCAPE
+                && !e.isShiftDown()
+                && session.placement() == null
+                && session.canDismissError()) {
+              e.consume();
+              MenuBars.dispatch(context, "tools.dismiss-notice");
+            }
+          }
+
+          @Override
+          public void keyTyped(java.awt.event.KeyEvent e) {
+            char c = e.getKeyChar();
+            if (!e.isAltDown()
+                && !e.isMetaDown()
+                && !e.isControlDown()
+                && layer.typeMeasurement(c)) {
+              e.consume();
+              return;
+            }
+            if (unavailableReason("tools.draw") != null
+                || e.isAltDown()
+                || e.isMetaDown()
+                || e.isControlDown()
+                || (c != '-' && (c < '0' || c > '9'))) return;
+            e.consume();
+            drawingEditor.open(String.valueOf(c));
+          }
+        };
+    view.addKeyListener(drawingKeys);
+    view.sliceView().addKeyListener(drawingKeys);
+    bindDrawingEscape(view);
+    bindDrawingEscape(view.sliceView());
+    bindDrawingReturn(view);
+    bindDrawingReturn(view.sliceView());
+    unsubscribe = lsp.onChange(() -> SwingUtilities.invokeLater(this::refresh));
+    refresh();
+  }
+
+  boolean measurementTyping() {
+    return layer.measurementTyping();
+  }
+
+  String measurementDisplayValue() {
+    return layer.measurementDisplayValue();
+  }
+
+  private void bindDrawingEscape(JComponent canvas) {
+    var stroke = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
+    var keys = canvas.getInputMap(JComponent.WHEN_FOCUSED);
+    var previousKey = keys.get(stroke);
+    var previous = previousKey == null ? null : canvas.getActionMap().get(previousKey);
+    keys.put(stroke, "tools.drawingEscape");
+    canvas
+        .getActionMap()
+        .put(
+            "tools.drawingEscape",
+            new javax.swing.AbstractAction() {
+              @Override
+              public void actionPerformed(java.awt.event.ActionEvent event) {
+                if (session.placement() != null && layer.escapeMeasurement()) return;
+                if (session.placement() != null && unavailableReason("tools.cancel") == null)
+                  MenuBars.dispatch(context, "tools.cancel");
+                else if (previous != null && previous.isEnabled()) previous.actionPerformed(event);
+              }
+            });
+  }
+
+  private void bindDrawingReturn(JComponent canvas) {
+    var stroke = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0);
+    var keys = canvas.getInputMap(JComponent.WHEN_FOCUSED);
+    var previousKey = keys.get(stroke);
+    var previous = previousKey == null ? null : canvas.getActionMap().get(previousKey);
+    keys.put(stroke, "tools.drawingReturn");
+    canvas
+        .getActionMap()
+        .put(
+            "tools.drawingReturn",
+            new javax.swing.AbstractAction() {
+              @Override
+              public void actionPerformed(java.awt.event.ActionEvent event) {
+                if (session.placement() != null) {
+                  if (measurementTyping()) layer.acceptMeasurement();
+                  else layer.finishDrawing();
+                } else if (previous != null && previous.isEnabled())
+                  previous.actionPerformed(event);
+              }
+            });
+  }
+
+  void watchDrawingEscape(JComponent workspace) {
+    escapeFocus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    escapeDrawing =
+        event -> {
+          if (event.getID() != KeyEvent.KEY_PRESSED
+              || event.getModifiersEx() != 0
+              || session.placement() == null
+              || !inWorkspaceWindow(event.getComponent(), workspace)
+              || MenuSelectionManager.defaultManager().getSelectedPath().length != 0) return false;
+          var source = event.getComponent();
+          if (event.getKeyCode() == KeyEvent.VK_ENTER) {
+            if (source instanceof javax.swing.text.JTextComponent
+                || !(source == view || SwingUtilities.isDescendingFrom(source, view))
+                || source instanceof javax.swing.AbstractButton
+                    && SwingUtilities.getAncestorOfClass(
+                            org.assemblyengine.studio.tools.DrawingPrompt.class, source)
+                        == null) return false;
+            if (measurementTyping()) layer.acceptMeasurement();
+            else layer.finishDrawing();
+            return true;
+          }
+          if (event.getKeyCode() != KeyEvent.VK_ESCAPE) return false;
+          if (layer.escapeMeasurement()) return true;
+          if (unavailableReason("tools.cancel") != null) return false;
+          // Let text components revert their own edits without abandoning the drawing.
+          if (event.getComponent() instanceof javax.swing.text.JTextComponent text) {
+            var stroke = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
+            var key = text.getInputMap(JComponent.WHEN_FOCUSED).get(stroke);
+            return key != null
+                && SwingUtilities.notifyAction(
+                    text.getActionMap().get(key), stroke, event, text, 0);
+          }
+          MenuBars.dispatch(context, "tools.cancel");
+          return true;
+        };
+    escapeFocus.addKeyEventDispatcher(escapeDrawing);
+  }
+
+  private static boolean inWorkspaceWindow(java.awt.Component source, JComponent workspace) {
+    var window = SwingUtilities.getWindowAncestor(workspace);
+    return window != null
+        ? SwingUtilities.getWindowAncestor(source) == window
+        : source == workspace || SwingUtilities.isDescendingFrom(source, workspace);
+  }
+
+  private String drawingAction(int key, boolean shift) {
+    if (session.adjustableHeight()) {
+      if (key == KeyEvent.VK_UP) return shift ? "tools.raise-box-bottom" : "tools.raise-box-top";
+      if (key == KeyEvent.VK_DOWN) return shift ? "tools.lower-box-bottom" : "tools.lower-box-top";
+    }
+    if (shift) return null;
+    if (session.hasRedrawHeightOffer()) {
+      if (key == KeyEvent.VK_H) return "inspector.changeHeight";
+      if (key == KeyEvent.VK_ESCAPE) return "tools.dismiss-notice";
+    }
+    if (session.placement() == null)
+      return key == KeyEvent.VK_ESCAPE && session.tool() != null ? "tools.cancel" : null;
+    return switch (key) {
+      case KeyEvent.VK_ESCAPE -> "tools.cancel";
+      case KeyEvent.VK_BACK_SPACE -> "tools.draw-remove";
+      default -> null;
+    };
+  }
+
+  ToolLayer layer() {
+    return layer;
+  }
+
+  ToolSession session() {
+    return session;
+  }
+
+  ElementInspector.MemberSelection selection() {
+    return selection;
+  }
+
+  String shapeEditReason() {
+    if (externalJobs.getAsBoolean()) return externalJobReason();
+    if (!EngineReadiness.accepts(lsp.state())) return catalogNote;
+    if (selection == null) return "Select an element first.";
+    if (!selection.readOnly()) return null;
+    return readOnlyReason("shape");
+  }
+
+  void startDrawing(ToolSession.HostDraft draft) {
+    rememberFocus();
+    finishedBox = null;
+    showDrawingView();
+    focusCanvas();
+    session.beginDrawing(draft);
+    focusCanvas();
+  }
+
+  void startHeight(ToolSession.HostDraft draft, List<Point> box) {
+    rememberFocus();
+    finishedBox = null;
+    showDrawingView();
+    focusCanvas();
+    session.beginHeight(draft, box);
+    focusCanvas();
+  }
+
+  void changeRedrawnHeight() {
+    rememberFocus();
+    showDrawingView();
+    focusCanvas();
+    session.changeHeight();
+    focusCanvas();
+  }
+
+  private void showDrawingView() {
+    if (view.mode() != org.assemblyengine.studio.view3d.ViewMode.SCENE
+        && view.mode() != org.assemblyengine.studio.view3d.ViewMode.PLAN
+        && view.mode() != org.assemblyengine.studio.view3d.ViewMode.ELEVATION)
+      context.run("scene.mode-3d");
+  }
+
+  void drawingResult(String text) {
+    context.status(text + " " + Actions.designUndoHint());
+  }
+
+  void retryShapeEdit(String failure, BooleanSupplier current) {
+    view.editSaveNotice(failure, current, session::commit);
+  }
+
+  String drawingActionName(String id) {
+    if (id.equals("tools.pick") && pickEditor != null) return "Preview selection";
+    if (id.equals("tools.range") && rangeEditor != null) return "Preview range";
+    if (id.equals("tools.cancel")) {
+      if (pickEditor != null) return "Clear selection";
+      if (session.tool() != null && session.placement() == null) return "Cancel edit";
+    }
+    if (pointEntry != null) {
+      if (pointEntry.insert() && id.equals("tools.insert")) return "Add point";
+      if (!pointEntry.insert() && id.equals("tools.coordinates")) return "Move point";
+    }
+    return switch (id) {
+      case "tools.commit" -> layer.finishLabel();
+      case "tools.draw-height" -> drawingEditor.submitLabel(id);
+      default -> null;
+    };
+  }
+
+  String drawingHistoryName() {
+    var draft = session.hostDraft();
+    if (draft != null) return draft.title();
+    if (moduleToolOwner != null) return moduleToolOwner.declaration.resultLabel();
+    var tool = session.tool();
+    return tool == null ? "Draw shape" : humanTitle(tool.name());
+  }
+
+  /// Whether a tool, drawn or from a module, is active and so names the edit it makes.
+  boolean namesHistory() {
+    return session.hostDraft() != null || moduleToolOwner != null || session.tool() != null;
+  }
+
+  boolean ownsActiveTool(String componentId, String toolId) {
+    var active = session.tool();
+    return !externalJobs.getAsBoolean()
+        && active != null
+        && (finishing || (session.session() != null && session.unavailableReason("move") == null))
+        && active.component().equals(componentId)
+        && (active.name().equals(toolId)
+            || moduleToolOwner != null
+                && moduleToolOwner.declaration.id().endsWith(".tool." + toolId));
+  }
+
+  Viewport.ToolRegistration registerAuthoringTool(String componentId, Viewport.Tool declaration) {
+    if (!SwingUtilities.isEventDispatchThread())
+      throw new IllegalStateException("Register tools on the event thread.");
+    if (closed) throw new IllegalStateException("This workspace is closed.");
+    var registration = new RegisteredTool(componentId, declaration);
+    actions.register(
+        SiteActions.SiteAction.of(
+                declaration.actionId(), declaration.title(), registration::requestActivation)
+            .availableWhen(() -> registration.unavailableReason().orElse(null)));
+    moduleTools.add(registration);
+    refreshDiscovered();
+    return registration;
+  }
+
+  private final class RegisteredTool implements Viewport.ToolRegistration {
+    private final String component;
+    private final Viewport.Tool declaration;
+    private final List<Consumer<Viewport.Finished>> listeners = new ArrayList<>();
+    private final WorkspaceToolbar.ExtensionCommand command;
+    private boolean removed;
+
+    RegisteredTool(String component, Viewport.Tool declaration) {
+      this.component = java.util.Objects.requireNonNull(component);
+      this.declaration = java.util.Objects.requireNonNull(declaration);
+      this.command =
+          new WorkspaceToolbar.ExtensionCommand(
+              declaration.actionId(),
+              declaration.title(),
+              declaration.description(),
+              declaration.icon(),
+              null,
+              () -> moduleToolOwner == this && session.tool() != null);
+      java.util.Objects.requireNonNull(declaration.workerToolId());
+    }
+
+    private ToolClient.ToolInfo workerTool() {
+      return tools.stream()
+          .filter(tool ->
+              tool.component().equals(component) && tool.name().equals(declaration.workerToolId()))
+          .findFirst()
+          .orElse(null);
+    }
+
+    @Override
+    public java.util.Optional<String> unavailableReason() {
+      if (!SwingUtilities.isEventDispatchThread())
+        throw new IllegalStateException("Read tool availability on the event thread.");
+      if (removed || closed) return java.util.Optional.of("This tool is no longer available.");
+      if (moduleToolOwner == this && session.tool() != null)
+        return Optional.ofNullable(session.unavailableReason("cancel"));
+      var reason = declaration.unavailableReason().get();
+      if (reason.isPresent()) return reason;
+      if (catalogState != CatalogState.READY) return java.util.Optional.of(catalogNote);
+      var tool = workerTool();
+      return java.util.Optional.ofNullable(
+          tool == null
+              ? "This component doesn’t provide this drawing tool."
+              : activationReason(tool));
+    }
+
+    @Override
+    public void requestActivation() {
+      var refusal = unavailableReason();
+      if (removed || closed) throw new IllegalStateException(refusal.orElseThrow());
+      if (refusal.isPresent()) {
+        if (session.tool() == null) {
+          layer.title(declaration.title());
+          session.drawingError(refusal.get());
+        }
+        return;
+      }
+      if (moduleToolOwner == this && session.tool() != null) {
+        session.cancel();
+        return;
+      }
+      session.switchTool(() -> {
+        var reason = unavailableReason();
+        if (reason.isPresent()) {
+          layer.title(declaration.title());
+          session.drawingError(reason.get());
+          return;
+        }
+        moduleToolOwner = this;
+        start(workerTool());
+      });
+    }
+
+    @Override
+    public org.assemblyengine.studio.api.Registration listenFinished(
+        Consumer<Viewport.Finished> listener) {
+      if (removed) throw new IllegalStateException("This tool is closed.");
+      listeners.add(java.util.Objects.requireNonNull(listener));
+      return () -> listeners.remove(listener);
+    }
+
+    @Override
+    public void close() {
+      if (!SwingUtilities.isEventDispatchThread())
+        throw new IllegalStateException("Close tools on the event thread.");
+      if (removed) return;
+      removed = true;
+      actions.remove(declaration.actionId());
+      moduleTools.remove(this);
+      listeners.clear();
+      refreshDiscovered();
+      if (moduleToolOwner == this) {
+        moduleToolOwner = null;
+        session.cancel();
+      }
+    }
+  }
+
+  void select(ElementInspector.MemberSelection selected) {
+    // The inspector reports members again on every engine update. Only a different selection
+    // changes what tools are available, and each refresh rebuilds toolbar and menu state.
+    if (java.util.Objects.equals(selection, selected)) return;
+    selection = selected;
+    reportFinishedBox();
+    updatePick();
+    changed.run();
+  }
+
+  boolean loading() {
+    return catalogState == CatalogState.LOADING || catalogRetry.isRunning();
+  }
+
+  void onStateChanged(Runnable listener) {
+    changed = listener;
+  }
+
+  void externalJobs(BooleanSupplier running, Runnable cancel) {
+    externalJobs = running;
+    cancelExternalJobs = cancel;
+    layer.externalJobs(running);
+    layer.drawingInputChanged();
+  }
+
+  /// A module job held before it starts, as a solve waiting for the design check. Tools still wait
+  /// for it, but the toolbar's run widget owns that state, so no strip says a job runs.
+  void externalJobWaits(BooleanSupplier waiting) {
+    externalJobWaits = waiting;
+    layer.externalJobWaits(waiting);
+  }
+
+  /// Whether a module job is really running, not only held until the design check settles.
+  private boolean externalJobRunning() {
+    return externalJobs.getAsBoolean() && !externalJobWaits.getAsBoolean();
+  }
+
+  /// Why tools wait for a module's job: it runs, or a solve waits for the design check.
+  private String externalJobReason() {
+    return externalJobWaits.getAsBoolean() ? ToolLayer.SOLVE_WAITS : RUNNING_JOB.text();
+  }
+
+  private void registerRecoveryActions() {
+    registerRecovery(
+        "tools.retry-drawing",
+        "Retry drawing tool",
+        () -> {
+          session.retry();
+          focusCanvas();
+        });
+    registerRecovery(
+        "tools.retry-list",
+        "Retry loading drawing tools",
+        () -> {
+          catalogState = CatalogState.WAITING;
+          refresh();
+        });
+    registerRecovery(
+        "tools.open-design-file",
+        "Open design file",
+        () -> {
+          var path = fileToOpen();
+          if (path == null) return;
+          openDesignFile.accept(path);
+          session.designFileOpened();
+        });
+    registerRecovery("tools.notice-details", "Tool details", this::showNoticeDetails);
+    registerRecovery(
+        "tools.dismiss-notice",
+        "Dismiss",
+        () -> {
+          if (session.hasRedrawHeightOffer()) session.cancel();
+          else session.dismissError();
+          focusCanvas();
+        });
+  }
+
+  private void registerRecovery(String id, String label, Runnable run) {
+    actions.register(
+        SiteActions.SiteAction.of(id, label, run).availableWhen(() -> unavailableReason(id)));
+  }
+
+  private ToolSession.Notice externalNotice() {
+    if (externalJobRunning() || session.unavailableReason("cancel-job") == null) return RUNNING_JOB;
+    if (session.tool() != null || session.hostDraft() != null || session.hasRedrawHeightOffer())
+      return null;
+    return catalogProblem;
+  }
+
+  private ToolSession.Notice currentNotice() {
+    var notice = session.notice();
+    return notice == null ? externalNotice() : notice;
+  }
+
+  private void showNoticeDetails() {
+    var notice = currentNotice();
+    if (notice == null || notice.details() == null) return;
+    var dialog =
+        new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY)
+            .heading(notice.text());
+    var output = new JTextArea(notice.details(), 6, 1);
+    output.setEditable(false);
+    output.setFont(StudioTheme.font("code"));
+    output.setCaretPosition(0);
+    output.getAccessibleContext().setAccessibleName("Tool details");
+    var copy = Buttons.secondary("Copy");
+    copy.putClientProperty("studio.actionId", "edit.copy");
+    copy.addActionListener(event -> {
+      output.selectAll();
+      output.copy();
+    });
+    dialog.body(new JScrollPane(output)).secondary(copy);
+    presenter.show(dialog, "Tool details", true);
+  }
+
+  void openDesignFile(Consumer<Path> open) {
+    openDesignFile = open;
+  }
+
+  void openDesignFileForDrawing(BiConsumer<Path, Runnable> open) {
+    openDesignFileForDrawing = open;
+  }
+
+  void designFiles(Supplier<List<Path>> files) {
+    designFiles = files;
+  }
+
+  private Path fileToOpen() {
+    String name = scratchFileToOpen != null ? scratchFileToOpen : session.fileToOpen();
+    if (name == null || openDesignFile == null || text.apply(name) != null) return null;
+    return designFiles.get().stream()
+        .filter(
+            path -> name.equals(path.toString().replace(path.getFileSystem().getSeparator(), "/")))
+        .findFirst()
+        .orElse(null);
+  }
+
+  private void catalogProblem(ToolSession.Notice problem) {
+    if (catalogProblem == problem) return;
+    catalogProblem = problem;
+    layer.drawingInputChanged();
+  }
+
+  private void refresh() {
+    if (closed) return;
+    long connection = lsp.connectionGeneration();
+    if (connection != observedConnection) {
+      if (observedConnection != Long.MIN_VALUE)
+        session.connectionChanged(ToolSession.CONNECTION_CHANGED);
+      observedConnection = connection;
+      catalogRequest++;
+      catalogRetry.stop();
+      catalogInput = null;
+      catalogState = CatalogState.WAITING;
+      for (String id : declared) actions.remove(id);
+      declared.clear();
+      tools = List.of();
+      catalogNote = "Start the engine to load authoring tools.";
+    }
+    var input = currentInput();
+    if (!input.equals(catalogInput)) {
+      catalogInput = input;
+      catalogRequest++;
+      catalogRetry.stop();
+      catalogState = CatalogState.WAITING;
+      catalogProblem(null);
+    }
+    if (!EngineReadiness.accepts(lsp.state()) || !currentBindings(input)) {
+      if (catalogState == CatalogState.LOADING) catalogRequest++;
+      catalogState = CatalogState.WAITING;
+      catalogRetry.stop();
+      catalogNote =
+          EngineReadiness.refusal(lsp.state())
+              .orElseGet(() ->
+                  !lsp.checkingDesign() && !lsp.diagnostics().isEmpty()
+                      ? "Open Findings to see what is preventing the design from loading."
+                      : "Drawing tools need the latest design. Wait for the current check to finish.");
+      catalogProblem(null);
+      changed.run();
+      return;
+    }
+    if (catalogState != CatalogState.WAITING || catalogRetry.isRunning()) return;
+    long ticket = ++catalogRequest;
+    catalogState = CatalogState.LOADING;
+    catalogNote = "Loading authoring tools…";
+    catalogProblem(null);
+    changed.run();
+    if (closed || ticket != catalogRequest) return;
+    new ToolClient(channel)
+        .list()
+        .thenAccept(found -> {
+          SwingUtilities.invokeLater(() -> {
+            if (!currentCatalogRequest(ticket, input)) return;
+            tools = found;
+            refreshDiscovered();
+            catalogNote =
+                tools.isEmpty()
+                    ? "This site has no authoring tools."
+                    : "Choose a tool for the selected element.";
+            catalogState = CatalogState.READY;
+            changed.run();
+          });
+        })
+        .exceptionally(failure -> {
+          SwingUtilities.invokeLater(() -> {
+            if (!currentCatalogRequest(ticket, input)) return;
+            Throwable cause = failure;
+            while (cause instanceof CompletionException && cause.getCause() != null)
+              cause = cause.getCause();
+            if (cause instanceof ServeError.ContentModified) {
+              catalogState = CatalogState.WAITING;
+              catalogNote = "Reloading drawing tools after the design changed…";
+              catalogRetry.setInitialDelay(150);
+              catalogRetry.restart();
+            } else if (cause instanceof ServeError.JobRunning) {
+              // The engine refuses every tool request, including discovery, until the job
+              // finishes. Keep the current catalog and wait instead of asking for Retry.
+              catalogState = CatalogState.WAITING;
+              catalogNote = "Drawing tools will load after the current job finishes.";
+              catalogRetry.setInitialDelay(500);
+              catalogRetry.restart();
+            } else {
+              catalogState = CatalogState.FAILED;
+              catalogNote = "Studio couldn’t load the drawing tools.";
+              catalogProblem(
+                  new ToolSession.Notice(
+                      catalogNote,
+                      cause instanceof ServeError error
+                          ? org.assemblyengine.studio.json.Json.encode(
+                              Map.of(
+                                  "code",
+                                  error.code(),
+                                  "message",
+                                  error.getMessage(),
+                                  "data",
+                                  error.data()))
+                          : cause.toString(),
+                      "tools.retry-list"));
+            }
+            changed.run();
+          });
+          return null;
+        });
+  }
+
+  private CatalogInput currentInput() {
+    return new CatalogInput(lsp.connectionGeneration(), lsp.fileVersions(), lsp.elementsSnapshot());
+  }
+
+  private boolean currentBindings(CatalogInput input) {
+    // Findings leave the elements stale but bound; only a check still in flight is not current.
+    if (lsp.checkingDesign()) return false;
+    var bound = lsp.elementVersions();
+    for (var version : input.versions().entrySet())
+      if (!version.getValue().equals(bound.get(version.getKey()))) return false;
+    return true;
+  }
+
+  private boolean currentCatalogRequest(long ticket, CatalogInput input) {
+    if (closed || ticket != catalogRequest) return false;
+    if (!input.equals(currentInput())
+        || !EngineReadiness.accepts(lsp.state())
+        || !currentBindings(input)) {
+      refresh();
+      return false;
+    }
+    return true;
+  }
+
+  private void refreshDiscovered() {
+    for (String id : declared) actions.remove(id);
+    declared.clear();
+    if (closed) return;
+    for (var tool : tools) {
+      if (moduleTools.stream()
+          .anyMatch(t ->
+              t.component.equals(tool.component())
+                  && t.declaration.workerToolId().equals(tool.name()))) continue;
+      String id = declaredId("tools.start", tool.component(), tool.name());
+      declared.add(id);
+      actions.register(
+          SiteActions.SiteAction.of(
+                  id,
+                  humanTitle(tool.name()),
+                  () -> {
+                    moduleToolOwner = null;
+                    start(tool);
+                  })
+              .availableWhen(() -> startReason(tool)));
+    }
+  }
+
+  static String humanTitle(String name) {
+    String words = name.replace('_', ' ').replace('-', ' ');
+    return Character.toUpperCase(words.charAt(0)) + words.substring(1);
+  }
+
+  WorkspaceToolbar.ExtensionCommand command(String id) {
+    for (var tool : moduleTools) if (tool.declaration.actionId().equals(id)) return tool.command;
+    return null;
+  }
+
+  private static String declaredId(String prefix, String component, String name) {
+    return prefix
+        + ".x"
+        + HexFormat.of().formatHex((component + "\0" + name).getBytes(StandardCharsets.UTF_8));
+  }
+
+  private Target target() {
+    return new Target(
+        selection.target().path(),
+        selection.target().start(),
+        java.util.Optional.of(selection.members().retained().snapshot()));
+  }
+
+  private String selectedReason(List<String> kinds) {
+    if (!EngineReadiness.accepts(lsp.state())) return catalogNote;
+    if (selection == null) return "Select an element first.";
+    if (selection.readOnly()) return readOnlyReason("element");
+    if (!kinds.contains(selection.members().element().kind()))
+      return "Select an element this tool can edit: " + String.join(", ", kinds) + ".";
+    return null;
+  }
+
+  private String readOnlyReason(String object) {
+    var path = selection.target().path();
+    if (path.replace('\\', '/').startsWith(".ae/libraries/"))
+      return selection.members().element().name() + " is in a locked library.";
+    if (lsp.checkingDesign()) return path + " changed. Wait for the preview to update.";
+    return "Fix the findings in the design before editing this " + object + ".";
+  }
+
+  private String startReason(ToolClient.ToolInfo tool) {
+    if (externalJobs.getAsBoolean()) return externalJobReason();
+    if (catalogState != CatalogState.READY) return catalogNote;
+    var reason = session.unavailableReason("begin");
+    return reason != null ? reason : selectedReason(tool.kinds());
+  }
+
+  private String activationReason(ToolClient.ToolInfo tool) {
+    if (externalJobs.getAsBoolean()) return externalJobReason();
+    var reason = session.unavailableReason("switch");
+    if (reason != null) return reason;
+    if (selection != null && tool.kinds().contains(selection.members().element().kind()))
+      return selectedReason(tool.kinds());
+    String selected = selectedName.get();
+    if (selected != null && selection == null) {
+      var bound = lsp.elements().stream().filter(e -> e.name().equals(selected)).findFirst();
+      if (bound.isEmpty() || tool.kinds().contains(bound.get().kind()))
+        return "Wait for the selected element to finish loading.";
+    }
+    if (tool.kinds().size() != 1) return "Select a compatible element first.";
+    return designFileForScratch().isBlank() ? "Create a design file to draw in." : null;
+  }
+
+  private WorkspaceEdit.Position elementStart(Target fallback) {
+    String source = text.apply(fallback.path());
+    if (source == null || element == null || kind == null) return fallback.start();
+    var block =
+        java.util.regex.Pattern.compile(
+                "(?m)^([ \t]*)"
+                    + java.util.regex.Pattern.quote(kind)
+                    + "[ \t]+"
+                    + java.util.regex.Pattern.quote(element)
+                    + "[ \t]*\\{")
+            .matcher(source);
+    // If the named target was removed, EOF lets the worker refuse it instead of accidentally
+    // drawing into a different block at the old position.
+    int offset = block.find() ? block.end(1) : source.length();
+    long line = 0;
+    int start = 0;
+    for (int i = 0; i < offset; i++)
+      if (source.charAt(i) == '\n') {
+        line++;
+        start = i + 1;
+      }
+    return new WorkspaceEdit.Position(line, offset - start);
+  }
+
+  private org.assemblyengine.studio.api.Workspace.Selected selectionSnapshot() {
+    String name = selectedName.get();
+    if (name == null) return new org.assemblyengine.studio.api.Workspace.Selected(List.of());
+    boolean hasMembers = selection != null && name.equals(selection.members().element().name());
+    var path =
+        hasMembers
+            ? Optional.of(selection.target().path())
+            : lsp.elements().stream()
+                .filter(e -> name.equals(e.name()))
+                .map(LanguageServer.Element::path)
+                .findFirst();
+    return new org.assemblyengine.studio.api.Workspace.Selected(
+        List.of(
+            new org.assemblyengine.studio.api.Workspace.Element(
+                name, path, hasMembers ? selection.members().solved() : Map.of())));
+  }
+
+  void selectedName(Supplier<String> value) {
+    selectedName = value;
+  }
+
+  void onSelectElement(
+      BiConsumer<org.assemblyengine.studio.api.Workspace.Element, WorkspaceEdit.Position> select) {
+    selectElement = select;
+  }
+
+  private void finished(List<Point> points, boolean edited) {
+    var after = before;
+    var design = Optional.<Viewport.DesignText>empty();
+    if (edited && drawingFile != null) {
+      String buffer = text.apply(drawingFile);
+      if (drawingMembers == null) drawingResult(element + " added.");
+      else if (session.placement() instanceof ToolClient.Box)
+        finishedBox =
+            new FinishedBox(
+                drawingFile,
+                buffer,
+                drawingMembers,
+                new MemberValue.BoxValue(new Span(points.getFirst(), points.getLast())));
+      else drawingResult(element + " updated.");
+      var selected =
+          new org.assemblyengine.studio.api.Workspace.Element(element, Optional.of(drawingFile));
+      selectElement.accept(
+          selected, elementStart(Target.of(drawingFile, new WorkspaceEdit.Position(0, 0))));
+      after = new org.assemblyengine.studio.api.Workspace.Selected(List.of(selected));
+      design = Optional.of(new Viewport.DesignText(drawingFile, buffer));
+    }
+    if (moduleToolOwner == null) return;
+    var event =
+        new Viewport.Finished(
+            points.stream()
+                .map(p -> new org.assemblyengine.studio.api.Workspace.Point(p.x(), p.y(), p.z()))
+                .toList(),
+            before,
+            after,
+            design);
+    finishing = true;
+    try {
+      List.copyOf(moduleToolOwner.listeners).forEach(listener -> listener.accept(event));
+    } finally {
+      finishing = false;
+    }
+  }
+
+  private void reportFinishedBox() {
+    if (finishedBox == null || selection == null || selection.readOnly()) return;
+    var finished = finishedBox;
+    if (!finished.buffer().equals(text.apply(finished.file()))) {
+      finishedBox = null;
+      return;
+    }
+    var after = selection.members();
+    if (!finished.file().equals(selection.target().path())
+        || !finished.before().element().name().equals(after.element().name())
+        || finished.before().retained().snapshot().equals(after.retained().snapshot())) return;
+    finishedBox = null;
+    var added = addedBoxName(finished.before(), after, finished.drawn());
+    drawingResult(added == null ? after.element().name() + " updated." : added + " added.");
+  }
+
+  private static String addedBoxName(
+      WorkspaceClient.Members before, WorkspaceClient.Members after, MemberValue.BoxValue drawn) {
+    String added = null;
+    for (var member : after.members()) {
+      if (member.type() != org.assemblyengine.studio.serve.MemberType.RECORDS) continue;
+      var next = rows(member);
+      if (next.isEmpty() || !next.getLast().containsValue(drawn)) continue;
+      var earlier =
+          before.members().stream()
+              .filter(previous -> previous.name().equals(member.name()))
+              .findFirst()
+              .orElse(null);
+      var old = earlier == null ? List.of() : rows(earlier);
+      if (next.size() != old.size() + 1 || !next.subList(0, old.size()).equals(old)) continue;
+      if (added != null) return null;
+      added = MemberNames.address(after, new ShapeId(member.name(), old.size(), null));
+    }
+    return added;
+  }
+
+  private static List<Map<String, MemberValue>> rows(Member member) {
+    return member.written().map(Member.Written::value).orElse(null)
+            instanceof MemberValue.RecordsValue value
+        ? value.rows()
+        : List.of();
+  }
+
+  private String uniqueName(String kind, String path) {
+    String prefix = (kind.equals("water_body") ? "water" : kind) + "_";
+    var names = new java.util.HashSet<String>();
+    for (var value : lsp.elements()) names.add(value.name());
+    var words =
+        java.util.regex.Pattern.compile("\\b" + java.util.regex.Pattern.quote(prefix) + "[0-9]+\\b")
+            .matcher(text.apply(path));
+    while (words.find()) names.add(words.group());
+    int i = 1;
+    while (names.contains(prefix + i)) i++;
+    return prefix + i;
+  }
+
+  private void start(ToolClient.ToolInfo tool) {
+    boolean editing =
+        selection != null && tool.kinds().contains(selection.members().element().kind());
+    String file = editing ? null : designFileForScratch();
+    if (!editing && !file.isBlank() && text.apply(file) == null) {
+      if (openDesignFileForDrawing != null) {
+        var owner = moduleToolOwner;
+        openDesignFileForDrawing.accept(
+            Path.of(file),
+            () -> {
+              if (!closed
+                  && moduleToolOwner == owner
+                  && session.unavailableReason("switch") == null
+                  && text.apply(file) != null) start(tool, file);
+            });
+      }
+      return;
+    }
+    start(tool, file);
+  }
+
+  private void start(ToolClient.ToolInfo tool, String newFile) {
+    rememberFocus();
+    focusCanvas();
+    finishedBox = null;
+    drawingMembers = null;
+    before = selectionSnapshot();
+    layer.title(toolTitle(tool));
+    if (newFile == null) {
+      drawingMembers = selection.members();
+      kind = selection.members().element().kind();
+      drawingFile = selection.target().path();
+      element = selection.members().element().name();
+      layer.resultLabel(resultLabel("Update " + element));
+      session.begin(tool, target());
+    } else {
+      kind = tool.kinds().getFirst();
+      drawingFile = newFile;
+      element = uniqueName(kind, drawingFile);
+      layer.resultLabel(resultLabel("Add " + element));
+      session.scratch(tool, drawingFile, kind, element, null);
+    }
+    if (tool.gesture().isEmpty() || view.mode() != org.assemblyengine.studio.view3d.ViewMode.PLAN)
+      context.run("scene.mode-3d");
+    focusCanvas();
+  }
+
+  private String toolTitle(ToolClient.ToolInfo tool) {
+    for (var entry : moduleTools) {
+      if (entry.component.equals(tool.component())
+          && entry.declaration.workerToolId().equals(tool.name())) return entry.declaration.title();
+    }
+    return humanTitle(tool.name());
+  }
+
+  private String resultLabel(String fallback) {
+    return moduleToolOwner == null ? fallback : moduleToolOwner.declaration.resultLabel();
+  }
+
+  private String finishGuidance() {
+    String label = layer.finishLabel();
+    if (label == null) return "";
+    return session.writesDesign()
+        ? " Use " + label + " to save the edit to the design file."
+        : " Use " + label + " when the preview is ready.";
+  }
+
+  private void focusCanvas() {
+    var mode = view.mode();
+    var canvas = mode == ViewMode.PLAN || mode == ViewMode.ELEVATION ? view.sliceView() : view;
+    if (KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner() != canvas)
+      focusRequest.accept(canvas);
+    var window = SwingUtilities.getWindowAncestor(view);
+    if (drawingOpen && window != null && !window.isFocused() && activationWindow != window) {
+      clearDrawingActivation();
+      activationWindow = window;
+      window.addWindowFocusListener(drawingActivation);
+    }
+  }
+
+  private void clearDrawingActivation() {
+    if (activationWindow != null) activationWindow.removeWindowFocusListener(drawingActivation);
+    activationWindow = null;
+  }
+
+  private void rememberFocus() {
+    // Replacing a drawing keeps the origin until its focus handoff is complete.
+    if (drawingOpen || focusReturnPending) return;
+    focusBeforeDrawing =
+        KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
+    var window = SwingUtilities.getWindowAncestor(view);
+    if (window != null
+        && focusBeforeDrawing != null
+        && SwingUtilities.getWindowAncestor(focusBeforeDrawing) != window)
+      focusBeforeDrawing = null;
+  }
+
+  /// Move focus before the starting control can be disabled or hidden.
+  private void moveFocusOffDrawingOrigin() {
+    var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
+    if (owner == null || owner != focusBeforeDrawing || drawingFocus(owner)) return;
+    var mode = view.mode();
+    focusRequest.accept(
+        mode == ViewMode.PLAN || mode == ViewMode.ELEVATION ? view.sliceView() : view);
+  }
+
+  /// Keep keys on the canvas unless the builder deliberately moved focus during the drawing.
+  private void returnFocus() {
+    SwingUtilities.invokeLater(() -> {
+      if (!focusReturnPending) return;
+      focusReturnPending = false;
+      if (drawingOpen || closed) return;
+      var target = focusBeforeDrawing;
+      focusBeforeDrawing = null;
+      var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
+      if (owner != null && !drawingFocus(owner) && owner != target) return;
+      if (target instanceof javax.swing.text.JTextComponent text
+          && text.isEditable()
+          && text.isEnabled()
+          && SwingUtilities.getAncestorOfClass(
+                  org.assemblyengine.studio.forms.MemberForm.class, text)
+              != null
+          && visibleInWorkspace(text)) {
+        focusRequest.accept(target);
+      } else {
+        view.focusCanvasWithoutGrip();
+        focusCanvas();
+      }
+    });
+  }
+
+  private Consumer<java.awt.Component> focusRequest = java.awt.Component::requestFocusInWindow;
+
+  /// Tests with no window stand in for the focus request a window would deliver.
+  void focusRequest(Consumer<java.awt.Component> request) {
+    focusRequest = request;
+  }
+
+  /// The preview canvas and the drawing's own prompt and number field.
+  private boolean drawingFocus(java.awt.Component component) {
+    return component == view
+        || component == view.sliceView()
+        || SwingUtilities.getAncestorOfClass(
+                org.assemblyengine.studio.tools.DrawingPrompt.class, component)
+            != null
+        || SwingUtilities.isDescendingFrom(component, drawingEditor.component());
+  }
+
+  private boolean visibleInWorkspace(java.awt.Component component) {
+    java.awt.Component root = view;
+    while (root.getParent() != null) root = root.getParent();
+    for (var at = component; at != null; at = at.getParent()) {
+      if (!at.isVisible()) return false;
+      if (at == root) return true;
+    }
+    return false;
+  }
+
+  String unavailableReason(String id) {
+    if (id.equals("tools.notice-details")) {
+      var notice = currentNotice();
+      return notice != null && notice.details() != null ? null : "No tool details to show.";
+    }
+    if (id.equals("tools.dismiss-notice"))
+      return session.canDismissError() || session.hasRedrawHeightOffer()
+          ? null
+          : "No notice to dismiss.";
+    if (id.equals("go.element")) return context.unavailableReason(id);
+    if (externalJobs.getAsBoolean() && !id.equals("tools.cancel-job")) return externalJobReason();
+    return switch (id) {
+      case "tools.retry-drawing" -> session.canRetry() ? null : "No drawing to retry.";
+      case "tools.retry-list" ->
+          catalogProblem != null && currentBindings(currentInput())
+              ? null
+              : "No drawing tool list to retry.";
+      case "tools.open-design-file" -> fileToOpen() == null ? "No design file to open." : null;
+      case "tools.draw", "tools.draw-add", "tools.draw-height" -> {
+        var placement = session.placement();
+        if (placement == null) yield "This tool doesn’t accept drawn points.";
+        if (!id.equals("tools.draw")
+            && (!drawingEditor.isOpen() || !drawingEditor.submitId().equals(id)))
+          yield "Open the coordinate field for this step first.";
+        if (!session.adjustableHeight()
+            && !session.footprintLevelStep()
+            && session.drawing().size() >= placement.max()) yield "Use Back to change a point.";
+        yield session.unavailableReason("place");
+      }
+      case "tools.draw-remove" ->
+          pickEditor == null
+              ? session.backReason()
+              : pickEditor.count() == 0
+                  ? "There’s no element to remove from the selection."
+                  : session.unavailableReason("pick");
+      case "tools.pick" -> {
+        if (session.picks().isEmpty()) yield "This tool doesn’t ask you to select any elements.";
+        if (session.placement() != null) yield "Finish this drawing first.";
+        String reason = session.unavailableReason("pick");
+        yield reason != null || pickEditor == null ? reason : pickEditor.finishReason();
+      }
+      case "tools.pick-selected" -> pickSelectedReason();
+      case "tools.pick-remove" ->
+          pickEditor == null || !pickEditor.hasRemoval()
+              ? "Select an element in the list to remove it."
+              : session.unavailableReason("pick");
+      case "tools.range" ->
+          session.ranges().isEmpty()
+              ? "This tool has no ranges."
+              : session.unavailableReason("range");
+      case "tools.scratch" ->
+          catalogState != CatalogState.READY || tools.isEmpty()
+              ? catalogNote
+              : session.unavailableReason("scratch");
+      case "tools.commit" -> {
+        String reason = drawingEditor.finishRefusal();
+        yield reason != null ? reason : session.unavailableReason("commit");
+      }
+      case "tools.raise-box-top",
+          "tools.lower-box-top",
+          "tools.raise-box-bottom",
+          "tools.lower-box-bottom" ->
+          session.adjustableHeight() ? null : "Use Change height to open the height controls.";
+      case "tools.cancel" ->
+          pickEditor == null
+              ? session.unavailableReason("cancel")
+              : session.unavailableReason("pick");
+      case "tools.cancel-job" ->
+          externalJobRunning()
+              ? null
+              // Cancel solve in the run widget owns a solve that has not started.
+              : externalJobWaits.getAsBoolean()
+                  ? "The solve hasn’t started. Cancel solve stops it while it waits."
+                  : session.unavailableReason("cancel-job");
+      case "tools.insert" -> session.unavailableReason("insert");
+      case "tools.remove", "tools.coordinates" ->
+          layer.selected() == null
+              ? "Focus a tool point first."
+              : session.unavailableReason("move");
+      case "tools.box" ->
+          boxPoints().size() == 2
+              ? session.unavailableReason("move")
+              : "Focus a grip on a tool shape with two points.";
+      default -> "Choose a tool or solver.";
+    };
+  }
+
+  void run(String id) {
+    if (unavailableReason(id) != null) return;
+    switch (id) {
+      case "tools.draw" -> drawingEditor.open("");
+      case "tools.draw-add", "tools.draw-height" -> drawingEditor.addPoint();
+      case "tools.draw-remove" -> {
+        if (pickEditor != null) {
+          pickEditor.back();
+          updatePick();
+        } else {
+          drawingEditor.close();
+          session.removeCell();
+        }
+        focusCanvas();
+      }
+      case "tools.scratch" -> scratch();
+      case "tools.pick" -> pick();
+      case "tools.pick-selected" -> {
+        pickEditor.add(selection.members().element().name());
+        updatePick();
+      }
+      case "tools.pick-remove" -> {
+        pickEditor.remove();
+        updatePick();
+      }
+      case "tools.range" -> range();
+      case "tools.commit" -> {
+        session.commit();
+        if (drawingOpen) focusCanvas();
+      }
+      case "tools.raise-box-top" -> layer.nudgeBoxEdge(false, 1);
+      case "tools.lower-box-top" -> layer.nudgeBoxEdge(false, -1);
+      case "tools.raise-box-bottom" -> layer.nudgeBoxEdge(true, 1);
+      case "tools.lower-box-bottom" -> layer.nudgeBoxEdge(true, -1);
+      case "tools.cancel" -> {
+        if (pickEditor != null) {
+          closePick();
+          focusCanvas();
+        } else session.cancel();
+      }
+      case "tools.cancel-job" -> {
+        if (externalJobRunning()) cancelExternalJobs.run();
+        else session.cancelJob();
+      }
+      case "tools.insert" -> coordinates(true);
+      case "tools.coordinates" -> coordinates(false);
+      case "tools.remove" -> {
+        var point = layer.selected();
+        session.remove(point.handle(), point.index());
+      }
+      case "tools.box" -> box();
+      default -> throw new IllegalArgumentException(id);
+    }
+  }
+
+  private void scratch() {
+    var availableTools = tools;
+    if (availableTools.isEmpty()) return;
+    rememberFocus();
+    var names = availableTools.stream().map(this::toolTitle).toArray(String[]::new);
+    var choice = new JComboBox<>(names);
+    var kind = new JComboBox<String>();
+    Runnable update =
+        () -> {
+          kind.removeAllItems();
+          for (String name : availableTools.get(choice.getSelectedIndex()).kinds())
+            kind.addItem(name);
+        };
+    choice.addActionListener(event -> update.run());
+    update.run();
+    var file = new JTextField(designFileForScratch());
+    var name = new JTextField();
+    var refusal = Prose.small("", "danger-text");
+    refusal.setVisible(false);
+    var openFile = Buttons.secondary("Open design file");
+    openFile.setActionCommand("tools.open-design-file");
+    openFile.putClientProperty("studio.actionId", "tools.open-design-file");
+    openFile.addActionListener(event -> MenuBars.dispatch(context, "tools.open-design-file"));
+    openFile.setVisible(false);
+    choice.getAccessibleContext().setAccessibleName("Authoring tool");
+    kind.getAccessibleContext().setAccessibleName("Element kind");
+    file.getAccessibleContext().setAccessibleName("Design file");
+    name.getAccessibleContext().setAccessibleName("New element name");
+    var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
+    scaffold.heading("Choose the tool and name the new element.");
+    scaffold.body(
+        FormLayout.form()
+            .field("Tool", choice)
+            .field("Kind", kind)
+            .field("Design file", file)
+            .field("New element name", name)
+            .full(refusal)
+            .full(openFile));
+    scaffold.closeLabel("Cancel");
+    scaffold.onDismiss(() -> scratchFileToOpen = null);
+    file.getDocument()
+        .addDocumentListener(
+            new javax.swing.event.DocumentListener() {
+              @Override
+              public void insertUpdate(javax.swing.event.DocumentEvent event) {
+                clear();
+              }
+
+              @Override
+              public void removeUpdate(javax.swing.event.DocumentEvent event) {
+                clear();
+              }
+
+              @Override
+              public void changedUpdate(javax.swing.event.DocumentEvent event) {}
+
+              private void clear() {
+                scratchFileToOpen = null;
+                if (!refusal.isVisible()) return;
+                openFile.setVisible(false);
+                refusal.setVisible(false);
+                scaffold.fit();
+              }
+            });
+    scaffold
+        .primary("Start drawing")
+        .addActionListener(event -> {
+          String path = file.getText().strip();
+          String element = name.getText().strip();
+          // A refusal Studio can see now keeps the form and what was typed in it.
+          String reason = scratchReason(path, element);
+          if (reason != null) {
+            refusal.setText(reason);
+            refusal.getAccessibleContext().setAccessibleName(reason);
+            refusal.setVisible(true);
+            scratchFileToOpen = path;
+            openFile.setVisible(fileToOpen() != null);
+            scaffold.fit();
+            return;
+          }
+          scaffold.dismiss();
+          var tool = availableTools.get(choice.getSelectedIndex());
+          drawingFile = path;
+          finishedBox = null;
+          drawingMembers = null;
+          this.element = element;
+          this.kind = (String) kind.getSelectedItem();
+          before = selectionSnapshot();
+          moduleToolOwner = null;
+          layer.title(toolTitle(tool));
+          layer.resultLabel("Add " + element);
+          focusCanvas();
+          session.scratch(tool, path, (String) kind.getSelectedItem(), element, null);
+          if (tool.gesture().isEmpty()
+              || view.mode() != org.assemblyengine.studio.view3d.ViewMode.PLAN)
+            context.run("scene.mode-3d");
+          focusCanvas();
+        });
+    presenter.show(scaffold, "Create element with tool", true);
+  }
+
+  private String designFileForScratch() {
+    if (selection != null
+        && !selection.readOnly()
+        && DesignFiles.acceptsElements(Path.of(selection.target().path()))
+        && text.apply(selection.target().path()) != null) return selection.target().path();
+    String active = activeFile.get();
+    if (active != null
+        && DesignFiles.acceptsElements(Path.of(active))
+        && text.apply(active) != null) return active;
+    return designFiles.get().stream()
+        .filter(DesignFiles::acceptsElements)
+        .map(path -> path.toString().replace(path.getFileSystem().getSeparator(), "/"))
+        .findFirst()
+        .orElse("");
+  }
+
+  private String scratchReason(String path, String element) {
+    if (path.isEmpty() || element.isEmpty()) return "Enter a design file and a new element name.";
+    if (!DesignFiles.acceptsElements(Path.of(path)))
+      return "Open a design file other than site.ae before drawing.";
+    if (!element.matches("[a-z][a-z0-9_]*"))
+      return "Start the element name with a lowercase letter, then use lowercase letters, digits"
+          + " and underscores.";
+    if (text.apply(path) == null) return path + " must be open before drawing.";
+    return session.unavailableReason("scratch");
+  }
+
+  void activeFile(Supplier<String> file) {
+    activeFile = file;
+  }
+
+  void presentDialogs(Presenter presenter) {
+    this.presenter = presenter;
+  }
+
+  private String pickSelectedReason() {
+    if (pickEditor == null) return "Open Pick tool elements first.";
+    String reason = session.unavailableReason("pick");
+    if (reason != null) return reason;
+    if (selection == null) return "Select an element in 3D or Site.";
+    return pickEditor.addReason(
+        selection.members().element().name(), selection.members().element().kind());
+  }
+
+  private void pick() {
+    if (pickEditor != null) {
+      var open = pickEditor;
+      session.pick(
+          open.state().name(),
+          open.elements(),
+          () -> {
+            if (pickEditor == open) closePick();
+          });
+      return;
+    }
+    pickEditor = new ToolPickEditor(session.picks(), context, this::updatePick);
+    layer.pickEditor(pickEditor);
+    updatePick();
+    focusCanvas();
+  }
+
+  private void updatePick() {
+    if (pickEditor == null) return;
+    pickEditor.availability(context);
+    layer.drawingInputChanged();
+    changed.run();
+  }
+
+  private void closePick() {
+    if (pickEditor == null) return;
+    pickEditor = null;
+    layer.pickEditor(null);
+    changed.run();
+  }
+
+  private void range() {
+    if (rangeEditor != null) {
+      session.range(rangeEditor.range(), rangeEditor.from(), rangeEditor.to());
+      return;
+    }
+    rangeEditor =
+        new ToolRangeEditor(
+            session.ranges(),
+            finishGuidance(),
+            context,
+            () -> {
+              rangeDialog = null;
+              rangeEditor = null;
+              changed.run();
+            });
+    rangeDialog = rangeEditor.show(view, "Edit tool range");
+  }
+
+  private void closeGestureEditors() {
+    closePick();
+    if (rangeDialog != null) rangeDialog.dispose();
+  }
+
+  private void coordinates(boolean insert) {
+    if (pointEntry != null && pointEntry.insert() == insert) {
+      submitPoint();
+      return;
+    }
+    if (pointEntry != null) pointEntry.dialog().dismiss();
+    if (session.tool() == null) return;
+    var names =
+        session.tool().handles().stream().map(ToolClient.HandleSpec::name).toArray(String[]::new);
+    var handle = new JComboBox<>(names);
+    var selected = layer.selected();
+    if (selected != null) handle.setSelectedItem(selected.handle());
+    handle.setEnabled(insert);
+    var field = new JTextField(selected == null ? "0, 0, 0" : coordinates(selected.position()));
+    field.setColumns(24);
+    String id = insert ? "tools.insert" : "tools.coordinates";
+    var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
+    scaffold.heading(insert ? "Add a point at exact coordinates." : "Set the point's coordinates.");
+    scaffold.closeLabel("Cancel").initialFocus(field);
+    var refusal = coordinateRefusal();
+    var submit = scaffold.primary(insert ? "Add point" : "Move point");
+    submit.addActionListener(event -> MenuBars.dispatch(context, id));
+    field.addActionListener(event -> MenuBars.dispatch(context, id));
+    handle.getAccessibleContext().setAccessibleName("Tool handle");
+    field.getAccessibleContext().setAccessibleName("Tool point coordinates in blocks");
+    scaffold.intro("Press Enter to place the point in the preview." + finishGuidance());
+    scaffold.body(
+        FormLayout.form()
+            .field("Handle", handle)
+            .field("X, Y, Z in blocks (up to three decimal places)", field)
+            .full(refusal));
+    scaffold.onDismiss(() -> {
+      if (pointEntry != null && pointEntry.dialog() == scaffold) pointEntry = null;
+    });
+    pointEntry = new PointEntry(scaffold, field, handle, refusal, insert);
+    presenter.show(scaffold, insert ? "Add tool point" : "Move tool point with coordinates", false);
+    // The scaffold puts focus on the first control once it is up; this is the one to type in.
+    SwingUtilities.invokeLater(() -> {
+      field.requestFocusInWindow();
+      field.selectAll();
+    });
+  }
+
+  private void submitPoint() {
+    var entry = pointEntry;
+    if (entry == null) return;
+    var position = readCoordinates(entry.dialog(), entry.coordinates(), entry.refusal());
+    if (position != null) {
+      if (entry.insert()) {
+        String name = (String) entry.handle().getSelectedItem();
+        long index = session.handles().stream().filter(p -> p.handle().equals(name)).count();
+        session.insert(name, index, position);
+      } else {
+        var selected = layer.selected();
+        if (selected == null) return;
+        session.move(selected.handle(), selected.index(), position);
+      }
+      entry.coordinates().selectAll();
+    }
+  }
+
+  private List<ToolClient.HandlePoint> boxPoints() {
+    var selected = layer.selected();
+    return selected == null
+        ? List.of()
+        : session.handles().stream().filter(p -> p.handle().equals(selected.handle())).toList();
+  }
+
+  private void box() {
+    var points = boxPoints();
+    if (points.size() != 2) return;
+    var min = new JTextField(coordinates(points.get(0).position()));
+    var max = new JTextField(coordinates(points.get(1).position()));
+    min.getAccessibleContext().setAccessibleName("First tool corner coordinates");
+    max.getAccessibleContext().setAccessibleName("Second tool corner coordinates");
+    var scaffold = new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
+    scaffold.heading("Set exact coordinates for both corners.");
+    var minRefusal = coordinateRefusal();
+    var maxRefusal = coordinateRefusal();
+    scaffold.body(
+        FormLayout.form()
+            .field("First corner: X, Y, Z", min)
+            .full(minRefusal)
+            .field("Second corner: X, Y, Z", max)
+            .full(maxRefusal));
+    scaffold.closeLabel("Cancel");
+    scaffold
+        .primary("Set corners")
+        .addActionListener(event -> {
+          Point first = readCoordinates(scaffold, min, minRefusal);
+          if (first == null) return;
+          Point second = readCoordinates(scaffold, max, maxRefusal);
+          if (second == null) return;
+          session.move(points.get(0).handle(), points.get(0).index(), first);
+          session.move(points.get(1).handle(), points.get(1).index(), second);
+          scaffold.dismiss();
+          view.focus();
+        });
+    presenter.show(scaffold, "Set tool corners", true);
+  }
+
+  private static Prose coordinateRefusal() {
+    var refusal = Prose.small("", "danger-text");
+    refusal.setVisible(false);
+    return refusal;
+  }
+
+  private static Point readCoordinates(DialogScaffold dialog, JTextField field, Prose refusal) {
+    try {
+      var point = parseCoordinates(field.getText());
+      if (refusal.isVisible()) {
+        refusal.setVisible(false);
+        field.getAccessibleContext().setAccessibleDescription(null);
+        dialog.fit();
+      }
+      return point;
+    } catch (IllegalArgumentException failure) {
+      refusal.setText(failure.getMessage());
+      refusal.setVisible(true);
+      field.getAccessibleContext().setAccessibleDescription(failure.getMessage());
+      dialog.fit();
+      field.requestFocusInWindow();
+      field.selectAll();
+      return null;
+    }
+  }
+
+  static Point parseCoordinates(String text) {
+    var parts = text.strip().split("[\\s,]+", -1);
+    if (parts.length != 3) throw new IllegalArgumentException("Enter X, Y and Z in blocks.");
+    try {
+      return new Point(
+          new BigDecimal(parts[0]).movePointRight(3).longValueExact(),
+          new BigDecimal(parts[1]).movePointRight(3).longValueExact(),
+          new BigDecimal(parts[2]).movePointRight(3).longValueExact());
+    } catch (NumberFormatException | ArithmeticException failure) {
+      throw new IllegalArgumentException(
+          "Enter numbers with up to three decimal places within the coordinate range.", failure);
+    }
+  }
+
+  private static String coordinates(Point point) {
+    return BigDecimal.valueOf(point.x(), 3).toPlainString()
+        + ", "
+        + BigDecimal.valueOf(point.y(), 3).toPlainString()
+        + ", "
+        + BigDecimal.valueOf(point.z(), 3).toPlainString();
+  }
+
+  void close() {
+    if (escapeFocus != null) escapeFocus.removeKeyEventDispatcher(escapeDrawing);
+    clearDrawingActivation();
+    closed = true;
+    catalogRetry.stop();
+    catalogRequest++;
+    if (pointEntry != null) pointEntry.dialog().dismiss();
+    closeGestureEditors();
+    unsubscribe.run();
+    while (!moduleTools.isEmpty()) moduleTools.getLast().close();
+    for (String id : declared) actions.remove(id);
+    for (String id : RECOVERY_ACTIONS) actions.remove(id);
+    session.close();
+  }
+}

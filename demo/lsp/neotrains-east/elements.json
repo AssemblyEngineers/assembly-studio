@@ -1,0 +1,19 @@
+{
+  "comment": "The ae/elements result the demo's ae lsp returns, per #388: 0-based ranges, element order by path then start.",
+  "versions": { "plots/east.ae": 17, "plots/yard.ae": 4, "site.ae": 3 },
+  "stale": false,
+  "elements": [
+    { "name": "platform_deck", "kind": "cells", "component": "kernel", "path": "plots/east.ae",
+      "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 4, "character": 1 } },
+      "box": { "min": [112, 64, -40], "max": [143, 64, -32] }, "lowered": true },
+    { "name": "east_approach", "kind": "road", "component": "neotrains.roads", "path": "plots/east.ae",
+      "range": { "start": { "line": 6, "character": 0 }, "end": { "line": 11, "character": 1 } },
+      "box": { "min": [96, 60, -39], "max": [116, 66, -33] }, "lowered": true },
+    { "name": "old_shed", "kind": "cells", "component": "kernel", "path": "plots/yard.ae",
+      "range": { "start": { "line": 1, "character": 0 }, "end": { "line": 4, "character": 1 } },
+      "box": { "min": [120, 64, -30], "max": [125, 67, -28] }, "lowered": true },
+    { "name": "fence_rent_line", "kind": "cells", "component": "kernel", "path": "plots/yard.ae",
+      "range": { "start": { "line": 6, "character": 0 }, "end": { "line": 9, "character": 1 } },
+      "box": { "min": [92, 65, -42], "max": [147, 65, -42] }, "lowered": true }
+  ]
+}

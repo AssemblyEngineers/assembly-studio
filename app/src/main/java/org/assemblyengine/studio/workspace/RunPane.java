@@ -1,0 +1,714 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.OptionalLong;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import javax.accessibility.Accessible;
+import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleRole;
+import javax.swing.AbstractListModel;
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.DefaultListModel;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JList;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.ListCellRenderer;
+import javax.swing.ListSelectionModel;
+import javax.swing.ScrollPaneConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.EmptyState;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.PaneContent;
+import org.assemblyengine.studio.ui.Progress;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+
+/// The Run pane: the commands that stream their events, newest first, with the selected run's
+/// command and its events as they arrive.
+///
+/// Everything here is on the event thread. The log reports each change and the pane redraws once
+/// for a burst of them, and a one-second-ish timer repaints the elapsed times while a run is going.
+final class RunPane extends ToolWindow {
+  private static final String RUNS_CARD = "runs";
+  private static final String EMPTY_CARD = "empty";
+  private static final String EVENTS_CARD = "events";
+  private static final String LOCAL_RESULT_CARD = "localResult";
+
+  /// How often the elapsed time of a running command is redrawn.
+  private static final int TICK_MILLIS = 500;
+
+  /// The run list's width, in multiples of the largest spacing token.
+  private static final int LIST_WIDTH_UNITS = 8;
+
+  private static final int COMMAND_ROWS = 3;
+  private static final int EVENT_NAME_CHARS = 10;
+
+  private final RunLog log;
+  private final CardLayout cards = new CardLayout();
+  private final JPanel content = new StudioPanel(cards);
+  private final DefaultListModel<RunLog.Run> runModel = new DefaultListModel<>();
+  private final JList<RunLog.Run> runList = new JList<>(runModel);
+  private final JTextArea command = new JTextArea();
+  private final JScrollPane commandScroll = new JScrollPane(command);
+  private final JTextArea localOutput = CommandConfirmation.text("runLocalOutput", 3, true);
+  private final Progress localProgress = Progress.bar("Selected run progress");
+  private final CardLayout resultCards = new CardLayout();
+  private final JPanel result = new StudioPanel(resultCards);
+  private final EventsModel eventsModel = new EventsModel();
+  private final JList<RunLog.Line> eventList =
+      new JList<>(eventsModel) {
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+          return true;
+        }
+      };
+  private final JScrollPane eventScroll = new JScrollPane(eventList);
+  private final JButton cancel;
+  private final JButton clear;
+  private final JButton recover = Buttons.quiet("", Buttons.Height.COMPACT);
+  private Consumer<LocalCommandRuns.Entry> localResult;
+  private final Timer ticker;
+  private final Runnable unsubscribe;
+  private RunLog.Run shown;
+  private RunLog.State shownLocalState;
+  private LocalCommandRuns.TaskProgress shownProgress;
+  private final AtomicBoolean progressQueued = new AtomicBoolean();
+  private final Runnable progressChanged = this::queueProgress;
+  private LocalCommandRuns.Entry progressSource;
+  private boolean shownCancellation;
+  private boolean checkingDesign;
+  private long checkStartedAt;
+  private String checkedFile;
+  private RunLog.Run designCheckRun;
+  private boolean dirty;
+  private boolean refreshing;
+  private boolean closed;
+  private org.assemblyengine.studio.actions.ActionContext actions;
+  private final JButton next = Buttons.secondary("", Buttons.Height.COMPACT);
+  private String nextAction;
+  private Runnable unsubscribeActions = () -> {};
+
+  RunPane(RunLog log) {
+    super("run", "Run", "command");
+    this.log = log;
+    cancel = Buttons.quiet("Cancel run", Buttons.Height.COMPACT);
+    clear = Buttons.quiet("Clear finished", Buttons.Height.COMPACT);
+    cancel.setName("runCancel");
+    clear.setName("runClear");
+    cancel.getAccessibleContext().setAccessibleName("Cancel the selected run");
+    clear.getAccessibleContext().setAccessibleName("Clear finished runs");
+    cancel.addActionListener(e -> log.cancelSelected());
+    clear.addActionListener(e -> log.clearFinished());
+    recover.setName("runLocalResultAction");
+    recover.addActionListener(event -> {
+      var entry = shown == null ? null : shown.localEntry();
+      if (localResult != null
+          && shown == log.selected()
+          && entry != null
+          && entry.resultActionLabel() != null) {
+        localResult.accept(entry);
+      }
+    });
+
+    var actions =
+        Ui.row(StudioTheme.px("space-6"), Box.createHorizontalGlue(), recover, cancel, clear);
+    body().add(PaneContent.header(actions), BorderLayout.NORTH);
+    body().add(content, BorderLayout.CENTER);
+    content.setOpaque(false);
+    content.add(PaneContent.bar(buildRuns()), RUNS_CARD);
+    content.add(buildEmpty(), EMPTY_CARD);
+
+    ticker = new Timer(TICK_MILLIS, e -> runList.repaint());
+    unsubscribe = log.onChange(this::changed);
+    refresh();
+  }
+
+  private JPanel buildRuns() {
+    runList.setName("runList");
+    runList.getAccessibleContext().setAccessibleName("Runs, newest first");
+    runList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+    runList.setCellRenderer(new RunRow());
+    runList.setFixedCellHeight(2 * ListRows.height());
+    StudioTheme.bg(runList, "surface-panel");
+    runList.addListSelectionListener(e -> {
+      if (!e.getValueIsAdjusting() && !refreshing) log.select(runList.getSelectedValue());
+    });
+    var runScroll = new JScrollPane(runList);
+    runScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    runScroll.setBorder(Ui.line(0, 0, 0, 1));
+    runScroll.setPreferredSize(new Dimension(LIST_WIDTH_UNITS * StudioTheme.px("space-32"), 0));
+    StudioTheme.bg(runScroll.getViewport(), "surface-panel");
+
+    int inset = StudioTheme.px("space-8");
+    command.setName("runCommand");
+    command.getAccessibleContext().setAccessibleName("Command of the selected run");
+    command.setEditable(false);
+    command.setLineWrap(true);
+    command.setFont(StudioTheme.font("code-small"));
+    command.setBorder(Ui.pad(inset / 2, inset, inset / 2, inset));
+    StudioTheme.fg(command, "text-secondary");
+    StudioTheme.bg(command, "surface-panel");
+    commandScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    commandScroll.setBorder(Ui.line(0, 0, 1, 0));
+    commandScroll.setPreferredSize(
+        new Dimension(0, COMMAND_ROWS * StudioTheme.px("row-height-compact")));
+
+    eventList.setName("runEvents");
+    eventList.getAccessibleContext().setAccessibleName("Events of the selected run");
+    eventList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+    eventList.setCellRenderer(new EventRow());
+    StudioTheme.bg(eventList, "surface-panel");
+    eventScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    eventScroll
+        .getViewport()
+        .addChangeListener(event -> {
+          int width = eventScroll.getViewport().getWidth();
+          if (width > 0 && width != eventList.getFixedCellWidth())
+            eventList.setFixedCellWidth(width);
+        });
+    eventScroll.setBorder(BorderFactory.createEmptyBorder());
+    StudioTheme.bg(eventScroll.getViewport(), "surface-panel");
+    localOutput.getAccessibleContext().setAccessibleName("Output of the selected run");
+    localOutput.setBorder(Ui.pad(inset, inset, inset, inset));
+    StudioTheme.bg(localOutput, "surface-panel");
+    StudioTheme.fg(localOutput, "text-primary");
+    var localScroll = new JScrollPane(localOutput);
+    localScroll.setBorder(BorderFactory.createEmptyBorder());
+    localScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+    StudioTheme.bg(localScroll.getViewport(), "surface-panel");
+    result.setOpaque(false);
+    result.add(eventScroll, EVENTS_CARD);
+    var local = new StudioPanel(new BorderLayout());
+    local.setOpaque(false);
+    localProgress.setBorder(Ui.pad(inset, inset, 0, inset));
+    local.add(localProgress, BorderLayout.NORTH);
+    local.add(localScroll, BorderLayout.CENTER);
+    result.add(local, LOCAL_RESULT_CARD);
+
+    var detail = new StudioPanel(new BorderLayout());
+    detail.setOpaque(false);
+    detail.add(commandScroll, BorderLayout.NORTH);
+    detail.add(result, BorderLayout.CENTER);
+
+    var runs = new StudioPanel(new BorderLayout());
+    runs.setOpaque(false);
+    runs.add(runScroll, BorderLayout.WEST);
+    runs.add(detail, BorderLayout.CENTER);
+    return runs;
+  }
+
+  private JPanel buildEmpty() {
+    next.setName("runNext");
+    next.setVisible(false);
+    next.addActionListener(
+        e -> org.assemblyengine.studio.actions.MenuBars.dispatch(actions, nextAction));
+    var empty =
+        new EmptyState(
+            "command",
+            Ui.heading("No commands have run"),
+            Ui.small("Commands and their output appear here as they run.", "text-secondary"),
+            next);
+    // One pane inset leaves room for the action in the short bottom dock.
+    empty.setBorder(null);
+    return PaneContent.fill(empty);
+  }
+
+  void attachActions(org.assemblyengine.studio.actions.ActionContext actions) {
+    this.actions = java.util.Objects.requireNonNull(actions);
+    unsubscribeActions.run();
+    unsubscribeActions = actions.onAvailabilityChanged(this::refreshEmptyAction);
+    refreshEmptyAction();
+  }
+
+  private void refreshEmptyAction() {
+    var commands = actions.toolbarCommands();
+    nextAction =
+        actions.demo()
+            ? "file.open-site"
+            : commands.isEmpty() ? "engine.settings" : commands.getLast();
+    next.setVisible(actions.unavailableReason(nextAction) == null);
+    var label = org.assemblyengine.studio.actions.Actions.get(nextAction).name();
+    next.setText(label);
+    next.setToolTipText(label);
+  }
+
+  void onLocalResult(Consumer<LocalCommandRuns.Entry> action) {
+    localResult = action;
+    changed();
+  }
+
+  void refreshLocalRuns(List<LocalCommandRuns.Entry> entries) {
+    log.refreshLocalRuns(entries);
+  }
+
+  void showLocalRun(LocalCommandRuns.Entry entry) {
+    log.selectLocal(entry);
+  }
+
+  void refreshDesignCheck(boolean checking, String file, LanguageServer server) {
+    if (checking) {
+      if (!checkingDesign) {
+        checkStartedAt = log.now();
+        designCheckRun = null;
+      }
+      checkedFile = file == null || file.isBlank() ? null : file;
+    } else if (checkingDesign && designCheckRun != null) {
+      var state = server.state();
+      var stopped =
+          state == LanguageServer.State.STOPPED
+              || state == LanguageServer.State.UNAVAILABLE
+              || state == LanguageServer.State.RELOADING;
+      var notice = server.notice();
+      boolean completed = !stopped && notice.isEmpty();
+      if (completed) {
+        // A pending solve is a step the check lists apart from its findings.
+        var diagnostics = server.diagnostics();
+        var findings =
+            diagnostics.stream()
+                .filter(
+                    finding -> !org.assemblyengine.studio.lsp.SolveStanding.of(finding).needed())
+                .toList();
+        var solves =
+            diagnostics.stream()
+                .filter(finding -> org.assemblyengine.studio.lsp.SolveStanding.of(finding).needed())
+                .toList();
+        designCheckRun.checkLine(findings.isEmpty() ? "No findings." : "Design findings:");
+        for (var finding : findings) designCheckRun.checkLine(checkLine(finding));
+        if (!solves.isEmpty()) designCheckRun.checkLine("Needs solve:");
+        for (var finding : solves) designCheckRun.checkLine(checkLine(finding));
+      } else {
+        designCheckRun.checkLine(
+            notice.orElse(
+                state == LanguageServer.State.RELOADING
+                    ? "The engine restarted before it finished checking the design."
+                    : "The engine stopped before it finished checking the design."));
+      }
+      designCheckRun.finishDesignCheck(completed);
+    }
+    checkingDesign = checking;
+  }
+
+  private static String checkLine(LanguageServer.Diagnostic finding) {
+    return finding.file()
+        + ":"
+        + (finding.line() + 1)
+        + "  "
+        + finding.code()
+        + ": "
+        + finding.message();
+  }
+
+  void showDesignCheck() {
+    if (checkingDesign && designCheckRun == null)
+      designCheckRun = log.designCheck(checkStartedAt, checkedFile);
+    else if (designCheckRun != null) log.select(designCheckRun);
+  }
+
+  /// Moves keyboard focus to the list of runs.
+  void focusList() {
+    runList.requestFocusInWindow();
+  }
+
+  /// Redraws now if a change is waiting, for tests that cannot wait for the queued redraw.
+  void flush() {
+    if (dirty) refresh();
+  }
+
+  /// Stops the timer and listening to the log.
+  void close() {
+    closed = true;
+    ticker.stop();
+    followProgress(null);
+    unsubscribe.run();
+    unsubscribeActions.run();
+  }
+
+  private void changed() {
+    if (closed || dirty) return;
+    dirty = true;
+    SwingUtilities.invokeLater(this::flush);
+  }
+
+  private void refresh() {
+    dirty = false;
+    if (closed) return;
+    refreshing = true;
+    try {
+      var runs = log.runs();
+      if (!sameRuns(runs)) {
+        runModel.clear();
+        runs.forEach(runModel::addElement);
+      }
+      var selected = log.selected();
+      if (selected != runList.getSelectedValue()) {
+        if (selected == null) runList.clearSelection();
+        else runList.setSelectedValue(selected, true);
+      }
+      cards.show(content, runs.isEmpty() ? EMPTY_CARD : RUNS_CARD);
+      showDetail(selected);
+      var entry = selected == null ? null : selected.localEntry();
+      String action = entry == null ? null : entry.resultActionLabel();
+      recover.setVisible(localResult != null && action != null);
+      if (action != null) recover.setText(action);
+      cancel.setEnabled(log.cancellable());
+      clear.setEnabled(log.hasFinished());
+      if (log.anyRunning()) ticker.start();
+      else ticker.stop();
+      runList.repaint();
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  private boolean sameRuns(List<RunLog.Run> runs) {
+    if (runs.size() != runModel.size()) return false;
+    for (int i = 0; i < runs.size(); i++) if (runs.get(i) != runModel.get(i)) return false;
+    return true;
+  }
+
+  private void showDetail(RunLog.Run run) {
+    boolean switched = run != shown;
+    shown = run;
+    var local = run == null ? null : run.localEntry();
+    followProgress(run != null && run.state() == RunLog.State.RUNNING ? local : null);
+    if (run == null) {
+      if (switched) localOutput.setText("");
+      resultCards.show(result, EVENTS_CARD);
+      command.setText("");
+      eventsModel.set(List.of());
+      return;
+    }
+    if (switched) {
+      commandScroll.setVisible(!run.command().isEmpty());
+      command.setText(run.command());
+      command.setCaretPosition(0);
+    }
+    if (local != null) {
+      showLocalOutput(local, run.state(), run.cancelRequested(), switched);
+      resultCards.show(result, LOCAL_RESULT_CARD);
+      return;
+    }
+    if (switched) localOutput.setText("");
+    resultCards.show(result, EVENTS_CARD);
+    var bar = eventScroll.getVerticalScrollBar();
+    // A reader who scrolled up to read stays where they are; one at the end follows the output.
+    boolean follow =
+        switched
+            ? run.state() == RunLog.State.RUNNING
+            : !bar.isVisible()
+                || bar.getValue() + bar.getModel().getExtent()
+                    >= bar.getMaximum() - StudioTheme.px("row-height-compact");
+    var lines = new ArrayList<RunLog.Line>();
+    if (run.dropped() > 0) {
+      lines.add(new RunLog.Line(null, run.dropped() + " earlier events are not shown."));
+    }
+    lines.addAll(run.lines());
+    eventsModel.set(lines);
+    if (follow && !lines.isEmpty()) {
+      SwingUtilities.invokeLater(() -> eventList.ensureIndexIsVisible(eventsModel.getSize() - 1));
+    } else if (switched && !lines.isEmpty()) {
+      SwingUtilities.invokeLater(() -> eventList.ensureIndexIsVisible(0));
+    }
+  }
+
+  private void showLocalOutput(
+      LocalCommandRuns.Entry entry, RunLog.State state, boolean cancellation, boolean switched) {
+    var progress = state == RunLog.State.RUNNING ? entry.progress() : null;
+    if (!switched
+        && shownLocalState == state
+        && shownCancellation == cancellation
+        && shownProgress == progress) return;
+    shownLocalState = state;
+    shownCancellation = cancellation;
+    shownProgress = progress;
+    localProgress.setVisible(progress != null);
+    String text;
+    if (progress != null) {
+      localProgress.setCount(
+          progress.completed(),
+          progress.total() == 0 ? OptionalLong.empty() : OptionalLong.of(progress.total()),
+          progress.unit());
+      text =
+          cancellation
+              ? "Cancellation requested. Waiting for the command to finish…"
+              : progress.title() + (progress.detail().isEmpty() ? "…" : "\n" + progress.detail());
+    } else {
+      text = entry.resultText();
+      if (entry.releaseBlocked()) {
+        text =
+            "The command may still be running. Check and stop it and its child processes before trying again. Its output does not prove what changed in the world.\n\n"
+                + text;
+      }
+    }
+    localOutput.setText(text);
+    localOutput.setCaretPosition(0);
+  }
+
+  private void queueProgress() {
+    if (!progressQueued.compareAndSet(false, true)) return;
+    SwingUtilities.invokeLater(() -> {
+      progressQueued.set(false);
+      changed();
+    });
+  }
+
+  private void followProgress(LocalCommandRuns.Entry entry) {
+    if (entry == progressSource) return;
+    if (progressSource != null) progressSource.unsubscribeProgress(progressChanged);
+    progressSource = entry;
+    if (entry != null) entry.subscribeProgress(progressChanged);
+  }
+
+  /// The events of the shown run, replaced as a whole when they change.
+  private static final class EventsModel extends AbstractListModel<RunLog.Line> {
+    private List<RunLog.Line> lines = List.of();
+
+    void set(List<RunLog.Line> next) {
+      if (next.equals(lines)) return;
+      int before = lines.size();
+      lines = List.copyOf(next);
+      int after = lines.size();
+      if (before > 0) fireContentsChanged(this, 0, Math.min(before, after) - 1);
+      if (after > before) fireIntervalAdded(this, before, after - 1);
+      if (after < before) fireIntervalRemoved(this, after, before - 1);
+    }
+
+    @Override
+    public int getSize() {
+      return lines.size();
+    }
+
+    @Override
+    public RunLog.Line getElementAt(int index) {
+      return lines.get(index);
+    }
+  }
+
+  /// A row of the run list: a state icon, the command's title and the state with its time.
+  ///
+  /// Painted directly rather than assembled from labels in a panel, so it needs no layout pass:
+  /// headless screenshots never validate a renderer's children.
+  private static final class RunRow extends JComponent
+      implements ListCellRenderer<RunLog.Run>, Accessible {
+    private RunLog.Run run;
+    private boolean selected;
+    private boolean focused;
+
+    // A list reports its rows through the renderer's accessible context, and a plain JComponent has
+    // none, so the platform's accessibility bridge failed on a row with no role.
+    @Override
+    public AccessibleContext getAccessibleContext() {
+      if (accessibleContext == null) {
+        accessibleContext =
+            new AccessibleJComponent() {
+              @Override
+              public AccessibleRole getAccessibleRole() {
+                return AccessibleRole.LABEL;
+              }
+
+              @Override
+              public String getAccessibleName() {
+                return run == null ? null : run.title() + ", " + RunLog.summary(run);
+              }
+            };
+      }
+      return accessibleContext;
+    }
+
+    @Override
+    public Component getListCellRendererComponent(
+        JList<? extends RunLog.Run> list,
+        RunLog.Run value,
+        int index,
+        boolean isSelected,
+        boolean cellHasFocus) {
+      run = value;
+      selected = isSelected;
+      focused = list.hasFocus();
+      return this;
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+      var g2 = (Graphics2D) g.create();
+      try {
+        g2.setRenderingHint(
+            RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        if (selected) ListRows.paintSelection(g2, getWidth(), getHeight(), focused);
+        int inset = StudioTheme.px("space-8");
+        String token = stateColor(run.state());
+        var icon = Icons.get(stateIcon(run.state()), StudioTheme.px("icon-md"), token);
+        icon.paintIcon(this, g2, inset, (getHeight() - icon.getIconHeight()) / 2);
+        int x = inset + icon.getIconWidth() + inset;
+        var titleFont = StudioTheme.font("ui-body");
+        var statusFont = StudioTheme.font("ui-small");
+        int titleHeight = g2.getFontMetrics(titleFont).getHeight();
+        int statusHeight = g2.getFontMetrics(statusFont).getHeight();
+        int top = (getHeight() - titleHeight - statusHeight) / 2;
+        g2.setFont(titleFont);
+        g2.setColor(StudioTheme.color("text-primary"));
+        g2.drawString(run.title(), x, top + g2.getFontMetrics().getAscent());
+        g2.setFont(statusFont);
+        g2.setColor(StudioTheme.color(token));
+        String status = RunLog.summary(run) + (run.cancelRequested() ? " · stopping" : "");
+        g2.drawString(status, x, top + titleHeight + g2.getFontMetrics().getAscent());
+      } finally {
+        g2.dispose();
+      }
+    }
+  }
+
+  /// Events keep their full text without taking horizontal space away from the narrow workspace.
+  /// Wrap inside each selectable row and remeasure only when the viewport's width changes.
+  private static final class EventRow extends JComponent
+      implements ListCellRenderer<RunLog.Line>, Accessible {
+    private RunLog.Line line;
+    private boolean selected;
+    private boolean focused;
+    private int width;
+
+    // See RunRow: the role is what the accessibility bridge cannot do without.
+    @Override
+    public AccessibleContext getAccessibleContext() {
+      if (accessibleContext == null) {
+        accessibleContext =
+            new AccessibleJComponent() {
+              @Override
+              public AccessibleRole getAccessibleRole() {
+                return AccessibleRole.LABEL;
+              }
+
+              @Override
+              public String getAccessibleName() {
+                if (line == null) return null;
+                return line.name() == null ? line.text() : line.name() + " " + line.text();
+              }
+            };
+      }
+      return accessibleContext;
+    }
+
+    @Override
+    public Component getListCellRendererComponent(
+        JList<? extends RunLog.Line> list,
+        RunLog.Line value,
+        int index,
+        boolean isSelected,
+        boolean cellHasFocus) {
+      line = value;
+      selected = isSelected;
+      focused = list.hasFocus();
+      width = Math.max(0, list.getFixedCellWidth());
+      return this;
+    }
+
+    private int nameWidth(FontMetrics metrics) {
+      return EVENT_NAME_CHARS * metrics.charWidth('0');
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      var metrics = getFontMetrics(StudioTheme.font("code-small"));
+      int textWidth = textWidth(metrics, width);
+      int height = StudioTheme.px("row-height-compact");
+      String text = line.text();
+      for (int end = lineEnd(text, 0, textWidth, metrics); end < text.length(); ) {
+        height += metrics.getHeight();
+        end = lineEnd(text, end, textWidth, metrics);
+      }
+      return new Dimension(width, height);
+    }
+
+    private int textWidth(FontMetrics metrics, int width) {
+      int inset = StudioTheme.px("space-8");
+      int name = line.name() == null ? 0 : nameWidth(metrics) + inset;
+      return width == 0 ? Integer.MAX_VALUE : Math.max(1, width - 2 * inset - name);
+    }
+
+    private static int lineEnd(String text, int start, int width, FontMetrics metrics) {
+      int at = start;
+      int space = start;
+      while (at < text.length()) {
+        int point = text.codePointAt(at);
+        int advance = metrics.charWidth(point);
+        if (advance > width && at > start) return space > start ? space : at;
+        width -= advance;
+        at += Character.charCount(point);
+        if (Character.isWhitespace(point)) space = at;
+      }
+      return at;
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+      var g2 = (Graphics2D) g.create();
+      try {
+        g2.setRenderingHint(
+            RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        if (selected) ListRows.paintSelection(g2, getWidth(), getHeight(), focused);
+        g2.setFont(StudioTheme.font("code-small"));
+        var metrics = g2.getFontMetrics();
+        int inset = StudioTheme.px("space-8");
+        int baseline =
+            (StudioTheme.px("row-height-compact") - metrics.getHeight()) / 2 + metrics.getAscent();
+        int x = inset;
+        if (line.name() != null) {
+          g2.setColor(StudioTheme.color("accent-text"));
+          g2.drawString(line.name(), x, baseline);
+          x += nameWidth(metrics) + inset;
+        }
+        // A line that is not an event is shown as the Engine wrote it, in a quieter color.
+        g2.setColor(StudioTheme.color(line.name() != null ? "text-primary" : "text-muted"));
+        String text = line.text();
+        int available = textWidth(metrics, getWidth());
+        for (int start = 0; start < text.length(); ) {
+          int end = lineEnd(text, start, available, metrics);
+          g2.drawString(text.substring(start, end), x, baseline);
+          start = end;
+          baseline += metrics.getHeight();
+        }
+      } finally {
+        g2.dispose();
+      }
+    }
+  }
+
+  private static String stateColor(RunLog.State state) {
+    return switch (state) {
+      case RUNNING -> "accent-text";
+      case FINISHED -> "success-text";
+      case NEEDS_SOLVE -> "text-secondary";
+      case FAILED -> "danger-text";
+      case CANCELLED -> "warning-text";
+    };
+  }
+
+  private static String stateIcon(RunLog.State state) {
+    return switch (state) {
+      case RUNNING -> "reload";
+      case FINISHED -> "success";
+      case NEEDS_SOLVE -> "info";
+      case FAILED -> "error";
+      case CANCELLED -> "stopped";
+    };
+  }
+}

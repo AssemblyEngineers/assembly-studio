@@ -1,0 +1,84 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Tool gesture additions",
+  "description": "Added fields projected from session replies or tool listings, and pick and range request parameters. The server checks semantic bounds and determines refusal order.",
+  "oneOf": [
+    {"$ref": "#/$defs/overlayFields"},
+    {"$ref": "#/$defs/declarations"},
+    {"$ref": "#/$defs/pickRequest"},
+    {"$ref": "#/$defs/rangeRequest"}
+  ],
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "integer": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
+    "point": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"$ref": "#/$defs/integer"}},
+    "style": {"enum": ["guide", "proposed", "warning"]},
+    "mark": {
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["type", "points", "style"],
+          "properties": {
+            "type": {"const": "line"},
+            "points": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/point"}},
+            "style": {"$ref": "#/$defs/style"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["type", "points", "closed", "style"],
+          "properties": {
+            "type": {"const": "outline"},
+            "points": {"type": "array", "minItems": 3, "items": {"$ref": "#/$defs/point"}},
+            "closed": {"type": "boolean"},
+            "style": {"$ref": "#/$defs/style"}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false, "required": ["type", "x", "z", "fromY", "toY", "style"],
+          "properties": {
+            "type": {"const": "column"}, "x": {"$ref": "#/$defs/integer"}, "z": {"$ref": "#/$defs/integer"},
+            "fromY": {"$ref": "#/$defs/integer"}, "toY": {"$ref": "#/$defs/integer"}, "style": {"$ref": "#/$defs/style"}
+          }
+        }
+      ]
+    },
+    "overlayFields": {
+      "type": "object", "additionalProperties": false, "required": ["overlay"],
+      "properties": {"overlay": {"type": "array", "items": {"$ref": "#/$defs/mark"}}}
+    },
+    "pick": {
+      "type": "object", "additionalProperties": false, "required": ["name", "kinds", "min", "max"],
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "kinds": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+        "min": {"type": "integer", "minimum": 0, "maximum": 64},
+        "max": {"type": "integer", "minimum": 0, "maximum": 64}
+      }
+    },
+    "range": {
+      "type": "object", "additionalProperties": false, "required": ["name"],
+      "properties": {"name": {"$ref": "#/$defs/name"}}
+    },
+    "declarations": {
+      "type": "object", "additionalProperties": false, "required": ["picks", "ranges"],
+      "properties": {
+        "picks": {"type": "array", "items": {"$ref": "#/$defs/pick"}},
+        "ranges": {"type": "array", "items": {"$ref": "#/$defs/range"}}
+      }
+    },
+    "session": {"type": "string", "pattern": "^[1-9][0-9]*$"},
+    "pickRequest": {
+      "type": "object", "additionalProperties": false, "required": ["session", "pick", "elements"],
+      "properties": {
+        "session": {"$ref": "#/$defs/session"}, "pick": {"$ref": "#/$defs/name"},
+        "elements": {"type": "array", "items": {"$ref": "#/$defs/name"}}
+      }
+    },
+    "rangeRequest": {
+      "type": "object", "additionalProperties": false, "required": ["session", "range", "from", "to"],
+      "properties": {
+        "session": {"$ref": "#/$defs/session"}, "range": {"$ref": "#/$defs/name"},
+        "from": {"type": "string"}, "to": {"type": "string"}
+      }
+    }
+  }
+}

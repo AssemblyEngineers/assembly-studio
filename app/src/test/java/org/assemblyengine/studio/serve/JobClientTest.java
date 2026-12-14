@@ -1,0 +1,241 @@
+package org.assemblyengine.studio.serve;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import org.assemblyengine.studio.demo.RecordedServe;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
+import org.junit.jupiter.api.Test;
+
+class JobClientTest {
+  private static final String JOB =
+      "3f5a0b8c2d9e41766b0c8a1d5e7f92a4c1b3d6e8f0a2c4e6b8d0f1a3c5e7b9d2";
+  private static final String NOBODY = "0".repeat(64);
+  private final RecordedServe serve = StubChannel.recordings();
+  private final JobClient client = new JobClient(serve);
+
+  private static <T> T get(CompletableFuture<T> future) throws Exception {
+    return future.get(5, TimeUnit.SECONDS);
+  }
+
+  private static Throwable failure(CompletableFuture<?> future) {
+    return assertThrows(ExecutionException.class, () -> get(future)).getCause();
+  }
+
+  @Test
+  void theSolverListHasComponentNameAndKinds() throws Exception {
+    assertEquals(
+        List.of(new JobClient.Solver("fixture.gate", "profile", List.of("deck"))),
+        get(client.list()));
+    assertEquals(
+        List.of(), get(new JobClient(StubChannel.answering(Map.of("jobs", List.of()))).list()));
+    assertInstanceOf(
+        MalformedReply.class,
+        failure(
+            new JobClient(
+                    StubChannel.answering(
+                        Json.parse(
+                            "{\"jobs\":[{\"component\":\"c\",\"name\":\"Bad\",\"kinds\":[\"k\"]}]}")))
+                .list()));
+  }
+
+  @Test
+  void startGivesTheJobAndItsDirectory() throws Exception {
+    var started =
+        get(client.start("fixture.gate", "profile", Target.of("decks.ae", new Position(0, 0))));
+
+    assertEquals(JOB, started.job());
+    assertEquals(".ae/jobs/" + JOB + "/", started.directory());
+  }
+
+  @Test
+  void aStartWithAnotherJobsDirectoryIsMalformed() {
+    var bad = Map.of("job", JOB, "directory", ".ae/jobs/elsewhere/");
+    assertInstanceOf(
+        MalformedReply.class,
+        failure(
+            new JobClient(StubChannel.answering(bad))
+                .start("c", "s", Target.of("a.ae", new Position(0, 0)))));
+  }
+
+  @Test
+  void aDoneResultGuardsTheSolvedFileWithoutEditingTheDesign() throws Exception {
+    var result = get(client.result(JOB));
+
+    assertEquals(JobClient.Outcome.DONE, result.outcome());
+    assertEquals(List.of(".ae/jobs/" + JOB + "/solution"), result.files());
+    assertEquals("Solved 2 of 2 spans.", result.report().summary());
+    assertTrue(result.report().stops().isEmpty());
+    assertTrue(result.refused().isEmpty());
+    var changes = result.edit().orElseThrow().changes();
+    assertEquals(1, changes.size());
+    var solved = assertInstanceOf(WorkspaceEdit.SolvedFile.class, changes.getFirst());
+    assertTrue(solved.newUri().endsWith("/data/solved/crossing.solution"));
+    assertTrue(solved.designUri().endsWith("/decks.ae"));
+    assertNull(solved.previousFingerprint());
+    assertEquals(1L, solved.version());
+  }
+
+  @Test
+  void storeChangeAndStoreRefusalUseDistinctWireShapes() throws Exception {
+    var legacy =
+        Json.object(StubChannel.recorded("job.jsonl", "ae/job/result", Map.of("job", JOB)));
+    var changes = Json.array(Json.object(legacy.get("edit")).get("documentChanges"));
+    var hash = "sha256:" + "1".repeat(64);
+    var store =
+        Map.of(
+            "kind",
+            "solverStore",
+            "directory",
+            "data/stores/org.test",
+            "fingerprint",
+            hash,
+            "designFingerprint",
+            hash,
+            "solutionFingerprint",
+            hash,
+            "files",
+            List.of(
+                Map.of(
+                    "path",
+                    "rail/ground.bin",
+                    "oldUri",
+                    "file:///old",
+                    "newUri",
+                    "file:///new",
+                    "fingerprint",
+                    hash)));
+    var reply = new java.util.LinkedHashMap<>(legacy);
+    reply.put("edit", Map.of("documentChanges", List.of(changes.getFirst(), store)));
+    var client = new JobClient(StubChannel.answering(reply));
+    var result = get(client.result(JOB));
+    var op =
+        assertInstanceOf(
+            WorkspaceEdit.SolverStore.class, result.edit().orElseThrow().changes().get(1));
+    assertEquals("data/stores/org.test", op.directory());
+    var noPath = new java.util.LinkedHashMap<>(store);
+    noPath.put(
+        "files",
+        List.of(Map.of("oldUri", "file:///old", "newUri", "file:///new", "fingerprint", hash)));
+    reply.put("edit", Map.of("documentChanges", List.of(changes.getFirst(), noPath)));
+    assertInstanceOf(MalformedReply.class, failure(client.result(JOB)));
+    assertEquals("rail/ground.bin", op.files().getFirst().path());
+    assertEquals(hash, op.files().getFirst().fingerprint());
+    reply.put(
+        "edit", Map.of("documentChanges", List.of(store, changes.getFirst(), changes.getLast())));
+    assertInstanceOf(MalformedReply.class, failure(client.result(JOB)));
+    reply.put("edit", null);
+    assertInstanceOf(
+        MalformedReply.class, failure(client.result(JOB)), "A done job needs an offer or refusal");
+    reply.put("refused", Map.of("reason", "store_modified"));
+    assertEquals(JobClient.Refusal.STORE_MODIFIED, get(client.result(JOB)).refused().orElseThrow());
+    reply.put("edit", legacy.get("edit"));
+    assertInstanceOf(
+        MalformedReply.class, failure(client.result(JOB)), "A refused result cannot offer changes");
+  }
+
+  @Test
+  void aStoppedJobHasNoEditAndADoneJobMayBeRefused() throws Exception {
+    var stopped =
+        Json.parse(
+            "{\"job\":\""
+                + JOB
+                + "\",\"outcome\":\"stopped\",\"files\":[],\"edit\":null,"
+                + "\"report\":{\"summary\":\"Stopped\",\"stops\":[{\"reason\":\"no room\","
+                + "\"box\":{\"min\":[0,0,0],\"max\":[1,1,1]}}]}}");
+    var result = get(new JobClient(StubChannel.answering(stopped)).result(JOB));
+    assertEquals(JobClient.Outcome.STOPPED, result.outcome());
+    assertTrue(result.edit().isEmpty());
+    assertEquals(
+        new JobClient.Stop("no room", new Span(new Point(0, 0, 0), new Point(1, 1, 1))),
+        result.report().stops().get(0));
+
+    var withSubject = Json.object(stopped);
+    var report = Json.object(withSubject.get("report"));
+    var stop = Json.object(Json.array(report.get("stops")).getFirst());
+    stop.put(
+        "subject", Map.of("element", "crossing", "member", "pads", "row", 0L, "field", "level"));
+    var addressed = get(new JobClient(StubChannel.answering(withSubject)).result(JOB));
+    assertEquals(
+        new org.assemblyengine.studio.api.Jobs.Subject(
+            "crossing", "pads", java.util.OptionalInt.of(0), Optional.of("level")),
+        addressed.report().stops().getFirst().subject().orElseThrow());
+    stop.put("subject", Map.of("element", "crossing", "member", "pads", "field", "level"));
+    assertInstanceOf(
+        MalformedReply.class,
+        failure(new JobClient(StubChannel.answering(withSubject)).result(JOB)));
+
+    var refused =
+        Json.parse(
+            "{\"job\":\""
+                + JOB
+                + "\",\"outcome\":\"done\",\"files\":[],\"edit\":null,"
+                + "\"refused\":{\"reason\":\"locked_library\"},"
+                + "\"report\":{\"summary\":\"\",\"stops\":[]}}");
+    var done = get(new JobClient(StubChannel.answering(refused)).result(JOB));
+    assertEquals(Optional.of(JobClient.Refusal.LOCKED_LIBRARY), done.refused());
+
+    var cancelledWithEdit =
+        Json.parse(
+            "{\"job\":\""
+                + JOB
+                + "\",\"outcome\":\"cancelled\",\"files\":[],"
+                + "\"edit\":{\"documentChanges\":[]},\"report\":{\"summary\":\"\",\"stops\":[]}}");
+    assertInstanceOf(
+        MalformedReply.class,
+        failure(new JobClient(StubChannel.answering(cancelledWithEdit)).result(JOB)));
+  }
+
+  @Test
+  void cancelAndDiscardAnswerNullAndAnUnknownJobIsRefused() throws Exception {
+    assertNull(get(client.cancel(JOB)));
+    assertNull(get(client.discard(JOB)));
+    var unknown = assertInstanceOf(ServeError.Unknown.class, failure(client.result(NOBODY)));
+    assertEquals("job", unknown.subject());
+    assertEquals(Optional.of(NOBODY), unknown.name());
+    assertInstanceOf(ServeError.Unknown.class, failure(client.cancel(NOBODY)));
+    assertInstanceOf(ServeError.Unknown.class, failure(client.discard(NOBODY)));
+  }
+
+  @Test
+  void progressReachesASubscriberWithAndWithoutATotal() {
+    var progress = new ArrayList<JobClient.Progress>();
+    var malformed = new ArrayList<MalformedReply>();
+    client.subscribeProgress(progress::add, malformed::add);
+
+    assertEquals(2, serve.replay("ae/job/progress"));
+
+    assertEquals(
+        List.of(
+            new JobClient.Progress(JOB, 4, OptionalLong.of(10)),
+            new JobClient.Progress(JOB, 10, OptionalLong.empty())),
+        progress);
+    assertTrue(malformed.isEmpty());
+  }
+
+  @Test
+  void aProgressNotificationWithAnotherShapeIsMalformed() {
+    var stub = StubChannel.answering(null);
+    var progress = new ArrayList<JobClient.Progress>();
+    var malformed = new ArrayList<MalformedReply>();
+    new JobClient(stub).subscribeProgress(progress::add, malformed::add);
+
+    stub.listeners.forEach(l -> l.accept(Map.of("job", JOB, "done", "3", "total", 4L)));
+    stub.listeners.forEach(l -> l.accept(Map.of("job", "short", "done", 3L, "total", 4L)));
+
+    assertTrue(progress.isEmpty());
+    assertEquals(2, malformed.size());
+  }
+}

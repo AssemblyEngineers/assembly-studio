@@ -1,0 +1,40 @@
+// Hand-written structure types for Studio's controls. Studio reads none of this itself: the test
+// extension's Studio module reads it and gives Studio profile lines and pictures.
+test_span_type stacked_aqueduct {
+  family = arch
+  max_span = 12
+  supports = [
+    { part = pier footprint = { min = [0, 0, 0] max = [2, 0, 3] } every = 12 }
+  ]
+  shape = [
+    { at = 0 below_deck = 9 },
+    { at = 1/2 below_deck = 2 },
+    { at = 1 below_deck = 9 }
+  ]
+}
+
+test_span_type flat_beam {
+  family = beam
+  max_span = 10
+  supports = [
+    { part = pier footprint = { min = [0, 0, 0] max = [1, 0, 3] } every = 10 }
+  ]
+  shape = [
+    { at = 0 below_deck = 2 },
+    { at = 1 below_deck = 2 }
+  ]
+}
+
+test_span_type deep_haunch {
+  family = arch
+  max_span = 16
+  supports = [
+    { part = pier footprint = { min = [0, 0, 0] max = [3, 0, 3] } every = 16 }
+  ]
+  shape = [
+    { at = 0 below_deck = 8 },
+    { at = 1/4 below_deck = 3 },
+    { at = 3/4 below_deck = 3 },
+    { at = 1 below_deck = 8 }
+  ]
+}

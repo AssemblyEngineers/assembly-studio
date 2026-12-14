@@ -1,0 +1,4 @@
+settings test_settings {
+  scale = 0.5
+  finish = smooth
+}

@@ -1,0 +1,644 @@
+package org.assemblyengine.studio.view3d;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.awt.Component;
+import java.awt.DefaultKeyboardFocusManager;
+import java.awt.KeyboardFocusManager;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JComponent;
+import javax.swing.JPanel;
+import javax.swing.JSplitPane;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.shapes.ElementShapes;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+
+class HandleLayerTest {
+  private static final WorkspaceClient.ElementTarget TARGET =
+      new WorkspaceClient.ElementTarget("piece.ae", new WorkspaceEdit.Position(0, 0));
+
+  @Test
+  void arrowAndShiftArrowUseSliceAxesBeforeAncestorBindings() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      var focus = new Focus();
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+      StudioTheme.install(Theme.DARK);
+      try {
+        for (var mode : List.of(ViewMode.PLAN, ViewMode.ELEVATION)) {
+          var pane = pane();
+          try {
+            var shapes = new ElementShapes();
+            var values = new ArrayList<MemberValue>();
+            var layer =
+                new HandleLayer(
+                    pane,
+                    shapes,
+                    ElementShapes::fallbackName,
+                    p -> "",
+                    (m, v, guard, done) -> {
+                      values.add(v);
+                      done.accept(null);
+                    });
+            layer.show(TARGET, TypedHandlesTest.extension(), false);
+            shapes.cycle(1, this);
+            pane.setMode(mode);
+            var view = pane.sliceView();
+            focus.give(view);
+            if (mode == ViewMode.PLAN) view.setLayerY(4);
+            else view.setSectionZ(4);
+            layer.show(TARGET, TypedHandlesTest.extension(), false);
+            sendKey(focus, view, KeyEvent.VK_UP, 0);
+            sendKey(focus, view, KeyEvent.VK_UP, KeyEvent.SHIFT_DOWN_MASK);
+            assertEquals(2, values.size());
+            var firstMove = ((MemberValue.PositionsValue) values.getFirst()).points().getFirst();
+            assertEquals(
+                mode == ViewMode.PLAN ? new Point(2, 4, 3) : new Point(2, 5, 4), firstMove);
+            assertEquals(
+                new Point(2, 5, 3),
+                ((MemberValue.PositionsValue) values.getLast()).points().getFirst());
+          } finally {
+            pane.close();
+          }
+        }
+      } finally {
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+      }
+    });
+  }
+
+  @Test
+  void selectingAShapeNeverMovesTheBuildersCamera() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      try {
+        var shapes = new ElementShapes();
+        var layer =
+            new HandleLayer(
+                pane, shapes, ElementShapes::fallbackName, p -> "", (m, v, g, d) -> fail());
+        // The builder looks somewhere else entirely; the shape is out of sight.
+        var camera = new Camera(800, 0, 800, 0, 0.5, 10);
+        pane.moveTo(camera);
+        layer.show(TARGET, DesignOutlineScreenshotTest.earthwork(), false);
+        assertEquals(camera, pane.camera());
+        shapes.cycle(1, this);
+        assertEquals(camera, pane.camera());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void projectedPadGripsEditOnlyTheirRowAndTheTwoAxesOfTheSlice() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var members = DesignOutlineScreenshotTest.earthwork();
+      var pad = members.members().getLast();
+      var written = pad.written().orElseThrow();
+      var row = ((MemberValue.RecordsValue) written.value()).rows().getFirst();
+      var twoPads = new MemberValue.RecordsValue(List.of(row, row));
+      var pads =
+          new org.assemblyengine.studio.serve.Member(
+              pad.name(),
+              pad.type(),
+              pad.required(),
+              pad.words(),
+              pad.fields(),
+              java.util.Optional.of(
+                  new org.assemblyengine.studio.serve.Member.Written(twoPads, written.range())));
+      var declaration =
+          new WorkspaceClient.Members(
+              members.retained(),
+              members.element(),
+              List.of(members.members().getFirst(), pads),
+              members.solved(),
+              members.presentation(),
+              members.groups());
+      for (var mode : List.of(ViewMode.PLAN, ViewMode.ELEVATION)) {
+        var pane = pane();
+        try {
+          var shapes = new ElementShapes();
+          var printed = new ArrayList<MemberValue>();
+          var layer =
+              new HandleLayer(
+                  pane,
+                  shapes,
+                  ElementShapes::fallbackName,
+                  path -> "before",
+                  (member, value, guard, done) -> {
+                    assertEquals("pads", member);
+                    assertTrue(guard.getAsBoolean());
+                    printed.add(value);
+                    done.accept(null);
+                  });
+          layer.show(TARGET, declaration, false);
+          pane.setMode(mode);
+          var view = pane.sliceView();
+          view.setSize(600, 300);
+          if (mode == ViewMode.PLAN) view.setLayerY(0);
+          else view.setSectionZ(2);
+          shapes.select(new ElementShapes.ShapeId("pads", 1, "box"), this);
+          if (mode == ViewMode.PLAN) assertEquals(0, view.layerY());
+          else assertEquals(2, view.sectionZ());
+          pane.showSelectionInView();
+          assertTrue(
+              mode == ViewMode.PLAN
+                  ? view.layerY() >= 2 && view.layerY() <= 4
+                  : view.sectionZ() >= 5 && view.sectionZ() <= 9);
+          var p = view.shapePixel(6, 2, 5);
+          int x = (int) Math.round(p[0]),
+              y = (int) Math.round(p[1]),
+              c = (int) Math.round(view.cellSize());
+          view.dispatchEvent(
+              new MouseEvent(
+                  view, MouseEvent.MOUSE_PRESSED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1));
+          view.dispatchEvent(
+              new MouseEvent(
+                  view,
+                  MouseEvent.MOUSE_DRAGGED,
+                  0,
+                  MouseEvent.BUTTON1_DOWN_MASK,
+                  x - c,
+                  y - c,
+                  1,
+                  false,
+                  MouseEvent.NOBUTTON));
+          assertTrue(printed.isEmpty());
+          view.dispatchEvent(
+              new MouseEvent(
+                  view,
+                  MouseEvent.MOUSE_RELEASED,
+                  0,
+                  0,
+                  x - c,
+                  y - c,
+                  1,
+                  false,
+                  MouseEvent.BUTTON1));
+          assertEquals(1, printed.size());
+          var edited = (MemberValue.RecordsValue) printed.getFirst();
+          assertEquals(row, edited.rows().getFirst());
+          assertEquals(row.get("level"), edited.rows().getLast().get("level"));
+          assertEquals(
+              new MemberValue.BoxValue(
+                  new Span(
+                      mode == ViewMode.PLAN ? new Point(5, 2, 4) : new Point(5, 3, 5),
+                      new Point(11, 4, 9))),
+              edited.rows().getLast().get("box"));
+        } finally {
+          pane.close();
+        }
+      }
+    });
+  }
+
+  @Test
+  void hoveringTheFormChangesTheInkAndPickingAnOutlineNotifiesTheForm() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      try {
+        var shapes = new ElementShapes();
+        var layer =
+            new HandleLayer(
+                pane, shapes, ElementShapes::fallbackName, path -> "", (m, v, g, d) -> fail());
+        layer.show(TARGET, DesignOutlineScreenshotTest.earthwork(), false);
+        pane.setMode(ViewMode.PLAN);
+        var view = pane.sliceView();
+        view.setSize(560, 300);
+        view.setLayerY(3);
+        var first = shapes.shapes().getFirst().id();
+        var last = shapes.shapes().getLast().id();
+        var source = new AtomicReference<>();
+        shapes.listen((s, sender) -> source.set(sender));
+        shapes.hover(first, this);
+        var image = new BufferedImage(560, 300, BufferedImage.TYPE_INT_RGB);
+        var g = image.createGraphics();
+        view.paint(g);
+        g.dispose();
+        assertEquals(this, source.get());
+        int hoverInk = StudioTheme.color("cad-role-1").brighter().getRGB();
+        assertTrue(
+            java.util.Arrays.stream(image.getRGB(0, 0, 560, 300, null, 0, 560))
+                .anyMatch(c -> c == hoverInk));
+        var edge = view.shapePixel(7, 3, 5);
+        int x = (int) Math.round(edge[0]), y = (int) Math.round(edge[1]);
+        view.dispatchEvent(
+            new MouseEvent(
+                view, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false, MouseEvent.NOBUTTON));
+        assertEquals(last, shapes.hovered().orElseThrow());
+        assertNotSame(this, source.get());
+        view.dispatchEvent(
+            new MouseEvent(
+                view, MouseEvent.MOUSE_PRESSED, 0, 0, x, y, 1, false, MouseEvent.BUTTON1));
+        assertEquals(last, shapes.current().orElseThrow());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void realKeyEventsReachFocusedHandlesBeforeTheSplitPaneAncestorBindings() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      var focus = new Focus();
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      try {
+        var textField = new JTextField("another input");
+        var split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, pane, textField);
+        var root = new JPanel();
+        root.add(split);
+        var arrow = KeyStroke.getKeyStroke(KeyEvent.VK_RIGHT, 0);
+        assertNotNull(
+            split.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(arrow),
+            "the real split pane binds Right before workspace ancestor shortcuts");
+        var changes = new ArrayList<MemberValue>();
+        var layer =
+            new HandleLayer(
+                pane,
+                path -> "original",
+                (member, value, unchanged, done) -> {
+                  changes.add(value);
+                  done.accept(null);
+                });
+        focus.give(pane);
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        assertTrue(pane.isFocusOwner());
+        sendKey(focus, pane, KeyEvent.VK_TAB, 0);
+        assertTrue(pane.readoutText().contains("Box, bottom north east corner"));
+        sendKey(focus, pane, KeyEvent.VK_RIGHT, 0);
+        assertEquals(
+            List.of(new MemberValue.BoxValue(new Span(new Point(2, 3, 4), new Point(7, 3, 8)))),
+            changes,
+            "Right reaches the handle rather than the split pane resize action");
+        // The same focused route carries the vertical modifier, not just the plain arrows.
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        for (int index = 0; index < 6; index++) sendKey(focus, pane, KeyEvent.VK_TAB, 0);
+        sendKey(focus, pane, KeyEvent.VK_UP, KeyEvent.SHIFT_DOWN_MASK);
+        assertEquals(
+            new MemberValue.BoxValue(new Span(new Point(2, 3, 4), new Point(6, 4, 8))),
+            changes.getLast());
+        focus.give(textField);
+        sendKey(focus, textField, KeyEvent.VK_RIGHT, 0);
+        assertEquals(2, changes.size(), "arrows in another focused component never nudge");
+      } finally {
+        pane.close();
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+      }
+    });
+  }
+
+  private static void sendKey(Focus focus, Component target, int code, int modifiers) {
+    focus.redispatchEvent(
+        target,
+        new KeyEvent(target, KeyEvent.KEY_PRESSED, 0, modifiers, code, KeyEvent.CHAR_UNDEFINED));
+    focus.redispatchEvent(
+        target,
+        new KeyEvent(target, KeyEvent.KEY_RELEASED, 0, modifiers, code, KeyEvent.CHAR_UNDEFINED));
+  }
+
+  @Test
+  void keyboardNudgeNeedsHandleFocusAndTabSelectsTheNextHandle() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      var focus = new Focus();
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      try {
+        var changes = new ArrayList<MemberValue>();
+        var shapes = new ElementShapes();
+        var layer =
+            new HandleLayer(
+                pane,
+                shapes,
+                ElementShapes::fallbackName,
+                path -> "original",
+                (member, value, unchanged, done) -> {
+                  assertTrue(unchanged.getAsBoolean());
+                  changes.add(value);
+                  done.accept(null);
+                });
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        layer.run("handles.right");
+        assertTrue(changes.isEmpty(), "no focused handle means no edit");
+        focus.give(pane);
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        layer.run("handles.next");
+        layer.run("handles.right");
+        assertEquals(
+            List.of(new MemberValue.BoxValue(new Span(new Point(2, 3, 4), new Point(7, 3, 8)))),
+            changes);
+        focus.give(new JPanel());
+        layer.run("handles.right");
+        assertEquals(1, changes.size());
+        assertNotNull(layer.unavailableReason("handles.right"));
+        focus.give(pane);
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        shapes.cycle(1, this);
+        var coincident = pixel(pane, 2, 4, 4);
+        mouse(pane, MouseEvent.MOUSE_PRESSED, coincident[0], coincident[1], 0);
+        mouse(
+            pane,
+            MouseEvent.MOUSE_DRAGGED,
+            coincident[0],
+            coincident[1] - 40,
+            MouseEvent.SHIFT_DOWN_MASK);
+        mouse(pane, MouseEvent.MOUSE_RELEASED, coincident[0], coincident[1] - 40, 0);
+        assertEquals(2, changes.size());
+        assertInstanceOf(
+            MemberValue.PositionsValue.class,
+            changes.getLast(),
+            "a focused point remains draggable when it shares a box corner");
+      } finally {
+        pane.close();
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+      }
+    });
+  }
+
+  @Test
+  void dragPaintsLocallyWithoutCommittingUntilReleaseAndEscapeCancels() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      var focus = new Focus();
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+      StudioTheme.install(Theme.LIGHT);
+      var pane = pane();
+      try {
+        focus.give(pane);
+        var changes = new ArrayList<MemberValue>();
+        var layer =
+            new HandleLayer(
+                pane,
+                path -> "original",
+                (member, value, unchanged, done) -> {
+                  changes.add(value);
+                  done.accept(null);
+                });
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        var before = paint(layer, pane);
+        var point = pixel(pane, 7, 4, 9);
+        mouse(pane, MouseEvent.MOUSE_PRESSED, point[0], point[1], 0);
+        mouse(pane, MouseEvent.MOUSE_DRAGGED, point[0], point[1] - 90, MouseEvent.SHIFT_DOWN_MASK);
+        assertTrue(changes.isEmpty(), "no Engine work during a drag");
+        assertTrue(
+            differences(before, paint(layer, pane)) > 50,
+            "the preview follows the pointer synchronously");
+        layer.run("handles.cancel");
+        mouse(pane, MouseEvent.MOUSE_RELEASED, point[0], point[1] - 90, 0);
+        assertTrue(changes.isEmpty());
+        // A fresh gesture commits one whole-cell change, regardless of frame count.
+        mouse(pane, MouseEvent.MOUSE_PRESSED, point[0], point[1], 0);
+        for (int dy = 10; dy <= 90; dy += 10)
+          mouse(
+              pane, MouseEvent.MOUSE_DRAGGED, point[0], point[1] - dy, MouseEvent.SHIFT_DOWN_MASK);
+        mouse(pane, MouseEvent.MOUSE_RELEASED, point[0], point[1] - 90, 0);
+        assertEquals(1, changes.size());
+      } finally {
+        pane.close();
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+      }
+    });
+  }
+
+  @Test
+  void textChangedDuringDragIsRefusedAndInFlightGuardFollowsTheCapturedText() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      try {
+        var text = new AtomicReference<>("original");
+        var guards = new ArrayList<java.util.function.BooleanSupplier>();
+        var layer =
+            new HandleLayer(
+                pane,
+                path -> text.get(),
+                (member, value, unchanged, done) -> guards.add(unchanged));
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        var point = pixel(pane, 2, 3, 4);
+        mouse(pane, MouseEvent.MOUSE_PRESSED, point[0], point[1], 0);
+        mouse(pane, MouseEvent.MOUSE_DRAGGED, point[0] - 90, point[1], 0);
+        text.set("external edit");
+        mouse(pane, MouseEvent.MOUSE_RELEASED, point[0] - 90, point[1], 0);
+        assertTrue(guards.isEmpty(), "stale text never reaches print");
+        text.set("original");
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        mouse(pane, MouseEvent.MOUSE_PRESSED, point[0], point[1], 0);
+        mouse(pane, MouseEvent.MOUSE_DRAGGED, point[0] - 90, point[1], 0);
+        mouse(pane, MouseEvent.MOUSE_RELEASED, point[0] - 90, point[1], 0);
+        assertEquals(1, guards.size());
+        assertTrue(guards.getFirst().getAsBoolean());
+        text.set("edit while print is pending");
+        assertFalse(guards.getFirst().getAsBoolean());
+        text.set("original");
+        pane.close();
+        assertFalse(guards.getFirst().getAsBoolean(), "closing invalidates late printed edits");
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void aDragCancelledByAChangedDesignFileSaysWhy() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      try {
+        var text = new AtomicReference<>("original");
+        var layer =
+            new HandleLayer(
+                pane,
+                path -> text.get(),
+                (member, value, unchanged, done) -> fail("A cancelled drag never prints"));
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        var point = pixel(pane, 2, 3, 4);
+        mouse(pane, MouseEvent.MOUSE_PRESSED, point[0], point[1], 0);
+        mouse(pane, MouseEvent.MOUSE_DRAGGED, point[0] - 90, point[1], 0);
+        layer.cancel();
+        assertTrue(pane.readoutText().contains("Drag cancelled."), pane.readoutText());
+        mouse(pane, MouseEvent.MOUSE_RELEASED, point[0] - 90, point[1], 0);
+        mouse(pane, MouseEvent.MOUSE_PRESSED, point[0], point[1], 0);
+        mouse(pane, MouseEvent.MOUSE_DRAGGED, point[0] - 90, point[1], 0);
+        // Typing makes the Inspector set the members aside until the engine answers.
+        text.set("typed");
+        layer.show(TARGET, null, false);
+        assertTrue(
+            pane.readoutText()
+                .contains("Drag cancelled: piece.ae changed while you were dragging."),
+            pane.readoutText());
+        mouse(pane, MouseEvent.MOUSE_RELEASED, point[0] - 90, point[1], 0);
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void aReloadThatClearsMembersBeforeReplacingTextStillNamesTheChange() throws Exception {
+    var text = new AtomicReference<>("original");
+    var paneRef = new AtomicReference<View3dPane>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      paneRef.set(pane);
+      var layer =
+          new HandleLayer(
+              pane,
+              path -> text.get(),
+              (member, value, unchanged, done) -> fail("A cancelled drag never prints"));
+      layer.show(TARGET, TypedHandlesTest.extension(), false);
+      var point = pixel(pane, 2, 3, 4);
+      mouse(pane, MouseEvent.MOUSE_PRESSED, point[0], point[1], 0);
+      mouse(pane, MouseEvent.MOUSE_DRAGGED, point[0] - 90, point[1], 0);
+      layer.show(TARGET, null, false);
+      text.set("changed on disk");
+      layer.externalReload(java.nio.file.Path.of("piece.ae"), text.get());
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        assertTrue(
+            paneRef
+                .get()
+                .shownReadoutForTest()
+                .startsWith("Drag cancelled: piece.ae changed while you were dragging."));
+      } finally {
+        paneRef.get().close();
+      }
+    });
+  }
+
+  /// The release wrote while the file changed on disk, and the file's new members took the preview
+  /// before the refusal came back: the drag still says why, ahead of everything else on the row.
+  @Test
+  void aWriteRefusedAfterTheFileChangedSaysWhyEvenWhenNewMembersArrivedFirst() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = pane();
+      try {
+        var text = new AtomicReference<>("original");
+        var done = new AtomicReference<java.util.function.Consumer<String>>();
+        var layer =
+            new HandleLayer(pane, path -> text.get(), (member, value, unchanged, d) -> done.set(d));
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        var point = pixel(pane, 2, 3, 4);
+        mouse(pane, MouseEvent.MOUSE_PRESSED, point[0], point[1], 0);
+        mouse(pane, MouseEvent.MOUSE_DRAGGED, point[0] - 90, point[1], 0);
+        mouse(pane, MouseEvent.MOUSE_RELEASED, point[0] - 90, point[1], 0);
+        assertNotNull(done.get(), "the release asked to write");
+        pane.designNote("A note about the layer.");
+        text.set("changed on disk");
+        layer.show(TARGET, TypedHandlesTest.extension(), false);
+        done.get().accept("piece.ae changed on disk, so Studio reloaded it. Try again.");
+        // Leading puts the notice before the notes that otherwise come first.
+        assertTrue(
+            pane.readoutText()
+                .contains(
+                    "Drag cancelled: piece.ae changed while you were dragging."
+                        + "   A note about the layer."),
+            pane.readoutText());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void lockedLibraryShowsDisabledHandlesWithoutAllowingEdits() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.HIGH_CONTRAST);
+      var pane = pane();
+      try {
+        var layer =
+            new HandleLayer(
+                pane,
+                path -> "original",
+                (member, value, unchanged, done) -> fail("Locked member must not print"));
+        var blank = paint(layer, pane);
+        layer.show(
+            new WorkspaceClient.ElementTarget(".ae/libraries/hash/piece.ae", TARGET.start()),
+            TypedHandlesTest.extension(),
+            false);
+        assertTrue(
+            differences(blank, paint(layer, pane)) > 0,
+            "Read-only grips stay visible in their disabled state.");
+        assertNotNull(layer.unavailableReason("handles.right"));
+        assertTrue(pane.getFocusTraversalKeysEnabled());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static View3dPane pane() {
+    var pane =
+        new View3dPane(
+            new TestScene(),
+            text -> {},
+            new Camera(4, 3, 6, Math.toRadians(145), Math.toRadians(30), 22));
+    pane.setSize(800, 520);
+    pane.doLayout();
+    return pane;
+  }
+
+  static int[] pixel(View3dPane pane, double x, double y, double z) {
+    var m = pane.camera().viewProjection((double) pane.getWidth() / pane.getHeight());
+    double w = m[3] * x + m[7] * y + m[11] * z + m[15];
+    return new int[] {
+      (int) Math.round(((m[0] * x + m[4] * y + m[8] * z + m[12]) / w + 1) * pane.getWidth() / 2),
+      (int) Math.round((1 - (m[1] * x + m[5] * y + m[9] * z + m[13]) / w) * pane.getHeight() / 2)
+    };
+  }
+
+  private static void mouse(View3dPane pane, int id, int x, int y, int modifiers) {
+    pane.dispatchEvent(new MouseEvent(pane, id, 0, modifiers, x, y, 1, false, MouseEvent.BUTTON1));
+  }
+
+  private static BufferedImage paint(HandleLayer layer, View3dPane pane) {
+    var image = new BufferedImage(pane.getWidth(), pane.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var g = image.createGraphics();
+    layer.paint(g);
+    g.dispose();
+    return image;
+  }
+
+  private static int differences(BufferedImage left, BufferedImage right) {
+    int different = 0;
+    for (int y = 0; y < left.getHeight(); y++)
+      for (int x = 0; x < left.getWidth(); x++)
+        if (left.getRGB(x, y) != right.getRGB(x, y)) different++;
+    return different;
+  }
+
+  private static final class Focus extends DefaultKeyboardFocusManager {
+    void give(Component component) {
+      setGlobalFocusOwner(component);
+    }
+  }
+}

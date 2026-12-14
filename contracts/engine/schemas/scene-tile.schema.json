@@ -1,0 +1,99 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scene tile",
+  "description": "A file in a site's .ae/scene/tiles/. The arrays have related lengths that the server validates.",
+  "type": "object",
+  "required": ["assets", "count", "detail", "layer", "quads", "textures", "tx", "tz", "unit", "unknown"],
+  "additionalProperties": false,
+  "properties": {
+    "assets": {
+      "description": "The fingerprint of the asset archive the textures are entries of, or null for a tile built with no archive.",
+      "oneOf": [{ "$ref": "#/$defs/Fingerprint" }, { "type": "null" }]
+    },
+    "count": {
+      "description": "The count of quads. A tile holds at most 1,048,576.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1048576
+    },
+    "detail": {
+      "enum": [0, 1]
+    },
+    "layer": {
+      "enum": ["design", "world"]
+    },
+    "quads": {
+      "type": "object",
+      "required": ["marks", "shades", "textures", "tints", "translucent", "vertices"],
+      "additionalProperties": false,
+      "properties": {
+        "marks": {
+          "description": "Why each quad's cell is in the layer: 0 none, 1 written, 2 in place, 3 held out, 4 cleared, 5 in conflict.",
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0, "maximum": 5 }
+        },
+        "shades": {
+          "description": "0 when the face is not shaded by its side, 1 when it is.",
+          "type": "array",
+          "items": { "enum": [0, 1] }
+        },
+        "textures": {
+          "description": "The index into the tile's textures, or -1 for a quad with no texture.",
+          "type": "array",
+          "items": { "type": "integer", "minimum": -1 }
+        },
+        "tints": {
+          "description": "The color 65536 * red + 256 * green + blue that multiplies the texture, or -1 for none. For a quad with no texture, the color of the quad.",
+          "type": "array",
+          "items": { "type": "integer", "minimum": -1, "maximum": 16777215 }
+        },
+        "translucent": {
+          "description": "1 for a quad of water, which a client draws blended, and 0 for every other quad. A tile of format 3 has it, and a tile of format 2 that a store may still hold does not.",
+          "type": "array",
+          "items": { "enum": [0, 1] }
+        },
+        "vertices": {
+          "description": "Twenty numbers for each quad: for each of its four vertices in order, x, y and z in units and then u and v.",
+          "type": "array",
+          "items": { "type": "integer" }
+        }
+      }
+    },
+    "textures": {
+      "description": "The texture texts the quads use, each namespace:path, once, in ascending code point order.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[^:]*:.+$"
+      }
+    },
+    "tx": {
+      "description": "The tile's x coordinate, the floor of x divided by 64.",
+      "type": "integer",
+      "minimum": -468750,
+      "maximum": 468750
+    },
+    "tz": {
+      "description": "The tile's z coordinate, the floor of z divided by 64.",
+      "type": "integer",
+      "minimum": -468750,
+      "maximum": 468750
+    },
+    "unit": {
+      "description": "The units in a block.",
+      "const": 64
+    },
+    "unknown": {
+      "description": "The count of cells in the tile's columns with no content in the world layer, and 0 in the design layer.",
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "$defs": {
+    "Fingerprint": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    }
+  }
+}

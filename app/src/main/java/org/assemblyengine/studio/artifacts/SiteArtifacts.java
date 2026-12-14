@@ -1,0 +1,387 @@
+package org.assemblyengine.studio.artifacts;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+
+/// Lightweight disk catalog for navigation, not authorization to apply or roll back a plan. Dates
+/// are artifact file modification times because plan IDs do not encode chronology. Reads only
+/// manifest metadata and receipt.json, never plan cells, render images or receipt requests.
+public final class SiteArtifacts {
+  /// @param snapshot the world snapshot the manifest records the plan was compiled against
+  ///   (`info.snapshot`), as the 64 digits that name its stored file, or null
+  /// @param registry the block list the plan holds a copy of (`files` gives `registry.json` the
+  ///   stored dump's content hash), in the same form, or null
+  /// @param model the model hash of the design the plan was made from (`model`), in the same form,
+  ///   or null. Two plans with the same one were made from the same design.
+  /// @param stages how many stages a plan made with `--stage` has (`stages.json`), or null for a
+  ///   plan made without, or one whose stages could not be read
+  /// @param applied whether finished Apply receipts hold the plan in the world on the server the
+  ///   catalog was read for ([#holdingApply])
+  public record Plan(
+      String id,
+      Instant modified,
+      boolean applied,
+      boolean clearOfBlockingFindings,
+      String snapshot,
+      String registry,
+      String dimension,
+      String model,
+      Integer stages) {
+    public Plan(String id, Instant modified, boolean applied, boolean clearOfBlockingFindings) {
+      this(id, modified, applied, clearOfBlockingFindings, null, null, null, null, null);
+    }
+
+    public Plan(
+        String id,
+        Instant modified,
+        boolean applied,
+        boolean clearOfBlockingFindings,
+        String snapshot,
+        String registry,
+        String dimension,
+        String model) {
+      this(
+          id,
+          modified,
+          applied,
+          clearOfBlockingFindings,
+          snapshot,
+          registry,
+          dimension,
+          model,
+          null);
+    }
+
+    public Plan(
+        String id,
+        Instant modified,
+        boolean applied,
+        boolean clearOfBlockingFindings,
+        String snapshot,
+        String registry,
+        String dimension) {
+      this(
+          id,
+          modified,
+          applied,
+          clearOfBlockingFindings,
+          snapshot,
+          registry,
+          dimension,
+          null,
+          null);
+    }
+
+    public Plan(
+        String id,
+        Instant modified,
+        boolean applied,
+        boolean clearOfBlockingFindings,
+        String snapshot,
+        String registry) {
+      this(id, modified, applied, clearOfBlockingFindings, snapshot, registry, null, null, null);
+    }
+  }
+
+  /// @param changedTick the game tick by which the receipt's run had finished writing to the world,
+  ///   [Long#MAX_VALUE] while the run is queued or under way, so it may be writing still, or null
+  ///   when the receipt records no run
+  public record Receipt(
+      String id,
+      String planId,
+      String kind,
+      String state,
+      String server,
+      Instant modified,
+      Long changedTick,
+      String dimension,
+      Long stage) {
+    public Receipt(
+        String id, String planId, String kind, String state, String server, Instant modified) {
+      this(id, planId, kind, state, server, modified, null, null, null);
+    }
+
+    public Receipt(
+        String id,
+        String planId,
+        String kind,
+        String state,
+        String server,
+        Instant modified,
+        Long changedTick,
+        String dimension) {
+      this(id, planId, kind, state, server, modified, changedTick, dimension, null);
+    }
+
+    public Receipt(
+        String id,
+        String planId,
+        String kind,
+        String state,
+        String server,
+        Instant modified,
+        Long changedTick) {
+      this(id, planId, kind, state, server, modified, changedTick, null, null);
+    }
+  }
+
+  /// @param server the server whose receipts say whether a plan is applied, or null for any server
+  public record Snapshot(List<Plan> plans, List<Receipt> receipts, String server) {
+    public Snapshot {
+      plans = List.copyOf(plans);
+      receipts = List.copyOf(receipts);
+    }
+
+    public Snapshot(List<Plan> plans, List<Receipt> receipts) {
+      this(plans, receipts, null);
+    }
+  }
+
+  private SiteArtifacts() {}
+
+  /// Call off the EDT, then publish the immutable snapshot to the tree and other artifact lists.
+  public static Snapshot read(Path root) {
+    return read(root, null);
+  }
+
+  /// As [#read(Path)], with a plan applied only by receipts of `server`, the server Studio applies
+  /// to, or of any server when it is null.
+  public static Snapshot read(Path root, String server) {
+    var receipts = new ArrayList<Receipt>();
+    for (var id : ReceiptInspection.discover(root).receiptIds()) {
+      var file = root.resolve("receipts").resolve(id).resolve("receipt.json");
+      receipts.add(receipt(file, id));
+    }
+    receipts.sort(
+        Comparator.comparing(Receipt::modified)
+            .reversed()
+            .thenComparing(Receipt::id, Comparator.reverseOrder()));
+    var plans = new ArrayList<Plan>();
+    for (var id : PlanInspection.discover(root).planIds()) {
+      var manifest = root.resolve(".ae/plans").resolve(id).resolve("manifest.json");
+      var read = plan(manifest, id, false);
+      boolean applied = holdingApply(receipts, id, read.stages(), server) != null;
+      plans.add(
+          new Plan(
+              id,
+              read.modified(),
+              applied,
+              read.clearOfBlockingFindings(),
+              read.snapshot(),
+              read.registry(),
+              read.dimension(),
+              read.model(),
+              read.stages()));
+    }
+    plans.sort(Comparator.comparing(Plan::modified).reversed().thenComparing(Plan::id));
+    return new Snapshot(plans, receipts, server);
+  }
+
+  /// The id of the receipt of the Apply that holds a plan in the world on `server`, or null when
+  /// none does. Only receipts to that server count: an Apply rehearsed on a sandbox says nothing of
+  /// a live server. A null `server` counts every server.
+  ///
+  /// A plan with no stages is held by its newest finished Apply receipt; a receipt that was rolled
+  /// back is no longer finished. A plan of `stages` stages is held only when each stage is applied:
+  /// when the latest Apply receipt of the stage, the one with the highest id, is finished. Apply
+  /// can resume a plan by sending the stages that have yet to finish. It is then held by the last
+  /// stage's receipt.
+  public static String holdingApply(
+      List<Receipt> receipts, String plan, Integer stages, String server) {
+    if (stages == null || stages == 0) {
+      String newest = null;
+      for (var receipt : receipts)
+        if (applyTo(receipt, plan, server)
+            && receipt.state().equals("done")
+            && (newest == null || receipt.id().compareTo(newest) > 0)) newest = receipt.id();
+      return newest;
+    }
+    var latest = latestStages(receipts, plan, stages, server);
+    for (var receipt : latest) if (receipt == null || !receipt.state().equals("done")) return null;
+    return latest[stages - 1].id();
+  }
+
+  /// How many stages of a staged plan are applied on `server`, by the rule of [#holdingApply].
+  public static int stagesApplied(List<Receipt> receipts, String plan, int stages, String server) {
+    int applied = 0;
+    for (var receipt : latestStages(receipts, plan, stages, server))
+      if (receipt != null && receipt.state().equals("done")) applied++;
+    return applied;
+  }
+
+  private static Receipt[] latestStages(
+      List<Receipt> receipts, String plan, int stages, String server) {
+    var latest = new Receipt[stages];
+    for (var receipt : receipts) {
+      if (!applyTo(receipt, plan, server) || receipt.stage() == null) continue;
+      long stage = receipt.stage();
+      if (stage < 0 || stage >= stages) continue;
+      var known = latest[(int) stage];
+      if (known == null || receipt.id().compareTo(known.id()) > 0) latest[(int) stage] = receipt;
+    }
+    return latest;
+  }
+
+  private static boolean applyTo(Receipt receipt, String plan, String server) {
+    return receipt.planId().equals(plan)
+        && receipt.kind().equals("apply")
+        && (server == null || server.equals(receipt.server()));
+  }
+
+  /// The manifest time used to associate a plan's cell check with its list row.
+  public static Instant planModified(Path root, String id) {
+    return modified(root.resolve(".ae/plans").resolve(id).resolve("manifest.json"));
+  }
+
+  private static Plan plan(Path manifest, String id, boolean applied) {
+    var modified = modified(manifest);
+    try {
+      if (Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)
+          && ArtifactJson.parse(ArtifactJson.read(manifest)) instanceof Map<?, ?> map
+          && id.equals(map.get("plan_id")))
+        return new Plan(
+            id,
+            modified,
+            applied,
+            Boolean.FALSE.equals(map.get("blocking")),
+            digest(map.get("info") instanceof Map<?, ?> info ? info.get("snapshot") : null),
+            digest(map.get("files") instanceof Map<?, ?> files ? files.get("registry.json") : null),
+            map.get("dimension") instanceof String dimension ? dimension : null,
+            digest(map.get("model")),
+            map.get("files") instanceof Map<?, ?> files && files.containsKey("stages.json")
+                ? stages(manifest.resolveSibling("stages.json"))
+                : null);
+    } catch (IOException | IllegalArgumentException | SecurityException invalid) {
+      // A manifest that cannot be read says nothing of the plan.
+    }
+    return new Plan(id, modified, applied, false);
+  }
+
+  /// How many stages a plan's `stages.json` lists, or null when it can't be read.
+  private static Integer stages(Path file) {
+    try {
+      if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+          && ArtifactJson.parse(ArtifactJson.read(file)) instanceof Map<?, ?> map
+          && map.get("stages") instanceof List<?> stages) return stages.size();
+    } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+      // A plan whose stages can't be read is judged as one with none.
+    }
+    return null;
+  }
+
+  /// What a stored world snapshot says of itself: the game tick it was read at and its dimension.
+  public record SnapshotFacts(long tick, String dimension) {}
+
+  // Snapshot files are named by the digest of their content, and the content holds these, so what
+  // was once read stays true.
+  private static final Map<String, SnapshotFacts> FACTS =
+      new java.util.concurrent.ConcurrentHashMap<>();
+  // A snapshot's members are written in order of their names, so it ends with these three.
+  private static final java.util.regex.Pattern TAIL =
+      java.util.regex.Pattern.compile(
+          "\"dimension\":\"([^\"\\\\]+)\",\"height\":-?\\d+,\"min_y\":-?\\d+,\"tick\":(\\d+)\\}\\s*$");
+  private static final int TAIL_BYTES = 512;
+
+  /// The game tick of the stored world snapshot whose file the digest names, or null when Studio
+  /// can't read it.
+  public static Long snapshotTick(Path root, String digest) {
+    var facts = snapshotFacts(root, digest);
+    return facts == null ? null : facts.tick();
+  }
+
+  /// The tick and dimension of the stored world snapshot whose file the digest names, or null when
+  /// Studio can't read them. A manifest of tiles gives its own; a snapshot ends with them, so only
+  /// the end of a large file is read. Call off the event thread.
+  public static SnapshotFacts snapshotFacts(Path root, String digest) {
+    if (digest == null || !digest.matches("[0-9a-f]{64}")) return null;
+    var known = FACTS.get(digest);
+    if (known != null) return known;
+    SnapshotFacts facts = null;
+    var manifest = root.resolve(".ae/manifests").resolve(digest + ".json");
+    var snapshot = root.resolve(".ae/snapshots").resolve(digest + ".json");
+    try {
+      if (Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)) {
+        if (ArtifactJson.parse(ArtifactJson.read(manifest)) instanceof Map<?, ?> map
+            && map.get("tick") instanceof Long tick
+            && map.get("dimension") instanceof String dimension)
+          facts = new SnapshotFacts(tick, dimension);
+      } else if (Files.isRegularFile(snapshot, LinkOption.NOFOLLOW_LINKS)) {
+        try (var channel = Files.newByteChannel(snapshot, LinkOption.NOFOLLOW_LINKS)) {
+          long size = channel.size();
+          var tail = java.nio.ByteBuffer.allocate((int) Math.min(size, TAIL_BYTES));
+          channel.position(size - tail.capacity());
+          while (tail.hasRemaining() && channel.read(tail) >= 0) {}
+          var text =
+              new String(tail.array(), 0, tail.position(), java.nio.charset.StandardCharsets.UTF_8);
+          var found = TAIL.matcher(text);
+          if (found.find())
+            facts = new SnapshotFacts(Long.parseLong(found.group(2)), found.group(1));
+        }
+      }
+    } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+      return null;
+    }
+    if (facts != null) FACTS.put(digest, facts);
+    return facts;
+  }
+
+  /// The 64 hexadecimal digits of a fingerprint, which name the stored file with those bytes, or
+  /// null for anything else.
+  public static String digest(Object fingerprint) {
+    if (!(fingerprint instanceof String text)) return null;
+    String digest = text.startsWith("sha256:") ? text.substring(7) : text;
+    return digest.matches("[0-9a-f]{64}") ? digest : null;
+  }
+
+  private static Receipt receipt(Path file, String id) {
+    var modified = modified(file);
+    try {
+      if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+        return new Receipt(id, "", "", "unavailable", "", modified);
+      var value = ArtifactJson.parse(ArtifactJson.read(file));
+      if (!(value instanceof Map<?, ?> map) || ArtifactJson.hasNull(value))
+        return new Receipt(id, "", "", "unavailable", "", modified);
+      ReceiptSchema.validate(map);
+      if (!id.equals(map.get("receipt_id")))
+        return new Receipt(id, "", "", "unavailable", "", modified);
+      return new Receipt(
+          id,
+          (String) map.get("plan_id"),
+          (String) map.get("kind"),
+          (String) map.get("state"),
+          (String) map.get("server"),
+          modified,
+          changedTick(map),
+          map.get("dimension") instanceof String dimension ? dimension : null,
+          map.get("stage") instanceof Long stage ? stage : null);
+    } catch (IOException | IllegalArgumentException | SecurityException exception) {
+      return new Receipt(id, "", "", "unavailable", "", modified);
+    }
+  }
+
+  /// The tick by which the receipt's run had finished writing, [Long#MAX_VALUE] while it may still
+  /// be writing, or null when it has written nothing. A prepared receipt with a request and no
+  /// result is a run under way: its request may reach the server before the result is recorded.
+  private static Long changedTick(Map<?, ?> receipt) {
+    if (receipt.get("result") instanceof Map<?, ?> run)
+      return run.get("finished_tick") instanceof Long tick ? tick : Long.MAX_VALUE;
+    if ("prepared".equals(receipt.get("state")) && receipt.get("request") != null)
+      return Long.MAX_VALUE;
+    return null;
+  }
+
+  private static Instant modified(Path file) {
+    try {
+      return Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toInstant();
+    } catch (IOException | SecurityException exception) {
+      return Instant.EPOCH;
+    }
+  }
+}

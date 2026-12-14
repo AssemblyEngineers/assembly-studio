@@ -1,0 +1,2 @@
+{"command":"check","event":"started","receipt_id":"r-000000000001","snapshot":"7d10e4"}
+{"event":"finished","not_checked":["QS-10"],"plan_id":"p-1c07e2d4a8b60e13","receipt_id":"r-000000000001","verdict":"landed"}

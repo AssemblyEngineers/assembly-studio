@@ -1,0 +1,439 @@
+package org.assemblyengine.studio.view3d;
+
+import static org.lwjgl.opengl.GL11C.GL_COLOR_BUFFER_BIT;
+import static org.lwjgl.opengl.GL11C.GL_DEPTH_BUFFER_BIT;
+import static org.lwjgl.opengl.GL11C.glClear;
+import static org.lwjgl.opengl.GL11C.glClearColor;
+
+import java.awt.image.BufferedImage;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CompletableFuture;
+
+/// The one thread that touches OpenGL for a 3D view.
+///
+/// It creates the context, uploads the scene, draws, reads each frame back and ends the context, so
+/// no GL call is ever made from the event thread or from two threads. A frame's readback is asked
+/// for when it is drawn and delivered when the GPU has finished it, so the thread never waits for
+/// the GPU, and while a frame is on its way it looks again every millisecond. The event thread only
+/// hands it values: the camera and size as one [Params] it replaces whole, and a wake-up when the
+/// scene source reports a change.
+///
+/// While nothing changes the thread waits on a lock and draws nothing. A new [Params], a scene
+/// change or [#close] wakes it. Each pane owns one render thread and, through it, one context, so a
+/// second workspace window gets its own.
+final class RenderThread implements AutoCloseable {
+  /// Everything a frame depends on besides the scene. Pixel sizes, not component sizes.
+  ///
+  /// @param camera where the frame is seen from
+  /// @param cutLevel the highest block level drawn, or [#NO_CUT]
+  /// @param width the frame width in pixels
+  /// @param height the frame height in pixels
+  /// @param scale physical framebuffer pixels per logical screen pixel
+  /// @param red the clear color's red, from 0 to 1
+  /// @param green the clear color's green, from 0 to 1
+  /// @param blue the clear color's blue, from 0 to 1
+  /// @param seeThrough the radius in blocks, around the camera's target, within which the world is
+  ///   drawn translucent, or zero for none
+  /// @param marks the color of each mark and swatch from 1, as `0xRRGGBB`: the design's five, the
+  ///   highlight, then the layers' swatches. See [MarkStyle].
+  record Params(
+      Camera camera,
+      int cutLevel,
+      int width,
+      int height,
+      float scale,
+      float red,
+      float green,
+      float blue,
+      float seeThrough,
+      List<Integer> marks) {
+    Params {
+      Objects.requireNonNull(camera);
+      width = Math.max(MIN_SIZE, width);
+      height = Math.max(MIN_SIZE, height);
+      marks = List.copyOf(marks);
+    }
+  }
+
+  /// Where finished frames and a failed start go. Both run on the render thread.
+  interface Sink {
+    /// A drawn frame. The sink owns it until it passes it to [RenderThread#release].
+    void frame(Frame frame);
+
+    /// The context or a frame could not be made, and the thread is ending.
+    void failed(Throwable cause);
+  }
+
+  /// Where the time of each frame goes. Runs on the render thread, so it must be quick. A seam for
+  /// the measurement harness, which has no other way to tell a slow upload from a slow draw.
+  interface Timing {
+    /// @param syncNanos the time spent bringing the GPU's tiles in line with the source
+    /// @param totalNanos the whole frame: that, the draw and the readback
+    void frame(long syncNanos, long totalNanos);
+
+    /// What the frame just reported by [#frame] spent where. Called before it, on the same thread.
+    default void parts(Parts parts) {}
+
+    /// Runs before the frame's work starts so a benchmark can measure thread CPU time.
+    default void starting() {}
+
+    /// A frame reached the sink, which can be a turn or two after the one that drew it, as the GPU
+    /// finishes it.
+    ///
+    /// @param latencyNanos from the start of the turn that drew the frame to its delivery
+    default void delivered(long latencyNanos) {}
+  }
+
+  /// Where a frame's time went, in nanoseconds, and what it drew and sent.
+  ///
+  /// @param atlas sending the atlas
+  /// @param upload sending tiles, which were `uploads` of `uploadBytes`
+  /// @param free deleting tiles, `frees` of them
+  /// @param sort sorting water, `sorts` tiles of it
+  /// @param draw the calls that draw, which only queue the work for the GPU
+  /// @param read asking for the frame's pixels, and copying out a finished earlier frame
+  /// @param gpuOpaque the GPU's time on the opaque draws, of a frame or two before
+  /// @param gpuTranslucent the same for the translucent draws
+  /// @param skinBufferBytes the bytes on the graphics card of the buffers the skins share
+  record Parts(
+      long atlas,
+      long upload,
+      long free,
+      long sort,
+      long draw,
+      long read,
+      long gpuOpaque,
+      long gpuTranslucent,
+      int uploads,
+      long uploadBytes,
+      int frees,
+      int sorts,
+      int tilesDrawn,
+      long opaqueQuads,
+      long translucentQuads,
+      long skinBufferBytes) {}
+
+  /// One frame's pixels, recycled through the thread so a moving camera allocates nothing.
+  static final class Frame {
+    private BufferedImage image;
+    private boolean empty;
+
+    /// The pixels, a `TYPE_INT_RGB` image.
+    BufferedImage image() {
+      return image;
+    }
+
+    /// Whether the scene had nothing to draw, so the pixels are only the background.
+    boolean isEmpty() {
+      return empty;
+    }
+  }
+
+  /// A cut level meaning nothing is cut.
+  static final int NO_CUT = Integer.MAX_VALUE;
+
+  private static final int MIN_SIZE = 16;
+
+  private static final float NOT_CUT = 1e9f;
+
+  private final SceneSource source;
+  private volatile Sink sink;
+  private final CompletableFuture<Void> stopped = new CompletableFuture<>();
+  private final FrameLog frameLog;
+  private final Thread thread;
+  private final ArrayBlockingQueue<Frame> free = new ArrayBlockingQueue<>(3);
+  private final Object lock = new Object();
+  private volatile Params params;
+  private volatile Timing timing;
+  private long drawNanos;
+  private long readNanos;
+  // How long an idle thread waits before it asks again whether the GPU has finished a frame.
+  private static final long POLL_MILLIS = 1;
+
+  private boolean running = true;
+  private boolean dirty = true;
+  private boolean sceneChanged = true;
+  // Whether the thread waits with nothing to draw and no frame on its way. Guarded by the lock.
+  private boolean resting;
+  // Whether the thread has ended, for whatever reason. Guarded by the lock.
+  private boolean ended;
+  private volatile long frames;
+  private volatile long turns;
+
+  /// Starts the thread. It draws a first frame as soon as the context is up.
+  RenderThread(SceneSource source, Params initial, Sink sink) {
+    this.source = Objects.requireNonNull(source);
+    this.params = Objects.requireNonNull(initial);
+    this.sink = Objects.requireNonNull(sink);
+    thread = new Thread(this::run, "studio-3d-render");
+    // The JVM may exit with a view open; a daemon thread cannot hold it up.
+    thread.setDaemon(true);
+    frameLog = FrameLog.fromProperty();
+    timing = frameLog;
+    thread.start();
+  }
+
+  /// Reports the time of each frame from now on to `next`, or to none for null.
+  void timing(Timing next) {
+    timing = next;
+  }
+
+  /// Replaces the camera, size or cut and asks for a frame if anything differs.
+  void update(Params next) {
+    Objects.requireNonNull(next);
+    if (next.equals(params)) return;
+    params = next;
+    wake(false);
+  }
+
+  /// Tells the thread the source's meshes or atlas changed. Safe from any thread.
+  void sceneChanged() {
+    wake(true);
+  }
+
+  private void wake(boolean scene) {
+    synchronized (lock) {
+      dirty = true;
+      sceneChanged |= scene;
+      lock.notifyAll();
+    }
+  }
+
+  /// Gives a frame back once it has been painted or replaced.
+  void release(Frame frame) {
+    if (frame != null) free.offer(frame);
+  }
+
+  /// How many frames have reached the sink. A frame the GPU finished after a newer one is given up,
+  /// so this can be fewer than [#turns].
+  long frames() {
+    return frames;
+  }
+
+  /// How many times the thread has synced the scene and drawn, whether or not the frame of each
+  /// turn reached the sink.
+  long turns() {
+    return turns;
+  }
+
+  /// Waits until the thread is at rest, and says whether it got there within `millis`. At rest it
+  /// has drawn every change it was told of, and every frame it issued has been delivered to the
+  /// sink or given up for a newer one that was, so none is still on its way and the last frame the
+  /// sink got shows the last change. It then waits for the next change. A thread that keeps drawing
+  /// with nothing changed never gets there. A thread that has ended returns at once, false, so a
+  /// test sees why from the sink rather than a timeout. For tests, which need to know when the work
+  /// a change asked for is done without guessing how long it takes.
+  boolean awaitRest(long millis) throws InterruptedException {
+    long deadline = System.nanoTime() + millis * 1_000_000L;
+    synchronized (lock) {
+      while (!(resting && !dirty) && running && !ended) {
+        long left = deadline - System.nanoTime();
+        if (left <= 0) return false;
+        lock.wait(Math.max(1, left / 1_000_000L));
+      }
+      return resting && !dirty && !ended;
+    }
+  }
+
+  /// Whether the thread is still running.
+  boolean isAlive() {
+    return thread.isAlive();
+  }
+
+  private void run() {
+    GlContext context = null;
+    GlScene scene = null;
+    FrameBuffer frameBuffer = null;
+    try {
+      context = GlContext.create();
+      scene = new GlScene();
+      frameBuffer = new FrameBuffer();
+      frameBuffer.resize(params.width(), params.height());
+      frameBuffer.bind();
+      scene.warmUp();
+      while (true) {
+        boolean resync;
+        boolean drawing;
+        synchronized (lock) {
+          while (running && !dirty) {
+            if (frameBuffer.pending()) {
+              lock.wait(POLL_MILLIS);
+              break;
+            }
+            resting = true;
+            lock.notifyAll();
+            lock.wait();
+          }
+          resting = false;
+          if (!running) return;
+          drawing = dirty;
+          dirty = false;
+          resync = sceneChanged;
+          sceneChanged = false;
+        }
+        if (!drawing) {
+          deliver(frameBuffer);
+          continue;
+        }
+        var watcher = timing;
+        if (watcher != null) watcher.starting();
+        long started = System.nanoTime();
+        scene.stats.reset();
+        boolean more = false;
+        if (resync)
+          more =
+              scene.sync(
+                  source.atlas(),
+                  source.meshes(),
+                  source.designMeshes(),
+                  source.planMeshes(),
+                  source.highlightMeshes(),
+                  source.findingMeshes(),
+                  source.annotationMeshes(),
+                  source.annotationsThroughTerrain());
+        long synced = System.nanoTime();
+        draw(scene, frameBuffer, started);
+        turns++;
+        // Tiles that did not fit this frame's share of uploads go in the next frame, drawn in
+        // between, so a camera that needs many tiles at once never waits for all of them.
+        if (more) wake(true);
+        if (watcher != null && timing == watcher) {
+          var st = scene.stats;
+          watcher.parts(
+              new Parts(
+                  st.atlasNanos,
+                  st.uploadNanos,
+                  st.freeNanos,
+                  st.sortNanos,
+                  drawNanos,
+                  readNanos,
+                  st.gpuOpaqueNanos,
+                  st.gpuTranslucentNanos,
+                  st.uploads,
+                  st.uploadBytes,
+                  st.frees,
+                  st.sorts,
+                  st.tilesDrawn,
+                  st.opaqueQuads,
+                  st.translucentQuads,
+                  st.skinBufferBytes));
+          watcher.frame(synced - started, System.nanoTime() - started);
+        }
+      }
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    } catch (Throwable e) {
+      // A start that failed (no accelerated GL, natives that would not load) and a frame that
+      // failed both end the view the same way: it shows why, and the thread goes.
+      var listener = sink;
+      if (listener != null) listener.failed(e);
+    } finally {
+      // Objects first, then the context they live in.
+      try {
+        try {
+          if (frameBuffer != null) frameBuffer.release();
+        } finally {
+          try {
+            if (scene != null) scene.release();
+          } finally {
+            if (context != null) context.close();
+          }
+        }
+      } catch (Throwable cleanup) {
+        stopped.completeExceptionally(cleanup);
+        throw cleanup;
+      } finally {
+        if (frameLog != null) frameLog.close();
+        stopped.complete(null);
+        synchronized (lock) {
+          ended = true;
+          lock.notifyAll();
+        }
+      }
+    }
+  }
+
+  private void draw(GlScene scene, FrameBuffer frameBuffer, long started) {
+    Params p = params;
+    frameBuffer.resize(p.width(), p.height());
+    frameBuffer.bind();
+    glClearColor(p.red(), p.green(), p.blue(), 1f);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    // The block at the cut level is kept whole, and it reaches one unit above its level.
+    float level = p.cutLevel() == NO_CUT ? NOT_CUT : p.cutLevel() + 1f;
+    var camera = p.camera();
+    var see =
+        p.seeThrough() > 0
+            ? new GlScene.SeeThrough(
+                (float) camera.x(), (float) camera.y(), (float) camera.z(), p.seeThrough())
+            : GlScene.SeeThrough.OFF;
+    long drawBegun = System.nanoTime();
+    scene.draw(
+        camera.viewProjection((double) p.width() / p.height()),
+        camera.eye(),
+        level,
+        markRgb(p),
+        see,
+        2f * p.scale() / p.width(),
+        2f * p.scale() / p.height());
+    drawNanos = System.nanoTime() - drawBegun;
+
+    long readBegun = System.nanoTime();
+    frameBuffer.issue(scene.isEmpty(), started);
+    readNanos = System.nanoTime() - readBegun;
+    deliver(frameBuffer);
+  }
+
+  /// Hands the sink the newest frame the GPU has finished, if there is one, and counts the time of
+  /// the copy as readback.
+  private void deliver(FrameBuffer frameBuffer) {
+    var done = frameBuffer.newest();
+    if (done == null) return;
+    Frame frame = free.poll();
+    if (frame == null) frame = new Frame();
+    if (frame.image == null
+        || frame.image.getWidth() != done.width()
+        || frame.image.getHeight() != done.height()) {
+      frame.image = new BufferedImage(done.width(), done.height(), BufferedImage.TYPE_INT_RGB);
+    }
+    long copyBegun = System.nanoTime();
+    frameBuffer.copy(done, frame.image);
+    readNanos += System.nanoTime() - copyBegun;
+    frame.empty = done.empty();
+    frames++;
+    var watcher = timing;
+    if (watcher != null) watcher.delivered(System.nanoTime() - done.started());
+    var listener = sink;
+    if (listener != null) listener.frame(frame);
+    else release(frame);
+  }
+
+  /// The mark colors as the shader reads them: three floats for each mark from 0, which has none.
+  private static float[] markRgb(Params p) {
+    var rgb = new float[3 * GlScene.MARKS];
+    for (int i = 0; i < p.marks().size() && i + 1 < GlScene.MARKS; i++) {
+      int color = p.marks().get(i);
+      rgb[3 * (i + 1)] = ((color >> 16) & 0xff) / 255f;
+      rgb[3 * (i + 1) + 1] = ((color >> 8) & 0xff) / 255f;
+      rgb[3 * (i + 1) + 2] = (color & 0xff) / 255f;
+    }
+    return rgb;
+  }
+
+  /// Detaches the UI immediately. Only the render thread may release its GPU resources.
+  CompletableFuture<Void> requestStop() {
+    sink = null;
+    synchronized (lock) {
+      running = false;
+      lock.notifyAll();
+    }
+    return stopped;
+  }
+
+  @Override
+  public void close() {
+    requestStop();
+  }
+}

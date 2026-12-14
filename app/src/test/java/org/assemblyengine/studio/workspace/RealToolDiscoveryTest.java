@@ -1,0 +1,377 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.lsp.LanguageContext;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.SwitchingScene;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.ViewMode;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/// The external builder alone sees Engine classes. Discovery uses the installed serve transport.
+class RealToolDiscoveryTest {
+  private static final Path RUNTIME = TestEngine.runtime();
+  private static final String TOOLS = "ae/tool/list";
+  private static final String RESHAPE = declaredId("tools.start", "reshape");
+  private static final String TRACE = declaredId("tools.solve", "trace");
+  private static final Path PIECE = Path.of("piece.ae");
+  @TempDir Path temp;
+
+  @Test
+  void pinnedRuntimeRediscoversUnsavedVersionsAndRestoredDocumentsAfterRestart() throws Exception {
+    var site = buildSite();
+    var original = Files.readString(site.resolve(PIECE));
+    try (var server =
+            new LiveLanguageServer(List.of(RUNTIME.resolve("ae").toString(), "serve"), site);
+        var ui = new DiscoveryUi(server)) {
+      openDocuments(server, site);
+      long generation = server.connectionGeneration();
+      ui.awaitCatalog(1, generation);
+      ui.selectCurrentElement();
+      ui.assertActionsAvailable();
+
+      String changed = original;
+      for (int version = 2; version <= 5; version++) {
+        changed = original + "\n# Unsaved discovery version " + version + "\n";
+        server.changeDocument(PIECE, changed);
+        ui.awaitCatalog(version, generation);
+        ui.selectCurrentElement();
+        ui.assertActionsAvailable();
+        assertEquals(changed, server.buffer(PIECE).orElseThrow());
+      }
+      var context = server.context();
+      server.restart();
+      // The retained document changes while shutdown and the next initialization are in flight.
+      changed = original + "\n# Unsaved change during restart\n";
+      server.changeDocument(PIECE, changed);
+      ui.awaitCatalog(6, generation + 1);
+      assertTrue(server.connectionGeneration() > generation);
+      ui.selectCurrentElement();
+      ui.assertActionsAvailable();
+      assertEquals(
+          context.map(LanguageContext::snapshot), server.context().map(LanguageContext::snapshot));
+      assertEquals(
+          context.map(LanguageContext::registry), server.context().map(LanguageContext::registry));
+      assertEquals(changed, server.buffer(PIECE).orElseThrow());
+      assertEquals(original, Files.readString(site.resolve(PIECE)));
+    }
+  }
+
+  @Test
+  void pinnedRuntimeRecoversDiscoveryWhenDocumentsChangeDuringStartup() throws Exception {
+    var site = buildSite();
+    var original = Files.readString(site.resolve(PIECE));
+    try (var server =
+            new LiveLanguageServer(List.of(RUNTIME.resolve("ae").toString(), "serve"), site);
+        var ui = new DiscoveryUi(server)) {
+      server.openDocument(Path.of("site.ae"), Files.readString(site.resolve("site.ae")));
+      server.openDocument(PIECE, original);
+      String changed = original + "\n# Startup document change\n";
+      server.changeDocument(PIECE, changed);
+      server.openDocument(Path.of("settings.ae"), Files.readString(site.resolve("settings.ae")));
+      // A refusal is timing-dependent; recovery and the latest retained versions are not.
+      ui.awaitCatalog(2, server.connectionGeneration());
+      ui.selectCurrentElement();
+      ui.assertActionsAvailable();
+      assertEquals(changed, server.buffer(PIECE).orElseThrow());
+      assertEquals(original, Files.readString(site.resolve(PIECE)));
+    }
+  }
+
+  private Path buildSite() throws Exception {
+    var ae = RUNTIME.resolve("ae");
+    assumeTrue(Files.isExecutable(ae), "pinned runtime not present at " + ae);
+    var site = temp.resolve("site");
+    var log = temp.resolve("build.log");
+    var fixture =
+        Path.of(System.getProperty("studio.root", "..")).resolve("fixtures/test-extension");
+    var build =
+        new ProcessBuilder(
+                "python3",
+                fixture.resolve("build.py").toString(),
+                "--runtime",
+                RUNTIME.toString(),
+                "--site",
+                site.toString())
+            .redirectErrorStream(true)
+            .redirectOutput(log.toFile())
+            .start();
+    try {
+      assertTrue(build.waitFor(120, TimeUnit.SECONDS), "fixture build timed out");
+      assertEquals(0, build.exitValue(), () -> read(log));
+    } finally {
+      build.destroyForcibly();
+    }
+    return site;
+  }
+
+  private static void openDocuments(LiveLanguageServer server, Path site) throws IOException {
+    for (String name : List.of("site.ae", "piece.ae", "settings.ae"))
+      server.openDocument(Path.of(name), Files.readString(site.resolve(name)));
+  }
+
+  private static String read(Path path) {
+    try {
+      return Files.readString(path);
+    } catch (IOException failure) {
+      throw new java.io.UncheckedIOException(failure);
+    }
+  }
+
+  private static String declaredId(String prefix, String name) {
+    return prefix
+        + ".x"
+        + HexFormat.of().formatHex(("fixture.test\0" + name).getBytes(StandardCharsets.UTF_8));
+  }
+
+  private record CatalogKey(long generation, Map<String, Integer> versions, String snapshot) {
+    static CatalogKey of(LiveLanguageServer server) {
+      return new CatalogKey(
+          server.connectionGeneration(),
+          server.fileVersions(),
+          server.elementsSnapshot().orElse(null));
+    }
+  }
+
+  private record Discovery(String method, CatalogKey key, String failure) {}
+
+  private record State(
+      CatalogKey key,
+      LanguageServer.State service,
+      boolean stale,
+      Map<String, Integer> retainedVersions,
+      boolean sourcePassed,
+      boolean loading,
+      boolean reshape,
+      String scratchReason,
+      String status,
+      List<Discovery> discoveries) {
+    boolean available(int version, long minimumGeneration) {
+      var versions = Map.of("site.ae", 1, "piece.ae", version, "settings.ae", 1);
+      return key.generation() >= minimumGeneration
+          && service == LanguageServer.State.READY
+          && !stale
+          && sourcePassed
+          && key.snapshot() != null
+          && versions.equals(key.versions())
+          && versions.equals(retainedVersions)
+          && !loading
+          && reshape
+          && scratchReason == null
+          && discovered(TOOLS);
+    }
+
+    private boolean discovered(String method) {
+      return discoveries.stream()
+          .anyMatch(d -> method.equals(d.method()) && key.equals(d.key()) && d.failure() == null);
+    }
+  }
+
+  private static final class DiscoveryUi implements AutoCloseable {
+    private final LiveLanguageServer server;
+    private final ConcurrentLinkedQueue<Discovery> discoveries = new ConcurrentLinkedQueue<>();
+    private final AtomicReference<State> latest = new AtomicReference<>();
+    private final ServeChannel channel;
+    private final Runnable unsubscribe;
+    private SiteActions actions;
+    private View3dPane view;
+    private ToolPanel panel;
+    private ActionContext context;
+    private String status;
+    private Predicate<State> condition;
+    private CompletableFuture<State> awaited;
+    private boolean closed;
+
+    DiscoveryUi(LiveLanguageServer server) throws Exception {
+      this.server = server;
+      var transport = ServeChannel.over(server);
+      channel =
+          new ServeChannel() {
+            @Override
+            public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+              if (!TOOLS.equals(method)) return transport.request(method, params);
+              var key = CatalogKey.of(server);
+              return transport
+                  .request(method, params)
+                  .whenComplete((result, failure) -> {
+                    discoveries.add(
+                        new Discovery(method, key, failure == null ? null : failure.toString()));
+                    SwingUtilities.invokeLater(DiscoveryUi.this::publish);
+                  });
+            }
+
+            @Override
+            public boolean notify(String method, Map<String, Object> params, Object coalesceKey) {
+              return transport.notify(method, params, coalesceKey);
+            }
+
+            @Override
+            public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+              return transport.subscribe(method, listener);
+            }
+          };
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        actions = new SiteActions();
+        view = new View3dPane(new SwitchingScene(null), message -> status = message);
+        context =
+            new ActionContext() {
+              @Override
+              public void run(String id) {
+                if (id.equals("scene.mode-3d")) view.setMode(ViewMode.SCENE);
+                else if (actions.has(id)) actions.run(id);
+                else panel.run(id);
+              }
+
+              @Override
+              public String commandLine(String id) {
+                return null;
+              }
+
+              @Override
+              public void status(String message) {
+                status = message;
+                publish();
+              }
+
+              @Override
+              public SiteActions siteActions() {
+                return actions;
+              }
+
+              @Override
+              public String unavailableReason(String id) {
+                return actions.has(id)
+                    ? actions.unavailableReason(id)
+                    : panel.unavailableReason(id);
+              }
+            };
+        panel =
+            new ToolPanel(
+                server,
+                channel,
+                actions,
+                context,
+                view,
+                path -> server.buffer(Path.of(path)).orElse(null),
+                (edit, done) -> {
+                  throw new AssertionError("Discovery must not edit documents");
+                });
+        panel.onStateChanged(this::publish);
+      });
+      unsubscribe = server.onChange(() -> SwingUtilities.invokeLater(this::publish));
+    }
+
+    void awaitCatalog(int version, long minimumGeneration) throws Exception {
+      var future = new CompletableFuture<State>();
+      SwingUtilities.invokeAndWait(() -> {
+        condition = state -> state.available(version, minimumGeneration);
+        awaited = future;
+        publish();
+      });
+      try {
+        future.get(120, TimeUnit.SECONDS);
+      } catch (TimeoutException failure) {
+        fail(
+            "Discovery did not recover for piece version " + version + ": " + latest.get(),
+            failure);
+      } finally {
+        SwingUtilities.invokeAndWait(() -> {
+          awaited = null;
+          condition = null;
+        });
+      }
+    }
+
+    void selectCurrentElement() throws Exception {
+      var position = new WorkspaceEdit.Position(0, 0);
+      var members =
+          new WorkspaceClient(channel).members("piece.ae", position).get(120, TimeUnit.SECONDS);
+      assertEquals("fixture.test", members.element().component());
+      assertEquals("test_piece", members.element().kind());
+      assertFalse(members.retained().stale());
+      SwingUtilities.invokeAndWait(() ->
+          panel.select(
+              new ElementInspector.MemberSelection(
+                  new WorkspaceClient.ElementTarget("piece.ae", position), members, false)));
+    }
+
+    void assertActionsAvailable() throws Exception {
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(panel.loading());
+        assertTrue(actions.has(RESHAPE));
+        assertFalse(actions.has(TRACE));
+        assertNull(context.unavailableReason(RESHAPE));
+        assertNull(context.unavailableReason("tools.scratch"));
+      });
+    }
+
+    private void publish() {
+      assertTrue(SwingUtilities.isEventDispatchThread());
+      if (closed || panel == null) return;
+      var state =
+          new State(
+              CatalogKey.of(server),
+              server.state(),
+              server.elementsStale(),
+              server.elementVersions(),
+              server.status().filter(s -> "passed".equals(s.checks().get("source"))).isPresent(),
+              panel.loading(),
+              actions.has(RESHAPE),
+              context.unavailableReason("tools.scratch"),
+              status,
+              List.copyOf(discoveries));
+      latest.set(state);
+      if (awaited != null && condition.test(state)) awaited.complete(state);
+    }
+
+    @Override
+    public void close() {
+      unsubscribe.run();
+      try {
+        SwingUtilities.invokeAndWait(() -> {
+          closed = true;
+          panel.close();
+          view.close();
+          actions.close();
+        });
+      } catch (InterruptedException failure) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError("Interrupted while closing discovery UI", failure);
+      } catch (java.lang.reflect.InvocationTargetException failure) {
+        throw new AssertionError("Could not close discovery UI", failure.getCause());
+      }
+    }
+  }
+}

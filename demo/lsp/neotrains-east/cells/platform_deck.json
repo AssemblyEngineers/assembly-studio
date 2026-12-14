@@ -1,0 +1,81 @@
+{
+ "comment": "The ae/elementCells result for platform_deck, per #388: runs along X, each ending where the role or the block changes; adopt runs carry no block.",
+ "versions": {
+  "plots/east.ae": 17
+ },
+ "element": "platform_deck",
+ "runs": [
+  {
+   "y": 64,
+   "z": -40,
+   "x": 112,
+   "length": 32,
+   "role": "write",
+   "block": "minecraft:smooth_stone"
+  },
+  {
+   "y": 64,
+   "z": -39,
+   "x": 112,
+   "length": 32,
+   "role": "write",
+   "block": "minecraft:smooth_stone"
+  },
+  {
+   "y": 64,
+   "z": -38,
+   "x": 112,
+   "length": 32,
+   "role": "write",
+   "block": "minecraft:smooth_stone"
+  },
+  {
+   "y": 64,
+   "z": -37,
+   "x": 112,
+   "length": 32,
+   "role": "write",
+   "block": "minecraft:smooth_stone"
+  },
+  {
+   "y": 64,
+   "z": -36,
+   "x": 112,
+   "length": 32,
+   "role": "write",
+   "block": "minecraft:smooth_stone"
+  },
+  {
+   "y": 64,
+   "z": -35,
+   "x": 112,
+   "length": 32,
+   "role": "write",
+   "block": "minecraft:smooth_stone"
+  },
+  {
+   "y": 64,
+   "z": -34,
+   "x": 112,
+   "length": 32,
+   "role": "write",
+   "block": "minecraft:smooth_stone"
+  },
+  {
+   "y": 64,
+   "z": -33,
+   "x": 112,
+   "length": 32,
+   "role": "write",
+   "block": "minecraft:smooth_stone"
+  },
+  {
+   "y": 64,
+   "z": -32,
+   "x": 112,
+   "length": 32,
+   "role": "write",
+   "block": "minecraft:smooth_stone"
+  }
+ ]
+}

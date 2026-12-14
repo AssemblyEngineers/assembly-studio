@@ -1,0 +1,1684 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Point;
+import java.awt.image.BufferedImage;
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
+import javax.imageio.ImageIO;
+import javax.swing.JButton;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.api.Workspace;
+import org.assemblyengine.studio.api.Workspace.SolveState;
+import org.assemblyengine.studio.demo.RecordedServe;
+import org.assemblyengine.studio.lsp.FakeServers;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.lsp.LanguageServer.Element;
+import org.assemblyengine.studio.lsp.LanguageServer.ElementCells;
+import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.Member;
+import org.assemblyengine.studio.serve.MemberType;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.shapes.ElementShapes;
+import org.assemblyengine.studio.shapes.MemberNames;
+import org.assemblyengine.studio.shapes.ShapeDrawing;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Ui;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.RegisterExtension;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+public class ElementInspectorTest {
+  @RegisterExtension final FakeServers servers = new FakeServers();
+
+  @Test
+  void supersededDetailsStaySilentAndCurrentCellsRender(@TempDir Path directory) throws Exception {
+    Path script = directory.resolve("inspector.py");
+    Files.writeString(
+        script,
+        """
+        import json, sys
+        version=0; pending={}; fail_members=False; stale_members=False
+        def reply(i, **body):
+          b=json.dumps(dict(jsonrpc='2.0',id=i,**body)).encode()
+          sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b)
+          sys.stdout.buffer.flush()
+        def read():
+          length=None
+          while (line:=sys.stdin.buffer.readline()).strip():
+            if line.lower().startswith(b'content-length:'): length=int(line.split(b':')[1])
+          if length is None: sys.exit()
+          return json.loads(sys.stdin.buffer.read(length))
+        def retained(v):
+          return dict(snapshot=str(v)*64,versions={'grade.ae':v},stale=False)
+        span={'start':{'line':0,'character':0},'end':{'line':0,'character':9}}
+        element=dict(name='grade',kind='cells',component='kernel')
+        while True:
+          m=read(); method=m['method']; i=m.get('id'); p=m.get('params') or {}
+          if method=='initialize': reply(i,result={'capabilities':{'positionEncoding':'utf-16'}})
+          elif method in ('textDocument/didOpen','textDocument/didChange'): version=p['textDocument']['version']
+          elif method=='ae/elements':
+            if version: reply(i,result=dict(retained(version),elements=[dict(element,path='grade.ae',range=span,lowered=True)]))
+            else: reply(i,result=dict(snapshot=None,versions={},stale=True,elements=[]))
+          elif method=='ae/elementCells': pending[p['snapshot']]=(i,version)
+          elif method=='ae/workspace/settings': reply(i,result=dict(retained(version),compile=version,groups=[]))
+          elif method=='ae/workspace/members':
+            if version==1 or stale_members: reply(i,error=dict(code=-32801,message='Content modified'))
+            elif fail_members:
+              fail_members=False; reply(i,error=dict(code=-32602,message='Invalid params'))
+            else: reply(i,result=dict(retained(version),compile=version,element=element,members=[],solved={"answer":"current"}))
+          elif method=='test/release':
+            j,v=pending.pop(str(p['version'])*64)
+            runs=[dict(x=0,y=0,z=z,length=1,role='write',block='minecraft:stone') for z in range(v)]
+            reply(j,result=dict(retained(v),runs=runs))
+            reply(i,result=None)
+          elif method=='test/staleMembers':
+            stale_members=True; reply(i,result=None)
+          elif method=='test/failMembers':
+            fail_members=True; stale_members=False; reply(i,result=None)
+          elif method in ('test/barrier','shutdown'): reply(i,result=None)
+          elif method=='exit': break
+        """);
+    try (var server =
+        servers.track(new LiveLanguageServer(List.of("python3", script.toString()), directory))) {
+      var path = Path.of("grade.ae");
+      server.openDocument(path, "grade 1");
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(5),
+          () -> {
+            while (server.elements().isEmpty()) Thread.sleep(10);
+          });
+      var selection = new ElementSelection();
+      var extension = selection.forExtension(server);
+      var inspector =
+          ExtensionUiFixture.edt(() -> {
+            StudioTheme.install(Theme.DARK);
+            var panel =
+                new ElementInspector(
+                    server,
+                    new SchematicView(),
+                    selection,
+                    new WorkspaceClient(ServeChannel.over(server)),
+                    (edit, done) -> {
+                      throw new AssertionError("Unexpected edit");
+                    },
+                    action -> {});
+            selection.select("grade");
+            return panel;
+          });
+      try {
+        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(() -> {
+          assertTrue(extension.current().elements().getFirst().solved().isEmpty());
+          assertNull(inspector.recoveryDetails());
+          assertNull(inspector.currentMembers());
+        });
+
+        server.changeDocument(path, "grade 2");
+        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(inspector::refresh);
+        server.request("test/release", Map.of("version", 1)).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(() -> {
+          assertFalse(labelTexts(inspector).contains("Content modified"));
+          assertFalse(placementFacts(inspector).contains("Writes 1 cell"));
+        });
+
+        server.request("test/release", Map.of("version", 2)).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(inspector::refresh);
+        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(() -> {
+          assertTrue(
+              placementFacts(inspector)
+                  .contains("Writes 2 cells, clears 0 cells, adopts 0 cells."));
+          assertEquals(
+              Map.of("answer", SolveState.CURRENT),
+              extension.current().elements().getFirst().solved());
+          assertTrue(
+              components(inspector, Container.class)
+                  .anyMatch(c -> "memberForm".equals(c.getName())));
+        });
+
+        server.request("test/staleMembers", Map.of()).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(inspector::refresh);
+        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(
+            () -> assertTrue(extension.current().elements().getFirst().solved().isEmpty()));
+
+        server.request("test/failMembers", Map.of()).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(inspector::refresh);
+        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(() -> {
+          assertNull(inspector.currentMembers());
+          var message = inspector.recoveryDetails();
+          assertNotNull(message);
+          var retry = (JButton) ExtensionUiFixture.named(message, "designMessageAction");
+          assertEquals("Retry", retry.getText());
+          assertEquals("inspector.retry-settings", retry.getActionCommand());
+          retry.doClick(0);
+        });
+        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(() -> {
+          assertNotNull(inspector.currentMembers());
+          assertNull(inspector.recoveryDetails());
+          assertEquals("grade", selection.current());
+        });
+      } finally {
+        SwingUtilities.invokeAndWait(inspector::dispose);
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void settingsStayEditableWhileTheDesignHasFindingsAndExplainOlderText(
+      Theme theme, @TempDir Path directory) throws Exception {
+    Path script = directory.resolve("findings.py");
+    Files.writeString(
+        script,
+        """
+        import json, sys
+        version=0; bound=0; binds=True
+        def reply(i, **body):
+          b=json.dumps(dict(jsonrpc='2.0',id=i,**body)).encode()
+          sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b)
+          sys.stdout.buffer.flush()
+        def read():
+          length=None
+          while (line:=sys.stdin.buffer.readline()).strip():
+            if line.lower().startswith(b'content-length:'): length=int(line.split(b':')[1])
+          if length is None: sys.exit()
+          return json.loads(sys.stdin.buffer.read(length))
+        def retained():
+          # Every reply is stale: another design file keeps a finding the whole time.
+          return dict(snapshot=str(bound)*64,versions={'grade.ae':bound},stale=True)
+        span={'start':{'line':0,'character':0},'end':{'line':0,'character':9}}
+        element=dict(name='grade',kind='cells',component='kernel')
+        block=dict(name='block',type='RESOURCE_ID',presence='required',words=None,fields=None,value='minecraft:smooth_stone',range={'start':{'line':0,'character':6},'end':{'line':0,'character':28}})
+        while True:
+          m=read(); method=m['method']; i=m.get('id'); p=m.get('params') or {}
+          if method=='initialize': reply(i,result={'capabilities':{'positionEncoding':'utf-16'}})
+          elif method in ('textDocument/didOpen','textDocument/didChange'):
+            version=p['textDocument']['version']
+            if binds: bound=version
+            else:
+              finding=dict(range=span,severity=1,code='AE1',message='Example error')
+              params=dict(uri=p['textDocument']['uri'],version=version,diagnostics=[finding])
+              b=json.dumps(dict(jsonrpc='2.0',method='textDocument/publishDiagnostics',params=params)).encode()
+              sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b)
+              sys.stdout.buffer.flush()
+          elif method=='ae/elements': reply(i,result=dict(retained(),elements=[dict(element,path='grade.ae',range=span,lowered=True)]))
+          elif method=='ae/elementCells': reply(i,result=dict(retained(),runs=[]))
+          elif method=='ae/workspace/settings': reply(i,result=dict(retained(),compile=bound,groups=[]))
+          elif method=='ae/workspace/members': reply(i,result=dict(retained(),compile=bound,element=element,members=[block]))
+          elif method=='test/stopBinding': binds=False; reply(i,result=None)
+          elif method in ('test/barrier','shutdown'): reply(i,result=None)
+          elif method=='exit': break
+        """);
+    try (var server =
+        servers.track(new LiveLanguageServer(List.of("python3", script.toString()), directory))) {
+      var path = Path.of("grade.ae");
+      server.openDocument(path, "grade 1");
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(5),
+          () -> {
+            while (server.elements().isEmpty() || server.checkingDesign()) Thread.sleep(10);
+          });
+      var selected = new java.util.concurrent.atomic.AtomicReference<Object>();
+      var openedFinding = new AtomicReference<Diagnostic>();
+      var inspector =
+          ExtensionUiFixture.edt(() -> {
+            StudioTheme.install(theme);
+            var selection = new ElementSelection();
+            var panel =
+                new ElementInspector(
+                    server,
+                    new SchematicView(),
+                    selection,
+                    new WorkspaceClient(ServeChannel.over(server)),
+                    (edit, done) -> {
+                      throw new AssertionError("Unexpected edit");
+                    },
+                    action -> {});
+            panel.onRecoveryNavigation(openedFinding::set, null, () -> false);
+            panel.onMembers(selected::set);
+            selection.select("grade");
+            return panel;
+          });
+      var openFinding = "inspector.open-blocking-finding";
+      try {
+        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(() -> {
+          assertNotNull(inspector.recoveryUnavailable(openFinding));
+          var members = (ElementInspector.MemberSelection) selected.get();
+          assertFalse(members.readOnly());
+          assertTrue(members.members().retained().stale());
+        });
+        capture(inspector, "element-inspector-findings-" + theme.id() + "-current.png");
+
+        server.request("test/stopBinding", Map.of()).get(5, TimeUnit.SECONDS);
+        server.changeDocument(path, "grade 2 with an error");
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(5),
+            () -> {
+              while (server.checkingDesign()) Thread.sleep(10);
+            });
+        SwingUtilities.invokeAndWait(inspector::refresh);
+        server.request("test/barrier", Map.of()).get(5, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(() -> {
+          assertNull(inspector.recoveryUnavailable(openFinding));
+          inspector.runRecovery(openFinding);
+          assertEquals("grade.ae", openedFinding.get().file());
+          assertEquals("AE1", openedFinding.get().code());
+          assertTrue(((ElementInspector.MemberSelection) selected.get()).readOnly());
+        });
+        capture(inspector, "element-inspector-findings-" + theme.id() + "-older.png");
+      } finally {
+        SwingUtilities.invokeAndWait(inspector::dispose);
+      }
+    }
+  }
+
+  @Test
+  void extensionSelectionFollowsEngineSolveFactsWithoutASecondInspectorLine() throws Exception {
+    var element = new Element("grade", "earthwork", "earthworks", "grade.ae", 0, 2, null);
+    String snapshot = "a".repeat(64);
+    var lsp = fakeLanguageServer(element, null, "grade.ae", List.of(), Optional.of(snapshot));
+    var states = new AtomicReference<>(Map.of("solved", "absent"));
+    var channel =
+        new ServeChannel() {
+          @Override
+          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+            return CompletableFuture.completedFuture(
+                switch (method) {
+                  case "ae/workspace/members" ->
+                      Map.of(
+                          "compile", 1L,
+                          "snapshot", snapshot,
+                          "versions", Map.of(),
+                          "stale", false,
+                          "element",
+                              Map.of(
+                                  "name", "grade", "kind", "earthwork", "component", "earthworks"),
+                          "members", List.of(),
+                          "solved", states.get());
+                  case "ae/workspace/settings" ->
+                      Map.of(
+                          "compile",
+                          1L,
+                          "snapshot",
+                          snapshot,
+                          "versions",
+                          Map.of(),
+                          "stale",
+                          false,
+                          "groups",
+                          List.of());
+                  default -> throw new AssertionError(method);
+                });
+          }
+
+          @Override
+          public boolean notify(String method, Map<String, Object> params, Object key) {
+            throw new AssertionError(method);
+          }
+
+          @Override
+          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+            throw new AssertionError(method);
+          }
+        };
+    var selection = new ElementSelection();
+    var extension = selection.forExtension(lsp);
+    var changes = new ArrayList<Workspace.Selected>();
+    var registration = ExtensionUiFixture.edt(() -> extension.listen(changes::add));
+    var inspector =
+        ExtensionUiFixture.edt(() -> {
+          StudioTheme.install(Theme.DARK);
+          var panel =
+              new ElementInspector(
+                  lsp,
+                  new SchematicView(),
+                  selection,
+                  new WorkspaceClient(channel),
+                  (edit, done) -> {
+                    throw new AssertionError("Unexpected edit");
+                  },
+                  action -> {});
+          selection.select("grade");
+          return panel;
+        });
+    record Expected(String wire, SolveState state) {}
+    try {
+      var expected =
+          List.of(
+              new Expected("absent", SolveState.ABSENT),
+              new Expected("current", SolveState.CURRENT),
+              new Expected("stale", SolveState.STALE),
+              new Expected("invalid", SolveState.INVALID));
+      for (var fact : expected) {
+        SwingUtilities.invokeAndWait(() -> {
+          states.set(Map.of("solved", fact.wire()));
+          inspector.refresh();
+        });
+        SwingUtilities.invokeAndWait(() -> {
+          assertFalse(
+              components(inspector, JTextArea.class)
+                  .anyMatch(c -> "elementSolveState".equals(c.getName())));
+          assertEquals(
+              Map.of("solved", fact.state()), extension.current().elements().getFirst().solved());
+          assertEquals(extension.current(), changes.getLast());
+        });
+      }
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(
+            List.of(
+                Map.of(),
+                Map.of("solved", SolveState.ABSENT),
+                Map.of("solved", SolveState.CURRENT),
+                Map.of("solved", SolveState.STALE),
+                Map.of("solved", SolveState.INVALID)),
+            changes.stream().map(value -> value.elements().getFirst().solved()).toList());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        registration.close();
+        inspector.dispose();
+      });
+    }
+  }
+
+  @Test
+  void solvedFindingGetsAPlainTitleWithoutChangingTheEngineMessage() {
+    String message =
+        "The solved data for grade is stale.\nRun the solver again and accept its new result.";
+    var finding =
+        new org.assemblyengine.studio.findings.Findings.Finding(
+            "grade.ae", "error", "AE3005", "", "stale", message, "grade.ae:1:11", null);
+    assertEquals("Changed since the last solve", FindingCopy.title(finding));
+    assertTrue(FindingCopy.details(finding).contains(message), "Details keeps the exact message");
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void findingRefreshKeepsTheScrollAndADifferentElementStartsAtTheHeader(Theme theme)
+      throws Exception {
+    var first = new Element("crossing", "deck", "fixture.gate", "decks.ae", 0, 20, null);
+    var second = new Element("steep", "deck", "fixture.gate", "decks.ae", 26, 34, null);
+    var finding = new AtomicReference<Diagnostic>();
+    var delegate = fakeLanguageServer(first, null, "decks.ae");
+    var lsp =
+        (LanguageServer)
+            Proxy.newProxyInstance(
+                LanguageServer.class.getClassLoader(),
+                new Class<?>[] {LanguageServer.class},
+                (_, method, args) ->
+                    switch (method.getName()) {
+                      case "elements" -> List.of(first, second);
+                      case "diagnostics" ->
+                          finding.get() == null ? List.of() : List.of(finding.get());
+                      default -> method.invoke(delegate, args);
+                    });
+    var recorded = new RecordedServe(Path.of(System.getProperty("studio.root"), "demo/serve"));
+    var waiting = new AtomicReference<CompletableFuture<Object>>();
+    var channel =
+        new ServeChannel() {
+          @Override
+          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+            var pending = waiting.get();
+            return method.equals("ae/workspace/members") && pending != null
+                ? pending
+                : recorded.request(method, params);
+          }
+
+          @Override
+          public boolean notify(String method, Map<String, Object> params, Object key) {
+            return false;
+          }
+
+          @Override
+          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+            return () -> {};
+          }
+        };
+    var selection = new ElementSelection();
+    var inspector =
+        ExtensionUiFixture.edt(() -> {
+          StudioTheme.install(theme);
+          var panel =
+              new ElementInspector(
+                  lsp,
+                  new SchematicView(),
+                  selection,
+                  new WorkspaceClient(channel),
+                  (edit, done) -> {
+                    throw new AssertionError("Unexpected edit");
+                  },
+                  action -> {});
+          // A long extension report makes scroll preservation independent of how many
+          // optional settings the compact form omits.
+          panel.extensionSection(
+              "counts",
+              "fixture.gate",
+              "Counts",
+              Ui.column(
+                  0,
+                  java.util.stream.IntStream.range(1, 16)
+                      .mapToObj(i -> Ui.label("Section " + i, "text-secondary"))
+                      .toArray(Component[]::new)));
+          selection.select(first.name());
+          return panel;
+        });
+    try {
+      var viewport =
+          ExtensionUiFixture.edt(() -> {
+            inspector.setSize(360, 320);
+            layoutTree(inspector);
+            var view =
+                components(inspector, JScrollPane.class).findFirst().orElseThrow().getViewport();
+            assertTrue(view.getViewSize().height - view.getExtentSize().height >= 80);
+            view.setViewPosition(new Point(0, 80));
+            return view;
+          });
+      var pending = new CompletableFuture<Object>();
+      SwingUtilities.invokeAndWait(() -> {
+        waiting.set(pending);
+        finding.set(
+            new Diagnostic("decks.ae", 0, 5, 13, 1, "AE3005", "crossing", "stale", "Solve again."));
+        inspector.refresh();
+        layoutTree(inspector);
+        assertEquals(new Point(0, 80), viewport.getViewPosition());
+      });
+      var params =
+          Map.<String, Object>of("path", "decks.ae", "start", Map.of("line", 0L, "character", 0L));
+      pending.complete(recorded.request("ae/workspace/members", params).join());
+      SwingUtilities.invokeAndWait(() -> {
+        layoutTree(inspector);
+        assertEquals(new Point(0, 80), viewport.getViewPosition());
+        viewport.setViewPosition(new Point());
+        waiting.set(null);
+        inspector.refresh();
+      });
+      capture(inspector, "element-inspector-finding-scroll-" + theme.id() + ".png");
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(new Point(), viewport.getViewPosition());
+        for (String cause : java.util.Arrays.asList("stale", "absent", "invalid", null)) {
+          finding.set(
+              new Diagnostic(
+                  "decks.ae", 0, 5, 13, 1, "AE3005", "crossing", cause, "Solve finding."));
+          inspector.refresh();
+          assertEquals(
+              !"stale".equals(cause) && !"absent".equals(cause),
+              inspector.firstFinding() != null,
+              "AE3005 cause: " + cause);
+        }
+        viewport.setViewPosition(new Point(0, 80));
+        selection.select(second.name());
+        layoutTree(inspector);
+        assertEquals(new Point(), viewport.getViewPosition());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(inspector::dispose);
+    }
+  }
+
+  private static void capture(ElementInspector inspector, String name) throws Exception {
+    var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+    Files.createDirectories(output);
+    var image = new BufferedImage(360, 320, BufferedImage.TYPE_INT_RGB);
+    SwingUtilities.invokeAndWait(() -> {
+      inspector.setSize(image.getWidth(), image.getHeight());
+      layoutTree(inspector);
+      var graphics = image.createGraphics();
+      inspector.printAll(graphics);
+      graphics.dispose();
+    });
+    ImageIO.write(image, "png", output.resolve(name).toFile());
+  }
+
+  @Test
+  void selectionAndEngineGatesRunTheirFixActions() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var element = new Element("site", "structure", "kernel", "site.ae", 0, 0, null);
+      var delegate = fakeLanguageServer(element, null, "site.ae");
+      var state = new LanguageServer.State[] {LanguageServer.State.READY};
+      var lsp =
+          (LanguageServer)
+              Proxy.newProxyInstance(
+                  getClass().getClassLoader(),
+                  new Class<?>[] {LanguageServer.class},
+                  (proxy, method, args) ->
+                      method.getName().equals("state") ? state[0] : method.invoke(delegate, args));
+      var runs = new java.util.ArrayList<String>();
+      var inspector =
+          new ElementInspector(
+              lsp, new SchematicView(), new ElementSelection(), null, null, runs::add);
+      var fix =
+          components(inspector, javax.swing.JButton.class)
+              .filter(button -> "Go to element…".equals(button.getText()))
+              .findFirst()
+              .orElseThrow();
+      assertTrue(fix.isVisible());
+      assertEquals("Go to element…", fix.getText());
+      fix.doClick();
+      state[0] = LanguageServer.State.UNAVAILABLE;
+      inspector.refresh();
+      assertEquals("Choose engine…", fix.getText());
+      fix.doClick();
+      state[0] = LanguageServer.State.STOPPED;
+      inspector.refresh();
+      assertEquals("Restart engine", fix.getText());
+      fix.doClick();
+      assertEquals(List.of("go.element", "language.choose-engine", "language.restart"), runs);
+      inspector.dispose();
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void engineEmptyStatesOfferTheCorrectAction(Theme theme) throws Exception {
+    var runs = new ArrayList<String>();
+    var trusted = new boolean[] {false};
+    var inspector =
+        ExtensionUiFixture.edt(() -> {
+          StudioTheme.install(theme);
+          var delegate =
+              fakeLanguageServer(
+                  new Element("site", "structure", "kernel", "site.ae", 0, 0, null),
+                  null,
+                  "site.ae");
+          var lsp =
+              (LanguageServer)
+                  Proxy.newProxyInstance(
+                      getClass().getClassLoader(),
+                      new Class<?>[] {LanguageServer.class},
+                      (proxy, method, args) ->
+                          method.getName().equals("state")
+                              ? LanguageServer.State.UNAVAILABLE
+                              : method.invoke(delegate, args));
+          var panel =
+              new ElementInspector(
+                  lsp, new SchematicView(), new ElementSelection(), null, null, runs::add);
+          panel.trustState(() -> trusted[0]);
+          assertTrue(labelTexts(panel).contains("Site not trusted"));
+          assertTrue(
+              labelTexts(panel).stream()
+                  .anyMatch(t -> t.contains("Trust this site before starting its engine.")));
+          var button =
+              components(panel, JButton.class)
+                  .filter(b -> "language.trust".equals(b.getActionCommand()))
+                  .findFirst()
+                  .orElseThrow();
+          assertTrue(button.isVisible());
+          button.doClick(0);
+          return panel;
+        });
+    capture(inspector, "inspector-untrusted-" + theme.id() + ".png");
+    SwingUtilities.invokeAndWait(() -> {
+      trusted[0] = true;
+      inspector.refreshFromLanguage();
+      assertTrue(labelTexts(inspector).contains("No engine chosen"));
+      assertTrue(
+          labelTexts(inspector).stream()
+              .anyMatch(t -> t.contains("Choose an engine to see element details.")));
+      var button =
+          components(inspector, JButton.class)
+              .filter(b -> "language.choose-engine".equals(b.getActionCommand()))
+              .findFirst()
+              .orElseThrow();
+      assertTrue(button.isVisible());
+      button.doClick(0);
+      assertEquals(List.of("language.trust", "language.choose-engine"), runs);
+    });
+    capture(inspector, "inspector-no-engine-" + theme.id() + ".png");
+    SwingUtilities.invokeAndWait(inspector::dispose);
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void elementCountsUseTheSingularUnitForEachSingleCell(Theme theme) throws Exception {
+    var inspector =
+        ExtensionUiFixture.edt(() -> {
+          StudioTheme.install(theme);
+          var element = new Element("grade", "earthwork", "earthworks", "grade.ae", 0, 2, null);
+          var runs =
+              List.of(
+                  new LanguageServer.Run(64, 0, 0, 1, "write", "stone"),
+                  new LanguageServer.Run(64, 0, 1, 1, "clear", "air"),
+                  new LanguageServer.Run(64, 0, 2, 1, "adopt", "stone"));
+          var selection = new ElementSelection();
+          var panel =
+              new ElementInspector(
+                  fakeLanguageServer(element, null, "grade.ae", runs),
+                  new SchematicView(),
+                  selection);
+          selection.select(element.name());
+          return panel;
+        });
+    try {
+      SwingUtilities.invokeAndWait(() ->
+          assertTrue(
+              placementFacts(inspector).contains("Writes 1 cell, clears 1 cell, adopts 1 cell.")));
+      capture(inspector, "element-inspector-counts-" + theme.id() + ".png");
+    } finally {
+      SwingUtilities.invokeAndWait(inspector::dispose);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void warningKeepsPlacementAndUsesTheSharedRepairMessage(Theme theme) throws Exception {
+    var warning =
+        new Diagnostic("grade.ae", 0, 0, 0, 2, "AE5007", "", "sets_no_cells", "Sets no cells.");
+    var actions = new java.util.ArrayList<String>();
+    var inspector =
+        ExtensionUiFixture.edt(() -> {
+          StudioTheme.install(theme);
+          var element = new Element("grade", "earthwork", "earthworks", "grade.ae", 0, 2, null);
+          var selection = new ElementSelection();
+          var panel =
+              new ElementInspector(
+                  fakeLanguageServer(element, warning, "grade.ae"),
+                  new SchematicView(),
+                  selection,
+                  null,
+                  null,
+                  actions::add);
+          selection.select("grade");
+          var finding = org.assemblyengine.studio.findings.Findings.fromDiagnostic(warning);
+          panel.showDesignMessage(
+              new DesignMessagePanel(
+                  new DesignMessage(
+                      DesignMessage.Kind.WARNING,
+                      "grade: " + FindingCopy.title(finding),
+                      FindingCopy.details(finding),
+                      new DesignMessage.Action(
+                          "finding.go-to-setting",
+                          "Go to setting",
+                          () -> actions.add("finding.go-to-setting")))),
+              false);
+          return panel;
+        });
+    try {
+      capture(inspector, "element-inspector-warning-" + theme.id() + ".png");
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(placementFacts(inspector).contains("Writes 0"));
+        assertEquals(warning, inspector.firstFinding());
+        var action =
+            assertInstanceOf(
+                JButton.class, ExtensionUiFixture.named(inspector, "designMessageAction"));
+        assertEquals("Go to setting", action.getText());
+        var center =
+            SwingUtilities.convertPoint(
+                action, action.getWidth() / 2, action.getHeight() / 2, inspector);
+        clickAt(inspector, center);
+        assertEquals(List.of("finding.go-to-setting"), actions);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(inspector::dispose);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void siteSettingsUseTheSamePaneInset(Theme theme) throws Exception {
+    var inspector =
+        ExtensionUiFixture.edt(() -> {
+          StudioTheme.install(theme);
+          var root = Path.of(System.getProperty("studio.root", "."));
+          var workspace = new WorkspaceClient(new RecordedServe(root.resolve("demo/serve")));
+          var element = new Element("grade", "earthwork", "earthworks", "grade.ae", 0, 2, null);
+          var panel =
+              new ElementInspector(
+                  fakeLanguageServer(element, null, "grade.ae"),
+                  new SchematicView(),
+                  new ElementSelection(),
+                  workspace,
+                  null,
+                  action -> {});
+          components(panel, javax.swing.JTabbedPane.class)
+              .findFirst()
+              .orElseThrow()
+              .setSelectedIndex(1);
+          return panel;
+        });
+    try {
+      capture(inspector, "inspector-site-settings-" + theme.id() + ".png");
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(
+            components(inspector, JButton.class)
+                .anyMatch(b -> "Add site setting…".equals(b.getText())));
+        assertTrue(
+            components(inspector, javax.swing.JTextField.class)
+                .anyMatch(f -> "field-clearance".equals(f.getName()) && "3".equals(f.getText())));
+        assertFalse(
+            components(inspector, javax.swing.JTextField.class)
+                .anyMatch(f -> "field-slope".equals(f.getName())));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(inspector::dispose);
+    }
+  }
+
+  @Test
+  void longUntrustedFactsKeepTheirFullTextWithoutPushingTheHeaderToAnotherLine() throws Exception {
+    var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+    Files.createDirectories(output);
+    for (var theme : List.of(Theme.LIGHT, Theme.DARK, Theme.HIGH_CONTRAST)) {
+      var captures = new BufferedImage[2];
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        var elementName = "bridge_" + "very_long_element_name_".repeat(5);
+        var invalidPath = "nested/".repeat(24) + "bad\u0000name.ae";
+        var element =
+            new Element(
+                elementName,
+                "structure",
+                "kernel",
+                invalidPath,
+                0,
+                10,
+                new LanguageServer.Box(0, 0, 0, 2, 3, 4));
+        var conflictText = "element " + elementName + " <html> & literal message";
+        var diagnostic =
+            new Diagnostic(
+                invalidPath, 0, 0, 0, 1, SchematicView.CONFLICT_CODE, "", "", conflictText);
+        var lsp = fakeLanguageServer(element, diagnostic, invalidPath);
+        var selection = new ElementSelection();
+        var panel = new ElementInspector(lsp, new SchematicView(), selection);
+        selection.select(elementName);
+
+        var name = (javax.swing.JLabel) ExtensionUiFixture.named(panel, "inspectorElementName");
+        var source = (javax.swing.JLabel) ExtensionUiFixture.named(panel, "inspectorElementSource");
+        assertTrue(source.getToolTipText().contains(invalidPath));
+        assertEquals(elementName, name.getAccessibleContext().getAccessibleName());
+
+        var widths = List.of(320, 600, 320, 600);
+        int preferredHeight = panel.getPreferredSize().height;
+        for (int index = 0; index < widths.size(); index++) {
+          int width = widths.get(index);
+          panel.setSize(width, 300);
+          layoutTree(panel);
+          assertEquals(
+              preferredHeight,
+              panel.getPreferredSize().height,
+              "detail height stays bounded through repeated resizes");
+          assertTrue(name.getWidth() <= panel.getWidth());
+          assertEquals(name.getY(), source.getY());
+          assertEquals(name.getHeight(), source.getHeight());
+          assertTrue(name.getWidth() > source.getWidth(), "The title has priority over the source");
+          if (index < 2) {
+            captures[index] = new BufferedImage(width, 300, BufferedImage.TYPE_INT_RGB);
+            var graphics = captures[index].createGraphics();
+            panel.printAll(graphics);
+            graphics.dispose();
+          }
+        }
+      });
+      var widths = List.of(320, 600);
+      for (int index = 0; index < widths.size(); index++) {
+        ImageIO.write(
+            captures[index],
+            "png",
+            output
+                .resolve("element-inspector-" + theme.id() + "-" + widths.get(index) + ".png")
+                .toFile());
+      }
+    }
+  }
+
+  @Test
+  void rootAndEmptyPathsHaveReadableFallbacks() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      for (var path : List.of("/", "")) {
+        var element =
+            new Element(
+                "site",
+                "structure",
+                "kernel",
+                path,
+                0,
+                0,
+                new LanguageServer.Box(0, 0, 0, 0, 0, 0));
+        var selection = new ElementSelection();
+        var inspector =
+            new ElementInspector(
+                fakeLanguageServer(element, null, path), new SchematicView(), selection);
+        selection.select("site");
+        var what =
+            components(inspector, javax.swing.JLabel.class)
+                .filter(label -> "inspectorElementSource".equals(label.getName()))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(what.getText().contains("· " + path + ":1"));
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void selectedElementFactsStayReadableAboveAContributedSection(Theme theme) throws Exception {
+    var inspector =
+        ExtensionUiFixture.edt(() -> {
+          StudioTheme.install(theme);
+          var element =
+              new Element(
+                  "sample",
+                  "test_piece",
+                  "fixture.test",
+                  "piece.ae",
+                  0,
+                  7,
+                  new LanguageServer.Box(2, 3, 4, 6, 5, 8));
+          var selection = new ElementSelection();
+          var panel =
+              new ElementInspector(
+                  fakeLanguageServer(element, null, "piece.ae"),
+                  new SchematicView(),
+                  selection,
+                  null,
+                  null,
+                  action -> {});
+          var section =
+              Ui.column(
+                  StudioTheme.px("space-8"),
+                  Ui.label("Sample", "text-primary"),
+                  Ui.label("Fitted elements", "text-secondary"),
+                  Ui.label("Saved solution", "text-secondary"),
+                  Ui.label("Cut: 1 cell", "text-secondary"),
+                  Ui.label("Fill: 1 cell", "text-secondary"));
+          panel.extensionSection("details", "fixture.test", "Test extension details", section);
+          selection.select("sample");
+          return panel;
+        });
+    try {
+      ReviewScreenshotTest.shoot(
+          "extension-inspector-selected", theme, inspector, new java.awt.Dimension(500, 300));
+      ExtensionUiFixture.edt(() -> {
+        var heading =
+            assertInstanceOf(
+                javax.swing.JLabel.class,
+                ExtensionUiFixture.named(inspector, "extension-inspector-heading-details"));
+        String attribution = "From the Test extension";
+        assertEquals("Test extension details", heading.getText());
+        assertEquals(attribution, heading.getToolTipText());
+        assertEquals(attribution, heading.getAccessibleContext().getAccessibleDescription());
+        assertTrue(
+            components(inspector, javax.swing.JLabel.class)
+                .noneMatch(label -> "fixture.test".equals(label.getText())));
+        for (var area : components(inspector, JTextArea.class).toList()) {
+          if (area.getText().isBlank()) continue;
+          assertTrue(
+              area.getVisibleRect().height >= area.getFontMetrics(area.getFont()).getHeight(),
+              area.getText() + " has at least one readable line");
+        }
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        inspector.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void findingWithoutSettingMovesToSourceRatherThanCallingASettingAction() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var element = new Element("grade", "cells", "kernel", "grade.ae", 0, 8, null);
+      var diagnostic = new Diagnostic("grade.ae", 2, 2, 6, 1, "AE1", "", "", "Check the design.");
+      var lsp = fakeLanguageServer(element, diagnostic, "grade.ae");
+      var selection = new ElementSelection();
+      selection.select("grade", Path.of("grade.ae"));
+      var inspector = new ElementInspector(lsp, new SchematicView(), selection);
+      var source = new AtomicReference<Diagnostic>();
+      var messages =
+          new DesignMessages(
+              inspector,
+              panel -> {},
+              lsp,
+              null,
+              selection,
+              (place, action) -> fail(action),
+              name -> List.of(),
+              (span, setting) -> fail("No solve stop"),
+              finding -> source.set(finding.diagnostic()));
+      messages.refresh();
+      var action = (JButton) ExtensionUiFixture.named(inspector, "designMessageAction");
+      assertEquals("Go to source", action.getText());
+      assertEquals("finding.go-to-source", action.getActionCommand());
+      action.doClick(0);
+      assertEquals(diagnostic, source.get());
+      assertEquals(Path.of("grade.ae"), selection.file());
+      inspector.dispose();
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void unaddressedSolveStopNamesAndKeepsTheSelectionAndFramesTheReportedBox(Theme theme)
+      throws Exception {
+    var panel =
+        ExtensionUiFixture.edt(() -> {
+          StudioTheme.install(theme);
+          var element = new Element("grade", "cells", "kernel", "grade.ae", 0, 8, null);
+          var lsp = fakeLanguageServer(element, null, "grade.ae");
+          var selection = new ElementSelection();
+          var file = Path.of("grade.ae");
+          selection.select("grade", file);
+          var inspector = new ElementInspector(lsp, new SchematicView(), selection);
+          var point = new org.assemblyengine.studio.serve.Point(1, 2, 3);
+          var bounds = new Span(point, point);
+          var stop = new JobClient.Stop("raw reason", bounds, Optional.empty());
+          var framed = new AtomicReference<Span>();
+          new DesignMessages(
+                  inspector,
+                  view -> {},
+                  lsp,
+                  null,
+                  selection,
+                  (address, action) -> fail(action),
+                  name -> List.of(new ExtensionJobs.ReportedStop(stop, false, false)),
+                  (span, setting) -> framed.set(span),
+                  finding -> fail("No finding"))
+              .refresh();
+          var headline = (JTextArea) ExtensionUiFixture.named(inspector, "designMessageText");
+          assertTrue(headline.getText().contains("grade"));
+          assertFalse(headline.getText().contains("raw reason"));
+          var action = (JButton) ExtensionUiFixture.named(inspector, "designMessageAction");
+          assertEquals("Show in view", action.getText());
+          action.doClick(0);
+          assertEquals(bounds, framed.get());
+          assertEquals(file, selection.file());
+          return inspector;
+        });
+    capture(panel, "inspector-unaddressed-stop-" + theme.id() + ".png");
+    SwingUtilities.invokeAndWait(() -> {
+      var action = (JButton) ExtensionUiFixture.named(panel, "designMessageAction");
+      assertEquals(action.getSize(), action.getVisibleRect().getSize());
+      assertTrue(action.getWidth() >= action.getPreferredSize().width);
+    });
+    SwingUtilities.invokeAndWait(panel::dispose);
+  }
+
+  @Test
+  void saysWhyThereIsNothingToShow() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var element =
+          new Element(
+              "site",
+              "structure",
+              "kernel",
+              "site.ae",
+              0,
+              0,
+              new LanguageServer.Box(0, 0, 0, 0, 0, 0));
+      var selection = new ElementSelection();
+      var inspector =
+          new ElementInspector(
+              fakeLanguageServer(element, null, "site.ae"), new SchematicView(), selection);
+      assertNull(inspector.shownElement());
+      assertTrue(labelTexts(inspector).contains("No element selected"));
+      assertTrue(
+          components(inspector, javax.swing.JLabel.class)
+              .anyMatch(label ->
+                  "Select an element to see its settings, cells and findings."
+                      .equals(label.getAccessibleContext().getAccessibleName())));
+
+      selection.select("site");
+      assertEquals("site", inspector.shownElement());
+
+      selection.select("gone");
+      assertNull(inspector.shownElement());
+      assertTrue(labelTexts(inspector).contains("Element not found"));
+      assertTrue(
+          components(inspector, javax.swing.JLabel.class)
+              .anyMatch(label ->
+                  "The engine does not list gone."
+                      .equals(label.getAccessibleContext().getAccessibleName())));
+
+      selection.select(null);
+      assertNull(inspector.shownElement());
+      assertTrue(labelTexts(inspector).contains("No element selected"));
+    });
+  }
+
+  @Test
+  void emptyInspectorUsesPreviewWordingBelowTheNativeHeaderInEveryTheme() throws Exception {
+    var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+    Files.createDirectories(output);
+    for (var theme : Theme.values()) {
+      var image = new BufferedImage(320, 500, BufferedImage.TYPE_INT_ARGB);
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        var element =
+            new Element(
+                "site",
+                "structure",
+                "kernel",
+                "site.ae",
+                0,
+                0,
+                new LanguageServer.Box(0, 0, 0, 0, 0, 0));
+        var actionsRun = new java.util.ArrayList<String>();
+        var inspector =
+            new ElementInspector(
+                fakeLanguageServer(element, null, "site.ae"),
+                new SchematicView(),
+                new ElementSelection(),
+                null,
+                null,
+                actionsRun::add);
+        var goToElement =
+            components(inspector, javax.swing.JButton.class)
+                .filter(button -> "Go to element…".equals(button.getText()))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(goToElement.isVisible());
+        goToElement.doClick();
+        assertEquals(List.of("go.element"), actionsRun);
+        inspector.hideTitle();
+        var host = new javax.swing.JPanel(new java.awt.BorderLayout());
+        host.add(
+            org.assemblyengine.studio.ui.Ui.toolHeader("Inspector"), java.awt.BorderLayout.NORTH);
+        host.add(inspector, java.awt.BorderLayout.CENTER);
+        host.setSize(320, 500);
+        layoutTree(host);
+        var reason =
+            components(inspector, javax.swing.JLabel.class)
+                .filter(label ->
+                    "Select an element to see its settings, cells and findings."
+                        .equals(label.getAccessibleContext().getAccessibleName()))
+                .findFirst()
+                .orElseThrow();
+        var insets = reason.getInsets();
+        assertTrue(reason.getWidth() > insets.left + insets.right);
+        assertTrue(
+            reason.getHeight() - insets.top - insets.bottom
+                >= reason.getFontMetrics(reason.getFont()).getHeight());
+        var graphics = image.createGraphics();
+        host.printAll(graphics);
+        graphics.dispose();
+        inspector.dispose();
+      });
+      ImageIO.write(
+          image,
+          "png",
+          output.resolve("element-inspector-empty-native-" + theme.id() + ".png").toFile());
+    }
+  }
+
+  @Test
+  void stopsFollowingTheSelectionWhenDisposed() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var element =
+          new Element(
+              "site",
+              "structure",
+              "kernel",
+              "site.ae",
+              0,
+              0,
+              new LanguageServer.Box(0, 0, 0, 0, 0, 0));
+      var selection = new ElementSelection();
+      var inspector =
+          new ElementInspector(
+              fakeLanguageServer(element, null, "site.ae"), new SchematicView(), selection);
+      inspector.dispose();
+      selection.select("site");
+      assertNull(inspector.shownElement());
+    });
+  }
+
+  public static javax.swing.JComponent earthworkExample(String state) {
+    return earthworkExample(state, new ElementShapes(), new SchematicView(), null);
+  }
+
+  private static ElementInspector earthworkExample(
+      String state,
+      ElementShapes shapes,
+      SchematicView slice,
+      org.assemblyengine.studio.view3d.HandleLayer handles) {
+    var fixture =
+        new org.assemblyengine.studio.forms.EarthworkFixture(
+            state.equals("empty"), state.equals("help") || state.equals("strip-points"));
+    var channel =
+        new ServeChannel() {
+          @Override
+          public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+            return CompletableFuture.completedFuture(
+                switch (method) {
+                  case "ae/workspace/members" -> fixture.reply();
+                  case "ae/workspace/settings" ->
+                      Map.of(
+                          "groups",
+                          List.of(),
+                          "snapshot",
+                          "0".repeat(64),
+                          "compile",
+                          1L,
+                          "versions",
+                          Map.of(),
+                          "stale",
+                          false);
+                  default -> throw new AssertionError(method);
+                });
+          }
+
+          @Override
+          public boolean notify(String method, Map<String, Object> params, Object key) {
+            return false;
+          }
+
+          @Override
+          public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+            return () -> {};
+          }
+        };
+    String path = state.equals("locked") ? ".ae/libraries/earthworks/grade.ae" : "grade.ae";
+    var selected = new ElementSelection();
+    var element = new Element("east_hill", fixture.kind, "earthworks", path, 0, 20, null);
+    var lsp = fakeLanguageServer(element, null, path);
+    if (state.equals("density")) {
+      var delegate = lsp;
+      var berm = new Element("berm", "landform", "earthworks", "berm.ae", 0, 0, null);
+      lsp =
+          (LanguageServer)
+              Proxy.newProxyInstance(
+                  LanguageServer.class.getClassLoader(),
+                  new Class<?>[] {LanguageServer.class},
+                  (proxy, method, args) ->
+                      method.getName().equals("elements")
+                          ? List.of(element, berm)
+                          : method.invoke(delegate, args));
+    }
+    var ref = new AtomicReference<ElementInspector>();
+    var inspector =
+        new ElementInspector(
+            lsp,
+            slice,
+            selected,
+            new WorkspaceClient(channel),
+            (edit, done) -> {
+              throw new AssertionError();
+            },
+            id -> ref.get().runFormAction(id));
+    ref.set(inspector);
+    inspector.presentationProvider(fixture);
+    if (state.equals("override")) fixture.inheritBenchInterval(6);
+    if (!fixture.kind.equals("landform")) {
+      fixture.inheritCutSlope();
+      fixture.padFootprint();
+    }
+    if (state.equals("density")) {
+      fixture.inspectorDensity();
+      fixture.fitLandform("berm");
+    }
+    if (state.equals("strip-points")) fixture.longPointName();
+    boolean stopped = state.equals("strip-stop");
+    inspector.configureGripFocus(() -> null);
+    inspector.extensionSection(
+        "earthworks-form-fixture",
+        "earthworks",
+        "Earthworks",
+        Ui.row(
+            StudioTheme.px("space-6"),
+            Ui.label(
+                stopped ? "Solve stopped" : "Solved", stopped ? "warning-text" : "text-primary"),
+            Ui.small(
+                stopped ? "Last solve: Cut 0 · Fill 20 cells" : "Cut 0",
+                stopped ? "text-secondary" : "earth-cut"),
+            stopped ? Ui.small("", "text-secondary") : Ui.small("Fill 20 cells", "earth-fill"),
+            org.assemblyengine.studio.ui.Buttons.secondary(
+                "Solve", org.assemblyengine.studio.ui.Buttons.Height.COMPACT)),
+        true);
+    inspector.onMembers(reply -> {
+      if (handles != null) {
+        if (reply == null) handles.show(null, null, true);
+        else handles.show(reply.target(), reply.members(), reply.readOnly());
+        return;
+      }
+      if (reply != null) {
+        shapes.rebuild(
+            reply.members(),
+            (m, s) -> s ? fixture.member(m).singularLabel() : fixture.member(m).label());
+        switch (state) {
+          case "strip-none" -> shapes.select(null, inspector);
+          case "strip-pad", "strip-stop" ->
+              shapes.select(new ElementShapes.ShapeId("pads", 0, "box"), inspector);
+          case "strip-override" ->
+              shapes.select(new ElementShapes.ShapeId("cut_slope", -1, null), inspector);
+          default -> {}
+        }
+      }
+    });
+    inspector.configureShapes(
+        shapes,
+        new ShapeDrawing() {
+          public void redraw(ElementShapes.ShapeId id) {
+            throw new AssertionError();
+          }
+
+          public void add(String member) {
+            throw new AssertionError();
+          }
+
+          public String pickReason(ElementShapes.ShapeId id) {
+            return null;
+          }
+
+          public String addReason(String member) {
+            return null;
+          }
+
+          public void pickLevel(ElementShapes.LevelId id) {
+            throw new AssertionError();
+          }
+
+          public String pickLevelReason(ElementShapes.LevelId id) {
+            return null;
+          }
+
+          public void changeHeight(ElementShapes.ShapeId id) {}
+
+          public String changeHeightReason(ElementShapes.ShapeId id) {
+            return null;
+          }
+
+          public void addPoint(ElementShapes.ShapeId id) {}
+
+          public String addPointReason(ElementShapes.ShapeId id) {
+            return null;
+          }
+        });
+    selected.select("east_hill");
+    if (state.equals("strip-stop")) {
+      inspector.showDesignMessage(
+          new DesignMessagePanel(
+              new DesignMessage(
+                  DesignMessage.Kind.STOP,
+                  "Pad 1 is above the ground the area can reach.",
+                  "collision: minimum Y -59 exceeds maximum Y -61",
+                  new DesignMessage.Action(
+                      "inspector.pickLevel",
+                      "Pick pad level",
+                      () ->
+                          inspector.runAddressAction(
+                              new ElementShapes.ShapeId("pads", 0, "level"),
+                              "inspector.pickLevel")))),
+          true);
+    }
+    inspector.hideTitle();
+    return inspector;
+  }
+
+  @Test
+  void realOutsideAreasStopDoesNotOfferACollectionAsARepair() throws Exception {
+    // Captured from ae solve grade on the Earthworks fixture with Area 1 min Y at -61.
+    var event =
+        org.assemblyengine.studio.json.Json.object(
+            org.assemblyengine.studio.json.Json.parse(
+                """
+                {"event":"refused","findings":[{"cause":"stopped","code":"AE8026","message":"The solve for grade cannot finish: stopped.","name":"grade"}],"result":{"edit":null,"files":[],"job":"4178d9d1080467903c67a299dc657b3a497b94f10ecbd9f6d352cf5a1c47afed","outcome":"stopped","refused":null,"report":{"stops":[{"box":{"max":[5,-63,5],"min":[5,-63,5]},"reason":"The terrain change is outside Areas.","subject":{"element":"grade","member":"areas"}}],"summary":"The terrain change is outside Areas."}}}
+                """));
+    // CLI writes refused:null; the serve result omits that optional field.
+    var wireResult = org.assemblyengine.studio.json.Json.object(event.get("result"));
+    wireResult.remove("refused");
+    var channel =
+        (ServeChannel)
+            Proxy.newProxyInstance(
+                ServeChannel.class.getClassLoader(),
+                new Class<?>[] {ServeChannel.class},
+                (proxy, method, args) -> CompletableFuture.completedFuture(wireResult));
+    var result =
+        new JobClient(channel)
+            .result("4178d9d1080467903c67a299dc657b3a497b94f10ecbd9f6d352cf5a1c47afed")
+            .get(5, TimeUnit.SECONDS);
+    var areas =
+        new Member("areas", MemberType.RECORDS, false, List.of(), List.of(), Optional.empty());
+    var members =
+        new WorkspaceClient.Members(
+            null,
+            new WorkspaceClient.ElementRef("grade", "earthwork", "earthworks"),
+            List.of(areas),
+            Map.of(),
+            Map.of(),
+            List.of());
+    var stop = result.report().stops().getFirst();
+    assertEquals("The terrain change is outside Areas.", stop.reason());
+    assertEquals("areas", stop.subject().orElseThrow().member());
+    assertNull(DesignMessages.stopAddress("grade", members, stop).part());
+  }
+
+  @Test
+  void realAreaFloorStopGoesToTheAddressedBox() throws Exception {
+    assertRealStopGoesToAreaBox(
+        """
+        {"event":"refused","findings":[{"cause":"stopped","code":"AE8026","message":"The solve for grade cannot finish: stopped.","name":"grade"}],"result":{"edit":null,"files":[],"job":"f6bef98ea1c393431e1d89eb9472d704ed42d97e3c259be601b53fe0ddcb82fb","outcome":"stopped","refused":null,"report":{"stops":[{"box":{"max":[5,-63,5],"min":[5,-63,5]},"reason":"The terrain change at Y -63 is below Area 1, which starts at Y -61.","subject":{"element":"grade","field":"box","member":"areas","row":0}}],"summary":"The terrain change at Y -63 is below Area 1, which starts at Y -61."}}}
+        """,
+        "f6bef98ea1c393431e1d89eb9472d704ed42d97e3c259be601b53fe0ddcb82fb");
+  }
+
+  @Test
+  void realRetiredWriteBelowTheAreaFloorGoesToTheAddressedBox() throws Exception {
+    // Captured from ae solve grade on the fixture after Pad 1 moved to X 4 at the ground level -61
+    // and Area 1's min Y rose to -61. The new solution writes nothing, so the stop comes from
+    // restoring the saved solution's writes at Y -63, the other way a solve refuses a write.
+    assertRealStopGoesToAreaBox(
+        """
+        {"event":"refused","findings":[{"cause":"stopped","code":"AE8026","message":"The solve for grade cannot finish: stopped.","name":"grade"}],"result":{"edit":null,"files":[],"job":"6983052e4addd2eaadb88bdf67dfca6c79b961417a0da22adceb91c0da623fce","outcome":"stopped","refused":null,"report":{"stops":[{"box":{"max":[5,-63,5],"min":[5,-63,5]},"reason":"The terrain change at Y -63 is below Area 1, which starts at Y -61. Details: history write outside areas or inside keep/protection.","subject":{"element":"grade","field":"box","member":"areas","row":0}}],"summary":"The terrain change at Y -63 is below Area 1, which starts at Y -61. Details: history write outside areas or inside keep/protection."}}}
+        """,
+        "6983052e4addd2eaadb88bdf67dfca6c79b961417a0da22adceb91c0da623fce");
+  }
+
+  private static void assertRealStopGoesToAreaBox(String cliEvent, String job) throws Exception {
+    var event =
+        org.assemblyengine.studio.json.Json.object(
+            org.assemblyengine.studio.json.Json.parse(cliEvent));
+    var wireResult = org.assemblyengine.studio.json.Json.object(event.get("result"));
+    wireResult.remove("refused");
+    var channel =
+        (ServeChannel)
+            Proxy.newProxyInstance(
+                ServeChannel.class.getClassLoader(),
+                new Class<?>[] {ServeChannel.class},
+                (proxy, method, args) -> CompletableFuture.completedFuture(wireResult));
+    var stop =
+        new JobClient(channel).result(job).get(5, TimeUnit.SECONDS).report().stops().getFirst();
+    assertEquals(
+        "The terrain change at Y -63 is below Area 1, which starts at Y -61.",
+        JobReport.stopSummary("Area 1", stop, true));
+    var box =
+        new MemberValue.BoxValue(
+            new Span(
+                new org.assemblyengine.studio.serve.Point(4, -61, 4),
+                new org.assemblyengine.studio.serve.Point(10, -56, 10)));
+    var areas =
+        new Member(
+            "areas",
+            MemberType.RECORDS,
+            false,
+            List.of(),
+            List.of(new Member.Field("box", MemberType.BOX, true, List.of())),
+            Optional.of(
+                new Member.Written(
+                    new MemberValue.RecordsValue(List.of(Map.of("box", box))), null)));
+    var members =
+        new WorkspaceClient.Members(
+            null,
+            new WorkspaceClient.ElementRef("grade", "earthwork", "earthworks"),
+            List.of(areas),
+            Map.of(),
+            Map.of(),
+            List.of());
+    var address = DesignMessages.stopAddress("grade", members, stop);
+    assertEquals(new ElementShapes.ShapeId("areas", 0, "box"), address.part());
+    var selected = new AtomicReference<org.assemblyengine.studio.shapes.DesignAddress>();
+    var actionId = new AtomicReference<String>();
+    var messages =
+        new DesignMessages(
+            null,
+            null,
+            null,
+            null,
+            null,
+            (target, id) -> {
+              selected.set(target);
+              actionId.set(id);
+            },
+            null,
+            null,
+            null);
+    var repair = messages.repair(members, address);
+    assertEquals("Go to setting", repair.label());
+    repair.run().run();
+    assertEquals(address, selected.get());
+    assertEquals(DesignMessages.GO_TO_SETTING, actionId.get());
+  }
+
+  @Test
+  void stopAddressedToAFitsRowNamesTheReferencedElement() {
+    var fits =
+        new Member(
+            "fits",
+            MemberType.ELEMENTS,
+            false,
+            List.of(),
+            List.of(),
+            Optional.of(
+                new Member.Written(
+                    new MemberValue.ElementsValue(List.of("berm", "bern", "")), null)));
+    var reply =
+        new WorkspaceClient.Members(
+            null,
+            new WorkspaceClient.ElementRef("grade", "earthwork", "earthworks"),
+            List.of(fits),
+            Map.of(),
+            Map.of(),
+            List.of());
+    var point = new org.assemblyengine.studio.serve.Point(4, -61, 6);
+    var rowNames = List.of("berm", "bern (no such element)", "Fit 3");
+    for (int row = 0; row < rowNames.size(); row++) {
+      var stop =
+          new JobClient.Stop(
+              "The connection leaves the work area.",
+              new Span(point, point),
+              Optional.of(
+                  new Jobs.Subject("grade", "fits", OptionalInt.of(row), Optional.empty())));
+      var address = DesignMessages.stopAddress("grade", reply, stop);
+      assertEquals(new ElementShapes.ShapeId("fits", row, null), address.part());
+      String name = MemberNames.address(reply, address.part(), "berm"::equals);
+      assertEquals(rowNames.get(row), name);
+      assertEquals(name + " could not be solved here.", JobReport.stopSummary(name, stop, false));
+    }
+  }
+
+  @Test
+  void realMouseHitsOnRowChildrenKeepTheirGripsAcrossSliceAndMemberRefresh() throws Exception {
+    var shapes = new ElementShapes();
+    var preview =
+        ExtensionUiFixture.edt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return new org.assemblyengine.studio.view3d.View3dPane(
+              new org.assemblyengine.studio.view3d.SwitchingScene(null), s -> {});
+        });
+    var handles =
+        ExtensionUiFixture.edt(() ->
+            new org.assemblyengine.studio.view3d.HandleLayer(
+                preview, shapes, p -> "", (n, v, g, d) -> fail()));
+    var inspector =
+        ExtensionUiFixture.edt(
+            () -> earthworkExample("summary", shapes, preview.sliceView(), handles));
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        inspector.setSize(420, 400);
+        layoutTree(inspector);
+        var area = new ElementShapes.ShapeId("areas", 0, "box");
+        var pad = new ElementShapes.ShapeId("pads", 0, "box");
+        var row = (javax.swing.JPanel) ExtensionUiFixture.named(inspector, "shape-areas-0-box");
+        var name = ExtensionUiFixture.named(row, "shape-summary-name");
+        var size =
+            components(row, javax.swing.JLabel.class)
+                .filter(l -> "7×9×7".equals(l.getText()))
+                .findFirst()
+                .orElseThrow();
+        var start =
+            components(row, javax.swing.JLabel.class)
+                .filter(l -> l.getText().startsWith("from "))
+                .findFirst()
+                .orElseThrow();
+        for (var point :
+            List.of(
+                SwingUtilities.convertPoint(
+                    name, name.getWidth() / 2, name.getHeight() / 2, inspector),
+                SwingUtilities.convertPoint(
+                    name, name.getWidth() / 2, name.getHeight() - 2, inspector),
+                SwingUtilities.convertPoint(
+                    size, size.getWidth() / 2, size.getHeight() / 2, inspector),
+                SwingUtilities.convertPoint(
+                    start, start.getWidth() / 2, start.getHeight() / 2, inspector),
+                SwingUtilities.convertPoint(
+                    row, row.getWidth() - 1, name.getHeight() / 2, inspector))) {
+          shapes.select(pad, preview);
+          clickAt(inspector, point);
+          assertEquals(Optional.of(area), shapes.current(), "Hit at " + point);
+          assertNotNull(ExtensionUiFixture.named(row, "Area 1 Max X"));
+        }
+        var expanded = ExtensionUiFixture.named(inspector, "shape-areas-0-box");
+        assertTrue(expanded.isFocusable());
+        java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+            .redispatchEvent(
+                expanded,
+                new java.awt.event.FocusEvent(expanded, java.awt.event.FocusEvent.FOCUS_GAINED));
+        assertEquals(Optional.of(area), shapes.current());
+        preview.setMode(org.assemblyengine.studio.view3d.ViewMode.PLAN);
+        preview.sliceView().setLayerY(-62);
+        inspector.refresh();
+        assertEquals(
+            "Focus a grip in the preview first.",
+            handles.unavailableReason("handles.next"),
+            "The current shape still has grips during a same-source refresh");
+        var hint = (JTextArea) ExtensionUiFixture.named(preview, "previewGripHint");
+        assertTrue(hint.isVisible(), "The floating hint is still available for the current shape");
+      });
+      SwingUtilities.invokeAndWait(() ->
+          assertEquals(
+              "Focus a grip in the preview first.", handles.unavailableReason("handles.next")));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        inspector.dispose();
+        preview.close();
+      });
+    }
+  }
+
+  private static void clickAt(Container root, java.awt.Point point) {
+    var hit = SwingUtilities.getDeepestComponentAt(root, point.x, point.y);
+    assertNotNull(hit);
+    var local = SwingUtilities.convertPoint(root, point, hit);
+    for (int type :
+        List.of(
+            java.awt.event.MouseEvent.MOUSE_PRESSED,
+            java.awt.event.MouseEvent.MOUSE_RELEASED,
+            java.awt.event.MouseEvent.MOUSE_CLICKED)) {
+      hit.dispatchEvent(
+          new java.awt.event.MouseEvent(
+              hit,
+              type,
+              System.currentTimeMillis(),
+              type == java.awt.event.MouseEvent.MOUSE_PRESSED
+                  ? java.awt.event.MouseEvent.BUTTON1_DOWN_MASK
+                  : 0,
+              local.x,
+              local.y,
+              1,
+              false,
+              java.awt.event.MouseEvent.BUTTON1));
+    }
+  }
+
+  private static String placementFacts(ElementInspector inspector) {
+    var title = ExtensionUiFixture.named(inspector, "inspectorElementName");
+    return title.getAccessibleContext().getAccessibleDescription();
+  }
+
+  private static List<String> labelTexts(Component component) {
+    return components(component, javax.swing.JLabel.class)
+        .map(javax.swing.JLabel::getText)
+        .toList();
+  }
+
+  private static LanguageServer fakeLanguageServer(
+      Element element, Diagnostic diagnostic, String versionedPath) {
+    return fakeLanguageServer(element, diagnostic, versionedPath, List.of());
+  }
+
+  private static LanguageServer fakeLanguageServer(
+      Element element, Diagnostic diagnostic, String versionedPath, List<LanguageServer.Run> runs) {
+    return fakeLanguageServer(element, diagnostic, versionedPath, runs, Optional.empty());
+  }
+
+  private static LanguageServer fakeLanguageServer(
+      Element element,
+      Diagnostic diagnostic,
+      String versionedPath,
+      List<LanguageServer.Run> runs,
+      Optional<String> snapshot) {
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) ->
+                switch (method.getName()) {
+                  case "state" -> LanguageServer.State.READY;
+                  case "elementsSnapshot" -> snapshot;
+                  case "connectionGeneration", "designCheckRevision" -> 0L;
+                  case "fileVersions" -> Map.of(versionedPath, 1);
+                  case "checkingDesign" -> false;
+                  case "elements" -> List.of(element);
+                  case "components" ->
+                      List.of(new LanguageServer.Component("kernel", "1.0", "kernel"));
+                  case "elementCells" ->
+                      Optional.of(new ElementCells(element.name(), Map.of(versionedPath, 1), runs));
+                  case "diagnostics" -> diagnostic == null ? List.of() : List.of(diagnostic);
+                  case "toString" -> "test language server";
+                  default -> throw new AssertionError("Unexpected language server call: " + method);
+                });
+  }
+
+  private static <T extends Component> Stream<T> components(Component component, Class<T> type) {
+    var self = type.isInstance(component) ? Stream.of(type.cast(component)) : Stream.<T>empty();
+    if (component instanceof Container container) {
+      return Stream.concat(
+          self, Stream.of(container.getComponents()).flatMap(child -> components(child, type)));
+    }
+    return self;
+  }
+
+  private static void layoutTree(Container parent) {
+    parent.doLayout();
+    for (var child : parent.getComponents()) {
+      if (child instanceof Container container) {
+        layoutTree(container);
+      }
+    }
+  }
+}

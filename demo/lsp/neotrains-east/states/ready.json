@@ -1,0 +1,19 @@
+{
+  "comment": "The language server running and the site bound. Diagnostics are textDocument/publishDiagnostics params per #388: the AE code, the catalog message verbatim, the finding's own place in data.",
+  "files": [
+    { "uri": "plots/east.ae", "version": 17, "diagnostics": [
+      { "range": { "start": { "line": 6, "character": 5 }, "end": { "line": 6, "character": 18 } },
+        "severity": 1, "code": "AE3004", "source": "ae",
+        "message": "The element east_approach and another element set one cell, and they conflict: structure.",
+        "data": { "name": "compose.conflict", "cause": "structure", "line": 7, "column": 6 } } ] },
+    { "uri": "plots/yard.ae", "version": 4, "diagnostics": [
+      { "range": { "start": { "line": 6, "character": 6 }, "end": { "line": 6, "character": 21 } },
+        "severity": 1, "code": "AE4090", "source": "ae",
+        "message": "The cells of fence_rent_line leave a component of blocks with no support.",
+        "data": { "name": "physical.unsupported_component", "cause": "newly_floating", "line": 7, "column": 7,
+          "cells": [[92, 65, -42], [93, 65, -42], [94, 65, -42], [95, 65, -42], [96, 65, -42], [97, 65, -42], [98, 65, -42], [99, 65, -42], [100, 65, -42], [101, 65, -42], [102, 65, -42], [103, 65, -42], [104, 65, -42], [105, 65, -42], [106, 65, -42], [107, 65, -42]], "cellsOmitted": 40 } } ] }
+  ],
+  "plan": { "id": "p-6078b9ce6df0ac89", "stale": true, "findings": [
+    { "code": "AE7001", "name": "render.view", "cause": "no_cells", "severity": "warning",
+      "message": "The view iso cannot be rendered: no_cells.", "place": "p-004b639a" } ] }
+}

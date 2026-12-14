@@ -1,0 +1,117 @@
+package org.assemblyengine.studio.actions;
+
+import java.util.List;
+
+/// What a window offers the menus and the palette: running an action and naming its command.
+///
+/// A window implements this so [MenuBars] can build its menus without knowing what the window does
+/// with each action id.
+public interface ActionContext {
+  /// Runs the action with this id, which is a key of [Actions].
+  void run(String id);
+
+  /// The `ae` command line an action would run in this window, or null when the action runs no
+  /// command.
+  String commandLine(String id);
+
+  /// Shows a line in the status bar, or clears it when null.
+  void status(String text);
+
+  /// Why this action is unavailable in the current window, or null when it is available.
+  default String unavailableReason(String id) {
+    return null;
+  }
+
+  default String actionName(StudioAction action) {
+    return action.name();
+  }
+
+  /// Names the action in Find action when the shared button label needs its target spelled out.
+  default String paletteActionName(StudioAction action) {
+    return actionName(action);
+  }
+
+  default boolean isActionSelected(String id) {
+    return false;
+  }
+
+  /// Whether the close-tab shortcut must stay with the tab, even during a file operation.
+  default boolean hasOpenTab() {
+    return false;
+  }
+
+  /// The window to use when the active window does not belong to this context.
+  default java.awt.Window actionWindow() {
+    return null;
+  }
+
+  /// Whether a focused text control is temporarily locked by a workspace operation.
+  default boolean isTextEditLocked(java.awt.Component focused) {
+    return false;
+  }
+
+  /// Whether Undo and Redo act on the site's last design edit at this focus.
+  default boolean designUndoAt(java.awt.Component focused) {
+    return false;
+  }
+
+  /// Names the next focused history step, if any, for the Edit menu.
+  default String historyActionName(boolean redo, java.awt.Component focused) {
+    return redo ? "Redo" : "Undo";
+  }
+
+  /// Ordered actions for the current site's toolbar, independent of the selected plan row.
+  default List<String> toolbarCommands() {
+    return List.of();
+  }
+
+  /// Why a command that would be the toolbar's next step is waiting, or null when it is not. The
+  /// toolbar keeps such a command in place, disabled, with this as its reason: a step that left and
+  /// came back each time the engine restarts would make the toolbar flicker, and at times leave it
+  /// empty.
+  default String toolbarWaitReason(String id) {
+    return null;
+  }
+
+  default boolean primaryCommand(String id) {
+    return !id.equals("plan.render") && toolbarCommands().contains(id);
+  }
+
+  default void runToolbarCommand(String id) {
+    run(id);
+  }
+
+  /// Calls the listener whenever something other than the user's own command may have changed what
+  /// is available, such as a pane maximized from its header. A menu bar reads availability when a
+  /// menu opens, so it listens here to keep the keys of its items alive in between.
+  ///
+  /// @return what stops the listening
+  default Runnable onAvailabilityChanged(Runnable listener) {
+    return () -> {};
+  }
+
+  /// The actions this window adds on top of [Actions]. A window that has a layer answers `run` and
+  /// `unavailableReason` for its ids too. A context with no window of its own has an empty, closed
+  /// layer.
+  default SiteActions siteActions() {
+    return SiteActions.NONE;
+  }
+
+  /// Whether this window runs on demo fixtures, which adds the Demo menu.
+  default boolean demo() {
+    return false;
+  }
+
+  /// The ids of the actions that show a pane, in the order the View menu lists them. A window with
+  /// a pane registry answers from it.
+  default List<String> viewPaneActions() {
+    return List.of(
+        "view.site",
+        "view.inspector",
+        "view.review",
+        "view.plan",
+        "view.agent",
+        "view.annotations",
+        "view.3d");
+  }
+}

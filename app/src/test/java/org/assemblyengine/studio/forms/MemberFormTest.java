@@ -1,0 +1,1111 @@
+package org.assemblyengine.studio.forms;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.event.FocusEvent;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.AbstractButton;
+import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.demo.RecordedServe;
+import org.assemblyengine.studio.serve.Member;
+import org.assemblyengine.studio.serve.MemberType;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.shapes.ElementShapes;
+import org.assemblyengine.studio.shapes.ShapeDrawing;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.kit.DescribedMenu;
+import org.assemblyengine.studio.ui.kit.FormRow;
+import org.assemblyengine.studio.ui.kit.SegmentedChoice;
+import org.junit.jupiter.api.Test;
+
+class MemberFormTest {
+  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+
+  private static WorkspaceClient extension() {
+    return new WorkspaceClient(
+        new RecordedServe(ROOT.resolve("fixtures/test-extension/recordings")));
+  }
+
+  private static List<Member> members() {
+    return extension().members("piece.ae", new WorkspaceEdit.Position(0, 0)).join().members();
+  }
+
+  @Test
+  void elementFormsShowDescriptionsForMembersAndRecordFields() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fixture = new EarthworkFixture(false);
+      var form =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (name, value, current, done) -> fail("No edit expected"),
+              id -> fail("No action expected"),
+              fixture,
+              null,
+              null);
+      assertNotNull(prose(form, "Rise for each block of run when cutting."));
+      assertNotNull(prose(form, "Flat ground at a fixed level."));
+      var levelDescription = prose(form, "Elevation of the finished pad.");
+      assertNotNull(levelDescription);
+      var pad = named(form, "shape-pads-0-box", javax.swing.JComponent.class);
+      assertNotNull(pad);
+      assertFalse(SwingUtilities.isDescendingFrom(levelDescription, pad));
+      form.dispose();
+    });
+  }
+
+  @Test
+  void writtenReplantingOffersTheResetDeclaredByItsSchema() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var written = new MemberValue.TextValue("none");
+      var member =
+          new Member(
+              "replant",
+              MemberType.CHOICE,
+              false,
+              List.of("match", "none"),
+              List.of(),
+              Optional.of(EarthworkFixture.written(written)));
+      var element =
+          new MemberForm(
+              List.of(member),
+              List.of(),
+              null,
+              (name, value, current, done) -> fail("No edit expected"),
+              action -> fail("No action expected"));
+      assertEquals("Remove", named(element, "remove-replant--1", JButton.class).getText());
+      var site =
+          MemberForm.siteSettings(
+              List.of(member),
+              List.of(),
+              null,
+              (name, value, current, done) -> fail("No edit expected"),
+              action -> fail("No action expected"),
+              ignored ->
+                  new MemberPresentation(
+                      "Replanting",
+                      Optional.empty(),
+                      Optional.empty(),
+                      Optional.empty(),
+                      Optional.of(new MemberValue.TextValue("match")),
+                      Optional.empty(),
+                      Optional.empty(),
+                      Optional.empty(),
+                      List.of(),
+                      Map.of(),
+                      Optional.empty(),
+                      Optional.empty(),
+                      Optional.empty()),
+              Map.of(
+                  "replant",
+                  new WorkspaceClient.SettingValue(
+                      Optional.of(written), WorkspaceClient.ValueSource.WRITTEN)),
+              List.of(),
+              null);
+      assertEquals("Use default", named(site, "remove-replant--1", JButton.class).getText());
+      element.dispose();
+      site.dispose();
+    });
+  }
+
+  @Test
+  void anInheritedOverrideCanBeResetToTheSiteValue() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fixture = new EarthworkFixture(false);
+      fixture.inheritBenchInterval(6);
+      var formRef = new AtomicReference<MemberForm>();
+      var edits = new ArrayList<Optional<MemberValue>>();
+      var form =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (member, value, current, done) -> {
+                assertEquals("bench_every", member);
+                edits.add(value);
+                done.accept(MemberForm.Submission.APPLIED);
+              },
+              id -> formRef.get().runAction(id),
+              fixture,
+              null,
+              null);
+      formRef.set(form);
+      var field = named(form, "field-bench_every", JTextField.class);
+      var source =
+          named(
+              form,
+              "source-bench_every--1-null",
+              org.assemblyengine.studio.ui.kit.ValueSource.class);
+      assertEquals(org.assemblyengine.studio.ui.kit.ValueSource.Source.SITE, source.source());
+      assertEquals("6", field.getText());
+      field.setText("8");
+      field.postActionEvent();
+      assertEquals(List.of(Optional.of(new MemberValue.IntegerValue(8))), edits);
+      source =
+          named(
+              form,
+              "source-bench_every--1-null",
+              org.assemblyengine.studio.ui.kit.ValueSource.class);
+      assertEquals(org.assemblyengine.studio.ui.kit.ValueSource.Source.HERE, source.source());
+      var reset =
+          java.util.Arrays.stream(source.getComponents())
+              .filter(JButton.class::isInstance)
+              .map(JButton.class::cast)
+              .findFirst()
+              .orElseThrow();
+      reset.doClick(0);
+      assertEquals(Optional.empty(), edits.getLast());
+      source =
+          named(
+              form,
+              "source-bench_every--1-null",
+              org.assemblyengine.studio.ui.kit.ValueSource.class);
+      assertEquals(org.assemblyengine.studio.ui.kit.ValueSource.Source.SITE, source.source());
+      assertEquals("6", named(form, "field-bench_every", JTextField.class).getText());
+      form.dispose();
+    });
+  }
+
+  @Test
+  void onlyWrittenMembersRenderAndThePickerFiltersAddsAndFocusesTheDefault() throws Exception {
+    var edits = new ArrayList<Optional<MemberValue>>();
+    var ref = new AtomicReference<MemberForm>();
+    var focus = new AtomicReference<javax.swing.JComponent>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fixture = new EarthworkFixture(false);
+      var form =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (name, value, current, done) -> {
+                assertEquals("bench_width", name);
+                edits.add(value);
+                done.accept(MemberForm.Submission.APPLIED);
+              },
+              id -> ref.get().runAction(id),
+              fixture,
+              null,
+              null,
+              focus::set);
+      ref.set(form);
+      assertNull(named(form, "field-bench_width", JTextField.class));
+      assertFalse(labels(form).contains("Other"));
+      assertTrue(labels(form).contains("Where"));
+      named(form, "addSetting", JButton.class).doClick();
+      var search = named(form, "settingSearch", JTextField.class);
+      assertSame(search, focus.get());
+      search.setText("flat step");
+      var list = named(form, "unsetSettings", javax.swing.JList.class);
+      assertEquals(2, list.getModel().getSize());
+      search.getActionMap().get("DOWN").actionPerformed(null);
+      assertEquals(1, list.getSelectedIndex());
+      search.getActionMap().get("UP").actionPerformed(null);
+      search.getActionMap().get("ENTER").actionPerformed(null);
+      assertEquals(List.of(Optional.of(new MemberValue.IntegerValue(2))), edits);
+      var field = named(form, "field-bench_width", JTextField.class);
+      assertEquals("2", field.getText());
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var form = ref.get();
+      var field = named(form, "field-bench_width", JTextField.class);
+      assertSame(field, focus.get());
+      assertEquals("2", field.getText());
+      field.setText("21");
+      field.postActionEvent();
+      assertEquals("21", field.getText());
+      var number = (org.assemblyengine.studio.ui.kit.NumberField) field.getParent();
+      assertEquals("Enter a value from 0 to 20.", number.invalidMessage());
+      field.setText("-1");
+      field.postActionEvent();
+      assertEquals("Enter a value from 0 to 20.", number.invalidMessage());
+      assertEquals(1, edits.size());
+      for (var l : field.getFocusListeners())
+        l.focusGained(new FocusEvent(field, FocusEvent.FOCUS_GAINED));
+      assertTrue(named(form, "settingHelp", JLabel.class).getText().contains("Default 2 blocks."));
+      named(form, "remove-bench_width--1", JButton.class).doClick();
+      assertEquals(Optional.empty(), edits.getLast());
+      assertNull(named(form, "field-bench_width", JTextField.class));
+      named(form, "addSetting", JButton.class).doClick();
+      named(form, "settingSearch", JTextField.class)
+          .getActionMap()
+          .get("ESCAPE")
+          .actionPerformed(null);
+      assertNull(named(form, "settingSearch", JTextField.class));
+    });
+  }
+
+  @Test
+  void exactNumberSpellingAndRefusalsStayBesideTheField() throws Exception {
+    var fixture = members();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var sent = new AtomicReference<MemberValue>();
+      var form =
+          new MemberForm(
+              fixture,
+              List.of(),
+              null,
+              (name, value, current, done) -> {
+                assertEquals("grade", name);
+                sent.set(value.orElseThrow());
+                done.accept(new MemberForm.Submission(false, "Invalid value"));
+              },
+              id -> fail());
+      var grade = named(form, "field-grade", JTextField.class);
+      grade.setText("2/12");
+      grade.postActionEvent();
+      assertEquals(new MemberValue.NumberValue("2/12"), sent.get());
+      assertEquals("2/12", grade.getText(), "Studio never computes or canonicalizes exact numbers");
+      assertEquals(
+          "Invalid value", named(form, "refusal-grade", javax.swing.JTextArea.class).getText());
+      assertTrue(named(form, "refusal-grade", javax.swing.JTextArea.class).isVisible());
+      assertFalse(named(form, "refusal-mode", javax.swing.JTextArea.class).isVisible());
+    });
+  }
+
+  @Test
+  void numericPresentationKeepsFractionSpellingAndChecksBothLimitsExactly() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var presentation =
+          new MemberPresentation(
+              "Slope",
+              Optional.empty(),
+              Optional.empty(),
+              Optional.empty(),
+              Optional.of(new MemberValue.NumberValue("3/2")),
+              Optional.empty(),
+              Optional.of(new MemberValue.NumberValue("1/3")),
+              Optional.of(new MemberValue.NumberValue("3/2")),
+              List.of(),
+              Map.of(),
+              Optional.empty(),
+              Optional.empty(),
+              Optional.empty());
+      var edits = new ArrayList<MemberValue>();
+      var member =
+          new Member(
+              "slope",
+              MemberType.NUMBER,
+              false,
+              List.of(),
+              List.of(),
+              Optional.of(EarthworkFixture.written(new MemberValue.NumberValue("3/2"))));
+      var form =
+          new MemberForm(
+              List.of(member),
+              List.of(),
+              null,
+              (name, value, current, done) -> {
+                edits.add(value.orElseThrow());
+                done.accept(MemberForm.Submission.APPLIED);
+              },
+              id -> fail(),
+              ignored -> presentation,
+              null,
+              null);
+      var field = named(form, "field-slope", JTextField.class);
+      var number = (org.assemblyengine.studio.ui.kit.NumberField) field.getParent();
+      assertEquals("3/2", field.getText());
+      assertEquals("Default 3/2.", presentation.help());
+      for (String input :
+          List.of("3002399751580330/9007199254740991", "4503599627370497/3002399751580331")) {
+        field.setText(input);
+        field.postActionEvent();
+        assertNotNull(number.invalidMessage());
+      }
+      for (String input : List.of("1/3", "1.5")) {
+        field.setText(input);
+        field.postActionEvent();
+      }
+      assertEquals(
+          List.of(new MemberValue.NumberValue("1/3"), new MemberValue.NumberValue("1.5")), edits);
+      form.dispose();
+    });
+  }
+
+  @Test
+  void extensionPresentationRendersAsPlainText() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      String markup = "<html><b>Keep</b>";
+      var presentation =
+          new MemberPresentation(
+              "Mode",
+              Optional.empty(),
+              Optional.of(markup),
+              Optional.empty(),
+              Optional.empty(),
+              Optional.empty(),
+              Optional.empty(),
+              Optional.empty(),
+              List.of(new MemberPresentation.Choice("hold", markup, Optional.empty())),
+              Map.of(),
+              Optional.empty(),
+              Optional.empty(),
+              Optional.empty());
+      var member =
+          new Member(
+              "mode",
+              MemberType.CHOICE,
+              false,
+              List.of("hold"),
+              List.of(),
+              Optional.of(EarthworkFixture.written(new MemberValue.TextValue("hold"))));
+      var form =
+          new MemberForm(
+              List.of(member),
+              List.of(),
+              null,
+              (name, value, current, done) -> fail(),
+              id -> fail(),
+              ignored -> presentation,
+              null,
+              null);
+      @SuppressWarnings("unchecked")
+      var menu =
+          (org.assemblyengine.studio.ui.kit.DescribedMenu<String>)
+              named(form, "field-mode", org.assemblyengine.studio.ui.kit.DescribedMenu.class);
+      var combo = menu.combo();
+      var list =
+          new javax.swing.JList<org.assemblyengine.studio.ui.kit.DescribedMenu.Option<String>>();
+      var rendered =
+          (JLabel)
+              combo
+                  .getRenderer()
+                  .getListCellRendererComponent(list, combo.getItemAt(0), -1, false, false);
+      assertEquals("<html>&lt;html&gt;&lt;b&gt;Keep&lt;/b&gt;</html>", rendered.getText());
+      assertEquals(markup, rendered.getAccessibleContext().getAccessibleName());
+      form.dispose();
+    });
+  }
+
+  @Test
+  void theRealEarthworksDescriptionFitsInTwoLinesAtDockWidth() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fixture = new EarthworkFixture(false, true);
+      var picker = new SettingPicker(fixture.members, fixture, m -> fail(), () -> fail());
+      int inset = org.assemblyengine.studio.ui.PaneContent.inset();
+      picker.setSize(420 - 2 * inset, 180);
+      layout(picker);
+      @SuppressWarnings("unchecked")
+      var list =
+          (javax.swing.JList<Member>) named(picker, "unsetSettings", javax.swing.JList.class);
+      var renderer =
+          (Container)
+              list.getCellRenderer()
+                  .getListCellRendererComponent(list, fixture.members.getFirst(), 0, true, false);
+      renderer.setSize(list.getCellBounds(0, 0).getSize());
+      layout(renderer);
+      var description = named(renderer, "settingDescription", javax.swing.JTextArea.class);
+      assertEquals(EarthworkFixture.POINTS_HELP, description.getText());
+      try {
+        var end = description.modelToView2D(description.getText().length());
+        int line = description.getFontMetrics(description.getFont()).getHeight();
+        assertEquals(line, (int) end.getY(), "The last word is on the second line");
+        assertTrue(end.getMaxY() <= description.getHeight());
+      } catch (javax.swing.text.BadLocationException impossible) {
+        throw new AssertionError(impossible);
+      }
+    });
+  }
+
+  @Test
+  void canvasSelectionRevealsItsRowWithoutTakingFocus() throws Exception {
+    var requestedFocus = new AtomicReference<javax.swing.JComponent>();
+    var formRef = new AtomicReference<MemberForm>();
+    var viewport = new AtomicReference<javax.swing.JViewport>();
+    var pad = new ElementShapes.ShapeId("pads", 0, "box");
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fixture = new EarthworkFixture(false);
+      var shapes = new ElementShapes();
+      shapes.rebuild(fixture.members, ElementShapes::fallbackName);
+      var form =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (member, value, current, done) -> fail("Selection must not change the design"),
+              id -> fail("Selection is not a command"),
+              fixture,
+              shapes,
+              null,
+              requestedFocus::set);
+      var scroll = new javax.swing.JScrollPane(form);
+      scroll.setSize(420, 120);
+      layout(scroll);
+      viewport.set(scroll.getViewport());
+      formRef.set(form);
+      shapes.selectInCanvas(pad);
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var form = formRef.get();
+      var row = named(form, "shape-pads-0-box", javax.swing.JComponent.class);
+      var position =
+          SwingUtilities.convertRectangle(row, new java.awt.Rectangle(row.getSize()), form);
+      var visible = viewport.get().getViewRect();
+      assertTrue(visible.y <= position.y && position.getMaxY() <= visible.getMaxY());
+      assertNull(requestedFocus.get(), "Canvas selection must not move keyboard focus");
+      assertTrue(form.revealShape(pad));
+    });
+    SwingUtilities.invokeAndWait(
+        () -> assertEquals("shape-pads-0-box", requestedFocus.get().getName()));
+  }
+
+  @Test
+  void exactNumbersReplaceOnlyTheSelectedRecordAndShapeSelectionRunsBothWays() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var fixture = new EarthworkFixture(false);
+      var pad = fixture.members.get(1);
+      var original =
+          ((MemberValue.RecordsValue) pad.written().orElseThrow().value()).rows().getFirst();
+      var changed = new MemberValue.RecordsValue(List.of(original, original));
+      fixture.members.set(
+          1,
+          new Member(
+              pad.name(),
+              pad.type(),
+              false,
+              pad.words(),
+              pad.fields(),
+              Optional.of(EarthworkFixture.written(changed))));
+      var shapes = new ElementShapes();
+      shapes.rebuild(
+          fixture.members,
+          (m, s) -> s ? fixture.member(m).singularLabel() : fixture.member(m).label());
+      var sent = new ArrayList<MemberValue>();
+      var selectionStrips = new ArrayList<Boolean>();
+      var ref = new AtomicReference<MemberForm>();
+      var form =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (name, next, current, done) -> {
+                assertEquals("pads", name);
+                sent.add(next.orElseThrow());
+                done.accept(MemberForm.Submission.APPLIED);
+              },
+              id -> ref.get().runAction(id),
+              fixture,
+              shapes,
+              null);
+      form.onSelectionStrip(strip -> selectionStrips.add(strip != null));
+      ref.set(form);
+      assertEquals(
+          "7 × 9 × 7  from 4, -64, 4",
+          ShapeNumbers.summary(EarthworkFixture.box(4, -64, 4, 10, -56, 10)));
+      assertTrue(labels(form).containsAll(List.of("7×9×7", "from 4,-64,4")));
+      assertFalse(labels(form).contains("Pad level -60"));
+      assertNotNull(named(form, "field-pads-1-level", JTextField.class));
+      assertNull(named(form, "remove-pads--1", JButton.class));
+      assertNotNull(named(form, "Pad 2 Min X", JTextField.class));
+      var second = new ElementShapes.ShapeId("pads", 1, "box");
+      var row = named(form, "shape-pads-1-box", javax.swing.JPanel.class);
+      assertFalse(row.isOpaque());
+      var enter =
+          new java.awt.event.MouseEvent(
+              row, java.awt.event.MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false);
+      for (var l : row.getMouseListeners()) l.mouseEntered(enter);
+      assertEquals(Optional.of(second), shapes.hovered());
+      shapes.hover(null, new Object());
+      shapes.select(second, new Object());
+      assertFalse(selectionStrips.getLast());
+      assertTrue(row.isOpaque());
+      for (var corner : List.of("Min", "Max"))
+        for (var axis : List.of("X", "Y", "Z"))
+          assertNotNull(named(form, "Pad 2 " + corner + " " + axis, JTextField.class));
+      assertEquals("-60", named(form, "field-pads-1-level", JTextField.class).getText());
+      var x = named(form, "Pad 2 Min X", JTextField.class);
+      x.setText("6");
+      x.postActionEvent();
+      assertEquals(1, sent.size());
+      var rows = ((MemberValue.RecordsValue) sent.getFirst()).rows();
+      assertEquals(original, rows.getFirst());
+      assertEquals(
+          Map.of("level", original.get("level"), "box", EarthworkFixture.box(6, -63, 5, 8, -60, 8)),
+          rows.get(1));
+      assertEquals(second, shapes.current().orElseThrow());
+      assertNotNull(named(form, "Area 1 Max Z", JTextField.class));
+      assertNotNull(named(form, "Pad 2 Max Z", JTextField.class));
+    });
+  }
+
+  @Test
+  void plantingChoicesUseTheSheetControlsAndSharedLabelColumn() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var fixture = new EarthworkFixture(false);
+      fixture.inspectorDensity();
+      var form =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (name, value, current, done) -> fail("No edit expected"),
+              id -> fail("No action expected"),
+              fixture,
+              null,
+              null);
+      var clear = (SegmentedChoice<?>) named(form, "field-vegetation_to_clear", Component.class);
+      var replant = (DescribedMenu<?>) named(form, "field-replanting", Component.class);
+      assertNotNull(clear);
+      assertNotNull(replant);
+      var clearOptions = buttonsIn(clear);
+      assertEquals(
+          List.of("Changed", "All"), clearOptions.stream().map(AbstractButton::getText).toList());
+      assertEquals(
+          "Remove vegetation that would obstruct the work.",
+          clearOptions.getFirst().getAccessibleContext().getAccessibleDescription());
+      assertEquals(
+          "Also clear vegetation from unchanged ground where it can be removed safely.",
+          clearOptions.get(1).getAccessibleContext().getAccessibleDescription());
+      assertEquals("Match sampled vegetation", replant.combo().getItemAt(0).label());
+      assertEquals(
+          "Plant gentle changed ground to match the mix and density of sampled vegetation.",
+          replant.combo().getItemAt(0).description());
+      assertEquals("Do not replant", replant.combo().getItemAt(1).label());
+      assertEquals(
+          "Do not add new vegetation after grading.", replant.combo().getItemAt(1).description());
+      var clearRow = findFormRow(form, "Vegetation to clear");
+      var replantRow = findFormRow(form, "Replanting");
+      assertNotNull(clearRow);
+      assertNotNull(replantRow);
+      form.setSize(280, 900);
+      layout(form);
+      String clearText = "Remove vegetation that would obstruct the work.";
+      String replantText = "Do not add new vegetation after grading.";
+      var clearDescription = prose(clear, clearText);
+      var replantDescription = prose(replant, replantText);
+      assertNotNull(clearDescription);
+      assertNotNull(replantDescription);
+      assertTrue(clearOptions.getFirst().getHeight() >= StudioTheme.px("control-height-compact"));
+      assertTrue(replant.combo().getHeight() >= StudioTheme.px("control-height"));
+      assertNoteBelow(clear, clearOptions.getFirst().getParent(), clearDescription);
+      assertNoteBelow(replant, replant.combo(), replantDescription);
+      // With the labels above the controls, both descriptions can fit a 280-wide sheet.
+      form.setSize(180, 900);
+      layout(form);
+      layout(form);
+      assertWrappedDescription(clearDescription, clearText);
+      assertWrappedDescription(replantDescription, replantText);
+      assertNoteBelow(clear, clearOptions.getFirst().getParent(), clearDescription);
+      assertNoteBelow(replant, replant.combo(), replantDescription);
+      assertEquals(
+          clearRow.label().getPreferredSize().width, replantRow.label().getPreferredSize().width);
+      form.dispose();
+    });
+  }
+
+  @Test
+  void padLevelRangeUsesOnlyMetaAndKeepsUncheckedReasons() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var fixture = new EarthworkFixture(false);
+      var rangeForm =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (name, value, current, done) -> fail("No edit expected"),
+              id -> fail("No action expected"),
+              fixture,
+              null,
+              levelDrawing(new Contributions.LevelRange(-62, -60)));
+      var rangeLabels = labels(rangeForm);
+      assertEquals(1L, rangeLabels.stream().filter("-62 to -60"::equals).count());
+      assertFalse(
+          rangeLabels.stream()
+              .anyMatch(text -> text != null && text.startsWith("Reachable levels:")));
+      rangeForm.dispose();
+      String reason = "Pad 1's slope check is waiting for Solve.";
+      var uncheckedForm =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (name, value, current, done) -> fail("No edit expected"),
+              id -> fail("No action expected"),
+              fixture,
+              null,
+              levelDrawing(new Contributions.UncheckedLevel(reason)));
+      var unchecked = named(uncheckedForm, "unchecked-pads-0-level", JTextComponent.class);
+      assertNotNull(unchecked);
+      assertTrue(unchecked.isVisible() && unchecked.getParent().isVisible());
+      assertEquals(reason, unchecked.getText());
+      uncheckedForm.dispose();
+    });
+  }
+
+  @Test
+  void optionalRecordFieldsKeepExactSpellingAndElementReferences() throws Exception {
+    var fixture =
+        new WorkspaceClient(new RecordedServe(ROOT.resolve("fixtures/record-fields")))
+            .members("all-optional.ae", new WorkspaceEdit.Position(1, 0))
+            .join()
+            .members();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var sent = new ArrayList<Object>();
+      var ref = new AtomicReference<MemberForm>();
+      var form =
+          new MemberForm(
+              fixture,
+              List.of("berm", "line"),
+              null,
+              (name, value, current, done) -> {
+                sent.add(value.orElseThrow().toJson());
+                done.accept(MemberForm.Submission.APPLIED);
+              },
+              id -> ref.get().runAction(id));
+      ref.set(form);
+      var field = named(form, "field-rows-0-width", JTextField.class);
+      for (var invalid : List.of("1/0", "3e2", "1/02", "9223372036854775808")) {
+        field.setText(invalid);
+        field.postActionEvent();
+        assertNotNull(
+            ((org.assemblyengine.studio.ui.kit.NumberField) field.getParent()).invalidMessage());
+        assertTrue(sent.isEmpty());
+      }
+      for (var value : List.of("2/6", "0.500", "0")) {
+        field.setText(value);
+        field.postActionEvent();
+        assertEquals(List.of(Map.of("width", value), Map.of()), sent.getLast());
+      }
+      field.setText("");
+      field.postActionEvent();
+      assertEquals(List.of(Map.of(), Map.of()), sent.getLast());
+      var refs =
+          named(form, "field-rows-1-face", org.assemblyengine.studio.ui.kit.ReferenceList.class);
+      refs.setPicking(true);
+      refs.acceptPicked(
+          new org.assemblyengine.studio.ui.kit.ReferenceList.Reference(
+              "outside_site", "", "", true));
+      assertEquals(List.of(Map.of(), Map.of("face", "outside_site")), sent.getLast());
+      var list = (javax.swing.JList<?>) refs.focusTarget();
+      list.setSelectedIndex(0);
+      list.getActionMap()
+          .get("inspector.removeReference")
+          .actionPerformed(new java.awt.event.ActionEvent(list, 0, ""));
+      assertEquals(List.of(Map.of(), Map.of()), sent.getLast());
+      named(form, "add-rows", JButton.class).doClick();
+      assertEquals(List.of(Map.of(), Map.of(), Map.of()), sent.getLast());
+      named(form, "remove-rows-2", JButton.class).doClick();
+      assertEquals(List.of(Map.of(), Map.of()), sent.getLast());
+    });
+  }
+
+  @Test
+  void exactBoxesAndHeightsRefuseCoordinatesOutsideTheSite() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fixture = new EarthworkFixture(false);
+      var form = new AtomicReference<MemberForm>();
+      var writes = new ArrayList<MemberValue>();
+      var panel =
+          new MemberForm(
+              fixture.members,
+              List.of(),
+              null,
+              (member, next, current, done) -> {
+                writes.add(next.orElseThrow());
+                done.accept(MemberForm.Submission.APPLIED);
+              },
+              id -> form.get().runAction(id),
+              fixture,
+              null,
+              null);
+      form.set(panel);
+      panel.setSiteBounds(new Span(new Point(0, -64, 0), new Point(15, 10, 15)));
+      assertNotNull(named(panel, "Area 1 Max X", JTextField.class));
+      var x = named(panel, "Area 1 Max X", JTextField.class);
+      String written = x.getText();
+      x.setText("111");
+      var number = (org.assemblyengine.studio.ui.kit.NumberField) x.getParent();
+      x.postActionEvent();
+      assertTrue(writes.isEmpty());
+      assertEquals("Enter a value from 0 to 15.", number.invalidMessage());
+      // The refused text never became the value, so Escape gives back the written one.
+      escape(x);
+      assertEquals(written, x.getText());
+      assertNull(number.invalidMessage());
+      assertTrue(writes.isEmpty());
+      x.setText("12");
+      x.postActionEvent();
+      assertEquals(1, writes.size());
+      var height = named(panel, "field-pads-0-level", JTextField.class);
+      String level = height.getText();
+      height.setText("-65");
+      var padRefusal = named(panel, "refusal-pads-0-level", javax.swing.JTextArea.class);
+      assertEquals("Y -65 is outside the site, -64 to 10.", padRefusal.getText());
+      height.postActionEvent();
+      assertEquals(1, writes.size());
+      escape(height);
+      assertEquals(level, height.getText());
+      assertFalse(padRefusal.isVisible());
+      assertEquals(1, writes.size());
+      height.setText("-61");
+      height.postActionEvent();
+      assertEquals(2, writes.size());
+      assertEquals(
+          new MemberValue.IntegerValue(-61),
+          ((MemberValue.RecordsValue) writes.getLast()).rows().getFirst().get("level"));
+      panel.dispose();
+    });
+  }
+
+  @Test
+  void conditionsHideUnwrittenSettingsAndKeepWrittenInactiveFieldsRemovable() throws Exception {
+    var reply =
+        org.assemblyengine.studio.json.Json.parse(
+            """
+            {"compile":1,"snapshot":"%s","versions":{},"stale":false,
+             "element":{"name":"berm","kind":"landform","component":"earthworks"},
+             "members":[
+              {"name":"shape","label":"Form","type":"CHOICE","presence":"optional",
+               "words":["hill","bowl"],"choices":[{"word":"hill","label":"Rounded hill"}],
+               "default":"hill","fields":null,"value":null,"range":null},
+              {"name":"floor","label":"Bowl floor","type":"INTEGER","presence":"optional",
+               "words":null,"fields":null,"value":null,"range":null,"coordinate":"y",
+               "appliesWhen":{"member":"shape","words":["bowl"]}},
+              {"name":"footprint","type":"POSITIONS","presence":"optional",
+               "words":null,"fields":null,"value":[[0,0,0]],
+               "range":{"start":{"line":1,"character":0},"end":{"line":2,"character":0}},
+               "closedWhen":{"member":"shape","words":["hill","bowl"]}},
+              {"name":"notes","type":"RECORDS","presence":"optional","words":null,
+               "fields":[
+                {"name":"mode","type":"CHOICE","presence":"optional","words":["hill","bowl"],"default":"hill"},
+                {"name":"depth","type":"INTEGER","words":null,"presence":"optional",
+                 "appliesWhen":{"member":"mode","words":["bowl"]}},
+                {"name":"outline","type":"BOX","words":null,"presence":"optional",
+                 "appliesWhen":{"member":"mode","words":["bowl"]}}],
+               "value":[{"mode":"hill","depth":4,"outline":{"min":[0,0,0],"max":[1,0,1]}}],"range":{"start":{"line":1,"character":0},
+               "end":{"line":2,"character":0}}}]}
+            """
+                .formatted("f".repeat(64)));
+    var channel =
+        new org.assemblyengine.studio.serve.ServeChannel() {
+          @Override
+          public java.util.concurrent.CompletableFuture<Object> request(
+              String method, Map<String, Object> params) {
+            assertEquals("ae/workspace/members", method);
+            return java.util.concurrent.CompletableFuture.completedFuture(reply);
+          }
+
+          @Override
+          public boolean notify(String method, Map<String, Object> params, Object key) {
+            return false;
+          }
+
+          @Override
+          public Runnable subscribe(
+              String method, java.util.function.Consumer<Map<String, Object>> listener) {
+            return () -> {};
+          }
+        };
+    var members =
+        new WorkspaceClient(channel).members("berm.ae", new WorkspaceEdit.Position(0, 0)).join();
+    var closure = members.presentation().get("footprint").closedWhen().orElseThrow();
+    assertEquals("shape", closure.member());
+    assertTrue(closure.matches(new MemberValue.TextValue("hill")));
+    assertFalse(closure.matches(new MemberValue.TextValue("ridge")));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var reference = new AtomicReference<MemberForm>();
+      var writes = new ArrayList<MemberValue>();
+      var form =
+          new MemberForm(
+              members.members(),
+              List.of(),
+              null,
+              (name, value, current, done) -> {
+                writes.add(value.orElseThrow());
+                done.accept(MemberForm.Submission.APPLIED);
+              },
+              id -> reference.get().runAction(id),
+              MemberPresentation.from(members),
+              null,
+              null);
+      reference.set(form);
+      assertNull(named(form, "field-floor", JTextField.class));
+      var inactive = named(form, "field-notes-0-depth", JTextField.class);
+      assertEquals("4", inactive.getText());
+      assertFalse(inactive.isEnabled());
+      assertNull(named(form, "shape-notes-0-outline", javax.swing.JComponent.class));
+      var removeOutline = named(form, "remove-notes-0-outline", JButton.class);
+      assertNotNull(removeOutline);
+      removeOutline.doClick(0);
+      var withoutOutline =
+          assertInstanceOf(MemberValue.RecordsValue.class, writes.getFirst()).rows().getFirst();
+      assertFalse(withoutOutline.containsKey("outline"));
+      assertEquals(new MemberValue.IntegerValue(4), withoutOutline.get("depth"));
+      var remove = named(form, "remove-notes-0-depth", JButton.class);
+      assertEquals("Remove", remove.getText());
+      remove.doClick(0);
+      var record =
+          assertInstanceOf(MemberValue.RecordsValue.class, writes.getLast()).rows().getFirst();
+      assertFalse(record.containsKey("depth"));
+      assertNull(named(form, "field-notes-0-depth", JTextField.class));
+      named(form, "addSetting", JButton.class).doClick(0);
+      var choices = named(form, "unsetSettings", javax.swing.JList.class).getModel();
+      assertEquals(
+          List.of("shape"),
+          java.util.stream.IntStream.range(0, choices.getSize())
+              .mapToObj(index -> ((Member) choices.getElementAt(index)).name())
+              .toList());
+      form.dispose();
+    });
+  }
+
+  @Test
+  void wideFieldsStayCompactAndLockedValuesHaveNoEditAffordance() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.HIGH_CONTRAST);
+      var form =
+          new MemberForm(
+              members(), List.of(), "Locked library", (m, v, c, d) -> fail(), id -> fail());
+      var locked = named(form, "field-grade", JTextField.class);
+      assertFalse(locked.isEnabled());
+      assertEquals("1/6", locked.getText());
+      assertNull(named(form, "addSetting", JButton.class));
+      var edit = new MemberForm(members(), List.of(), null, (m, v, c, d) -> fail(), id -> fail());
+      var field = named(edit, "field-grade", JTextField.class);
+      edit.setSize(420, 280);
+      layout(edit);
+      int width = field.getWidth();
+      assertTrue(width > 0);
+      edit.setSize(1540, 800);
+      layout(edit);
+      assertTrue(field.getWidth() >= width);
+      assertTrue(
+          labels(edit).stream().anyMatch(text -> text != null && text.startsWith("2 points")));
+    });
+  }
+
+  @Test
+  void cancellingAnUnwrittenDraftNeverRunsARemoveOrSendsAnEdit() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var member =
+          new Member(
+              "surface_slot", MemberType.SLOT, false, List.of(), List.of(), Optional.empty());
+      var active = new AtomicReference<MemberForm>();
+      var actions = new ArrayList<String>();
+      var form =
+          new MemberForm(
+              List.of(member),
+              List.of(),
+              null,
+              (name, value, current, done) -> fail("Cancel must not write the draft"),
+              id -> {
+                actions.add(id);
+                active.get().runAction(id);
+              });
+      active.set(form);
+      named(form, "addSetting", JButton.class).doClick(0);
+      named(form, "settingSearch", JTextField.class)
+          .getActionMap()
+          .get("ENTER")
+          .actionPerformed(null);
+      var cancel = named(form, "remove-surface_slot--1", JButton.class);
+      assertNotNull(cancel);
+      assertEquals("Cancel", cancel.getText());
+      assertFalse(form.canRunAction("inspector.removeSetting"));
+      cancel.doClick(0);
+      assertEquals(List.of("inspector.addSetting", "inspector.cancelSettingDraft"), actions);
+      assertNull(named(form, "field-surface_slot", JTextField.class));
+      form.dispose();
+    });
+  }
+
+  @Test
+  void pendingSiteSetupUsesProgressAndKeepsTheStagedValuesAfterFailure() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var member =
+          new Member("count", MemberType.INTEGER, true, List.of(), List.of(), Optional.empty());
+      var active = new AtomicReference<MemberForm>();
+      var finish = new AtomicReference<java.util.function.Consumer<MemberForm.Submission>>();
+      var form =
+          MemberForm.siteSettings(
+              List.of(member),
+              List.of(),
+              null,
+              (name, value, current, done) -> fail("Required values are staged together"),
+              id -> active.get().runAction(id),
+              MemberPresentation::fallback,
+              Map.of(),
+              List.of(member),
+              (values, current, done) -> {
+                assertEquals(Map.of("count", new MemberValue.IntegerValue(3)), values);
+                finish.set(done);
+              });
+      active.set(form);
+      form.runAction("inspector.addSiteSetting");
+      named(form, "field-count", JTextField.class).setText("3");
+      form.runAction("inspector.saveRequiredSiteSettings");
+      assertTrue(named(form, "requiredSiteSettingsProgress", JLabel.class).isVisible());
+      assertFalse(named(form, "requiredSiteSettingsRefusal", JLabel.class).isVisible());
+      finish.get().accept(MemberForm.Submission.NOT_APPLIED);
+      assertFalse(named(form, "requiredSiteSettingsProgress", JLabel.class).isVisible());
+      assertEquals("3", named(form, "field-count", JTextField.class).getText());
+      assertTrue(form.canRunAction("inspector.saveRequiredSiteSettings"));
+      form.dispose();
+    });
+  }
+
+  private static void layout(Container c) {
+    c.doLayout();
+    for (var child : c.getComponents()) if (child instanceof Container nested) layout(nested);
+  }
+
+  private static List<String> labels(Component component) {
+    var result = new ArrayList<String>();
+    if (component instanceof JLabel label) result.add(label.getText());
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) result.addAll(labels(child));
+    return result;
+  }
+
+  private static <T extends Component> T named(Component component, String name, Class<T> type) {
+    if (name.equals(component.getName()) && type.isInstance(component)) return type.cast(component);
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = named(child, name, type);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static List<AbstractButton> buttonsIn(Component component) {
+    var result = new ArrayList<AbstractButton>();
+    if (component instanceof AbstractButton button) result.add(button);
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) result.addAll(buttonsIn(child));
+    return result;
+  }
+
+  private static Prose prose(Component component, String text) {
+    if (component instanceof Prose prose && text.equals(prose.getText())) return prose;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = prose(child, text);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static void assertWrappedDescription(Prose description, String text) {
+    var metrics = description.getFontMetrics(description.getFont());
+    assertEquals(text, description.getText());
+    assertTrue(description.getWidth() < metrics.stringWidth(text));
+    assertTrue(description.getHeight() > metrics.getHeight());
+  }
+
+  private static void assertNoteBelow(Component parent, Component control, Component note) {
+    int controlBottom = SwingUtilities.convertPoint(control, 0, control.getHeight(), parent).y;
+    int noteTop = SwingUtilities.convertPoint(note, 0, 0, parent).y;
+    assertTrue(noteTop >= controlBottom + StudioTheme.px("space-4"));
+  }
+
+  private static FormRow findFormRow(Component component, String title) {
+    if (component instanceof FormRow row && title.equals(row.label().getText())) return row;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = findFormRow(child, title);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static ShapeDrawing levelDrawing(Contributions.ReachableLevels reach) {
+    return new ShapeDrawing() {
+      @Override
+      public void redraw(ElementShapes.ShapeId id) {}
+
+      @Override
+      public void add(String member) {}
+
+      @Override
+      public String pickReason(ElementShapes.ShapeId id) {
+        return null;
+      }
+
+      @Override
+      public String addReason(String member) {
+        return null;
+      }
+
+      @Override
+      public void pickLevel(ElementShapes.LevelId id) {}
+
+      @Override
+      public String pickLevelReason(ElementShapes.LevelId id) {
+        return null;
+      }
+
+      @Override
+      public LevelCheck reachableLevels(ElementShapes.LevelId id) {
+        return new ShapeDrawing.LevelCheck(true, reach);
+      }
+
+      @Override
+      public void changeHeight(ElementShapes.ShapeId id) {}
+
+      @Override
+      public String changeHeightReason(ElementShapes.ShapeId id) {
+        return null;
+      }
+
+      @Override
+      public void addPoint(ElementShapes.ShapeId id) {}
+
+      @Override
+      public String addPointReason(ElementShapes.ShapeId id) {
+        return null;
+      }
+    };
+  }
+
+  /// Escape as the field's own key binding takes it.
+  private static void escape(JTextField field) {
+    var key = javax.swing.KeyStroke.getKeyStroke("ESCAPE");
+    var action = field.getActionMap().get(field.getInputMap().get(key));
+    assertTrue(action.isEnabled(), "Escape has something to give back");
+    action.actionPerformed(new java.awt.event.ActionEvent(field, 0, null));
+  }
+}

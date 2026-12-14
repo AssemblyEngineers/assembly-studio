@@ -1,0 +1,111 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.Component;
+import java.nio.file.Path;
+import java.util.function.Supplier;
+import javax.swing.JDialog;
+import javax.swing.JTextField;
+import org.assemblyengine.studio.cli.ApplyDryRun;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.ui.FormLayout;
+
+final class ApplyDryRunPanel extends LocalCommandPanel {
+  interface Run extends LocalCommandPanel.Run {}
+
+  private JTextField configuration;
+  private JTextField server;
+  private JTextField plan;
+  private boolean noPlans;
+
+  static JDialog show(
+      Component parent,
+      Path site,
+      StudioPreferences preferences,
+      LocalCommandRuns owner,
+      WorkspaceEngine engines,
+      CommandDefaults defaults) {
+    return showDialog(
+        parent,
+        "Apply dry run",
+        withEngine(
+            withOwner(
+                withDefaults(new ApplyDryRunPanel(site, preferences, () -> {}), defaults), owner),
+            engines));
+  }
+
+  ApplyDryRunPanel(Path site, StudioPreferences preferences, Runnable closeDialog) {
+    this(
+        site,
+        () -> {
+          var fetch = new ApplyDryRun();
+          return new Run() {
+            public CommandReport run(Invocation invocation) {
+              return fetch.run(invocation);
+            }
+
+            public void cancel() {
+              fetch.cancel();
+            }
+          };
+        },
+        closeDialog,
+        120_000);
+    defaultsPreferences(preferences);
+  }
+
+  ApplyDryRunPanel(Path site, Supplier<Run> runs, Runnable closeDialog, int deadlineMillis) {
+    super(
+        Risk.WORLD_OR_SERVER,
+        site,
+        runs,
+        closeDialog,
+        deadlineMillis,
+        "applyDryRun",
+        "Ask this server what the plan would do.",
+        "Check this plan against the server without changing the world. A staged plan checks only its first unapplied stage; a later apply still checks the world again.",
+        "Apply dry run",
+        "Cancel");
+  }
+
+  @Override
+  protected void addFields(FormLayout.Form form) {
+    configuration = newField("applyDryRunConfiguration");
+    server = newField("applyDryRunServer");
+    serverFields(form, configuration, server);
+    plan = choiceField(form, "Plan", "applyDryRunPlan");
+  }
+
+  @Override
+  protected void applyDefaults(CommandDefaults defaults) {
+    serverPickers(defaults);
+    noPlans = defaults.plans().isEmpty();
+    pick(plan, defaults.plans(), defaults.plan());
+  }
+
+  /// A plan that is not chosen is said plainly, and a site with none to choose says that: the
+  /// command cannot be built without one, which would otherwise be reported as unusable inputs.
+  @Override
+  protected String inputProblem() {
+    if (plan == null || !plan.getText().isBlank()) return null;
+    return noPlans ? CommandDefaults.NO_PLAN : "Choose a saved plan.";
+  }
+
+  @Override
+  protected boolean asksOnly() {
+    return true;
+  }
+
+  @Override
+  protected Invocation invocation() {
+    if (configuration.getText().isBlank())
+      throw new IllegalArgumentException("Choose an absolute configuration file path.");
+    return ApplyDryRun.invocation(
+        executablePath(),
+        site(),
+        Path.of(configuration.getText()),
+        server.getText(),
+        plan.getText());
+  }
+}

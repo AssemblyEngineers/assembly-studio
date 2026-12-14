@@ -1,0 +1,14 @@
+build/
+.gradle/
+.kotlin/
+out/
+.idea/
+*.iml
+.DS_Store
+# The game's own artwork, which the demo textures its terrain with when a maintainer has it
+demo/serve/scene/assets.zip
+.project
+.classpath
+.settings/
+bin/
+CLAUDE.local.md

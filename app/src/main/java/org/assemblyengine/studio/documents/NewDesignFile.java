@@ -1,0 +1,250 @@
+package org.assemblyengine.studio.documents;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.List;
+
+/// Names and creates a design file in a site.
+///
+/// The engine's language contract makes a design file any file under the site whose name ends in
+/// `.ae`, except `site.ae` at the root, anything under a folder whose name starts with a dot and
+/// anything under `data/` at the root. Its architecture stops a site that holds a link, a name that
+/// is not in Unicode's composed form or two names that differ only by case. A name is refused here
+/// when the engine would not read the file as a design file, when the site would stop loading, or
+/// when Studio's own site listing would not show the file.
+public final class NewDesignFile {
+  private static final String SUFFIX = ".ae";
+  private static final int MAX_NAME_BYTES = 255;
+
+  private NewDesignFile() {}
+
+  /// What Studio makes of a typed name.
+  public sealed interface Answer permits Accepted, Refused {}
+
+  /// @param file the design file to create, relative to the site folder
+  public record Accepted(Path file) implements Answer {}
+
+  /// @param reason one sentence or two for the builder, saying what to change
+  public record Refused(String reason) implements Answer {}
+
+  /// Checks the spelling of a typed name without reading the site folder, and adds `.ae` when the
+  /// name does not end with it.
+  public static Answer spelled(String typed) {
+    // The engine stops a site whose paths are not composed, so a decomposed name a keyboard or a
+    // paste supplies is composed rather than refused: the builder sees the same letters.
+    var text = Normalizer.normalize(typed.strip(), Normalizer.Form.NFC);
+    if (text.isEmpty()) return new Refused("Enter a name for the design file.");
+    if (text.chars().anyMatch(Character::isISOControl))
+      return new Refused("Remove the characters that can’t be in a file name.");
+    if (text.indexOf('\\') >= 0) return new Refused("Use / between a folder and the file name.");
+    // Refused on every platform, so a site made here opens on Windows, where D:east is a path on
+    // another drive and plots:east is a second stream of the file plots.
+    if (text.indexOf(':') >= 0) return new Refused("Remove the colon from the name.");
+    if (text.startsWith("/") || text.startsWith("~/"))
+      return new Refused("Name the file from the site folder, such as plots/east.ae.");
+    if (text.endsWith("/")) return new Refused("Add a file name after the folder.");
+    var parts = new ArrayList<>(List.of(text.split("/", -1)));
+    for (var part : parts) {
+      if (part.isEmpty()) return new Refused("Remove the empty folder name between the slashes.");
+      if (!part.equals(part.strip())) return new Refused("Remove the spaces around /.");
+      if (part.equals(".") || part.equals(".."))
+        return new Refused(
+            "The name can’t use . or .. as a folder. A design file stays in the site folder.");
+    }
+    var name = parts.getLast();
+    if (!name.endsWith(SUFFIX)) {
+      // The engine compares the ending exactly, so a file named east.AE would not be read.
+      if (name.regionMatches(true, name.length() - SUFFIX.length(), SUFFIX, 0, SUFFIX.length()))
+        return new Refused("End the name with .ae in lower case.");
+      name += SUFFIX;
+      parts.set(parts.size() - 1, name);
+    }
+    for (var folder : parts.subList(0, parts.size() - 1)) {
+      if (folder.startsWith("."))
+        return new Refused(
+            "The engine doesn’t read design files in a folder whose name starts with a dot."
+                + " Choose another folder.");
+    }
+    if (name.startsWith("."))
+      return new Refused(
+          "Studio doesn’t list files whose names start with a dot. Choose another name.");
+    if (parts.size() == 1 && name.equals("site.ae"))
+      return new Refused("site.ae holds the site block. Choose another name.");
+    if (parts.size() > 1 && parts.getFirst().equalsIgnoreCase("data"))
+      return new Refused(
+          "The engine reads the files in data as data, not as design files."
+              + " Choose another folder.");
+    if (parts.size() > 1 && parts.getFirst().equalsIgnoreCase("receipts"))
+      return new Refused(
+          "Studio doesn’t make design files in receipts, which holds saved engine results."
+              + " Choose another folder.");
+    if (parts.size() > 1 && parts.getFirst().equalsIgnoreCase("index"))
+      return new Refused(
+          "Studio doesn’t make design files in index, which holds the engine's ownership index."
+              + " Choose another folder.");
+    for (var part : parts) {
+      // The limit of the volumes Studio runs on, counted as they count it. Without this the
+      // builder would only learn that the file could not be created.
+      if (part.getBytes(StandardCharsets.UTF_8).length <= MAX_NAME_BYTES) continue;
+      return new Refused(
+          part == parts.getLast()
+              ? "The file name is too long. Shorten it to 255 bytes or fewer, counting .ae."
+              : "A folder name is too long. Shorten it to 255 bytes or fewer.");
+    }
+    try {
+      return new Accepted(
+          Path.of(parts.getFirst(), parts.subList(1, parts.size()).toArray(String[]::new)));
+    } catch (InvalidPathException invalid) {
+      return new Refused("Remove the characters that can’t be in a file name.");
+    }
+  }
+
+  /// Checks a typed name as [#spelled] does, then against the files the site already holds.
+  ///
+  /// @param root the site folder
+  public static Answer check(Path root, String typed) {
+    var answer = spelled(typed);
+    if (!(answer instanceof Accepted accepted)) return answer;
+    var file = accepted.file();
+    var folder = root;
+    for (int i = 0; i < file.getNameCount(); i++) {
+      var wanted = file.getName(i).toString();
+      boolean last = i == file.getNameCount() - 1;
+      Path existing;
+      try {
+        existing = sameName(folder, wanted);
+      } catch (IOException | DirectoryIteratorException unreadable) {
+        return new Refused(
+            "Studio couldn’t read "
+                + (folder.equals(root) ? "the site folder" : shown(root, folder))
+                + " to check the name.");
+      }
+      // Nothing is here yet, so nothing below it can be in the way either.
+      if (existing == null) return accepted;
+      var stored = existing.getFileName().toString();
+      var found = composed(stored);
+      var shown = shown(root, folder.resolve(found));
+      if (last) return new Refused(shown + " already exists. Choose another name.");
+      if (!found.equals(wanted))
+        return new Refused(
+            "A folder named "
+                + found
+                + " already exists, and the engine stops a site with two names that differ only"
+                + " by case. Use "
+                + found
+                + " instead.");
+      // Checked before the folder is used: on a volume that tells the two forms apart, the
+      // composed path names nothing, and on one that does not, the engine still stops the site.
+      if (!stored.equals(found))
+        return new Refused(
+            "The folder "
+                + shown
+                + " stores its accented letters as separate characters, and the engine stops a"
+                + " site with such a name. Rename the folder, then try again.");
+      if (Files.isSymbolicLink(existing))
+        return new Refused(
+            shown
+                + " is a link, and the engine stops a site that holds one. Choose another folder.");
+      if (!Files.isDirectory(existing, LinkOption.NOFOLLOW_LINKS))
+        return new Refused(shown + " is a file, not a folder. Choose another folder.");
+      folder = existing;
+    }
+    return accepted;
+  }
+
+  private static String composed(String name) {
+    return Normalizer.normalize(name, Normalizer.Form.NFC);
+  }
+
+  private static String shown(Path root, Path file) {
+    return root.relativize(file).toString().replace('\\', '/');
+  }
+
+  /// The entry of `folder` whose name is `wanted` or differs from it only by case, as the folder
+  /// stores it, or null when there is none. The folder is listed rather than probed, so the answer
+  /// is the same on a volume that ignores case and on one that does not.
+  ///
+  /// Case is compared a character at a time, which is not every volume's rule: one that treats `ß`
+  /// and `SS` as the same name is not matched here. That is left as it is, since no table of one
+  /// volume's rule is right for another. A name missed this way is still not overwritten: [#create]
+  /// fails on it and the builder is told the name exists.
+  private static Path sameName(Path folder, String wanted) throws IOException {
+    Path variant = null;
+    try (var entries = Files.newDirectoryStream(folder)) {
+      for (var entry : entries) {
+        var name = composed(entry.getFileName().toString());
+        if (name.equals(wanted)) return entry;
+        if (name.equalsIgnoreCase(wanted)) variant = entry;
+      }
+    }
+    return variant;
+  }
+
+  /// What [#create] added to the site, so that a creation nobody is waiting for can be taken back.
+  ///
+  /// @param file the created file, relative to the site folder
+  /// @param added the file and the folders made for it, as absolute paths, deepest first
+  public record Created(Path file, List<Path> added) {
+    public Created {
+      added = List.copyOf(added);
+    }
+
+    /// Removes the file and the folders made for it. The file is removed only while it is still
+    /// empty, and a folder only while nothing else is in it, so nothing written since is lost.
+    public void remove() {
+      for (var path : added) {
+        try {
+          if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) != 0) return;
+          Files.delete(path);
+        } catch (IOException kept) {
+          // Whatever cannot be removed stays in the site, where the builder can see it.
+          return;
+        }
+      }
+    }
+  }
+
+  /// Creates the empty design file, and the folders it names that the site lacks.
+  ///
+  /// An empty file is a valid design file: the contract's grammar allows a file with no blocks, and
+  /// its canonical form is the empty file. The file is created only if nothing has taken its name
+  /// since [#check], and a folder this call made is removed again when the file cannot be made.
+  ///
+  /// @param root the site folder
+  /// @param file the checked path, relative to the site folder
+  /// @throws FileAlreadyExistsException if a file took the name after the check
+  /// @throws IOException if a folder or the file cannot be created
+  public static Created create(Path root, Path file) throws IOException {
+    var made = new ArrayList<Path>();
+    try {
+      var folder = root;
+      for (int i = 0; i < file.getNameCount() - 1; i++) {
+        folder = folder.resolve(file.getName(i));
+        if (Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) continue;
+        Files.createDirectory(folder);
+        made.add(folder);
+      }
+      var target = root.resolve(file);
+      Files.createFile(target);
+      made.add(target);
+      return new Created(file, made.reversed());
+    } catch (IOException | RuntimeException failure) {
+      for (var folder : made.reversed()) {
+        try {
+          Files.delete(folder);
+        } catch (IOException kept) {
+          failure.addSuppressed(kept);
+        }
+      }
+      throw failure;
+    }
+  }
+}

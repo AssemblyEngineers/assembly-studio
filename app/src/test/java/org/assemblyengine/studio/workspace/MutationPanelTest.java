@@ -1,0 +1,1832 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.GraphicsEnvironment;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.MutationTestRuns;
+import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.ui.CommandBlock;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class MutationPanelTest {
+  @org.junit.jupiter.api.BeforeEach
+  void installTheme() throws Exception {
+    SwingUtilities.invokeAndWait(() ->
+        org.assemblyengine.studio.theme.StudioTheme.install(
+            org.assemblyengine.studio.theme.Theme.DARK));
+  }
+
+  private static int compact() {
+    return DialogScaffold.Width.COMPACT.pixels();
+  }
+
+  @Test
+  void terminalPresentationShowsOnlyBoundedContractIdentifiers() {
+    var terminal =
+        new org.assemblyengine.studio.cli.MutationEvents.Terminal(
+            "failed",
+            null,
+            null,
+            null,
+            null,
+            null,
+            java.util.List.of(),
+            "io",
+            "private path",
+            "private credential");
+    var text = new StringBuilder();
+    MutationEventDisplay.appendTerminal(text, terminal);
+    assertTrue(text.toString().contains("Fault kind: io"));
+    assertFalse(text.toString().contains("private"));
+    assertFalse(text.toString().contains("receipt null"));
+  }
+
+  /// A component of the panel by name. The review and the run button take turns as the primary, so
+  /// the one that is not in the button row is asked of the panel.
+  private Component named(MutationPanel root, String name) {
+    var found = named((Container) root, name);
+    return found != null ? found : root.button(name);
+  }
+
+  private Component named(Container root, String name) {
+    for (Component child : root.getComponents()) {
+      if (name.equals(child.getName())) return child;
+      if (child instanceof Container container) {
+        var found = named(container, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  @Test
+  void panelRequiresWorkspaceEngineBeforePreparation() throws Exception {
+    var captured = new AtomicBoolean();
+    var engines = WorkspaceEngine.none();
+    var panel = new MutationPanel[1];
+    var engine = new Engine(Path.of("/stand-in-engine/ae"));
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              Path.of("/site"),
+              null,
+              new MutationRuns(),
+              MutationReview.Mode.APPLY,
+              engines,
+              (mode, selected, site, config, server, id) -> {
+                captured.set(true);
+                throw new AssertionError("Preparation requires an engine");
+              });
+      assertEquals(
+          WorkspaceEngine.NO_ENGINE,
+          ((javax.swing.text.JTextComponent) named(panel[0], "mutationEngine")).getText());
+      assertNotNull(
+          SwingUtilities.getAncestorOfClass(
+              org.assemblyengine.studio.ui.Disclosure.class, named(panel[0], "mutationEngine")),
+          "the engine line lives inside the disclosure");
+      assertTrue(named(panel[0], "mutationChooseEngine").isVisible());
+      assertFalse(((JButton) named(panel[0], "mutationReview")).isEnabled());
+      ((JTextField) named(panel[0], "mutationConfiguration")).setText("/config");
+      ((JTextField) named(panel[0], "mutationServer")).setText("sandbox");
+      ((JTextField) named(panel[0], "mutationArtifact")).setText("p-49bcd844612d72ac");
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+      assertFalse(((JButton) named(panel[0], "mutationSubmit")).isEnabled());
+      assertFalse(captured.get());
+      engines.use(engine);
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(((JButton) named(panel[0], "mutationReview")).isEnabled());
+      assertEquals(
+          engines.describe(),
+          ((javax.swing.text.JTextComponent) named(panel[0], "mutationEngine")).getText());
+      assertFalse(named(panel[0], "mutationChooseEngine").isVisible());
+      assertFalse(captured.get());
+      panel[0].close();
+    });
+  }
+
+  @Test
+  void preparationRunsOffEdtAndLateResultIsIgnored() throws Exception {
+    var started = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var offEdt = new AtomicBoolean();
+    var runs = new MutationRuns();
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              Path.of("/site"),
+              null,
+              runs,
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(Path.of("/stand-in-engine/ae"))),
+              (mode, exe, site, config, server, id) -> {
+                offEdt.set(!SwingUtilities.isEventDispatchThread());
+                started.countDown();
+                release.await();
+                return null;
+              });
+      ((JTextField) named(panel[0], "mutationConfiguration")).setText("/config");
+      ((JTextField) named(panel[0], "mutationServer")).setText("sandbox");
+      ((JTextField) named(panel[0], "mutationArtifact")).setText("p-49bcd844612d72ac");
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    assertTrue(started.await(5, TimeUnit.SECONDS));
+    assertTrue(offEdt.get());
+    SwingUtilities.invokeAndWait(panel[0]::close);
+    release.countDown();
+    SwingUtilities.invokeAndWait(
+        () -> assertFalse(((JButton) named(panel[0], "mutationSubmit")).isEnabled()));
+    assertTrue(runs.history(Path.of("/site")).isEmpty());
+  }
+
+  private record ReviewFixture(Path site, Path exe, Path config) {}
+
+  private static ReviewFixture reviewFixture(Path temporary) throws Exception {
+    Path temp = temporary.toRealPath(), site = Files.createDirectory(temp.resolve("site"));
+    Path source = Path.of("src/test/resources/contracts/plan-directory/one-box/.ae");
+    try (var paths = Files.walk(source)) {
+      for (Path path : paths.toList()) {
+        Path target = site.resolve(".ae").resolve(source.relativize(path).toString());
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target);
+      }
+    }
+    Path exe = temp.resolve("exe"), config = temp.resolve("config");
+    Files.writeString(exe, "fake");
+    assertTrue(exe.toFile().setExecutable(true));
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"mutation-panel-secret-token\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    return new ReviewFixture(site, exe, config);
+  }
+
+  @Test
+  void reviewNamesServersFileWhenItsParentBecomesALink(@TempDir Path temporary) throws Exception {
+    var fixture = reviewFixture(temporary);
+    var root = temporary.toRealPath();
+    var directory = Files.createDirectory(root.resolve("configuration"));
+    var file = directory.resolve("servers.json");
+    Files.move(fixture.config(), file);
+    var moved = root.resolve("moved-configuration");
+    Files.move(directory, moved);
+    Files.createSymbolicLink(directory, moved);
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              fixture.site(),
+              null,
+              new MutationRuns(),
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(fixture.exe())),
+              MutationReview::capture);
+      setReviewInputs(panel[0], file);
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    var shown = new java.util.concurrent.atomic.AtomicReference<String>("");
+    while (System.nanoTime() < deadline && !shown.get().contains("symbolic link")) {
+      SwingUtilities.invokeAndWait(() ->
+          shown.set(
+              ((javax.swing.text.JTextComponent) named(panel[0], "mutationSummary")).getText()));
+      if (!shown.get().contains("symbolic link")) Thread.sleep(10);
+    }
+    assertTrue(shown.get().contains(file.toString()), shown.get());
+    assertTrue(shown.get().contains("symbolic link"), shown.get());
+    assertTrue(shown.get().contains("Choose"), shown.get());
+    SwingUtilities.invokeAndWait(panel[0]::close);
+  }
+
+  /// A review that hits a limit says which and where, and keeps saying it when a change to the
+  /// site's files refreshes the same server and plan choices, as Studio's caches do all the time.
+  @Test
+  void aReviewLimitStaysReadableThroughRefreshes(@TempDir Path temporary) throws Exception {
+    var fixture = reviewFixture(temporary);
+    Path deep = fixture.site();
+    for (int i = 0; i < 130; i++) deep = Files.createDirectory(deep.resolve("d"));
+    var panel = new MutationPanel[1];
+    var defaults =
+        new CommandDefaults(
+            fixture.site(),
+            List.of(),
+            List.of(),
+            List.of("p-49bcd844612d72ac"),
+            List.of(),
+            List.of(),
+            java.util.Map.of(),
+            java.util.Map.of(),
+            fixture.config(),
+            List.of("sandbox"),
+            "sandbox",
+            null,
+            java.util.Map.of(),
+            AssetArchiveStore.NONE,
+            "",
+            new InspectorStore(null),
+            "",
+            "",
+            "p-49bcd844612d72ac",
+            "");
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              fixture.site(),
+              null,
+              new MutationRuns(),
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(fixture.exe())),
+              MutationReview::capture);
+      panel[0].refreshDefaults(defaults);
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    String expected = "Folders nest more than 128 deep under d/d/.";
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    var shown = new java.util.concurrent.atomic.AtomicReference<String>("");
+    while (System.nanoTime() < deadline && !shown.get().equals(expected)) {
+      SwingUtilities.invokeAndWait(() ->
+          shown.set(
+              ((javax.swing.text.JTextComponent) named(panel[0], "mutationSummary")).getText()));
+      if (!shown.get().equals(expected)) Thread.sleep(10);
+    }
+    assertEquals(expected, shown.get());
+    SwingUtilities.invokeAndWait(() -> {
+      var block = commandBlock(panel[0], "mutationPreview");
+      assertTrue(
+          block.details().getText().contains(MutationPanel.LIMIT_LEFT_OUT),
+          block.details().getText());
+      // The review did not finish, so it does not say that Studio checked the files.
+      assertFalse(block.details().getText().contains("Studio checked"), block.details().getText());
+      assertTrue(
+          MutationPanel.LIMIT_LEFT_OUT.startsWith(
+              "Studio stopped before it had checked all of the site's saved files"));
+      // The folder is named first, and the next step refers to it.
+      assertTrue(block.details().getText().startsWith(expected), block.details().getText());
+      assertTrue(
+          block
+              .details()
+              .getText()
+              .endsWith(
+                  "Move the folder named above out of the site, or the files in it that do not"
+                      + " belong to the site, then review the command again."),
+          block.details().getText());
+      panel[0].refreshDefaults(defaults);
+      var summary = named(panel[0], "mutationSummary");
+      assertTrue(summary.isVisible(), "a refresh must not hide the problem");
+      assertEquals(expected, ((javax.swing.text.JTextComponent) summary).getText());
+      assertTrue(block.details().getText().startsWith(expected), block.details().getText());
+      // Another server is a new input, so the problem goes with the review it belonged to.
+      ((JTextField) named(panel[0], "mutationServer")).setText("other");
+      assertFalse(named(panel[0], "mutationSummary").isVisible());
+      panel[0].close();
+    });
+  }
+
+  @Test
+  void frozenReviewTakesFocusOnCancel(@TempDir Path temporary) throws Exception {
+    org.junit.jupiter.api.Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+    var fixture = reviewFixture(temporary);
+    var panel = new MutationPanel[1];
+    var waiting = new CountDownLatch(1);
+    var cancelFocused = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() -> {
+      var p =
+          panel[0] =
+              new MutationPanel(
+                  fixture.site(),
+                  null,
+                  new MutationRuns(),
+                  MutationReview.Mode.APPLY,
+                  WorkspaceEngine.fixed(new Engine(fixture.exe())),
+                  MutationReview::capture);
+      setReviewInputs(p, fixture.config());
+      var review = (JButton) named(p, "mutationReview");
+      review.addFocusListener(onFocus(waiting));
+      p.closeButton().addFocusListener(onFocus(cancelFocused));
+      p.initialFocus(review);
+      p.show(null, "Apply");
+    });
+    try {
+      assertTrue(
+          waiting.await(5, TimeUnit.SECONDS), "Review must have focus before capture starts");
+      SwingUtilities.invokeAndWait(() -> ((JButton) named(panel[0], "mutationReview")).doClick());
+      assertTrue(
+          cancelFocused.await(5, TimeUnit.SECONDS), "Cancel must receive focus after capture");
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(panel[0].closeButton().isFocusOwner());
+        assertNull(panel[0].getRootPane().getDefaultButton());
+        assertEquals("Cancel", panel[0].closeButton().getText());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(panel[0]::dismiss);
+    }
+  }
+
+  private static FocusAdapter onFocus(CountDownLatch acquired) {
+    return new FocusAdapter() {
+      @Override
+      public void focusGained(FocusEvent event) {
+        acquired.countDown();
+      }
+    };
+  }
+
+  private static javax.swing.JLabel findLabel(Container root, String text) {
+    for (Component child : root.getComponents()) {
+      if (child instanceof javax.swing.JLabel label && text.equals(label.getText())) return label;
+      if (child instanceof Container nested) {
+        var match = findLabel(nested, text);
+        if (match != null) return match;
+      }
+    }
+    return null;
+  }
+
+  private void setReviewInputs(MutationPanel panel, Path config) {
+    ((JTextField) named(panel, "mutationConfiguration")).setText(config.toString());
+    ((JTextField) named(panel, "mutationServer")).setText("sandbox");
+    ((JTextField) named(panel, "mutationArtifact")).setText("p-49bcd844612d72ac");
+  }
+
+  /// Journey 8: after a Roll back and a fetch, the Apply form said only that the server may have
+  /// changed since the fetch, while the Plan pane and the render said the plan was made from an
+  /// older world snapshot. The form says the same sentence, under the snapshot it names.
+  @Test
+  void theApplyReviewSaysWhyThePlanIsOutOfDate(@TempDir Path temporary) throws Exception {
+    var fixture = reviewFixture(temporary);
+    String older = "This plan was made from an older world snapshot than the site uses now.";
+    var said = new String[] {older};
+    var asked = new java.util.ArrayList<String>();
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              fixture.site(),
+              null,
+              new MutationRuns(),
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(fixture.exe())),
+              MutationReview::capture);
+      panel[0].planOutOfDate(plan -> {
+        asked.add(plan);
+        return said[0];
+      });
+      setReviewInputs(panel[0], fixture.config());
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    awaitEnabled(panel[0], "mutationEdit");
+    screenshots(panel[0], "review-out-of-date");
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(List.of("p-49bcd844612d72ac"), asked);
+      var line = (javax.swing.JTextArea) named(panel[0], "mutationPlanOutOfDate");
+      assertNotNull(line);
+      assertEquals(older, line.getText());
+      assertEquals(line.getPreferredSize().height, line.getHeight(), "the line is whole");
+      var recorded = (javax.swing.JTextArea) findLabel(panel[0], "World snapshot").getLabelFor();
+      assertTrue(line.getY() >= recorded.getY() + recorded.getHeight(), "under the snapshot");
+      assertEquals(recorded.getX(), line.getX());
+      // Reviewed again with the plan current, the line is gone.
+      said[0] = "";
+      ((JButton) named(panel[0], "mutationEdit")).doClick();
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    awaitEnabled(panel[0], "mutationEdit");
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(named(panel[0], "mutationPlanOutOfDate"));
+      panel[0].close();
+    });
+  }
+
+  /// The review names the snapshot the plan's manifest records. When Create plan has since given
+  /// the same plan for the snapshot the site uses, the review says so under it, in the words the
+  /// Plan pane uses, and a review of a plan nothing was confirmed for has no such line.
+  @Test
+  void theApplyReviewSaysAConfirmationUnderTheRecordedSnapshot(@TempDir Path temporary)
+      throws Exception {
+    var fixture = reviewFixture(temporary);
+    String confirmation =
+        "Confirmed "
+            + org.assemblyengine.studio.ui.Dates.format(java.time.Instant.now())
+            + ": Create plan gave this same plan for the world snapshot the site used when this"
+            + " review was made.";
+    var asked = new java.util.ArrayList<String>();
+    var said = new String[] {confirmation};
+    var uses = new String[] {"snapshot a"};
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              fixture.site(),
+              null,
+              new MutationRuns(),
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(fixture.exe())),
+              MutationReview::capture);
+      panel[0].planConfirmation(plan -> {
+        asked.add(plan);
+        return said[0];
+      });
+      panel[0].siteUses(() -> uses[0]);
+      setReviewInputs(panel[0], fixture.config());
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    awaitEnabled(panel[0], "mutationEdit");
+    screenshots(panel[0], "review-confirmed");
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(List.of("p-49bcd844612d72ac"), asked);
+      var line = (javax.swing.JTextArea) named(panel[0], "mutationPlanConfirmation");
+      assertNotNull(line);
+      assertEquals(confirmation, line.getText());
+      assertTrue(line.isShowing() || line.getWidth() > 0);
+      assertEquals(line.getPreferredSize().height, line.getHeight(), "the line is whole");
+      var snapshot = findLabel(panel[0], "World snapshot");
+      var recorded = (javax.swing.JTextArea) snapshot.getLabelFor();
+      assertTrue(recorded.getText().startsWith("File modified "), recorded.getText());
+      assertTrue(
+          line.getY() >= recorded.getY() + recorded.getHeight(),
+          "under the snapshot the manifest records");
+      assertEquals(recorded.getX(), line.getX());
+      // Reviewed again with nothing confirmed, the line is gone.
+      said[0] = "";
+      ((JButton) named(panel[0], "mutationEdit")).doClick();
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    awaitEnabled(panel[0], "mutationEdit");
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(named(panel[0], "mutationPlanConfirmation"));
+
+      // Told that the site's inputs may have changed when they have not, the review stays.
+      panel[0].siteInputsMayHaveChanged();
+      assertTrue(((JButton) named(panel[0], "mutationEdit")).isEnabled());
+      assertNotNull(findLabel(panel[0], "World snapshot"));
+      // A fetch lands and the site uses another snapshot: the review names the world
+      // snapshot, so it ends, and says what moved rather than that a file changed.
+      uses[0] = "snapshot b";
+      panel[0].siteInputsMayHaveChanged();
+      assertEquals(
+          MutationPanel.INPUTS_MOVED,
+          ((javax.swing.text.JTextComponent) named(panel[0], "mutationSummary")).getText());
+      var submit = named(panel[0], "mutationSubmit");
+      assertTrue(submit == null || !submit.isVisible(), "the review is gone");
+      assertTrue(((JButton) named(panel[0], "mutationReview")).isEnabled());
+      panel[0].close();
+    });
+  }
+
+  /// Journey 7: after Roll back, the Apply form said "No finished receipt recorded", though this
+  /// plan's own Apply was on record. A rolled back Apply is no longer done, so the form names it,
+  /// and the roll back's receipt and date.
+  @Test
+  void theApplyReviewNamesTheEarlierApplyARollBackUndid(@TempDir Path temporary) throws Exception {
+    reviewsARolledBackApply(temporary, false);
+  }
+
+  @Test
+  void aDoneRollBackNamingAnApplyStillMarkedDoneCountsAsRollingItBack(@TempDir Path temporary)
+      throws Exception {
+    reviewsARolledBackApply(temporary, true);
+  }
+
+  private void reviewsARolledBackApply(Path temporary, boolean applyStillDone) throws Exception {
+    var fixture = reviewFixture(temporary);
+    // The rolled back store, with the ownership index the engine leaves after it.
+    Path records = Path.of("src/test/resources/ownership-index/unmerged");
+    try (var paths = Files.walk(records)) {
+      for (Path path : paths.toList()) {
+        if (path.equals(records)) continue;
+        Path target = fixture.site().resolve(records.relativize(path).toString());
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target);
+      }
+    }
+    if (applyStillDone) {
+      // The engine marks the Apply rolled back after the rollback is done, so a store it stopped
+      // in between has a done rollback naming an Apply that is still done.
+      Path apply = fixture.site().resolve("receipts/r-000000000001/receipt.json");
+      String json = Files.readString(apply);
+      assertTrue(json.contains("\"state\":\"rolled_back\""));
+      Files.writeString(apply, json.replace("\"state\":\"rolled_back\"", "\"state\":\"done\""));
+    }
+    var dated = new java.util.ArrayList<String>();
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              fixture.site(),
+              null,
+              new MutationRuns(),
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(fixture.exe())),
+              MutationReview::capture);
+      panel[0].receiptDate((receipt, modified) -> {
+        dated.add(receipt + (modified == null ? " undated" : " dated"));
+        return "Seen by Studio 10 Dec 2026, 14:09";
+      });
+      setReviewInputs(panel[0], fixture.config());
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    awaitEnabled(panel[0], "mutationEdit");
+    if (!applyStillDone) screenshots(panel[0], "review-rolled-back");
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(List.of("r-000000000002 dated"), dated);
+      assertNull(findLabel(panel[0], "Earlier receipt"));
+      var earlier = findLabel(panel[0], "Earlier apply");
+      assertNotNull(earlier);
+      assertEquals(
+          "Apply r-1 was rolled back by receipt r-2, seen by Studio 10 Dec 2026, 14:09.",
+          ((javax.swing.JTextArea) earlier.getLabelFor()).getText());
+      panel[0].close();
+    });
+  }
+
+  private void awaitEnabled(MutationPanel panel, String name) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    var ready = new AtomicBoolean();
+    while (System.nanoTime() < deadline && !ready.get()) {
+      SwingUtilities.invokeAndWait(() -> ready.set(((JButton) named(panel, name)).isEnabled()));
+      if (!ready.get()) Thread.sleep(10);
+    }
+    var said = new String[1];
+    if (!ready.get())
+      SwingUtilities.invokeAndWait(() ->
+          said[0] = ((javax.swing.text.JTextComponent) named(panel, "mutationSummary")).getText());
+    assertTrue(ready.get(), name + " was never enabled: " + said[0]);
+  }
+
+  @Test
+  void reviewRequiresFreshAcknowledgementAndEditingInvalidates(@TempDir Path temporary)
+      throws Exception {
+    var fixture = reviewFixture(temporary);
+    Path site = fixture.site(), exe = fixture.exe();
+    var focusRequests = new java.util.ArrayList<JButton>();
+    var captured = new CountDownLatch(1);
+    var releaseReview = new CountDownLatch(1);
+    var panel = new MutationPanel[1];
+    var runs = new MutationRuns();
+    var engines = WorkspaceEngine.fixed(new Engine(exe));
+    var reviewedAgain = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              site,
+              null,
+              runs,
+              MutationReview.Mode.APPLY,
+              engines,
+              (m, e, s, c, n, id) -> {
+                captured.countDown();
+                releaseReview.await();
+                return MutationReview.capture(m, e, s, c, n, id);
+              },
+              focusRequests::add);
+      setReviewInputs(panel[0], fixture.config());
+      var ack = (JCheckBox) named(panel[0], "mutationAcknowledgement");
+      assertFalse(ack.isEnabled());
+      ack.doClick();
+      assertFalse(ack.isSelected());
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    assertTrue(captured.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      var ack = (JCheckBox) named(panel[0], "mutationAcknowledgement");
+      assertFalse(ack.isEnabled());
+      ack.doClick();
+      assertFalse(ack.isSelected());
+      assertFalse(((JButton) named(panel[0], "mutationSubmit")).isEnabled());
+    });
+    releaseReview.countDown();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (System.nanoTime() < deadline) {
+      var ready = new AtomicBoolean();
+      SwingUtilities.invokeAndWait(
+          () -> ready.set(((JButton) named(panel[0], "mutationEdit")).isEnabled()));
+      if (ready.get()) break;
+      Thread.sleep(10);
+    }
+    screenshots(panel[0], "review");
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(((JButton) named(panel[0], "mutationEdit")).isEnabled());
+      var inputs = named(panel[0], "mutationInputFields");
+      assertFalse(inputs.isVisible());
+      var details = (javax.swing.JTextArea) named(panel[0], "mutationArguments");
+      assertTrue(details.getText().contains("Executable: "));
+      assertTrue(details.getText().contains(exe.toString()));
+      assertTrue(details.getText().contains("Environment: "));
+      assertTrue(details.getText().contains("apply"));
+      assertTrue(details.getText().contains("p-49bcd844612d72ac"));
+      assertFalse(details.getText().contains("mutation-panel-secret-token"));
+      var disclosure = (javax.swing.AbstractButton) named(panel[0], "mutationDetails");
+      assertFalse(disclosure.isSelected());
+      var dimension = findLabel(panel[0], "Recorded dimension");
+      assertNotNull(dimension);
+      assertEquals(
+          "minecraft:overworld", ((javax.swing.JTextArea) dimension.getLabelFor()).getText());
+      assertTrue(dimension.isVisible() && dimension.getWidth() > 0);
+      ((JButton) named(panel[0], "mutationFullCommand")).doClick();
+      disclosure.doClick();
+      var preview =
+          (javax.swing.JScrollPane)
+              SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, details);
+      assertSame(named(panel[0], "mutationSubmit"), panel[0].primaryButton());
+      assertNull(panel[0].defaultButton(), "Return must not submit or dismiss the review");
+      assertEquals("Cancel", panel[0].closeButton().getText());
+      assertEquals(List.of(panel[0].closeButton()), focusRequests);
+      for (var size :
+          List.of(new java.awt.Dimension(compact(), 800), new java.awt.Dimension(compact(), 640))) {
+        panel[0].setSize(size);
+        layoutAll(panel[0]);
+        assertTrue(
+            preview.getHeight()
+                >= Math.min(8, details.getLineCount())
+                    * details.getFontMetrics(details.getFont()).getHeight(),
+            preview.getHeight()
+                + " lines "
+                + details.getLineCount()
+                + " visible "
+                + details.isShowing()
+                + " "
+                + preview.getParent());
+        var ackBounds =
+            SwingUtilities.convertRectangle(
+                named(panel[0], "mutationAcknowledgement").getParent(),
+                named(panel[0], "mutationAcknowledgement").getBounds(),
+                panel[0]);
+        assertTrue(ackBounds.y + ackBounds.height <= panel[0].getHeight());
+      }
+      assertFalse(((JButton) named(panel[0], "mutationSubmit")).isEnabled());
+      assertTrue(((JCheckBox) named(panel[0], "mutationAcknowledgement")).isEnabled());
+      assertFalse(((JCheckBox) named(panel[0], "mutationAcknowledgement")).isSelected());
+      assertFalse(((JButton) named(panel[0], "mutationSubmit")).isFocusOwner());
+      ((JCheckBox) named(panel[0], "mutationAcknowledgement")).doClick();
+      assertEquals(List.of(panel[0].closeButton()), focusRequests, "refreshes do not steal focus");
+      assertTrue(((JButton) named(panel[0], "mutationSubmit")).isEnabled());
+      assertTrue(runs.history(site).isEmpty());
+      ((JButton) named(panel[0], "mutationEdit")).doClick();
+      assertFalse(((JCheckBox) named(panel[0], "mutationAcknowledgement")).isSelected());
+      assertFalse(((JCheckBox) named(panel[0], "mutationAcknowledgement")).isEnabled());
+      assertTrue(inputs.isVisible());
+      ((JTextField) named(panel[0], "mutationArtifact")).setText("different");
+      assertFalse(((JButton) named(panel[0], "mutationSubmit")).isEnabled());
+      var ack = (JCheckBox) named(panel[0], "mutationAcknowledgement");
+      ack.addPropertyChangeListener(
+          "enabled",
+          event -> {
+            if (Boolean.TRUE.equals(event.getNewValue())) reviewedAgain.countDown();
+          });
+      ((JTextField) named(panel[0], "mutationArtifact")).setText("p-49bcd844612d72ac");
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    assertTrue(reviewedAgain.await(5, TimeUnit.SECONDS));
+    Path replacement = exe.resolveSibling("replacement-ae");
+    Files.writeString(replacement, "replacement stand-in engine");
+    assertTrue(replacement.toFile().setExecutable(true));
+    SwingUtilities.invokeAndWait(() -> {
+      var ack = (JCheckBox) named(panel[0], "mutationAcknowledgement");
+      assertFalse(ack.isSelected());
+      assertFalse(((JButton) named(panel[0], "mutationSubmit")).isEnabled());
+      ack.doClick();
+      assertTrue(((JButton) named(panel[0], "mutationSubmit")).isEnabled());
+      engines.use(new Engine(replacement));
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(((JCheckBox) named(panel[0], "mutationAcknowledgement")).isSelected());
+      assertFalse(((JCheckBox) named(panel[0], "mutationAcknowledgement")).isEnabled());
+      assertFalse(((JButton) named(panel[0], "mutationSubmit")).isEnabled());
+      assertTrue(named(panel[0], "mutationInputFields").isVisible());
+      assertTrue(
+          ((javax.swing.text.JTextComponent) named(panel[0], "mutationEngine"))
+              .getText()
+              .contains(replacement.toString()));
+      assertTrue(runs.history(site).isEmpty());
+      panel[0].close();
+    });
+  }
+
+  @Test
+  void closingDetachesAndReopeningShowsOwnerHistory(@TempDir Path temporary) throws Exception {
+    Path temp = temporary.toRealPath(), site = Files.createDirectory(temp.resolve("site"));
+    Path source = Path.of("src/test/resources/contracts/plan-directory/one-box/.ae");
+    try (var paths = Files.walk(source)) {
+      for (Path path : paths.toList()) {
+        Path target = site.resolve(".ae").resolve(source.relativize(path).toString());
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target);
+      }
+    }
+    Path exe = temp.resolve("exe"), config = temp.resolve("config");
+    Files.writeString(exe, "fake");
+    assertTrue(exe.toFile().setExecutable(true));
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"private\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    var started = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var cancelled = new AtomicBoolean();
+    var runs =
+        MutationTestRuns.create(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(
+                      org.assemblyengine.studio.cli.Invocation invocation) {
+                    started.countDown();
+                    try {
+                      release.await();
+                    } catch (InterruptedException e) {
+                      Thread.currentThread().interrupt();
+                    }
+                    return new ProcessRunner.Nonzero(
+                        1,
+                        RecoveryPanelTest.stagedRefusal(),
+                        "private credential",
+                        ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {
+                    cancelled.set(true);
+                  }
+                },
+            Duration.ofMinutes(1));
+    var captured = new CountDownLatch(1);
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0] =
+          new MutationPanel(
+              site,
+              null,
+              runs,
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(exe)),
+              (m, e, s, c, n, id) -> {
+                try {
+                  return MutationReview.capture(m, e, s, c, n, id);
+                } finally {
+                  captured.countDown();
+                }
+              });
+      ((JTextField) named(panel[0], "mutationConfiguration")).setText(config.toString());
+      ((JTextField) named(panel[0], "mutationServer")).setText("sandbox");
+      ((JTextField) named(panel[0], "mutationArtifact")).setText("p-49bcd844612d72ac");
+      ((JButton) named(panel[0], "mutationReview")).doClick();
+    });
+    assertTrue(captured.await(5, TimeUnit.SECONDS));
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (System.nanoTime() < deadline) {
+      var ready = new AtomicBoolean();
+      SwingUtilities.invokeAndWait(
+          () -> ready.set(((JButton) named(panel[0], "mutationEdit")).isEnabled()));
+      if (ready.get()) break;
+      Thread.sleep(10);
+    }
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(((JButton) named(panel[0], "mutationEdit")).isEnabled());
+      ((JCheckBox) named(panel[0], "mutationAcknowledgement")).doClick();
+      ((JButton) named(panel[0], "mutationSubmit")).doClick();
+      panel[0].close();
+    });
+    assertTrue(started.await(5, TimeUnit.SECONDS));
+    assertFalse(cancelled.get());
+    assertEquals(1, runs.history(site).size());
+    assertTrue(runs.active(site));
+    var reopened = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() ->
+        reopened[0] =
+            new MutationPanel(
+                site,
+                null,
+                runs,
+                MutationReview.Mode.APPLY,
+                WorkspaceEngine.fixed(new Engine(exe)),
+                MutationReview::capture));
+    awaitHistory(reopened[0], 1);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(
+          ((javax.swing.JTextArea) named(reopened[0], "mutationArguments"))
+              .getText()
+              .contains("Running"));
+      reopened[0].close();
+    });
+    release.countDown();
+    runs.history(site).get(0).completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    var secondReview =
+        MutationReview.capture(
+            MutationReview.Mode.APPLY,
+            new Engine(exe),
+            site,
+            config,
+            "sandbox",
+            "p-49bcd844612d72ac");
+    var secondRun = runs.submit(secondReview);
+    secondRun.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    Path alias = Files.createSymbolicLink(temp.resolve("site-alias"), site);
+    var resultPanel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() ->
+        resultPanel[0] =
+            new MutationPanel(
+                alias,
+                null,
+                runs,
+                MutationReview.Mode.APPLY,
+                WorkspaceEngine.fixed(new Engine(exe)),
+                MutationReview::capture));
+    awaitHistory(resultPanel[0], 2);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(named(resultPanel[0], "mutationInputFields").isVisible());
+      assertFalse(named(resultPanel[0], "mutationSummary").isVisible());
+      var history = (javax.swing.JComboBox<?>) named(resultPanel[0], "mutationHistory");
+      history.setSelectedIndex(0);
+      ((JButton) named(resultPanel[0], "mutationRefreshHistory")).doClick();
+    });
+    awaitHistory(resultPanel[0], 2);
+    SwingUtilities.invokeAndWait(() -> {
+      assertSame(
+          runs.history(site).get(0),
+          ((javax.swing.JComboBox<?>) named(resultPanel[0], "mutationHistory")).getSelectedItem());
+      assertFalse(
+          ((javax.swing.JTextArea) named(resultPanel[0], "mutationArguments"))
+              .getText()
+              .contains("Running."));
+      var details = (javax.swing.JTextArea) named(resultPanel[0], "mutationArguments");
+      var text = details.getText();
+      assertTrue(text.indexOf("Command:\n") > 0);
+      assertTrue(text.indexOf("These process reports") < text.indexOf("Command:\n"));
+      assertTrue(text.contains("check and stop it and its child processes before trying again."));
+      assertTrue(text.contains("Reported stage 1: receipt r-000000000001"));
+      assertTrue(text.contains("Finding code: AE6007"));
+      assertFalse(text.contains("private credential"));
+      assertTrue(details.getLineWrap());
+      assertEquals(0, details.getCaretPosition());
+      ((JButton) named(resultPanel[0], "mutationFullCommand")).doClick();
+      ((javax.swing.AbstractButton) named(resultPanel[0], "mutationDetails")).doClick();
+      ((javax.swing.AbstractButton) named(resultPanel[0], "mutationEarlierRuns")).doClick();
+      resultPanel[0].setSize(compact(), 800);
+      layoutAll(resultPanel[0]);
+      var detailsScroll =
+          (javax.swing.JScrollPane)
+              SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, details);
+      assertTrue(detailsScroll.getHeight() >= detailsScroll.getPreferredSize().height);
+      resultPanel[0].setSize(compact(), 640);
+      layoutAll(resultPanel[0]);
+      assertFalse(named(resultPanel[0], "mutationInputFields").isVisible());
+      var historyComponent = named(resultPanel[0], "mutationHistory");
+      var historyBounds =
+          SwingUtilities.convertRectangle(
+              historyComponent.getParent(), historyComponent.getBounds(), resultPanel[0]);
+      assertTrue(
+          historyBounds.y >= 0
+              && historyBounds.y + historyBounds.height < resultPanel[0].getHeight());
+      assertTrue(historyComponent.isVisible());
+      assertTrue(
+          detailsScroll.getHeight() >= 8 * details.getFontMetrics(details.getFont()).getHeight());
+      assertTrue(((JButton) named(resultPanel[0], "mutationEdit")).isEnabled());
+      assertEquals(
+          javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER,
+          detailsScroll.getHorizontalScrollBarPolicy());
+      assertTrue(details.getWidth() <= details.getParent().getWidth());
+      var ack = named(resultPanel[0], "mutationAcknowledgement");
+      var bounds =
+          SwingUtilities.convertRectangle(ack.getParent(), ack.getBounds(), resultPanel[0]);
+      assertTrue(bounds.x >= 0 && bounds.y >= 0);
+      assertTrue(bounds.x + bounds.width <= resultPanel[0].getWidth());
+      assertTrue(bounds.y + bounds.height <= resultPanel[0].getHeight());
+    });
+    screenshots(resultPanel[0], "result");
+    SwingUtilities.invokeAndWait(resultPanel[0]::close);
+  }
+
+  /// With no finished Apply left to undo, the form says why its receipt list is empty, once, beside
+  /// the Apply button that is the step before.
+  @Test
+  void rollBackWithNothingLeftSaysWhy(@TempDir Path temporary) throws Exception {
+    Path temp = temporary.toRealPath(), site = Files.createDirectory(temp.resolve("site"));
+    Path config = temp.resolve("servers.json");
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"fixture-only\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    Path engine = temp.resolve("ae");
+    Files.writeString(engine, "#!/bin/sh\n");
+    assertTrue(engine.toFile().setExecutable(true));
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      var p =
+          panel[0] =
+              new MutationPanel(
+                  site,
+                  null,
+                  new MutationRuns(),
+                  MutationReview.Mode.ROLLBACK,
+                  WorkspaceEngine.fixed(new Engine(engine)),
+                  MutationReview::capture);
+      var requests = new ArrayList<String>();
+      p.attachActions(
+          new org.assemblyengine.studio.actions.ActionContext() {
+            public void run(String action) {
+              requests.add(action);
+            }
+
+            public String commandLine(String action) {
+              return null;
+            }
+
+            public void status(String text) {}
+          });
+      // The site has the plan it applied and rolled back.
+      p.refreshDefaults(rollBackChoices(site, config, List.of(), List.of("p-0123456789abcdef")));
+      // The dialog's width, so the reason wraps as it does there and is not one long line.
+      p.setSize(compact(), 640);
+      layoutAll(p);
+      var reason = (javax.swing.JTextArea) named(p, "mutationRunReason");
+      assertEquals(MutationPanel.NO_RECEIPT, reason.getText());
+      assertFalse(named(p, "mutationReview").isEnabled());
+      assertEquals(
+          MutationPanel.NO_RECEIPT, ((JButton) named(p, "mutationReview")).getToolTipText());
+      assertFalse(
+          showsText(named(p, "mutationArtifactHint"), MutationPanel.NO_RECEIPT),
+          "said once, not under the field as well");
+      assertFalse(showsText(p, "Choose a saved receipt."));
+      // The one way on is named for what it does, and it opens Apply.
+      var next = (JButton) named(p, "mutationNext");
+      assertTrue(next.isVisible());
+      assertEquals(MutationPanel.APPLY_A_PLAN, next.getText());
+      next.doClick();
+      assertEquals(List.of("server.apply"), requests);
+    });
+    screenshots(panel[0], "rollback-nothing-left");
+    SwingUtilities.invokeAndWait(panel[0]::close);
+  }
+
+  /// A roll back writes a receipt, and the receipt it rolled back can no longer be rolled back. The
+  /// form's choices are read again when the site changes, so the finished command's result has to
+  /// stay on show although its receipt has left the list.
+  @Test
+  @org.junit.jupiter.api.Timeout(60)
+  void aReportedRollBackWithoutASavedReceiptKeepsItsRecoveryWhenTheSiteChanges(
+      @TempDir Path temporary) throws Exception {
+    Path temp = temporary.toRealPath(), site = Files.createDirectory(temp.resolve("site"));
+    Path machine = Files.createDirectory(temp.resolve("machine"));
+    Path source = Path.of("src/test/resources/ownership-index/merged-claim");
+    try (var paths = Files.walk(source)) {
+      for (Path path : paths.toList()) {
+        Path target = site.resolve(source.relativize(path).toString());
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target);
+      }
+    }
+    Path config = machine.resolve("servers.json");
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"fixture-only\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    Path engine = machine.resolve("ae");
+    Files.writeString(
+        engine,
+        """
+        #!/bin/sh
+        printf '%s\n' '{"command":"rollback","event":"started","receipt_id":"r-000000000001","server":"sandbox"}'
+        printf '%s\n' '{"cells":183,"event":"finished","path":"receipts/r-000000000003","receipt_id":"r-000000000003","rolls_back":"r-000000000001"}'
+        """);
+    assertTrue(engine.toFile().setExecutable(true));
+    String rolledBack = "r-000000000001";
+    var ready = new CountDownLatch(1);
+    var panel = new MutationPanel[1];
+    var handed = new java.util.ArrayList<OperationFollowThrough.Operation>();
+    var refresh = new java.util.ArrayList<Boolean>();
+    SwingUtilities.invokeAndWait(() -> {
+      var p =
+          panel[0] =
+              new MutationPanel(
+                  site,
+                  null,
+                  new MutationRuns(),
+                  MutationReview.Mode.ROLLBACK,
+                  WorkspaceEngine.fixed(new Engine(engine)),
+                  MutationReview::capture);
+      p.onCompleted((operation, now) -> {
+        handed.add(operation);
+        refresh.add(now);
+      });
+      p.refreshDefaults(
+          rollBackChoices(
+              site,
+              config,
+              List.of(rolledBack),
+              List.of(),
+              new org.assemblyengine.studio.settings.SiteState.Region("overworld", 0, 0, 2, 2)));
+      assertEquals(rolledBack, ((JTextField) named(p, "mutationArtifact")).getText());
+      ((JCheckBox) named(p, "mutationAcknowledgement"))
+          .addPropertyChangeListener(
+              "enabled",
+              e -> {
+                if (Boolean.TRUE.equals(e.getNewValue())) ready.countDown();
+              });
+      ((JButton) named(p, "mutationReview")).doClick();
+    });
+    try {
+      assertTrue(ready.await(10, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        var p = panel[0];
+        // The reads that follow are on the review the builder confirms, and on by default.
+        var follow = (JCheckBox) named(p, "mutationFollowUp");
+        assertTrue(follow.isVisible() && follow.isSelected());
+        var reads = (javax.swing.text.JTextComponent) named(p, "mutationFollowCommandPreview");
+        assertTrue(reads.getText().contains("fetch snapshot"), reads.getText());
+        assertTrue(reads.getText().contains("fetch registry"), reads.getText());
+        ((JCheckBox) named(p, "mutationAcknowledgement")).doClick();
+        ((JButton) named(p, "mutationSubmit")).doClick();
+      });
+      awaitResult(panel[0], "Receipt: r-3");
+      SwingUtilities.invokeAndWait(() -> {});
+      assertFalse(Files.exists(site.resolve("receipts/r-000000000003/receipt.json")));
+      assertTrue(refresh.isEmpty(), "no automatic refresh without the reported receipt");
+      assertTrue(handed.isEmpty(), "a process report alone must not start the follow-up reads");
+      // A refreshed list of choices must leave the reported result on screen.
+      SwingUtilities.invokeAndWait(() -> {
+        panel[0].refreshDefaults(rollBackChoices(site, config, List.of()));
+        panel[0].siteFileChanged();
+        panel[0].siteFilesMayHaveChanged(null);
+        // A later Fetch world changes what the site offers once more.
+        panel[0].refreshDefaults(rollBackChoices(site, config, List.of("r-000000000002")));
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        var p = panel[0];
+        layoutAll(p);
+        assertFalse(named(p, "mutationInputFields").isVisible(), "the form stays away");
+        var summary = (javax.swing.JTextArea) named(p, "mutationSummary");
+        assertTrue(summary.isVisible());
+        assertTrue(summary.getText().contains("Receipt: r-3"), summary.getText());
+        assertTrue(summary.getText().contains("Reported changes: 183 cells."));
+        assertTrue(summary.getText().contains("Inspect the saved command results"));
+        assertTrue(showsText(p, "The engine reported completion"));
+        assertEquals("Review the saved command results.", p.headingText());
+        assertEquals("Close", p.closeButton().getText());
+        assertFalse(named(p, "mutationReview").isVisible());
+      });
+      screenshots(panel[0], "rollback-finished");
+      // Edit inputs is the way back to the form, and it then offers what the site has now.
+      SwingUtilities.invokeAndWait(() -> {
+        var p = panel[0];
+        ((JButton) named(p, "mutationEdit")).doClick();
+        assertTrue(named(p, "mutationInputFields").isVisible());
+        assertEquals(
+            "r-000000000002",
+            ((JTextField) named(p, "mutationArtifact")).getText(),
+            "the form offers the newest choices that came while the result was on show");
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(panel[0]::close);
+    }
+  }
+
+  /// Choices that come while a review is frozen cannot be taken then. When a file change ends the
+  /// review, the form that comes back offers them and not the receipt the site no longer has.
+  @Test
+  @org.junit.jupiter.api.Timeout(60)
+  void aReviewEndedByAFileChangeReturnsToTheChoicesTheSiteHasNow(@TempDir Path temporary)
+      throws Exception {
+    Path temp = temporary.toRealPath(), site = Files.createDirectory(temp.resolve("site"));
+    Path machine = Files.createDirectory(temp.resolve("machine"));
+    Path source = Path.of("src/test/resources/ownership-index/merged-claim");
+    try (var paths = Files.walk(source)) {
+      for (Path path : paths.toList()) {
+        Path target = site.resolve(source.relativize(path).toString());
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target);
+      }
+    }
+    Path config = machine.resolve("servers.json");
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"fixture-only\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    Path engine = machine.resolve("ae");
+    Files.writeString(engine, "#!/bin/sh\n");
+    assertTrue(engine.toFile().setExecutable(true));
+    var ready = new CountDownLatch(1);
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      var p =
+          panel[0] =
+              new MutationPanel(
+                  site,
+                  null,
+                  new MutationRuns(),
+                  MutationReview.Mode.ROLLBACK,
+                  WorkspaceEngine.fixed(new Engine(engine)),
+                  MutationReview::capture);
+      p.refreshDefaults(rollBackChoices(site, config, List.of("r-000000000001")));
+      ((JCheckBox) named(p, "mutationAcknowledgement"))
+          .addPropertyChangeListener(
+              "enabled",
+              e -> {
+                if (Boolean.TRUE.equals(e.getNewValue())) ready.countDown();
+              });
+      ((JButton) named(p, "mutationReview")).doClick();
+      // These come while the review is being prepared.
+      p.refreshDefaults(rollBackChoices(site, config, List.of("r-000000000001")));
+    });
+    try {
+      assertTrue(ready.await(10, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        var p = panel[0];
+        var field = (JTextField) named(p, "mutationArtifact");
+        // These come while the review is frozen, and the review keeps what it froze.
+        p.refreshDefaults(rollBackChoices(site, config, List.of("r-000000000002")));
+        assertEquals("r-000000000001", field.getText());
+        assertTrue(named(p, "mutationAcknowledgement").isEnabled());
+        p.siteFileChanged();
+        assertFalse(named(p, "mutationAcknowledgement").isEnabled(), "the review ended");
+        assertTrue(named(p, "mutationInputFields").isVisible());
+        assertEquals("r-000000000002", field.getText());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(panel[0]::close);
+    }
+  }
+
+  /// What a person changes while a review is being prepared is newer than the choices the site
+  /// offered before, so choices that had to wait for the preparation are not put over it.
+  @Test
+  @org.junit.jupiter.api.Timeout(60)
+  void choicesThatWaitedAreNotPutOverAFieldEditedMeanwhile(@TempDir Path temporary)
+      throws Exception {
+    Path temp = temporary.toRealPath(), site = Files.createDirectory(temp.resolve("site"));
+    Path machine = Files.createDirectory(temp.resolve("machine"));
+    Path source = Path.of("src/test/resources/ownership-index/merged-claim");
+    try (var paths = Files.walk(source)) {
+      for (Path path : paths.toList()) {
+        Path target = site.resolve(source.relativize(path).toString());
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target);
+      }
+    }
+    Path config = machine.resolve("servers.json");
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"fixture-only\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    Path engine = machine.resolve("ae");
+    Files.writeString(engine, "#!/bin/sh\n");
+    assertTrue(engine.toFile().setExecutable(true));
+    var preparing = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var both = List.of("r-000000000001", "r-000000000002");
+    var panel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() -> {
+      var p =
+          panel[0] =
+              new MutationPanel(
+                  site,
+                  null,
+                  new MutationRuns(),
+                  MutationReview.Mode.ROLLBACK,
+                  WorkspaceEngine.fixed(new Engine(engine)),
+                  (mode, exe, folder, servers, name, id) -> {
+                    preparing.countDown();
+                    release.await();
+                    return MutationReview.capture(mode, exe, folder, servers, name, id);
+                  });
+      p.refreshDefaults(rollBackChoices(site, config, both));
+      ((JButton) named(p, "mutationReview")).doClick();
+    });
+    try {
+      assertTrue(preparing.await(10, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        var p = panel[0];
+        // The person picks the other receipt while the review is being prepared.
+        ((JTextField) named(p, "mutationArtifact")).setText("r-000000000001");
+        // Then the site's choices come, and they no longer hold that receipt.
+        p.refreshDefaults(rollBackChoices(site, config, List.of("r-000000000002")));
+        assertEquals("r-000000000001", ((JTextField) named(p, "mutationArtifact")).getText());
+      });
+      release.countDown();
+      long end = System.nanoTime() + 10_000_000_000L;
+      var ready = new boolean[1];
+      while (System.nanoTime() < end && !ready[0]) {
+        SwingUtilities.invokeAndWait(
+            () -> ready[0] = named(panel[0], "mutationReview").isEnabled());
+        Thread.sleep(20);
+      }
+      assertTrue(ready[0], "the form can review again once the preparation is over");
+      SwingUtilities.invokeAndWait(() -> {
+        var p = panel[0];
+        assertEquals(
+            "r-000000000001",
+            ((JTextField) named(p, "mutationArtifact")).getText(),
+            "the receipt the person picked stays");
+        // Choices that come when the form can take them still replace what it holds.
+        p.refreshDefaults(rollBackChoices(site, config, List.of("r-000000000002")));
+        assertEquals("r-000000000002", ((JTextField) named(p, "mutationArtifact")).getText());
+      });
+    } finally {
+      release.countDown();
+      SwingUtilities.invokeAndWait(panel[0]::close);
+    }
+  }
+
+  private static CommandDefaults rollBackChoices(Path site, Path config, List<String> eligible) {
+    return rollBackChoices(site, config, eligible, List.of());
+  }
+
+  private static CommandDefaults rollBackChoices(
+      Path site, Path config, List<String> eligible, List<String> plans) {
+    return rollBackChoices(site, config, eligible, plans, null);
+  }
+
+  private static CommandDefaults rollBackChoices(
+      Path site,
+      Path config,
+      List<String> eligible,
+      List<String> plans,
+      org.assemblyengine.studio.settings.SiteState.Region region) {
+    return new CommandDefaults(
+        site,
+        List.of(),
+        List.of(),
+        plans,
+        List.of("r-000000000001", "r-000000000002"),
+        eligible,
+        java.util.Map.of(),
+        java.util.Map.of(),
+        config,
+        List.of("sandbox"),
+        "sandbox",
+        region,
+        java.util.Map.of(),
+        AssetArchiveStore.NONE,
+        "",
+        new InspectorStore(null),
+        "",
+        "",
+        "",
+        "r-000000000001");
+  }
+
+  private void awaitResult(MutationPanel panel, String words) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    var text = new String[1];
+    while (System.nanoTime() < deadline) {
+      SwingUtilities.invokeAndWait(
+          () -> text[0] = ((javax.swing.JTextArea) named(panel, "mutationSummary")).getText());
+      if (text[0].contains(words)) return;
+      Thread.sleep(20);
+    }
+    fail("The result did not appear: " + text[0]);
+  }
+
+  private static boolean showsText(Component root, String words) {
+    if (!root.isVisible()) return false;
+    if (root instanceof javax.swing.JLabel label
+        && label.getText() != null
+        && label.getText().contains(words)) return true;
+    if (root instanceof javax.swing.text.JTextComponent text && text.getText().contains(words))
+      return true;
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) if (showsText(child, words)) return true;
+    return false;
+  }
+
+  private void awaitHistory(MutationPanel panel, int count) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (System.nanoTime() < deadline) {
+      var ready = new AtomicBoolean();
+      SwingUtilities.invokeAndWait(() ->
+          ready.set(
+              ((javax.swing.JComboBox<?>) named(panel, "mutationHistory")).getItemCount()
+                  == count));
+      if (ready.get()) return;
+      Thread.sleep(10);
+    }
+    fail("History did not load");
+  }
+
+  @Test
+  @org.junit.jupiter.api.Timeout(120)
+  void retainedSelectionSurvivesCompletionThenReportsRealEviction(@TempDir Path temporary)
+      throws Exception {
+    Path root = temporary.toRealPath();
+    Path site = Files.createDirectory(root.resolve("site"));
+    Path other = Files.createDirectory(root.resolve("other"));
+    Path source = Path.of("src/test/resources/contracts/plan-directory/one-box/.ae");
+    for (Path targetSite : java.util.List.of(site, other)) {
+      try (var paths = Files.walk(source)) {
+        for (Path path : paths.toList()) {
+          Path target = targetSite.resolve(".ae").resolve(source.relativize(path).toString());
+          if (Files.isDirectory(path)) Files.createDirectories(target);
+          else Files.copy(path, target);
+        }
+      }
+    }
+    Path exe = root.resolve("exe"), config = root.resolve("config");
+    Files.writeString(exe, "fake");
+    assertTrue(exe.toFile().setExecutable(true));
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"private\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var cancellation = new CountDownLatch(1);
+    var index = new java.util.concurrent.atomic.AtomicInteger();
+    var runs =
+        MutationTestRuns.create(
+            () -> {
+              int number = index.incrementAndGet();
+              return new MutationRuns.Command() {
+                public ProcessRunner.Result run(
+                    org.assemblyengine.studio.cli.Invocation invocation) {
+                  if (number == 2) {
+                    entered.countDown();
+                    try {
+                      release.await();
+                    } catch (InterruptedException e) {
+                      Thread.currentThread().interrupt();
+                    }
+                  }
+                  return new ProcessRunner.Nonzero(
+                      1, RecoveryPanelTest.stagedRefusal(), "", ProcessLifecycleFixtures.exited());
+                }
+
+                public void cancel() {
+                  cancellation.countDown();
+                }
+              };
+            },
+            Duration.ofMinutes(1));
+    java.util.function.Function<Path, MutationReview> capture =
+        target -> {
+          try {
+            return MutationReview.capture(
+                MutationReview.Mode.APPLY,
+                new Engine(exe),
+                target,
+                config,
+                "sandbox",
+                "p-49bcd844612d72ac");
+          } catch (Exception e) {
+            throw new AssertionError(e);
+          }
+        };
+    var first = runs.submit(capture.apply(site));
+    first.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    var second = runs.submit(capture.apply(site));
+    assertTrue(entered.await(5, TimeUnit.SECONDS));
+    Path alias = Files.createSymbolicLink(root.resolve("alias"), site);
+    var panel = new MutationPanel[1];
+    var closedPanel = new MutationPanel[1];
+    SwingUtilities.invokeAndWait(() ->
+        panel[0] =
+            new MutationPanel(
+                alias,
+                null,
+                runs,
+                MutationReview.Mode.APPLY,
+                WorkspaceEngine.fixed(new Engine(exe)),
+                MutationReview::capture));
+    awaitHistory(panel[0], 2);
+    SwingUtilities.invokeAndWait(() ->
+        closedPanel[0] =
+            new MutationPanel(
+                alias,
+                null,
+                runs,
+                MutationReview.Mode.APPLY,
+                WorkspaceEngine.fixed(new Engine(exe)),
+                MutationReview::capture));
+    awaitHistory(closedPanel[0], 2);
+    var closedText = new java.util.concurrent.atomic.AtomicReference<String>();
+    SwingUtilities.invokeAndWait(() -> {
+      closedText.set(
+          ((javax.swing.JTextArea) named(closedPanel[0], "mutationArguments")).getText());
+      closedPanel[0].close();
+    });
+    var refreshed = new CountDownLatch(1);
+    var frozen = new java.util.concurrent.atomic.AtomicReference<String>();
+    SwingUtilities.invokeAndWait(() -> {
+      var history = (javax.swing.JComboBox<?>) named(panel[0], "mutationHistory");
+      history.setSelectedItem(first);
+      var details = (javax.swing.JTextArea) named(panel[0], "mutationArguments");
+      frozen.set(details.getText());
+      assertFalse(((JButton) named(panel[0], "mutationCancel")).isEnabled());
+      ((JButton) named(panel[0], "mutationCancel")).doClick();
+    });
+    assertEquals(1, cancellation.getCount());
+    SwingUtilities.invokeAndWait(() -> {
+      var history = (javax.swing.JComboBox<?>) named(panel[0], "mutationHistory");
+      history.setSelectedItem(second);
+      assertTrue(((JButton) named(panel[0], "mutationCancel")).isEnabled());
+      ((JButton) named(panel[0], "mutationCancel")).doClick();
+      assertEquals("Stop apply", ((JButton) named(panel[0], "mutationCancel")).getText());
+      ((JButton) named(panel[0], "mutationCancel")).doClick();
+      history.setSelectedItem(first);
+      var details = (javax.swing.JTextArea) named(panel[0], "mutationArguments");
+      frozen.set(details.getText());
+      details
+          .getDocument()
+          .addDocumentListener(
+              new javax.swing.event.DocumentListener() {
+                public void insertUpdate(javax.swing.event.DocumentEvent e) {
+                  refreshed.countDown();
+                }
+
+                public void removeUpdate(javax.swing.event.DocumentEvent e) {}
+
+                public void changedUpdate(javax.swing.event.DocumentEvent e) {}
+              });
+    });
+    assertTrue(cancellation.await(5, TimeUnit.SECONDS));
+    release.countDown();
+    second.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    assertTrue(refreshed.await(5, TimeUnit.SECONDS));
+    assertEquals(2, index.get());
+    SwingUtilities.invokeAndWait(() -> {
+      assertSame(
+          first, ((javax.swing.JComboBox<?>) named(panel[0], "mutationHistory")).getSelectedItem());
+      assertEquals(
+          frozen.get(), ((javax.swing.JTextArea) named(panel[0], "mutationArguments")).getText());
+      assertEquals(
+          closedText.get(),
+          ((javax.swing.JTextArea) named(closedPanel[0], "mutationArguments")).getText());
+    });
+    var otherRun = runs.submit(capture.apply(other));
+    otherRun.completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    for (int i = 0; i < 99; i++)
+      runs.submit(capture.apply(site)).completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+    var evicted = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() -> {
+      var details = (javax.swing.JTextArea) named(panel[0], "mutationArguments");
+      details
+          .getDocument()
+          .addDocumentListener(
+              new javax.swing.event.DocumentListener() {
+                public void insertUpdate(javax.swing.event.DocumentEvent e) {
+                  if (details.getText().contains("no longer listed")) evicted.countDown();
+                }
+
+                public void removeUpdate(javax.swing.event.DocumentEvent e) {}
+
+                public void changedUpdate(javax.swing.event.DocumentEvent e) {}
+              });
+      ((JButton) named(panel[0], "mutationRefreshHistory")).doClick();
+    });
+    assertTrue(evicted.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      var history = (javax.swing.JComboBox<?>) named(panel[0], "mutationHistory");
+      assertNotSame(first, history.getSelectedItem());
+      for (int i = 0; i < history.getItemCount(); i++)
+        assertNotSame(otherRun, history.getItemAt(i));
+      assertTrue(
+          ((javax.swing.JTextArea) named(panel[0], "mutationArguments"))
+              .getText()
+              .contains("no longer listed"));
+      panel[0].close();
+    });
+  }
+
+  @Test
+  void frozenStageAndRollbackReviewsUseTheActualCommands(@TempDir Path temp) throws Exception {
+    var root = temp.toRealPath();
+    var config = root.resolve("servers.json");
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"fixture-only\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    var engine = root.resolve("ae");
+    String plan = "p-e97e74ba688be2ce";
+    var release = root.resolve("finish-run");
+    Files.writeString(
+        engine,
+        """
+        #!/bin/sh
+        printf '%s\n' '{"command":"apply","event":"started","server":"sandbox","plan_id":"PLAN"}'
+        if [ "$4" = --dry-run ]; then
+          printf '%s\n' '{"event":"finished","plan_id":"PLAN","cells":256}'
+        else
+          printf '%s\n' '{"cells":100,"event":"stage_finished","path":"receipts/r-000000000002","plan_id":"PLAN","receipt_id":"r-000000000002","stage":1}'
+          while [ ! -e "$(dirname "$0")/finish-run" ]; do sleep 0.1; done
+          printf '%s\n' '{"event":"finished","plan_id":"PLAN","cells":100}'
+        fi
+        """
+            .replace("PLAN", plan));
+    assertTrue(engine.toFile().setExecutable(true));
+    for (var scenario : List.of("fetch first", "apply", "roll back")) {
+      var mode =
+          scenario.equals("roll back") ? MutationReview.Mode.ROLLBACK : MutationReview.Mode.APPLY;
+      boolean apply = mode == MutationReview.Mode.APPLY;
+      var site =
+          Path.of(
+                  "src/test/resources",
+                  apply ? "contracts/plan-directory/staged" : "ownership-index/merged-claim")
+              .toRealPath();
+      var id = apply ? plan : "r-000000000001";
+      var captured = MutationReview.capture(mode, new Engine(engine), site, config, "sandbox", id);
+      assertEquals(
+          List.of(
+              "--json",
+              apply ? "apply" : "rollback",
+              id,
+              "--servers",
+              config.toString(),
+              "--server",
+              "sandbox"),
+          captured.arguments());
+      var ready = new CountDownLatch(1);
+      var finished = new CountDownLatch(1);
+      var panel = new MutationPanel[1];
+      var requests = new java.util.ArrayList<String>();
+      SwingUtilities.invokeAndWait(() -> {
+        var p =
+            panel[0] =
+                new MutationPanel(
+                    site,
+                    null,
+                    new MutationRuns(),
+                    mode,
+                    WorkspaceEngine.fixed(new Engine(engine)),
+                    MutationReview::capture);
+        p.attachActions(
+            new org.assemblyengine.studio.actions.ActionContext() {
+              public void run(String action) {
+                requests.add(action);
+              }
+
+              public String commandLine(String action) {
+                return null;
+              }
+
+              public void status(String text) {}
+            });
+        ((JTextField) named(p, "mutationConfiguration")).setText(config.toString());
+        ((JTextField) named(p, "mutationServer")).setText("sandbox");
+        ((JTextField) named(p, "mutationArtifact")).setText(id);
+        var ack = (JCheckBox) named(p, "mutationAcknowledgement");
+        ack.addPropertyChangeListener(
+            "enabled",
+            e -> {
+              if (Boolean.TRUE.equals(e.getNewValue())) ready.countDown();
+            });
+        ((JButton) named(p, "mutationReview")).doClick();
+      });
+      try {
+        assertTrue(ready.await(10, TimeUnit.SECONDS));
+        if (scenario.equals("fetch first")) {
+          SwingUtilities.invokeAndWait(() -> {
+            var fetchFirst = (JButton) named(panel[0], "mutationFetchFirst");
+            assertTrue(fetchFirst.isVisible() && fetchFirst.isEnabled());
+            fetchFirst.doClick();
+            assertEquals(List.of("server.fetch-world"), requests);
+          });
+          continue;
+        }
+        screenshots(panel[0], apply ? "staged-apply" : "frozen-rollback");
+        if (apply) {
+          SwingUtilities.invokeAndWait(() -> {
+            var p = panel[0];
+            var fetchFirst = (JButton) named(p, "mutationFetchFirst");
+            assertTrue(fetchFirst.isVisible() && fetchFirst.isEnabled());
+            assertTrue(fetchFirst.getWidth() > 0);
+            assertTrue(
+                ((javax.swing.JTextArea) named(p, "mutationArguments"))
+                    .getText()
+                    .contains("Recorded stages: 3"));
+            var realBlock = commandBlock(p, "mutationPreview");
+            var dryBlock = commandBlock(p, "mutationDryRunCommandPreview");
+            var copied = new java.util.ArrayList<String>();
+            dryBlock.copier(copied::add);
+            realBlock.copier(copied::add);
+            dryBlock.copyButton().doClick();
+            realBlock.copyButton().doClick();
+            assertEquals(
+                List.of(
+                    CommandConfirmation.commands(List.of(captured.dryRunInvocation())),
+                    CommandConfirmation.commands(List.of(captured.invocation()))),
+                copied);
+            assertTrue(named(p, "mutationDryRunCommandFullCommand").isVisible());
+            assertTrue(named(p, "mutationFullCommand").isVisible());
+            var button = (JButton) named(p, "mutationDryRun");
+            button.addPropertyChangeListener(
+                "enabled",
+                e -> {
+                  if (Boolean.TRUE.equals(e.getNewValue())) finished.countDown();
+                });
+            button.doClick();
+          });
+          assertTrue(finished.await(10, TimeUnit.SECONDS));
+          SwingUtilities.invokeAndWait(() -> {
+            assertTrue(
+                ((javax.swing.JTextArea) named(panel[0], "mutationDryResult"))
+                    .getText()
+                    .contains("The plan has 256 cells. Nothing changed."),
+                // The plan's count is never reported as positions checked with the server.
+                ((javax.swing.JTextArea) named(panel[0], "mutationDryResult")).getText());
+            assertFalse(
+                ((javax.swing.JTextArea) named(panel[0], "mutationDryResult"))
+                    .getText()
+                    .contains("checked 256"));
+            // A dry run that succeeded is not described as a problem, in its details' name or
+            // in the process line inside them.
+            var details = (javax.swing.JTextArea) named(panel[0], "mutationDryDetailsOutput");
+            assertEquals("Command details", details.getAccessibleContext().getAccessibleName());
+            assertTrue(details.getText().contains("The command finished."), details.getText());
+            assertFalse(details.getText().contains("child processes"), details.getText());
+            assertFalse(((JButton) named(panel[0], "mutationSubmit")).isEnabled());
+          });
+          screenshots(panel[0], "dry-run-result");
+          var staged = new CountDownLatch(1);
+          var complete = new CountDownLatch(1);
+          SwingUtilities.invokeAndWait(() -> {
+            var p = panel[0];
+            var stage = (javax.swing.JLabel) named(p, "mutationStageProgress");
+            stage.addPropertyChangeListener(
+                "text",
+                e -> {
+                  if ("Stage 2 of 3 finished".equals(e.getNewValue())) staged.countDown();
+                });
+            var stop = (JButton) named(p, "mutationCancel");
+            stop.addPropertyChangeListener(
+                "enabled",
+                e -> {
+                  if (Boolean.FALSE.equals(e.getNewValue())) complete.countDown();
+                });
+            ((JCheckBox) named(p, "mutationAcknowledgement")).doClick();
+            ((JButton) named(p, "mutationSubmit")).doClick();
+          });
+          try {
+            assertTrue(staged.await(10, TimeUnit.SECONDS));
+            SwingUtilities.invokeAndWait(() -> {
+              assertTrue(panel[0].busyDialog());
+              panel[0].dismiss();
+              assertFalse(panel[0].closeButton().isVisible());
+            });
+            screenshots(panel[0], "staged-running");
+          } finally {
+            Files.createFile(release);
+          }
+          assertTrue(complete.await(10, TimeUnit.SECONDS));
+          SwingUtilities.invokeAndWait(() ->
+              assertTrue(
+                  ((javax.swing.JTextArea) named(panel[0], "mutationSummary"))
+                      .getText()
+                      .contains("Finished stages: 2")));
+          screenshots(panel[0], "staged-finished");
+        }
+      } finally {
+        SwingUtilities.invokeAndWait(panel[0]::close);
+      }
+    }
+  }
+
+  @Test
+  void screenshotsInEveryTheme() throws Exception {
+    Path output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+    Files.createDirectories(output);
+    for (var theme : org.assemblyengine.studio.theme.Theme.values()) {
+      var image = new java.awt.image.BufferedImage[1];
+      SwingUtilities.invokeAndWait(() -> {
+        org.assemblyengine.studio.theme.StudioTheme.install(theme);
+        var panel =
+            new MutationPanel(
+                Path.of("/site"),
+                null,
+                new MutationRuns(),
+                MutationReview.Mode.APPLY,
+                WorkspaceEngine.fixed(new Engine(Path.of("/stand-in-engine/ae"))),
+                MutationReview::capture);
+        setReviewInputs(panel, Path.of("/config"));
+        assertFalse(((javax.swing.AbstractButton) named(panel, "mutationDetails")).isSelected());
+        ((JButton) named(panel, "mutationFullCommand")).doClick();
+        ((javax.swing.AbstractButton) named(panel, "mutationDetails")).doClick();
+        image[0] = paint(panel);
+        assertEquals(compact(), panel.getWidth());
+        var engine = (javax.swing.text.JTextComponent) named(panel, "mutationEngine");
+        assertTrue(engine.getText().contains("/stand-in-engine/ae"));
+        assertTrue(engine.getWidth() > 0);
+        assertFalse(named(panel, "mutationChooseEngine").isVisible());
+        assertNull(panel.defaultButton());
+        assertSame(named(panel, "mutationReview"), panel.primaryButton());
+        panel.close();
+      });
+      javax.imageio.ImageIO.write(
+          image[0],
+          "png",
+          output
+              .resolve(
+                  "mutation-panel-engine-"
+                      + theme.name().toLowerCase(java.util.Locale.ROOT)
+                      + "-"
+                      + compact()
+                      + ".png")
+              .toFile());
+    }
+  }
+
+  @Test
+  void applyAndRollBackOfferCancelToTheLeftOfTheActionAndNoDefault() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      for (var mode : List.of(MutationReview.Mode.APPLY, MutationReview.Mode.ROLLBACK)) {
+        var panel =
+            new MutationPanel(
+                Path.of("/site"),
+                null,
+                new MutationRuns(),
+                mode,
+                WorkspaceEngine.fixed(new Engine(Path.of("/stand-in-engine/ae"))),
+                MutationReview::capture);
+        try {
+          var row = List.of(panel.closeButton().getParent().getComponents());
+          assertEquals("Cancel", panel.closeButton().getText());
+          assertNull(panel.defaultButton(), mode.name());
+          assertSame(named(panel, "mutationReview"), panel.primaryButton(), mode.name());
+          assertEquals(row.size() - 1, row.indexOf(panel.primaryButton()));
+          assertEquals(row.size() - 2, row.indexOf(panel.closeButton()));
+        } finally {
+          panel.close();
+        }
+      }
+    });
+  }
+
+  private CommandBlock commandBlock(MutationPanel panel, String name) {
+    return (CommandBlock) SwingUtilities.getAncestorOfClass(CommandBlock.class, named(panel, name));
+  }
+
+  /// Gives the panel its preferred size and paints it.
+  private static java.awt.image.BufferedImage paint(MutationPanel panel) {
+    panel.setSize(panel.getPreferredSize());
+    layoutAll(panel);
+    panel.setSize(panel.getPreferredSize());
+    layoutAll(panel);
+    var image =
+        new java.awt.image.BufferedImage(
+            panel.getWidth(), panel.getHeight(), java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    panel.printAll(graphics);
+    graphics.dispose();
+    return image;
+  }
+
+  private static void screenshots(MutationPanel panel, String state) throws Exception {
+    Path output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+    Files.createDirectories(output);
+    for (var theme : org.assemblyengine.studio.theme.Theme.values()) {
+      var image = new java.awt.image.BufferedImage[1];
+      SwingUtilities.invokeAndWait(() -> {
+        org.assemblyengine.studio.theme.StudioTheme.install(theme);
+        SwingUtilities.updateComponentTreeUI(panel);
+        recolor(panel);
+        image[0] = paint(panel);
+      });
+      javax.imageio.ImageIO.write(
+          image[0],
+          "png",
+          output
+              .resolve(
+                  "mutation-panel-"
+                      + state
+                      + "-"
+                      + theme.name().toLowerCase(java.util.Locale.ROOT)
+                      + "-"
+                      + DialogScaffold.Width.COMPACT.pixels()
+                      + ".png")
+              .toFile());
+    }
+  }
+
+  private static void recolor(Component component) {
+    if (component instanceof javax.swing.JComponent styled) {
+      if (styled.getClientProperty("studio.fg") instanceof String fg)
+        org.assemblyengine.studio.theme.StudioTheme.fg(styled, fg);
+      if (styled.getClientProperty("studio.bg") instanceof String bg)
+        org.assemblyengine.studio.theme.StudioTheme.bg(styled, bg);
+    }
+    if (component instanceof Container c) for (var child : c.getComponents()) recolor(child);
+  }
+
+  private static void layoutAll(Container parent) {
+    parent.doLayout();
+    for (Component child : parent.getComponents())
+      if (child instanceof Container container) layoutAll(container);
+  }
+}

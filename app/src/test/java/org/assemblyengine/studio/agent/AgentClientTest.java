@@ -1,0 +1,599 @@
+package org.assemblyengine.studio.agent;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import org.assemblyengine.studio.agent.AgentProtocol.PermissionDecision;
+import org.assemblyengine.studio.agent.AgentProtocol.PermissionOption;
+import org.assemblyengine.studio.agent.AgentProtocol.PermissionRequest;
+import org.assemblyengine.studio.agent.AgentProtocol.Refusal;
+import org.assemblyengine.studio.agent.AgentProtocol.TextUpdate;
+import org.assemblyengine.studio.agent.AgentProtocol.ToolUpdate;
+import org.assemblyengine.studio.agent.AgentProtocol.Update;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+@Timeout(30)
+class AgentClientTest {
+  @TempDir Path site;
+
+  @Test
+  void replaysInitializeManualModeUpdatesPermissionsCancelAndAuthFailure() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var permissions = new LinkedBlockingQueue<PermissionRequest>();
+    var decisions = new AtomicInteger();
+    var process = new AtomicReference<Process>();
+    var recorded = Path.of(getClass().getResource("transcript.jsonl").toURI());
+    var transcript = site.resolve("recorded.jsonl");
+    Files.writeString(
+        transcript,
+        Files.readString(recorded)
+            .replace("\"$site\"", Json.encode(site.toString()))
+            .replace("\"$meta\"", Json.encode(policy().meta())));
+    try (var client =
+        start(
+            transcript,
+            children,
+            request -> {
+              permissions.add(request);
+              return CompletableFuture.completedFuture(
+                  PermissionDecision.select(
+                      decisions.getAndIncrement() == 0 ? "reject" : "allow-once"));
+            },
+            process)) {
+      var updates = new LinkedBlockingQueue<Update>();
+      var remove = client.subscribe(updates::add);
+      var initialized = client.initialize().get(5, TimeUnit.SECONDS);
+      assertEquals(1, initialized.protocolVersion());
+      assertEquals("0.107.0", initialized.agent().orElseThrow().version().code());
+      assertEquals(
+          List.of("ACP agent"),
+          children.running().stream().map(ChildProcesses.Running::label).toList());
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      client.setMode(session, "default").get(5, TimeUnit.SECONDS);
+      assertEquals(
+          "end_turn",
+          client.prompt(session, "Run touch probe.txt").get(5, TimeUnit.SECONDS).stopReason());
+      var permission = permissions.poll(5, TimeUnit.SECONDS);
+      assertNotNull(permission);
+      assertEquals("Bash", permission.tool().name().code());
+      assertEquals("touch probe.txt", permission.tool().title().code());
+      assertEquals("touch probe.txt", permission.tool().command().orElseThrow().code());
+      assertEquals(
+          List.of("allow_once", "reject_once"),
+          permission.options().stream().map(PermissionOption::kind).toList());
+      assertInstanceOf(ToolUpdate.class, updates.poll(5, TimeUnit.SECONDS));
+      assertInstanceOf(ToolUpdate.class, updates.poll(5, TimeUnit.SECONDS));
+      assertTrue(
+          ((TextUpdate) updates.poll(5, TimeUnit.SECONDS)).text().prose().contains("declined"));
+      assertEquals(
+          "end_turn",
+          client.prompt(session, "Run touch probe.txt").get(5, TimeUnit.SECONDS).stopReason());
+      assertNotNull(permissions.poll(5, TimeUnit.SECONDS));
+      assertTrue(
+          ((TextUpdate) updates.poll(5, TimeUnit.SECONDS)).text().prose().contains("now exists"));
+      var prompt = client.prompt(session, "Write a railway description");
+      assertEquals("The Harr", ((TextUpdate) updates.poll(5, TimeUnit.SECONDS)).text().prose());
+      client.cancel(session);
+      assertEquals("cancelled", prompt.get(5, TimeUnit.SECONDS).stopReason());
+      var error =
+          assertThrows(
+              ExecutionException.class,
+              () -> client.prompt(session, "Say hi").get(5, TimeUnit.SECONDS));
+      var refusal = assertInstanceOf(Refusal.class, error.getCause());
+      assertEquals(-32000, refusal.code());
+      assertEquals("Authentication required", refusal.getMessage());
+      assertFalse(Files.exists(site.resolve("probe.txt")));
+      remove.run();
+      children.stopAll();
+      assertEquals(0, client.exit().get(5, TimeUnit.SECONDS).code());
+      assertTrue(children.isEmpty());
+      assertFalse(process.get().isAlive());
+    }
+  }
+
+  @Test
+  void aBlockedListenerDoesNotBlockResponsesOrTheReader() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var release = new CountDownLatch(1);
+    var entered = new CountDownLatch(1);
+    var script =
+        mini(
+            expect(
+                3,
+                "session/prompt",
+                Map.of("sessionId", "s", "prompt", List.of(Map.of("type", "text", "text", "hi")))),
+            update("s", "first"),
+            reply(3, Map.of("stopReason", "end_turn")));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      client.subscribe(update -> {
+        entered.countDown();
+        try {
+          release.await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      });
+      var prompt = client.prompt(session, "hi");
+      assertTrue(entered.await(5, TimeUnit.SECONDS));
+      assertEquals("end_turn", prompt.get(5, TimeUnit.SECONDS).stopReason());
+    } finally {
+      release.countDown();
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void rejectsSupersededPromptsAndIgnoresOldSessionUpdates() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var script =
+        mini(
+            expect(
+                3,
+                "session/prompt",
+                Map.of("sessionId", "s", "prompt", List.of(Map.of("type", "text", "text", "hi")))),
+            expect(4, "session/new", sessionNew()),
+            reply(4, Map.of("sessionId", "replacement")),
+            reply(3, Map.of("stopReason", "end_turn")),
+            update("s", "late"),
+            update("replacement", "current"));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      var updates = new LinkedBlockingQueue<Update>();
+      client.subscribe(updates::add);
+      var old = client.prompt(session, "hi");
+      var replacement = client.newSession().get(5, TimeUnit.SECONDS);
+      assertThrows(ExecutionException.class, () -> old.get(5, TimeUnit.SECONDS));
+      assertThrows(IllegalStateException.class, () -> client.cancel(session));
+      assertEquals("replacement", replacement.id());
+      assertEquals("current", ((TextUpdate) updates.poll(5, TimeUnit.SECONDS)).text().prose());
+      assertTrue(updates.isEmpty());
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void crashRejectsPendingRequestsAndRetainsExitStatusAndStderr() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var process = new AtomicReference<Process>();
+    var script = mini();
+    try (var client =
+        AgentClient.start(
+                command(script, "crash"),
+                policy(),
+                (argv, cwd, environment) -> {
+                  var child = AgentClient.SYSTEM.start(argv, cwd, environment);
+                  process.set(child);
+                  return child;
+                },
+                children,
+                request -> CompletableFuture.completedFuture(PermissionDecision.cancel()))
+            .get(5, TimeUnit.SECONDS)) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      var prompt = client.prompt(session, "crash");
+      assertThrows(ExecutionException.class, () -> prompt.get(5, TimeUnit.SECONDS));
+      var exit = client.exit().get(5, TimeUnit.SECONDS);
+      assertEquals(23, exit.code());
+      assertTrue(exit.stderr().contains("Recorded adapter diagnostics"));
+      assertTrue(children.isEmpty());
+      assertThrows(IllegalStateException.class, client::newSession);
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  /// An agent process chooses what it writes to its error stream. A line is cut where it is read,
+  /// and only so much of all the lines is kept, the last of them.
+  @Test
+  void theErrorStreamIsKeptWithinALimitForEachLineAndForAllOfThem() throws Exception {
+    var long1 = "a" + "\uD83D\uDE00".repeat(AgentLimits.STDERR_LINE) + "\nnext";
+    var read = new java.io.StringReader(long1);
+    var first = AgentClient.stderrLine(read);
+    assertTrue(first.endsWith(" … 4,001 more characters not kept"), first.substring(3_990));
+    assertEquals(AgentLimits.STDERR_LINE - 1, first.indexOf(" … "), "no half of a character");
+    assertEquals("next", AgentClient.stderrLine(read));
+    assertNull(AgentClient.stderrLine(read));
+
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var script = mini(Map.of("stderr", Map.of("lines", 300, "length", 10_000)), Map.of("exit", 7));
+    try (var client =
+        AgentClient.start(
+                command(script),
+                policy(),
+                AgentClient.SYSTEM,
+                children,
+                request -> CompletableFuture.completedFuture(PermissionDecision.cancel()))
+            .get(5, TimeUnit.SECONDS)) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      client.newSession().get(5, TimeUnit.SECONDS);
+      var exit = client.exit().get(20, TimeUnit.SECONDS);
+      assertEquals(7, exit.code());
+      int most = AgentLimits.STDERR_LINE + 40;
+      for (var line : exit.stderr()) assertTrue(line.length() <= most, line.length() + "");
+      assertTrue(
+          exit.said().length() <= AgentLimits.STDERR + exit.stderr().size(),
+          "kept " + exit.said().length() + " characters");
+      assertEquals("Fixture exit", exit.stderr().getLast(), "the last lines are the ones kept");
+      assertTrue(exit.stderr().get(exit.stderr().size() - 2).startsWith("299 eee"));
+      assertTrue(exit.stderr().get(exit.stderr().size() - 2).endsWith(" more characters not kept"));
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void closesPendingRequestsAndItsOwnedProcessWithoutStoppingOtherChildren() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var first = new AtomicReference<Process>();
+    var second = new AtomicReference<Process>();
+    var script = mini();
+    var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            first);
+    try (var other =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            second)) {
+      client.initialize().get(5, TimeUnit.SECONDS);
+      var session = client.newSession().get(5, TimeUnit.SECONDS);
+      var prompt = client.prompt(session, "held");
+      client.close();
+      assertThrows(ExecutionException.class, () -> prompt.get(5, TimeUnit.SECONDS));
+      assertEquals(0, client.exit().get(5, TimeUnit.SECONDS).code());
+      assertTrue(second.get().isAlive());
+      assertEquals(1, other.initialize().get(5, TimeUnit.SECONDS).protocolVersion());
+    } finally {
+      client.close();
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void unsupportedInboundRequestsGetMethodNotFoundAndPermissionErrorsCancel() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var script =
+        mini(
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    "fs",
+                    "method",
+                    "fs/read_text_file",
+                    "params",
+                    Map.of())),
+            Map.of(
+                "expect",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    "fs",
+                    "error",
+                    Map.of("code", -32601, "message", "Method not found"))),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    "permission",
+                    "method",
+                    "session/request_permission",
+                    "params",
+                    Map.of(
+                        "sessionId",
+                        "s",
+                        "toolCall",
+                        Map.of("toolCallId", "t", "rawInput", Map.of("command", "ls")),
+                        "options",
+                        List.of(Map.of("optionId", "yes", "name", "Yes", "kind", "allow_once"))))),
+            Map.of(
+                "expect",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    "permission",
+                    "result",
+                    Map.of("outcome", Map.of("outcome", "cancelled")))),
+            update("s", "answered"));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.failedFuture(new IllegalStateException("View closed")),
+            new AtomicReference<>())) {
+      var updates = new LinkedBlockingQueue<Update>();
+      client.subscribe(updates::add);
+      client.initialize().get(5, TimeUnit.SECONDS);
+      client.newSession().get(5, TimeUnit.SECONDS);
+      assertEquals("answered", ((TextUpdate) updates.poll(5, TimeUnit.SECONDS)).text().prose());
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  /// The agent runs commands of its own, so what Studio's environment holds for other tools, such
+  /// as a forge token, must not reach it. The engine's folder comes first on its path.
+  @Test
+  void aForgeTokenInStudiosEnvironmentDoesNotReachTheAgent() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var engineFolder = site.resolve("engine").toString();
+    var script =
+        mini(
+            Map.of(
+                "environment",
+                Map.of(
+                    "has",
+                    Map.of(
+                        "PATH",
+                        engineFolder + ":/usr/bin:/bin",
+                        "HOME",
+                        site.toString(),
+                        "ANTHROPIC_API_KEY",
+                        "sign-in"),
+                    "absent",
+                    List.of("GITEA_TOKEN"))),
+            update("s", "checked"));
+    try (var client =
+        start(
+            script,
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()),
+            new AtomicReference<>())) {
+      var updates = new LinkedBlockingQueue<Update>();
+      client.subscribe(updates::add);
+      client.initialize().get(5, TimeUnit.SECONDS);
+      client.newSession().get(5, TimeUnit.SECONDS);
+      assertEquals("checked", ((TextUpdate) updates.poll(5, TimeUnit.SECONDS)).text().prose());
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  /// A choice to allow from now on would write a rule into the site for every later session. It is
+  /// not offered, and an answer that names it is not sent.
+  @Test
+  void aChoiceToAllowForGoodIsNeitherOfferedNorSent() throws Exception {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var options =
+        List.of(
+            Map.of("optionId", "allow-once", "name", "Yes", "kind", "allow_once"),
+            Map.of("optionId", "allow-always", "name", "Yes, always", "kind", "allow_always"),
+            Map.of("optionId", "reject", "name", "No", "kind", "reject_once"));
+    var script =
+        mini(
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    "permission",
+                    "method",
+                    "session/request_permission",
+                    "params",
+                    Map.of(
+                        "sessionId",
+                        "s",
+                        "toolCall",
+                        Map.of("toolCallId", "t", "rawInput", Map.of("command", "ls")),
+                        "options",
+                        options))),
+            Map.of(
+                "expect",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    "permission",
+                    "result",
+                    Map.of("outcome", Map.of("outcome", "cancelled")))),
+            update("s", "answered"));
+    var offered = new LinkedBlockingQueue<PermissionRequest>();
+    try (var client =
+        start(
+            script,
+            children,
+            request -> {
+              offered.add(request);
+              // Even an answer that names the withheld choice is not sent as chosen.
+              return CompletableFuture.completedFuture(PermissionDecision.select("allow-always"));
+            },
+            new AtomicReference<>())) {
+      var updates = new LinkedBlockingQueue<Update>();
+      client.subscribe(updates::add);
+      client.initialize().get(5, TimeUnit.SECONDS);
+      client.newSession().get(5, TimeUnit.SECONDS);
+      var request = offered.poll(5, TimeUnit.SECONDS);
+      assertEquals(
+          List.of("allow_once", "reject_once"),
+          request.options().stream().map(PermissionOption::kind).toList());
+      assertEquals(1, request.permanent());
+      assertFalse(request.onlyPermanent());
+      assertEquals("answered", ((TextUpdate) updates.poll(5, TimeUnit.SECONDS)).text().prose());
+    } finally {
+      children.stopAll();
+    }
+  }
+
+  @Test
+  void launchFailureIsReportedWithoutRegisteringAProcess() {
+    var children = new ChildProcesses(ChildProcesses.Waits.DEFAULT);
+    var started =
+        AgentClient.start(
+            List.of("missing"),
+            policy(),
+            (argv, cwd, environment) -> {
+              throw new java.io.IOException("Not installed");
+            },
+            children,
+            request -> CompletableFuture.completedFuture(PermissionDecision.cancel()));
+    var failure = assertThrows(ExecutionException.class, () -> started.get(5, TimeUnit.SECONDS));
+    assertEquals("Not installed", failure.getCause().getMessage());
+    assertTrue(children.isEmpty());
+  }
+
+  private AgentClient start(
+      Path script,
+      ChildProcesses children,
+      AgentClient.PermissionHandler permissions,
+      AtomicReference<Process> process)
+      throws Exception {
+    return AgentClient.start(
+            command(script),
+            policy(),
+            (argv, cwd, environment) -> {
+              assertEquals(site, cwd);
+              assertEquals(policy().environment(), environment);
+              var child = AgentClient.SYSTEM.start(argv, cwd, environment);
+              process.set(child);
+              return child;
+            },
+            children,
+            permissions)
+        .get(5, TimeUnit.SECONDS);
+  }
+
+  /// Studio's environment in these tests: what a shell has, a forge token among it.
+  private Map<String, String> shell() {
+    return Map.of(
+        "PATH",
+        "/usr/bin:/bin",
+        "HOME",
+        site.toString(),
+        "GITEA_TOKEN",
+        "planted-forge-token",
+        "ANTHROPIC_API_KEY",
+        "sign-in");
+  }
+
+  private AgentPolicy policy() {
+    return new AgentPolicy(site, site.resolve("engine").resolve("ae"), shell());
+  }
+
+  private Map<String, Object> sessionNew() {
+    return Map.of("cwd", site.toString(), "mcpServers", List.of(), "_meta", policy().meta());
+  }
+
+  static List<String> command(Path script, String... mode) {
+    var command =
+        new java.util.ArrayList<>(
+            List.of(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp",
+                location(FakeAgent.class) + File.pathSeparator + location(Json.class),
+                FakeAgent.class.getName(),
+                script.toString()));
+    command.addAll(List.of(mode));
+    return command;
+  }
+
+  private static String location(Class<?> type) {
+    return Path.of(
+            java.net.URI.create(
+                type.getProtectionDomain().getCodeSource().getLocation().toExternalForm()))
+        .toString();
+  }
+
+  @SafeVarargs
+  private final Path mini(Map<String, Object>... tail) throws Exception {
+    var lines = new java.util.ArrayList<String>();
+    lines.add(
+        Json.encode(
+            expect(
+                1,
+                "initialize",
+                Map.of(
+                    "protocolVersion",
+                    1,
+                    "clientCapabilities",
+                    Map.of(
+                        "fs",
+                        Map.of("readTextFile", false, "writeTextFile", false),
+                        "terminal",
+                        false),
+                    "clientInfo",
+                    Map.of(
+                        "name", "assembly-studio", "title", "Assembly Studio", "version", "1")))));
+    lines.add(Json.encode(reply(1, Map.of("protocolVersion", 1))));
+    lines.add(Json.encode(expect(2, "session/new", sessionNew())));
+    lines.add(Json.encode(reply(2, Map.of("sessionId", "s"))));
+    for (var entry : tail) lines.add(Json.encode(entry));
+    var file = Files.createTempFile(site, "agent-", ".jsonl");
+    Files.write(file, lines, StandardCharsets.UTF_8);
+    return file;
+  }
+
+  private static Map<String, Object> expect(int id, String method, Map<String, Object> params) {
+    return Map.of("expect", Map.of("jsonrpc", "2.0", "id", id, "method", method, "params", params));
+  }
+
+  private static Map<String, Object> reply(int id, Map<String, Object> result) {
+    return Map.of("send", Map.of("jsonrpc", "2.0", "id", id, "result", result));
+  }
+
+  private static Map<String, Object> update(String session, String text) {
+    return Map.of(
+        "send",
+        Map.of(
+            "jsonrpc",
+            "2.0",
+            "method",
+            "session/update",
+            "params",
+            Map.of(
+                "sessionId",
+                session,
+                "update",
+                Map.of(
+                    "sessionUpdate",
+                    "agent_message_chunk",
+                    "content",
+                    Map.of("type", "text", "text", text)))));
+  }
+}

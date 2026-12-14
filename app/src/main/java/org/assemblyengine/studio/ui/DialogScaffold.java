@@ -1,0 +1,1082 @@
+package org.assemblyengine.studio.ui;
+
+import com.formdev.flatlaf.util.ColorFunctions;
+import com.formdev.flatlaf.util.SystemInfo;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dialog;
+import java.awt.Dimension;
+import java.awt.GraphicsConfiguration;
+import java.awt.GraphicsEnvironment;
+import java.awt.KeyEventDispatcher;
+import java.awt.KeyboardFocusManager;
+import java.awt.LayoutManager;
+import java.awt.Point;
+import java.awt.Rectangle;
+import java.awt.Toolkit;
+import java.awt.Window;
+import java.awt.event.ActionEvent;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import javax.swing.AbstractAction;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JScrollPane;
+import javax.swing.KeyStroke;
+import javax.swing.LayoutFocusTraversalPolicy;
+import javax.swing.Scrollable;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.theme.StudioTheme;
+
+/// The one shape of a Studio dialog.
+///
+/// From the top: a heading, an optional intro paragraph, the body, an optional command block, and
+/// one right aligned button row. The inset is `space-16`, sections are `space-12` apart and the
+/// button row is `space-16` below the last section. The width is one of two tokens, [Width#COMPACT]
+/// (480) or [Width#WIDE] (640); the height fits the content, and a body taller than the screen
+/// allows, or for a sheet than its window allows, scrolls inside the dialog rather than growing it.
+/// A sheet sits centred over its window and stays inside it each time its content changes height.
+///
+/// The button row always ends with the primary action, preceded by Close or Cancel, which is always
+/// there: a dialog that only shows information has Close alone. Escape and the window's close box
+/// do what Close does. A dialog that reaches a world or a server never submits on Return, and in
+/// one that destroys work Return never takes a destructive choice.
+///
+/// A dialog is a scaffold, not a window: tests and the screenshot tests lay one out and paint it
+/// without a display, and [#show] puts it in the window. This is the only code in Studio that
+/// creates a window of its own, and the quality tests reject any other.
+public class DialogScaffold extends StudioPanel {
+  /// Floating panes retain their controls and dock back into the same site on close.
+  public static JDialog floatingPane(Component parent, String title, Runnable dock) {
+    var window =
+        new JDialog(SwingUtilities.getWindowAncestor(parent), title, Dialog.ModalityType.MODELESS);
+    window.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+    window.addWindowListener(
+        new WindowAdapter() {
+          @Override
+          public void windowClosing(WindowEvent event) {
+            dock.run();
+          }
+        });
+    return window;
+  }
+
+  /// The two dialog widths, named by the size token each reads.
+  public enum Width {
+    COMPACT("dialog-width-compact"),
+    WIDE("dialog-width-wide");
+
+    private final String token;
+
+    Width(String token) {
+      this.token = token;
+    }
+
+    /// The width in pixels at 100% scale.
+    public int pixels() {
+      return StudioTheme.px(token);
+    }
+  }
+
+  public enum Risk {
+    ORDINARY,
+    LOCAL_DESTRUCTIVE,
+    WORLD_OR_SERVER
+  }
+
+  /// The key under which Escape is bound, so tests can find the action.
+  public static final String DISMISS = "studio.dialog.dismiss";
+
+  private final Width width;
+  private final Risk risk;
+  private final ButtonRow buttons = new ButtonRow();
+  private final List<JButton> secondary = new ArrayList<>();
+  private final JButton close = Buttons.secondary("Close");
+  private Prose heading;
+  private Prose intro;
+  private BodyHost host;
+  private Component fill;
+  private int fillRows;
+  private Component command;
+  private JButton primary;
+  private JComponent acknowledgement;
+  private Component initialFocus;
+  private boolean cancelByDefault;
+  private boolean safePrimary;
+  private Runnable onDismiss = () -> {};
+  private boolean dismissed;
+  private JDialog dialog;
+
+  // The constructor calls Swing methods on the new panel only; a subclass sees a finished layout.
+  @SuppressWarnings("this-escape")
+  public DialogScaffold(Width width, Risk risk) {
+    this.width = Objects.requireNonNull(width);
+    this.risk = Objects.requireNonNull(risk);
+    setLayout(new Stack());
+    setOpaque(true);
+    close.setName("dialogClose");
+    close.addActionListener(event -> dismiss());
+    add(buttons);
+    rebuildButtons();
+    getInputMap(WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke("ESCAPE"), DISMISS);
+    getActionMap()
+        .put(
+            DISMISS,
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(ActionEvent event) {
+                dismiss();
+              }
+            });
+  }
+
+  @Override
+  public void updateUI() {
+    super.updateUI();
+    setBackground(StudioTheme.color("surface-raised"));
+  }
+
+  /// The heading describes this decision or result, not the command that opened it.
+  public DialogScaffold heading(String text) {
+    if (heading != null && heading.getText().equals(text)) return this;
+    if (heading != null) remove(heading);
+    heading = Prose.of(text, "text-primary");
+    heading.setFont(StudioTheme.font("ui-heading"));
+    heading.setName("dialogHeading");
+    heading.setFocusable(false);
+    add(heading);
+    return this;
+  }
+
+  public String headingText() {
+    return heading == null ? "" : heading.getText();
+  }
+
+  /// A paragraph above the body that says what the dialog is for. It is read only, shows no caret
+  /// and can still be selected.
+  public DialogScaffold intro(String text) {
+    if (intro != null) {
+      remove(intro);
+    }
+    intro = Prose.of(text, "text-secondary");
+    intro.setName("dialogIntro");
+    add(intro);
+    return this;
+  }
+
+  /// The intro paragraph, or null.
+  public Prose introText() {
+    return intro;
+  }
+
+  /// Sets the body: the form or content of the dialog. It scrolls when it is taller than the screen
+  /// allows.
+  public DialogScaffold body(JComponent body) {
+    removeBody();
+    host = new BodyHost(body);
+    add(host);
+    return this;
+  }
+
+  /// Sets a body that is a list or a table with a scroll pane of its own, a given number of rows
+  /// tall, instead of one that takes its height from its content.
+  public DialogScaffold fill(JComponent scroll, int rows) {
+    removeBody();
+    fill = scroll;
+    fillRows = rows;
+    add(scroll);
+    return this;
+  }
+
+  /// Sets the command block under the body.
+  public DialogScaffold command(CommandBlock block) {
+    if (command != null) {
+      remove(command);
+    }
+    command = block;
+    add(block);
+    return this;
+  }
+
+  /// Sets the primary action: the last button of the row.
+  ///
+  /// In a dialog that destroys work the action is taken to be the destructive choice, so it is
+  /// drawn outlined, never filled with the accent, since the accent marks the action Return would
+  /// take, and there Return cancels. A safe action beside destructive ones is [#safePrimary].
+  ///
+  /// @return the button, for wiring its listener
+  /// @throws IllegalArgumentException for a filled button in a dialog that destroys work
+  public JButton primary(JButton button) {
+    if (button != null
+        && risk == Risk.LOCAL_DESTRUCTIVE
+        && Buttons.role(button) == Buttons.Role.PRIMARY) {
+      throw new IllegalArgumentException(
+          "A destructive choice is never filled; a safe one is a safePrimary.");
+    }
+    if (button != null && blocksReturn()) button.setDefaultCapable(false);
+    safePrimary = false;
+    primary = button;
+    rebuildButtons();
+    return button;
+  }
+
+  /// Sets the primary action as a new button with a label: filled, or outlined in a dialog that
+  /// destroys work.
+  public JButton primary(String text) {
+    return primary(
+        risk == Risk.LOCAL_DESTRUCTIVE ? Buttons.secondary(text) : Buttons.primary(text));
+  }
+
+  /// Sets a primary action that loses nothing, in a dialog whose other choices destroy work (Save
+  /// beside Discard changes): filled and the default, so Return takes it, as macOS does. The
+  /// destructive choices stay outlined secondaries.
+  ///
+  /// @return the button, for wiring its listener
+  public JButton safePrimary(String text) {
+    if (risk != Risk.LOCAL_DESTRUCTIVE) return primary(text);
+    primary = Buttons.primary(text);
+    safePrimary = true;
+    rebuildButtons();
+    return primary;
+  }
+
+  /// Adds actions beside the primary one, left of Close.
+  public DialogScaffold secondary(JButton... more) {
+    if (blocksReturn()) {
+      for (var button : more) button.setDefaultCapable(false);
+    }
+    secondary.addAll(List.of(more));
+    rebuildButtons();
+    return this;
+  }
+
+  /// Names the always present button Close or Cancel. A dialog that asks for a decision says
+  /// Cancel; one that reports or edits says Close.
+  public DialogScaffold closeLabel(String label) {
+    close.setText(label);
+    return this;
+  }
+
+  /// The Close or Cancel button.
+  public JButton closeButton() {
+    return close;
+  }
+
+  /// The primary button, or null.
+  public JButton primaryButton() {
+    return primary;
+  }
+
+  /** The acknowledgement follows the exact command it refers to. */
+  protected void acknowledgement(JComponent control) {
+    acknowledgement = control;
+    add(control);
+  }
+
+  /// Lets an ordinary decision put Cancel on Return rather than its primary action. A dialog that
+  /// destroys work always does, unless its action is a [#safePrimary].
+  public DialogScaffold cancelByDefault() {
+    cancelByDefault = true;
+    return this;
+  }
+
+  /// Starts keyboard focus at the control used first, without changing what Return does.
+  public DialogScaffold initialFocus(Component control) {
+    initialFocus = control;
+    return this;
+  }
+
+  /// Runs once when the dialog is dismissed by Close, Escape or the window's close box, before the
+  /// window goes away.
+  public DialogScaffold onDismiss(Runnable action) {
+    onDismiss = action;
+    return this;
+  }
+
+  /// A prompt can keep its window open while a confirmed edit is being written.
+  protected boolean canDismiss() {
+    return true;
+  }
+
+  /// Dismisses the dialog as Close does.
+  public void dismiss() {
+    if (!canDismiss()) return;
+    if (!dismissed) {
+      dismissed = true;
+      onDismiss.run();
+    }
+    var window = dialog != null ? dialog : SwingUtilities.getWindowAncestor(this);
+    if (window instanceof JDialog open && open.getContentPane() == this) {
+      open.dispose();
+    }
+  }
+
+  /// Whether the dialog has been dismissed since it was last shown.
+  public boolean dismissed() {
+    return dismissed;
+  }
+
+  /// The button that Enter presses, or null when there is none to press.
+  ///
+  /// The destructive choice is never the default. In a dialog that destroys work the default is its
+  /// [#safePrimary] when it has one (Save), and otherwise Cancel, as in a macOS destructive alert,
+  /// so Return never loses work. A dialog that reaches a world or a server has none: Return there
+  /// must not dismiss what the builder typed.
+  public JButton defaultButton() {
+    return switch (risk) {
+      case ORDINARY -> cancelByDefault || primary == null ? close : primary;
+      case LOCAL_DESTRUCTIVE -> safePrimary && primary != null ? primary : close;
+      case WORLD_OR_SERVER -> null;
+    };
+  }
+
+  public boolean blocksReturn() {
+    return risk != Risk.ORDINARY;
+  }
+
+  /// The width of the content column in pixels: the dialog width less its two insets.
+  public int contentWidth() {
+    int outer = getWidth() > 0 ? getWidth() : width.pixels();
+    return outer - 2 * inset();
+  }
+
+  /// The inset of the content from the dialog's edge.
+  public static int inset() {
+    return StudioTheme.px("space-16");
+  }
+
+  /// The gap between two sections.
+  public static int gap() {
+    return StudioTheme.px("space-12");
+  }
+
+  /// The window that holds the scaffold, or null before [#show].
+  public JDialog dialog() {
+    return dialog;
+  }
+
+  /// Queues a sheet and returns its prepared window so the caller can track ongoing work.
+  public JDialog show(Component parent, String title) {
+    var window = prepareWindow(parent, title);
+    SwingUtilities.invokeLater(() -> showPrepared(window));
+    return window;
+  }
+
+  /// Opens a titled window of its own, which does not block the window that opened it. Settings
+  /// uses it, since a sheet has no title and stays out of the window list.
+  public JDialog showWindow(Component parent, String title) {
+    var window = prepareWindow(parent, title, false);
+    SwingUtilities.invokeLater(() -> showPrepared(window));
+    return window;
+  }
+
+  /// Opens a sheet and returns when it closes. Only an unowned app-wide prompt blocks the app.
+  public JDialog showModal(Component parent, String title) {
+    var window = prepareWindow(parent, title);
+    showPrepared(window);
+    return window;
+  }
+
+  /// Asks the window to fit the content again after it changed height. Does nothing for a scaffold
+  /// that is not in a window.
+  public void fit() {
+    revalidate();
+    if (dialog == null || !dialog.isDisplayable() || getWidth() <= 0) {
+      return;
+    }
+    if (getPreferredSize().height != getHeight()) {
+      // A sheet is placed at its new size in one step rather than packed first, which would
+      // flash it at its full height before cutting it to the window.
+      if (!isSheet(dialog)) dialog.pack();
+      place(dialog, false);
+    }
+  }
+
+  /// Asks the scaffold that holds a component, if there is one, to fit its content again.
+  public static void refit(Component component) {
+    for (Component parent = component; parent != null; parent = parent.getParent()) {
+      if (parent instanceof DialogScaffold scaffold) {
+        scaffold.fit();
+        return;
+      }
+    }
+    if (component instanceof JComponent j) {
+      j.revalidate();
+    }
+  }
+
+  /// The scaffold that is the content of a dialog.
+  ///
+  /// @throws IllegalArgumentException when the dialog's content is not a scaffold
+  public static DialogScaffold contentOf(JDialog dialog) {
+    if (dialog.getContentPane() instanceof DialogScaffold scaffold) {
+      return scaffold;
+    }
+    throw new IllegalArgumentException("The dialog's content is not a scaffold.");
+  }
+
+  @Override
+  public Dimension getPreferredSize() {
+    return new Dimension(width.pixels(), preferredHeight());
+  }
+
+  @Override
+  public Dimension getMinimumSize() {
+    return new Dimension(width.pixels(), Math.min(preferredHeight(), 240));
+  }
+
+  private JDialog prepareWindow(Component parent, String title) {
+    return prepareWindow(parent, title, true);
+  }
+
+  private JDialog prepareWindow(Component parent, String title, boolean sheet) {
+    title = title.strip();
+    if (title.endsWith("…")) title = title.substring(0, title.length() - 1).stripTrailing();
+    if (title.isEmpty()
+        || headingText().isBlank()
+        || title.equalsIgnoreCase(headingText().strip())) {
+      throw new IllegalArgumentException("A dialog needs a command title and a distinct heading.");
+    }
+    var owner =
+        parent instanceof Window window
+            ? window
+            : parent == null ? null : SwingUtilities.getWindowAncestor(parent);
+    var focus = DialogFocus.capture(owner, parent);
+    var modality =
+        !sheet
+            ? Dialog.ModalityType.MODELESS
+            : owner == null
+                ? Dialog.ModalityType.APPLICATION_MODAL
+                : Dialog.ModalityType.DOCUMENT_MODAL;
+    StudioTheme.refreshTree(this);
+    var window = new JDialog(owner, title, modality);
+    if (sheet && owner != null) {
+      window.getRootPane().putClientProperty("apple.awt.documentModalSheet", Boolean.TRUE);
+    }
+    if (sheet && owner != null && SystemInfo.isMacOS) {
+      // Journey 12: on macOS a sheet's window is made without the title it was given, so window
+      // lists and switchers named Apply plan and Fetch world "". The title is sent again once the
+      // sheet is open; the same title again is not sent, so it is cleared first. Elsewhere the
+      // window has its title, and clearing it would only make it flicker.
+      String named = title;
+      window.addWindowListener(
+          new WindowAdapter() {
+            @Override
+            public void windowOpened(WindowEvent event) {
+              window.setTitle("");
+              window.setTitle(named);
+            }
+          });
+    }
+    dialog = window;
+    dismissed = false;
+    window.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+    window.setContentPane(this);
+    window.getRootPane().setDefaultButton(defaultButton());
+    applyDialogOutline(window);
+    var stopTrackingTheme = StudioTheme.onSwitch(() -> applyDialogOutline(window));
+    // A sheet follows its window when the window moves or resizes, so it never hangs outside it.
+    var followOwner =
+        new ComponentAdapter() {
+          @Override
+          public void componentMoved(ComponentEvent event) {
+            if (window.isShowing()) place(window, true);
+          }
+
+          @Override
+          public void componentResized(ComponentEvent event) {
+            if (window.isShowing()) place(window, true);
+          }
+        };
+    if (sheet && owner != null) owner.addComponentListener(followOwner);
+    // Decorated windows keep their system title bar and native drop shadow.
+    window.setFocusTraversalPolicy(
+        new LayoutFocusTraversalPolicy() {
+          @Override
+          public Component getInitialComponent(Window root) {
+            return initialControl(root, this);
+          }
+        });
+    window.addWindowListener(
+        new WindowAdapter() {
+          @Override
+          public void windowClosing(WindowEvent event) {
+            dismiss();
+          }
+
+          @Override
+          public void windowClosed(WindowEvent event) {
+            stopTrackingTheme.run();
+            if (owner != null) owner.removeComponentListener(followOwner);
+            if (!dismissed) {
+              dismissed = true;
+              onDismiss.run();
+            }
+            DialogFocus.restore(owner, focus);
+          }
+        });
+    window.pack();
+    if (isSheet(window)) {
+      place(window, true);
+    } else {
+      capToScreen(window);
+      // Over the window that owns it, not over whichever pane opened it.
+      window.setLocationRelativeTo(owner);
+    }
+    return window;
+  }
+
+  private void showPrepared(JDialog window) {
+    if (!window.isDisplayable() || dismissed) return;
+    if (!blocksReturn()) {
+      window.setVisible(true);
+      return;
+    }
+    // Swing dispatches Return to the focused field or button before the root's default binding.
+    var keyboard = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    KeyEventDispatcher guard =
+        event -> keyboard.getFocusedWindow() == window && answerReturn(event);
+    keyboard.addKeyEventDispatcher(guard);
+    try {
+      window.setVisible(true);
+    } finally {
+      keyboard.removeKeyEventDispatcher(guard);
+    }
+  }
+
+  /// Takes Return from whichever control has focus, so only the default button answers it: the safe
+  /// action or Cancel in a dialog that destroys work, nothing in one that reaches a world or a
+  /// server. The window of such a dialog runs every key through it first.
+  ///
+  /// @return whether the event was Return, and so is used up
+  public boolean answerReturn(KeyEvent event) {
+    if (event.getKeyCode() != KeyEvent.VK_ENTER && event.getKeyChar() != '\n') return false;
+    var answer = defaultButton();
+    if (answer != null && event.getID() == KeyEvent.KEY_PRESSED && answer.isEnabled())
+      answer.doClick(0);
+    return true;
+  }
+
+  /// Opens content as an undecorated popup near the top of the window that holds `parent`.
+  ///
+  /// The popup has no title bar and closes when the window loses focus, so a click elsewhere
+  /// dismisses it. Whoever shows it closes it by disposing the returned window.
+  static JDialog popup(Component parent, JComponent content, String title) {
+    var owner =
+        parent instanceof Window window
+            ? window
+            : parent == null ? null : SwingUtilities.getWindowAncestor(parent);
+    var focus = DialogFocus.capture(owner, parent);
+    var window = popupWindow(owner, new Popover(content));
+    window.setTitle(title);
+    window.setBackground(ColorFunctions.fade(StudioTheme.color("surface-raised"), 0f));
+    window.pack();
+    if (owner != null) {
+      int x = owner.getX() + (owner.getWidth() - window.getWidth()) / 2;
+      int y = owner.getY() + owner.getHeight() / 8;
+      window.setLocation(x, y);
+    } else {
+      window.setLocationRelativeTo(null);
+    }
+    window.addWindowListener(
+        new WindowAdapter() {
+          @Override
+          public void windowClosed(WindowEvent event) {
+            DialogFocus.restore(owner, focus);
+          }
+        });
+    closePopupOnFocusLoss(window);
+    window.setVisible(true);
+    return window;
+  }
+
+  static JDialog popupWindow(Window owner, JComponent content) {
+    StudioTheme.refreshTree(content);
+    var window = new JDialog(owner, Dialog.ModalityType.MODELESS);
+    window.setUndecorated(true);
+    window.setContentPane(content);
+    return window;
+  }
+
+  static void closePopupOnFocusLoss(JDialog window) {
+    window.addWindowFocusListener(
+        new WindowAdapter() {
+          @Override
+          public void windowLostFocus(WindowEvent event) {
+            window.dispose();
+          }
+        });
+  }
+
+  Component initialControl(Container root, java.awt.FocusTraversalPolicy policy) {
+    if (isFocusCandidate(initialFocus)) return initialFocus;
+    var button = defaultButton();
+    // Focus starts on the button Return presses, so Space and Return agree; Cancel when none.
+    if (blocksReturn() || cancelByDefault) {
+      if (isFocusCandidate(button)) return button;
+      if (isFocusCandidate(close)) return close;
+    }
+    var first = policy.getFirstComponent(root);
+    for (var next = first; next != null; ) {
+      if (next != root
+          && !(next instanceof Prose)
+          && !(next instanceof JButton)
+          && !(next instanceof JScrollPane)
+          && isFocusCandidate(next)) {
+        return next;
+      }
+      next = policy.getComponentAfter(root, next);
+      if (next == first) break;
+    }
+    return isFocusCandidate(button) ? button : close;
+  }
+
+  private static void applyDialogOutline(JDialog window) {
+    var elevation =
+        org.assemblyengine.studio.theme.Tokens.get().shadow("shadow-dialog", StudioTheme.current());
+    window
+        .getRootPane()
+        .setBorder(
+            elevation.blur() == 0
+                ? javax.swing.BorderFactory.createLineBorder(elevation.color(), elevation.spread())
+                : null);
+  }
+
+  private static boolean isFocusCandidate(Component control) {
+    return control != null && control.isFocusable() && control.isEnabled() && control.isShowing();
+  }
+
+  /// Whether a window is a sheet: document modal over the window that owns it. On this JDK the
+  /// `apple.awt.documentModalSheet` property only sets the sheet style of the native window; it is
+  /// not attached to its owner as a native sheet, so Studio places it.
+  private static boolean isSheet(JDialog window) {
+    return window.getOwner() != null
+        && window.getModalityType() == Dialog.ModalityType.DOCUMENT_MODAL;
+  }
+
+  /// Fits a window after it was packed: a sheet inside its owner, anything else on the screen.
+  ///
+  /// @param centre whether a sheet is centred over its owner, as when it opens or its owner moves
+  ///   or resizes, rather than kept where it is, as when only its content changed height: then a
+  ///   sheet the builder moved stays where they put it, moving only as far as it must to fit
+  private static void place(JDialog window, boolean centre) {
+    if (!isSheet(window)) {
+      capToScreen(window);
+      return;
+    }
+    if (GraphicsEnvironment.isHeadless()) {
+      return;
+    }
+    var owner = window.getOwner();
+    var screen = owner.getGraphicsConfiguration();
+    if (screen == null) {
+      capToScreen(window);
+      return;
+    }
+    var frame = owner.getBounds();
+    var border = owner.getInsets();
+    // Below the owner's title bar, where its content starts.
+    var content =
+        new Rectangle(
+            frame.x + border.left,
+            frame.y + border.top,
+            frame.width - border.left - border.right,
+            frame.height - border.top - border.bottom);
+    var bounds =
+        sheetBounds(
+            content,
+            usableBounds(screen),
+            window.getPreferredSize(),
+            window.getMinimumSize().height,
+            centre ? null : window.getLocation());
+    if (!bounds.equals(window.getBounds())) {
+      window.setBounds(bounds);
+      window.validate();
+    }
+  }
+
+  /// The part of a screen a window may use: its bounds less the menu bar and the Dock.
+  static Rectangle usableBounds(GraphicsConfiguration screen) {
+    var bounds = screen.getBounds();
+    var insets = Toolkit.getDefaultToolkit().getScreenInsets(screen);
+    return new Rectangle(
+        bounds.x + insets.left,
+        bounds.y + insets.top,
+        bounds.width - insets.left - insets.right,
+        bounds.height - insets.top - insets.bottom);
+  }
+
+  /// Where a sheet of `size` sits over the content of its owner: inside it and inside the usable
+  /// part of the screen. A sheet taller than the space keeps its width and is cut to the space, so
+  /// its body scrolls; only an owner shorter than the sheet's least height lets it overhang, and a
+  /// sheet wider than its owner overhangs both sides evenly. Both still stay on the screen.
+  ///
+  /// @param at where the sheet is now, to keep it there as far as it fits, or null to centre it
+  static Rectangle sheetBounds(
+      Rectangle owner, Rectangle screen, Dimension size, int minimum, Point at) {
+    var area = owner.intersection(screen);
+    if (area.isEmpty()) area = new Rectangle(screen);
+    int width = Math.min(size.width, screen.width);
+    int height = Math.min(size.height, Math.max(area.height, minimum));
+    height = Math.min(height, screen.height);
+    int x =
+        width > area.width
+            ? area.x + (area.width - width) / 2
+            : Math.clamp(
+                at == null ? area.x + (area.width - width) / 2 : at.x,
+                area.x,
+                area.x + area.width - width);
+    int y =
+        height > area.height
+            ? area.y
+            : Math.clamp(
+                at == null ? area.y + (area.height - height) / 2 : at.y,
+                area.y,
+                area.y + area.height - height);
+    x = Math.clamp(x, screen.x, screen.x + screen.width - width);
+    y = Math.clamp(y, screen.y, screen.y + screen.height - height);
+    return new Rectangle(x, y, width, height);
+  }
+
+  private static void capToScreen(JDialog window) {
+    if (GraphicsEnvironment.isHeadless()) {
+      return;
+    }
+    var screen = window.getGraphicsConfiguration();
+    if (screen == null) {
+      return;
+    }
+    var insets = Toolkit.getDefaultToolkit().getScreenInsets(screen);
+    int usable =
+        screen.getBounds().height - insets.top - insets.bottom - StudioTheme.px("space-32");
+    if (window.getHeight() > usable) {
+      window.setSize(window.getWidth(), usable);
+    }
+  }
+
+  /// The most height a scrolling body is given: what is left of the screen after the dialog's own
+  /// chrome. Without a display it is a fixed height, so headless tests lay out the same way.
+  private static int maxBodyHeight() {
+    if (GraphicsEnvironment.isHeadless()) {
+      return 520;
+    }
+    var bounds = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+    return Math.max(240, bounds.height - 280);
+  }
+
+  private void removeBody() {
+    if (host != null) {
+      remove(host);
+      host = null;
+    }
+    if (fill != null) {
+      remove(fill);
+      fill = null;
+    }
+  }
+
+  private void rebuildButtons() {
+    buttons.removeAll();
+    for (var button : secondary) {
+      buttons.add(button);
+    }
+    buttons.add(close);
+    if (primary != null) {
+      buttons.add(primary);
+    }
+    buttons.revalidate();
+  }
+
+  private Component middle() {
+    return host != null ? host : fill;
+  }
+
+  private int visibleHeight(Component component) {
+    int height = component.getPreferredSize().height;
+    if (component == middle() && component == fill) {
+      height = fillHeight();
+    }
+    return height - 2 * sectionBleed(component);
+  }
+
+  private int fillHeight() {
+    int rows = fillRows * StudioTheme.px("row-height");
+    if (fill instanceof JScrollPane pane && pane.getColumnHeader() != null) {
+      rows += StudioTheme.px("header-height");
+    }
+    return rows;
+  }
+
+  private int sectionBleed(Component component) {
+    if (component == host) {
+      return Focus.width();
+    }
+    return component == buttons ? buttons.bleed() : 0;
+  }
+
+  private List<Component> sections() {
+    var sections = new ArrayList<Component>();
+    for (var section :
+        new Component[] {heading, intro, middle(), command, acknowledgement, buttons}) {
+      if (section != null && section.isVisible()) {
+        sections.add(section);
+      }
+    }
+    return sections;
+  }
+
+  private int gapBefore(Component section) {
+    return section == buttons ? inset() : gap();
+  }
+
+  private int preferredHeight() {
+    var sections = sections();
+    int height = 2 * inset();
+    for (int index = 0; index < sections.size(); index++) {
+      var section = sections.get(index);
+      if (section instanceof WidthAware aware) {
+        aware.setWidthHint(width.pixels() - 2 * inset());
+      }
+      height += visibleHeight(section) + (index > 0 ? gapBefore(section) : 0);
+    }
+    return height;
+  }
+
+  /// The layout of the scaffold: sections stacked at the inset, each placed so its outline, not its
+  /// bounds, sits on the content column.
+  private final class Stack implements LayoutManager {
+    @Override
+    public void addLayoutComponent(String name, Component component) {}
+
+    @Override
+    public void removeLayoutComponent(Component component) {}
+
+    @Override
+    public Dimension preferredLayoutSize(Container parent) {
+      return getPreferredSize();
+    }
+
+    @Override
+    public Dimension minimumLayoutSize(Container parent) {
+      return getMinimumSize();
+    }
+
+    @Override
+    public void layoutContainer(Container parent) {
+      int inset = inset();
+      int column = Math.max(1, parent.getWidth() - 2 * inset);
+      var sections = sections();
+      int natural = preferredHeight();
+      int extra = parent.getHeight() - natural;
+      int y = inset;
+      for (int index = 0; index < sections.size(); index++) {
+        var section = sections.get(index);
+        int bleed = sectionBleed(section);
+        if (index > 0) {
+          y += gapBefore(section);
+        }
+        if (section instanceof Prose prose) {
+          prose.setWidthHint(column);
+        }
+        if (section instanceof CommandBlock block) {
+          block.setWidthHint(column);
+        }
+        int visible = visibleHeight(section);
+        if (section == middle() && extra != 0) {
+          visible = Math.max(visible + extra, StudioTheme.px("row-height") * 2);
+        }
+        section.setBounds(inset - bleed, y - bleed, column + 2 * bleed, visible + 2 * bleed);
+        y += visible;
+      }
+    }
+  }
+
+  /// The scrolling host of a body. It is placed expanded by the focus ring width, and the body
+  /// inside it keeps that much clear on every side, so a focus ring never meets a clip.
+  static final class BodyHost extends JScrollPane implements Focus.Bleeding {
+    private final Track track;
+
+    BodyHost(JComponent body) {
+      super(new Track());
+      track = (Track) getViewport().getView();
+      setBorder(null);
+      setHorizontalScrollBarPolicy(HORIZONTAL_SCROLLBAR_NEVER);
+      setOpaque(false);
+      getViewport().setOpaque(false);
+      getVerticalScrollBar().setUnitIncrement(StudioTheme.px("row-height"));
+      if (body instanceof Focus.Bleeding bleeding && bleeding.bleed() == Focus.width()) {
+        track.add(body);
+      } else {
+        int pad = Focus.width();
+        var holder = new StudioPanel(new java.awt.BorderLayout());
+        holder.setOpaque(false);
+        holder.setBorder(Ui.pad(pad, pad, pad, pad));
+        holder.add(body);
+        track.add(holder);
+      }
+    }
+
+    @Override
+    public int bleed() {
+      return Focus.width();
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      int content = track.getPreferredSize().height;
+      return new Dimension(track.getPreferredSize().width, Math.min(content, maxBodyHeight()));
+    }
+  }
+
+  /// The view of a body host: as wide as the viewport, as tall as its content.
+  private static final class Track extends StudioPanel implements Scrollable {
+    Track() {
+      super(new java.awt.BorderLayout());
+      setOpaque(false);
+    }
+
+    @Override
+    public Dimension getPreferredScrollableViewportSize() {
+      return getPreferredSize();
+    }
+
+    @Override
+    public int getScrollableUnitIncrement(Rectangle visible, int orientation, int direction) {
+      return StudioTheme.px("row-height");
+    }
+
+    @Override
+    public int getScrollableBlockIncrement(Rectangle visible, int orientation, int direction) {
+      return orientation == SwingConstants.VERTICAL ? visible.height : visible.width;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+      return true;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportHeight() {
+      return false;
+    }
+  }
+
+  /// The right aligned row of buttons: wraps to another line, primary last, rather than cutting a
+  /// button off.
+  static final class ButtonRow extends StudioPanel implements Focus.Bleeding {
+    ButtonRow() {
+      setOpaque(false);
+      setLayout(new Flow());
+    }
+
+    @Override
+    public int bleed() {
+      return Focus.width();
+    }
+
+    private List<Component> visible() {
+      var shown = new ArrayList<Component>();
+      for (var component : getComponents()) {
+        if (component.isVisible()) {
+          shown.add(component);
+        }
+      }
+      return shown;
+    }
+
+    private int gap() {
+      return Math.max(0, StudioTheme.px("space-8") - 2 * Focus.width());
+    }
+
+    /// Splits the buttons into lines no wider than the row. The last line holds the primary.
+    private List<List<Component>> lines(int available) {
+      var lines = new ArrayList<List<Component>>();
+      var line = new ArrayList<Component>();
+      int used = 0;
+      for (var button : visible()) {
+        int w = button.getPreferredSize().width;
+        if (!line.isEmpty() && used + gap() + w > available) {
+          lines.add(line);
+          line = new ArrayList<>();
+          used = 0;
+        }
+        used += (line.isEmpty() ? 0 : gap()) + w;
+        line.add(button);
+      }
+      if (!line.isEmpty()) {
+        lines.add(line);
+      }
+      return lines;
+    }
+
+    private int available() {
+      if (getWidth() > 0) {
+        return getWidth();
+      }
+      // The row is placed wider than the content column by the ring on each side.
+      int width = Focus.available(this, 0);
+      return width > 0 ? width + 2 * bleed() : Integer.MAX_VALUE;
+    }
+
+    private final class Flow implements LayoutManager {
+      @Override
+      public void addLayoutComponent(String name, Component component) {}
+
+      @Override
+      public void removeLayoutComponent(Component component) {}
+
+      @Override
+      public Dimension preferredLayoutSize(Container parent) {
+        int available = available();
+        var lines = lines(available);
+        int height = 0;
+        int width = 0;
+        for (var line : lines) {
+          int lineHeight = 0;
+          int lineWidth = 0;
+          for (var button : line) {
+            lineHeight = Math.max(lineHeight, button.getPreferredSize().height);
+            lineWidth += button.getPreferredSize().width + (lineWidth > 0 ? gap() : 0);
+          }
+          height += lineHeight + (height > 0 ? gap() : 0);
+          width = Math.max(width, lineWidth);
+        }
+        return new Dimension(width, Math.max(height, StudioTheme.px("control-height")));
+      }
+
+      @Override
+      public Dimension minimumLayoutSize(Container parent) {
+        return preferredLayoutSize(parent);
+      }
+
+      @Override
+      public void layoutContainer(Container parent) {
+        var lines = lines(parent.getWidth());
+        int y = 0;
+        for (var line : lines) {
+          int lineHeight = 0;
+          for (var button : line) {
+            lineHeight = Math.max(lineHeight, button.getPreferredSize().height);
+          }
+          int x = parent.getWidth();
+          for (int index = line.size() - 1; index >= 0; index--) {
+            var button = line.get(index);
+            var size = button.getPreferredSize();
+            x -= size.width;
+            button.setBounds(x, y + (lineHeight - size.height) / 2, size.width, size.height);
+            x -= gap();
+          }
+          y += lineHeight + gap();
+        }
+      }
+    }
+  }
+}

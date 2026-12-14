@@ -1,0 +1,6 @@
+{"command":"fetch snapshot","event":"started","server":"main"}
+{"done":1,"event":"progress","total":4}
+{"done":2,"event":"progress","total":4}
+{"done":3,"event":"progress","total":4}
+{"done":4,"event":"progress","total":4}
+{"event":"finished","path":".ae/snapshots/bda553f67f242b910b86c6b2b82363ecbf609b26942769601719cf945125a3a7.json"}

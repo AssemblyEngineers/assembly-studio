@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae serve jobs result",
+  "description": "The result of ae/job/list: the solvers the authoring modules of the used components register.",
+  "type": "object",
+  "required": ["jobs"],
+  "additionalProperties": false,
+  "properties": {
+    "jobs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["component", "name", "kinds"],
+        "additionalProperties": false,
+        "properties": {
+          "component": {"type": "string", "minLength": 1},
+          "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+          "kinds": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"}}
+        }
+      }
+    }
+  }
+}

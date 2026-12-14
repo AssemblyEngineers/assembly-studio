@@ -1,0 +1,1 @@
+`receipt.json` is copied byte-for-byte from Engine revision `f1e890e0a9240cbc5777486511db87539c461bdf`, path `engine/conformance/fixtures/receipt/adopting-prepared/receipts/r-000000000001/receipt.json`. It is a metadata inspection fixture only: its request and rest of the store are not included and this copy does not establish receipt-store validity.

@@ -1,0 +1,327 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.Component;
+import java.nio.file.Path;
+import java.util.concurrent.ExecutionException;
+import javax.swing.DefaultListModel;
+import javax.swing.JButton;
+import javax.swing.JDialog;
+import javax.swing.JList;
+import javax.swing.JScrollPane;
+import javax.swing.JTextArea;
+import javax.swing.ScrollPaneConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.MutationOutcome;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.RecoveryInspection;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FormLayout;
+import org.assemblyengine.studio.ui.ListRows;
+
+/** Read-only observations owned by the application and explicit local inspection. */
+final class RecoveryPanel extends DialogScaffold {
+  interface Inspect {
+    RecoveryInspection.Result inspect(Path site);
+  }
+
+  private static final int DISPLAY_LIMIT = 32;
+
+  /// How many lines the two text areas show before they scroll, and how many commands the list
+  /// does.
+  private static final int TEXT_LINES = 8;
+
+  private static final int HISTORY_ROWS = 5;
+
+  private final Path site;
+  private final MutationRuns runs;
+  private final Inspect inspect;
+  private final DefaultListModel<MutationRuns.Run> history = new DefaultListModel<>();
+  private final JList<MutationRuns.Run> list = new JList<>(history);
+  private final JTextArea runDetails = details("recoveryRunDetails");
+  private final JTextArea records = details("recoveryRecords");
+  private final JButton refresh = primary("Inspect local records");
+  private SwingWorker<RecoveryInspection.Result, Void> worker;
+  private long generation;
+  private boolean closed;
+
+  static JDialog show(Component parent, Path site, MutationRuns runs) {
+    return new RecoveryPanel(site, runs, RecoveryInspection::inspect)
+        .show(parent, "Inspect local recovery");
+  }
+
+  RecoveryPanel(Path site, MutationRuns runs, Inspect inspect) {
+    super(Width.WIDE, Risk.ORDINARY);
+    heading("Inspect the commands and records saved for this site.");
+    this.site = site.toAbsolutePath().normalize();
+    this.runs = runs;
+    this.inspect = inspect;
+    intro("Site: " + this.site);
+    list.setName("recoveryHistory");
+    list.setVisibleRowCount(HISTORY_ROWS);
+    ListRows.install(list, run -> new ListRows.Cell(describe(run), null));
+    var form =
+        FormLayout.form()
+            .field(
+                "Commands from this Studio session (up to 100 finished commands)",
+                new JScrollPane(list))
+            .field("Selected command and saved results", scroll(runDetails))
+            .field("Local records", scroll(records));
+    // Each label belongs to the text a person reads, not to the scroll pane around it.
+    form.labelAt(0, 0).setLabelFor(list);
+    form.labelAt(1, 0).setLabelFor(runDetails);
+    form.labelAt(2, 0).setLabelFor(records);
+    body(form);
+    closeLabel("Close");
+    refresh.setName("recoveryInspect");
+    refresh.addActionListener(e -> inspectRecords());
+    onDismiss(this::close);
+    records.setText(
+        "Select Inspect local records to read the site's local files. No inspection has run.");
+    list.addListSelectionListener(e -> {
+      if (!e.getValueIsAdjusting()) {
+        cancelInspection();
+        showSelected();
+      }
+    });
+    for (var run : runs.history(this.site)) {
+      history.addElement(run);
+      if (run.running())
+        run.completion()
+            .thenRun(() ->
+                SwingUtilities.invokeLater(() -> {
+                  if (!closed) {
+                    list.repaint();
+                    if (list.getSelectedValue() == run) showSelected();
+                  }
+                }));
+    }
+    if (history.isEmpty())
+      runDetails.setText(
+          "No commands are listed in this Studio session. Inspect local records to find receipts from earlier commands.");
+    else list.setSelectedIndex(history.size() - 1);
+  }
+
+  /// The row of a command in the list: what it was and how it ended.
+  private static String describe(MutationRuns.Run run) {
+    String status = "Running";
+    if (!run.running()) {
+      var outcome =
+          MutationOutcome.interpret(
+              run.observation().orElse(null),
+              run.review().mode(),
+              run.review().artifact(),
+              run.review().server().name());
+      status = historyStatus(outcome.status());
+    }
+    String operation =
+        switch (run.review().mode()) {
+          case APPLY -> "Apply";
+          case ROLLBACK -> "Roll back";
+          case ROLLBACK_STAGED -> "Roll back staged";
+        };
+    return operation + " " + run.review().artifact() + " | " + status;
+  }
+
+  private static JTextArea details(String name) {
+    var area = new JTextArea();
+    area.setName(name);
+    area.setEditable(false);
+    area.setLineWrap(true);
+    area.setWrapStyleWord(true);
+    area.setRows(TEXT_LINES);
+    return area;
+  }
+
+  private static JScrollPane scroll(JTextArea area) {
+    var scroll = new JScrollPane(area);
+    scroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+    return scroll;
+  }
+
+  static String historyStatus(MutationOutcome.Status status) {
+    return switch (status) {
+      case REVIEW_REFUSED -> "Not launched (review refused)";
+      case STARTUP_FAILURE -> "Not launched (startup failed; outcome unknown)";
+      case TERMINATION_UNCONFIRMED -> "May still be running";
+      case REPORTED_SUCCESS -> "Reported completion";
+      case REPORTED_REFUSAL -> "Reported refusal";
+      case REPORTED_FAULT -> "Reported fault";
+      case INTERRUPTED -> "Interrupted; outcome unknown";
+      case LIMITED -> "Capture limited; outcome unknown";
+      case INVALID_UTF8 -> "Invalid output; outcome unknown";
+      case DRAIN_TIMEOUT -> "Output drain timed out; outcome unknown";
+      case IO_FAILURE -> "Output read failed; outcome unknown";
+      case UNKNOWN -> "Outcome unknown";
+    };
+  }
+
+  private void showSelected() {
+    var run = list.getSelectedValue();
+    if (run == null) {
+      runDetails.setText("Select a command to read its saved result, or inspect local records.");
+      return;
+    }
+    var review = run.review();
+    var text = new StringBuilder();
+    text.append("Command:\n")
+        .append(new Invocation(review.executable(), review.site(), review.arguments()).preview());
+    text.append("\nServer: ")
+        .append(review.server().name())
+        .append("\nPlan or receipt: ")
+        .append(review.artifact());
+    if (run.running()) {
+      text.append(
+          run.collectingEvidence()
+              ? "\nReading saved receipts and the ownership index."
+              : "\nRunning. The result will appear when the command finishes.");
+      if (run.cancellationRequested()) text.append("\nCancellation was requested.");
+      if (run.deadlineReached()) text.append("\nThe local time limit was reached.");
+    } else {
+      var observation = run.observation().orElseThrow();
+      var result =
+          MutationOutcome.interpret(
+              observation, review.mode(), review.artifact(), review.server().name());
+      text.append("\nStatus: ")
+          .append(historyStatus(result.status()))
+          .append(" (events: ")
+          .append(result.completeness().name().toLowerCase(java.util.Locale.ROOT).replace('_', ' '))
+          .append(")\n")
+          .append(result.summary());
+      if (observation.cancellationRequested()) text.append("\nCancellation was requested.");
+      if (observation.deadlineReached()) text.append("\nThe local time limit was reached.");
+      var events = result.reportedEvents();
+      if (events != null) {
+        for (var stage : events.reportedStages().stream().limit(DISPLAY_LIMIT).toList())
+          text.append("\nReported stage ")
+              .append(stage.stage())
+              .append(": receipt ")
+              .append(stage.receiptId())
+              .append(", cells ")
+              .append(stage.cells());
+        if (events.reportedStages().size() > DISPLAY_LIMIT)
+          text.append("\nAdditional reported stages omitted.");
+        MutationEventDisplay.appendTerminal(text, events.reportedTerminal());
+      }
+      run.evidence()
+          .ifPresent(e -> {
+            text.append("\n\nSaved local results read at ")
+                .append(e.observedAt())
+                .append(": ")
+                .append(e.status())
+                .append("\n")
+                .append(e.reason());
+            if (e.store() != null) text.append("\nReceipt store: ").append(e.store().status());
+            if (e.index() != null) text.append("\nOwnership index: ").append(e.index().status());
+            for (var match : e.events().stream().limit(DISPLAY_LIMIT).toList())
+              text.append("\n")
+                  .append(match.receiptId())
+                  .append(": ")
+                  .append(match.status())
+                  .append("; ")
+                  .append(match.reason());
+            if (e.events().size() > DISPLAY_LIMIT) text.append("\nAdditional matches omitted.");
+            text.append("\nNew receipt IDs (origin unknown): ")
+                .append(e.newReceipts().stream().limit(DISPLAY_LIMIT).toList());
+            text.append("\nChanged receipt IDs (origin unknown): ")
+                .append(e.changedReceipts().stream().limit(DISPLAY_LIMIT).toList());
+            if (e.newReceipts().size() > DISPLAY_LIMIT
+                || e.changedReceipts().size() > DISPLAY_LIMIT)
+              text.append("\nAdditional receipt IDs omitted.");
+          });
+    }
+    text.append(
+        "\n\nProcess reports and local records do not prove the current world state. Fetch a new world snapshot to check a receipt. If a command may still be running, check and stop it and its child processes before trying again.");
+    runDetails.setText(text.toString());
+    runDetails.setCaretPosition(0);
+  }
+
+  private void inspectRecords() {
+    if (closed || worker != null) return;
+    long request = ++generation;
+    records.setText("Inspecting local records…");
+    refresh.setEnabled(false);
+    worker =
+        new SwingWorker<>() {
+          @Override
+          protected RecoveryInspection.Result doInBackground() {
+            return inspect.inspect(site);
+          }
+
+          @Override
+          protected void done() {
+            if (closed || request != generation) return;
+            worker = null;
+            refresh.setEnabled(true);
+            try {
+              showRecords(get());
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+              records.setText("Local inspection was interrupted; status unknown.");
+            } catch (ExecutionException | RuntimeException e) {
+              records.setText("Local inspection failed; status unknown.");
+            }
+          }
+        };
+    worker.execute();
+  }
+
+  private void showRecords(RecoveryInspection.Result result) {
+    var store = result.store();
+    var text =
+        new StringBuilder("Local files for ")
+            .append(result.site())
+            .append("\nInspection started: ")
+            .append(result.observedAt());
+    text.append("\nReceipt store: ").append(store.status()).append("; ").append(store.reason());
+    text.append("\nPending index marker: ")
+        .append(
+            store.pendingIndex()
+                ? "Recorded"
+                : (store.acceptedReceipts().isPresent() ? "Not recorded" : "Unknown"));
+    var candidates = store.reconciliation();
+    text.append("\nReceipts needing repair: ")
+        .append(
+            store.acceptedReceipts().isPresent()
+                ? candidates.size()
+                : "Unknown; store inspection incomplete");
+    for (var candidate : candidates.stream().limit(DISPLAY_LIMIT).toList())
+      text.append("\n")
+          .append(candidate.id())
+          .append("; ")
+          .append(candidate.kind())
+          .append("; ")
+          .append(candidate.state());
+    if (candidates.size() > DISPLAY_LIMIT) text.append("\nAdditional candidates omitted.");
+    result
+        .index()
+        .ifPresentOrElse(
+            index ->
+                text.append("\nOwnership index: ")
+                    .append(index.status())
+                    .append("; ")
+                    .append(index.reason()),
+            () -> text.append("\nOwnership index: Unknown; accepted receipt store unavailable."));
+    text.append(
+        "\n\nRecords are sampled separately and may change during or after inspection. They do not prove the current world state or who created the files.");
+    records.setText(text.toString());
+    records.setCaretPosition(0);
+  }
+
+  private void cancelInspection() {
+    generation++;
+    if (worker != null) {
+      worker.cancel(true);
+      worker = null;
+      records.setText("Inspection cancelled after selection changed; status unknown.");
+      refresh.setEnabled(!closed);
+    }
+  }
+
+  void close() {
+    closed = true;
+    cancelInspection();
+    refresh.setEnabled(false);
+  }
+}

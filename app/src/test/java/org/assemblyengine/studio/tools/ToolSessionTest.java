@@ -1,0 +1,1492 @@
+package org.assemblyengine.studio.tools;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.demo.RecordedServe;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.ServeError;
+import org.assemblyengine.studio.serve.Target;
+import org.assemblyengine.studio.serve.ToolClient;
+import org.assemblyengine.studio.serve.ToolClient.Axis;
+import org.assemblyengine.studio.serve.ToolClient.HandleSpec;
+import org.assemblyengine.studio.serve.ToolGestureFixtures;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class ToolSessionTest {
+  private static final ToolClient.ToolInfo TOOL =
+      new ToolClient.ToolInfo(
+          "fixture.gate",
+          "drag",
+          List.of("abutment"),
+          List.of(new HandleSpec("corner", List.of(Axis.X, Axis.Z), 500)),
+          List.of(),
+          List.of());
+  private static final JobClient.Solver SOLVER =
+      new JobClient.Solver("fixture.gate", "profile", List.of("deck"));
+  private static final Target TARGET = Target.of("ends.ae", new WorkspaceEdit.Position(0, 0));
+  private static final Target JOB_TARGET = Target.of("decks.ae", new WorkspaceEdit.Position(0, 0));
+  private static final Object BEGUN =
+      recorded("tool.jsonl", "method", "ae/tool/begin").get("result");
+  private static final Object COMMITTED =
+      recorded("tool.jsonl", "method", "ae/tool/commit").get("result");
+  private static final Object STARTED =
+      recorded("job.jsonl", "method", "ae/job/start").get("result");
+  private static final Object RESULT =
+      recorded("job.jsonl", "method", "ae/job/result").get("result");
+  private static final String JOB = (String) Json.object(STARTED).get("job");
+  private Channel channel;
+  private Host host;
+  private ToolSession session;
+  private int changes;
+
+  @Test
+  void changedTextReopensTheWorkerAndReplaysTheDraftBeforeCommit() throws Exception {
+    edt(() -> {
+      var tool =
+          new ToolClient.ToolInfo(
+              "fixture.gate",
+              "box",
+              List.of("abutment"),
+              List.of(),
+              List.of(),
+              List.of(),
+              java.util.Optional.of(new ToolClient.Box()));
+      session.begin(tool, TARGET);
+      channel.reply("ae/tool/begin", BEGUN);
+      var a = new Point(1, 2, 3);
+      var b = new Point(4, 8, 6);
+      session.addCell(a);
+      session.addCell(b);
+      host.text += " edited";
+      session.commit();
+      channel.reply("ae/tool/cancel", null);
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals(2, channel.count("ae/tool/begin"));
+      assertEquals(List.of(a, b), session.drawing());
+      assertEquals(
+          Map.of("type", "box", "first", a.toJson(), "second", b.toJson()),
+          channel.pending("ae/tool/gesture").params().get("gesture"));
+      channel.reply(
+          "ae/tool/gesture",
+          Map.of(
+              "session",
+              session.session(),
+              "handles",
+              List.of(),
+              "overlay",
+              List.of(),
+              "edit",
+              Json.object(COMMITTED).get("edit")));
+      channel.reply("ae/tool/commit", COMMITTED);
+      assertEquals(1, host.applied.size());
+      assertNull(session.tool());
+    });
+  }
+
+  @Test
+  void invalidFootprintAndHeightStayOpenUntilCorrected() throws Exception {
+    edt(() -> {
+      var kept = new ArrayList<List<Point>>();
+      var lo = new Point(0, -64, 0);
+      var hi = new Point(10, 20, 10);
+      session.siteBounds(new org.assemblyengine.studio.serve.Span(lo, hi));
+      session.beginDrawing(
+          new ToolSession.HostDraft(
+              "Add pad",
+              new ToolClient.Box(),
+              List.of(),
+              (points, done) -> {
+                kept.add(points);
+                done.accept(null);
+              }));
+      session.addCell(new Point(-5, 21, 2));
+      assertTrue(session.drawing().isEmpty());
+      assertTrue(session.drawingError().contains("Y -64 to 20"));
+      var first = new Point(-5, 4, 2);
+      session.addCell(first);
+      session.oppositeCorner(new Point(-2, 8, 3));
+      assertEquals(List.of(first), session.drawing());
+      assertNotNull(session.drawingError());
+      session.oppositeCorner(new Point(8, 8, 7));
+      assertEquals(0, session.drawing().getFirst().y());
+      for (long invalid : List.of(0L, 21L, Long.MIN_VALUE, Long.MAX_VALUE)) {
+        session.setHeight(invalid, true);
+        assertNotNull(session.drawingError());
+        assertFalse(session.heightFixed());
+        session.commit();
+        assertTrue(kept.isEmpty());
+        assertNotNull(session.hostDraft());
+      }
+      session.removeCell();
+      assertEquals(List.of(first), session.drawing(), "Backspace restores the original picked Y");
+      session.oppositeCorner(new Point(8, 8, 7));
+      session.setHeight(12, true);
+      session.commit();
+      assertEquals(List.of(List.of(new Point(-5, 0, 2), new Point(8, 12, 7))), kept);
+      assertNull(session.hostDraft());
+      assertEquals(0, channel.count("ae/tool/begin"), "host drawing never opens a worker tool");
+    });
+  }
+
+  @Test
+  void pickingALevelOutsideTheReachableRangeIsRefusedAtTheClick() throws Exception {
+    edt(() -> {
+      org.assemblyengine.studio.theme.StudioTheme.install(
+          org.assemblyengine.studio.theme.Theme.DARK);
+      var kept = new ArrayList<List<Point>>();
+      session.beginDrawing(
+          new ToolSession.HostDraft(
+              "Pick pad level",
+              "Pad level",
+              true,
+              new ToolClient.Sequence(1, 1, false),
+              List.of(),
+              (points, level, done) -> {
+                kept.add(points);
+                done.accept(null);
+              },
+              null,
+              "Pick pad level",
+              null,
+              footprint ->
+                  java.util.Optional.of(
+                      new org.assemblyengine.studio.api.Contributions.LevelRange(-61, -59))));
+      var prompt = new DrawingPrompt();
+      prompt.update(session, false, true);
+      assertEquals("Reachable levels: -61 to -59", session.levelRangeText());
+      assertTrue(
+          prompt.getAccessibleContext().getAccessibleDescription().contains("Reachable levels"),
+          prompt.getAccessibleContext().getAccessibleDescription());
+
+      session.addCell(new Point(4, -58, 6));
+
+      assertTrue(kept.isEmpty());
+      assertNotNull(session.hostDraft(), "The pick stays open to try again");
+      assertEquals(
+          "Level -58 can't be reached. Reachable levels: -61 to -59.", session.drawingError());
+      assertEquals(
+          session.drawingError(),
+          session.typedHeightError(-58),
+          "A typed level is judged the same way");
+      assertNull(session.typedHeightError(-60));
+
+      session.addCell(new Point(4, -60, 6));
+
+      assertEquals(List.of(List.of(new Point(4, -60, 6))), kept);
+      assertNull(session.hostDraft());
+    });
+  }
+
+  @Test
+  void aRangeThatNeverArrivesOnlyReleasesTheUncancelledPick() throws Exception {
+    var written = new CompletableFuture<List<Point>>();
+    var writes = new ArrayList<List<Point>>();
+    var cancelled = new Point(4, -58, 6);
+    var kept = new Point(4, -59, 6);
+    edt(() -> {
+      var draft =
+          new ToolSession.HostDraft(
+              "Pick pad level",
+              "Pad level",
+              true,
+              new ToolClient.Sequence(1, 1, false),
+              List.of(),
+              (points, level, done) -> {
+                writes.add(points);
+                written.complete(points);
+                done.accept(null);
+              },
+              null,
+              "Pick pad level",
+              null,
+              footprint -> Optional.empty());
+      session.beginDrawing(draft);
+      session.addCell(cancelled);
+      assertTrue(session.checkingLevelRange());
+      assertTrue(writes.isEmpty());
+      session.cancel();
+      assertFalse(session.checkingLevelRange());
+      session.beginDrawing(draft);
+      session.addCell(kept);
+      assertTrue(session.checkingLevelRange());
+      assertTrue(writes.isEmpty());
+    });
+    assertEquals(List.of(kept), written.get(5, TimeUnit.SECONDS));
+    edt(() -> assertEquals(List.of(List.of(kept)), writes));
+  }
+
+  @Test
+  void aFailedLevelWriteStaysInThePromptUntilTheBuilderActs() throws Exception {
+    edt(() -> {
+      org.assemblyengine.studio.theme.StudioTheme.install(
+          org.assemblyengine.studio.theme.Theme.DARK);
+      var written = new ArrayList<Point>();
+      var first = new java.util.concurrent.atomic.AtomicBoolean(true);
+      String refusal = "The design changed. The edit to grade wasn’t saved.";
+      session.beginDrawing(
+          new ToolSession.HostDraft(
+              "Pick pad level",
+              "Pad level",
+              true,
+              new ToolClient.Sequence(1, 1, false),
+              List.of(),
+              (points, done) -> {
+                if (first.getAndSet(false)) done.accept(refusal);
+                else {
+                  written.add(points.getFirst());
+                  done.accept(null);
+                }
+              }));
+      session.addCell(new Point(4, -61, 6));
+      var prompt = new DrawingPrompt();
+      prompt.update(session, false, true);
+      prompt.pointerLevel(-60L);
+      assertEquals(refusal, session.drawingError());
+      assertTrue(prompt.getAccessibleContext().getAccessibleDescription().contains(refusal));
+      assertTrue(written.isEmpty());
+      assertNotNull(session.hostDraft());
+
+      session.addCell(new Point(4, -60, 6));
+      assertEquals(List.of(new Point(4, -60, 6)), written);
+      assertNull(session.drawingError());
+      assertNull(session.hostDraft());
+    });
+  }
+
+  @Test
+  void aNewPadsLevelStepIsJudgedByItsFootprintAndNeverWritesAnUnreachableLevel() throws Exception {
+    edt(() -> {
+      org.assemblyengine.studio.theme.StudioTheme.install(
+          org.assemblyengine.studio.theme.Theme.DARK);
+      var kept = new ArrayList<List<Point>>();
+      var asked = new ArrayList<org.assemblyengine.studio.api.Contributions.Footprint>();
+      session.beginDrawing(
+          new ToolSession.HostDraft(
+              "Add pad",
+              "",
+              false,
+              new ToolClient.Box(),
+              List.of(),
+              (points, level, done) -> {
+                kept.add(points);
+                done.accept(null);
+              },
+              null,
+              "Add pad",
+              new ToolSession.Footprint(
+                  new ToolSession.FootprintLevel(
+                      "Pad level",
+                      org.assemblyengine.studio.serve.MemberType.NUMBER,
+                      new org.assemblyengine.studio.serve.MemberValue.NumberValue("-58.9"),
+                      footprint -> {
+                        asked.add(footprint.orElseThrow());
+                        return java.util.Optional.of(
+                            new org.assemblyengine.studio.api.Contributions.LevelRange(-61, -59));
+                      }),
+                  null),
+              null));
+      session.addCell(new Point(6, -61, 2));
+      assertNull(session.levelRangeText(), "No footprint yet, so nothing to ask about");
+      session.oppositeCorner(new Point(1, -61, 8));
+      assertEquals("Reachable levels: -61 to -59", session.levelRangeText());
+      assertEquals(
+          new org.assemblyengine.studio.api.Contributions.Footprint(1, 2, 6, 8), asked.getLast());
+
+      session.commit();
+
+      assertTrue(kept.isEmpty(), "The default level must not be rounded into range");
+      assertEquals(
+          "Level -58.9 can't be reached. Reachable levels: -61 to -59.", session.drawingError());
+      session.addCell(new Point(3, -60, 4));
+      assertNull(session.drawingError());
+      session.commit();
+      assertEquals(1, kept.size());
+    });
+  }
+
+  @Test
+  void untouchedHeightIsWrittenOnTheFirstFinish() throws Exception {
+    edt(() -> {
+      org.assemblyengine.studio.theme.StudioTheme.install(
+          org.assemblyengine.studio.theme.Theme.DARK);
+      var kept = new ArrayList<List<Point>>();
+      session.beginDrawing(
+          new ToolSession.HostDraft(
+              "Add area",
+              new ToolClient.Box(),
+              List.of(),
+              (points, done) -> {
+                kept.add(points);
+                done.accept(null);
+              }));
+      session.addCell(new Point(1, -60, 3));
+      session.oppositeCorner(new Point(7, -60, 9));
+      var prompt = new DrawingPrompt();
+      prompt.update(session, false, false);
+      assertEquals(
+          "Step 3 of 3 · Change height · Add area",
+          prompt.getAccessibleContext().getAccessibleName());
+      assertTrue(
+          prompt.getAccessibleContext().getAccessibleDescription().contains("Box top Y -52"));
+      session.commit();
+      assertEquals(List.of(List.of(new Point(1, -64, 3), new Point(7, -52, 9))), kept);
+      assertNull(session.hostDraft());
+    });
+  }
+
+  @Test
+  void aFinishedJobsCancelIsNotLeftHiddenInThePrompt() throws Exception {
+    edt(() -> {
+      org.assemblyengine.studio.theme.StudioTheme.install(
+          org.assemblyengine.studio.theme.Theme.DARK);
+      var prompt = new DrawingPrompt();
+      prompt.commands(id -> null, id -> {});
+      prompt.externalNotice(new ToolSession.Notice("Running the solve.", null, "tools.cancel-job"));
+      prompt.update(session, false, false);
+      assertEquals(1, buttonsLabelled(prompt, "Cancel tool job"));
+      // The job ends and the builder starts drawing: Cancel is the prompt's own.
+      prompt.externalNotice(null);
+      session.beginDrawing(
+          new ToolSession.HostDraft(
+              "Add area", new ToolClient.Box(), List.of(), (points, done) -> done.accept(null)));
+      prompt.update(session, false, false);
+      assertEquals(0, buttonsLabelled(prompt, "Cancel tool job"));
+      assertEquals(1, buttonsLabelled(prompt, "Cancel"));
+    });
+  }
+
+  private static int buttonsLabelled(java.awt.Container root, String label) {
+    int found = 0;
+    for (var child : root.getComponents()) {
+      if (child instanceof javax.swing.AbstractButton button && label.equals(button.getText()))
+        found++;
+      if (child instanceof java.awt.Container nested) found += buttonsLabelled(nested, label);
+    }
+    return found;
+  }
+
+  @BeforeEach
+  void create() throws Exception {
+    edt(() -> {
+      channel = new Channel();
+      host = new Host();
+      session = new ToolSession(channel, host);
+      session.onChange(() -> {
+        assertTrue(SwingUtilities.isEventDispatchThread());
+        changes++;
+      });
+    });
+  }
+
+  @AfterEach
+  void dispose() throws Exception {
+    edt(() -> session.close());
+  }
+
+  @Test
+  void recordedLifecycleAppliesOnlyTheCommitEditOnceThroughTheHost() throws Exception {
+    edt(() -> {
+      session.close();
+      var recording = new RecordedServe(root().resolve("demo/serve"));
+      session = new ToolSession(recording, host);
+      var info = new ToolClient(recording).list().getNow(null).getFirst();
+      session.begin(info, TARGET);
+      assertEquals("1", session.session());
+      assertEquals(2, session.handles().size());
+      recording.replay("ae/tool/preview");
+      assertEquals(new Point(3000, 5000, 10000), session.handles().getFirst().position());
+      assertTrue(host.applied.isEmpty());
+      session.insert("corner", 1, new Point(2000, 5000, 6000));
+      assertEquals(2, session.handles().size());
+      session.remove("corner", 1);
+      assertEquals(1, session.handles().size());
+      session.commit();
+      assertNull(session.session());
+      assertNull(session.tool());
+      assertFalse(session.busy());
+      assertEquals(1, host.applied.size());
+      var file =
+          assertInstanceOf(
+              WorkspaceEdit.FileEdit.class, host.applied.getFirst().changes().getFirst());
+      assertEquals("file:///site/ends.ae", file.uri());
+      assertEquals(1, file.edits().size());
+      assertTrue(file.edits().getFirst().newText().startsWith("abutment west_abut"));
+    });
+  }
+
+  @Test
+  void pendingAndActiveToolsExcludeOtherStartsAndJobsAndCanBeCancelled() throws Exception {
+    edt(() -> {
+      session.begin(TOOL, TARGET);
+      assertTrue(session.busy());
+      assertSame(TOOL, session.tool());
+      assertNotNull(session.unavailableReason("scratch"));
+      assertNull(session.unavailableReason("cancel"));
+      session.begin(TOOL, TARGET);
+      session.scratch(TOOL, "ends.ae", "abutment", "new_end", null);
+      session.runJob(SOLVER, JOB_TARGET);
+      assertEquals(1, channel.requests.size());
+      assertTrue(session.message().contains("cancel"));
+      channel.reply("ae/tool/begin", BEGUN);
+      assertFalse(session.busy());
+      session.begin(TOOL, TARGET);
+      session.runJob(SOLVER, JOB_TARGET);
+      assertEquals(1, channel.requests.size());
+      session.cancel();
+      assertTrue(session.busy());
+      channel.reply("ae/tool/cancel", null);
+      assertFalse(session.busy());
+      assertNull(session.tool());
+      assertTrue(session.handles().isEmpty());
+      assertNull(session.unavailableReason("begin"));
+      assertNotNull(session.unavailableReason("move"));
+    });
+  }
+
+  @Test
+  void scratchCarriesThePinnedSnapshotAndAlsoChecksItsBaseline() throws Exception {
+    edt(() -> {
+      session.scratch(TOOL, "ends.ae", "abutment", "new_end", "0".repeat(64));
+      var params = channel.pending("ae/tool/scratch").params();
+      assertEquals("0".repeat(64), params.get("snapshot"));
+      assertEquals("new_end", params.get("name"));
+      channel.reply("ae/tool/scratch", BEGUN);
+      host.text = "changed";
+      session.commit();
+      assertEquals(0, channel.count("ae/tool/commit"));
+      channel.reply("ae/tool/cancel", null);
+      assertEquals("The design changed. The tool edit was not applied.", session.message());
+      assertTrue(host.applied.isEmpty());
+    });
+  }
+
+  @Test
+  void changedTextBeforeCommitCancelsWithoutRequestingOrApplyingAnEdit() throws Exception {
+    edt(() -> {
+      begin();
+      host.text = "changed";
+      session.commit();
+      assertEquals(0, channel.count("ae/tool/commit"));
+      assertEquals(1, channel.count("ae/tool/cancel"));
+      channel.reply("ae/tool/cancel", null);
+      assertNull(session.session());
+      assertTrue(host.applied.isEmpty());
+      assertEquals("The design changed. The tool edit was not applied.", session.message());
+    });
+  }
+
+  @Test
+  void changedTextDuringCommitRejectsTheReturnedEditAndEndsTheSession() throws Exception {
+    edt(() -> {
+      begin();
+      session.commit();
+      assertTrue(session.busy());
+      host.text = "changed while waiting";
+      channel.reply("ae/tool/commit", COMMITTED);
+      assertNull(session.session());
+      assertFalse(session.busy());
+      assertTrue(host.applied.isEmpty());
+      assertEquals("The design changed. The tool edit was not applied.", session.message());
+      assertNull(session.unavailableReason("begin"));
+    });
+  }
+
+  @Test
+  void hostOwnsCompletionAndItsRefusalIsNotReportedAsAnAppliedEdit() throws Exception {
+    edt(() -> {
+      begin();
+      host.hold = true;
+      session.commit();
+      channel.reply("ae/tool/commit", COMMITTED);
+      assertEquals(1, host.applied.size());
+      assertTrue(session.busy());
+      assertNotNull(session.unavailableReason("begin"));
+      assertNotNull(session.unavailableReason("cancel"));
+      host.completion.accept("Edit refused by workspace.");
+      assertFalse(session.busy());
+      assertEquals("Edit refused by workspace.", session.message());
+      host.completion.accept(null);
+      assertEquals("Edit refused by workspace.", session.message());
+    });
+  }
+
+  @Test
+  void movesConstrainImmediatelyCoalesceByPointAndFlushBeforeCommit() throws Exception {
+    edt(() -> {
+      begin();
+      session.move("corner", 0, new Point(3250, 9999, 999999));
+      assertEquals(new Point(3500, 5000, 20000), session.handles().getFirst().position());
+      session.move("corner", 0, new Point(4250, -1, 10500));
+      session.move("corner", 1, new Point(-250, 123, -750));
+      assertEquals(0, channel.notifications.size());
+      session.commit();
+      assertEquals(2, channel.notifications.size());
+      assertEquals(
+          List.of(4500L, 5000L, 10500L), channel.notifications.getFirst().params().get("position"));
+      assertEquals(
+          List.of(0L, 5000L, -500L), channel.notifications.getLast().params().get("position"));
+      assertNotEquals(
+          channel.notifications.getFirst().key(), channel.notifications.getLast().key());
+      assertEquals(
+          List.of("ae/tool/begin", "ae/tool/move", "ae/tool/move", "ae/tool/commit"),
+          channel.order);
+      channel.reply("ae/tool/commit", COMMITTED);
+      assertEquals(1, host.applied.size());
+    });
+  }
+
+  @Test
+  void theSwingTimerSendsAMoveWithoutRequiringAnotherGesture() throws Exception {
+    var sent = new CountDownLatch(1);
+    edt(() -> {
+      begin();
+      channel.notified = sent;
+      session.move("corner", 0, new Point(3500, 5000, 10000));
+      session.move("corner", 0, new Point(4500, 5000, 10000));
+    });
+    assertTrue(sent.await(5, TimeUnit.SECONDS), "The move timer did not flush");
+    edt(() -> {
+      assertEquals(1, channel.notifications.size());
+      assertEquals(
+          List.of(4500L, 5000L, 10000L), channel.notifications.getFirst().params().get("position"));
+    });
+  }
+
+  @Test
+  void oldPreviewsCannotOverwriteTheLatestLocalIntentBeforeItsExactAcknowledgement()
+      throws Exception {
+    var sent = new CountDownLatch(1);
+    edt(() -> {
+      channel.notified = sent;
+      begin();
+      session.move("corner", 0, new Point(3500, 5000, 10000));
+      channel.emit("ae/tool/preview", preview("1", new Point(3000, 5000, 10000)));
+      assertEquals(3500, session.handles().getFirst().position().x());
+      session.move("corner", 0, new Point(4500, 5000, 10000));
+      channel.emit("ae/tool/preview", preview("1", new Point(3500, 5000, 10000)));
+      assertEquals(4500, session.handles().getFirst().position().x());
+      channel.emit("ae/tool/preview", preview("2", new Point(1000, 5000, 10000)));
+      assertEquals(4500, session.handles().getFirst().position().x());
+      channel.emit("ae/tool/preview", preview("1", new Point(4500, 5000, 10000)));
+      channel.emit("ae/tool/preview", preview("1", new Point(3000, 5000, 10000)));
+      assertEquals(4500, session.handles().getFirst().position().x());
+    });
+    assertTrue(sent.await(5, TimeUnit.SECONDS), "The pending move did not flush");
+    edt(() -> {
+      channel.emit("ae/tool/preview", preview("1", new Point(4500, 5000, 10000)));
+      channel.emit("ae/tool/preview", preview("1", new Point(5000, 5000, 10000)));
+      assertEquals(5000, session.handles().getFirst().position().x());
+      assertTrue(host.applied.isEmpty());
+    });
+  }
+
+  @Test
+  void insertAndRemoveFlushMovesAndTheirRepliesReplaceRenumberedHandles() throws Exception {
+    edt(() -> {
+      begin();
+      session.move("corner", 0, new Point(3500, 5000, 10000));
+      session.insert("corner", 1, new Point(2000, 5000, 6000));
+      assertTrue(session.busy());
+      assertEquals(List.of("ae/tool/begin", "ae/tool/move", "ae/tool/insert"), channel.order);
+      channel.emit("ae/tool/preview", preview("1", new Point(1000, 5000, 10000)));
+      assertEquals(3500, session.handles().getFirst().position().x());
+      channel.reply(
+          "ae/tool/insert", recorded("tool.jsonl", "method", "ae/tool/insert").get("result"));
+      assertEquals(2000, session.handles().getFirst().position().x());
+      session.move("corner", 0, new Point(4500, 5000, 10000));
+      session.remove("corner", 1);
+      assertEquals("ae/tool/move", channel.order.get(channel.order.size() - 2));
+      assertEquals("ae/tool/remove", channel.order.getLast());
+      assertNotEquals(
+          channel.notifications.getFirst().key(), channel.notifications.getLast().key());
+      channel.reply(
+          "ae/tool/remove", recorded("tool.jsonl", "method", "ae/tool/remove").get("result"));
+      assertEquals(1, session.handles().size());
+      assertFalse(session.busy());
+    });
+  }
+
+  @Test
+  void unavailableMovesRemainQueuedAndCannotAccidentallyCommitTheOldRemotePosition()
+      throws Exception {
+    edt(() -> {
+      begin();
+      channel.ready = false;
+      session.move("corner", 0, new Point(3500, 5000, 10000));
+      session.commit();
+      assertEquals(0, channel.count("ae/tool/commit"));
+      assertEquals(3500, session.handles().getFirst().position().x());
+      assertNotNull(session.notice());
+      channel.ready = true;
+      session.commit();
+      assertEquals(1, channel.notifications.size());
+      assertEquals(1, channel.count("ae/tool/commit"));
+    });
+  }
+
+  @Test
+  void cancelFlushesPendingMovesAndIgnoresInFlightStructuralReplies() throws Exception {
+    edt(() -> {
+      begin();
+      session.move("corner", 0, new Point(3500, 5000, 10000));
+      session.remove("corner", 1);
+      session.cancel();
+      channel.reply("ae/tool/cancel", null);
+      channel.reply(
+          "ae/tool/remove", recorded("tool.jsonl", "method", "ae/tool/remove").get("result"));
+      assertNull(session.tool());
+      assertTrue(session.handles().isEmpty());
+      assertEquals("Tool cancelled.", session.message());
+      session.begin(TOOL, TARGET);
+      channel.reply("ae/tool/begin", BEGUN);
+      session.move("corner", 0, new Point(4500, 5000, 10000));
+      session.cancel();
+      assertEquals("ae/tool/move", channel.order.get(channel.order.size() - 2));
+      assertEquals("ae/tool/cancel", channel.order.getLast());
+    });
+  }
+
+  @Test
+  void cancelledPendingBeginIsCancelledRemotelyWhenItsLateSuccessArrives() throws Exception {
+    edt(() -> {
+      session.begin(TOOL, TARGET);
+      var old = channel.pending("ae/tool/begin");
+      session.cancel();
+      session.begin(TOOL, TARGET);
+      var current = channel.requests.getLast();
+      old.reply().complete(BEGUN);
+      assertEquals(1, channel.count("ae/tool/cancel"));
+      assertNull(session.session());
+      var newer = new LinkedHashMap<>(Json.object(BEGUN));
+      newer.put("session", "2");
+      current.reply().complete(newer);
+      assertEquals("2", session.session());
+      channel.reply("ae/tool/cancel", null);
+      assertEquals("2", session.session());
+    });
+  }
+
+  @Test
+  void disposeUnsubscribesAndRejectsALateSuccessfulBegin() throws Exception {
+    edt(() -> {
+      session.begin(TOOL, TARGET);
+      int before = changes;
+      session.close();
+      assertEquals(0, channel.listenerCount());
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals(1, channel.count("ae/tool/cancel"));
+      assertNull(session.session());
+      assertTrue(session.handles().isEmpty());
+      assertEquals(before, changes);
+      assertNotNull(session.unavailableReason("begin"));
+      session.close();
+      assertEquals(1, channel.count("ae/tool/cancel"));
+    });
+  }
+
+  @Test
+  void backgroundResponsesAndNotificationsReachListenersOnTheEdt() throws Exception {
+    edt(() -> session.begin(TOOL, TARGET));
+    channel.pending("ae/tool/begin").reply().complete(BEGUN);
+    edt(() -> assertEquals("1", session.session()));
+    channel.emit("ae/tool/preview", preview("1", new Point(3500, 5000, 10000)));
+    edt(() -> {
+      assertEquals(3500, session.handles().getFirst().position().x());
+      assertTrue(changes >= 3);
+    });
+  }
+
+  @Test
+  void workerStoppedUsesContractIdsAndReasonAndEndsToolAndPendingRequests() throws Exception {
+    edt(() -> {
+      begin();
+      session.remove("corner", 1);
+      channel.emit("ae/worker/stopped", stopped("unresponsive", List.of("1"), List.of()));
+      assertNull(session.session());
+      assertNull(session.tool());
+      assertFalse(session.busy());
+      assertEquals("unresponsive", session.notice().details());
+      channel.reply(
+          "ae/tool/remove", recorded("tool.jsonl", "method", "ae/tool/remove").get("result"));
+      assertNull(session.tool());
+      session.begin(TOOL, TARGET);
+      channel.emit("ae/worker/stopped", stopped("exited", List.of(), List.of()));
+      channel.reply("ae/tool/begin", BEGUN);
+      assertNull(session.session());
+      assertEquals(1, channel.count("ae/tool/cancel"));
+    });
+  }
+
+  @Test
+  void malformedNotificationsAndRequestFailuresSurfaceTheirReasonsWithoutInventingSuccess()
+      throws Exception {
+    edt(() -> {
+      session.begin(TOOL, TARGET);
+      channel
+          .pending("ae/tool/begin")
+          .reply()
+          .completeExceptionally(
+              ServeError.of(-32803, "Worker stopped", Map.of("reason", "exited")));
+      assertNull(session.tool());
+      assertTrue(session.canRetry());
+      assertFalse(session.message().contains("exited"));
+      assertTrue(session.notice().details().contains("exited"));
+      session.retry();
+      assertEquals(2, channel.count("ae/tool/begin"));
+      channel.reply("ae/tool/begin", BEGUN);
+      assertTrue(session.message().isEmpty());
+      channel.emit("ae/tool/preview", Map.of("session", "1"));
+      assertFalse(session.message().contains("ae/tool/preview"));
+      assertTrue(session.notice().details().contains("ae/tool/preview"));
+      assertEquals(2, session.handles().size());
+      channel.emit("ae/worker/stopped", Map.of("reason", "exited"));
+      assertTrue(session.notice().details().contains("ae/worker/stopped"));
+      assertFalse(session.message().contains("exited"));
+      assertEquals("1", session.session());
+      session.commit();
+      channel
+          .pending("ae/tool/commit")
+          .reply()
+          .completeExceptionally(ServeError.of(-32801, "Content modified", Map.of()));
+      assertNull(session.tool());
+      assertTrue(host.applied.isEmpty());
+      assertEquals("The design changed. The tool edit was not applied.", session.message());
+    });
+  }
+
+  @Test
+  void retryReopensTheSameToolWithoutSavingAnIncompleteDraft() throws Exception {
+    edt(() -> {
+      var info =
+          new ToolClient.ToolInfo(
+              "fixture.gate",
+              "box",
+              List.of("abutment"),
+              List.of(),
+              List.of(),
+              List.of(),
+              java.util.Optional.of(new ToolClient.Box()));
+      session.begin(info, TARGET);
+      channel.reply("ae/tool/begin", BEGUN);
+      var corner = new Point(1, 2, 3);
+      session.addCell(corner);
+      channel.emit("ae/worker/stopped", stopped("exited", List.of("1"), List.of()));
+      assertEquals(List.of(corner), session.drawing());
+      assertTrue(session.canRetry());
+
+      session.retry();
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals(2, channel.count("ae/tool/begin"));
+      assertEquals(0, channel.count("ae/tool/gesture"));
+      assertEquals(0, channel.count("ae/tool/commit"));
+      assertEquals(List.of(corner), session.drawing());
+      assertNotNull(session.session());
+      assertNull(session.notice());
+    });
+  }
+
+  @Test
+  void jobsDisableToolsImmediatelyReportProgressAndExposeButNeverApplyResults() throws Exception {
+    edt(() -> {
+      assertEquals("No tool job is running.", session.unavailableReason("cancel-job"));
+      session.runJob(SOLVER, JOB_TARGET);
+      assertTrue(session.busy());
+      assertEquals("Wait for the extension job to finish.", session.unavailableReason("begin"));
+      for (String operation :
+          List.of("scratch", "move", "insert", "remove", "commit", "cancel", "job"))
+        assertNotNull(session.unavailableReason(operation));
+      assertNull(session.unavailableReason("cancel-job"));
+      session.begin(TOOL, TARGET);
+      assertEquals(0, channel.count("ae/tool/begin"));
+      channel.reply("ae/job/start", STARTED);
+      assertEquals(JOB, session.job());
+      assertEquals(1, channel.count("ae/job/result"));
+      channel.emit("ae/job/progress", Map.of("job", JOB, "done", 4L, "total", 10L));
+      assertEquals("Job progress: 4 / 10.", session.message());
+      var unknownTotal = new HashMap<String, Object>();
+      unknownTotal.put("job", JOB);
+      unknownTotal.put("done", 5L);
+      unknownTotal.put("total", null);
+      channel.emit("ae/job/progress", unknownTotal);
+      assertEquals("Job progress: 5.", session.message());
+      channel.reply("ae/job/result", RESULT);
+      assertFalse(session.busy());
+      assertNull(session.job());
+      assertNotNull(session.jobResult());
+      assertTrue(session.jobResult().edit().isPresent());
+      assertTrue(host.applied.isEmpty());
+      assertNull(session.unavailableReason("begin"));
+      assertTrue(session.message().startsWith("Job done."));
+    });
+  }
+
+  @Test
+  void cancellingAJobSendsTheRealRequestAndReenablesToolsAfterAcknowledgement() throws Exception {
+    edt(() -> {
+      startJob();
+      session.cancelJob();
+      assertEquals(Map.of("job", JOB), channel.pending("ae/job/cancel").params());
+      assertNotNull(session.unavailableReason("begin"));
+      channel.reply("ae/job/cancel", null);
+      assertNull(session.job());
+      assertNull(session.unavailableReason("begin"));
+      assertFalse(session.busy());
+      channel.reply("ae/job/result", cancelledResult());
+      assertEquals(JobClient.Outcome.CANCELLED, session.jobResult().outcome());
+      assertNull(session.job());
+      assertTrue(host.applied.isEmpty());
+    });
+  }
+
+  @Test
+  void cancelDuringJobStartWaitsForItsIdThenCancelsAndCollectsItsResult() throws Exception {
+    edt(() -> {
+      session.runJob(SOLVER, JOB_TARGET);
+      session.cancelJob();
+      assertEquals("Wait for the tool job to stop.", session.unavailableReason("cancel-job"));
+      assertEquals(0, channel.count("ae/job/cancel"));
+      channel.reply("ae/job/start", STARTED);
+      assertEquals(1, channel.count("ae/job/cancel"));
+      assertEquals(1, channel.count("ae/job/result"));
+      channel.reply("ae/job/result", cancelledResult());
+      channel.reply("ae/job/cancel", null);
+      assertFalse(session.busy());
+      assertEquals(JobClient.Outcome.CANCELLED, session.jobResult().outcome());
+    });
+  }
+
+  @Test
+  void failedJobCancellationCanBeRetriedAndWorkerStopRejectsItsLateResult() throws Exception {
+    edt(() -> {
+      startJob();
+      session.cancelJob();
+      channel
+          .pending("ae/job/cancel")
+          .reply()
+          .completeExceptionally(new IOException("Connection lost"));
+      assertTrue(session.notice().details().contains("Connection lost"));
+      assertNull(session.unavailableReason("cancel-job"));
+      assertNotNull(session.unavailableReason("begin"));
+      channel.emit("ae/worker/stopped", stopped("cancel_timeout", List.of(), List.of(JOB)));
+      assertNull(session.job());
+      assertFalse(session.busy());
+      assertEquals("cancel_timeout", session.notice().details());
+      channel.reply("ae/job/result", RESULT);
+      assertNull(session.jobResult());
+      assertTrue(host.applied.isEmpty());
+    });
+  }
+
+  @Test
+  void failedAndDisposedJobStartsCannotLeaveTheUiBusyOrAnUnownedJobRunning() throws Exception {
+    edt(() -> {
+      session.runJob(SOLVER, JOB_TARGET);
+      channel
+          .pending("ae/job/start")
+          .reply()
+          .completeExceptionally(new IOException("Solver unavailable"));
+      assertFalse(session.busy());
+      assertTrue(session.notice().details().contains("Solver unavailable"));
+      session.runJob(SOLVER, JOB_TARGET);
+      session.close();
+      channel.reply("ae/job/start", STARTED);
+      assertEquals(1, channel.count("ae/job/cancel"));
+      assertEquals(0, channel.count("ae/job/result"));
+      assertNull(session.job());
+    });
+  }
+
+  @Test
+  void unavailableBaselineRefusesBeginAndScratchWithoutClaimingTheWorker() throws Exception {
+    edt(() -> {
+      host.text = null;
+      session.begin(TOOL, TARGET);
+      assertTrue(channel.requests.isEmpty());
+      assertFalse(session.busy());
+      assertNull(session.tool());
+      assertTrue(session.message().contains("Open the design file"));
+      session.scratch(TOOL, "ends.ae", "abutment", "new_end", null);
+      assertTrue(channel.requests.isEmpty());
+      assertFalse(session.busy());
+    });
+  }
+
+  @Test
+  void everyRegisteredListenerReceivesChangesOnTheEdt() throws Exception {
+    edt(() -> {
+      int[] additional = {0};
+      session.onChange(() -> {
+        assertTrue(SwingUtilities.isEventDispatchThread());
+        additional[0]++;
+      });
+      begin();
+      assertEquals(2, changes);
+      assertEquals(2, additional[0]);
+    });
+  }
+
+  @Test
+  void anIdleConnectionChangeDoesNotInventAnEndedToolSession() throws Exception {
+    edt(() -> {
+      assertEquals("", session.message());
+      session.connectionChanged("Engine connection changed. The tool session ended.");
+      assertEquals("", session.message());
+      assertEquals(0, changes);
+      assertNull(session.tool());
+      assertFalse(session.busy());
+    });
+  }
+
+  @Test
+  void connectionReplacementClearsLocalStateWithoutCancellingIdsOnTheNewWorker() throws Exception {
+    edt(() -> {
+      begin();
+      session.move("corner", 0, new Point(3500, 5000, 10000));
+      session.connectionChanged("Engine connection replaced.");
+      assertFalse(session.busy());
+      assertNull(session.tool());
+      assertNull(session.session());
+      assertTrue(session.handles().isEmpty());
+      assertTrue(channel.notifications.isEmpty());
+      assertEquals(0, channel.count("ae/tool/cancel"));
+      assertEquals("Engine connection replaced.", session.message());
+      session.begin(TOOL, TARGET);
+      session.connectionChanged("Engine connection replaced again.");
+      channel.reply("ae/tool/begin", BEGUN);
+      assertEquals(0, channel.count("ae/tool/cancel"));
+      assertNull(session.session());
+    });
+  }
+
+  @Test
+  void connectionReplacementRejectsCommitResultsAndLateJobStartsWithoutNewWorkerCancels()
+      throws Exception {
+    edt(() -> {
+      begin();
+      session.commit();
+      session.connectionChanged("Engine restarted.");
+      channel.reply("ae/tool/commit", COMMITTED);
+      assertTrue(host.applied.isEmpty());
+      session.runJob(SOLVER, JOB_TARGET);
+      session.connectionChanged("Engine restarted again.");
+      channel.reply("ae/job/start", STARTED);
+      assertEquals(0, channel.count("ae/job/cancel"));
+      assertEquals(0, channel.count("ae/job/result"));
+      assertNull(session.job());
+      startJob();
+      session.connectionChanged("Engine restarted during solve.");
+      channel.reply("ae/job/result", RESULT);
+      assertNull(session.jobResult());
+      assertFalse(session.busy());
+      assertEquals(0, channel.count("ae/job/cancel"));
+    });
+  }
+
+  @Test
+  void aResultRequestFailureDoesNotPretendThatTheRemoteJobEnded() throws Exception {
+    edt(() -> {
+      startJob();
+      channel
+          .pending("ae/job/result")
+          .reply()
+          .completeExceptionally(new IOException("Result timed out"));
+      assertTrue(session.notice().details().contains("Result timed out"));
+      assertEquals("tools.cancel-job", session.notice().actionId());
+      assertTrue(session.busy());
+      assertEquals(JOB, session.job());
+      assertNotNull(session.unavailableReason("begin"));
+      assertNull(session.unavailableReason("cancel-job"));
+      session.cancelJob();
+      channel.reply("ae/job/cancel", null);
+      assertFalse(session.busy());
+      assertNull(session.job());
+    });
+  }
+
+  @Test
+  void aListenerCanCancelAPendingStartBeforeItSendsARequest() throws Exception {
+    edt(() -> {
+      session.onChange(() -> {
+        if (session.tool() != null && session.session() == null) session.cancel();
+      });
+      session.begin(TOOL, TARGET);
+      assertTrue(channel.requests.isEmpty());
+      assertNull(session.tool());
+      assertFalse(session.busy());
+    });
+  }
+
+  @Test
+  void gestureStatesPublishOverlayAndOwnedSelectionsWithoutApplyingPreviewEdits() throws Exception {
+    edt(() -> {
+      beginGestures();
+      assertEquals(List.of(), session.picks().getFirst().elements());
+      assertTrue(session.ranges().getFirst().value().isEmpty());
+      session.pick("targets", List.of("b", "a"));
+      assertTrue(session.busy());
+      assertEquals(List.of("b", "a"), channel.pending("ae/tool/pick").params().get("elements"));
+      var picked = gestureReply("picks", "pick-ordered-success");
+      picked.put("handles", Json.object(BEGUN).get("handles"));
+      picked.put(
+          "overlay",
+          Json.object(
+                  ToolGestureFixtures.caseNamed("overlays", "pick-overlay-order").get("expected"))
+              .get("overlay"));
+      channel.reply("ae/tool/pick", picked);
+      assertEquals(List.of("b", "a"), session.picks().getFirst().elements());
+      assertEquals(2, session.overlay().size());
+      var selection = session.picks();
+      var numeric = session.ranges();
+      session.insert("corner", 0, new Point(2000, 5000, 6000));
+      channel.reply(
+          "ae/tool/insert", recorded("tool.jsonl", "method", "ae/tool/insert").get("result"));
+      assertSame(selection, session.picks());
+      assertSame(numeric, session.ranges());
+      assertTrue(session.overlay().isEmpty());
+      session.range("station", "2/12", "6.250");
+      assertEquals("2/12", channel.pending("ae/tool/range").params().get("from"));
+      channel.reply("ae/tool/range", gestureReply("ranges", "range-fraction-decimal"));
+      assertEquals(
+          new ToolClient.RangeValue("1/6", "6.25"),
+          session.ranges().getFirst().value().orElseThrow());
+      assertTrue(host.applied.isEmpty());
+      session.cancel();
+      assertTrue(session.overlay().isEmpty());
+      assertTrue(session.picks().isEmpty());
+      assertTrue(session.ranges().isEmpty());
+    });
+  }
+
+  @Test
+  void localGestureRefusalsFollowTheContractAndDoNotSendOrChangeState() throws Exception {
+    edt(() -> {
+      beginGestures();
+      var selections = session.picks();
+      var numeric = session.ranges();
+      for (String id :
+          List.of(
+              "unknown-pick",
+              "pick-too-few",
+              "pick-too-many-before-duplicate",
+              "duplicate-before-missing")) {
+        var fixture = ToolGestureFixtures.caseNamed("picks", id);
+        var request = Json.object(Json.object(fixture.get("input")).get("request"));
+        session.pick(
+            (String) request.get("pick"),
+            Json.array(request.get("elements")).stream().map(String.class::cast).toList());
+        var expected = Json.object(Json.object(fixture.get("expected")).get("error"));
+        assertNotNull(session.notice(), id);
+        assertFalse(session.message().startsWith((String) expected.get("message")), id);
+        assertSame(selections, session.picks());
+        assertEquals(0, channel.count("ae/tool/pick"));
+      }
+      for (String id :
+          List.of(
+              "unknown-range-before-number",
+              "range-invalid-from-first",
+              "range-zero-denominator",
+              "range-negative-zero",
+              "range-leading-zero",
+              "range-numerator-overflow",
+              "range-denominator-overflow",
+              "range-reversed")) {
+        var fixture = ToolGestureFixtures.caseNamed("ranges", id);
+        var request = Json.object(Json.object(fixture.get("input")).get("request"));
+        session.range(
+            (String) request.get("range"),
+            (String) request.get("from"),
+            (String) request.get("to"));
+        var expected = Json.object(Json.object(fixture.get("expected")).get("error"));
+        assertNotNull(session.notice(), id);
+        assertFalse(session.message().startsWith((String) expected.get("message")), id);
+        if ("Invalid number".equals(expected.get("message")))
+          assertTrue(
+              session
+                  .message()
+                  .toLowerCase(java.util.Locale.ROOT)
+                  .contains((String) Json.object(expected.get("data")).get("endpoint")),
+              id);
+        assertSame(numeric, session.ranges());
+        assertEquals(0, channel.count("ae/tool/range"));
+      }
+      assertFalse(session.busy());
+      assertEquals("1", session.session());
+    });
+  }
+
+  @Test
+  void refusedCallbacksRetainInputsAndTheSessionWhileWorkerFailureEndsIt() throws Exception {
+    edt(() -> {
+      beginGestures();
+      var picks = session.picks();
+      var ranges = session.ranges();
+      for (String operation : List.of("pick", "range")) {
+        if (operation.equals("pick")) session.pick("targets", List.of("a"));
+        else session.range("station", "0", "1");
+        channel
+            .pending("ae/tool/" + operation)
+            .reply()
+            .completeExceptionally(
+                ServeError.of(
+                    -32602,
+                    "Input refused",
+                    Map.of(operation, operation.equals("pick") ? "targets" : "station")));
+        assertEquals("1", session.session());
+        assertSame(picks, session.picks());
+        assertSame(ranges, session.ranges());
+        assertFalse(session.busy());
+      }
+      session.pick("targets", List.of("a"));
+      channel.emit("ae/worker/stopped", stopped("tool_failure", List.of("1"), List.of()));
+      channel.reply("ae/tool/pick", gestureReply("picks", "pick-ordered-success"));
+      assertNull(session.session());
+      assertTrue(session.picks().isEmpty());
+      assertTrue(session.ranges().isEmpty());
+      assertEquals("tool_failure", session.notice().details());
+      assertTrue(host.applied.isEmpty());
+    });
+  }
+
+  @Test
+  void gestureBarriersFlushMovesAndRejectOldPreviewsAndLateRepliesAfterConnectionReplacement()
+      throws Exception {
+    edt(() -> {
+      beginGestures();
+      session.move("corner", 0, new Point(3500, 5000, 10000));
+      session.pick("targets", List.of("a"));
+      assertEquals(List.of("ae/tool/begin", "ae/tool/move", "ae/tool/pick"), channel.order);
+      var old = preview("1", new Point(2000, 5000, 10000));
+      old.put(
+          "overlay",
+          Json.object(
+                  ToolGestureFixtures.caseNamed("overlays", "pick-overlay-order").get("expected"))
+              .get("overlay"));
+      channel.emit("ae/tool/preview", old);
+      assertTrue(session.overlay().isEmpty());
+      assertEquals(3500, session.handles().getFirst().position().x());
+      var picked = gestureReply("picks", "pick-ordered-success");
+      picked.put("handles", Json.object(BEGUN).get("handles"));
+      channel.reply("ae/tool/pick", picked);
+      session.move("corner", 0, new Point(4500, 5000, 10000));
+      session.range("station", "0", "1");
+      assertEquals(
+          List.of("ae/tool/begin", "ae/tool/move", "ae/tool/pick", "ae/tool/move", "ae/tool/range"),
+          channel.order);
+      assertNotEquals(
+          channel.notifications.getFirst().key(), channel.notifications.getLast().key());
+      session.connectionChanged("Engine replaced.");
+      channel.reply("ae/tool/range", gestureReply("ranges", "range-fraction-decimal"));
+      assertNull(session.session());
+      assertTrue(session.picks().isEmpty());
+      assertTrue(session.ranges().isEmpty());
+      assertTrue(session.overlay().isEmpty());
+      assertEquals(0, channel.count("ae/tool/cancel"));
+    });
+  }
+
+  @Test
+  void staleMovePreviewsNeverReplaceTheOverlayForNewerLocalIntent() throws Exception {
+    edt(() -> {
+      begin();
+      var marks =
+          Json.object(
+                  ToolGestureFixtures.caseNamed("overlays", "pick-overlay-order").get("expected"))
+              .get("overlay");
+      var old = preview("1", new Point(3000, 5000, 10000));
+      old.put("overlay", marks);
+      session.move("corner", 0, new Point(4500, 5000, 10000));
+      channel.emit("ae/tool/preview", old);
+      assertTrue(session.overlay().isEmpty());
+      session.insert("corner", 1, new Point(2000, 5000, 6000));
+      channel.reply(
+          "ae/tool/insert", recorded("tool.jsonl", "method", "ae/tool/insert").get("result"));
+      var current = preview("1", new Point(2000, 5000, 10000));
+      current.put("overlay", marks);
+      channel.emit("ae/tool/preview", current);
+      assertEquals(2, session.overlay().size());
+      assertTrue(host.applied.isEmpty());
+    });
+  }
+
+  @Test
+  void handlesOnlyScratchSendsTheRequestAndWorkerRefusalLeavesNoSession() throws Exception {
+    edt(() -> {
+      var expected =
+          Json.object(
+              ToolGestureFixtures.caseNamed("handles", "handles-scratch-refused").get("expected"));
+      session.scratch(TOOL, "ends.ae", "abutment", "new_end", null);
+      assertTrue(session.busy());
+      assertSame(TOOL, session.tool());
+      assertEquals(
+          Map.of(
+              "component", TOOL.component(),
+              "tool", TOOL.name(),
+              "path", "ends.ae",
+              "kind", "abutment",
+              "name", "new_end"),
+          channel.pending("ae/tool/scratch").params());
+      channel
+          .pending("ae/tool/scratch")
+          .reply()
+          .completeExceptionally(ServeError.of(-32602, (String) expected.get("error"), Map.of()));
+      assertEquals("go.element", session.notice().actionId());
+      assertTrue(session.notice().details().contains((String) expected.get("error")));
+      assertFalse(session.notice().text().contains((String) expected.get("error")));
+      assertEquals(expected.get("session"), session.session() != null);
+      assertNull(session.tool());
+      assertFalse(session.busy());
+      assertTrue(session.handles().isEmpty());
+      assertTrue(session.overlay().isEmpty());
+      assertTrue(session.picks().isEmpty());
+      assertTrue(session.ranges().isEmpty());
+      assertNull(session.unavailableReason("begin"));
+      assertEquals(0, channel.count("ae/tool/cancel"));
+      assertTrue(host.applied.isEmpty());
+      assertEquals("original", host.text);
+    });
+  }
+
+  @Test
+  void handlesOnlyBeginRefusalsRemainVisibleAndLeaveNoSession() throws Exception {
+    edt(() -> {
+      for (String id : List.of("absent-box-refused", "coordinate-conversion-overflow")) {
+        var expected = Json.object(ToolGestureFixtures.caseNamed("handles", id).get("expected"));
+        session.begin(TOOL, TARGET);
+        assertTrue(session.busy(), id);
+        channel
+            .pending("ae/tool/begin")
+            .reply()
+            .completeExceptionally(ServeError.of(-32602, (String) expected.get("error"), Map.of()));
+        assertTrue(session.canRetry(), id);
+        assertTrue(session.notice().details().contains((String) expected.get("error")), id);
+        assertEquals(expected.get("session"), session.session() != null, id);
+        assertNull(session.tool(), id);
+        assertFalse(session.busy(), id);
+        assertTrue(session.handles().isEmpty(), id);
+        assertTrue(session.overlay().isEmpty(), id);
+        assertTrue(session.picks().isEmpty(), id);
+        assertTrue(session.ranges().isEmpty(), id);
+        assertNull(session.unavailableReason("begin"), id);
+      }
+      assertEquals(0, channel.count("ae/tool/cancel"));
+      assertTrue(host.applied.isEmpty());
+      session.begin(TOOL, TARGET);
+      channel.reply("ae/tool/begin", BEGUN);
+      session.pick("targets", List.of("a"));
+      assertTrue(session.notice().text().contains("targets"));
+      session.range("station", "0", "1");
+      assertTrue(session.notice().text().contains("station"));
+    });
+  }
+
+  private void beginGestures() {
+    var info =
+        new ToolClient.ToolInfo(
+            TOOL.component(),
+            TOOL.name(),
+            TOOL.kinds(),
+            TOOL.handles(),
+            List.of(new ToolClient.PickSpec("targets", List.of("route"), 1, 2)),
+            List.of(new ToolClient.RangeSpec("station")));
+    session.begin(info, TARGET);
+    var begun = new LinkedHashMap<>(Json.object(BEGUN));
+    begun.put(
+        "picks",
+        List.of(
+            Map.of(
+                "name",
+                "targets",
+                "kinds",
+                List.of("route"),
+                "min",
+                1L,
+                "max",
+                2L,
+                "elements",
+                List.of())));
+    var range = new LinkedHashMap<String, Object>();
+    range.put("name", "station");
+    range.put("value", null);
+    begun.put("ranges", List.of(range));
+    channel.reply("ae/tool/begin", begun);
+  }
+
+  private static Map<String, Object> gestureReply(String file, String id) {
+    var state =
+        new LinkedHashMap<>(Json.object(ToolGestureFixtures.caseNamed(file, id).get("expected")));
+    state.remove("callback");
+    return state;
+  }
+
+  private void begin() {
+    session.begin(TOOL, TARGET);
+    channel.reply("ae/tool/begin", BEGUN);
+  }
+
+  private void startJob() {
+    session.runJob(SOLVER, JOB_TARGET);
+    channel.reply("ae/job/start", STARTED);
+  }
+
+  private static Map<String, Object> preview(String id, Point point) {
+    var preview =
+        new LinkedHashMap<>(
+            Json.object(recorded("tool.jsonl", "notification", "ae/tool/preview").get("params")));
+    var points = new ArrayList<>(Json.array(preview.get("handles")));
+    var first = new LinkedHashMap<>(Json.object(points.getFirst()));
+    first.put("position", point.toJson());
+    points.set(0, first);
+    preview.put("handles", points);
+    preview.put("session", id);
+    return preview;
+  }
+
+  private static Map<String, Object> stopped(
+      String reason, List<String> sessions, List<String> jobs) {
+    return Map.of("reason", reason, "sessions", sessions, "jobs", jobs);
+  }
+
+  private static Object cancelledResult() {
+    var result = new LinkedHashMap<>(Json.object(RESULT));
+    result.put("outcome", "cancelled");
+    result.put("edit", null);
+    result.put("files", List.of());
+    return result;
+  }
+
+  private static Path root() {
+    return Path.of(System.getProperty("studio.root", "."));
+  }
+
+  private static Map<String, Object> recorded(String file, String kind, String method) {
+    try (var lines = Files.lines(root().resolve("demo/serve").resolve(file))) {
+      return lines
+          .map(line -> Json.object(Json.parse(line)))
+          .filter(recording -> method.equals(recording.get(kind)))
+          .findFirst()
+          .orElseThrow();
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    }
+  }
+
+  private static void edt(Runnable action) throws Exception {
+    SwingUtilities.invokeAndWait(action);
+  }
+
+  private static final class Host implements ToolSession.Host {
+    String text = "original";
+    boolean hold;
+    Consumer<String> completion;
+    final List<WorkspaceEdit> applied = new ArrayList<>();
+
+    @Override
+    public String text(String path) {
+      assertTrue(SwingUtilities.isEventDispatchThread());
+      assertEquals("ends.ae", path);
+      return text;
+    }
+
+    @Override
+    public void apply(WorkspaceEdit edit, Consumer<String> done) {
+      assertTrue(SwingUtilities.isEventDispatchThread());
+      applied.add(edit);
+      completion = done;
+      if (!hold) done.accept(null);
+    }
+  }
+
+  /// Contract replies are recorded Engine replies; scheduling and refusals remain test-controlled.
+  private static final class Channel implements ServeChannel {
+    record Request(String method, Map<String, Object> params, CompletableFuture<Object> reply) {}
+
+    record Notification(String method, Map<String, Object> params, Object key) {}
+
+    final List<Request> requests = new ArrayList<>();
+    final List<Notification> notifications = new ArrayList<>();
+    final List<String> order = new ArrayList<>();
+    final Map<String, List<Consumer<Map<String, Object>>>> listeners = new HashMap<>();
+    boolean ready = true;
+    CountDownLatch notified;
+
+    @Override
+    public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+      assertTrue(SwingUtilities.isEventDispatchThread());
+      if (method.equals("ae/workspace/members"))
+        return CompletableFuture.completedFuture(
+            recorded("workspace.jsonl", "method", method).get("result"));
+      var reply = new CompletableFuture<Object>();
+      requests.add(new Request(method, params, reply));
+      order.add(method);
+      return reply;
+    }
+
+    @Override
+    public boolean notify(String method, Map<String, Object> params, Object key) {
+      assertTrue(SwingUtilities.isEventDispatchThread());
+      if (!ready) return false;
+      notifications.add(new Notification(method, params, key));
+      order.add(method);
+      if (notified != null) notified.countDown();
+      return true;
+    }
+
+    @Override
+    public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+      listeners.computeIfAbsent(method, ignored -> new ArrayList<>()).add(listener);
+      return () -> listeners.get(method).remove(listener);
+    }
+
+    Request pending(String method) {
+      return requests.stream()
+          .filter(request -> request.method().equals(method) && !request.reply().isDone())
+          .findFirst()
+          .orElseThrow(() -> new AssertionError("No pending " + method));
+    }
+
+    void reply(String method, Object result) {
+      pending(method).reply().complete(result);
+    }
+
+    long count(String method) {
+      return requests.stream().filter(request -> request.method().equals(method)).count();
+    }
+
+    void emit(String method, Map<String, Object> params) {
+      List.copyOf(listeners.getOrDefault(method, List.of()))
+          .forEach(listener -> listener.accept(params));
+    }
+
+    int listenerCount() {
+      return listeners.values().stream().mapToInt(List::size).sum();
+    }
+  }
+}

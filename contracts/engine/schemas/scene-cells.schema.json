@@ -1,0 +1,105 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Design cells file",
+  "description": "A file in a site's .ae/scene/cells/.",
+  "type": "object",
+  "required": ["region", "runs"],
+  "additionalProperties": false,
+  "properties": {
+    "region": {
+      "description": "The box the request asked for.",
+      "$ref": "#/$defs/Box"
+    },
+    "runs": {
+      "description": "The cells of the retained compile in the region, as runs along X in ascending y, z and x.",
+      "type": "array",
+      "items": {
+        "oneOf": [{ "$ref": "#/$defs/Owned" }, { "$ref": "#/$defs/Conflict" }]
+      }
+    }
+  },
+  "$defs": {
+    "Coordinate": {
+      "type": "integer",
+      "minimum": -30000000,
+      "maximum": 30000000
+    },
+    "Position": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "$ref": "#/$defs/Coordinate" }
+    },
+    "Box": {
+      "type": "object",
+      "required": ["max", "min"],
+      "additionalProperties": false,
+      "properties": {
+        "max": { "$ref": "#/$defs/Position" },
+        "min": { "$ref": "#/$defs/Position" }
+      }
+    },
+    "ResourceId": {
+      "type": "string",
+      "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+$",
+      "maxLength": 256
+    },
+    "Name": {
+      "type": "string",
+      "pattern": "^[a-z0-9_]+$",
+      "maxLength": 64
+    },
+    "ElementName": {
+      "description": "The element name. It starts with a lowercase ASCII letter and can continue with lowercase ASCII letters, digits or underscores.",
+      "type": "string",
+      "minLength": 1
+    },
+    "Owned": {
+      "description": "A run of cells with an owner.",
+      "type": "object",
+      "required": ["block", "held", "in_place", "length", "owner", "properties", "role", "x", "y", "z"],
+      "additionalProperties": false,
+      "properties": {
+        "block": { "$ref": "#/$defs/ResourceId" },
+        "held": { "type": "boolean" },
+        "in_place": { "type": "boolean" },
+        "length": { "type": "integer", "minimum": 1 },
+        "owner": { "$ref": "#/$defs/ElementName" },
+        "properties": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/Name" },
+          "additionalProperties": { "$ref": "#/$defs/Name" }
+        },
+        "role": { "enum": ["clear", "write"] },
+        "x": { "$ref": "#/$defs/Coordinate" },
+        "y": { "$ref": "#/$defs/Coordinate" },
+        "z": { "$ref": "#/$defs/Coordinate" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "role": { "const": "clear" } } },
+          "then": { "properties": { "block": { "const": "minecraft:air" }, "properties": { "maxProperties": 0 } } }
+        }
+      ]
+    },
+    "Conflict": {
+      "description": "A run of cells whose contenders conflict.",
+      "type": "object",
+      "required": ["elements", "length", "role", "x", "y", "z"],
+      "additionalProperties": false,
+      "properties": {
+        "elements": {
+          "type": "array",
+          "minItems": 2,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/ElementName" }
+        },
+        "length": { "type": "integer", "minimum": 1 },
+        "role": { "const": "conflict" },
+        "x": { "$ref": "#/$defs/Coordinate" },
+        "y": { "$ref": "#/$defs/Coordinate" },
+        "z": { "$ref": "#/$defs/Coordinate" }
+      }
+    }
+  }
+}

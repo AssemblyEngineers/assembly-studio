@@ -1,0 +1,310 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Popover;
+import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.ui.Ui;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+final class EngineSurfaceScreenshotTest {
+  private static final String ACTION = "studio.actionId";
+  private static final Path OUT =
+      Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+  @TempDir Path site;
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void engineFramesUseTheRegisteredActionsAndKeepTheReadyAnchorQuiet(Theme theme) throws Exception {
+    Files.createDirectories(OUT);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      var actions = new RecordingActions();
+      var status = new ServerStatus(actions);
+      var inputs =
+          new ServerStatus.Inputs(
+              "example-engine",
+              "/tools/example-engine/ae",
+              "Whole site · File modified 8 Mar 2026, 15:20",
+              "a".repeat(64),
+              "b".repeat(64),
+              Path.of("/tools/example-assets.zip"),
+              "3 elements, no findings",
+              4);
+      var exit =
+          new LanguageServer.Exit(
+              "/tools/example-engine/ae serve",
+              "/sites/example",
+              9,
+              List.of("engine output without rewriting"));
+      for (var state : ServerStatus.State.values()) {
+        if (state == ServerStatus.State.DEMO) continue;
+        status.update(state);
+        assertNotNull(status.control().getIcon());
+        assertTrue(status.control().isFocusable());
+        assertEquals(state.label, status.control().getText());
+        status.control().doClick(0);
+        assertEquals("engine.details", actions.ran.getLast());
+        var content = status.content(state, inputs, "station.ae", exit, "example", false);
+        var expected =
+            switch (state) {
+              case READY ->
+                  List.of(
+                      "language.choose-engine",
+                      "engine.change-snapshot",
+                      "engine.change-block-list",
+                      "scene.choose-assets",
+                      "language.restart",
+                      "language.disconnect",
+                      "engine.settings");
+              case STARTING, CHECKING -> List.of("language.disconnect", "engine.settings");
+              case SLOW_START -> List.of("engine.keep-waiting", "language.disconnect");
+              case STOPPED -> List.of("engine.output", "engine.settings", "language.restart");
+              case NO_ENGINE -> List.of("language.choose-engine");
+              case UNTRUSTED -> List.of("language.trust");
+              default -> throw new AssertionError(state);
+            };
+        var before = actions.ran.size();
+        visitButtons(
+            content,
+            button -> {
+              var id = button.getClientProperty(ACTION);
+              if (List.of(
+                      "engine.output",
+                      "engine.settings",
+                      "language.restart",
+                      "language.disconnect",
+                      "engine.keep-waiting")
+                  .contains(id)) assertEquals(Actions.get((String) id).name(), button.getText());
+              button.doClick();
+            });
+        assertEquals(expected, actions.ran.subList(before, actions.ran.size()));
+        if (state == ServerStatus.State.READY) {
+          assertNotNull(labelWithTooltip(content, inputs.executable()));
+          assertNotNull(labelWithTooltip(content, inputs.snapshot()));
+          assertNotNull(labelWithTooltip(content, inputs.blockList()));
+          assertNotNull(labelWithTooltip(content, inputs.archive().toString()));
+        }
+        var popup = new Popover("engine-popover-width", content);
+        var bar = new StatusBar();
+        bar.setEngine(status.control());
+        bar.right("Ln 3, Col 2");
+        var frame = new JPanel(new BorderLayout());
+        StudioTheme.bg(frame, "surface-base");
+        frame.add(popup, BorderLayout.CENTER);
+        frame.add(bar, BorderLayout.SOUTH);
+        frame.setSize(frame.getPreferredSize());
+        screenshot(frame, "engine-" + state.name().toLowerCase(Locale.ROOT) + "-" + theme.id());
+      }
+      var output = ServerStatus.output(exit);
+      output.setSize(output.getPreferredSize());
+      var exactOutput = (javax.swing.JTextArea) named(output, "engineOutput");
+      assertEquals(String.join("\n", exit.stderr()), exactOutput.getText());
+      screenshot(output, "engine-output-" + theme.id());
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aRealSaveKeepsTheModifiedTabMarkUntilItsWriteCompletes(Theme theme) throws Exception {
+    Files.createDirectories(OUT);
+    Files.writeString(site.resolve("site.ae"), "language = 1\n");
+    var view = new WorkspaceView[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      var root = DemoSite.openLocal(site);
+      var runs = new org.assemblyengine.studio.cli.MutationRuns();
+      view[0] =
+          new WorkspaceView(
+              root,
+              ignored -> {},
+              ignored -> {},
+              null,
+              null,
+              runs,
+              new LocalCommandRuns(runs.ownership()),
+              new SessionOperations(),
+              LanguageStartup::forWorkspace,
+              WorkspaceEngine.none());
+    });
+    try {
+      WorkspaceTestSupport.awaitLoaded(view[0]);
+      var completed = new LinkedBlockingQueue<Runnable>();
+      SwingUtilities.invokeAndWait(() -> {
+        var editor = view[0].editorPanel();
+        editor.saveDeliveryForTest(completed::add);
+        WorkspaceTestSupport.component(editor, RSyntaxTextArea.class)
+            .setText("language = 1\n# Draft\n");
+        view[0].run("file.save");
+        var spinner = named(editor, "savingDesignFile");
+        assertNotNull(spinner);
+        assertTrue(spinner.isVisible());
+        assertTrue(editor.currentDirty());
+        editor.setSize(640, 210);
+        screenshot(editor, "engine-saving-" + theme.id());
+      });
+      var deliver = completed.poll(10, TimeUnit.SECONDS);
+      assertNotNull(deliver);
+      SwingUtilities.invokeAndWait(() -> {
+        deliver.run();
+        var editor = view[0].editorPanel();
+        assertFalse(named(editor, "savingDesignFile").isVisible());
+        assertFalse(editor.currentDirty());
+        assertEquals("", view[0].statusBar().message());
+      });
+      assertEquals("language = 1\n# Draft\n", Files.readString(site.resolve("site.ae")));
+    } finally {
+      SwingUtilities.invokeAndWait(view[0]::dispose);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void statusOrdersWorkBeforeFindingsAndKeepsTheEngineAfterTheCaret(Theme theme) throws Exception {
+    Files.createDirectories(OUT);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      var bar = new StatusBar();
+      var task = Ui.small("2 tasks running", "text-secondary");
+      var agent = Ui.small("Agent needs permission", "text-secondary");
+      var findings = Ui.small("1 error", "danger-text");
+      var engine = new ServerStatus(new RecordingActions());
+      engine.update(ServerStatus.State.READY);
+      bar.previewHidden(true);
+      bar.siteOpening("Loading the world: 75%", 3, 4);
+      bar.setTasks(task);
+      bar.setAgent(agent);
+      bar.setFindings(findings);
+      bar.setEngine(engine.control());
+      bar.right("Ln 3, Col 2");
+      bar.setSize(960, bar.getPreferredSize().height);
+      layout(bar);
+      var origin = SwingUtilities.convertPoint(task, 0, 0, bar).x;
+      assertTrue(origin > 3 * StudioTheme.px("space-32"));
+      var before = origin;
+      for (var next : List.of(agent, findings, engine.control())) {
+        var x = SwingUtilities.convertPoint(next, 0, 0, bar).x;
+        assertTrue(x > before);
+        before = x;
+      }
+      screenshot(bar, "status-loading-hidden-" + theme.id());
+      bar.siteOpening(null, 0, 0);
+      layout(bar);
+      assertEquals(StudioTheme.px("space-12"), SwingUtilities.convertPoint(task, 0, 0, bar).x);
+      String work = "Checking the design. ".repeat(10).stripTrailing();
+      bar.progress(work);
+      layout(bar);
+      var message = labelWithTooltip(bar, work);
+      assertNotNull(message);
+      assertTrue(message.getWidth() < message.getPreferredSize().width);
+      var reading = SwingUtilities.convertRectangle(message.getParent(), message.getBounds(), bar);
+      var details = SwingUtilities.convertPoint(engine.control(), 0, 0, bar);
+      assertTrue(reading.x + reading.width < details.x);
+      screenshot(bar, "status-working-" + theme.id());
+      bar.progress(null);
+      assertEquals("", message.getText());
+      assertNull(message.getToolTipText());
+      bar.message(
+          "earthwork_1 added. Undo with Command Z.", "edit.undo-workspace-edit", "Undo", () -> {});
+      screenshot(bar, "status-undo-" + theme.id());
+    });
+  }
+
+  private static void screenshot(JComponent component, String name) {
+    layout(component);
+    var image =
+        new BufferedImage(component.getWidth(), component.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    try {
+      component.printAll(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    try {
+      assertTrue(ImageIO.write(image, "png", OUT.resolve(name + ".png").toFile()));
+    } catch (java.io.IOException failure) {
+      throw new java.io.UncheckedIOException(failure);
+    }
+  }
+
+  private static void layout(Container component) {
+    component.doLayout();
+    for (var child : component.getComponents())
+      if (child instanceof Container parent) layout(parent);
+  }
+
+  private static Component named(Component root, String name) {
+    if (name.equals(root.getName())) return root;
+    if (root instanceof Container parent)
+      for (var child : parent.getComponents()) {
+        var found = named(child, name);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static JLabel labelWithTooltip(Component root, String tooltip) {
+    if (root instanceof JLabel label && tooltip.equals(label.getToolTipText())) return label;
+    if (root instanceof Container parent)
+      for (var child : parent.getComponents()) {
+        var found = labelWithTooltip(child, tooltip);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static void visitButtons(Component root, java.util.function.Consumer<JButton> visit) {
+    if (root instanceof JButton button && button.getClientProperty(ACTION) != null)
+      visit.accept(button);
+    if (root instanceof Container parent)
+      for (var child : parent.getComponents()) visitButtons(child, visit);
+  }
+
+  private static final class RecordingActions implements ActionContext {
+    final List<String> ran = new ArrayList<>();
+
+    @Override
+    public void run(String id) {
+      ran.add(id);
+    }
+
+    @Override
+    public String commandLine(String id) {
+      return null;
+    }
+
+    @Override
+    public void status(String text) {}
+  }
+}

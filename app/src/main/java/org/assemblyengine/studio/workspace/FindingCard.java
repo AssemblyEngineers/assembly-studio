@@ -1,0 +1,92 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.BorderLayout;
+import java.awt.KeyboardFocusManager;
+import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
+import javax.swing.KeyStroke;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+
+final class FindingCard extends StudioPanel {
+  private final DesignMessagePanel content;
+  private final javax.swing.AbstractButton fold;
+
+  FindingCard(DesignMessage message, Runnable close) {
+    super(new BorderLayout(StudioTheme.px("space-4"), 0));
+    setFocusable(true);
+    setName("inlineFinding");
+    getAccessibleContext().setAccessibleName(message.text());
+    int inset = StudioTheme.px("space-6");
+    setBorder(
+        BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(
+                StudioTheme.color("border-subtle"), StudioTheme.px("stroke-hairline"), true),
+            Ui.pad(inset, inset, inset, inset)));
+    StudioTheme.bg(this, "surface-raised");
+    content = new DesignMessagePanel(message);
+    content.setBorder(null);
+    add(content, BorderLayout.CENTER);
+    fold =
+        Buttons.quiet(
+            Icons.get("close", StudioTheme.px("icon-sm"), "text-secondary"),
+            "Close finding",
+            Buttons.Height.COMPACT);
+    fold.setActionCommand("finding.close");
+    fold.setFocusable(true);
+    fold.addActionListener(e -> close.run());
+    add(fold, BorderLayout.EAST);
+    setFocusTraversalKeys(KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS, java.util.Set.of());
+    getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke("TAB"), "focus-first-action");
+    getActionMap()
+        .put(
+            "focus-first-action",
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(java.awt.event.ActionEvent event) {
+                content.focusFirstAction();
+              }
+            });
+  }
+
+  // The editor sets the card's width and then asks for its height. The message wraps in what the
+  // close button leaves of that width, so it is measured and laid out at exactly that.
+  @Override
+  public java.awt.Dimension getPreferredSize() {
+    content.widthHint(contentWidth());
+    return super.getPreferredSize();
+  }
+
+  @Override
+  public void doLayout() {
+    content.widthHint(contentWidth());
+    super.doLayout();
+  }
+
+  private int contentWidth() {
+    if (getWidth() <= 0) return 0;
+    var insets = getInsets();
+    int beside = ((BorderLayout) getLayout()).getHgap() + fold.getPreferredSize().width;
+    return Math.max(1, getWidth() - insets.left - insets.right - beside);
+  }
+
+  void bindFindingKeys(java.util.function.Consumer<String> run) {
+    for (String id : java.util.List.of("go.next-finding", "go.prev-finding")) {
+      var key = org.assemblyengine.studio.actions.Actions.get(id).keyStroke();
+      if (key == null) continue;
+      getInputMap(WHEN_FOCUSED).put(key, id);
+      getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(key, id);
+      getActionMap()
+          .put(
+              id,
+              new AbstractAction() {
+                public void actionPerformed(java.awt.event.ActionEvent event) {
+                  run.accept(id);
+                }
+              });
+    }
+  }
+}

@@ -1,0 +1,199 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.GraphicsEnvironment;
+import java.io.IOException;
+import java.util.List;
+import javax.swing.JComponent;
+import javax.swing.LayoutFocusTraversalPolicy;
+import org.assemblyengine.studio.actions.ActionContext;
+
+/// What the workspace asks of whichever host places its panes: the split-pane [DockArea] with no
+/// display, or ModernDocking in a real window.
+interface DockHost {
+  /// The component the workspace adds to its window.
+  JComponent component();
+
+  default LayoutStore arrangementStore(LayoutStore store) {
+    return store;
+  }
+
+  default void configureToolbar(WorkspaceToolbar toolbar) {}
+
+  default JComponent previewTools(WorkspaceToolbar toolbar) {
+    return toolbar.previewTools();
+  }
+
+  default boolean sidebarSelected(String id) {
+    return false;
+  }
+
+  default void operationChanged(OperationFollowThrough.State state) {}
+
+  default void selectedShape(boolean selected) {}
+
+  PaneLayout.Sizes sizes();
+
+  void sizes(PaneLayout.Sizes sizes);
+
+  default void togglePane(String id) {
+    if (id.equals(focusedPane())) {
+      closePane(id);
+      focusPane("editor");
+    } else focusPane(id);
+  }
+
+  /// Gives the bottom region the center column's whole height, or gives the center its share back.
+  ///
+  /// @return whether the bottom region is now expanded
+  boolean toggleBottom();
+
+  /// Whether the bottom region has the center column to itself.
+  boolean bottomExpanded();
+
+  /// Restores the preview's space and brings the center 3D view forward.
+  void revealPreview();
+
+  /// Restores the default layout without changing what the panes show.
+  void resetLayout();
+
+  /// Shows or hides the left region.
+  void toggleLeft();
+
+  /// Refreshes the title when a pane shows a different kind of content.
+  default void paneTitleChanged(String id) {}
+
+  /// Brings a registered pane to the front of its region, docking it again if it was closed.
+  void showPane(String id);
+
+  /// The pane in front of the task slot while the slot shows, independently of keyboard focus.
+  String selectedTaskPane();
+
+  /// The pane in front of the drawer while it is open, or null.
+  default String selectedDrawerPane() {
+    return null;
+  }
+
+  /// Hides the task slot. Its pane comes back in front the next time it opens.
+  default void hideTaskSlot() {}
+
+  /// Closes the drawer. Its tabs come back the next time one of them is shown.
+  default void hideDrawer() {}
+
+  /// What a rail button does: shows its pane, or hides the task slot or drawer when the pane is
+  /// already in front there, putting focus back in the editor.
+  ///
+  /// @return whether the press hid the pane
+  default boolean railPressed(PaneSpec spec) {
+    if (spec.region() == PaneRegion.LEFT && spec.id().equals(selectedTaskPane())) {
+      hideTaskSlot();
+      focusPane("editor");
+      return true;
+    }
+    if (spec.region() == PaneRegion.BOTTOM && spec.id().equals(selectedDrawerPane())) {
+      hideDrawer();
+      focusPane("editor");
+      return true;
+    }
+    return false;
+  }
+
+  /// Releases whatever the host registered outside its own component.
+  void dispose();
+
+  /// Why this host cannot move, float, close or save panes now, or null when it can. Focus and
+  /// cycling work in every host, so they do not read this.
+  default String arrangeUnavailable() {
+    return "Pane arrangement is not available in this window.";
+  }
+
+  /// The id of the pane that has keyboard focus, or the one that last had it, or null.
+  default String focusedPane() {
+    return null;
+  }
+
+  /// Brings a pane forward, reopening it if it was closed, and puts keyboard focus in it.
+  default void focusPane(String id) {
+    showPane(id);
+  }
+
+  /// Whether the pane is in a window, docked or floating, as opposed to closed.
+  default boolean isOpen(String id) {
+    return true;
+  }
+
+  /// Whether the pane is in a window of its own.
+  default boolean isFloating(String id) {
+    return false;
+  }
+
+  /// The id of the pane that has its window's whole area to itself, or null.
+  default String maximizedPane() {
+    return null;
+  }
+
+  /// Calls the listener, on the event thread, after the arrangement changed by a way other than the
+  /// window's own actions, such as a pane maximized from its header. The host that has no such way
+  /// never calls it.
+  default void onArrangementChanged(Runnable listener) {}
+
+  /// The ids of the panes that were closed, the most recently closed first.
+  default List<String> closedPanes() {
+    return List.of();
+  }
+
+  /// Docks the pane into a region of the main window, as a tab when the region has a pane.
+  default void movePane(String id, PaneRegion region) {
+    throw new IllegalStateException(arrangeUnavailable());
+  }
+
+  /// Moves the pane into a window of its own.
+  default void floatPane(String id) {
+    throw new IllegalStateException(arrangeUnavailable());
+  }
+
+  /// Docks a floating pane back into its default region.
+  default void dockPane(String id) {
+    throw new IllegalStateException(arrangeUnavailable());
+  }
+
+  /// Closes the pane. It comes back with [#showPane(String)].
+  default void closePane(String id) {
+    throw new IllegalStateException(arrangeUnavailable());
+  }
+
+  /// Gives the pane its window's whole area.
+  default void maximizePane(String id) {
+    throw new IllegalStateException(arrangeUnavailable());
+  }
+
+  /// Gives a maximized pane its share back.
+  default void restorePane(String id) {
+    throw new IllegalStateException(arrangeUnavailable());
+  }
+
+  /// Captures pane placement and properties on the event thread.
+  default LayoutStore.Layout captureLayout() throws IOException {
+    throw new IllegalStateException(arrangeUnavailable());
+  }
+
+  /// Applies a saved layout on the event thread, without reading the filesystem.
+  default void applyLayout(LayoutStore.Layout layout) throws IOException {
+    throw new IllegalStateException(arrangeUnavailable());
+  }
+
+  /// Puts keyboard focus on the first thing in a pane that takes it.
+  static void focusIn(JComponent pane) {
+    var first = new LayoutFocusTraversalPolicy().getFirstComponent(pane);
+    (first == null ? pane : first).requestFocusInWindow();
+  }
+
+  /// The host for a window that is about to open: ModernDocking when there is a display and the
+  /// process's one docking instance is free, otherwise the split-pane host.
+  static DockHost create(PaneRegistry registry, ActionContext actions) {
+    if (!GraphicsEnvironment.isHeadless()) {
+      var docking = DockingHost.tryCreate(registry, actions);
+      if (docking != null) return docking;
+    }
+    return new DockArea(registry, actions);
+  }
+}

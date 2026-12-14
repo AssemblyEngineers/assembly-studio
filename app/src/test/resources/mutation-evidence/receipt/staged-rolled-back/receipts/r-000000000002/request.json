@@ -1,0 +1,1 @@
+{"dimension":"minecraft:overworld","key":"p-fe382d16b3d2088e:r-000000000002","masks":{},"not_after_tick":1728700,"units":[[{"at":[3,-1,1],"expect":{"block":"minecraft:stone","properties":{}},"write":{"block":"minecraft:air","properties":{}}}]]}

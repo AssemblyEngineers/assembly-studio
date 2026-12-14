@@ -1,0 +1,548 @@
+package org.assemblyengine.studio.actions;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.GraphicsEnvironment;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import javax.swing.JCheckBoxMenuItem;
+import javax.swing.JMenu;
+import javax.swing.JMenuBar;
+import javax.swing.JMenuItem;
+import javax.swing.JPasswordField;
+import javax.swing.JRadioButtonMenuItem;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import javax.swing.event.MenuEvent;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.junit.jupiter.api.Test;
+
+final class MenuBarsTest {
+  @Test
+  void builtMenusKeepRegistryIdentityLabelsKeysAndDemoScope() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var realContext = new RecordingContext(false);
+      var demoContext = new RecordingContext(true);
+      // The Gradle test task is headless, so the macOS builder cannot install Desktop handlers.
+      assertTrue(GraphicsEnvironment.isHeadless());
+      var realBar = MenuBars.build(realContext);
+      var demoBar = MenuBars.build(demoContext);
+      var realItems = actionItems(realBar);
+      assertEquals(
+          List.of("File", "Edit", "View", "Go", "Plan", "Server", "Agent", "Window", "Help"),
+          java.util.stream.IntStream.range(0, realBar.getMenuCount())
+              .mapToObj(i -> realBar.getMenu(i).getText())
+              .toList());
+      assertEquals(
+          List.of(
+              "server.fetch-world",
+              "server.apply-dry-run",
+              "server.apply",
+              "server.rollback",
+              "server.check",
+              "operation.verify",
+              "server.servers",
+              // A builder looks under Server to restart the engine every command runs with.
+              "engine.settings",
+              "language.restart",
+              "language.disconnect",
+              "engine.output",
+              "engine.connection",
+              "language.trust",
+              "language.forget-trust"),
+          realItems.stream()
+              .filter(i -> ownerOf(realBar, i).getText().equals("Server"))
+              .map(MenuBarsTest::id)
+              .toList());
+      var demoItems = actionItems(demoBar);
+      assertTrue(realItems.stream().noneMatch(item -> id(item).startsWith("demo.")));
+      assertEquals(
+          Actions.all().stream().filter(action -> action.id().startsWith("demo.")).count(),
+          demoItems.stream().filter(item -> id(item).startsWith("demo.")).count());
+      assertFalse(demoItems.stream().anyMatch(item -> id(item).equals("server.apply")));
+      assertFalse(demoItems.stream().anyMatch(item -> id(item).equals("plan.again")));
+      var paths = MenuBars.actionPaths(realContext);
+      assertEquals("Help", paths.get("app.palette"));
+      // The pointer's controls have no keys, so Help is where a builder looks for them.
+      assertEquals("Help", paths.get("help.view-controls"));
+      // The pointer leaves the view to reach the menu, so Copy position works from there too.
+      assertEquals("View", paths.get("view.copy-position"));
+      assertEquals("Go", paths.get("finding.open-element"));
+      assertEquals("Go", paths.get("go.newest-plan"));
+      assertEquals("Go", paths.get("go.newest-receipt"));
+      assertEquals("Go", paths.get("go.source-change"));
+      assertEquals("View", paths.get("view.soft-wrap-source"));
+      assertTrue(
+          realItems.stream()
+              .filter(i -> ownerOf(realBar, i).getText().equals("View"))
+              .noneMatch(i -> id(i).startsWith("language.") || id(i).startsWith("engine.")),
+          "the engine's commands are not views");
+      assertEquals("Window", paths.get("window.bring-all-to-front"));
+      assertEquals("Window", paths.get("window.next"));
+      assertEquals("Window", paths.get("window.welcome"));
+      assertEquals(StudioAction.MAC ? "Assembly Studio" : "File", paths.get("app.settings"));
+      assertEquals(StudioAction.MAC ? "Assembly Studio" : "Help", paths.get("help.about"));
+      assertEquals(StudioAction.MAC ? "Assembly Studio" : "File", paths.get("app.quit"));
+      assertEquals("Window", demoBar.getMenu(demoBar.getMenuCount() - 2).getText());
+      assertFalse(
+          realItems.stream()
+              .anyMatch(item -> Set.of("plan.show", "agent.review").contains(id(item))));
+      assertFalse(
+          demoItems.stream()
+              .anyMatch(item -> Set.of("plan.show", "agent.review").contains(id(item))));
+      verifyRegistryItems(realItems);
+      verifyRegistryItems(demoItems);
+      var edit =
+          ownerOf(
+              realBar,
+              realItems.stream()
+                  .filter(item -> id(item).equals("edit.undo"))
+                  .findFirst()
+                  .orElseThrow());
+      assertEquals("Edit", edit.getText());
+      assertEquals(1, realItems.stream().filter(item -> id(item).equals("edit.undo")).count());
+      assertEquals(1, realItems.stream().filter(item -> id(item).equals("edit.redo")).count());
+      assertFalse(
+          realItems.stream()
+              .anyMatch(item ->
+                  Set.of(
+                          "edit.undo-workspace-edit",
+                          "edit.redo-workspace-edit",
+                          "proposal.undo-accept")
+                      .contains(id(item))));
+      var rename =
+          realItems.stream()
+              .filter(item -> id(item).equals("edit.rename-element"))
+              .findFirst()
+              .orElseThrow();
+      assertEquals("Edit", ownerOf(realBar, rename).getText());
+      assertEquals("Rename element…", rename.getText());
+      assertEquals(Actions.get("edit.rename-element").keyStroke(), rename.getAccelerator());
+
+      var expected = demoItems.stream().filter(JMenuItem::isEnabled).map(MenuBarsTest::id).toList();
+      demoItems.forEach(JMenuItem::doClick);
+      assertEquals(expected, demoContext.ran);
+
+      var commandItem =
+          realItems.stream()
+              .filter(item -> Actions.get(id(item)).command() != null)
+              .findFirst()
+              .orElseThrow();
+      realContext.status("Existing status.");
+      commandItem.getModel().setArmed(true);
+      assertEquals(
+          "Existing status.",
+          realContext.status,
+          "Moving through menus must not overwrite the last outcome with a command template.");
+      commandItem.getModel().setArmed(false);
+    });
+  }
+
+  @Test
+  void undoAndRedoKeepTheirRegistryNamesWhileAvailabilityChanges() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new RecordingContext(false);
+      var editor = new RSyntaxTextArea("before");
+      editor.discardAllEdits();
+      var bar = MenuBars.build(context, () -> editor);
+      for (var entry : Map.of("edit.undo", "Undo", "edit.redo", "Redo").entrySet()) {
+        var item =
+            actionItems(bar).stream()
+                .filter(candidate -> entry.getKey().equals(id(candidate)))
+                .findFirst()
+                .orElseThrow();
+        var menu = ownerOf(bar, item);
+        assertEquals("Edit", menu.getText());
+        assertFalse(item.isEnabled());
+        assertEquals(entry.getValue(), item.getText());
+        assertEquals(
+            "Nothing to " + entry.getValue().toLowerCase(java.util.Locale.ROOT) + ".",
+            item.getToolTipText());
+      }
+      editor.append(" after");
+      var undo = find(bar, "edit.undo");
+      var redo = find(bar, "edit.redo");
+      var edit = ownerOf(bar, undo);
+      for (var item : List.of(undo, redo)) {
+        select(edit);
+        assertTrue(item.isEnabled());
+        assertEquals(Actions.get(id(item)).name(), item.getText());
+        assertEquals(Actions.get(id(item)).keyStroke(), item.getAccelerator());
+        item.doClick();
+      }
+      assertEquals("before after", editor.getText());
+      assertTrue(context.ran.isEmpty());
+    });
+  }
+
+  @Test
+  void viewListsThePreviewModesAndProfileInBothKindsOfSite() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      for (boolean demo : new boolean[] {false, true}) {
+        var bar = MenuBars.build(new RecordingContext(demo));
+        var modeItems =
+            actionItems(bar).stream().filter(item -> id(item).startsWith("scene.mode-")).toList();
+        var viewModes =
+            modeItems.stream().filter(item -> ownerOf(bar, item).getText().equals("View")).toList();
+        assertEquals(
+            List.of(
+                "scene.mode-3d",
+                "scene.mode-plan",
+                "scene.mode-elevation",
+                "scene.mode-render",
+                "scene.mode-profile"),
+            viewModes.stream().map(MenuBarsTest::id).toList());
+        assertEquals(
+            List.of("3D", "Top", "Side", "Render", "Profile"),
+            viewModes.stream().map(JMenuItem::getText).toList());
+      }
+    });
+  }
+
+  @Test
+  void openingMenuRefreshesAvailabilityAndDisabledItemsDoNotDispatch() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new RecordingContext(false);
+      var bar = MenuBars.build(context);
+      var item = actionItems(bar).stream().findFirst().orElseThrow();
+      var owner = ownerOf(bar, item);
+      var actionId = id(item);
+      context.unavailable.put(actionId, "Unavailable for this workspace.");
+      select(owner);
+      assertFalse(item.isEnabled());
+      assertEquals("Unavailable for this workspace.", item.getToolTipText());
+      item.doClick();
+      assertTrue(context.ran.isEmpty());
+
+      context.unavailable.remove(actionId);
+      select(owner);
+      assertTrue(item.isEnabled());
+      assertNull(item.getToolTipText());
+      item.doClick();
+      assertEquals(List.of(actionId), context.ran);
+    });
+  }
+
+  @Test
+  void aChangeOfAvailabilityReachesItemsWhileNoMenuIsOpen() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new RecordingContext(false);
+      var bar = MenuBars.build(context);
+      bar.addNotify();
+      try {
+        var item = actionItems(bar).stream().findFirst().orElseThrow();
+        assertTrue(item.isEnabled());
+        context.unavailable.put(id(item), "Not now.");
+        // No menu has opened, so nothing has read the new reason yet.
+        assertTrue(item.isEnabled());
+        context.changed();
+        assertFalse(item.isEnabled());
+        assertEquals("Not now.", item.getToolTipText());
+
+        context.unavailable.remove(id(item));
+        context.changed();
+        assertTrue(item.isEnabled());
+      } finally {
+        bar.removeNotify();
+      }
+      assertEquals(0, context.listeners.size(), "a bar that leaves its window stops listening");
+    });
+  }
+
+  @Test
+  void editMenuUsesTheFocusedWindowAndNeverFallsBackToTheWorkspace() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new RecordingContext(false);
+      var editor = new RSyntaxTextArea("design text");
+      var field = new JTextField("old");
+      MenuBars.installFieldUndo(field);
+      field.setCaretPosition(3);
+      field.replaceSelection("_road");
+      var focused = new java.awt.Component[] {editor};
+      var bar =
+          MenuBars.build(
+              context,
+              () -> MenuBars.focusedComponent(focused[0], editor, component -> component == field),
+              true);
+      var selectAll = find(bar, "edit.select-all");
+      var undo = find(bar, "edit.undo");
+      var redo = find(bar, "edit.redo");
+      var edit = ownerOf(bar, undo);
+      select(edit);
+      assertFalse(selectAll.isEnabled(), "the old focus owner is outside the active dialog");
+      assertNull(selectAll.getAccelerator());
+      assertFalse(undo.isEnabled());
+      assertNull(redo.getAccelerator());
+
+      focused[0] = field;
+      select(edit);
+      selectAll.doClick();
+      assertEquals("old_road", field.getSelectedText());
+      assertNull(editor.getSelectedText());
+      undo.doClick();
+      assertEquals("old", field.getText());
+      select(edit);
+      redo.doClick();
+      assertEquals("old_road", field.getText());
+      assertEquals("design text", editor.getText());
+      assertTrue(context.ran.isEmpty());
+    });
+  }
+
+  @Test
+  void editTargetsTheFocusedTextFieldInsteadOfTheDesignTab() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new RecordingContext(false);
+      var field = new JTextField("before after");
+      var another = new JTextField("leave this alone");
+      var focus = new JTextField[] {field};
+      var bar = MenuBars.build(context, () -> focus[0]);
+      var delete = find(bar, "edit.delete");
+      var selectAll = find(bar, "edit.select-all");
+      var edit = ownerOf(bar, delete);
+      field.select(0, 7);
+      another.selectAll();
+      select(edit);
+      assertTrue(delete.isEnabled());
+      delete.doClick();
+      assertEquals("after", field.getText());
+      assertEquals("leave this alone", another.getText());
+      assertFalse(delete.isEnabled(), "no text remains selected");
+
+      focus[0] = another;
+      another.setEditable(false);
+      select(edit);
+      assertFalse(delete.isEnabled());
+      assertFalse(find(bar, "edit.cut").isEnabled());
+      assertTrue(find(bar, "edit.copy").isEnabled());
+      assertTrue(selectAll.isEnabled());
+      another.select(0, 0);
+      selectAll.doClick();
+      assertEquals("leave this alone", another.getSelectedText());
+
+      var password = new JPasswordField("secret");
+      password.selectAll();
+      focus[0] = password;
+      select(edit);
+      assertFalse(find(bar, "edit.cut").isEnabled());
+      assertFalse(find(bar, "edit.copy").isEnabled());
+      assertTrue(delete.isEnabled());
+      assertTrue(context.ran.isEmpty());
+    });
+  }
+
+  @Test
+  void themeRadioAndLayerChecksReadTheLatestStateWhenReopened() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var previous = StudioTheme.current();
+      try {
+        StudioTheme.install(Theme.DARK);
+        var context = new RecordingContext(false);
+        context.selected.addAll(List.of("scene.toggle-plan", "scene.mode-3d"));
+        var bar = MenuBars.build(context);
+        var dark = find(bar, "view.theme-dark");
+        var light = find(bar, "view.theme-light");
+        var hc = find(bar, "view.theme-hc");
+        var theme = ownerOf(bar, dark);
+        assertTrue(dark instanceof JRadioButtonMenuItem && dark.isSelected());
+        assertFalse(light.isSelected());
+
+        StudioTheme.switchTo(Theme.LIGHT);
+        select(theme);
+        assertFalse(dark.isSelected());
+        assertTrue(light.isSelected());
+        assertFalse(hc.isSelected());
+
+        var layers = ownerOf(bar, find(bar, "scene.toggle-plan"));
+        assertEquals("Show", layers.getText());
+        assertEquals(
+            List.of("World", "Design", "Plan changes", "Finding markers", "Outlines"),
+            java.util.Arrays.stream(layers.getMenuComponents())
+                .map(part -> ((JCheckBoxMenuItem) part).getText())
+                .toList());
+        var plan = find(bar, "scene.toggle-plan");
+        var findings = find(bar, "scene.toggle-findings");
+        assertTrue(plan.isSelected());
+        assertFalse(findings.isSelected());
+        findings.doClick();
+        assertTrue(findings.isSelected());
+        context.selected.remove("scene.toggle-plan");
+        select(layers);
+        assertFalse(plan.isSelected());
+        assertTrue(findings.isSelected());
+
+        var scene = find(bar, "scene.mode-3d");
+        var top = find(bar, "scene.mode-plan");
+        assertTrue(scene instanceof JRadioButtonMenuItem && scene.isSelected());
+        top.doClick();
+        assertFalse(scene.isSelected());
+        assertTrue(top.isSelected());
+      } finally {
+        StudioTheme.install(previous);
+      }
+    });
+  }
+
+  private static JMenuItem find(JMenuBar bar, String actionId) {
+    return actionItems(bar).stream()
+        .filter(item -> actionId.equals(id(item)))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static void verifyRegistryItems(List<JMenuItem> items) {
+    Set<String> seen = new HashSet<>();
+    for (var item : items) {
+      var id = id(item);
+      assertNotNull(id);
+      assertTrue(seen.add(id), "duplicate menu action " + id);
+      var action = Actions.get(id);
+      assertEquals(id, item.getClientProperty("studio.actionId"));
+      if (!(item instanceof JCheckBoxMenuItem)) {
+        assertEquals(
+            id.equals("app.quit") && !StudioAction.MAC ? "Exit" : action.name(), item.getText());
+      }
+      assertEquals(action.keyStroke(), item.getAccelerator());
+    }
+  }
+
+  private static List<JMenuItem> actionItems(JMenuBar bar) {
+    var items = new ArrayList<JMenuItem>();
+    for (int index = 0; index < bar.getMenuCount(); index++) {
+      collect(bar.getMenu(index), items);
+    }
+    return items;
+  }
+
+  private static void collect(JMenu menu, List<JMenuItem> items) {
+    if (menu == null) {
+      return;
+    }
+    for (int index = 0; index < menu.getItemCount(); index++) {
+      var item = menu.getItem(index);
+      if (item == null) {
+        continue;
+      }
+      if (id(item) != null) {
+        items.add(item);
+      }
+      if (item instanceof JMenu submenu) {
+        collect(submenu, items);
+      }
+    }
+  }
+
+  private static JMenu ownerOf(JMenuBar bar, JMenuItem target) {
+    for (int index = 0; index < bar.getMenuCount(); index++) {
+      var owner = ownerOf(bar.getMenu(index), target);
+      if (owner != null) {
+        return owner;
+      }
+    }
+    throw new AssertionError("Menu item has no owner");
+  }
+
+  private static JMenu ownerOf(JMenu menu, JMenuItem target) {
+    if (menu == null) {
+      return null;
+    }
+    for (int index = 0; index < menu.getItemCount(); index++) {
+      var item = menu.getItem(index);
+      if (item == target) {
+        return menu;
+      }
+      if (item instanceof JMenu submenu) {
+        var owner = ownerOf(submenu, target);
+        if (owner != null) {
+          return owner;
+        }
+      }
+    }
+    return null;
+  }
+
+  private static void select(JMenu menu) {
+    for (var listener : menu.getMenuListeners()) {
+      listener.menuSelected(new MenuEvent(menu));
+    }
+  }
+
+  private static String id(JMenuItem item) {
+    return item == null ? null : (String) item.getClientProperty("studio.actionId");
+  }
+
+  private static final class RecordingContext implements ActionContext {
+    private final boolean demo;
+    private final Map<String, String> unavailable = new HashMap<>();
+    private final List<String> ran = new ArrayList<>();
+    private final Set<String> selected = new HashSet<>();
+    private String status;
+
+    private RecordingContext(boolean demo) {
+      this.demo = demo;
+    }
+
+    @Override
+    public void run(String id) {
+      ran.add(id);
+      if (id.startsWith("scene.mode-")) {
+        selected.removeIf(candidate -> candidate.startsWith("scene.mode-"));
+        selected.add(id);
+      } else if (id.startsWith("scene.toggle-") && !selected.add(id)) {
+        selected.remove(id);
+      }
+    }
+
+    @Override
+    public String commandLine(String id) {
+      return "preview for " + id;
+    }
+
+    @Override
+    public void status(String text) {
+      status = text;
+    }
+
+    @Override
+    public boolean isActionSelected(String id) {
+      return selected.contains(id);
+    }
+
+    @Override
+    public boolean hasOpenTab() {
+      return true;
+    }
+
+    @Override
+    public String unavailableReason(String id) {
+      return unavailable.get(id);
+    }
+
+    @Override
+    public boolean demo() {
+      return demo;
+    }
+
+    private final List<Runnable> listeners = new ArrayList<>();
+
+    @Override
+    public Runnable onAvailabilityChanged(Runnable listener) {
+      listeners.add(listener);
+      return () -> listeners.remove(listener);
+    }
+
+    private void changed() {
+      for (var listener : List.copyOf(listeners)) listener.run();
+    }
+  }
+}

@@ -1,0 +1,1133 @@
+package org.assemblyengine.studio;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.event.FocusEvent;
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.stream.Stream;
+import javax.imageio.ImageIO;
+import javax.swing.JComponent;
+import javax.swing.JLayeredPane;
+import javax.swing.JScrollPane;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.HelpDialogs;
+import org.assemblyengine.studio.actions.SettingsDialog;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.diff.DiffView;
+import org.assemblyengine.studio.forms.MemberForm;
+import org.assemblyengine.studio.lsp.LanguageServer.State;
+import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
+import org.assemblyengine.studio.shell.WelcomePanel;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.WorkspaceView;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.MethodSource;
+
+/// Paints each demo screen in each theme into `build/screenshots`, with no window, so a visual
+/// change can be looked at in all three themes.
+///
+/// Captures check populated editors and minimum editor width as well as nonblank painting. Visual
+/// fidelity and native interaction still require review.
+class ScreenshotTest {
+  @TempDir Path temporary;
+  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+  private static final Path OUT =
+      Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+  private static final Path DEMO_SITE = ROOT.resolve("demo/sites/neotrains-east");
+
+  private static final int WIDTH = 1440;
+  private static final int HEIGHT = 900;
+  private static final Dimension MINIMUM = new Dimension(960, 640);
+
+  // Sampling every seventh pixel keeps the blank-screen check cheap and still sees any content.
+  private static final int SAMPLE_STEP = 7;
+  private static final int MIN_DISTINCT_COLORS = 8;
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void inspectorFormEarthwork(Theme theme) throws Exception {
+    for (var size : List.of(new Dimension(420, 280), new Dimension(1540, 820))) {
+      for (String state :
+          List.of(
+              "summary",
+              "inline",
+              "picker",
+              "override",
+              "empty",
+              "locked",
+              "hover",
+              "focus",
+              "help")) {
+        shoot(
+            "inspector-form-" + state + "-" + size.width,
+            theme,
+            screens ->
+                org.assemblyengine.studio.workspace.ElementInspectorTest.earthworkExample(state),
+            0,
+            panel -> {
+              var form = (MemberForm) named(panel, "memberForm");
+              org.junit.jupiter.api.Assertions.assertNotNull(form, "Earthwork members loaded");
+              if (state.equals("inline")) {
+                for (String control : List.of("Area 1 Max X", "field-pads-0-level")) {
+                  var component = (JComponent) named(panel, control);
+                  org.junit.jupiter.api.Assertions.assertNotNull(component, control);
+                  assertTrue(component.getWidth() > 0, control);
+                }
+              } else if (state.equals("picker")) {
+                clickInspectorControl(panel, named(panel, "addSetting"));
+                layout(panel);
+                var list = (javax.swing.JList<?>) named(panel, "unsetSettings");
+                org.junit.jupiter.api.Assertions.assertEquals(13, list.getModel().getSize());
+                ((javax.swing.JTextField) named(panel, "settingSearch")).setText("must leave");
+                layout(panel);
+                org.junit.jupiter.api.Assertions.assertEquals(1, list.getModel().getSize());
+                var description = pickerDescription(list);
+                org.junit.jupiter.api.Assertions.assertEquals(
+                    org.assemblyengine.studio.forms.EarthworkFixture.KEEP_HELP,
+                    description.getText());
+                org.junit.jupiter.api.Assertions.assertEquals(145, description.getText().length());
+                try {
+                  var end = description.modelToView2D(description.getText().length());
+                  assertTrue(end.getMaxY() <= description.getHeight(), "The last word fits");
+                  assertTrue(end.getY() > 0, "The description wraps in the row");
+                } catch (javax.swing.text.BadLocationException impossible) {
+                  throw new AssertionError(impossible);
+                }
+              } else if (state.equals("override")) {
+                clickInspectorControl(panel, named(panel, "addSetting"));
+                ((javax.swing.JTextField) named(panel, "settingSearch")).setText("bench interval");
+                layout(panel);
+                verifyOverrideTag((javax.swing.JList<?>) named(panel, "unsetSettings"));
+              } else if (state.equals("empty")) {
+                var slope = (javax.swing.JTextField) named(panel, "field-cut_slope");
+                org.junit.jupiter.api.Assertions.assertEquals(
+                    "1/4", slope.getText(), "The default is shown in the field.");
+              } else if (state.equals("locked")) {
+                org.junit.jupiter.api.Assertions.assertNull(named(panel, "pick-pads-0"));
+              } else if (state.equals("help")) {
+                var pointX = (JComponent) named(panel, "Points Point 1 X");
+                org.junit.jupiter.api.Assertions.assertNotNull(pointX);
+                layout(panel);
+                assertTrue(pointX.getWidth() > 0, "Point coordinates are inline");
+                var hint = (javax.swing.JTextArea) named(panel, "inspectorSettingHelp");
+                var row = named(panel, "shape-points--1-null");
+                layout(panel);
+                var before = hint.getBounds();
+                row.dispatchEvent(
+                    new java.awt.event.MouseEvent(
+                        row, java.awt.event.MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false));
+                layout(panel);
+                org.junit.jupiter.api.Assertions.assertEquals(
+                    before, hint.getBounds(), "Hover must not move the form");
+                org.junit.jupiter.api.Assertions.assertEquals(
+                    org.assemblyengine.studio.forms.EarthworkFixture.POINTS_HELP, hint.getText());
+                org.junit.jupiter.api.Assertions.assertEquals(
+                    hint.getText(), hint.getToolTipText());
+              } else if (state.equals("hover") || state.equals("focus")) {
+                var pad = named(panel, "shape-pads-0-box");
+                if (state.equals("hover"))
+                  pad.dispatchEvent(
+                      new java.awt.event.MouseEvent(
+                          pad, java.awt.event.MouseEvent.MOUSE_ENTERED, 0, 0, 0, 0, 0, false));
+                else
+                  for (var listener : pad.getFocusListeners())
+                    listener.focusGained(new FocusEvent(pad, FocusEvent.FOCUS_GAINED));
+              } else {
+                layout(panel);
+                var slope = named(panel, "field-cut_slope");
+                var limit = (JComponent) named(panel, "field-max_change");
+                var lastRowControl = named(panel, "field-pads-0-level");
+                int sx = SwingUtilities.convertPoint(slope, 0, 0, panel).x;
+                int lx = SwingUtilities.convertPoint(limit, 0, 0, panel).x;
+                int end =
+                    SwingUtilities.convertPoint(lastRowControl, lastRowControl.getWidth(), 0, panel)
+                        .x;
+                assertTrue(
+                    end <= panel.getWidth(), "The dock keeps the last coordinate field visible");
+                if (size.width == 420) assertTrue(sx < end && lx < end, "Docked groups stack");
+                else assertTrue(end < lx && lx < sx, "Wide groups flow across three columns");
+                if (state.equals("summary")) {
+                  for (String control : List.of("add-areas", "add-pads", "field-pads-0-level")) {
+                    var component = (JComponent) named(panel, control);
+                    assertTrue(component != null, control);
+                    assertTrue(component.getWidth() > 0, control);
+                    assertTrue(component.getWidth() >= component.getPreferredSize().width, control);
+                  }
+                  var earthworks =
+                      (JComponent) named(panel, "extension-inspector-earthworks-form-fixture");
+                  assertTrue(earthworks.getVisibleRect().height >= earthworks.getHeight());
+                  var name = named(panel, "inspectorElementName");
+                  assertTrue(
+                      name.getWidth() >= name.getPreferredSize().width, "The name fits the dock");
+                }
+              }
+            },
+            size);
+      }
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void inspectorDensityFitsNarrowViewports(Theme theme) throws Exception {
+    for (int width : List.of(300, 340, 420, 540)) {
+      shoot(
+          "inspector-density-" + width,
+          theme,
+          screens ->
+              org.assemblyengine.studio.workspace.ElementInspectorTest.earthworkExample("density"),
+          0,
+          panel -> {
+            layout(panel);
+            var form = (JComponent) named(panel, "memberForm");
+            var viewport =
+                (javax.swing.JViewport)
+                    SwingUtilities.getAncestorOfClass(javax.swing.JViewport.class, form);
+            assertWithinViewport(viewport, viewport);
+            assertSettingColumns(
+                form, width, "cut_slope", "fill_slope", "bench_every", "bench_width");
+            assertSettingColumns(form, width, "vegetation_to_clear", "replanting");
+            for (String member :
+                List.of("fill_slope", "bench_every", "bench_width", "vegetation_to_clear")) {
+              var editor = (JComponent) named(form, "field-" + member);
+              var valueSource =
+                  (org.assemblyengine.studio.ui.kit.ValueSource)
+                      named(form, "source-" + member + "--1-null");
+              org.junit.jupiter.api.Assertions.assertEquals(
+                  org.assemblyengine.studio.ui.kit.ValueSource.Source.SITE,
+                  valueSource.source(),
+                  member);
+              int editorY = SwingUtilities.convertPoint(editor, 0, 0, form).y;
+              int sourceY = SwingUtilities.convertPoint(valueSource, 0, 0, form).y;
+              if (member.equals("vegetation_to_clear")) {
+                assertTrue(
+                    sourceY + valueSource.getHeight() <= editorY,
+                    "Source fits above the full-width choice");
+              } else {
+                assertTrue(
+                    editorY < sourceY + valueSource.getHeight()
+                        && sourceY < editorY + editor.getHeight(),
+                    member + " and its source stay inline");
+              }
+              assertTrue(valueSource.getWidth() >= valueSource.getPreferredSize().width);
+            }
+            var valueSource =
+                (org.assemblyengine.studio.ui.kit.ValueSource)
+                    named(form, "source-cut_slope--1-null");
+            org.junit.jupiter.api.Assertions.assertEquals(
+                org.assemblyengine.studio.ui.kit.ValueSource.Source.HERE, valueSource.source());
+            var reset =
+                java.util.Arrays.stream(valueSource.getComponents())
+                    .filter(javax.swing.JButton.class::isInstance)
+                    .map(javax.swing.JButton.class::cast)
+                    .findFirst()
+                    .orElseThrow();
+            var resetName = reset.getAccessibleContext().getAccessibleName();
+            assertTrue(resetName.startsWith("Reset to site value "), resetName);
+            assertTrue(
+                "inspector.resetToSite".equals(reset.getActionCommand()), reset.getActionCommand());
+            assertTrue(reset.getWidth() >= reset.getPreferredSize().width);
+            var remove = (javax.swing.JButton) named(form, "remove-replanting--1");
+            org.junit.jupiter.api.Assertions.assertEquals("Remove", remove.getText());
+            assertTrue(remove.getWidth() >= remove.getPreferredSize().width);
+          },
+          new Dimension(width, 800));
+    }
+  }
+
+  private static void assertSettingColumns(
+      Container form, int width, String first, String... others) {
+    assertSettingRow(form, width, first);
+    for (String member : others) assertSettingRow(form, width, member);
+  }
+
+  private static void assertSettingRow(Container form, int width, String member) {
+    var field = (JComponent) named(form, "field-" + member);
+    org.assemblyengine.studio.ui.kit.FormRow row = null;
+    for (var parent = field.getParent(); parent != null; parent = parent.getParent())
+      if (parent instanceof org.assemblyengine.studio.ui.kit.FormRow formRow) {
+        row = formRow;
+        break;
+      }
+    org.junit.jupiter.api.Assertions.assertNotNull(row, member + " has a form row");
+    var label = row.label();
+    var labelPosition = SwingUtilities.convertPoint(label, 0, 0, row);
+    var fieldPosition = SwingUtilities.convertPoint(field, 0, 0, row);
+    if (member.equals("vegetation_to_clear") || member.equals("replanting")) {
+      assertTrue(
+          labelPosition.y + label.getHeight() <= fieldPosition.y,
+          member + " label clears the choice at " + width);
+      assertTrue(
+          fieldPosition.x <= labelPosition.x
+              && field.getWidth() >= row.getWidth() - row.getInsets().left - row.getInsets().right,
+          member + " uses the row width for the choice and description at " + width);
+      assertTrue(
+          field.getHeight() >= field.getPreferredSize().height,
+          member + " retains its description at " + width);
+      return;
+    }
+    assertTrue(
+        labelPosition.x + label.getWidth() <= fieldPosition.x,
+        member + " label precedes its field at " + width);
+    assertTrue(
+        labelPosition.y < fieldPosition.y + field.getHeight()
+            && fieldPosition.y < labelPosition.y + label.getHeight(),
+        member + " label stays in its field row");
+  }
+
+  private static void assertWithinViewport(Container parent, javax.swing.JViewport viewport) {
+    for (var child : parent.getComponents()) {
+      if (!child.isVisible()) continue;
+      if (child instanceof JComponent control && !control.getBounds().isEmpty()) {
+        var bounds = SwingUtilities.convertRectangle(parent, child.getBounds(), viewport);
+        assertTrue(
+            bounds.x >= 0 && bounds.getMaxX() <= viewport.getWidth(),
+            () ->
+                child.getClass().getSimpleName()
+                    + " "
+                    + child.getName()
+                    + " at "
+                    + bounds
+                    + " overflows a viewport "
+                    + viewport.getWidth()
+                    + " pixels wide");
+      }
+      if (child instanceof Container nested) assertWithinViewport(nested, viewport);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void inspectorFixedHeader(Theme theme) throws Exception {
+    for (var size :
+        List.of(new Dimension(420, 280), new Dimension(340, 800), new Dimension(300, 800))) {
+      inspectorFixedHeaderAt(theme, size);
+    }
+  }
+
+  private void inspectorFixedHeaderAt(Theme theme, Dimension size) throws Exception {
+    for (var state :
+        size.width == 300
+            ? List.of("box", "pad", "points")
+            : List.of("none", "box", "pad", "points", "stop", "override")) {
+      shoot(
+          "inspector-header-" + state + "-" + size.width,
+          theme,
+          screens ->
+              org.assemblyengine.studio.workspace.ElementInspectorTest.earthworkExample(
+                  "strip-" + state),
+          0,
+          panel -> {
+            layout(panel);
+            var fixed = (JComponent) named(panel, "inspectorFixedRegion");
+            var selectedRegion = (JComponent) named(fixed, "inspectorSelectedRegion");
+            org.junit.jupiter.api.Assertions.assertEquals(
+                StudioTheme.color("surface-panel"), selectedRegion.getBackground());
+            var strip = (JComponent) named(fixed, "inspectorSelectionStrip");
+            var message = (JComponent) named(fixed, "inspectorMessage");
+            var form = named(panel, "memberForm");
+            if (state.equals("none")) {
+              assertTrue(strip.isVisible());
+            } else {
+              assertFalse(strip.isVisible(), state);
+              var name = (javax.swing.JLabel) named(fixed, "inspectorElementName");
+              var source = (javax.swing.JLabel) named(fixed, "inspectorElementSource");
+              var solveState = (JComponent) named(fixed, "inspectorStateLine");
+              assertTrue(name.isVisible() && !name.getText().isBlank());
+              assertTrue(source.isVisible() && source.getText().contains("grade.ae:"));
+              assertTrue(solveState.isVisible() && solveState.getComponentCount() > 0);
+            }
+            if (state.equals("points") && size.width <= 340) {
+              var row = (JComponent) named(form, "shape-facts-points--1");
+              assertShapeSummaryWrapped(row);
+            }
+            if (state.equals("pad") || state.equals("stop")) {
+              var areaRemove = named(panel, "remove-areas-0");
+              assertTrue(!areaRemove.isVisible(), "Remove is quiet away from the current row");
+              assertTrue(named(panel, "remove-pads-0").isVisible());
+              assertTrue(
+                  named(panel, "pick-pads-0") == null && named(panel, "height-pads-0") == null);
+            }
+            if (state.equals("stop")) {
+              assertTrue(named(strip, "selection-pickLevel") == null);
+              org.junit.jupiter.api.Assertions.assertEquals(
+                  "Pick pad level",
+                  ((javax.swing.JButton) named(message, "designMessageAction")).getText());
+              assertTrue(
+                  message.getHeight() > 0
+                      && message.getHeight() == message.getVisibleRect().height);
+              assertTrue(SwingUtilities.isDescendingFrom(message, fixed));
+              var viewport =
+                  (javax.swing.JViewport)
+                      SwingUtilities.getAncestorOfClass(javax.swing.JViewport.class, form);
+              var before = SwingUtilities.convertPoint(message, 0, 0, panel);
+              int scroll = viewport.getViewSize().height - viewport.getExtentSize().height;
+              if (size.width == 420) assertTrue(scroll > 0);
+              if (scroll > 0) {
+                viewport.setViewPosition(new java.awt.Point(0, scroll));
+                layout(panel);
+                assertTrue(viewport.getViewPosition().y > 0);
+                org.junit.jupiter.api.Assertions.assertEquals(
+                    before, SwingUtilities.convertPoint(message, 0, 0, panel));
+                viewport.setViewPosition(new java.awt.Point());
+              }
+            } else if (state.equals("override")) {
+              var valueSource =
+                  (org.assemblyengine.studio.ui.kit.ValueSource)
+                      named(panel, "source-cut_slope--1-null");
+              var reset =
+                  java.util.Arrays.stream(valueSource.getComponents())
+                      .filter(javax.swing.JButton.class::isInstance)
+                      .map(javax.swing.JButton.class::cast)
+                      .findFirst()
+                      .orElseThrow();
+              var resetName = reset.getAccessibleContext().getAccessibleName();
+              assertTrue(resetName.startsWith("Reset to site value "), resetName);
+              assertTrue(
+                  "inspector.resetToSite".equals(reset.getActionCommand()),
+                  reset.getActionCommand());
+              reset.scrollRectToVisible(new java.awt.Rectangle(reset.getSize()));
+              layout(panel);
+              org.junit.jupiter.api.Assertions.assertEquals(
+                  reset.getSize(), reset.getVisibleRect().getSize());
+            }
+          },
+          size);
+    }
+  }
+
+  private static void assertShapeSummaryWrapped(JComponent scope) {
+    var name = (javax.swing.JTextArea) named(scope, "shape-summary-name");
+    var facts = (JComponent) named(scope, "shape-summary-details");
+    org.junit.jupiter.api.Assertions.assertEquals(
+        org.assemblyengine.studio.forms.EarthworkFixture.LONG_SHAPE_NAME, name.getText());
+    try {
+      var end = name.modelToView2D(name.getText().length());
+      assertTrue(end.getMaxX() <= name.getWidth(), "Final character fits");
+      assertTrue(end.getMaxY() <= name.getHeight(), () -> end + " fits in " + name.getSize());
+    } catch (javax.swing.text.BadLocationException impossible) {
+      throw new AssertionError(impossible);
+    }
+    var title = SwingUtilities.convertRectangle(name.getParent(), name.getBounds(), scope);
+    var summary = SwingUtilities.convertRectangle(facts.getParent(), facts.getBounds(), scope);
+    assertTrue(title.getMaxY() <= summary.y, "Summary goes under the complete name");
+  }
+
+  private static <T> void verifyOverrideTag(javax.swing.JList<T> list) {
+    org.junit.jupiter.api.Assertions.assertEquals(1, list.getModel().getSize());
+    var row =
+        (JComponent)
+            list.getCellRenderer()
+                .getListCellRendererComponent(
+                    list, list.getModel().getElementAt(0), 0, true, false);
+    row.setSize(list.getCellBounds(0, 0).getSize());
+    layout(row);
+    var tag = (javax.swing.JLabel) named(row, "settingOverride");
+    org.junit.jupiter.api.Assertions.assertEquals("Override site value", tag.getText());
+    assertTrue(tag.isVisible() && tag.getWidth() == tag.getPreferredSize().width);
+  }
+
+  private static <T> javax.swing.JTextArea pickerDescription(javax.swing.JList<T> list) {
+    for (int i = 0; i < list.getModel().getSize(); i++) {
+      var renderer =
+          (JComponent)
+              list.getCellRenderer()
+                  .getListCellRendererComponent(
+                      list, list.getModel().getElementAt(i), i, true, false);
+      var description = (javax.swing.JTextArea) named(renderer, "settingDescription");
+      if (!org.assemblyengine.studio.forms.EarthworkFixture.KEEP_HELP.equals(description.getText()))
+        continue;
+      list.setSelectedIndex(i);
+      list.ensureIndexIsVisible(i);
+      renderer.setSize(list.getCellBounds(i, i).getSize());
+      layout(renderer);
+      return description;
+    }
+    throw new AssertionError("The long description is missing from the picker");
+  }
+
+  private static void clickInspectorControl(JComponent panel, Component control) {
+    var point =
+        SwingUtilities.convertPoint(
+            control, control.getWidth() / 2, control.getHeight() / 2, panel);
+    var hit = SwingUtilities.getDeepestComponentAt(panel, point.x, point.y);
+    org.junit.jupiter.api.Assertions.assertNotNull(hit);
+    var local = SwingUtilities.convertPoint(panel, point, hit);
+    for (int type :
+        List.of(
+            java.awt.event.MouseEvent.MOUSE_PRESSED,
+            java.awt.event.MouseEvent.MOUSE_RELEASED,
+            java.awt.event.MouseEvent.MOUSE_CLICKED)) {
+      hit.dispatchEvent(
+          new java.awt.event.MouseEvent(
+              hit,
+              type,
+              0,
+              type == java.awt.event.MouseEvent.MOUSE_PRESSED
+                  ? java.awt.event.MouseEvent.BUTTON1_DOWN_MASK
+                  : 0,
+              local.x,
+              local.y,
+              1,
+              false,
+              java.awt.event.MouseEvent.BUTTON1));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void openingSite(Theme theme) throws Exception {
+    shoot("opening-site", theme, screens -> Screens.openingPanel(Path.of("/example/site")));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void shortcuts(Theme theme) throws Exception {
+    shoot(
+        "help-shortcuts",
+        theme,
+        screens ->
+            HelpDialogs.createShortcutsPanel(
+                new ActionContext() {
+                  public void run(String id) {}
+
+                  public String commandLine(String id) {
+                    return null;
+                  }
+
+                  public void status(String text) {}
+                }));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void viewControls(Theme theme) throws Exception {
+    shoot("help-view-controls", theme, screens -> HelpDialogs.createViewControlsPanel(() -> {}));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void about(Theme theme) throws Exception {
+    shoot("help-about", theme, screens -> HelpDialogs.createAboutPanel());
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void settings(Theme theme) throws Exception {
+    shoot(
+        "settings",
+        theme,
+        screens ->
+            SettingsDialog.createPanel(
+                new ActionContext() {
+                  public void run(String id) {}
+
+                  public String commandLine(String id) {
+                    return null;
+                  }
+
+                  public void status(String text) {}
+                }));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void welcome(Theme theme) throws Exception {
+    shoot("welcome-first-run", theme, screens -> new WelcomePanel(List.of(), welcomeActions(null)));
+    shoot(
+        "welcome-no-engine",
+        theme,
+        screens -> {
+          var panel =
+              new WelcomePanel(
+                  List.of(),
+                  welcomeActions("Choose an engine before fetching a region from a server."));
+          panel.refreshActions(true);
+          return panel;
+        });
+
+    var current = Instant.parse("2026-11-18T12:00:00Z");
+    var local = Files.createDirectory(temporary.resolve("canal-works"));
+    Files.writeString(local.resolve("site.ae"), "site = {}\n");
+    var recents =
+        List.of(
+            new RecentSite(local, current, false),
+            new RecentSite(
+                DEMO_SITE.toAbsolutePath().normalize(), current.minusSeconds(172_800), true),
+            new RecentSite(
+                temporary.resolve("old-rail-yard"), current.minusSeconds(345_600), false));
+    shoot(
+        "welcome-recent",
+        theme,
+        screens -> new WelcomePanel(recents, welcomeActions(null)),
+        0,
+        screen -> {
+          var row = ((WelcomePanel) screen).initialFocus();
+          var focus = new FocusEvent(row, FocusEvent.FOCUS_GAINED);
+          for (var listener : row.getFocusListeners()) listener.focusGained(focus);
+        });
+  }
+
+  private static ActionContext welcomeActions(String serverReason) {
+    return new ActionContext() {
+      @Override
+      public void run(String id) {}
+
+      @Override
+      public String unavailableReason(String id) {
+        return id.equals("file.start-from-server") ? serverReason : null;
+      }
+
+      @Override
+      public String commandLine(String id) {
+        return null;
+      }
+
+      @Override
+      public void status(String text) {}
+    };
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void localWorkspace(Theme theme) throws Exception {
+    Files.writeString(temporary.resolve("site.ae"), "# Local site\nsite = {}\n");
+    var site = DemoSite.openLocal(temporary);
+    shoot("local-workspace", theme, screens -> new WorkspaceView(site), 1);
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void localReplace(Theme theme) throws Exception {
+    Files.writeString(temporary.resolve("site.ae"), "# Local site\nsite = {}\n");
+    var site = DemoSite.openLocal(temporary);
+    shoot(
+        "local-replace",
+        theme,
+        screens -> new WorkspaceView(site),
+        1,
+        screen -> ((WorkspaceView) screen).run("edit.replace"));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void workspaceAtMinimumContentSize(Theme theme) throws Exception {
+    shoot(
+        "workspace-minimum",
+        theme,
+        screens -> screens.workspaceView(DEMO_SITE),
+        3,
+        screen -> ((WorkspaceView) screen).run("view.3d"),
+        MINIMUM);
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void panesRemainVisibleInMinimumWorkspace(Theme theme) throws Exception {
+    for (var id :
+        java.util.List.of(
+            "view.inspector",
+            "view.agent",
+            "view.review",
+            "view.annotations",
+            "view.runs",
+            "edit.find",
+            "edit.replace",
+            "scene.mode-plan",
+            "scene.mode-elevation",
+            "scene.mode-render")) {
+      shoot(
+          "minimum-" + id.replace('.', '-'),
+          theme,
+          screens -> screens.workspaceView(DEMO_SITE),
+          3,
+          screen -> ((WorkspaceView) screen).run(id),
+          MINIMUM);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void workspace(Theme theme) throws Exception {
+    shoot("workspace", theme, screens -> screens.workspaceView(DEMO_SITE));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void recordedAnnotations(Theme theme) throws Exception {
+    shoot(
+        "annotations-list",
+        theme,
+        screens -> screens.workspaceView(DEMO_SITE),
+        3,
+        screen -> {
+          ((WorkspaceView) screen).run("view.annotations");
+          ((javax.swing.JList<?>) named(screen, "annotations-list")).setSelectedIndex(0);
+        });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void recordedAgentSession(Theme theme) throws Exception {
+    shoot(
+        "agent-session",
+        theme,
+        screens -> screens.workspaceView(DEMO_SITE),
+        3,
+        screen -> ((WorkspaceView) screen).run("view.agent"));
+  }
+
+  /// The Inspector pane with nothing selected, which says so in place of the element's facts.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void inspectorEmpty(Theme theme) throws Exception {
+    shoot(
+        "inspector-empty",
+        theme,
+        screens -> screens.workspaceView(DEMO_SITE),
+        3,
+        screen -> {
+          var view = (WorkspaceView) screen;
+          view.previewSlice().choose(null);
+          view.run("view.inspector");
+        });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void workspaceSide(Theme theme) throws Exception {
+    shoot(
+        "workspace-side",
+        theme,
+        screens -> {
+          var view = screens.workspaceView(DEMO_SITE);
+          view.run("scene.mode-elevation");
+          var schematic = view.previewSlice();
+          schematic.setSectionZ(-38);
+          return view;
+        });
+  }
+
+  /// The Run pane with the demo's recorded fetch below a fetch that is still running.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void runPane(Theme theme) throws Exception {
+    shoot(
+        "run-pane",
+        theme,
+        screens -> {
+          // Started when the workspace is built, so the pane has redrawn before the shot.
+          var view = sizedWorkspace(screens);
+          var run =
+              view.runLog()
+                  .start(
+                      "Fetch snapshot",
+                      "Executable: \"/usr/local/bin/ae\"\nWorking directory: \"/sites/neotrains-east\"\nArguments:\n\"--json\"\n\"fetch\"\n\"snapshot\"",
+                      () -> {});
+          for (var line :
+              java.util.List.of(
+                  "{\"command\":\"fetch snapshot\",\"event\":\"started\",\"server\":\"main\"}",
+                  "{\"done\":1,\"event\":\"progress\",\"total\":4}",
+                  "not an event",
+                  "{\"done\":2,\"event\":\"progress\",\"total\":4}")) {
+            run.event(org.assemblyengine.studio.cli.StreamingRunner.parse(line));
+          }
+          return view;
+        },
+        3,
+        screen -> ((WorkspaceView) screen).run("view.runs"));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void workspaceZoomed(Theme theme) throws Exception {
+    shoot(
+        "workspace-zoomed",
+        theme,
+        screens -> {
+          var view = sizedWorkspace(screens);
+          view.run("scene.mode-plan");
+          view.previewSlice().frame("east_approach");
+          return view;
+        });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void diff(Theme theme) throws Exception {
+    shoot(
+        "diff",
+        theme,
+        screens ->
+            new DiffView("plots/east.ae", diffText("east-before.ae"), diffText("east-after.ae")),
+        0,
+        screen -> ((DiffView) screen).nextChange(),
+        new java.awt.Dimension(1000, 640));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void diffOfAnAddedFile(Theme theme) throws Exception {
+    shoot(
+        "diff-added",
+        theme,
+        screens -> new DiffView("plots/east.ae", null, diffText("east-after.ae")),
+        0,
+        screen -> {},
+        new java.awt.Dimension(1000, 640));
+  }
+
+  /// The diff at the widths the Review pane gives it, where its header has to wrap.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void diffAtNarrowWidths(Theme theme) throws Exception {
+    for (int width : new int[] {420, 460}) {
+      shoot(
+          "diff-" + width,
+          theme,
+          screens ->
+              new DiffView("plots/east.ae", diffText("east-before.ae"), diffText("east-after.ae")),
+          0,
+          screen -> {},
+          new java.awt.Dimension(width, 360));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void changes(Theme theme) throws Exception {
+    var tree = new org.assemblyengine.studio.review.ChangeTree[1];
+    shoot(
+        "changes",
+        theme,
+        screens -> {
+          tree[0] = new org.assemblyengine.studio.review.ChangeTree();
+          try {
+            tree[0].setChanges(org.assemblyengine.studio.demo.DemoChanges.changes(DEMO_SITE));
+          } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+          return tree[0];
+        },
+        0,
+        screen -> {
+          tree[0].expand("east_approach");
+          tree[0].expand("platform_deck");
+          tree[0].select("platform_deck");
+        },
+        new java.awt.Dimension(640, 480));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void changesWithoutCheckpointCells(Theme theme) throws Exception {
+    shoot(
+        "changes-no-cells",
+        theme,
+        screens -> {
+          var tree = new org.assemblyengine.studio.review.ChangeTree();
+          tree.setChanges(
+              org.assemblyengine.studio.review.DesignChanges.compare(
+                  java.util.Optional.empty(),
+                  new org.assemblyengine.studio.serve.DesignCellsFile(
+                      new org.assemblyengine.studio.serve.Span(
+                          new org.assemblyengine.studio.serve.Point(0, 0, 0),
+                          new org.assemblyengine.studio.serve.Point(1, 1, 1)),
+                      java.util.List.of())));
+          return tree;
+        },
+        0,
+        screen -> {},
+        new java.awt.Dimension(640, 240));
+  }
+
+  private static String diffText(String name) {
+    try (var in = ScreenshotTest.class.getResourceAsStream("diff/" + name)) {
+      return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+    } catch (java.io.IOException e) {
+      throw new java.io.UncheckedIOException(e);
+    }
+  }
+
+  static Stream<Arguments> serverStates() {
+    return Stream.of(Theme.values())
+        .flatMap(theme ->
+            Stream.of(State.PAUSED, State.RELOADING, State.STOPPED)
+                .map(state -> Arguments.of(theme, state)));
+  }
+
+  @ParameterizedTest
+  @MethodSource("serverStates")
+  void workspaceWhenServer(Theme theme, State state) throws Exception {
+    shoot(
+        "workspace-" + state.name().toLowerCase(Locale.ROOT),
+        theme,
+        screens -> {
+          var view = screens.workspaceView(DEMO_SITE);
+          view.serverState(state);
+          return view;
+        });
+  }
+
+  /// The demo workspace at screen size and laid out, for the tests that act on its panels before
+  /// the shot, since a panel has no size to act on until it is laid out.
+  private static WorkspaceView sizedWorkspace(Screens screens) {
+    var view = screens.workspaceView(DEMO_SITE);
+    view.setSize(WIDTH, HEIGHT);
+    layoutAll(view);
+    return view;
+  }
+
+  /// A single quick layout pass that gives every panel a size, without the invalidation of
+  /// [#layout].
+  private static void layoutAll(Component component) {
+    component.doLayout();
+    if (component instanceof Container container) {
+      for (var child : container.getComponents()) {
+        layoutAll(child);
+      }
+    }
+  }
+
+  /// Builds a screen in a theme on the event dispatch thread, paints it into a screen-sized image
+  /// and writes it to `OUT` as `name-theme.png`.
+  static void shoot(String name, Theme theme, Function<Screens, JComponent> build)
+      throws Exception {
+    shoot(name, theme, build, 3);
+  }
+
+  private static void shoot(
+      String name, Theme theme, Function<Screens, JComponent> build, int editorCount)
+      throws Exception {
+    shoot(name, theme, build, editorCount, screen -> {});
+  }
+
+  private static void shoot(
+      String name,
+      Theme theme,
+      Function<Screens, JComponent> build,
+      int editorCount,
+      Consumer<JComponent> afterLoad)
+      throws Exception {
+    shoot(name, theme, build, editorCount, afterLoad, null);
+  }
+
+  private static void shoot(
+      String name,
+      Theme theme,
+      Function<Screens, JComponent> build,
+      int editorCount,
+      Consumer<JComponent> afterLoad,
+      java.awt.Dimension requestedSize)
+      throws Exception {
+    var image = new BufferedImage[1];
+    var screen = new JComponent[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      screen[0] = build.apply(new Screens(ROOT));
+    });
+    try {
+      if (screen[0] instanceof WorkspaceView view) WorkspaceTestSupport.awaitLoaded(view);
+      if (screen[0] instanceof WelcomePanel panel) {
+        panel.recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
+      }
+      SwingUtilities.invokeAndWait(() -> {
+        if (screen[0] instanceof WorkspaceView view) {
+          assertTrue(loadedEditors(view) >= editorCount, "workspace has populated editor tabs");
+        }
+        var size =
+            requestedSize != null
+                ? requestedSize
+                : screen[0] instanceof org.assemblyengine.studio.ui.DialogScaffold
+                    ? screen[0].getPreferredSize()
+                    : new java.awt.Dimension(WIDTH, HEIGHT);
+        screen[0].setSize(size);
+        layout(screen[0]);
+        afterLoad.accept(screen[0]);
+        layout(screen[0]);
+        layout(screen[0]);
+        if (screen[0] instanceof WorkspaceView) {
+          org.assemblyengine.studio.view3d.View3dPaneTest.startHeadless(
+              (org.assemblyengine.studio.view3d.View3dPane) named(screen[0], "view3d"));
+        }
+      });
+      if (screen[0] instanceof WorkspaceView) {
+        org.assemblyengine.studio.view3d.View3dPaneTest.awaitFrame(
+            (org.assemblyengine.studio.view3d.View3dPane) named(screen[0], "view3d"));
+      }
+      SwingUtilities.invokeAndWait(() -> {
+        var size = screen[0].getSize();
+        if (screen[0] instanceof WorkspaceView && size.equals(MINIMUM)) {
+          checkNoHorizontalScrollOrOverlap(screen[0]);
+        }
+        if (name.equals("workspace-minimum")) {
+          assertTrue(
+              named(screen[0], "editor").getWidth() >= 200,
+              "minimum workspace keeps editor usable");
+          var preview = named(screen[0], "view3d");
+          assertTrue(
+              preview.getWidth() >= 200 && preview.getHeight() >= 64,
+              "minimum workspace keeps the preview usable");
+          var site = named(screen[0], "Site");
+          while (site != screen[0] && site.isVisible()) site = site.getParent();
+          assertFalse(site.isVisible(), "the Site tree starts folded at the minimum size");
+        }
+        if (name.startsWith("minimum-")) {
+          provePaneIsVisible(screen[0], name);
+        }
+        if (name.equals("agent-session")) {
+          var transcript = (javax.swing.JTextArea) named(screen[0], "agentTranscript");
+          assertTrue(
+              transcript.getVisibleRect().height
+                  >= transcript.getFontMetrics(transcript.getFont()).getHeight(),
+              "the authoring pane shows the recorded transcript before scrolling");
+          assertTrue(transcript.getText().contains("Rejected once"));
+        }
+
+        image[0] = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_RGB);
+        var graphics = image[0].createGraphics();
+        screen[0].printAll(graphics);
+        graphics.dispose();
+      });
+
+      Files.createDirectories(OUT);
+      ImageIO.write(image[0], "png", OUT.resolve(name + "-" + theme.id() + ".png").toFile());
+      assertTrue(
+          distinctColors(image[0]) > MIN_DISTINCT_COLORS,
+          name + " in " + theme.id() + " painted almost nothing");
+    } finally {
+      if (screen[0] instanceof WorkspaceView view) SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void provePaneIsVisible(JComponent workspace, String capture) {
+    String pane =
+        switch (capture) {
+          case "minimum-view-inspector" -> "Inspector";
+          case "minimum-view-agent" -> "Agent";
+          case "minimum-view-review" -> "reviewPane";
+          case "minimum-view-annotations" -> "annotations-list";
+          case "minimum-view-runs" -> "Run";
+          case "minimum-edit-find", "minimum-edit-replace" -> "editorSearch";
+          default -> "";
+        };
+    if (pane.isEmpty()) {
+      var preview = (org.assemblyengine.studio.view3d.View3dPane) named(workspace, "view3d");
+      var expected =
+          switch (capture) {
+            case "minimum-scene-mode-plan" -> org.assemblyengine.studio.view3d.ViewMode.PLAN;
+            case "minimum-scene-mode-elevation" ->
+                org.assemblyengine.studio.view3d.ViewMode.ELEVATION;
+            case "minimum-scene-mode-render" -> org.assemblyengine.studio.view3d.ViewMode.RENDER;
+            default -> throw new AssertionError(capture);
+          };
+      org.junit.jupiter.api.Assertions.assertEquals(expected, preview.mode());
+      return;
+    }
+    var visible = named(workspace, pane);
+    assertTrue(visible != null && visible.getWidth() > 0 && visible.getHeight() > 0, capture);
+    for (var node = visible; node != workspace; node = node.getParent()) {
+      assertTrue(node.isVisible(), capture + " has a hidden pane");
+    }
+  }
+
+  private static void checkNoHorizontalScrollOrOverlap(Container parent) {
+    if (parent instanceof JScrollPane scroll
+        && !(scroll.getViewport().getView()
+            instanceof org.fife.ui.rsyntaxtextarea.RSyntaxTextArea)) {
+      assertFalse(
+          scroll.getHorizontalScrollBar().isVisible(),
+          () -> "Horizontal scroll in " + scroll.getViewport().getView());
+    }
+    var children = parent.getComponents();
+    for (int index = 0; index < children.length; index++) {
+      var child = children[index];
+      if (!child.isVisible() || child.getWidth() <= 0 || child.getHeight() <= 0) continue;
+      for (int next = index + 1; next < children.length; next++) {
+        var sibling = children[next];
+        if (!sibling.isVisible()) continue;
+        if (parent instanceof JLayeredPane layers
+            && layers.getLayer(child) != layers.getLayer(sibling)) continue;
+        assertFalse(
+            child.getBounds().intersects(sibling.getBounds()),
+            () ->
+                "Overlapping siblings in "
+                    + parent.getClass().getSimpleName()
+                    + ": "
+                    + child.getClass().getSimpleName()
+                    + " "
+                    + child.getBounds()
+                    + " and "
+                    + sibling.getClass().getSimpleName()
+                    + " "
+                    + sibling.getBounds());
+      }
+      if (child instanceof Container nested) checkNoHorizontalScrollOrOverlap(nested);
+    }
+  }
+
+  private static Component named(Component component, String name) {
+    if (name.equals(component.getName())) return component;
+    if (component instanceof Container container) {
+      for (var child : container.getComponents()) {
+        var match = named(child, name);
+        if (match != null) return match;
+      }
+    }
+    return null;
+  }
+
+  private static int loadedEditors(Component component) {
+    if (component instanceof org.fife.ui.rsyntaxtextarea.RSyntaxTextArea editor
+        && !editor.getText().isBlank()) return 1;
+    if (component instanceof Container container) {
+      int count = 0;
+      for (var child : container.getComponents()) count += loadedEditors(child);
+      return count;
+    }
+    return 0;
+  }
+
+  /// Lays out a tree with no window, top down; split panes need a second pass once sized.
+  ///
+  /// With no window nothing is ever valid, so a revalidate stops short and box layouts keep sizes
+  /// cached from before a label's text changed. Invalidating each container clears them, as
+  /// validate would.
+  private static void layout(Component component) {
+    component.invalidate();
+    component.doLayout();
+    if (component instanceof Container container) {
+      for (var child : container.getComponents()) {
+        layout(child);
+      }
+    }
+  }
+
+  private static int distinctColors(BufferedImage image) {
+    var seen = new HashSet<Integer>();
+    for (int y = 0; y < image.getHeight(); y += SAMPLE_STEP) {
+      for (int x = 0; x < image.getWidth(); x += SAMPLE_STEP) {
+        seen.add(image.getRGB(x, y));
+      }
+    }
+    return seen.size();
+  }
+}

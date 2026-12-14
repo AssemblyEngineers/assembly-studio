@@ -1,0 +1,635 @@
+package org.assemblyengine.studio.view3d;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import javax.swing.JButton;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.serve.DesignCellsFile;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.shapes.AddressChanges;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+
+/// The two views of a review show the same thing: the same camera, framed on what changed, and the
+/// same layers, whether or not the engine has the cells yet.
+class ReviewComparisonTest {
+  private static final Path CHANGES =
+      Path.of(System.getProperty("studio.root", "."), "demo/changes/neotrains-east");
+
+  private static final SceneSource WORLD =
+      new SceneSource() {
+        @Override
+        public TextureAtlas atlas() {
+          return null;
+        }
+
+        @Override
+        public List<TileMesh> meshes() {
+          return List.of();
+        }
+
+        @Override
+        public void onChange(Runnable listener) {}
+      };
+
+  private static Review review(
+      String note, Optional<DesignCellsFile> before, Optional<DesignCellsFile> after) {
+    return new Review(
+        1, Instant.EPOCH, List.of(), Optional.empty(), note, before, after, List.of());
+  }
+
+  private static ReviewMarks moved() {
+    return new ReviewMarks(List.of(span(96)), List.of(span(97)));
+  }
+
+  private static Span span(int x) {
+    return new Span(new Point(x, 63, -38), new Point(x + 10, 63, -30));
+  }
+
+  private static void onEdt(Runnable body) throws Exception {
+    var failure = new Throwable[1];
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        StudioTheme.install(Theme.DARK);
+        body.run();
+      } catch (Throwable thrown) {
+        failure[0] = thrown;
+      }
+    });
+    if (failure[0] instanceof Exception e) throw e;
+    if (failure[0] instanceof Error e) throw e;
+  }
+
+  @Test
+  void bothViewsMarkTheChangedAddressAndFrameItWithoutAnyDesignCells() throws Exception {
+    onEdt(() -> {
+      var comparison =
+          new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+      try {
+        comparison.showReview(
+            review(Review.CELLS_UNREAD, Optional.empty(), Optional.empty()),
+            List.of(),
+            moved(),
+            null,
+            false);
+
+        // Neither view is empty beside the other: both draw, and each says what it lacks.
+        assertTrue(comparison.bothAvailable());
+        assertEquals(1, comparison.beforeMarks().size());
+        assertEquals(96, comparison.beforeMarks().getFirst().min().x());
+        assertEquals(97, comparison.afterMarks().getFirst().min().x());
+        assertEquals(
+            "Studio couldn’t read the cells when this checkpoint was saved.",
+            comparison.beforeSays());
+        assertEquals(Review.CELLS_UNREAD, comparison.afterSays());
+        // The camera both share is on the changed area, not where the live view was.
+        assertEquals(102.5, comparison.camera().x(), 1.0);
+        assertEquals(-33.5, comparison.camera().z(), 1.0);
+      } finally {
+        comparison.close();
+      }
+    });
+  }
+
+  /// B-1: cells that could not be read are said to be unread, never absent, and Retry reads today's
+  /// cells again. A side that has its cells offers no Retry.
+  @Test
+  void unreadCellsAreSaidAndRetryReadsThemAgain() throws Exception {
+    var after = DesignCellsFile.readAt(CHANGES.resolve("after.json"));
+    onEdt(() -> {
+      var comparison =
+          new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+      var retried = new int[1];
+      comparison.onRetry(() -> retried[0]++);
+      try {
+        comparison.showReview(
+            review(Review.CELLS_UNREAD, Optional.empty(), Optional.empty()),
+            List.of(),
+            moved(),
+            null,
+            false);
+        var retry = (JButton) named(comparison, "reviewCellsRetry");
+        assertTrue(retry.isVisible());
+        assertEquals("Retry", retry.getText());
+        assertEquals("proposal.refresh", retry.getClientProperty("studio.actionId"));
+        retry.doClick(0);
+        assertEquals(1, retried[0]);
+
+        comparison.showReview(
+            review("", Optional.empty(), Optional.of(after)), List.of(), moved(), null, false);
+        assertFalse(retry.isVisible(), "today's cells were read");
+        assertEquals("", comparison.afterSays());
+      } finally {
+        comparison.close();
+      }
+    });
+  }
+
+  /// B-5: a narrow side shows the whole changed area: the camera fits the side's own width, not a
+  /// view as wide as it is tall.
+  @Test
+  void aNarrowSideFramesTheWholeChangedArea() throws Exception {
+    onEdt(() -> {
+      var comparison =
+          new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+      try {
+        comparison.showReview(
+            review("", Optional.empty(), Optional.empty()), List.of(), moved(), null, false);
+        int width = 200, height = 800;
+        var image = comparison.outlinesForTest(false, width, height);
+        int left = width, right = -1;
+        for (int x = 0; x < width; x++)
+          for (int y = 0; y < height; y++)
+            if ((image.getRGB(x, y) & 0xffffff) != 0) {
+              left = Math.min(left, x);
+              right = Math.max(right, x);
+            }
+        assertTrue(right >= 0, "the outline is drawn");
+        assertTrue(left > 0 && right < width - 1, "the outline fits: " + left + ".." + right);
+      } finally {
+        comparison.close();
+      }
+    });
+  }
+
+  private static java.awt.Component named(java.awt.Component root, String name) {
+    if (name.equals(root.getName())) return root;
+    if (root instanceof java.awt.Container container)
+      for (var child : container.getComponents()) {
+        var found = named(child, name);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  @Test
+  void aCautionAboutTheCellsNeverHidesThem() throws Exception {
+    var before = DesignCellsFile.readAt(CHANGES.resolve("before.json"));
+    var after = DesignCellsFile.readAt(CHANGES.resolve("after.json"));
+    var caution = "These cells may not include your latest edits.";
+    onEdt(() -> {
+      var comparison =
+          new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+      try {
+        comparison.showReview(
+            review(caution, Optional.of(before), Optional.of(after)),
+            List.of(),
+            moved(),
+            null,
+            false);
+
+        assertEquals(caution, comparison.afterSays());
+        assertEquals("", comparison.beforeSays());
+        assertFalse(comparison.afterCells().isEmpty(), "the cells are drawn under the caution");
+        assertFalse(comparison.beforeCells().isEmpty());
+      } finally {
+        comparison.close();
+      }
+    });
+  }
+
+  /// Where the shape was is a dashed outline and where it is is a solid one, both in the accent
+  /// color, so the two are told apart by pattern and never by hue alone (red against green fails
+  /// the most common color blindness and makes an ordinary move look like an error).
+  @Test
+  void theOldPositionIsDashedAndTheNewOneSolidSoTheyDifferWithoutColor() throws Exception {
+    var same = new ReviewMarks(List.of(span(96)), List.of(span(96)));
+    for (var theme : Theme.values())
+      onEdt(() -> {
+        StudioTheme.install(theme);
+        var comparison =
+            new ReviewComparison(
+                WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+        try {
+          comparison.showReview(
+              review("", Optional.empty(), Optional.empty()), List.of(), same, null, false);
+          var was = ReviewComparison.markStroke(true);
+          var is = ReviewComparison.markStroke(false);
+          assertTrue(was.getDashArray() != null && was.getDashArray().length >= 2);
+          assertEquals(null, is.getDashArray());
+          assertEquals(was.getLineWidth(), is.getLineWidth(), 0f, "one width, so pattern differs");
+
+          // The same outline in the two strokes: the dashed one has gaps the solid one lacks.
+          var dashed = comparison.outlinesForTest(true, 480, 360);
+          var solid = comparison.outlinesForTest(false, 480, 360);
+          int litDashed = lit(dashed), litSolid = lit(solid);
+          assertTrue(litDashed > 0 && litSolid > 0, "both outlines are drawn in " + theme);
+          assertTrue(
+              litDashed < litSolid * 0.85,
+              "dashed " + litDashed + " lit pixels against solid " + litSolid + " in " + theme);
+          // Both are the accent color: it is the only color either one is drawn in.
+          var accent = StudioTheme.color("accent");
+          for (var image : List.of(dashed, solid)) {
+            var brightest = brightest(image);
+            assertTrue(
+                Math.abs(brightest.getRed() - accent.getRed()) < 16
+                    && Math.abs(brightest.getGreen() - accent.getGreen()) < 16
+                    && Math.abs(brightest.getBlue() - accent.getBlue()) < 16,
+                "the outline is the accent color in " + theme + ": " + brightest);
+          }
+        } finally {
+          comparison.close();
+        }
+      });
+  }
+
+  /// The key under the views names the two outlines in the words of the Before and After tabs and
+  /// shows each in its own stroke.
+  @Test
+  void theKeyNamesBeforeAndAfterWithTheirStrokes() throws Exception {
+    onEdt(() -> {
+      var comparison =
+          new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+      try {
+        var beforeKey = (javax.swing.JLabel) named(comparison, "reviewKeyBefore");
+        var afterKey = (javax.swing.JLabel) named(comparison, "reviewKeyAfter");
+        assertFalse(beforeKey.isVisible() || afterKey.isVisible(), "no key without marks");
+        comparison.showReview(
+            review("", Optional.empty(), Optional.empty()), List.of(), moved(), null, false);
+        assertTrue(beforeKey.isVisible() && afterKey.isVisible());
+        assertEquals("Before", beforeKey.getText());
+        assertEquals("After", afterKey.getText());
+        var icon = beforeKey.getIcon();
+        var dashed =
+            new java.awt.image.BufferedImage(
+                icon.getIconWidth() * 2,
+                icon.getIconHeight(),
+                java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var solid =
+            new java.awt.image.BufferedImage(
+                icon.getIconWidth() * 2,
+                icon.getIconHeight(),
+                java.awt.image.BufferedImage.TYPE_INT_RGB);
+        var g = dashed.createGraphics();
+        beforeKey.getIcon().paintIcon(beforeKey, g, 0, 0);
+        g.dispose();
+        g = solid.createGraphics();
+        afterKey.getIcon().paintIcon(afterKey, g, 0, 0);
+        g.dispose();
+        assertTrue(lit(dashed) < lit(solid), "the key shows the dashed stroke for Before");
+      } finally {
+        comparison.close();
+      }
+    });
+  }
+
+  @Test
+  void selectedAddressIsPaintedOnEachSideWhereItsOutlineExists() throws Exception {
+    onEdt(() -> {
+      try (var comparison =
+          new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5))) {
+        var next = review("", Optional.empty(), Optional.empty());
+        var marks = new ReviewMarks(List.of(span(96)), List.of(span(97), span(100)));
+        var area =
+            new AddressChanges.Change(
+                "gate",
+                null,
+                "Area 1",
+                "Area 1 moved",
+                AddressChanges.Kind.CHANGED,
+                Optional.of(span(96)),
+                Optional.of(span(97)));
+        var pad =
+            new AddressChanges.Change(
+                "gate",
+                null,
+                "Pad 1",
+                "Pad 1 added",
+                AddressChanges.Kind.ADDED,
+                Optional.empty(),
+                Optional.of(span(100)));
+        comparison.showReview(next, List.of(), marks, null, false);
+        var beforeCanvas = named(comparison, "reviewBeforeCanvas");
+        var afterCanvas = named(comparison, "reviewAfterCanvas");
+        int beforeOutlinePixels = lit(comparison.outlinesForTest(true, 480, 360));
+        int afterOutlinePixels = lit(comparison.outlinesForTest(false, 480, 360));
+        comparison.showReview(next, List.of(), marks, area, false);
+        assertEquals("Area 1", beforeCanvas.getAccessibleContext().getAccessibleDescription());
+        assertEquals("Area 1", afterCanvas.getAccessibleContext().getAccessibleDescription());
+        assertNotEquals(beforeOutlinePixels, lit(comparison.outlinesForTest(true, 480, 360)));
+        assertNotEquals(afterOutlinePixels, lit(comparison.outlinesForTest(false, 480, 360)));
+        comparison.showReview(next, List.of(), marks, pad, false);
+        assertEquals(null, beforeCanvas.getAccessibleContext().getAccessibleDescription());
+        assertEquals("Pad 1", afterCanvas.getAccessibleContext().getAccessibleDescription());
+        assertEquals(beforeOutlinePixels, lit(comparison.outlinesForTest(true, 480, 360)));
+      }
+    });
+  }
+
+  private static int lit(java.awt.image.BufferedImage image) {
+    int count = 0;
+    for (int y = 0; y < image.getHeight(); y++)
+      for (int x = 0; x < image.getWidth(); x++) if ((image.getRGB(x, y) & 0xffffff) != 0) count++;
+    return count;
+  }
+
+  private static java.awt.Color brightest(java.awt.image.BufferedImage image) {
+    java.awt.Color best = java.awt.Color.BLACK;
+    for (int y = 0; y < image.getHeight(); y++)
+      for (int x = 0; x < image.getWidth(); x++) {
+        var c = new java.awt.Color(image.getRGB(x, y));
+        if (c.getRed() + c.getGreen() + c.getBlue()
+            > best.getRed() + best.getGreen() + best.getBlue()) best = c;
+      }
+    return best;
+  }
+
+  /// Why cells are missing is said on each side with the sentence that they are, and the exact
+  /// answer is under Details there. Cells read again from the checkpoint's files say so.
+  @Test
+  void eachSideSaysWhyItsCellsAreMissingWithDetails() throws Exception {
+    var after = DesignCellsFile.readAt(CHANGES.resolve("after.json"));
+    onEdt(() -> {
+      var comparison =
+          new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+      comparison.onRetry(() -> {});
+      try {
+        var why = new Review.Unread("No block list is chosen.", "ae/scene/designCells: no");
+        comparison.showReview(
+            review(Review.CELLS_UNREAD, Optional.empty(), Optional.empty())
+                .withUnread(Optional.of(why), Optional.of(why)),
+            List.of(),
+            moved(),
+            null,
+            false);
+        assertEquals(
+            "Studio couldn’t read the cells when this checkpoint was saved. No block list is"
+                + " chosen.",
+            comparison.beforeSays());
+        assertEquals(Review.CELLS_UNREAD + " No block list is chosen.", comparison.afterSays());
+        assertEquals("ae/scene/designCells: no", comparison.beforeDetails());
+        assertEquals("ae/scene/designCells: no", comparison.afterDetails());
+        assertTrue(named(comparison, "reviewBeforeCellsDetails").isVisible());
+        assertTrue(named(comparison, "reviewCellsRetry").isVisible(), "Retry stays");
+
+        var empty = new DesignCellsFile(after.region(), List.of());
+        comparison.showReview(
+            review("", Optional.empty(), Optional.of(after))
+                .withUnread(Optional.of(why), Optional.empty())
+                .withBeforeReadAgain(
+                    empty,
+                    Optional.of(
+                        org.assemblyengine.studio.review.DesignChanges.compare(empty, after))),
+            List.of(),
+            moved(),
+            null,
+            false);
+        assertEquals(
+            "Read from the checkpoint’s files with the world snapshot and block list chosen"
+                + " now.",
+            comparison.beforeSays());
+        assertEquals("", comparison.beforeDetails());
+        assertEquals("", comparison.afterDetails());
+        assertFalse(named(comparison, "reviewCellsRetry").isVisible());
+      } finally {
+        comparison.close();
+      }
+    });
+  }
+
+  /// Once the inputs chosen now allow the checkpoint's cells to be read again, Before says how that
+  /// read stands, not why the checkpoint kept none: that reason is no longer what is wrong.
+  @Test
+  void beforeSaysHowReadingTheCheckpointsCellsAgainStands() throws Exception {
+    var after = DesignCellsFile.readAt(CHANGES.resolve("after.json"));
+    onEdt(() -> {
+      var comparison =
+          new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+      comparison.onRetry(() -> {});
+      try {
+        var saved = new Review.Unread("No block list is chosen.", "ae/scene/designCells: no");
+        var base =
+            review("", Optional.empty(), Optional.of(after))
+                .withUnread(Optional.of(saved), Optional.empty());
+        comparison.showReview(
+            base.withBeforeAgain(
+                Optional.of(new Review.Again("Reading the checkpoint’s cells again…", "", false))),
+            List.of(),
+            moved(),
+            null,
+            false);
+        assertEquals("Reading the checkpoint’s cells again…", comparison.beforeSays());
+        assertEquals("", comparison.beforeDetails());
+        assertFalse(named(comparison, "reviewCellsRetry").isVisible());
+
+        comparison.showReview(
+            base.withBeforeAgain(
+                Optional.of(
+                    new Review.Again(
+                        "Studio couldn’t read the checkpoint’s cells again.",
+                        "ae/scene/designCells: Compile stopped",
+                        true))),
+            List.of(),
+            moved(),
+            null,
+            false);
+        assertEquals("Studio couldn’t read the checkpoint’s cells again.", comparison.beforeSays());
+        assertEquals("ae/scene/designCells: Compile stopped", comparison.beforeDetails());
+        assertTrue(named(comparison, "reviewCellsRetry").isVisible(), "a failed read retries");
+
+        comparison.showReview(
+            base.withBeforeAgain(
+                Optional.of(
+                    new Review.Again(
+                        "Data files changed too, so the checkpoint’s cells can’t be rebuilt"
+                            + " from its files.",
+                        "",
+                        false))),
+            List.of(),
+            moved(),
+            null,
+            false);
+        assertTrue(comparison.beforeSays().startsWith("Data files changed too"));
+        assertFalse(named(comparison, "reviewCellsRetry").isVisible());
+      } finally {
+        comparison.close();
+      }
+    });
+  }
+
+  /// An element the change removed has no place today, so selecting it frames where it was, or else
+  /// the address marks.
+  @Test
+  void aRemovedElementIsFramedWhereItWas() throws Exception {
+    onEdt(() -> {
+      var comparison =
+          new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+      try {
+        var gone = new ReviewLayer.Box("gone", 0, ReviewLayer.Kind.REMOVED, 400, 70, 400, 9, 1);
+        comparison.showReview(
+            review("", Optional.empty(), Optional.empty()),
+            List.of(gone),
+            ReviewMarks.NONE,
+            null,
+            false);
+        comparison.moveCamera(
+            Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+        assertTrue(comparison.frameElement("gone"));
+        assertEquals(404.5, comparison.camera().x(), 1.0);
+        assertFalse(comparison.frameElement("never"), "nothing to frame for an unknown name");
+
+        var change =
+            new AddressChanges.Change(
+                "area",
+                null,
+                "Area 1",
+                "Area 1 removed",
+                AddressChanges.Kind.REMOVED,
+                Optional.of(span(96)),
+                Optional.empty());
+        comparison.showReview(
+            review("", Optional.empty(), Optional.empty()),
+            List.of(),
+            ReviewMarks.NONE,
+            change,
+            false);
+        assertFalse(comparison.frameElement("other"), "another element's address is not it");
+        assertTrue(comparison.frameElement("area"), "the address marks stand in");
+        assertEquals(101, comparison.camera().x(), 1.0);
+      } finally {
+        comparison.close();
+      }
+    });
+  }
+
+  /// With no change to frame yet, the views frame today's cells rather than stay where the scene
+  /// was.
+  @Test
+  void todaysCellsAreFramedWhenNoChangeCanBeMeasured() throws Exception {
+    var after = DesignCellsFile.readAt(CHANGES.resolve("after.json"));
+    onEdt(() -> {
+      var comparison =
+          new ReviewComparison(
+              WORLD,
+              Camera.framing(new double[] {5000, 0, 5000}, new double[] {5001, 1, 5001}, 0.5, 0.5));
+      try {
+        comparison.showReview(
+            review("", Optional.empty(), Optional.empty()),
+            List.of(),
+            ReviewMarks.NONE,
+            null,
+            false);
+        assertEquals(5000.5, comparison.camera().x(), 1.0, "nothing to frame yet");
+        comparison.showReview(
+            review("", Optional.empty(), Optional.of(after)),
+            List.of(),
+            ReviewMarks.NONE,
+            null,
+            false);
+        double low = Double.MAX_VALUE, high = -Double.MAX_VALUE;
+        for (var run : after.runs()) {
+          low = Math.min(low, run.x());
+          high = Math.max(high, run.lastX());
+        }
+        assertEquals((low + high) / 2, comparison.camera().x(), 1.0);
+      } finally {
+        comparison.close();
+      }
+    });
+  }
+
+  /// Both views answer the pointer as the 3D view does: a drag with the secondary button orbits, a
+  /// drag pans and the shortcut with scroll zooms. They share one camera, so they move together.
+  @Test
+  void bothViewsOrbitAndPanTheCameraTheyShare() throws Exception {
+    onEdt(() -> {
+      var comparison =
+          new ReviewComparison(
+              WORLD, Camera.framing(new double[] {0, 0, 0}, new double[] {1, 1, 1}, 0.5, 0.5));
+      try {
+        comparison.setSize(800, 400);
+        layout(comparison);
+        comparison.showReview(
+            review("", Optional.empty(), Optional.empty()), List.of(), moved(), null, false);
+        var after = named(comparison, "reviewAfterCanvas");
+        var before = named(comparison, "reviewBeforeCanvas");
+        var start = comparison.camera();
+        drag(after, java.awt.event.InputEvent.BUTTON3_DOWN_MASK, 100, 0);
+        var orbited = comparison.camera();
+        assertNotEquals(start.yaw(), orbited.yaw(), "a secondary drag on After orbits");
+        assertEquals(start.distance(), orbited.distance(), 1e-9);
+
+        drag(before, java.awt.event.InputEvent.BUTTON1_DOWN_MASK, 40, 0);
+        var panned = comparison.camera();
+        assertNotEquals(orbited.x(), panned.x(), "a drag on Before pans the same camera");
+        assertEquals(orbited.yaw(), panned.yaw(), 1e-9);
+
+      } finally {
+        comparison.close();
+      }
+    });
+  }
+
+  private static void layout(java.awt.Container root) {
+    root.doLayout();
+    for (var child : root.getComponents())
+      if (child instanceof java.awt.Container nested) layout(nested);
+  }
+
+  private static void drag(java.awt.Component side, int button, int dx, int dy) {
+    int x = 100, y = 100;
+    int id = java.awt.event.MouseEvent.MOUSE_PRESSED;
+    int which =
+        button == java.awt.event.InputEvent.BUTTON3_DOWN_MASK
+            ? java.awt.event.MouseEvent.BUTTON3
+            : java.awt.event.MouseEvent.BUTTON1;
+    for (var listener : side.getMouseListeners())
+      listener.mousePressed(
+          new java.awt.event.MouseEvent(side, id, 0, button, x, y, 1, false, which));
+    for (int step = 1; step <= 5; step++)
+      for (var listener : side.getMouseMotionListeners())
+        listener.mouseDragged(
+            new java.awt.event.MouseEvent(
+                side,
+                java.awt.event.MouseEvent.MOUSE_DRAGGED,
+                0,
+                button,
+                x + dx * step / 5,
+                y + dy * step / 5,
+                0,
+                false,
+                which));
+    for (var listener : side.getMouseListeners())
+      listener.mouseReleased(
+          new java.awt.event.MouseEvent(
+              side,
+              java.awt.event.MouseEvent.MOUSE_RELEASED,
+              0,
+              0,
+              x + dx,
+              y + dy,
+              1,
+              false,
+              which));
+  }
+
+  private static java.awt.Component named(java.awt.Container root, String name) {
+    for (var child : root.getComponents()) {
+      if (name.equals(child.getName())) return child;
+      if (child instanceof java.awt.Container nested) {
+        var found = named(nested, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+}

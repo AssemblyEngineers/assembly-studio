@@ -1,0 +1,50 @@
+# East plot: the platform and its approach road
+cells platform_deck {
+  box = {
+    min = [112, 64, -40]
+    max = [147, 64, -32]
+  }
+  block = "minecraft:smooth_stone"
+}
+
+road east_approach {
+  joins = "platform_deck"
+  width = 5
+  surface = "minecraft:stone_bricks"
+  path = [
+    [96, 60, -39]
+    [100, 61, -38]
+    [104, 62, -36]
+    [108, 63, -36]
+    [112, 64, -35]
+  ]
+  bounds = {
+    min = [96, 60, -39]
+    max = [116, 66, -33]
+  }
+}
+
+cells signal_posts {
+  box = {
+    min = [114, 65, -31]
+    max = [114, 68, -31]
+  }
+  block = "minecraft:iron_bars"
+}
+
+cells waiting_shelter {
+  box = {
+    min = [120, 65, -38]
+    max = [126, 68, -34]
+  }
+  block = "minecraft:spruce_planks"
+  roof = "minecraft:spruce_slab"
+}
+
+cells lamp_row {
+  box = {
+    min = [112, 65, -41]
+    max = [143, 65, -41]
+  }
+  block = "minecraft:lantern"
+}

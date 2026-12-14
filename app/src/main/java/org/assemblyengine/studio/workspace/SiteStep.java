@@ -1,0 +1,366 @@
+package org.assemblyengine.studio.workspace;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JPanel;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.contracts.ServerConfiguration;
+import org.assemblyengine.studio.contracts.ServersFile;
+import org.assemblyengine.studio.contracts.SiteFile;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.FormLayout;
+
+/// Choose where the new site goes and what it is called, list it under the server, and make it.
+///
+/// The Engine has no command that makes a site, and `ae fetch` refuses a site its server does not
+/// list. So this step does the two things Studio may do: it has the person confirm the change to
+/// `servers.json`, which lists the folder under the server, and then it makes the folder with a
+/// `site.ae` in it. Studio makes the folder only after the file is written, so a cancel anywhere
+/// before the confirmation leaves nothing behind, and a site that is already listed is not listed
+/// twice.
+final class SiteStep implements WizardStep {
+  private final Journey journey;
+  private final JPanel panel;
+  private final JTextField parent =
+      WizardStep.field("startSiteParent", 36, "Folder to put the site in");
+  private final JTextField name = WizardStep.field("startSiteName", 24, "Site name");
+  private final JButton choose = Buttons.secondary("Choose folder…");
+  private final JTextArea summary = WizardStep.text("startSiteSummary", "text-secondary");
+  private final JTextArea problem = WizardStep.text("startSiteProblem", "danger-text");
+  private final JPanel problemDetails = StartProblems.detailSlot();
+  private final JTextArea outcome = WizardStep.text("startSiteOutcome", "text-primary");
+  private final Timer validation = new Timer(0, event -> checkLocation());
+  private long validationSequence;
+  private Path validatedSite;
+  private boolean checking;
+  private boolean busy;
+  private boolean siteCreationFailed;
+
+  SiteStep(Journey journey) {
+    this.journey = journey;
+    validation.setRepeats(false);
+    choose.setName("startSiteChoose");
+    var listener =
+        new DocumentListener() {
+          public void insertUpdate(DocumentEvent e) {
+            refresh();
+          }
+
+          public void removeUpdate(DocumentEvent e) {
+            refresh();
+          }
+
+          public void changedUpdate(DocumentEvent e) {
+            refresh();
+          }
+        };
+    parent.getDocument().addDocumentListener(listener);
+    name.getDocument().addDocumentListener(listener);
+    panel =
+        WizardStep.page(
+            FormLayout.form()
+                .field("Put the site in this folder", FormLayout.inline(parent, choose))
+                .field("Name of the site", name),
+            summary,
+            problem,
+            outcome,
+            problemDetails);
+    choose.addActionListener(e ->
+        journey
+            .browser
+            .folder(panel, "Choose the folder to put the site in", "Use folder", currentParent())
+            .ifPresent(folder -> parent.setText(folder.toString())));
+  }
+
+  private Path currentParent() {
+    try {
+      var text = parent.getText().strip();
+      return text.isEmpty() ? null : Path.of(text);
+    } catch (InvalidPathException unreadable) {
+      return null;
+    }
+  }
+
+  @Override
+  public String title() {
+    return "Name your site";
+  }
+
+  @Override
+  public String explanation() {
+    return "A site is a folder of design files. Studio makes it with a first site.ae, and lists it"
+        + " under the server in servers.json, because the Engine fetches only into a site its"
+        + " server lists.";
+  }
+
+  @Override
+  public JComponent panel() {
+    return panel;
+  }
+
+  @Override
+  public void enter() {
+    if (parent.getText().isEmpty()) {
+      parent.setText(
+          journey.parent != null
+              ? journey.parent.toString()
+              : System.getProperty("user.home", "/"));
+    }
+    if (name.getText().isEmpty())
+      name.setText(journey.siteName != null ? journey.siteName : "my-world");
+    var locked = journey.siteCreated;
+    parent.setEnabled(!locked);
+    name.setEnabled(!locked);
+    choose.setEnabled(!locked);
+    refresh();
+  }
+
+  /// What is wrong with the choices so far, one sentence each.
+  private static List<String> problems(Path folder, String text) {
+    var found = new ArrayList<String>();
+    if (folder == null || !folder.isAbsolute()) {
+      found.add("Choose a folder, as an absolute path, to put the site in.");
+    } else if (!Files.isDirectory(folder)) {
+      found.add(folder + " is not a folder. Choose one that exists.");
+    }
+    if (!SiteFile.validFolderName(text)) {
+      found.add(
+          "A site name is one folder name: no slashes or colons, nothing before or after it that is"
+              + " a space, and not starting with a dot.");
+    } else if (found.isEmpty()) {
+      var target = folder.resolve(text);
+      if (Files.exists(target) && !(Files.isDirectory(target) && isEmpty(target))) {
+        found.add(target + " already exists and is not an empty folder.");
+      }
+    }
+    return found;
+  }
+
+  private static boolean isEmpty(Path folder) {
+    try (var entries = Files.list(folder)) {
+      return entries.findAny().isEmpty();
+    } catch (IOException unreadable) {
+      return false;
+    }
+  }
+
+  private void refresh() {
+    validationSequence++;
+    validatedSite = null;
+    siteCreationFailed = false;
+    outcome.setText("");
+    StartProblems.showDetails(problemDetails, "startSiteDetails", null);
+    if (journey.siteCreated) {
+      validation.stop();
+      checking = false;
+      summary.setText("");
+      problem.setText("");
+      outcome.setText(
+          "Studio made " + journey.siteFolder + " and listed it under " + journey.serverName + ".");
+      journey.changed.run();
+      return;
+    }
+    checking = true;
+    validation.restart();
+    summary.setText("");
+    problem.setText("");
+    journey.changed.run();
+  }
+
+  private void checkLocation() {
+    long sequence = validationSequence;
+    Path folder = currentParent();
+    String siteName = name.getText();
+    Thread.ofVirtual()
+        .name("studio-check-site-location")
+        .start(() -> {
+          var errors = problems(folder, siteName);
+          // The servers file was chosen first, so the site is what has to go elsewhere.
+          if (errors.isEmpty()
+              && CommandDefaults.inSite(target(folder, siteName), journey.serversPath)) {
+            errors.add(
+                "The servers file "
+                    + journey.serversPath
+                    + " would be in this site's folder. A servers file holds a key and must"
+                    + " not be in a site folder. Choose another folder or name for the site.");
+          }
+          var site = errors.isEmpty() ? target(folder, siteName) : null;
+          SwingUtilities.invokeLater(() -> {
+            if (sequence != validationSequence) return;
+            checking = false;
+            validatedSite = site;
+            problem.setText(String.join("\n", errors));
+            summary.setText(site == null ? "" : summary(site, siteName));
+            journey.changed.run();
+          });
+        });
+  }
+
+  boolean checking() {
+    return checking;
+  }
+
+  private String summary(Path target, String siteName) {
+    var server = journey.newServer ? "the new server" : "the server " + journey.serverName;
+    return "Studio will make "
+        + target
+        + " with a site.ae in it, and list the folder under "
+        + server
+        + " in "
+        + journey.serversPath
+        + ". The block in site.ae is called "
+        + SiteFile.blockName(siteName)
+        + ".";
+  }
+
+  /// The folder the site goes in, by its real path, which is how the Engine compares sites.
+  private static Path target(Path folder, String siteName) {
+    try {
+      return folder.toRealPath().resolve(siteName);
+    } catch (IOException unresolved) {
+      return folder.toAbsolutePath().normalize().resolve(siteName);
+    }
+  }
+
+  @Override
+  public boolean ready() {
+    return !busy && (journey.siteCreated || validatedSite != null);
+  }
+
+  @Override
+  public String nextLabel() {
+    if (journey.siteCreated) return "Use this site";
+    if (siteCreationFailed) return "Retry";
+    return alreadyListed() ? "Create site" : "Show changes to servers file";
+  }
+
+  private boolean alreadyListed() {
+    var server = journey.server();
+    if (journey.newServer || server == null || validatedSite == null) return false;
+    var target = validatedSite.normalize().toString();
+    return server.sites().stream()
+        .anyMatch(site -> Path.of(site).normalize().toString().equals(target));
+  }
+
+  @Override
+  public void next() {
+    if (journey.siteCreated) {
+      journey.advance.run();
+      return;
+    }
+    if (!ready()) return;
+    journey.parent = currentParent();
+    journey.siteName = name.getText();
+    var site = validatedSite;
+    outcome.setText("");
+    StartProblems.showDetails(problemDetails, "startSiteDetails", null);
+    if (alreadyListed()) {
+      make(site);
+      return;
+    }
+    ServersFile file;
+    try {
+      // Read again, so the change is planned against what is on disk now.
+      file = ServersFile.openOrNew(journey.serversPath);
+    } catch (ServerConfiguration.ReadException unreadable) {
+      outcome.setText(
+          "Studio can no longer read " + journey.serversPath + ". Go back and choose it again.");
+      StartProblems.showDetails(problemDetails, "startSiteDetails", unreadable.toString());
+      journey.changed.run();
+      return;
+    }
+    journey.serversFile = file;
+    var selected = journey.newServer ? null : serverNamed(file, journey.serverName);
+    if (!journey.newServer && selected == null) {
+      outcome.setText(
+          "The server "
+              + journey.serverName
+              + " is no longer in the file. Go back and choose again.");
+      return;
+    }
+    busy = true;
+    journey.changed.run();
+    journey.editor.edit(
+        panel,
+        file,
+        journey.newServer ? ServerEditPanel.Mode.ADD_SERVER : ServerEditPanel.Mode.ADD_SITE,
+        selected,
+        site.toString(),
+        () -> written(site));
+    // The editor is modal in the app and returns when it closes. Cancelling it changes nothing, and
+    // the person is back here with the same choices.
+    busy = false;
+    journey.changed.run();
+  }
+
+  private static ServerConfiguration.Server serverNamed(ServersFile file, String name) {
+    return file.configuration().servers().stream()
+        .filter(server -> server.name().equals(name))
+        .findFirst()
+        .orElse(null);
+  }
+
+  /// The change to the file was confirmed and written. Find the server that now lists the site,
+  /// which for a new server is the one the person just named, and make the folder.
+  private void written(Path site) {
+    try {
+      journey.serversFile = ServersFile.open(journey.serversPath);
+    } catch (ServerConfiguration.ReadException unreadable) {
+      outcome.setText(
+          "Studio updated the servers file but could not read it back. Check the file before continuing.");
+      StartProblems.showDetails(problemDetails, "startSiteDetails", unreadable.toString());
+      journey.changed.run();
+      return;
+    }
+    for (var server : journey.serversFile.configuration().servers()) {
+      if (server.sites().stream()
+          .anyMatch(listed -> Path.of(listed).normalize().equals(site.normalize()))) {
+        journey.serverName = server.name();
+        journey.newServer = false;
+        break;
+      }
+    }
+    make(site);
+  }
+
+  private void make(Path site) {
+    var block = SiteFile.blockName(site.getFileName().toString());
+    var text = SiteFile.starter(block);
+    SiteFile.Made made;
+    try {
+      made = SiteFile.make(site, text, journey.beforeSiteFolder);
+    } catch (IOException failure) {
+      siteCreationFailed = true;
+      outcome.setText(
+          "Studio could not create "
+              + site
+              + ". The servers file already lists this folder. Check that Studio can create it.");
+      StartProblems.showDetails(problemDetails, "startSiteDetails", failure.toString());
+      journey.changed.run();
+      return;
+    }
+    journey.siteFolder = site;
+    journey.siteText = text;
+    journey.siteFolderMade = made.made();
+    journey.siteIdentity = made.identity();
+    journey.siteCreated = true;
+    enter();
+    journey.advance.run();
+  }
+
+  @Override
+  public boolean mayGoBack() {
+    return !journey.siteCreated;
+  }
+}

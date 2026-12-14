@@ -1,0 +1,123 @@
+#!/usr/bin/env python3
+"""Build the isolated component with the pinned JDK, then let ae write its lock."""
+
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import zipfile
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+RUNTIME_PROFILE = HERE / "runtime.json"
+DEFAULT_RUNTIME = Path.home() / ".config/assembly-studio/runtimes" / json.loads(
+    RUNTIME_PROFILE.read_text()
+)["source_revision"]
+
+
+def archive(entries):
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_STORED) as jar:
+        for name, data in sorted(entries.items()):
+            entry = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
+            entry.create_system = 3
+            entry.external_attr = 0o100644 << 16
+            jar.writestr(entry, data)
+    return output.getvalue()
+
+
+def classes(directory):
+    return {p.relative_to(directory).as_posix(): p.read_bytes()
+            for p in sorted(directory.rglob("*.class"))}
+
+
+def require_hash(path, expected):
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != expected:
+        raise ValueError(f"Not the pinned runtime: {path} has sha256 {actual}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtime", type=Path,
+                        default=Path(os.environ.get("AE_TEST_RUNTIME", DEFAULT_RUNTIME)))
+    parser.add_argument("--site", type=Path, default=HERE / "site",
+                        help="Destination site; defaults to the checked-in fixture")
+    parser.add_argument("--studio-api", type=Path,
+                        default=ROOT / "studio-api/build/libs/studio-api-1.7.0.jar",
+                        help="Compiled Studio API jar or class directory, never the app classpath")
+    args = parser.parse_args()
+    runtime = args.runtime.resolve()
+    site = args.site.resolve()
+    studio_api = args.studio_api.resolve()
+    if not studio_api.exists():
+        parser.error(f"Studio API not found: {studio_api}; run ./gradlew :studio-api:jar first")
+    profile = json.loads(RUNTIME_PROFILE.read_text())
+    require_hash(runtime / "ae", profile["launcher_sha256"])
+    for name, digest in profile["runtime_sha256"].items():
+        require_hash(runtime / "lib" / name, digest)
+    for name in ("bin/javac", "lib/modules"):
+        require_hash(runtime / "jdk" / name, profile["jdk_files_sha256"][name])
+    with tempfile.TemporaryDirectory(prefix="studio-test-extension-") as temporary:
+        work = Path(temporary)
+        for part, dependencies in (
+            ("engine", [runtime / "lib/extension-api.jar"]),
+            ("authoring", [runtime / "lib/authoring-api.jar", runtime / "lib/extension-api.jar"]),
+            ("studio", [studio_api]),
+        ):
+            output = work / part
+            output.mkdir()
+            subprocess.run([
+                str(runtime / "jdk/bin/javac"), "--release", "25", "-encoding", "UTF-8",
+                "-Xlint:all", "-Werror", "-d", str(output), "-cp",
+                os.pathsep.join(str(path) for path in dependencies),
+                *(str(p) for p in sorted((HERE / part).rglob("*.java"))),
+            ], check=True, timeout=120)
+        entries = classes(work / "engine")
+        entries["component.json"] = (HERE / "component.json").read_bytes()
+        entries["META-INF/assembly/authoring.jar"] = archive(classes(work / "authoring"))
+        entries["META-INF/assembly/studio.jar"] = archive(classes(work / "studio"))
+        component = work / "test-extension.jar"
+        component.write_bytes(archive(entries))
+        locked = work / "site"
+        locked.mkdir()
+        for source in sorted((HERE / "site").glob("*.ae")):
+            if source.is_file():
+                shutil.copyfile(source, locked / source.name)
+        # ae add deliberately refuses changing an existing pin. Relock a fresh staging site and
+        # publish its exact files only after the real command has accepted the new component.
+        subprocess.run([str(runtime / "ae"), "component", "add", "--file", str(component)],
+                       cwd=locked, check=True, timeout=120)
+        lock = json.loads((locked / "ae.lock").read_text())
+        digest = hashlib.sha256(component.read_bytes()).hexdigest()
+        assert lock["components"]["fixture.test"] == "sha256:" + digest, lock
+        stored = locked / ".ae/components" / (digest + ".jar")
+        assert stored.read_bytes() == component.read_bytes()
+        site.mkdir(parents=True, exist_ok=True)
+        old_lock = site / "ae.lock"
+        previous = json.loads(old_lock.read_text()) if old_lock.exists() else {"components": {}}
+        if site != HERE / "site":
+            for source in sorted(locked.glob("*.ae")):
+                if source.is_file():
+                    shutil.copyfile(source, site / source.name)
+        components = site / ".ae/components"
+        components.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(stored, components / stored.name)
+        shutil.copyfile(locked / "ae.lock", old_lock)
+        old = previous["components"].get("fixture.test")
+        if old and old != "sha256:" + digest:
+            # Only the previous fixture jar is obsolete, not other site components.
+            (site / ".ae/components" / (old.removeprefix("sha256:") + ".jar")).unlink(missing_ok=True)
+        print(f"Engine {profile['source_revision']}")
+        print(f"Component sha256:{digest}")
+        print(f"Studio sha256:{hashlib.sha256(entries['META-INF/assembly/studio.jar']).hexdigest()}")
+        print(f"Site {site}")
+
+
+if __name__ == "__main__":
+    main()

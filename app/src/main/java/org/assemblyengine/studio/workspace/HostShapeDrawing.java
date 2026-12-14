@@ -1,0 +1,596 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.BiFunction;
+import java.util.function.Supplier;
+import org.assemblyengine.studio.forms.MemberPresentation;
+import org.assemblyengine.studio.serve.Member;
+import org.assemblyengine.studio.serve.MemberType;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.ToolClient;
+import org.assemblyengine.studio.shapes.ElementShapes;
+import org.assemblyengine.studio.shapes.ElementShapes.LevelId;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.shapes.LevelValidation;
+import org.assemblyengine.studio.shapes.MemberNames;
+import org.assemblyengine.studio.shapes.ShapeDrawing;
+import org.assemblyengine.studio.tools.ToolSession;
+
+/// Keeps a draft local to the view until its single whole-member print is confirmed.
+final class HostShapeDrawing implements ShapeDrawing {
+  private static final int MAX_DRAWING_POINTS = 4096;
+
+  private final ToolPanel tools;
+  private final ElementShapes shapes;
+  private final ElementInspector inspector;
+  private final Supplier<String> editRefusal;
+  private final LevelReaches reaches;
+
+  /// The extension's range reader for this setting, or null when none is registered.
+  @FunctionalInterface
+  interface LevelReaches {
+    ToolSession.LevelReach forLevel(String member, int row, String field);
+  }
+
+  HostShapeDrawing(
+      ToolPanel tools,
+      ElementShapes shapes,
+      ElementInspector inspector,
+      Supplier<String> editRefusal,
+      LevelReaches reaches) {
+    this.tools = tools;
+    this.shapes = shapes;
+    this.inspector = inspector;
+    this.editRefusal = editRefusal;
+    this.reaches = reaches;
+  }
+
+  private String editReason() {
+    String reason = editRefusal.get();
+    return reason != null ? reason : tools.shapeEditReason();
+  }
+
+  private String startReason() {
+    String reason = editReason();
+    return reason != null ? reason : tools.session().unavailableReason("begin");
+  }
+
+  @Override
+  public String pickReason(ShapeId id) {
+    var reason = startReason();
+    if (reason != null) return reason;
+    return shape(id) != null || missingField(id) != null ? null : "Select a shape to redraw.";
+  }
+
+  @Override
+  public String pickLevelReason(LevelId id) {
+    String reason = startReason();
+    if (reason != null) return reason;
+    if (shapes.level(id).isPresent()) return null;
+    var candidate = otherLevel();
+    return candidate == null
+        ? "Select a shape with a level first."
+        : "Select " + candidate.article() + " " + candidate.noun() + " first.";
+  }
+
+  record LevelChoice(String label, String noun) {
+    String article() {
+      return "aeiou".indexOf(noun.charAt(0)) >= 0 ? "an" : "a";
+    }
+  }
+
+  /// The contextual command is still searchable when its shape is not selected or drawn yet.
+  LevelChoice otherLevel() {
+    var selected = tools.selection();
+    if (selected == null) return null;
+    LevelChoice candidate = null;
+    for (var member : selected.members().members()) {
+      var presentation = inspector.presentation(member);
+      var field = levelField(member, presentation);
+      if (field == null) continue;
+      if (candidate != null) return null;
+      candidate =
+          new LevelChoice(
+              presentation.field(field.name()).label(),
+              presentation.singularLabel().toLowerCase(Locale.ROOT));
+    }
+    return candidate;
+  }
+
+  @Override
+  public LevelCheck reachableLevels(LevelId id) {
+    var reader = reaches.forLevel(id.member(), id.row(), id.field());
+    return reader == null
+        ? new LevelCheck(false, null)
+        : new LevelCheck(true, reader.of(Optional.empty()).orElse(null));
+  }
+
+  LevelId currentLevel() {
+    var candidates = shapes.levelsFor(shapes.current().orElse(null));
+    for (var level : candidates) if (level.id().row() >= 0) return level.id();
+    return candidates.isEmpty() ? null : candidates.getFirst().id();
+  }
+
+  @Override
+  public void pickLevel(LevelId id) {
+    String reason = pickLevelReason(id);
+    if (reason != null) {
+      tools.session().drawingError(reason);
+      return;
+    }
+    var level = shapes.level(id).orElseThrow();
+    if (id.row() >= 0
+        && shapes.current().stream().noneMatch(shape -> shapes.levelsFor(shape).contains(level))) {
+      for (var shape : shapes.shapes())
+        if (shape.id().row() == id.row() && shape.id().member().equals(id.member())) {
+          shapes.select(shape.id(), this);
+          break;
+        }
+    }
+    var selected = tools.selection();
+    var name =
+        id.row() < 0
+            ? level.name()
+            : MemberNames.address(selected.members(), new ShapeId(id.member(), id.row(), null));
+    tools.startDrawing(
+        new ToolSession.HostDraft(
+            MemberNames.pickLevel(level.name()),
+            level.name(),
+            true,
+            new ToolClient.Sequence(1, 1, false),
+            List.of(),
+            (points, ignoredLevel, done) -> {
+              long y = points.getFirst().y();
+              String result = name + " set to " + y + ".";
+              if (tools.session().levelPickCheckTimedOut())
+                result += " " + LevelValidation.UNCHECKED;
+              print(
+                  selected,
+                  id.address(),
+                  "Set",
+                  () -> shapes.withLevel(id, level.at(y)),
+                  report(done, result));
+            },
+            null,
+            MemberNames.pickLevel(level.name()),
+            null,
+            reaches.forLevel(id.member(), id.row(), id.field())));
+  }
+
+  private ElementShapes.Shape shape(ShapeId id) {
+    for (var shape : shapes.shapes()) if (shape.id().equals(id)) return shape;
+    return null;
+  }
+
+  private Member.Field missingField(ShapeId id) {
+    if (id == null || id.field() == null || id.row() < 0) return null;
+    var member = member(id.member());
+    if (member == null
+        || !(member.written().map(Member.Written::value).orElse(null)
+            instanceof MemberValue.RecordsValue records)
+        || id.row() >= records.rows().size()
+        || records.rows().get(id.row()).containsKey(id.field())) return null;
+    for (var field : member.fields())
+      if (field.name().equals(id.field())
+          && !field.required()
+          && (field.type() == MemberType.BOX || field.type() == MemberType.POSITIONS)) return field;
+    return null;
+  }
+
+  @Override
+  public String changeHeightReason(ShapeId id) {
+    var reason = startReason();
+    if (reason != null) return reason;
+    var shape = shape(id);
+    if (shape != null && shape.footprint()) return "A footprint has no height to change.";
+    return shape != null && shape.value() instanceof MemberValue.BoxValue
+        ? null
+        : "Select a box to change its height.";
+  }
+
+  @Override
+  public void changeHeight(ShapeId id) {
+    String reason = changeHeightReason(id);
+    if (reason != null) {
+      tools.session().drawingError(reason);
+      return;
+    }
+    var shape = shape(id);
+    var box = ((MemberValue.BoxValue) shape.value()).span();
+    var selected = tools.selection();
+    shapes.select(id, this);
+    tools.startHeight(
+        new ToolSession.HostDraft(
+            "Change height (" + shape.name() + ")",
+            "",
+            false,
+            new ToolClient.Box(),
+            List.of(),
+            (points, done) ->
+                print(
+                    selected,
+                    id,
+                    "Change height for",
+                    () -> (MemberValue) shapes.withValue(id, boxValue(points)),
+                    report(done, shape.name() + " height changed.")),
+            null,
+            "Update " + shape.name()),
+        List.of(box.min(), box.max()));
+  }
+
+  @Override
+  public String addPointReason(ShapeId id) {
+    var reason = startReason();
+    if (reason != null) return reason;
+    var shape = shape(id);
+    return shape != null && shape.value() instanceof MemberValue.PositionsValue
+        ? null
+        : "Select a point list first.";
+  }
+
+  @Override
+  public void addPoint(ShapeId id) {
+    String reason = addPointReason(id);
+    if (reason != null) {
+      tools.session().drawingError(reason);
+      return;
+    }
+    var shape = shape(id);
+    var existing = ((MemberValue.PositionsValue) shape.value()).points();
+    int minimum = shape.closed() ? Math.max(1, 3 - existing.size()) : 1;
+    shapes.select(id, this);
+    start(
+        id.member(),
+        "Add point to",
+        "Add point (" + shape.name() + ")",
+        "Update " + shape.name(),
+        "Point list updated for " + shape.name() + ".",
+        "Click to add a point at the end.",
+        new ToolClient.Sequence(minimum, MAX_DRAWING_POINTS, false),
+        existing,
+        id,
+        null,
+        (value, level) -> {
+          var placed = ((MemberValue.PositionsValue) value).points();
+          var points = new ArrayList<Point>(existing.size() + placed.size());
+          points.addAll(existing);
+          points.addAll(placed);
+          return (MemberValue) shapes.withValue(id, new MemberValue.PositionsValue(points));
+        });
+    tools.layer().appendPoints(shape.closed());
+  }
+
+  @Override
+  public void redraw(ShapeId id) {
+    String reason = pickReason(id);
+    if (reason != null) {
+      tools.session().drawingError(reason);
+      return;
+    }
+    var shape = shape(id);
+    if (shape == null) {
+      var field = missingField(id);
+      var presentation = inspector.presentation(member(id.member()));
+      var fieldPresentation = presentation.field(field.name());
+      String title =
+          "Add "
+              + fieldPresentation.label().toLowerCase(Locale.ROOT)
+              + " to "
+              + presentation.rowName(id.row());
+      start(
+          id.member(),
+          "Add",
+          title,
+          title,
+          fieldPresentation.label() + " added to " + presentation.rowName(id.row()) + ".",
+          "",
+          placement(field.type() == MemberType.BOX, false),
+          List.of(),
+          id,
+          field.type() == MemberType.BOX && fieldPresentation.footprint()
+              ? new ToolSession.Footprint(null, null)
+              : null,
+          (value, level) -> (MemberValue) shapes.withValue(id, value));
+      return;
+    }
+    var ghost =
+        switch ((MemberValue) shape.value()) {
+          case MemberValue.BoxValue box -> List.of(box.span().min(), box.span().max());
+          case MemberValue.PositionsValue sequence -> sequence.points();
+          default -> throw new IllegalArgumentException("Not a shape");
+        };
+    shapes.select(id, this);
+    boolean box = shape.kind() == ElementShapes.ShapeKind.BOX;
+    var level = shapes.levelsFor(id).stream().findFirst().orElse(null);
+    String instructions =
+        box && level != null && !shape.footprint()
+            ? "Use " + MemberNames.pickLevel(level.name()) + " to change the level separately."
+            : "";
+    start(
+        id.member(),
+        "Redraw",
+        "Redraw (" + shape.name() + ")",
+        "Update " + shape.name(),
+        shape.name() + " redrawn.",
+        instructions,
+        placement(box, shape.closed()),
+        ghost,
+        id,
+        shape.footprint() ? new ToolSession.Footprint(null, Math.round(shape.footprintY())) : null,
+        (value, drawLevel) -> (MemberValue) shapes.withValue(id, value));
+  }
+
+  @Override
+  public String addReason(String name) {
+    String reason = startReason();
+    if (reason != null) return reason;
+    var member = member(name);
+    if (member != null
+        && (member.type() == MemberType.POSITIONS
+            || member.type() == MemberType.BOX && member.written().isEmpty()
+            || geometryField(member) != null)) return null;
+    return "Select a list of shapes or a shape you haven’t drawn yet.";
+  }
+
+  private Member member(String name) {
+    for (var member : tools.selection().members().members())
+      if (member.name().equals(name)) return member;
+    return null;
+  }
+
+  private static Member.Field geometryField(Member member) {
+    if (member.type() == MemberType.RECORDS)
+      for (var field : member.fields())
+        if (field.type() == MemberType.BOX || field.type() == MemberType.POSITIONS) return field;
+    return null;
+  }
+
+  @Override
+  public void add(String name) {
+    String reason = addReason(name);
+    if (reason != null) {
+      tools.session().drawingError(reason);
+      return;
+    }
+    var member = member(name);
+    var presentation = inspector.presentation(member);
+    var field = geometryField(member);
+    boolean box = (field == null ? member.type() : field.type()) == MemberType.BOX;
+    String label = presentation.singularLabel();
+    var existing = member.written().map(Member.Written::value).orElse(null);
+    var added =
+        field != null
+            ? new ShapeId(
+                name,
+                existing instanceof MemberValue.RecordsValue records ? records.rows().size() : 0,
+                field.name())
+            : new ShapeId(name, -1, null);
+    boolean footprint =
+        box
+            && (field == null
+                ? presentation.footprint()
+                : presentation.field(field.name()).footprint());
+    var levelField = footprint && field != null ? levelField(member, presentation) : null;
+    ToolSession.Footprint draftFootprint = null;
+    if (footprint) {
+      ToolSession.FootprintLevel level = null;
+      if (levelField != null) {
+        var facts = presentation.level(levelField.name()).orElseThrow();
+        level =
+            new ToolSession.FootprintLevel(
+                facts.label(),
+                levelField.type(),
+                facts.unwrittenValue().orElse(null),
+                reaches.forLevel(name, added.row(), levelField.name()));
+      }
+      draftFootprint = new ToolSession.Footprint(level, null, siblingHeights(member, field));
+    }
+    String addedName = field == null ? label : presentation.rowName(added.row());
+    start(
+        name,
+        "Add",
+        "Add " + label.toLowerCase(Locale.ROOT),
+        "Add " + label.toLowerCase(Locale.ROOT),
+        addedName + " added",
+        "",
+        placement(box, false),
+        List.of(),
+        added,
+        draftFootprint,
+        (value, level) -> {
+          if (field != null) {
+            var defaults = presentation.recordDefaults(member);
+            defaults.put(field.name(), value);
+            if (levelField != null) defaults.put(levelField.name(), level);
+            var rows = new ArrayList<Map<String, MemberValue>>();
+            if (existing instanceof MemberValue.RecordsValue records) rows.addAll(records.rows());
+            rows.add(defaults);
+            return new MemberValue.RecordsValue(rows);
+          }
+          if (existing instanceof MemberValue.PositionsValue sequence) {
+            var points = new ArrayList<>(sequence.points());
+            points.addAll(((MemberValue.PositionsValue) value).points());
+            return new MemberValue.PositionsValue(points);
+          }
+          return value;
+        });
+  }
+
+  /// The Y extent a new footprint box shares with the design's boxes: the rows already in this list
+  /// first, then the element's other boxes (a pad lies in the same column as its area). Null when
+  /// the design has none yet, so the box spans the site.
+  private ToolSession.Heights siblingHeights(Member member, Member.Field field) {
+    var ordered = new ArrayList<Member>();
+    ordered.add(member);
+    for (var other : tools.selection().members().members()) if (other != member) ordered.add(other);
+    for (var candidate : ordered) {
+      var value = candidate.written().map(Member.Written::value).orElse(null);
+      if (value instanceof MemberValue.BoxValue box && candidate != member) return heights(box);
+      if (value instanceof MemberValue.RecordsValue records) {
+        for (var row : records.rows()) {
+          for (var entry : row.entrySet()) {
+            if (candidate == member && field != null && !entry.getKey().equals(field.name()))
+              continue;
+            if (entry.getValue() instanceof MemberValue.BoxValue box) return heights(box);
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  private static ToolSession.Heights heights(MemberValue.BoxValue box) {
+    return new ToolSession.Heights(box.span().min().y(), box.span().max().y());
+  }
+
+  private static Member.Field levelField(Member member, MemberPresentation presentation) {
+    for (var field : member.fields()) {
+      if ((field.type() == MemberType.INTEGER || field.type() == MemberType.NUMBER)
+          && presentation.level(field.name()).isPresent()) return field;
+    }
+    return null;
+  }
+
+  private static ToolClient.Placement placement(boolean box, boolean closed) {
+    return box
+        ? new ToolClient.Box()
+        : new ToolClient.Sequence(closed ? 3 : 1, MAX_DRAWING_POINTS, closed);
+  }
+
+  private void start(
+      String member,
+      String act,
+      String title,
+      String finishLabel,
+      String result,
+      String instructions,
+      ToolClient.Placement placement,
+      List<Point> ghost,
+      ShapeId id,
+      ToolSession.Footprint draftFootprint,
+      BiFunction<MemberValue, MemberValue, MemberValue> wholeMember) {
+    var selected = tools.selection();
+    boolean box = placement instanceof ToolClient.Box;
+    ToolSession.HeightPrint heightPrint =
+        box && !ghost.isEmpty() && draftFootprint == null
+            ? (footprint, points, done) -> printHeight(selected, id, footprint, points, done)
+            : null;
+    tools.startDrawing(
+        new ToolSession.HostDraft(
+            title,
+            instructions,
+            false,
+            placement,
+            ghost,
+            (points, level, done) -> {
+              print(
+                  selected,
+                  id == null ? new ShapeId(member, -1, null) : id,
+                  act,
+                  () ->
+                      wholeMember.apply(
+                          box ? boxValue(points) : new MemberValue.PositionsValue(points), level),
+                  reason -> {
+                    if (reason == null && id != null && ghost.isEmpty()) inspector.revealShape(id);
+                    var levelText = ToolSession.levelText(level);
+                    var summary =
+                        levelText != null
+                            ? result + " at level " + levelText + "."
+                            : result.endsWith(".") ? result : result + ".";
+                    report(done, summary).accept(reason);
+                  });
+            },
+            heightPrint,
+            finishLabel,
+            draftFootprint));
+  }
+
+  private static MemberValue.BoxValue boxValue(List<Point> points) {
+    return new MemberValue.BoxValue(new Span(points.getFirst(), points.getLast()));
+  }
+
+  private void printHeight(
+      ElementInspector.MemberSelection original,
+      ShapeId id,
+      List<Point> footprint,
+      List<Point> points,
+      java.util.function.Consumer<String> done) {
+    var selected = tools.selection();
+    if (selected == null
+        || !selected.target().path().equals(original.target().path())
+        || !selected.members().element().name().equals(original.members().element().name())) {
+      String reason =
+          "The height wasn’t saved. Select " + original.members().element().name() + " first.";
+      tools.session().drawingError(reason, "go.element");
+      done.accept(reason);
+      return;
+    }
+    var shape = shape(id);
+    if (shape == null || !boxValue(footprint).equals(shape.value())) {
+      done.accept("The preview doesn’t match the redrawn box. The height wasn’t saved.");
+      return;
+    }
+    print(
+        selected,
+        id,
+        "Change height for",
+        () -> (MemberValue) shapes.withValue(id, boxValue(points)),
+        report(done, shape.name() + " height changed."));
+  }
+
+  private void print(
+      ElementInspector.MemberSelection selected,
+      ShapeId address,
+      String act,
+      Supplier<MemberValue> value,
+      java.util.function.Consumer<String> done) {
+    String reason = editReason();
+    if (reason == null && !sameDrawingInput(selected, tools.selection()))
+      reason =
+          "The design changed. The edit to "
+              + selected.members().element().name()
+              + " wasn’t saved.";
+    if (reason != null) {
+      done.accept(reason);
+      return;
+    }
+    var draft = tools.session().hostDraft();
+    java.util.function.BooleanSupplier current =
+        () ->
+            tools.session().hostDraft() == draft
+                && editReason() == null
+                && sameDrawingInput(selected, tools.selection());
+    inspector.commit(
+        address,
+        value.get(),
+        act,
+        current,
+        failure -> {
+          done.accept(failure);
+          if (failure != null && current.getAsBoolean()) tools.retryShapeEdit(failure, current);
+        });
+  }
+
+  static boolean sameDrawingInput(
+      ElementInspector.MemberSelection original, ElementInspector.MemberSelection current) {
+    // Another check can change compile, findings and solve status without changing this draft's
+    // inputs. The snapshot identifies the actual text and its versions, not those observations.
+    return current != null
+        && original.target().equals(current.target())
+        && original.members().retained().snapshot().equals(current.members().retained().snapshot());
+  }
+
+  private java.util.function.Consumer<String> report(
+      java.util.function.Consumer<String> done, String result) {
+    return reason -> {
+      done.accept(reason);
+      if (reason == null) tools.drawingResult(result);
+    };
+  }
+}

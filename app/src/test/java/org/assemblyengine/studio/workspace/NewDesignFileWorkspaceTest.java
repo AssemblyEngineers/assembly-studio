@@ -1,0 +1,438 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.JMenuItem;
+import javax.swing.JPopupMenu;
+import javax.swing.JTextField;
+import javax.swing.JTree;
+import javax.swing.SwingUtilities;
+import javax.swing.tree.DefaultMutableTreeNode;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.RecordingLocalSite;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class NewDesignFileWorkspaceTest {
+  private static final String ID = "file.new-design";
+  @TempDir Path root;
+
+  private WorkspaceView open(DemoSite site) throws Exception {
+    var view = new WorkspaceView[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      view[0] = new WorkspaceView(site);
+    });
+    WorkspaceTestSupport.awaitLoaded(view[0]);
+    return view[0];
+  }
+
+  /// Answers the dialog as a builder would: types `name` and presses Create.
+  private static WorkspaceView.NewDesignFileAsk typing(
+      Path root, String name, List<String> suggestions) {
+    return (suggested, blocked, io, created) -> {
+      suggestions.add(suggested);
+      var dialog =
+          NewDesignFileDialog.createScaffold(
+              root, suggested, blocked, NewDesignFileDialogTest.INLINE, created, file -> {});
+      if (name != null) field(dialog).setText(name);
+      dialog.primaryButton().doClick();
+    };
+  }
+
+  @Test
+  void theCommandCreatesTheFileListsItOpensItAndTellsTheEngine() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site demo {}\n");
+    var recording = RecordingLocalSite.open(root);
+    var site = recording.site();
+    var view = open(site);
+    try {
+      var suggestions = new ArrayList<String>();
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(view.unavailableReason(ID));
+        view.newDesignFileAskForTest(typing(site.root(), "platform", suggestions));
+        view.run(ID);
+        // The row is there at once, before any scan of the folder or event from its watcher.
+        assertEquals(List.of(Path.of("site.ae"), Path.of("platform.ae")), site.designFiles());
+        assertTrue(rows(view).contains("platform.ae"));
+      });
+      assertEquals(List.of(""), suggestions, "the File menu, palette and key suggest no name");
+      WorkspaceTestSupport.awaitLoaded(view);
+      var created = site.root().resolve("platform.ae");
+      assertTrue(Files.isRegularFile(created));
+      assertEquals(0, Files.size(created));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals("platform.ae:1", view.caretPlace(), "the new file is the open tab");
+        var tree = find(view, JTree.class);
+        assertEquals("platform.ae", tree.getSelectionPath().getLastPathComponent().toString());
+        assertEquals(List.of(Path.of("site.ae"), Path.of("platform.ae")), site.designFiles());
+      });
+      var reports = recording.reports();
+      int told = reports.indexOf("watched CREATED platform.ae");
+      int opened = reports.indexOf("open platform.ae []");
+      assertTrue(told >= 0, "the engine is told of the new file: " + reports);
+      assertTrue(opened > told, "and then receives its empty text: " + reports);
+
+      // A folder in the name gets its own row, again without a refresh.
+      SwingUtilities.invokeAndWait(() -> {
+        view.newDesignFileAskForTest(typing(site.root(), "plots/east.ae", suggestions));
+        view.run(ID);
+        assertTrue(rows(view).containsAll(List.of("plots", "east.ae")));
+      });
+      WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> assertEquals("plots/east.ae:1", view.caretPlace()));
+      assertTrue(recording.reports().contains("watched CREATED plots/east.ae"));
+      assertEquals(
+          List.of(Path.of("site.ae"), Path.of("platform.ae"), Path.of("plots/east.ae")),
+          DemoSite.scanFiles(site.root()),
+          "a scan of the folder finds the same files");
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void theSiteFolderIsReadAndWrittenOffTheEventThread() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site demo {}\n");
+    var site = DemoSite.openLocal(root);
+    var view = open(site);
+    try {
+      var threads = new java.util.concurrent.CopyOnWriteArrayList<String>();
+      var opened = new java.util.concurrent.CountDownLatch(1);
+      SwingUtilities.invokeAndWait(() -> {
+        view.newDesignFileAskForTest((suggested, blocked, io, created) -> {
+          var watched =
+              new NewDesignFileDialog.Io() {
+                @Override
+                public <T> void run(
+                    java.util.function.Supplier<T> work, java.util.function.Consumer<T> done) {
+                  io.run(
+                      () -> {
+                        threads.add(SwingUtilities.isEventDispatchThread() ? "event" : "worker");
+                        return work.get();
+                      },
+                      result -> {
+                        threads.add(SwingUtilities.isEventDispatchThread() ? "event" : "worker");
+                        done.accept(result);
+                        opened.countDown();
+                      });
+                }
+              };
+          var dialog =
+              NewDesignFileDialog.createScaffold(
+                  site.root(), suggested, blocked, watched, created, file -> {});
+          field(dialog).setText("platform");
+          dialog.primaryButton().doClick();
+        });
+        view.run(ID);
+      });
+      assertTrue(opened.await(10, java.util.concurrent.TimeUnit.SECONDS));
+      assertEquals(List.of("worker", "event"), threads);
+      WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> assertEquals("platform.ae:1", view.caretPlace()));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void cancellingOrARefusedNameChangesNothing() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site demo {}\n");
+    Files.writeString(root.resolve("platform.ae"), "cells platform {}\n");
+    var recording = RecordingLocalSite.open(root);
+    var site = recording.site();
+    var view = open(site);
+    try {
+      var before = recording.reports();
+      SwingUtilities.invokeAndWait(() -> {
+        String place = view.caretPlace();
+        view.newDesignFileAskForTest((suggested, blocked, io, created) -> {
+          var dialog =
+              NewDesignFileDialog.createScaffold(
+                  site.root(),
+                  suggested,
+                  blocked,
+                  NewDesignFileDialogTest.INLINE,
+                  created,
+                  file -> {});
+          field(dialog).setText("deck");
+          dialog.closeButton().doClick();
+        });
+        view.run(ID);
+        view.newDesignFileAskForTest(typing(site.root(), "platform", new ArrayList<>()));
+        view.run(ID);
+        assertEquals(place, view.caretPlace());
+        assertEquals(List.of(Path.of("site.ae"), Path.of("platform.ae")), site.designFiles());
+        assertFalse(rows(view).contains("deck.ae"));
+      });
+      try (var files = Files.list(site.root())) {
+        assertEquals(
+            List.of("platform.ae", "site.ae"),
+            files.map(file -> file.getFileName().toString()).sorted().toList());
+      }
+      assertEquals("cells platform {}\n", Files.readString(site.root().resolve("platform.ae")));
+      assertEquals(before, recording.reports(), "the engine is told nothing");
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void askingAgainWhileTheDialogIsOpenOpensNoSecondOne() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site demo {}\n");
+    var site = DemoSite.openLocal(root);
+    var view = open(site);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        // Kept open, as a dialog is while its builder reads a finding that offers the command.
+        var shown = new ArrayList<org.assemblyengine.studio.ui.DialogScaffold>();
+        view.newDesignFileShowForTest(shown::add);
+        view.run(ID);
+        assertEquals(1, shown.size());
+        view.run(ID);
+        view.run(ID);
+        assertEquals(1, shown.size(), "the open dialog is the only one");
+        assertFalse(shown.getFirst().dismissed());
+
+        // Once it closes the command asks again.
+        shown.getFirst().closeButton().doClick();
+        view.run(ID);
+        assertEquals(2, shown.size());
+        shown.get(1).closeButton().doClick();
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aFileThatCouldNotBeTakenBackIsListedAndNotOpened() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site demo {}\n");
+    var recording = RecordingLocalSite.open(root);
+    var site = recording.site();
+    var view = open(site);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        String place = view.caretPlace();
+        var deliveries = new ArrayList<Runnable>();
+        // Makes the file, holds its result back, and refuses the work that would remove it,
+        // as the site's worker does while its files are locked for formatting.
+        var refusing =
+            new NewDesignFileDialog.Io() {
+              @Override
+              public <T> void run(
+                  java.util.function.Supplier<T> work, java.util.function.Consumer<T> done) {
+                if (!deliveries.isEmpty()) throw new IllegalStateException("locked");
+                T result = work.get();
+                deliveries.add(() -> done.accept(result));
+              }
+            };
+        view.newDesignFileAskForTest((suggested, blocked, io, created) ->
+            view.askNewDesignFile(suggested, blocked, refusing, created));
+        view.newDesignFileShowForTest(dialog -> {
+          field(dialog).setText("platform");
+          dialog.primaryButton().doClick();
+          dialog.closeButton().doClick();
+        });
+        view.run(ID);
+        assertFalse(rows(view).contains("platform.ae"));
+        deliveries.getFirst().run();
+
+        assertTrue(Files.isRegularFile(root.resolve("platform.ae")), "the file stays");
+        assertTrue(rows(view).contains("platform.ae"), "and the tree lists it");
+        assertEquals(List.of(Path.of("site.ae"), Path.of("platform.ae")), site.designFiles());
+        assertEquals(place, view.caretPlace(), "nobody asked for it, so it is not opened");
+      });
+      assertTrue(recording.reports().contains("watched CREATED platform.ae"));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void theSiteTreeMenuOffersItAndStartsInTheRowsFolder() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site demo {}\n");
+    Files.createDirectories(root.resolve("plots"));
+    Files.writeString(root.resolve("plots/east.ae"), "");
+    Files.createDirectories(root.resolve("data/roads"));
+    Files.writeString(root.resolve("data/roads/curve.txt"), "0 0\n");
+    var site = DemoSite.openLocal(root);
+    var view = open(site);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var suggestions = new ArrayList<String>();
+        view.newDesignFileAskForTest(
+            (suggested, blocked, io, created) -> suggestions.add(suggested));
+        var jtree = find(view, JTree.class);
+        var tree = (SiteTree) SwingUtilities.getAncestorOfClass(SiteTree.class, jtree);
+        for (var key :
+            List.of(
+                "root",
+                "file:site.ae",
+                "directory:plots",
+                "file:plots/east.ae",
+                "file:data/roads/curve.txt")) {
+          var menu = tree.menuFor(SiteTreeTest.path(jtree, key));
+          var texts = new ArrayList<String>();
+          JMenuItem create = null;
+          for (Component part : menu.getComponents()) {
+            if (part instanceof JPopupMenu.Separator) texts.add("-");
+            if (!(part instanceof JMenuItem item)) continue;
+            texts.add(item.getText());
+            if (ID.equals(item.getActionCommand())) create = item;
+          }
+          boolean file = key.startsWith("file:");
+          assertEquals(
+              file
+                  ? List.of(
+                      "Open file",
+                      "Copy relative path",
+                      "-",
+                      "New design file…",
+                      "Refresh site files")
+                  : List.of("New design file…", "Refresh site files"),
+              texts,
+              key);
+          create.doClick();
+        }
+        // A row under data starts with no folder, since no design file can go there.
+        assertEquals(List.of("", "", "plots/", "plots/", ""), suggestions);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aRightClickUnderTheLastRowOpensTheSitesMenuAndStartsInTheSiteFolder() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site demo {}\n");
+    Files.createDirectories(root.resolve("plots"));
+    Files.writeString(root.resolve("plots/east.ae"), "");
+    var site = DemoSite.openLocal(root);
+    var view = open(site);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var suggestions = new ArrayList<String>();
+        view.newDesignFileAskForTest(
+            (suggested, blocked, io, created) -> suggestions.add(suggested));
+        var jtree = find(view, JTree.class);
+        var tree = (SiteTree) SwingUtilities.getAncestorOfClass(SiteTree.class, jtree);
+        var shown = new ArrayList<JPopupMenu>();
+        tree.menuDisplayForTest((menu, x, y) -> shown.add(menu));
+        jtree.setSize(240, 600);
+        var last = jtree.getRowBounds(jtree.getRowCount() - 1);
+        assertEquals(
+            "east.ae",
+            jtree.getPathForRow(jtree.getRowCount() - 1).getLastPathComponent().toString());
+        var below = new java.awt.Point(20, last.y + last.height + 40);
+        assertTrue(below.y < jtree.getHeight());
+        assertEquals(jtree.getPathForRow(0), tree.menuRowAt(below));
+        // On a row the menu is still that row's.
+        var onLast = new java.awt.Point(last.x + 2, last.y + 2);
+        assertEquals(jtree.getPathForRow(jtree.getRowCount() - 1), tree.menuRowAt(onLast));
+
+        jtree.dispatchEvent(
+            new java.awt.event.MouseEvent(
+                jtree,
+                java.awt.event.MouseEvent.MOUSE_PRESSED,
+                0,
+                0,
+                below.x,
+                below.y,
+                1,
+                true,
+                java.awt.event.MouseEvent.BUTTON3));
+        assertEquals(1, shown.size(), "the right click opens a menu");
+        var menu = shown.getFirst();
+        assertEquals("Actions for " + site.name(), menu.getAccessibleContext().getAccessibleName());
+        var texts = new ArrayList<String>();
+        for (Component part : menu.getComponents())
+          if (part instanceof JMenuItem item) texts.add(item.getText());
+        assertEquals(List.of("New design file…", "Refresh site files"), texts);
+        ((JMenuItem) menu.getComponent(0)).doClick();
+        assertEquals(List.of(""), suggestions, "the site's menu starts in the site folder");
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void theRecordedDemoDoesNotOfferIt() throws Exception {
+    var site =
+        DemoSite.open(
+            Path.of(System.getProperty("studio.root", ".")).resolve("demo/sites/neotrains-east"));
+    var view = open(site);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals("Creating a design file requires a local site.", view.unavailableReason(ID));
+        var asked = new ArrayList<String>();
+        view.newDesignFileAskForTest((suggested, blocked, io, created) -> asked.add(suggested));
+        view.run(ID);
+        assertTrue(asked.isEmpty());
+        var jtree = find(view, JTree.class);
+        var tree = (SiteTree) SwingUtilities.getAncestorOfClass(SiteTree.class, jtree);
+        var menu = tree.menuFor(SiteTreeTest.path(jtree, "root"));
+        for (Component part : menu.getComponents())
+          if (part instanceof JMenuItem item) assertFalse(ID.equals(item.getActionCommand()));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aScanThatStartedBeforeTheFileExistedCannotUnlistIt() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site demo {}\n");
+    var site = DemoSite.openLocal(root);
+    var early = site.discoverDesignFiles(() -> List.of(Path.of("site.ae")));
+    var file = Path.of("platform.ae");
+    Files.writeString(site.root().resolve(file), "");
+    site.addDesignFile(file);
+    site.addDesignFile(file);
+    site.publishDesignFiles(early);
+    assertEquals(List.of(Path.of("site.ae"), file), site.designFiles());
+    // A scan that starts afterwards is the truth again, as when the file is deleted outside Studio.
+    Files.delete(site.root().resolve(file));
+    site.publishDesignFiles(site.discoverDesignFiles());
+    assertEquals(List.of(Path.of("site.ae")), site.designFiles());
+  }
+
+  private static List<String> rows(WorkspaceView view) {
+    var names = new ArrayList<String>();
+    var root = (DefaultMutableTreeNode) find(view, JTree.class).getModel().getRoot();
+    root.depthFirstEnumeration().asIterator().forEachRemaining(row -> names.add(row.toString()));
+    return names;
+  }
+
+  private static JTextField field(Container root) {
+    for (var field : all(root, JTextField.class, new ArrayList<>()))
+      if (NewDesignFileDialog.FIELD.equals(field.getName())) return field;
+    throw new AssertionError("Missing the name field");
+  }
+
+  private static <T> List<T> all(Component component, Class<T> type, List<T> found) {
+    if (type.isInstance(component)) found.add(type.cast(component));
+    if (component instanceof Container container)
+      for (Component child : container.getComponents()) all(child, type, found);
+    return found;
+  }
+
+  private static <T> T find(Component component, Class<T> type) {
+    var found = all(component, type, new ArrayList<>());
+    if (found.isEmpty()) throw new AssertionError("Missing " + type.getSimpleName());
+    return found.getFirst();
+  }
+}

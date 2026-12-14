@@ -1,0 +1,26 @@
+package org.assemblyengine.studio.workspace;
+
+import org.assemblyengine.studio.cli.MutationEvents;
+
+/** Presents bounded contract identifiers without exposing process-supplied diagnostic text. */
+final class MutationEventDisplay {
+  private static final int LIMIT = 32;
+
+  private MutationEventDisplay() {}
+
+  static void appendTerminal(StringBuilder text, MutationEvents.Terminal terminal) {
+    if (terminal == null) return;
+    text.append("\nFinal engine event: ").append(terminal.event());
+    if (terminal.receiptId() != null) text.append("; receipt ").append(terminal.receiptId());
+    if (terminal.planId() != null) text.append("; plan ").append(terminal.planId());
+    if (terminal.rollsBack() != null) text.append("; rolls back ").append(terminal.rollsBack());
+    if (terminal.cells() != null) text.append("; cells ").append(terminal.cells());
+    for (var finding : terminal.findings().stream().limit(LIMIT).toList()) {
+      if (finding.code().matches("AE[1-8][0-9]{3}"))
+        text.append("\nFinding code: ").append(finding.code());
+    }
+    if (terminal.findings().size() > LIMIT) text.append("\nAdditional finding codes omitted.");
+    if ("engine".equals(terminal.faultKind()) || "io".equals(terminal.faultKind()))
+      text.append("\nFault kind: ").append(terminal.faultKind());
+  }
+}

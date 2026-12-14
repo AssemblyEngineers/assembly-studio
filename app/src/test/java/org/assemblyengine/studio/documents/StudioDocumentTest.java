@@ -1,0 +1,308 @@
+package org.assemblyengine.studio.documents;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermission;
+import java.util.Set;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class StudioDocumentTest {
+  @TempDir Path directory;
+
+  @Test
+  void missingFileReportsRecoveryGuidanceAndCanBeOpenedAfterRestore() throws IOException {
+    Path file = directory.resolve("missing.ae");
+    String guidance =
+        "The file no longer exists. Restore it or refresh the site files, then try again.";
+
+    var openError = assertThrows(IOException.class, () -> StudioDocument.open(file));
+    assertEquals(guidance, openError.getMessage());
+    assertInstanceOf(java.nio.file.NoSuchFileException.class, openError.getCause());
+    Files.writeString(file, "restored");
+    assertEquals("restored", StudioDocument.open(file).text());
+
+    Files.delete(file);
+    var siteError =
+        assertThrows(
+            IOException.class, () -> StudioDocument.openInSite(directory, Path.of("missing.ae")));
+    assertEquals(guidance, siteError.getMessage());
+    assertInstanceOf(java.nio.file.NoSuchFileException.class, siteError.getCause());
+    Files.writeString(file, "restored in site");
+    assertEquals(
+        "restored in site", StudioDocument.openInSite(directory, Path.of("missing.ae")).text());
+  }
+
+  @Test
+  void invalidUtf8ReportsGuidanceOnOpenAndReloadWithoutChangingBytesOrBuffer() throws IOException {
+    Path file = directory.resolve("bad.ae");
+    byte[] invalid = {(byte) 0xc3, 0x28};
+    Files.write(file, invalid);
+    var openError = assertThrows(IOException.class, () -> StudioDocument.open(file));
+    assertEquals(
+        "The file is not valid UTF-8. Use valid UTF-8 and try again.", openError.getMessage());
+    assertInstanceOf(CharacterCodingException.class, openError.getCause());
+    var siteError =
+        assertThrows(
+            IOException.class, () -> StudioDocument.openInSite(directory, Path.of("bad.ae")));
+    assertEquals(openError.getMessage(), siteError.getMessage());
+    assertArrayEquals(invalid, Files.readAllBytes(file));
+
+    Files.writeString(file, "original");
+    var document = StudioDocument.open(file);
+    document.setText("my edit");
+    Files.write(file, invalid);
+    var reloadError = assertThrows(IOException.class, document::discardAndReload);
+    assertEquals(openError.getMessage(), reloadError.getMessage());
+    assertInstanceOf(CharacterCodingException.class, reloadError.getCause());
+    assertEquals("my edit", document.text());
+    assertTrue(document.dirty());
+    assertArrayEquals(invalid, Files.readAllBytes(file));
+    assertEquals(StudioDocument.SaveResult.CONFLICT, document.save());
+  }
+
+  @Test
+  void savesUtf8AndTracksBufferAgainstSavedText() throws IOException {
+    Path file = directory.resolve("design.yaml");
+    Files.writeString(file, "original");
+    var document = StudioDocument.open(file);
+    document.setText("café\n");
+    assertTrue(document.dirty());
+    assertEquals(StudioDocument.SaveResult.SAVED, document.save());
+    assertEquals("café\n", Files.readString(file));
+    assertFalse(document.dirty());
+    document.setText("other");
+    document.setText("café\n");
+    assertFalse(document.dirty());
+  }
+
+  @Test
+  void savePreservesPosixPermissions() throws IOException {
+    Path file = directory.resolve("design.yaml");
+    Files.writeString(file, "original");
+    var permissions = Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
+    Files.setPosixFilePermissions(file, permissions);
+    var document = StudioDocument.open(file);
+    document.setText("edit");
+    assertEquals(StudioDocument.SaveResult.SAVED, document.save());
+    assertEquals(permissions, Files.getPosixFilePermissions(file));
+  }
+
+  @Test
+  void externalChangeOrDeletionRequiresExplicitOverwrite() throws IOException {
+    Path file = directory.resolve("design.yaml");
+    Files.writeString(file, "original");
+    var document = StudioDocument.open(file);
+    document.setText("my edit");
+    Files.writeString(file, "external");
+    assertEquals(StudioDocument.SaveResult.CONFLICT, document.save());
+    assertEquals("external", Files.readString(file));
+    assertEquals("my edit", document.text());
+    assertTrue(document.dirty());
+    assertNoSaveTemporaryFiles();
+    Files.delete(file);
+    assertEquals(StudioDocument.SaveResult.CONFLICT, document.save());
+    assertNoSaveTemporaryFiles();
+    document.overwrite();
+    assertEquals("my edit", Files.readString(file));
+    assertFalse(document.dirty());
+  }
+
+  private void assertNoSaveTemporaryFiles() throws IOException {
+    try (var children = Files.list(directory)) {
+      assertFalse(children.anyMatch(path -> path.getFileName().toString().startsWith(".studio-")));
+    }
+  }
+
+  @Test
+  void reloadRequiresDiscardAndFailedReloadKeepsBuffer() throws IOException {
+    Path file = directory.resolve("design.yaml");
+    Files.writeString(file, "original");
+    var document = StudioDocument.open(file);
+    document.setText("my edit");
+    Files.writeString(file, "external");
+    assertEquals(StudioDocument.ReloadResult.DIRTY, document.reload());
+    assertEquals("my edit", document.text());
+    Files.write(file, new byte[] {(byte) 0xff});
+    assertThrows(IOException.class, document::discardAndReload);
+    assertEquals("my edit", document.text());
+    assertTrue(document.dirty());
+    Files.writeString(file, "external");
+    document.discardAndReload();
+    assertEquals("external", document.text());
+    assertFalse(document.dirty());
+  }
+
+  @Test
+  void stagedReloadChangesNothingUntilPublished() throws IOException {
+    Path file = directory.resolve("design.yaml");
+    Files.writeString(file, "original");
+    var document = StudioDocument.open(file);
+    document.setText("edit");
+    Files.writeString(file, "external");
+    var staged = document.readReload();
+    assertEquals("edit", document.text());
+    assertTrue(document.dirty());
+    assertEquals(StudioDocument.SaveResult.CONFLICT, document.save());
+    document.publishReload(staged);
+    assertEquals("external", document.text());
+    assertFalse(document.dirty());
+    document.setText("after reload");
+    assertEquals(StudioDocument.SaveResult.SAVED, document.save());
+  }
+
+  @Test
+  void conditionalAdoptionPreservesChangedAndDirtyDocuments() throws IOException {
+    Path file = directory.resolve("adopt.yaml");
+    Files.writeString(file, "original");
+    var document = StudioDocument.open(file);
+    var clean = document.adoptionBaseline();
+    Files.writeString(file, "formatted");
+    var staged = document.readReload();
+    document.setText("new edit");
+    assertFalse(document.adoptReload(clean, staged));
+    assertEquals("new edit", document.text());
+    assertEquals(StudioDocument.SaveResult.CONFLICT, document.save());
+    var dirty = document.adoptionBaseline();
+    assertFalse(document.adoptReload(dirty, staged));
+    document.setText("original");
+    assertTrue(document.adoptReload(clean, staged));
+    assertEquals("formatted", document.text());
+    assertFalse(document.dirty());
+  }
+
+  @Test
+  void conditionalAdoptionRejectsChangedBaselineAndForeignSnapshots() throws IOException {
+    Path first = directory.resolve("first-adopt.yaml");
+    Path second = directory.resolve("second-adopt.yaml");
+    Files.writeString(first, "original");
+    Files.writeString(second, "other");
+    var document = StudioDocument.open(first);
+    var other = StudioDocument.open(second);
+    var expected = document.adoptionBaseline();
+    Files.writeString(first, "formatted");
+    var staged = document.readReload();
+    assertThrows(IllegalArgumentException.class, () -> other.adoptReload(expected, staged));
+    document.setText("saved update");
+    document.overwrite();
+    assertFalse(document.adoptReload(expected, staged));
+    assertEquals("saved update", document.text());
+    assertFalse(document.dirty());
+    assertEquals("saved update", Files.readString(first));
+  }
+
+  @Test
+  void failedStagedReloadKeepsBufferAndBaseline() throws IOException {
+    Path file = directory.resolve("design.yaml");
+    Files.writeString(file, "original");
+    var document = StudioDocument.open(file);
+    document.setText("edit");
+    Files.write(file, new byte[] {(byte) 0xff});
+    assertThrows(IOException.class, document::readReload);
+    assertEquals("edit", document.text());
+    assertTrue(document.dirty());
+    assertEquals(StudioDocument.SaveResult.CONFLICT, document.save());
+    Files.delete(file);
+    assertThrows(IOException.class, document::readReload);
+    assertEquals("edit", document.text());
+    assertEquals(StudioDocument.SaveResult.CONFLICT, document.save());
+  }
+
+  @Test
+  void stagedReloadCannotBePublishedToAnotherDocument() throws IOException {
+    Path first = directory.resolve("first.yaml");
+    Path second = directory.resolve("second.yaml");
+    Files.writeString(first, "first");
+    Files.writeString(second, "second");
+    var source = StudioDocument.open(first);
+    var target = StudioDocument.open(second);
+    Files.writeString(first, "replacement");
+    var staged = source.readReload();
+    target.setText("edit");
+    assertThrows(IllegalArgumentException.class, () -> target.publishReload(staged));
+    assertEquals("edit", target.text());
+    assertEquals(StudioDocument.SaveResult.SAVED, target.save());
+    assertEquals("edit", Files.readString(second));
+  }
+
+  @Test
+  void replacedParentSymlinkCannotRedirectSaveOrReload() throws IOException {
+    Path site = Files.createDirectory(directory.resolve("site"));
+    Path parent = Files.createDirectory(site.resolve("designs"));
+    Path file = parent.resolve("site.ae");
+    Files.writeString(file, "original");
+    Path outside = Files.createDirectory(directory.resolve("outside"));
+    Path outsideFile = outside.resolve("site.ae");
+    Files.writeString(outsideFile, "original");
+    var document = StudioDocument.openInSite(site, Path.of("designs/site.ae"));
+    document.setText("my edit");
+    Files.move(parent, site.resolve("old-designs"));
+    Files.createSymbolicLink(parent, outside);
+    assertThrows(IOException.class, document::save);
+    assertThrows(IOException.class, document::overwrite);
+    assertThrows(IOException.class, document::discardAndReload);
+    assertEquals("original", Files.readString(outsideFile));
+    assertEquals("my edit", document.text());
+    assertTrue(document.dirty());
+  }
+
+  @Test
+  void aDesignFileThatIsNoLongerAPlainFileFailsTheSaveInsteadOfConflicting() throws IOException {
+    Path site = Files.createDirectory(directory.resolve("site"));
+    Path file = site.resolve("site.ae");
+    Files.writeString(file, "original");
+    Path elsewhere = directory.resolve("elsewhere.ae");
+    Files.writeString(elsewhere, "elsewhere");
+    var document = StudioDocument.openInSite(site, Path.of("site.ae"));
+    document.setText("my edit");
+
+    Files.delete(file);
+    Files.createDirectory(file);
+    assertThrows(StudioDocument.SiteFileFailure.class, document::save);
+    Files.delete(file);
+    Files.createSymbolicLink(file, elsewhere);
+    assertThrows(IOException.class, document::save);
+    assertEquals("elsewhere", Files.readString(elsewhere));
+    assertTrue(Files.isSymbolicLink(file));
+    assertTrue(document.dirty());
+
+    Files.delete(file);
+    assertEquals(StudioDocument.SaveResult.CONFLICT, document.save(), "a deleted file conflicts");
+    Files.writeString(file, "someone else");
+    assertEquals(StudioDocument.SaveResult.CONFLICT, document.save(), "other bytes conflict");
+    assertEquals("someone else", Files.readString(file));
+  }
+
+  @Test
+  void failedSaveKeepsBufferAndDirtyState() throws IOException {
+    Path file = directory.resolve("design.yaml");
+    Files.writeString(file, "original");
+    var document = StudioDocument.open(file);
+    document.setText("my edit");
+    Files.delete(file);
+    Files.delete(directory);
+    assertThrows(IOException.class, document::overwrite);
+    assertEquals("my edit", document.text());
+    assertTrue(document.dirty());
+
+    Files.createDirectory(directory);
+    Files.writeString(file, "external");
+    assertEquals(StudioDocument.SaveResult.CONFLICT, document.save());
+    assertEquals("my edit", document.text());
+    assertTrue(document.dirty());
+
+    Files.writeString(file, "original");
+    assertEquals(StudioDocument.SaveResult.SAVED, document.save());
+    assertEquals("my edit", Files.readString(file));
+    assertFalse(document.dirty());
+  }
+}

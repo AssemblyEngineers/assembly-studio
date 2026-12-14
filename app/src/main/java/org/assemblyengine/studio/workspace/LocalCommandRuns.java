@@ -1,0 +1,835 @@
+package org.assemblyengine.studio.workspace;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
+import org.assemblyengine.studio.cli.CheckEvents;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.RenderBatch;
+import org.assemblyengine.studio.cli.SiteCommandOwnership;
+import org.assemblyengine.studio.contracts.EngineFinding;
+import org.assemblyengine.studio.settings.SiteState;
+
+/** Session-only ownership of local command observations, independent of their dialogs. */
+public final class LocalCommandRuns {
+  interface BatchRun {
+    List<Invocation> invocations();
+
+    RenderBatch.Result run(Entry progress);
+
+    void cancel();
+  }
+
+  record TaskProgress(String title, String detail, long completed, long total, String unit) {
+    TaskProgress(String title, String detail) {
+      this(title, detail, 0, 0, "");
+    }
+  }
+
+  static boolean supportsBackground(String operation) {
+    return switch (operation) {
+      case "fetchWorld", "planGeneration", "renderAll" -> true;
+      default -> false;
+    };
+  }
+
+  static final int ACTIVE_LIMIT = 8;
+  static final int HISTORY_LIMIT = 100;
+  static final long TEXT_LIMIT = 16L * 1024 * 1024;
+  private final SiteCommandOwnership ownership;
+  private final int historyLimit;
+  private final long textLimit;
+
+  public LocalCommandRuns() {
+    this(new SiteCommandOwnership(), HISTORY_LIMIT, TEXT_LIMIT);
+  }
+
+  public LocalCommandRuns(SiteCommandOwnership ownership) {
+    this(ownership, HISTORY_LIMIT, TEXT_LIMIT);
+  }
+
+  LocalCommandRuns(int historyLimit, long textLimit) {
+    this(new SiteCommandOwnership(), historyLimit, textLimit);
+  }
+
+  LocalCommandRuns(SiteCommandOwnership ownership, int historyLimit, long textLimit) {
+    this.ownership = java.util.Objects.requireNonNull(ownership);
+    if (historyLimit < 1 || textLimit < 1)
+      throw new IllegalArgumentException("Limits must be positive");
+    this.historyLimit = historyLimit;
+    this.textLimit = textLimit;
+  }
+
+  private final List<Entry> entries = new ArrayList<>();
+  private final List<Runnable> historyListeners = new ArrayList<>();
+  private final Runnable ownershipChanged = this::notifyHistoryListeners;
+  private boolean quitting;
+  private long nextId;
+
+  public final class Entry {
+    final long id;
+    final String operation;
+    final Invocation invocation;
+    final List<Invocation> invocations;
+    private final long startedAt = System.nanoTime();
+    private LocalCommandPanel.Run command;
+    private BatchRun batch;
+    private final Supplier<String> preflight;
+    private RenderBatch.Result batchReport;
+    private final List<Runnable> listeners = new ArrayList<>();
+    private final List<Runnable> progressListeners = new ArrayList<>();
+    private TaskProgress progress;
+    private boolean backgrounded;
+    private long endedAt;
+    private CommandReport report;
+    private boolean running = true;
+    private boolean cancellation;
+    private boolean deadline;
+    private boolean launched;
+    private boolean reconciliationBlocked;
+    private boolean reconciling;
+    private SiteCommandOwnership.Lease reservedLease;
+    private SiteCommandOwnership.Claim reservedClaim;
+    private Path reservedCanonical;
+    private java.util.function.Function<
+            CommandReport, java.util.concurrent.CompletionStage<CommandReport>>
+        reconciliation;
+    private SiteState.Planned planConfirmation;
+
+    synchronized SiteState.Planned planConfirmation() {
+      return planConfirmation;
+    }
+
+    private Entry(String operation, Invocation invocation, LocalCommandPanel.Run command) {
+      this.id = ++nextId;
+      this.operation = operation;
+      this.invocation = invocation;
+      this.invocations = List.of(invocation);
+      this.progress = new TaskProgress(taskTitle(), "");
+      this.command = command;
+      this.preflight = null;
+    }
+
+    private Entry(
+        String operation,
+        List<Invocation> invocations,
+        BatchRun batch,
+        Supplier<String> preflight) {
+      this.id = ++nextId;
+      this.operation = operation;
+      this.invocations = List.copyOf(invocations);
+      this.invocation = this.invocations.get(0);
+      this.batch = batch;
+      this.preflight = preflight;
+      this.progress =
+          operation.equals("renderAll") && invocations.size() > 1
+              ? new TaskProgress(taskTitle(), "", 0, invocations.size(), "views")
+              : new TaskProgress(taskTitle(), "");
+    }
+
+    synchronized boolean running() {
+      return running;
+    }
+
+    synchronized boolean backgrounded() {
+      return backgrounded;
+    }
+
+    boolean retained() {
+      synchronized (LocalCommandRuns.this) {
+        return entries.contains(this);
+      }
+    }
+
+    boolean background() {
+      synchronized (this) {
+        if (!running || backgrounded || cancellation || !supportsBackground(operation))
+          return false;
+        // Only the previewed plan, render and read-only fetch commands may be detached.
+        if (operation.equals("planGeneration")) {
+          var arguments = invocation.arguments();
+          if (arguments.size() < 2
+              || !arguments.get(0).equals("--json")
+              || !arguments.get(1).equals("plan")) return false;
+        } else if (preflight == null) {
+          return false;
+        }
+        backgrounded = true;
+      }
+      notifyHistoryListeners();
+      return true;
+    }
+
+    String taskTitle() {
+      return switch (operation) {
+        case "fetchWorld" -> "Fetching world";
+        case "planGeneration" -> "Creating plan";
+        case "renderAll" -> invocations.size() == 1 ? "Rendering view" : "Rendering views";
+        default -> "Running command";
+      };
+    }
+
+    synchronized String cancelLabel() {
+      return launched ? "Stop" : "Cancel";
+    }
+
+    synchronized boolean launched() {
+      return launched;
+    }
+
+    synchronized TaskProgress progress() {
+      return progress;
+    }
+
+    void renderProgress(int completed, Invocation current) {
+      var detail = new StringBuilder();
+      if (completed > 0) {
+        detail.append(invocations.get(completed - 1).arguments().get(6)).append(" ready");
+      }
+      if (current != null) {
+        if (!detail.isEmpty()) detail.append(" · ");
+        detail.append(current.arguments().get(6)).append(" rendering");
+      }
+      setProgress(
+          invocations.size() == 1
+              ? new TaskProgress(taskTitle(), detail.toString())
+              : new TaskProgress(
+                  taskTitle(), detail.toString(), completed, invocations.size(), "views"));
+    }
+
+    void fetchProgress(boolean snapshot, long completed, long total) {
+      setProgress(
+          snapshot
+              ? new TaskProgress("Fetching world snapshot", "", completed, total, "tiles")
+              : new TaskProgress("Fetching block list", "World snapshot saved"));
+    }
+
+    private void setProgress(TaskProgress next) {
+      List<Runnable> callbacks;
+      synchronized (this) {
+        if (!running || next.equals(progress)) return;
+        progress = next;
+        callbacks = List.copyOf(progressListeners);
+      }
+      notifyListeners(callbacks);
+    }
+
+    synchronized void subscribeProgress(Runnable listener) {
+      progressListeners.add(listener);
+    }
+
+    synchronized void unsubscribeProgress(Runnable listener) {
+      progressListeners.remove(listener);
+    }
+
+    synchronized long elapsedNanos() {
+      return (running ? System.nanoTime() : endedAt) - startedAt;
+    }
+
+    synchronized boolean succeeded() {
+      if (running || cancellation || releaseBlocked()) return false;
+      if (batchReport != null)
+        return batchReport.children().stream()
+            .allMatch(child -> child.status() == RenderBatch.Status.RENDERED);
+      if (report == null) return false;
+      return switch (report.observation()) {
+        case CommandReport.Plan plan -> plan.result() instanceof PlanEvents.Finished;
+        case CommandReport.DryRun ignored -> true;
+        case CommandReport.Check check ->
+            check.result() instanceof CheckEvents.Landed
+                || check.result() instanceof CheckEvents.Differs;
+        case null, default -> false;
+      };
+    }
+
+    synchronized boolean dryRunCanRetry() {
+      return !cancellation
+          && !releaseBlocked()
+          && report != null
+          && report.observation() instanceof CommandReport.DryRunFailure;
+    }
+
+    synchronized boolean planNeedsSolve() {
+      return report != null
+          && report.observation() instanceof CommandReport.Plan plan
+          && plan.result() instanceof PlanEvents.Refused refused
+          && refused.needsSolve();
+    }
+
+    synchronized boolean renderFailure() {
+      return operation.equals("renderAll")
+          && !running
+          && !releaseBlocked()
+          && !cancellation
+          && !succeeded();
+    }
+
+    synchronized CommandReport renderFailureReport() {
+      if (!renderFailure()) return null;
+      if (report != null) return report;
+      if (batchReport != null) {
+        for (var child : batchReport.children()) {
+          if (child.status() != RenderBatch.Status.RENDERED && child.report() != null)
+            return child.report();
+        }
+      }
+      return null;
+    }
+
+    List<EngineFinding> renderFindings() {
+      var failure = renderFailureReport();
+      return failure != null && failure.observation() instanceof CommandReport.Render render
+          ? render.findings()
+          : List.of();
+    }
+
+    synchronized String resultActionLabel() {
+      if (running || releaseBlocked()) return null;
+      if (operation.equals("planGeneration")
+          && report != null
+          && report.observation() instanceof CommandReport.Plan plan) {
+        if (plan.result() instanceof PlanEvents.Finished) return "Show plan";
+        if (plan.result() instanceof PlanEvents.Refused refused
+            && refused.needsSolve()
+            && !refused.solveElements().isEmpty()) return "Solve";
+      }
+      if (operation.equals("renderAll")) {
+        if (!renderFindings().isEmpty()) return "Show findings";
+        if (batchReport != null
+            && batchReport.children().stream()
+                .anyMatch(child -> child.status() == RenderBatch.Status.RENDERED)) {
+          return "Show renders";
+        }
+      }
+      return null;
+    }
+
+    synchronized boolean releaseBlocked() {
+      return running
+          || reconciliationBlocked
+          || (report != null && report.lifecycle().releaseBlocked())
+          || (batchReport != null && batchReport.releaseBlocked());
+    }
+
+    synchronized boolean reconciliationBlocked() {
+      return reconciliationBlocked;
+    }
+
+    synchronized boolean reconciling() {
+      return reconciling;
+    }
+
+    synchronized boolean cancellationRequested() {
+      return cancellation;
+    }
+
+    synchronized boolean deadlineReached() {
+      return deadline;
+    }
+
+    synchronized CommandReport report() {
+      return report;
+    }
+
+    synchronized RenderBatch.Result batchReport() {
+      return batchReport;
+    }
+
+    String preview() {
+      return invocations.stream()
+          .map(Invocation::preview)
+          .collect(java.util.stream.Collectors.joining("\n\n"));
+    }
+
+    synchronized String resultText() {
+      var text = new StringBuilder();
+      if (report != null) appendReport(text, report);
+      if (batchReport != null) {
+        if (batchReport.cancelled()) text.append("Cancellation was requested.\n");
+        if (batchReport.evidenceTruncated()) text.append("Some command output is not shown.\n");
+        for (var child : batchReport.children()) {
+          text.append("\nCommand\n")
+              .append(child.invocation().preview())
+              .append("\n\nStatus: ")
+              .append(
+                  switch (child.status()) {
+                    case RENDERED -> operation.equals("fetchWorld") ? "Fetched" : "Rendered";
+                    case STOPPED -> "Stopped";
+                    case NOT_STARTED -> "Not started";
+                  })
+              .append("\n");
+          if (child.report() != null) appendReport(text, child.report());
+        }
+      }
+      return text.toString();
+    }
+
+    private void appendReport(StringBuilder text, CommandReport value) {
+      text.append(value.summary())
+          .append("\n\nStandard output\n")
+          .append(value.stdout())
+          .append("\n\nStandard error\n")
+          .append(value.stderr())
+          .append("\n");
+    }
+
+    private long retainedText() {
+      long size =
+          report == null ? 0 : (preflight == null ? reportSize(report) : reportBytes(report));
+      if (preflight != null) {
+        size += preview().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        if (batchReport != null)
+          for (var child : batchReport.children())
+            if (child.report() != null) size += reportBytes(child.report());
+      }
+      return size;
+    }
+
+    synchronized void subscribe(Runnable listener) {
+      listeners.add(listener);
+    }
+
+    synchronized void unsubscribe(Runnable listener) {
+      listeners.remove(listener);
+    }
+
+    void cancel(boolean timedOut) {
+      LocalCommandPanel.Run current;
+      BatchRun currentBatch;
+      List<Runnable> callbacks;
+      synchronized (this) {
+        if (!running) return;
+        boolean newDeadline = timedOut && !deadline;
+        if (timedOut) deadline = true;
+        if (cancellation && !newDeadline) return;
+        current = !cancellation && launched && !reconciling ? command : null;
+        currentBatch = !cancellation && launched ? batch : null;
+        cancellation = true;
+        callbacks = List.copyOf(listeners);
+      }
+      notifyListeners(callbacks);
+      if (backgrounded()) notifyHistoryListeners();
+      if (current != null) Thread.startVirtualThread(current::cancel);
+      if (currentBatch != null) currentBatch.cancel();
+    }
+
+    private void notifyListeners(List<Runnable> callbacks) {
+      for (Runnable listener : callbacks) {
+        try {
+          listener.run();
+        } catch (RuntimeException ignored) {
+          /* One observer cannot stop retention. */
+        }
+      }
+    }
+
+    private void execute(int timeoutMillis) {
+      java.util.concurrent.ScheduledExecutorService timer = null;
+      java.util.concurrent.ScheduledFuture<?> alarm = null;
+      notifyHistoryListeners();
+      CommandReport value = null;
+      RenderBatch.Result batchValue = null;
+      SiteCommandOwnership.Lease lease = null;
+      boolean pending = reservedLease == null;
+      boolean started = false;
+      String plannedDesign = null;
+      try {
+        timer = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().factory());
+        alarm = timer.schedule(() -> cancel(true), timeoutMillis, TimeUnit.MILLISECONDS);
+        Path canonical = ownership.resolve(invocation.directory());
+        if (reservedLease == null) {
+          lease = ownership.acquire(canonical);
+          ownership.end();
+          pending = false;
+          if (lease == null)
+            throw new java.io.IOException(
+                "Another command is using this site. Wait for it to finish.");
+        } else if (!canonical.equals(reservedCanonical)
+            || !ownership.owns(reservedLease, reservedCanonical)) {
+          throw new java.io.IOException(
+              "Formatting can no longer start. Review the command again.");
+        }
+        if (!canonical.equals(ownership.resolve(invocation.directory())))
+          throw new java.io.IOException("Site location changed.");
+        if (preflight != null) {
+          synchronized (this) {
+            if (cancellation)
+              throw new java.io.IOException("Cancellation was requested before command start.");
+          }
+          String refusal = preflight.get();
+          if (refusal != null) throw new java.io.IOException(refusal);
+        }
+        boolean cancelledBeforeStart;
+        synchronized (this) {
+          cancelledBeforeStart = cancellation;
+          if (!cancelledBeforeStart) {
+            launched = true;
+            started = true;
+          }
+        }
+        if (!cancelledBeforeStart) notifyHistoryListeners();
+        if (cancelledBeforeStart)
+          value = new CommandReport("Cancellation was requested before command start.", "", "");
+        else if (batch != null) {
+          batchValue = java.util.Objects.requireNonNull(batch.run(this));
+          if (!batchValue.children().stream()
+              .map(RenderBatch.Child::invocation)
+              .toList()
+              .equals(invocations)) {
+            batchValue = null;
+            throw new IllegalStateException("Batch result does not match previewed commands.");
+          }
+        } else {
+          if (operation.equals("planGeneration")) {
+            try {
+              plannedDesign = DesignFingerprint.read(invocation.directory());
+            } catch (java.io.IOException | SecurityException unreadable) {
+              // The engine still reports its own input error; Studio cannot confirm this design.
+            }
+          }
+          value = command.run(invocation);
+          if (value == null) throw new IllegalStateException("Missing command report");
+        }
+      } catch (java.io.IOException | SecurityException e) {
+        value =
+            new CommandReport(
+                started
+                    ? "Studio could not collect the command result: " + e
+                    : "Command was not started: " + e.getMessage(),
+                "",
+                "",
+                started ? ProcessRunner.Lifecycle.unknown() : ProcessRunner.Lifecycle.notLaunched(),
+                null,
+                started
+                    ? "Studio could not read the command result."
+                    : "The command did not start.");
+      } catch (Throwable e) {
+        value =
+            new CommandReport(
+                started
+                    ? "Studio could not collect the command result; local effects are uncertain. "
+                        + "Inspect local files before retrying. "
+                        + e
+                    : "Command was not started: " + e,
+                "",
+                "",
+                started ? ProcessRunner.Lifecycle.unknown() : ProcessRunner.Lifecycle.notLaunched(),
+                null,
+                started
+                    ? "Studio could not read the command result. Some files may already have changed."
+                    : "The command did not start.");
+      } finally {
+        if (pending) ownership.end();
+        if (alarm != null) alarm.cancel(false);
+        if (timer != null) timer.shutdownNow();
+      }
+      SiteState.Planned confirmed = null;
+      if (plannedDesign != null
+          && !cancellationRequested()
+          && !deadlineReached()
+          && value != null
+          && !value.lifecycle().releaseBlocked()
+          && value.observation() instanceof CommandReport.Plan plan
+          && plan.result() instanceof org.assemblyengine.studio.cli.PlanEvents.Finished finished) {
+        try {
+          if (plannedDesign.equals(DesignFingerprint.read(invocation.directory())))
+            confirmed =
+                new SiteState.Planned(
+                    finished.planId(),
+                    plannedDesign,
+                    System.currentTimeMillis(),
+                    namedFile(invocation.arguments(), "--snapshot"),
+                    namedFile(invocation.arguments(), "--registry"));
+        } catch (java.io.IOException | SecurityException unreadable) {
+          // A changed or unreadable design cannot be confirmed as the design the engine planned.
+        }
+      }
+      if (reconciliation != null) {
+        var observed = value;
+        List<Runnable> callbacks;
+        synchronized (this) {
+          reconciling = true;
+          callbacks = List.copyOf(listeners);
+        }
+        notifyListeners(callbacks);
+        try {
+          value =
+              java.util.Objects.requireNonNull(
+                  reconciliation.apply(observed).toCompletableFuture().join());
+          if (!value.lifecycle().equals(observed.lifecycle())
+              || !value.stdout().equals(observed.stdout())
+              || !value.stderr().equals(observed.stderr()))
+            throw new IllegalStateException("Updating editors changed the saved command result.");
+          if (!value.lifecycle().releaseBlocked()) reservedClaim.release();
+        } catch (Throwable failure) {
+          synchronized (this) {
+            reconciliationBlocked = true;
+          }
+          value =
+              new CommandReport(
+                  observed.summary()
+                      + "\nOpen editors could not be updated. This site stays blocked: "
+                      + failure,
+                  observed.stdout(),
+                  observed.stderr(),
+                  observed.lifecycle());
+        }
+      }
+      if (preflight != null && batchValue == null && !started) {
+        batchValue =
+            new RenderBatch.Result(
+                invocations.stream()
+                    .map(i -> new RenderBatch.Child(i, RenderBatch.Status.NOT_STARTED, null))
+                    .toList(),
+                cancellationRequested(),
+                false);
+      }
+      if (lease != null
+          && (value == null || !value.lifecycle().releaseBlocked())
+          && (batchValue == null || !batchValue.releaseBlocked())) lease.release();
+      List<Runnable> callbacks;
+      synchronized (this) {
+        report = value;
+        planConfirmation = confirmed;
+        batchReport = batchValue;
+        reconciling = false;
+        command = null;
+        batch = null;
+        endedAt = System.nanoTime();
+        running = false;
+        callbacks = List.copyOf(listeners);
+      }
+      List<Runnable> historyCallbacks;
+      synchronized (LocalCommandRuns.this) {
+        trim();
+        historyCallbacks = List.copyOf(historyListeners);
+      }
+      notifyListeners(callbacks);
+      notifyListeners(historyCallbacks);
+    }
+  }
+
+  synchronized Entry submit(
+      String operation, Invocation invocation, LocalCommandPanel.Run command, int timeoutMillis) {
+    java.util.Objects.requireNonNull(operation);
+    java.util.Objects.requireNonNull(invocation);
+    java.util.Objects.requireNonNull(command);
+    return submitEntry(new Entry(operation, invocation, command), timeoutMillis);
+  }
+
+  synchronized Entry submitReserved(
+      String operation,
+      Invocation invocation,
+      LocalCommandPanel.Run command,
+      int timeoutMillis,
+      Path canonical,
+      SiteCommandOwnership.Lease lease,
+      java.util.function.Function<
+              CommandReport, java.util.concurrent.CompletionStage<CommandReport>>
+          reconciliation) {
+    java.util.Objects.requireNonNull(operation);
+    java.util.Objects.requireNonNull(invocation);
+    java.util.Objects.requireNonNull(command);
+    java.util.Objects.requireNonNull(canonical);
+    java.util.Objects.requireNonNull(reconciliation);
+    if (!ownership.owns(lease, canonical))
+      throw new IllegalArgumentException("The reservation must own this site.");
+    var entry = new Entry(operation, invocation, command);
+    entry.reservedCanonical = canonical;
+    entry.reservedLease = lease;
+    entry.reconciliation = reconciliation;
+    entry.reservedClaim = ownership.claim(lease, canonical);
+    try {
+      return submitEntry(entry, timeoutMillis);
+    } catch (RuntimeException | Error failure) {
+      entry.reservedClaim.restore();
+      throw failure;
+    }
+  }
+
+  synchronized Entry submitBatch(
+      String operation,
+      List<Invocation> invocations,
+      BatchRun batch,
+      int timeoutMillis,
+      Supplier<String> preflight) {
+    java.util.Objects.requireNonNull(operation);
+    java.util.Objects.requireNonNull(batch);
+    java.util.Objects.requireNonNull(preflight);
+    var frozen = List.copyOf(invocations);
+    if (operation.equals("fetchWorld")) org.assemblyengine.studio.cli.FetchWorld.validate(frozen);
+    else new RenderBatch(frozen);
+    if (!frozen.equals(batch.invocations()))
+      throw new IllegalArgumentException("Batch does not match previewed commands.");
+    return submitEntry(new Entry(operation, frozen, batch, preflight), timeoutMillis);
+  }
+
+  private Entry submitEntry(Entry entry, int timeoutMillis) {
+    if (timeoutMillis < 1) throw new IllegalArgumentException("Deadline must be positive.");
+    if (quitting) throw new IllegalStateException("Studio is preparing to quit.");
+    Path site = entry.invocation.directory().toAbsolutePath().normalize();
+    if (entries.stream()
+        .anyMatch(e ->
+            e.releaseBlocked()
+                && e.invocation.directory().toAbsolutePath().normalize().equals(site)))
+      throw new IllegalStateException(
+          "A command may still be running for this site. Check and stop it and its child processes before trying again. Its output does not prove what changed in the world.");
+    if (entries.stream().filter(Entry::releaseBlocked).count() >= ACTIVE_LIMIT)
+      throw new IllegalStateException(
+          "Eight commands are running or may still be running. Check and stop them before starting another.");
+    if (entry.reservedLease == null) ownership.begin();
+    entries.add(entry);
+    try {
+      Thread.ofVirtual().name("studio-local-command").start(() -> entry.execute(timeoutMillis));
+    } catch (RuntimeException | Error e) {
+      entries.remove(entry);
+      if (entry.reservedLease == null) ownership.end();
+      throw e;
+    }
+    return entry;
+  }
+
+  synchronized boolean blocked(Path site) {
+    Path normalized = site.toAbsolutePath().normalize();
+    return ownership.blocked(normalized)
+        || entries.stream()
+            .anyMatch(e ->
+                e.releaseBlocked()
+                    && e.invocation.directory().toAbsolutePath().normalize().equals(normalized));
+  }
+
+  private void notifyHistoryListeners() {
+    List<Runnable> callbacks;
+    synchronized (this) {
+      callbacks = List.copyOf(historyListeners);
+    }
+    for (var callback : callbacks) {
+      try {
+        callback.run();
+      } catch (RuntimeException ignored) {
+        /* One observer cannot stop ownership. */
+      }
+    }
+  }
+
+  synchronized List<Entry> history(Path site, String operation) {
+    Path normalized = site.toAbsolutePath().normalize();
+    return entries.stream()
+        .filter(e ->
+            e.operation.equals(operation)
+                && e.invocation.directory().toAbsolutePath().normalize().equals(normalized))
+        .toList();
+  }
+
+  synchronized List<Entry> backgroundRuns(Path site) {
+    Path normalized = site.toAbsolutePath().normalize();
+    return entries.reversed().stream()
+        .filter(e -> e.invocation.directory().equals(normalized) && e.backgrounded())
+        .toList();
+  }
+
+  synchronized Entry backgroundTask(Path normalizedSite) {
+    for (int i = entries.size() - 1; i >= 0; i--) {
+      var entry = entries.get(i);
+      if (entry.invocation.directory().equals(normalizedSite)
+          && entry.backgrounded()
+          && entry.running()) return entry;
+    }
+    return null;
+  }
+
+  synchronized void subscribeHistory(Runnable listener) {
+    if (historyListeners.isEmpty()) ownership.subscribe(ownershipChanged);
+    historyListeners.add(listener);
+  }
+
+  synchronized void unsubscribeHistory(Runnable listener) {
+    if (historyListeners.remove(listener) && historyListeners.isEmpty())
+      ownership.unsubscribe(ownershipChanged);
+  }
+
+  synchronized int historyListenerCount() {
+    return historyListeners.size();
+  }
+
+  public synchronized boolean prepareQuit() {
+    if (quitting || active() || !ownership.prepareQuit()) return false;
+    quitting = true;
+    return true;
+  }
+
+  public synchronized void resumeAfterQuit() {
+    quitting = false;
+    ownership.resumeAfterQuit();
+  }
+
+  public synchronized boolean active() {
+    return entries.stream().anyMatch(Entry::releaseBlocked);
+  }
+
+  private boolean trim() {
+    boolean evicted = false;
+    while (entries.stream().filter(e -> !e.releaseBlocked()).count() > historyLimit
+        || entries.stream().filter(e -> !e.releaseBlocked()).mapToLong(Entry::retainedText).sum()
+            > textLimit) {
+      var oldest = entries.stream().filter(e -> !e.releaseBlocked()).findFirst().orElseThrow();
+      entries.remove(oldest);
+      evicted = true;
+    }
+    return evicted;
+  }
+
+  /// The stored file a plan command names after an option, when it names it by all 64 digits. A
+  /// shorter selector is left out: only the engine knows which file it chose.
+  private static String namedFile(List<String> arguments, String option) {
+    int at = arguments.indexOf(option);
+    if (at < 0 || at + 1 >= arguments.size()) return null;
+    String value = arguments.get(at + 1);
+    return value.matches("[0-9a-f]{64}") ? value : null;
+  }
+
+  private static long reportSize(CommandReport report) {
+    return (long) report.summary().length()
+        + report.stdout().length()
+        + report.stderr().length()
+        + observationSize(report);
+  }
+
+  private static long observationSize(CommandReport report) {
+    if (report.observation() == null) return 0;
+    long count =
+        switch (report.observation()) {
+          case CommandReport.Plan p ->
+              switch (p.result()) {
+                case org.assemblyengine.studio.cli.PlanEvents.Finished f -> f.findings().size();
+                case org.assemblyengine.studio.cli.PlanEvents.Refused f -> f.findings().size();
+                default -> 0;
+              };
+          case CommandReport.Check c ->
+              switch (c.result()) {
+                case org.assemblyengine.studio.cli.CheckEvents.NotChecked f -> f.findings().size();
+                default -> 0;
+              };
+          case CommandReport.Render render -> render.findings().size();
+          case CommandReport.Fetch ignored -> 0;
+          case CommandReport.DryRun ignored -> 0;
+          case CommandReport.DryRunFailure ignored -> 0;
+          case CommandReport.Stopped ignored -> 0;
+        };
+    // Include duplicated strings and conservative per-finding object overhead.
+    return 2L * report.stdout().length() + 256L * count;
+  }
+
+  private static long reportBytes(CommandReport report) {
+    return (long) report.summary().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+        + report.stdout().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+        + report.stderr().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+        + observationSize(report);
+  }
+}

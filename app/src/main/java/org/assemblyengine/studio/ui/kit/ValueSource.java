@@ -1,0 +1,109 @@
+package org.assemblyengine.studio.ui.kit;
+
+import java.awt.CardLayout;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.StudioPanel;
+
+/// The site, local or mixed origin shown beside a field. Reset requests removal of the local value.
+public final class ValueSource extends StudioPanel {
+  public enum Source {
+    SITE,
+    HERE,
+    MIXED
+  }
+
+  private final CardLayout cards = new CardLayout();
+  private final JLabel site = StudioTheme.fg(new JLabel("Site"), "text-secondary");
+  private final JLabel mixed = StudioTheme.fg(new JLabel("Mixed"), "text-secondary");
+  private final JButton reset =
+      Buttons.quiet(Icons.get("reload"), "Reset to site value", Buttons.Height.COMPACT);
+  private final JComponent field;
+  private Source source;
+  private Source beforeEdit;
+
+  public ValueSource(JComponent field, Source source, Runnable resetAction) {
+    this.field = field;
+    setLayout(cards);
+    setOpaque(false);
+    site.setFont(StudioTheme.font("ui-small"));
+    site.setIcon(Icons.get("link", StudioTheme.px("icon-sm"), "text-secondary"));
+    site.setIconTextGap(StudioTheme.px("space-4"));
+    mixed.setFont(StudioTheme.font("ui-small"));
+    reset.getAccessibleContext().setAccessibleName("Reset to site value");
+    reset.setFocusable(true);
+    reset.setActionCommand("inspector.resetToSite");
+    reset.setToolTipText("Reset to site value");
+    reset.addActionListener(e -> resetAction.run());
+    add(site, Source.SITE.name());
+    add(reset, Source.HERE.name());
+    add(mixed, Source.MIXED.name());
+    if (field instanceof NumberField number) {
+      number.addPropertyChangeListener(
+          "kit.edit",
+          e -> {
+            if (this.source != Source.HERE) {
+              beforeEdit = this.source;
+              showSource(Source.HERE);
+            }
+          });
+      number.addPropertyChangeListener(
+          "kit.restore",
+          e -> {
+            if (beforeEdit != null) showSource(beforeEdit);
+            beforeEdit = null;
+          });
+      number.addPropertyChangeListener("kit.accepted", e -> beforeEdit = null);
+    } else if (field instanceof DescribedMenu<?> || field instanceof SegmentedChoice<?>) {
+      field.addPropertyChangeListener("kit.edit", e -> showSource(Source.HERE));
+    }
+    setSource(source);
+  }
+
+  public void setSiteValueDescription(String value) {
+    String text =
+        value == null || value.isEmpty() ? "Reset to site value" : "Reset to site value " + value;
+    reset.setToolTipText(text);
+    reset.getAccessibleContext().setAccessibleName(text);
+  }
+
+  public void setResetEnabled(boolean enabled) {
+    reset.setEnabled(enabled);
+  }
+
+  public Source source() {
+    return source;
+  }
+
+  public void setSource(Source source) {
+    beforeEdit = null;
+    showSource(source);
+  }
+
+  private void showSource(Source source) {
+    this.source = source;
+    cards.show(this, source.name());
+    String description =
+        switch (source) {
+          case SITE -> "Inherited from site settings.";
+          case HERE -> "Set here.";
+          case MIXED -> "Mixed sources.";
+        };
+    if (field instanceof NumberField number) {
+      number.setSourceDescription(description);
+      number.setInherited(source == Source.SITE);
+    } else if (field instanceof DescribedMenu<?> menu) {
+      menu.setSourceDescription(description);
+      menu.setInherited(source == Source.SITE);
+    } else if (field instanceof SegmentedChoice<?> choice) {
+      choice.getAccessibleContext().setAccessibleDescription(description);
+      choice.setInherited(source == Source.SITE);
+    } else {
+      field.getAccessibleContext().setAccessibleDescription(description);
+    }
+  }
+}

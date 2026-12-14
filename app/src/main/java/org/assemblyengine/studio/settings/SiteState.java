@@ -1,0 +1,512 @@
+package org.assemblyengine.studio.settings;
+
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/// What Studio remembers about one site between windows: the servers file and the server it was
+/// made from or last ran a command with, the region last fetched or chosen, where the 3D view
+/// looked from, which layers were shown, which files were open and where the window was.
+///
+/// It is a value, kept by [SiteStateStore] outside the site. Every part may be absent, because a
+/// site that has never been opened has none of it, and a part the store could not read is absent
+/// the same way. Nothing here is a credential or reaches a world.
+///
+/// @param serversFile the absolute path of the servers file the site was made from or last ran a
+///   command with, never anything the file holds, or null
+/// @param server the name of the server entry the site is listed under, never its key, or null
+/// @param serverFacts what the entry said the server was when the site last used it, so a file
+///   replaced at the same path is noticed, or null when that is not known
+/// @param region the region last fetched or chosen, or null
+/// @param regions regions the user saved under a name, in the order they were saved
+/// @param view the 3D view's camera and display options, or null when it was never saved
+/// @param layers which layers of the 3D view are shown
+/// @param tabs the open editor tabs
+/// @param planned the last plan Studio confirmed against the saved design contents
+/// @param window where the site's window was, or null when it was never saved
+/// @param dates when Studio confirmed a plan or first saw a receipt, by the plan or receipt id. The
+///   run history those come from lasts only while Studio runs, and a file's own time moves when the
+///   engine writes it again, as a roll back does to the receipt it undoes.
+public record SiteState(
+    Path serversFile,
+    String server,
+    ServerFacts serverFacts,
+    Region region,
+    Map<String, Region> regions,
+    View view,
+    Layers layers,
+    Tabs tabs,
+    Planned planned,
+    Window window,
+    Map<String, Dated> dates) {
+  /// The most regions kept under a name.
+  public static final int MAX_REGIONS = 100;
+
+  /// The most editor tabs kept.
+  public static final int MAX_TABS = 64;
+
+  /// The most dates kept, the newest.
+  public static final int MAX_DATES = 500;
+
+  /// What a remembered date measures, in the words the interface gives it.
+  public enum DateSource {
+    CONFIRMED("Confirmed"),
+    SEEN("Seen by Studio");
+
+    public final String label;
+
+    DateSource(String label) {
+      this.label = label;
+    }
+  }
+
+  /// A moment Studio recorded for a plan or a receipt.
+  ///
+  /// @param at milliseconds since the epoch
+  /// @param receipt for a receipt, its plan and kind as `<plan> <kind>`, so a receipt number the
+  ///   engine gives again, after the store was replaced, does not take the old date; empty for a
+  ///   plan, whose id names its content
+  /// @param inPlace for a plan Studio confirmed, whether the engine said, in the run that made it,
+  ///   that every cell of its elements already held its block in the world snapshot. That run's
+  ///   findings last only while Studio runs, and without this a plan read "In the world" before a
+  ///   restart and "No cells" after it.
+  public record Dated(long at, DateSource source, String receipt, boolean inPlace) {
+    public Dated {
+      if (at < 0 || source == null || receipt == null)
+        throw new IllegalArgumentException("Invalid date");
+    }
+
+    public Dated(long at, DateSource source, String receipt) {
+      this(at, source, receipt, false);
+    }
+  }
+
+  public SiteState(
+      Path serversFile,
+      String server,
+      ServerFacts serverFacts,
+      Region region,
+      Map<String, Region> regions,
+      View view,
+      Layers layers,
+      Tabs tabs,
+      Planned planned,
+      Window window) {
+    this(
+        serversFile,
+        server,
+        serverFacts,
+        region,
+        regions,
+        view,
+        layers,
+        tabs,
+        planned,
+        window,
+        Map.of());
+  }
+
+  public SiteState {
+    if (serversFile != null && !serversFile.isAbsolute()) {
+      throw new IllegalArgumentException("a remembered servers file has an absolute path");
+    }
+    // Facts belong to a named server. Without the name they describe nothing.
+    if (server == null) serverFacts = null;
+    regions = Collections.unmodifiableMap(new LinkedHashMap<>(regions));
+    layers = layers == null ? Layers.ALL : layers;
+    tabs = tabs == null ? Tabs.NONE : tabs;
+    dates = newest(dates == null ? Map.of() : dates);
+  }
+
+  private static Map<String, Dated> newest(Map<String, Dated> dates) {
+    var kept = new LinkedHashMap<String, Dated>();
+    dates.entrySet().stream()
+        .sorted(
+            java.util.Comparator.comparingLong(
+                    (Map.Entry<String, Dated> entry) -> entry.getValue().at())
+                .reversed()
+                .thenComparing(Map.Entry::getKey))
+        .limit(MAX_DATES)
+        .forEach(entry -> kept.put(entry.getKey(), entry.getValue()));
+    return Collections.unmodifiableMap(kept);
+  }
+
+  public SiteState withDates(Map<String, Dated> recorded) {
+    return new SiteState(
+        serversFile,
+        server,
+        serverFacts,
+        region,
+        regions,
+        view,
+        layers,
+        tabs,
+        planned,
+        window,
+        recorded);
+  }
+
+  /// The state of a site Studio knows nothing about.
+  public static SiteState empty() {
+    return new SiteState(null, null, null, null, Map.of(), null, Layers.ALL, Tabs.NONE, null, null);
+  }
+
+  /// A successful plan run can return an existing content-addressed plan without changing its date.
+  ///
+  /// The engine leaves such a plan's files as they are, so its manifest keeps naming the snapshot
+  /// of the first run. The confirmation therefore keeps what this run was given.
+  ///
+  /// @param snapshot the world snapshot the run named, as the 64 digits of its file, or null when
+  ///   the run named it another way or an older Studio saved the confirmation
+  /// @param registry the block list the run named, in the same form, or null
+  public record Planned(
+      String planId, String designFingerprint, long createdAt, String snapshot, String registry) {
+    public Planned {
+      if (planId == null
+          || !planId.matches("p-[0-9a-f]{16}")
+          || designFingerprint == null
+          || !designFingerprint.matches("[0-9a-f]{64}")
+          || createdAt < 0
+          || snapshot != null && !snapshot.matches("[0-9a-f]{64}")
+          || registry != null && !registry.matches("[0-9a-f]{64}"))
+        throw new IllegalArgumentException("Invalid plan confirmation");
+    }
+
+    public Planned(String planId, String designFingerprint, long createdAt) {
+      this(planId, designFingerprint, createdAt, null, null);
+    }
+  }
+
+  /// A box of chunks in one dimension, as `ae fetch` takes it.
+  ///
+  /// @param dimension the dimension's name, such as `minecraft:overworld`
+  /// @param chunkX the chunk x of the box's corner
+  /// @param chunkZ the chunk z of the box's corner
+  /// @param countX how many chunks the box spans along x, at least one
+  /// @param countZ how many chunks the box spans along z, at least one
+  public record Region(String dimension, int chunkX, int chunkZ, int countX, int countZ) {
+    public Region {
+      if (dimension == null || dimension.isBlank()) {
+        throw new IllegalArgumentException("a region is in a dimension");
+      }
+      if (countX < 1 || countZ < 1) {
+        throw new IllegalArgumentException("a region spans at least one chunk each way");
+      }
+    }
+  }
+
+  /// Where the 3D view looks from.
+  ///
+  /// @param x the x of the point the camera looks at
+  /// @param y the y of the point the camera looks at
+  /// @param z the z of the point the camera looks at
+  /// @param yaw the turn around the vertical axis, in radians
+  /// @param pitch the angle above the horizon, in radians
+  /// @param distance how far the camera is from the point it looks at
+  public record Camera(double x, double y, double z, double yaw, double pitch, double distance) {
+    public Camera {
+      for (var number : new double[] {x, y, z, yaw, pitch, distance}) {
+        if (!Double.isFinite(number)) {
+          throw new IllegalArgumentException("a camera is made of finite numbers");
+        }
+      }
+    }
+  }
+
+  /// The workspace's views and design selection.
+  ///
+  /// @param camera where the view looks from, or null until the scene has framed or the user moved
+  ///   it
+  /// @param framingGeneration the framing rules used when the camera was saved, or null for an
+  ///   unversioned camera
+  /// @param mode the view's mode by name, such as `SCENE` or `PLAN`
+  /// @param seeThrough whether terrain near the target is drawn translucent
+  /// @param cutHeight the highest block level drawn, or null when nothing is cut
+  /// @param top the Top layer and its frame
+  /// @param side the Side section and its frame
+  /// @param selection the current element and address, independent of the source caret
+  public record View(
+      Camera camera,
+      Integer framingGeneration,
+      String mode,
+      boolean seeThrough,
+      Integer cutHeight,
+      Slice top,
+      Slice side,
+      Selection selection) {
+    /// Design-first, surface-height framing. Earlier automatic poses must not pin a new window.
+    public static final int FRAMING_GENERATION = 2;
+
+    public View {
+      if (camera == null) framingGeneration = null;
+      if (mode == null || mode.isBlank()) {
+        throw new IllegalArgumentException("a view has a mode");
+      }
+    }
+  }
+
+  /// A remembered layer or section and the last frame the builder looked through.
+  public record Slice(int at, SliceFrame frame) {}
+
+  public record SliceFrame(
+      long minX,
+      long maxX,
+      long minY,
+      long maxY,
+      long minZ,
+      long maxZ,
+      boolean centered,
+      double zoom,
+      double panX,
+      double panY,
+      int bottomInset) {
+    public SliceFrame {
+      if (minX > maxX
+          || minY > maxY
+          || minZ > maxZ
+          || bottomInset < 0
+          || !Double.isFinite(zoom)
+          || zoom <= 0
+          || !Double.isFinite(panX)
+          || !Double.isFinite(panY)) throw new IllegalArgumentException("Invalid slice frame");
+    }
+  }
+
+  /// The element is identified with its file so similarly named declarations stay distinct.
+  public record Selection(String file, String element, String member, int row, String field) {
+    public Selection {
+      if (!OpenTab.relative(file)
+          || element == null
+          || element.isBlank()
+          || row < -1
+          || member == null && (row != -1 || field != null))
+        throw new IllegalArgumentException("Invalid design selection");
+    }
+  }
+
+  /// Which layers of the 3D view are shown.
+  ///
+  /// @param world the world's tiles
+  /// @param design the design's tiles
+  /// @param plan the cells the selected plan changes
+  /// @param findings the markers at the cells findings point at
+  /// @param review the cells a review of a proposal draws
+  public record Layers(
+      boolean world, boolean design, boolean plan, boolean findings, boolean review) {
+    /// Every layer shown, as a window starts.
+    public static final Layers ALL = new Layers(true, true, true, true, true);
+  }
+
+  /// A design file open in the editor.
+  ///
+  /// @param file the file's path relative to the site, with `/` between folders
+  /// @param line the caret's 1-based line
+  /// @param column the caret's 1-based column
+  public record OpenTab(String file, int line, int column) {
+    public OpenTab {
+      if (!relative(file)) {
+        throw new IllegalArgumentException("a tab is a path inside the site");
+      }
+      if (line < 1 || column < 1) {
+        throw new IllegalArgumentException("a caret is at a 1-based line and column");
+      }
+    }
+
+    private static boolean relative(String file) {
+      if (file == null || file.isBlank() || file.length() > 1024) return false;
+      if (file.startsWith("/") || file.contains("\\") || file.indexOf('\0') >= 0) return false;
+      for (var part : file.split("/", -1)) {
+        if (part.isEmpty() || part.equals(".") || part.equals("..")) return false;
+      }
+      return true;
+    }
+  }
+
+  /// The open editor tabs, in tab order.
+  ///
+  /// @param open the tabs
+  /// @param active the file of the selected tab, which is one of the open tabs, or null
+  public record Tabs(List<OpenTab> open, String active) {
+    /// No tab open.
+    public static final Tabs NONE = new Tabs(List.of(), null);
+
+    public Tabs {
+      open = List.copyOf(open);
+      var selected = active;
+      if (selected != null && open.stream().noneMatch(tab -> tab.file().equals(selected))) {
+        active = null;
+      }
+    }
+  }
+
+  /// A rectangle on the desktop, in its coordinates, which span every screen.
+  public record Bounds(int x, int y, int width, int height) {
+    public Bounds {
+      if (width < 1 || height < 1) throw new IllegalArgumentException("Invalid bounds");
+    }
+  }
+
+  /// Where a site's window was and how large, with the screen it was on: the window returns there
+  /// only while that screen is.
+  ///
+  /// @param bounds the window's bounds
+  /// @param screen the whole bounds of the screen holding most of the window
+  public record Window(Bounds bounds, Bounds screen) {
+    public Window {
+      if (bounds == null || screen == null) throw new IllegalArgumentException("Invalid window");
+    }
+  }
+
+  /// What a servers file said about a server, kept so a later change to it is noticed before a
+  /// command reaches a world. The two members decide where a command lands and whether Studio can
+  /// roll it back. The key is not here and is never kept.
+  ///
+  /// @param sandbox whether the entry marked the server as a sandbox
+  /// @param port the loopback port the entry gave
+  public record ServerFacts(boolean sandbox, long port) {
+    public ServerFacts {
+      if (port < 1 || port > 65535) throw new IllegalArgumentException("a port is 1 to 65535");
+    }
+  }
+
+  /// The file and the entry go together: a name means nothing without the file that lists it.
+  ///
+  /// @param facts what the file says of the server now, or null when the caller has not read it
+  public SiteState withServers(Path file, String name, ServerFacts facts) {
+    return new SiteState(
+        file.toAbsolutePath().normalize(),
+        name,
+        facts,
+        region,
+        regions,
+        view,
+        layers,
+        tabs,
+        planned,
+        window,
+        dates);
+  }
+
+  /// Another name is another server, so what was known of the old one does not carry over.
+  public SiteState withServer(String name) {
+    return new SiteState(
+        serversFile,
+        name,
+        name != null && name.equals(server) ? serverFacts : null,
+        region,
+        regions,
+        view,
+        layers,
+        tabs,
+        planned,
+        window,
+        dates);
+  }
+
+  public SiteState withRegion(Region chosen) {
+    return new SiteState(
+        serversFile,
+        server,
+        serverFacts,
+        chosen,
+        regions,
+        view,
+        layers,
+        tabs,
+        planned,
+        window,
+        dates);
+  }
+
+  public SiteState withRegions(Map<String, Region> saved) {
+    return new SiteState(
+        serversFile,
+        server,
+        serverFacts,
+        region,
+        saved,
+        view,
+        layers,
+        tabs,
+        planned,
+        window,
+        dates);
+  }
+
+  public SiteState withView(View shown) {
+    return new SiteState(
+        serversFile,
+        server,
+        serverFacts,
+        region,
+        regions,
+        shown,
+        layers,
+        tabs,
+        planned,
+        window,
+        dates);
+  }
+
+  public SiteState withLayers(Layers shown) {
+    return new SiteState(
+        serversFile,
+        server,
+        serverFacts,
+        region,
+        regions,
+        view,
+        shown,
+        tabs,
+        planned,
+        window,
+        dates);
+  }
+
+  public SiteState withTabs(Tabs open) {
+    return new SiteState(
+        serversFile,
+        server,
+        serverFacts,
+        region,
+        regions,
+        view,
+        layers,
+        open,
+        planned,
+        window,
+        dates);
+  }
+
+  public SiteState withPlanned(Planned confirmed) {
+    return new SiteState(
+        serversFile,
+        server,
+        serverFacts,
+        region,
+        regions,
+        view,
+        layers,
+        tabs,
+        confirmed,
+        window,
+        dates);
+  }
+
+  public SiteState withWindow(Window placed) {
+    return new SiteState(
+        serversFile,
+        server,
+        serverFacts,
+        region,
+        regions,
+        view,
+        layers,
+        tabs,
+        planned,
+        placed,
+        dates);
+  }
+}

@@ -1,0 +1,220 @@
+package org.assemblyengine.studio.artifacts;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Validation of manifest.json against the pinned engine plan manifest contract. */
+final class PlanManifestSchema {
+  private static final String FP = "sha256:[0-9a-f]{64}";
+  private static final Set<String> CLASSES =
+      Set.of("earth", "envelope", "body", "surface", "overlay", "edge", "fixture");
+
+  static final class Unsupported extends IllegalArgumentException {
+    Unsupported() {
+      super("Unknown plan manifest member");
+    }
+  }
+
+  private static final String RETIRED_LAYOUT = "File uses the retired plan layout: ";
+
+  static String retiredLayout(String file) {
+    return RETIRED_LAYOUT + file;
+  }
+
+  static boolean isRetiredLayout(String reason) {
+    return reason.startsWith(RETIRED_LAYOUT);
+  }
+
+  static final class RetiredLayout extends IllegalArgumentException {
+    RetiredLayout(String file) {
+      super(retiredLayout(file));
+    }
+  }
+
+  private PlanManifestSchema() {}
+
+  static void validate(Map<?, ?> manifest) {
+    object(
+        manifest,
+        Set.of("blocking", "dimension", "elements", "files", "info", "model", "plan_id", "roles"),
+        Set.of(
+            "blocking",
+            "dimension",
+            "elements",
+            "files",
+            "info",
+            "model",
+            "plan_id",
+            "roles",
+            "releases",
+            "released_through",
+            "data_files",
+            "rule_margin"));
+    require(manifest.get("blocking") instanceof Boolean);
+    require(string(manifest.get("plan_id")).matches("p-[0-9a-f]{16}"));
+    resourceId(manifest.get("dimension"));
+    fingerprint(manifest.get("model"));
+    List<?> elements = sorted(manifest.get("elements"), false, false);
+    require(manifest.containsKey("releases") == manifest.containsKey("released_through"));
+    if (manifest.containsKey("releases")) {
+      List<?> releases = sorted(manifest.get("releases"), true, false);
+      Set<?> elementSet = new HashSet<>(elements);
+      for (Object release : releases) require(!elementSet.contains(release));
+      integer(manifest.get("released_through"), 1, 999999999999L);
+    }
+    if (manifest.containsKey("data_files")) sorted(manifest.get("data_files"), true, true);
+    if (manifest.containsKey("rule_margin")) integer(manifest.get("rule_margin"), 1, 16);
+    Map<?, ?> roles = map(manifest.get("roles"));
+    for (Map.Entry<?, ?> entry : roles.entrySet()) {
+      resourceId(entry.getKey());
+      Map<?, ?> role = map(entry.getValue());
+      object(role, Set.of("class", "scoped"), Set.of("class", "scoped"));
+      require(CLASSES.contains(role.get("class")) && role.get("scoped") instanceof Boolean);
+    }
+    Map<?, ?> files = map(manifest.get("files"));
+    for (Object path : files.keySet()) {
+      if (path instanceof String name && name.endsWith(".gz")) throw new RetiredLayout(name);
+    }
+    require(files.containsKey("order.json") && files.containsKey("registry.json"));
+    for (Map.Entry<?, ?> entry : files.entrySet()) {
+      require(filePath(string(entry.getKey())));
+      fingerprint(entry.getValue());
+    }
+    Map<?, ?> info = map(manifest.get("info"));
+    object(info, Set.of("engine", "snapshot"), Set.of("engine", "snapshot"));
+    fingerprint(info.get("snapshot"));
+    Map<?, ?> engine = map(info.get("engine"));
+    object(engine, Set.of("build"), Set.of("build"));
+    fingerprint(engine.get("build"));
+  }
+
+  // The contract prose requires order and disjointness in addition to schema uniqueness.
+  private static List<?> sorted(Object value, boolean nonempty, boolean dataFiles) {
+    if (!(value instanceof List<?> list)) throw invalid();
+    require(!nonempty || !list.isEmpty());
+    String previous = null;
+    for (Object item : list) {
+      String current = string(item);
+      require(dataFiles ? dataPath(current) : name(current));
+      require(previous == null || previous.compareTo(current) < 0);
+      previous = current;
+    }
+    return list;
+  }
+
+  private static boolean dataPath(String path) {
+    int start = 0;
+    if (path.startsWith(".ae/libraries/")) {
+      start = ".ae/libraries/".length();
+      if (path.length() < start + 65
+          || !hex(path, start, start + 64)
+          || path.charAt(start + 64) != '/') return false;
+      start += 65;
+    }
+    if (!path.startsWith("data/", start)) return false;
+    start += 5;
+    while (start < path.length()) {
+      int end = path.indexOf('/', start);
+      if (end < 0) end = path.length();
+      int dot = -1;
+      for (int i = start; i < end; i++) {
+        if (path.charAt(i) == '.') {
+          dot = i;
+          break;
+        }
+      }
+      int nameEnd = dot < 0 ? end : dot;
+      if (!name(path.substring(start, nameEnd))) return false;
+      if (dot >= 0) {
+        if (dot + 1 == end) return false;
+        for (int i = dot + 1; i < end; i++) if (!nameChar(path.charAt(i))) return false;
+      }
+      if (end == path.length()) return true;
+      start = end + 1;
+    }
+    return false;
+  }
+
+  private static boolean filePath(String path) {
+    if (Set.of("registry.json", "order.json", "stages.json", "downgrades.json", "views.json")
+        .contains(path)) return true;
+    if (path.startsWith("cells/c.") && path.endsWith(".json")) {
+      String coordinates = path.substring(8, path.length() - 5);
+      int dot = coordinates.indexOf('.');
+      return dot >= 0
+          && coordinate(coordinates.substring(0, dot))
+          && coordinate(coordinates.substring(dot + 1));
+    }
+    if (path.startsWith("reports/") && path.endsWith(".json")) {
+      String report = path.substring(8, path.length() - 5);
+      int dot = report.indexOf('.');
+      return dot >= 0 && name(report.substring(0, dot)) && name(report.substring(dot + 1));
+    }
+    return false;
+  }
+
+  private static boolean coordinate(String value) {
+    if (value.equals("0")) return true;
+    int i = value.startsWith("-") ? 1 : 0;
+    if (i == value.length() || value.charAt(i) < '1' || value.charAt(i) > '9') return false;
+    for (i++; i < value.length(); i++)
+      if (value.charAt(i) < '0' || value.charAt(i) > '9') return false;
+    return true;
+  }
+
+  private static boolean name(String value) {
+    if (value.isEmpty() || value.charAt(0) < 'a' || value.charAt(0) > 'z') return false;
+    for (int i = 1; i < value.length(); i++) if (!nameChar(value.charAt(i))) return false;
+    return true;
+  }
+
+  private static boolean nameChar(char c) {
+    return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_';
+  }
+
+  private static boolean hex(String value, int start, int end) {
+    for (int i = start; i < end; i++) {
+      char c = value.charAt(i);
+      if (!(c >= '0' && c <= '9' || c >= 'a' && c <= 'f')) return false;
+    }
+    return true;
+  }
+
+  private static void resourceId(Object value) {
+    String id = string(value);
+    require(id.length() <= 256 && id.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"));
+  }
+
+  private static void fingerprint(Object value) {
+    require(string(value).matches(FP));
+  }
+
+  private static void integer(Object value, long min, long max) {
+    require(value instanceof Long && (Long) value >= min && (Long) value <= max);
+  }
+
+  private static String string(Object value) {
+    if (value instanceof String s) return s;
+    throw invalid();
+  }
+
+  private static Map<?, ?> map(Object value) {
+    if (value instanceof Map<?, ?> m) return m;
+    throw invalid();
+  }
+
+  private static void object(Map<?, ?> value, Set<String> required, Set<String> allowed) {
+    require(value.keySet().containsAll(required));
+    if (!allowed.containsAll(value.keySet())) throw new Unsupported();
+  }
+
+  private static void require(boolean condition) {
+    if (!condition) throw invalid();
+  }
+
+  private static IllegalArgumentException invalid() {
+    return new IllegalArgumentException("Invalid plan manifest metadata");
+  }
+}

@@ -1,0 +1,880 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.agent.AgentContext;
+import org.assemblyengine.studio.agent.FakeAgent;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.proposal.Annotations;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+@Timeout(30)
+class AgentTurnTest {
+  private static final String BEFORE = "# Before\nsite = {}\n";
+  private static final String SAVED = "# Saved before the turn\nsite = {}\n";
+  private static final String AFTER = "# Changed by the agent\nsite = {}\n";
+  private static final String RECEIPT = "r-000000000001";
+  private static final Path RECEIPT_FIXTURE =
+      Path.of(
+          "src/test/resources/contracts/receipt-store/rolled-back/receipts",
+          RECEIPT,
+          "receipt.json");
+
+  @TempDir Path temporary;
+  private Path site;
+  private Path script;
+  private StudioPreferences preferences;
+  private WorkspaceView view;
+  private AgentPanel pane;
+  private String context;
+
+  @BeforeEach
+  void openWorkspace() throws Exception {
+    temporary = temporary.toRealPath();
+    site = Files.createDirectories(temporary.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), BEFORE);
+    script = temporary.resolve("agent.jsonl");
+    Files.writeString(script, "");
+    preferences = new StudioPreferences(temporary.resolve("config/preferences.properties"));
+    preferences.setSiteTrust(site, false);
+    var argv =
+        List.of(
+            Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+            "-cp",
+            location(FakeAgent.class) + java.io.File.pathSeparator + location(Json.class),
+            FakeAgent.class.getName(),
+            script.toString());
+    preferences.setAgentCommand(
+        argv.stream()
+            .map(arg -> "\"" + arg + "\"")
+            .collect(java.util.stream.Collectors.joining(" ")));
+    openWindow(Theme.DARK);
+  }
+
+  private void openWindow(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      view =
+          new WorkspaceView(
+              DemoSite.openLocal(site), path -> {}, StudioTheme::switchTo, null, preferences);
+      pane = find(view, AgentPanel.class);
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+    await(() -> view.proposals().proposal() != null);
+    SwingUtilities.invokeAndWait(this::expectedContext);
+  }
+
+  private void expectedContext() {
+    var camera = view.view3dPane().camera();
+    context =
+        new AgentContext(
+                "",
+                "site.ae",
+                List.of(
+                    camera.x(),
+                    camera.y(),
+                    camera.z(),
+                    camera.yaw(),
+                    camera.pitch(),
+                    camera.distance()),
+                List.of(),
+                Annotations.file(site).toString())
+            .text();
+  }
+
+  @AfterEach
+  void closeWorkspace() throws Exception {
+    if (view != null) SwingUtilities.invokeAndWait(view::dispose);
+  }
+
+  @Test
+  void confirmedQuitCompletesWithAnAgentWaitingForItsCheckpoint() throws Exception {
+    fixture(List.of());
+    var checkpointStarted = new java.util.concurrent.CountDownLatch(1);
+    var releaseCheckpoint = new java.util.concurrent.CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .cellsForTest(() -> {
+              checkpointStarted.countDown();
+              releaseCheckpoint.await();
+              throw new java.io.IOException("No compiled cells");
+            }));
+    openSession();
+    send("Wait for the checkpoint\nThen inspect the site");
+    try {
+      assertTrue(checkpointStarted.await(5, TimeUnit.SECONDS));
+      await(() -> area("agentState").getText().contains("Taking a checkpoint"));
+      var completed = new CompletableFuture<Void>();
+      SwingUtilities.invokeAndWait(() -> {
+        var quit = new org.assemblyengine.studio.lifecycle.QuitCoordinator();
+        quit.register(done -> view.prepareQuit(done, view::dispose));
+        quit.requestQuit(
+            () -> completed.complete(null),
+            () ->
+                completed.completeExceptionally(
+                    new AssertionError("Confirmed quit was cancelled")));
+      });
+      completed.get(10, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(
+          () -> assertEquals("This site is closed.", view.unavailableReason("agent.start")));
+    } finally {
+      releaseCheckpoint.countDown();
+    }
+  }
+
+  @Test
+  void checkpointCompletionSurvivesAFailingUiObserver() throws Exception {
+    var started = new AtomicReference<CompletableFuture<ProposalController.AgentTurn>>();
+    var finished = new AtomicReference<CompletableFuture<String>>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.onStateChanged(() -> {
+        throw new NullPointerException("Broken Swing observer");
+      });
+      started.set(view.proposals().prepareAgentTurn());
+    });
+    try {
+      var turn = started.get().get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> finished.set(view.proposals().finishAgentTurn(turn)));
+      assertEquals(
+          "No design file changes from this turn.", finished.get().get(5, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(view.proposals().isOpen());
+        assertFalse(view.proposals().busy());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> view.onStateChanged(() -> {}));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void streamedTextAndCheckpointTurnsStayOnEdtAndSurviveTextViewFailure(Theme theme)
+      throws Exception {
+    if (theme != Theme.DARK) {
+      SwingUtilities.invokeAndWait(view::dispose);
+      openWindow(theme);
+    }
+    var tail = new ArrayList<Map<String, Object>>();
+    var messages = List.of("Turn 0", "Turn 1", "Turn 2\nRead site.ae.\nExplain the findings.");
+    for (int turn = 0; turn < 3; turn++) {
+      tail.add(prompt(4 + turn, messages.get(turn)));
+      tail.add(checkpoint(BEFORE));
+      for (int call = 0; call < 40; call++) {
+        var id = "tool-" + turn + "-" + call;
+        tail.add(tool(id, "tool_call", "pending"));
+        tail.add(text("Stream " + turn + "/" + call + " " + "wrapped text ".repeat(20) + "\n"));
+        tail.add(tool(id, "tool_call_update", "completed"));
+      }
+      tail.add(text("Reply for turn " + turn + "\n"));
+      tail.add(reply(4 + turn, "end_turn"));
+      for (int late = 0; late < 20; late++)
+        tail.add(text("Trailing stream " + turn + "/" + late + "\n"));
+    }
+    fixture(tail);
+    var offEdt = new AtomicBoolean();
+    var reentrant = new AtomicBoolean();
+    var viewFailure = new AtomicBoolean();
+    var layouts = new AtomicInteger();
+    var timer = new AtomicReference<javax.swing.Timer>();
+    SwingUtilities.invokeAndWait(() -> {
+      for (var name :
+          List.of(
+              "agentTranscript",
+              "agentState",
+              "agentComposer",
+              "agentReceiptNotice",
+              "agentDiscovery",
+              "agentLocation")) observeDocumentThread(area(name), offEdt);
+      var composer = area("agentComposer");
+      var notifying = new AtomicBoolean();
+      ((javax.swing.text.AbstractDocument) composer.getDocument())
+          .setDocumentFilter(
+              new javax.swing.text.DocumentFilter() {
+                @Override
+                public void replace(
+                    FilterBypass bypass,
+                    int offset,
+                    int length,
+                    String text,
+                    javax.swing.text.AttributeSet attributes)
+                    throws javax.swing.text.BadLocationException {
+                  notifying.set(true);
+                  try {
+                    super.replace(bypass, offset, length, text, attributes);
+                  } finally {
+                    notifying.set(false);
+                  }
+                }
+              });
+      composer.addPropertyChangeListener(
+          "editable",
+          event -> {
+            if (notifying.get()) {
+              reentrant.set(true);
+            }
+          });
+      area("agentTranscript")
+          .getDocument()
+          .addDocumentListener(
+              new javax.swing.event.DocumentListener() {
+                public void insertUpdate(javax.swing.event.DocumentEvent event) {
+                  if (event.getDocument().getLength() > 12000
+                      && viewFailure.compareAndSet(false, true))
+                    throw new NullPointerException(
+                        "Cannot invoke javax.swing.text.View.getParent() because child is null");
+                }
+
+                public void removeUpdate(javax.swing.event.DocumentEvent event) {}
+
+                public void changedUpdate(javax.swing.event.DocumentEvent event) {}
+              });
+      var image =
+          new java.awt.image.BufferedImage(440, 760, java.awt.image.BufferedImage.TYPE_INT_RGB);
+      timer.set(
+          new javax.swing.Timer(
+              1,
+              event -> {
+                pane.setSize(440 + layouts.get() % 2, 760);
+                layoutTextTree(pane);
+                var graphics = image.createGraphics();
+                try {
+                  pane.printAll(graphics);
+                } finally {
+                  graphics.dispose();
+                }
+                layouts.incrementAndGet();
+              }));
+      timer.get().start();
+    });
+    try {
+      openSession();
+      for (int turn = 0; turn < 3; turn++) {
+        send(messages.get(turn));
+        settled();
+        int completed = turn;
+        await(() -> transcript().contains("Reply for turn " + completed));
+        SwingUtilities.invokeAndWait(() -> {
+          assertNull(view.unavailableReason("agent.stop"));
+          assertFalse(view.proposals().isOpen());
+        });
+      }
+      await(() -> transcript().contains("Trailing stream 2/19"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(
+            offEdt.get(), "all text documents mutate on EDT, including checkpoint callbacks");
+        assertFalse(reentrant.get(), "document notifications must not change editor UI state");
+        assertTrue(viewFailure.get(), "the streamed transcript exercised a rendering exception");
+        assertTrue(named(pane, "agentDisplayNotice").isVisible());
+        assertTrue(
+            layouts.get() > 0, "wrapped views laid out while the protocol and checkpoint worked");
+        assertTrue(transcript().contains("Stream 0/0"));
+        assertTrue(transcript().contains("Reply for turn 2"));
+        assertNull(view.unavailableReason("agent.stop"), "the original session is still open");
+      });
+      SwingUtilities.invokeAndWait(() -> timer.get().stop());
+      ReviewScreenshotTest.shoot("agent-display-error", theme, pane, new Dimension(440, 760));
+      SwingUtilities.invokeAndWait(() -> {
+        ((javax.swing.JButton) named(pane, "agentShowTranscript")).doClick();
+        assertTrue(area("agentTranscript").isVisible());
+        assertNull(view.unavailableReason("agent.stop"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> timer.get().stop());
+    }
+  }
+
+  private static void observeDocumentThread(JTextArea area, AtomicBoolean offEdt) {
+    var listener =
+        new javax.swing.event.DocumentListener() {
+          private void observed() {
+            if (!SwingUtilities.isEventDispatchThread()) offEdt.set(true);
+          }
+
+          public void insertUpdate(javax.swing.event.DocumentEvent event) {
+            observed();
+          }
+
+          public void removeUpdate(javax.swing.event.DocumentEvent event) {
+            observed();
+          }
+
+          public void changedUpdate(javax.swing.event.DocumentEvent event) {
+            observed();
+          }
+        };
+    area.getDocument().addDocumentListener(listener);
+    area.addPropertyChangeListener(
+        "document",
+        event -> {
+          if (!SwingUtilities.isEventDispatchThread()) offEdt.set(true);
+          ((javax.swing.text.Document) event.getNewValue()).addDocumentListener(listener);
+        });
+  }
+
+  private static void layoutTextTree(Component component) {
+    component.doLayout();
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) layoutTextTree(child);
+  }
+
+  private static Map<String, Object> tool(String id, String kind, String status) {
+    return Map.of(
+        "send",
+        Map.of(
+            "jsonrpc",
+            "2.0",
+            "method",
+            "session/update",
+            "params",
+            Map.of(
+                "sessionId",
+                "s",
+                "update",
+                Map.of(
+                    "sessionUpdate",
+                    kind,
+                    "toolCallId",
+                    id,
+                    "name",
+                    "Bash",
+                    "title",
+                    "List site files",
+                    "status",
+                    status,
+                    "rawInput",
+                    Map.of("command", "ls")))));
+  }
+
+  @Test
+  void savesAndCheckpointsBeforePromptThenOpensChangedDesignForReview() throws Exception {
+    fixture(
+        List.of(
+            prompt(4, "Change design"),
+            checkpoint(SAVED),
+            Map.of("write", Map.of("site.ae", AFTER)),
+            text("Done"),
+            reply(4, "end_turn")));
+    openSession();
+    SwingUtilities.invokeAndWait(() -> {
+      selectedArea().setText(SAVED);
+      view.run("view.agent");
+      assertTrue(view.proposals().agentTaskSelected());
+    });
+    send("Change design");
+    settled();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(view.proposals().isOpen());
+      var checkpoint = view.proposals().proposal().checkpoint().orElseThrow();
+      assertEquals(
+          List.of("site.ae"),
+          view.proposals().review().files().stream().map(file -> file.path()).toList());
+      var diff = view.proposals().review().files().getFirst();
+      assertEquals(SAVED, diff.before(), "Review starts from the builder’s saved edits");
+      assertEquals(AFTER, diff.after(), "Review compares only what the agent wrote next");
+      assertTrue(view.proposals().pane().isVisible());
+      assertTrue(transcript().toLowerCase(java.util.Locale.ROOT).contains("ready for review"));
+      try {
+        assertEquals(SAVED, Files.readString(checkpoint.stored("site.ae")));
+      } catch (java.io.IOException failure) {
+        throw new java.io.UncheckedIOException(failure);
+      }
+    });
+    assertEquals(AFTER, Files.readString(site.resolve("site.ae")));
+  }
+
+  @Test
+  void noChangeDropsOnlyTheUnusedCheckpointAndLeavesSiteFilesAlone() throws Exception {
+    fixture(
+        List.of(
+            prompt(4, "Inspect"), checkpoint(BEFORE), text("No changes"), reply(4, "end_turn")));
+    openSession();
+    send("Inspect");
+    settled();
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(view.proposals().isOpen());
+      assertPreviewBesideEditor();
+      assertTrue(view.proposals().proposal().checkpoint().isEmpty());
+      assertNull(view.proposals().review());
+    });
+    assertEquals(BEFORE, Files.readString(site.resolve("site.ae")));
+    try (var files = Files.walk(preferences.checkpointsDirectory())) {
+      assertFalse(files.anyMatch(file -> file.getFileName().toString().equals("manifest.json")));
+    }
+  }
+
+  @Test
+  void authenticationFailureWithNoChangesCreatesNoProposal() throws Exception {
+    fixture(
+        List.of(
+            prompt(4, "Inspect"),
+            checkpoint(BEFORE),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    4,
+                    "error",
+                    Map.of("code", -32000, "message", "Authentication required")))));
+    openSession();
+    send("Inspect");
+    await(() -> named(pane, "agentProblemDetailsOutput") != null && !view.proposals().isOpen());
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(area("agentProblemDetailsOutput").getText().contains("Authentication required"));
+      assertFalse(view.proposals().isOpen());
+    });
+  }
+
+  @Test
+  void changesBeforeAnErrorStillBecomeReviewable() throws Exception {
+    fixture(
+        List.of(
+            prompt(4, "Change design"),
+            Map.of("write", Map.of("site.ae", AFTER)),
+            Map.of(
+                "send",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    4,
+                    "error",
+                    Map.of("code", -32000, "message", "Tool failed")))));
+    openSession();
+    send("Change design");
+    settled();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(view.proposals().isOpen());
+      assertEquals(AFTER, view.proposals().review().files().getFirst().after());
+    });
+  }
+
+  @Test
+  void cancelledTurnKeepsChangesReadyForReview() throws Exception {
+    fixture(
+        List.of(
+            prompt(4, "Change design"),
+            Map.of("write", Map.of("site.ae", AFTER)),
+            text("Edit ready"),
+            cancel(),
+            reply(4, "cancelled")));
+    openSession();
+    send("Change design");
+    await(() -> transcript().contains("Edit ready"));
+    SwingUtilities.invokeAndWait(() -> {
+      assertPreviewBesideEditor();
+      view.run("agent.cancel");
+    });
+    settled();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(view.proposals().isOpen());
+      assertPreviewBesideEditor();
+      assertEquals(AFTER, view.proposals().review().files().getFirst().after());
+    });
+  }
+
+  private void assertPreviewBesideEditor() {
+    view.setSize(1440, 900);
+    layoutTextTree(view);
+    var split =
+        (javax.swing.JSplitPane)
+            SwingUtilities.getAncestorOfClass(javax.swing.JSplitPane.class, view.view3dPane());
+    assertEquals(javax.swing.JSplitPane.HORIZONTAL_SPLIT, split.getOrientation());
+    assertTrue(SwingUtilities.isDescendingFrom(view.editorPanel(), split.getLeftComponent()));
+    assertTrue(SwingUtilities.isDescendingFrom(view.view3dPane(), split.getRightComponent()));
+  }
+
+  @Test
+  void sendBackBecomesTheNextPromptAndKeepsTheOriginalCheckpointAndDraft() throws Exception {
+    fixture(
+        List.of(
+            prompt(4, "Change design"),
+            checkpoint(BEFORE),
+            Map.of("write", Map.of("site.ae", AFTER)),
+            reply(4, "end_turn"),
+            Map.of(
+                "expectPrompt",
+                Map.of(
+                    "id",
+                    5,
+                    "context",
+                    context,
+                    "contains",
+                    List.of(
+                        "Review comments",
+                        "\"checkpoint\":1",
+                        "\"note\":\"Meet the deck\"",
+                        "\"file\":\"site.ae\"",
+                        "\"line\":1",
+                        "\"element\":null",
+                        "\"at\":null"))),
+            text("Review handled"),
+            reply(5, "end_turn")));
+    openSession();
+    send("Change design");
+    settled();
+    var checkpoint = new AtomicReference<Long>();
+    SwingUtilities.invokeAndWait(() -> {
+      checkpoint.set(view.proposals().proposal().checkpoint().orElseThrow().id());
+      area("agentComposer").setText("Keep my draft");
+      view.proposals().pane().tabs().setSelectedIndex(1);
+      view.proposals().pane().selectFile("site.ae");
+      view.proposals().pane().commentArea().setText("Meet the deck");
+      view.run("proposal.send-back");
+    });
+    await(() -> transcript().contains("Review handled"));
+    await(() -> view.unavailableReason("agent.send") == null);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(
+          checkpoint.get().longValue(),
+          view.proposals().proposal().checkpoint().orElseThrow().id());
+      assertEquals("Keep my draft", area("agentComposer").getText());
+      assertTrue(view.proposals().isOpen());
+    });
+    assertEquals("Meet the deck", Annotations.read(site).getFirst().note());
+  }
+
+  @Test
+  void sendBackWithoutASessionKeepsCommentsAndExplainsWhereTheyAre() throws Exception {
+    var prepared = new AtomicReference<CompletableFuture<ProposalController.AgentTurn>>();
+    SwingUtilities.invokeAndWait(() -> prepared.set(view.proposals().prepareAgentTurn()));
+    var turn = prepared.get().get(20, TimeUnit.SECONDS);
+    Files.writeString(site.resolve("site.ae"), AFTER);
+    SwingUtilities.invokeAndWait(() -> view.proposals().finishAgentTurn(turn));
+    await(() -> view.proposals().review() != null && !view.proposals().review().files().isEmpty());
+    SwingUtilities.invokeAndWait(() -> {
+      view.proposals().pane().commentArea().setText("Explain this design");
+      view.run("proposal.send-back");
+    });
+    await(() -> transcript().contains("saved the review comments in the annotations file"));
+    assertEquals("Explain this design", Annotations.read(site).getFirst().note());
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void newReceiptIsProminentWhileATurnIsStillWorking(Theme theme) throws Exception {
+    if (theme != Theme.DARK) {
+      SwingUtilities.invokeAndWait(view::dispose);
+      openWindow(theme);
+    }
+    fixture(
+        List.of(
+            prompt(4, "Apply"),
+            Map.of(
+                "write",
+                Map.of("receipts/" + RECEIPT + "/receipt.json", Files.readString(RECEIPT_FIXTURE))),
+            text("Applied"),
+            cancel(),
+            reply(4, "cancelled")));
+    openSession();
+    send("Apply");
+    await(() ->
+        area("agentReceiptNotice").isVisible()
+            && area("agentReceiptDetailsOutput").getText().contains(RECEIPT));
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(view.unavailableReason("agent.cancel"));
+      assertTrue(transcript().contains("A new receipt appeared during the agent turn."));
+      assertTrue(
+          area("agentReceiptNotice")
+              .getText()
+              .contains("does not prove what changed in the world"));
+      assertTrue(
+          area("agentReceiptNotice").getText().contains("Check the world before applying again"));
+    });
+    ReviewScreenshotTest.shoot("agent-receipt", theme, pane, new Dimension(440, 760));
+    SwingUtilities.invokeAndWait(() -> view.run("agent.cancel"));
+    settled();
+    SwingUtilities.invokeAndWait(() -> assertFalse(view.proposals().isOpen()));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void attachedPinIsNamedAndSentWithItsCoordinates(Theme theme) throws Exception {
+    if (theme != Theme.DARK) {
+      SwingUtilities.invokeAndWait(view::dispose);
+      openWindow(theme);
+    }
+    var notes = find(view, AnnotationsPanel.class);
+    var created =
+        new AtomicReference<
+            java.util.concurrent.CompletableFuture<
+                org.assemblyengine.studio.proposal.Annotation>>();
+    SwingUtilities.invokeAndWait(() ->
+        created.set(
+            notes.addAt(
+                new org.assemblyengine.studio.proposal.Annotation.Position(4, 69, 8),
+                "Platform edge")));
+    var note = created.get().get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      notes.select(note.id());
+      expectedContext();
+    });
+    fixture(
+        List.of(
+            Map.of(
+                "expect",
+                Map.of(
+                    "jsonrpc",
+                    "2.0",
+                    "id",
+                    4,
+                    "method",
+                    "session/prompt",
+                    "params",
+                    Map.of(
+                        "sessionId",
+                        "s",
+                        "prompt",
+                        List.of(
+                            Map.of("type", "text", "text", context),
+                            Map.of("type", "text", "text", "4 69 8: Platform edge"),
+                            Map.of("type", "text", "text", "Check this edge"))))),
+            text("Reading the marked edge"),
+            cancel(),
+            reply(4, "cancelled")));
+    openSession();
+    ReviewScreenshotTest.shoot("agent-compose", theme, pane, new Dimension(320, 270));
+    SwingUtilities.invokeAndWait(() -> {
+      notes.select(note.id());
+      view.run("agent.attach-annotation");
+      area("agentComposer").setText("Check this edge");
+      assertTrue(
+          ((javax.swing.JLabel) named(pane, "attachedAnnotation"))
+              .getText()
+              .contains("Platform edge"));
+      view.run("agent.remove-annotation");
+      assertNotNull(view.unavailableReason("agent.remove-annotation"));
+      view.run("agent.attach-annotation");
+    });
+    ReviewScreenshotTest.shoot("agent-attachment", theme, pane, new Dimension(440, 400));
+    send("Check this edge");
+    await(() -> transcript().contains("Reading the marked edge"));
+    ReviewScreenshotTest.shoot("agent-working", theme, pane, new Dimension(440, 500));
+    SwingUtilities.invokeAndWait(() -> view.run("agent.cancel"));
+    settled();
+  }
+
+  @Test
+  void finalReceiptScanDoesNotDependOnThePollingTimer() throws Exception {
+    fixture(
+        List.of(
+            prompt(4, "Apply"),
+            Map.of(
+                "write",
+                Map.of("receipts/" + RECEIPT + "/receipt.json", Files.readString(RECEIPT_FIXTURE))),
+            reply(4, "end_turn")));
+    openSession();
+    send("Apply");
+    settled();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(area("agentReceiptDetailsOutput").getText().contains(RECEIPT));
+      assertEquals(1, transcript().split("Receipt " + RECEIPT, -1).length - 1);
+      assertFalse(view.proposals().isOpen());
+    });
+  }
+
+  private void openSession() throws Exception {
+    await(() -> view.unavailableReason("agent.start") == null);
+    SwingUtilities.invokeAndWait(() -> view.run("agent.start"));
+    await(() -> area("agentState").getText().equals("Ready"));
+  }
+
+  private void send(String message) throws Exception {
+    SwingUtilities.invokeAndWait(() -> area("agentComposer").setText(message));
+    await(() -> view.unavailableReason("agent.send") == null);
+    SwingUtilities.invokeAndWait(() -> view.run("agent.send"));
+  }
+
+  private void settled() throws Exception {
+    SwingUtilities.invokeAndWait(() -> area("agentComposer").setText("Next message"));
+    await(() -> view.unavailableReason("agent.send") == null);
+  }
+
+  private void await(BooleanSupplier condition) throws Exception {
+    var completed = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> {
+      var check =
+          (Runnable)
+              () -> {
+                if (condition.getAsBoolean()) completed.complete(null);
+              };
+      view.onStateChanged(check);
+      check.run();
+    });
+    try {
+      completed.get(10, TimeUnit.SECONDS);
+    } catch (java.util.concurrent.TimeoutException timeout) {
+      var detail = new AtomicReference<String>();
+      SwingUtilities.invokeAndWait(
+          () -> detail.set(area("agentState").getText() + "\n" + transcript()));
+      throw new AssertionError(detail.get(), timeout);
+    }
+  }
+
+  private void fixture(List<Map<String, Object>> tail) throws Exception {
+    var entries = new ArrayList<Map<String, Object>>();
+    entries.add(
+        expect(
+            1,
+            "initialize",
+            Map.of(
+                "protocolVersion",
+                1,
+                "clientCapabilities",
+                Map.of(
+                    "fs", Map.of("readTextFile", false, "writeTextFile", false), "terminal", false),
+                "clientInfo",
+                Map.of("name", "assembly-studio", "title", "Assembly Studio", "version", "1"))));
+    entries.add(
+        Map.of("send", Map.of("jsonrpc", "2.0", "id", 1, "result", Map.of("protocolVersion", 1))));
+    // The window has no engine in these tests, as the context above says.
+    entries.add(
+        expect(
+            2,
+            "session/new",
+            Map.of(
+                "cwd",
+                site.toString(),
+                "mcpServers",
+                List.of(),
+                "_meta",
+                org.assemblyengine.studio.agent.AgentPolicy.of(
+                        site,
+                        null,
+                        org.assemblyengine.studio.agent.AgentPolicy.secrets(preferences))
+                    .meta())));
+    entries.add(
+        Map.of("send", Map.of("jsonrpc", "2.0", "id", 2, "result", Map.of("sessionId", "s"))));
+    entries.add(expect(3, "session/set_mode", Map.of("sessionId", "s", "modeId", "default")));
+    entries.add(Map.of("send", Map.of("jsonrpc", "2.0", "id", 3, "result", Map.of())));
+    entries.addAll(tail);
+    Files.write(script, entries.stream().map(Json::encode).toList());
+  }
+
+  private Map<String, Object> checkpoint(String text) {
+    return Map.of(
+        "checkpoint", Map.of("root", preferences.checkpointsDirectory().toString(), "text", text));
+  }
+
+  private Map<String, Object> prompt(int id, String message) {
+    return expect(
+        id,
+        "session/prompt",
+        Map.of(
+            "sessionId",
+            "s",
+            "prompt",
+            List.of(
+                Map.of("type", "text", "text", context), Map.of("type", "text", "text", message))));
+  }
+
+  private static Map<String, Object> expect(int id, String method, Map<String, Object> params) {
+    return Map.of("expect", Map.of("jsonrpc", "2.0", "id", id, "method", method, "params", params));
+  }
+
+  private static Map<String, Object> reply(int id, String reason) {
+    return Map.of(
+        "send", Map.of("jsonrpc", "2.0", "id", id, "result", Map.of("stopReason", reason)));
+  }
+
+  private static Map<String, Object> text(String text) {
+    return Map.of(
+        "send",
+        Map.of(
+            "jsonrpc",
+            "2.0",
+            "method",
+            "session/update",
+            "params",
+            Map.of(
+                "sessionId",
+                "s",
+                "update",
+                Map.of(
+                    "sessionUpdate",
+                    "agent_message_chunk",
+                    "content",
+                    Map.of("type", "text", "text", text)))));
+  }
+
+  private static Map<String, Object> cancel() {
+    return Map.of(
+        "expect",
+        Map.of("jsonrpc", "2.0", "method", "session/cancel", "params", Map.of("sessionId", "s")));
+  }
+
+  private static String location(Class<?> type) {
+    return Path.of(
+            java.net.URI.create(
+                type.getProtectionDomain().getCodeSource().getLocation().toExternalForm()))
+        .toString();
+  }
+
+  private String transcript() {
+    return area("agentTranscript").getText();
+  }
+
+  private JTextArea area(String name) {
+    return (JTextArea) named(pane, name);
+  }
+
+  private org.fife.ui.rsyntaxtextarea.RSyntaxTextArea selectedArea() {
+    var tabs = find(view.editorPanel(), javax.swing.JTabbedPane.class);
+    return find(
+        (Container) tabs.getSelectedComponent(), org.fife.ui.rsyntaxtextarea.RSyntaxTextArea.class);
+  }
+
+  private static Component named(Container root, String name) {
+    for (var child : root.getComponents()) {
+      if (name.equals(child.getName())) return child;
+      if (child instanceof Container nested) {
+        var found = named(nested, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  private static <T extends Component> T find(Container root, Class<T> type) {
+    for (var child : root.getComponents()) {
+      if (type.isInstance(child)) return type.cast(child);
+      if (child instanceof Container nested) {
+        var found = find(nested, type);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+}

@@ -1,0 +1,783 @@
+import org.gradle.process.CommandLineArgumentProvider
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.net.URI
+import java.nio.channels.FileChannel
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.StandardOpenOption
+import java.security.MessageDigest
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+
+
+plugins {
+    `java-library`
+    jacoco
+    alias(libs.plugins.spotless)
+}
+
+jacoco {
+    toolVersion = "0.8.14"
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+dependencies {
+    implementation(project(":studio-api"))
+    implementation(libs.flatlaf.core)
+    implementation(libs.flatlaf.extras)
+    implementation(libs.flatlaf.jetbrains.mono)
+    implementation(libs.rsyntaxtextarea)
+    implementation(libs.autocomplete)
+    implementation(libs.moderndocking.api)
+    implementation(libs.moderndocking.single.app)
+    implementation(libs.moderndocking.ui)
+    implementation(libs.lwjgl.core)
+    implementation(libs.lwjgl.opengl)
+    // The packaged 3D view currently ships native libraries for macOS arm64.
+    val lwjglVersion = libs.versions.lwjgl.get()
+    runtimeOnly("org.lwjgl:lwjgl:$lwjglVersion:natives-macos-arm64")
+    runtimeOnly("org.lwjgl:lwjgl-opengl:$lwjglVersion:natives-macos-arm64")
+
+    testImplementation(platform(libs.junit.bom))
+    testImplementation(project(":studio-testkit"))
+    testImplementation(libs.junit.jupiter)
+    testRuntimeOnly(libs.junit.launcher)
+}
+
+// Keep the packaged resource names stable for Studio's schema reader.
+tasks.processResources {
+    from(rootProject.layout.projectDirectory.dir("contracts/engine/schemas")) {
+        into("org/assemblyengine/studio/serve/schemas")
+    }
+}
+
+tasks.register("studioJavaHome") { dependsOn(":studioJavaHome") }
+
+// Builds the Engine revision Studio is pinned to (tools/engine-runtime/runtime-revision) and installs
+// it in Studio's runtimes folder, where "Use default engine" finds it. ./studio runs it first.
+// Nothing is declared as output, so it always runs; tools/engine-runtime/install.py returns at
+// once when that revision is installed.
+val engineCheckout: Provider<String> = providers.gradleProperty("engineCheckout")
+    .orElse(providers.environmentVariable("AE_ENGINE_CHECKOUT"))
+    .orElse(rootProject.file("../assembly-engine").absolutePath)
+val installEngine = tasks.register<Exec>("installEngine") {
+    group = "distribution"
+    description = "Installs the pinned Engine revision as Studio's default engine."
+    val toolchain = javaToolchains.launcherFor(java.toolchain)
+    val checkout = engineCheckout
+    val runtimes = providers.gradleProperty("engineRuntimes")
+        .orElse(providers.environmentVariable("AE_STUDIO_RUNTIMES"))
+        .orElse(System.getProperty("user.home") + "/.config/assembly-studio/runtimes")
+    val work = layout.buildDirectory.dir("engine-install")
+    workingDir = rootProject.projectDir
+    // Unbuffered, so "Building Engine" shows when the build starts, not when it ends.
+    commandLine("python3", "-B", "-u", rootProject.file("tools/engine-runtime/install.py").path)
+    argumentProviders.add(CommandLineArgumentProvider {
+        // Resolved here, not at configuration, and an empty value when there is none, so the
+        // script can say so in its own words, and only when it has to build.
+        val java = try {
+            toolchain.get().metadata.installationPath.asFile.absolutePath
+        } catch (missing: Exception) {
+            ""
+        }
+        listOf("--runtimes", runtimes.get(), "--engine-repo", checkout.get(),
+            "--java-home", java, "--work", work.get().asFile.path)
+    })
+    // The script's one-line message becomes the failure, instead of Gradle's exit code message.
+    val errors = ByteArrayOutputStream()
+    errorOutput = errors
+    isIgnoreExitValue = true
+    doLast {
+        if (executionResult.get().exitValue != 0) {
+            throw GradleException(errors.toString().trim().ifEmpty { "Could not install the engine." })
+        }
+    }
+}
+
+// Existing build scripts can still request the distribution from the old task path.
+tasks.register("installDist") {
+    dependsOn(":installDist")
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    options.encoding = "UTF-8"
+    // Swing components are Serializable, but Studio never serializes them. Doc comments are
+    // linted on every member, private ones included, so a broken link or tag fails the build;
+    // `-missing` because a member whose name says it all needs no comment.
+    options.compilerArgs.addAll(
+        listOf("-Xlint:all,-serial", "-Xdoclint:all/private,-missing", "-Werror"),
+    )
+}
+
+fun Test.exposeRuntimeClasspath() {
+    val runtime = classpath
+    jvmArgumentProviders.add(CommandLineArgumentProvider {
+        listOf("-Dstudio.test.classpath=${runtime.asPath}")
+    })
+}
+val displayTests = listOf(
+    "*ShellScreenshotTest",
+    "*DockingHostTest",
+    "*MutationPanelTest.frozenReviewTakesFocusOnCancel",
+    "*DialogEditAcceleratorsTest",
+    "*SettingsWindowTest.settingsIsATitledWindowAndNeverASheet",
+    "*SheetPlacementTest.aSheetStaysInsideItsWindowWhenItsContentGrows",
+    "*SheetPlacementTest.aSheetSendsItsTitleToTheWindowOnceItIsOpen",
+    "*QuitExitTest.quitActionLetsASecondStudioCreateItsOwnWindow",
+    "*StartupDrawingKeysTest",
+    "*WelcomeActionsTest.reopeningAnOpenEarthworksSiteRaisesItsOriginalWindow",
+)
+
+// The real terrain fixture is kept outside the checkout. `-PrealTerrainCache=<folder>` or
+// AE_REAL_TERRAIN_CACHE puts it elsewhere, and the tests are told where it is.
+val realTerrainCache = file(
+    providers.gradleProperty("realTerrainCache").orNull
+        ?: System.getenv("AE_REAL_TERRAIN_CACHE")
+        ?: "${System.getProperty("user.home")}/Library/Caches/AssemblyStudio/real-terrain-v1")
+// The tests that draw the real terrain fail when a capture of it is not on the machine. A machine
+// that cannot have the captures says so with `-PrealTerrain=absent` or AE_REAL_TERRAIN=absent, and
+// those tests are then skipped and listed at the end of the run.
+val realTerrainSetting = providers.gradleProperty("realTerrain").orNull ?: System.getenv("AE_REAL_TERRAIN")
+check(realTerrainSetting.isNullOrBlank() || realTerrainSetting == "absent") {
+    "realTerrain is \"absent\" or not set, and it is \"$realTerrainSetting\""
+}
+val realTerrainAbsent = realTerrainSetting == "absent"
+val realTerrainArchiveHash = "59adbe4e79d9e6c6a200185339dafdb071fd78bd47f11da82252dd1af07093e1"
+
+fun pinnedEngine(): File {
+    val runtime = System.getenv("AE_EARTHWORKS_RUNTIME")
+        ?: File(System.getProperty("user.home"), ".config/assembly-studio/runtimes/" +
+            rootProject.file("tools/engine-runtime/runtime-revision").readText().trim()).absolutePath
+    val ae = file("$runtime/ae")
+    check(ae.canExecute()) { "Install the pinned Engine runtime or set AE_EARTHWORKS_RUNTIME: $ae" }
+    return ae
+}
+
+/// A command of the pinned Engine, run with the environment Studio runs the engine with and
+/// nothing else of the environment of the build, so no token of the person building reaches it.
+fun engineCommand(vararg command: String): ProcessBuilder {
+    val process = ProcessBuilder(*command)
+    process.environment().clear()
+    process.environment().putAll(mapOf("PATH" to "/usr/bin:/bin", "LANG" to "C", "LC_ALL" to "C", "TZ" to "UTC"))
+    return process
+}
+
+/// Ends a command of the Engine and whatever it started: `ae` is a launcher, and ending it alone
+/// leaves what it launched.
+fun endAll(process: Process) {
+    val started = process.descendants().toList()
+    process.destroyForcibly().waitFor()
+    started.forEach { it.destroyForcibly() }
+}
+
+/// How long the download of the client may take in all before the build fails.
+val realTerrainDownloadSeconds =
+    providers.gradleProperty("realTerrainDownloadSeconds").map { it.toLong() }.getOrElse(900L)
+
+/// Downloads `from` to `target`, which then holds all of the file with the SHA-1 `sha1` or is left
+/// as it was. The bytes go to a file of their own beside it and are moved into place whole, so a
+/// download cut short leaves no half a file under the name the next build looks for. A server that
+/// does not connect or stops sending fails the build and does not hold it. Neither does one that
+/// keeps sending a little at a time, which no wait for the next bytes ever catches: the whole
+/// download has `realTerrainDownloadSeconds` to finish.
+fun download(from: URI, target: File, sha1: String) {
+    val draft = Files.createTempFile(target.parentFile.toPath(), "${target.name}.", ".part")
+    try {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(realTerrainDownloadSeconds)
+        val connection = from.toURL().openConnection()
+        connection.connectTimeout = 30_000
+        connection.readTimeout = 60_000
+        connection.getInputStream().use { input ->
+            Files.newOutputStream(draft).use { output ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    output.write(buffer, 0, read)
+                    if (System.nanoTime() > deadline) {
+                        throw GradleException(
+                            "The download of $from did not finish in $realTerrainDownloadSeconds seconds")
+                    }
+                }
+            }
+        }
+        check(digest(draft.toFile(), "SHA-1") == sha1) { "Checksum mismatch in the download of $from" }
+        Files.move(draft, target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+        Files.deleteIfExists(draft)
+    }
+}
+
+/// How long a command of the Engine or one answer of `ae serve` may take before it is ended.
+val realTerrainEngineSeconds =
+    providers.gradleProperty("realTerrainEngineSeconds").map { it.toLong() }.getOrElse(600L)
+
+/// Runs `work` with the cache locked, so two checkouts do not build into one store at once. The
+/// other build is waited for: what it built is then found and not built again.
+fun <T> withRealTerrainLock(work: () -> T): T {
+    realTerrainCache.mkdirs()
+    val file = realTerrainCache.resolve("build.lock").toPath()
+    FileChannel.open(file, StandardOpenOption.CREATE, StandardOpenOption.WRITE).use { channel ->
+        var lock = channel.tryLock()
+        if (lock == null) {
+            logger.lifecycle("Real terrain: another build is using $realTerrainCache. Waiting for it.")
+            lock = channel.lock()
+        }
+        try {
+            return work()
+        } finally {
+            lock.release()
+        }
+    }
+}
+
+val prepareRealTerrainAssets = tasks.register("prepareRealTerrainAssets") {
+    group = "verification"
+    description = "Builds the recorded terrain's asset archive from the official 1.20.1 client."
+    val archive = realTerrainCache.resolve("assets.zip")
+    outputs.file(archive)
+    outputs.upToDateWhen {
+        archive.isFile && sha256(archive) == realTerrainArchiveHash
+    }
+    doLast { withRealTerrainLock {
+        // Another build may have made the archive while this one waited.
+        if (archive.isFile && sha256(archive) == realTerrainArchiveHash) return@withRealTerrainLock
+        val client = realTerrainCache.resolve("minecraft-1.20.1-client.jar")
+        val clientHash = "0c3ec587af28e5a785c0b4a7b8a30f9a8f78f838"
+        fun clientValid() = client.isFile && digest(client, "SHA-1") == clientHash
+        if (!clientValid()) {
+            download(URI("https://piston-data.mojang.com/v1/objects/$clientHash/client.jar"), client, clientHash)
+        }
+        check(clientValid()) { "Minecraft 1.20.1 client checksum mismatch: $client" }
+        val ae = pinnedEngine()
+        val build = engineCommand(ae.absolutePath, "assets", "build", "--game", "1.20.1",
+            "--client", client.absolutePath, "--out", archive.absolutePath).inheritIO().start()
+        // A cancelled build interrupts the wait. The engine is ended on every way out but its own
+        // end, or it would go on building into the cache with nobody waiting for it.
+        var ended = false
+        try {
+            ended = build.waitFor(realTerrainEngineSeconds, TimeUnit.SECONDS)
+        } finally {
+            if (!ended) endAll(build)
+        }
+        if (!ended) throw GradleException("ae assets build did not end in $realTerrainEngineSeconds seconds")
+        check(build.exitValue() == 0 && archive.isFile && sha256(archive) == realTerrainArchiveHash) {
+            "Could not reproduce assets.zip from the Minecraft 1.20.1 client. Expected SHA-256: $realTerrainArchiveHash"
+        }
+    } }
+}
+
+/// One `ae serve` of a site, spoken to over its standard streams.
+///
+/// @param seconds how long one answer may take, after which the engine is ended
+class EngineServe(command: ProcessBuilder, site: File, log: File, private val seconds: Long) : AutoCloseable {
+    private val process = command.directory(site)
+        .redirectError(ProcessBuilder.Redirect.appendTo(log)).start()
+    private val toEngine = process.outputStream
+    private val fromEngine = BufferedInputStream(process.inputStream)
+    private val log = log
+    private var requests = 0
+
+    init {
+        call("initialize", mapOf(
+            "processId" to ProcessHandle.current().pid(),
+            "rootUri" to site.toURI().toString(),
+            "capabilities" to mapOf<String, Any>()))
+        send(mapOf("jsonrpc" to "2.0", "method" to "initialized", "params" to mapOf<String, Any>()))
+    }
+
+    private fun send(message: Map<String, Any?>) {
+        val body = groovy.json.JsonOutput.toJson(message).toByteArray()
+        toEngine.write("Content-Length: ${body.size}\r\n\r\n".toByteArray())
+        toEngine.write(body)
+        toEngine.flush()
+    }
+
+    private fun read(): Map<*, *> {
+        var length = -1
+        while (true) {
+            val line = StringBuilder()
+            while (true) {
+                val byte = fromEngine.read()
+                check(byte >= 0) { "ae serve ended before it answered; see $log" }
+                if (byte == '\n'.code) break
+                if (byte != '\r'.code) line.append(byte.toChar())
+            }
+            if (line.isEmpty()) break
+            val header = line.split(":", limit = 2)
+            if (header[0].equals("Content-Length", ignoreCase = true)) length = header[1].trim().toInt()
+        }
+        check(length >= 0) { "ae serve sent a message with no length; see $log" }
+        return groovy.json.JsonSlurper().parse(fromEngine.readNBytes(length)) as Map<*, *>
+    }
+
+    private fun answerTo(id: Int): Map<*, *> {
+        while (true) {
+            val message = read()
+            if (message["method"] == null && (message["id"] as? Number)?.toInt() == id) return message
+        }
+    }
+
+    /// The result of a request. What the engine sends of its own accord meanwhile is passed over.
+    fun call(method: String, params: Map<String, Any?>): Map<*, *> {
+        val id = ++requests
+        send(mapOf("jsonrpc" to "2.0", "id" to id, "method" to method, "params" to params))
+        // The answer is read on another thread, so an engine that never answers is ended and does
+        // not hold the build. Ending it ends the read.
+        val answer = CompletableFuture.supplyAsync { answerTo(id) }
+        val message = try {
+            answer.get(seconds, TimeUnit.SECONDS)
+        } catch (late: TimeoutException) {
+            end()
+            throw GradleException("ae serve did not answer $method in $seconds seconds; see $log")
+        } catch (failed: ExecutionException) {
+            throw failed.cause ?: failed
+        }
+        check(message["error"] == null) { "$method was refused: ${message["error"]}" }
+        return message["result"] as? Map<*, *> ?: mapOf<String, Any>()
+    }
+
+    override fun close() {
+        // The process is never left running, whatever it does with the end of its input.
+        runCatching { toEngine.close() }
+        if (!process.waitFor(10, TimeUnit.SECONDS)) end()
+    }
+
+    /// Ends the engine and whatever it started: `ae` is a launcher.
+    private fun end() {
+        val started = process.descendants().toList()
+        process.destroyForcibly().waitFor()
+        started.forEach { it.destroyForcibly() }
+    }
+}
+
+/// A saved site of the real terrain fixture and the tiles its tests draw.
+///
+/// @param inputs what the tiles are made from, which a server gave once and nothing here can make
+/// @param tiles the first and last tile on each axis, asked for once the inputs are there
+class TerrainSite(val name: String, val snapshot: String, val inputs: () -> List<File>, val tiles: () -> IntRange)
+
+val realTerrainDigest = Regex("\"digest\":\"([0-9a-f]{64})\"")
+val realTerrainBox = Regex("\"box\":\\{\"count_x\":(\\d+),\"count_z\":(\\d+),\"cx\":(-?\\d+),\"cz\":(-?\\d+)}")
+val regionSnapshot = "10bcb49543e5848a6de4dacc6c52726c33b0da16d19b366f7d5c5054e6af7595"
+val localSnapshot = "276b5a7c77beb60d1b92f08633351e97396a09af44647b8a50d713952fa86308"
+val realTerrainSites = listOf(
+    // The capture of 100 by 100 chunks: a list of sixteen snapshots, and the snapshots. Its tests
+    // look at the 25 by 25 tiles of it and as far round them as their views reach.
+    TerrainSite("region-site", regionSnapshot, {
+        val site = realTerrainCache.resolve("region-site")
+        val list = site.resolve(".ae/manifests/$regionSnapshot.json")
+        val snapshots = if (list.isFile) realTerrainDigest.findAll(list.readText())
+            .map { site.resolve(".ae/snapshots/${it.groupValues[1]}.json") }.toList() else listOf()
+        listOf(site.resolve("site.ae"), list) + snapshots
+    }, { -10..34 }),
+    // The smaller site: one snapshot of 32 by 32 chunks, which says where it lies. Its tests draw
+    // every tile of it.
+    TerrainSite("local-site", localSnapshot, {
+        val site = realTerrainCache.resolve("local-site")
+        listOf(site.resolve("site.ae"), site.resolve(".ae/snapshots/$localSnapshot.json"))
+    }, {
+        val file = realTerrainCache.resolve("local-site/.ae/snapshots/$localSnapshot.json")
+        val head = file.inputStream().use { String(it.readNBytes(200), Charsets.ISO_8859_1) }
+        val box = checkNotNull(realTerrainBox.find(head)) { "$file does not say which chunks it holds" }
+        val (countX, countZ, cx, cz) = box.destructured
+        check(countX == countZ && cx == cz) { "$file is not the square snapshot the tests were written for" }
+        Math.floorDiv(cx.toInt(), 4)..Math.floorDiv(cx.toInt() + countX.toInt() - 1, 4)
+    }),
+)
+
+val prepareRealTerrainTiles = tasks.register("prepareRealTerrainTiles") {
+    group = "verification"
+    description = "Has the pinned Engine build the tiles of the saved real terrain that the tests draw."
+    dependsOn(prepareRealTerrainAssets)
+    // What there is to do is found by looking, which costs a second, so the task always runs.
+    outputs.upToDateWhen { false }
+    doLast { withRealTerrainLock {
+        val archive = realTerrainCache.resolve("assets.zip")
+        val ae = pinnedEngine()
+        // The engine that built the tiles is part of what was asked: the folder of the pinned
+        // runtime, which is named for its build, and the digest of its command.
+        val runtime = "${ae.parentFile.name} ${sha256(ae).take(16)}"
+        for (site in realTerrainSites) {
+            val folder = realTerrainCache.resolve(site.name)
+            val missing = site.inputs().filter { !it.isFile }
+            if (missing.isNotEmpty()) {
+                // A capture of a world cannot be made here. The tests that draw it say so, and they
+                // fail unless the build was told the captures are absent.
+                logger.warn(
+                    "Real terrain: ${site.name} is not complete, so the tests that draw it " +
+                        (if (realTerrainAbsent) "are skipped" else "fail") +
+                        ". Restore the missing capture files: ${missing.joinToString(", ")}." +
+                        (if (realTerrainAbsent) "" else " Pass -PrealTerrain=absent to skip those tests."))
+                continue
+            }
+            // The note of what was built: the request, then the file of each tile. While it is as
+            // the request would be and every file is there, there is nothing to do.
+            val tiles = site.tiles()
+            val note = realTerrainCache.resolve("${site.name}.detail-0-tiles")
+            val asked = "snapshot ${site.snapshot} tiles ${tiles.first} to ${tiles.last} " +
+                "assets $realTerrainArchiveHash runtime $runtime"
+            if (note.isFile) {
+                val lines = note.readLines()
+                if (lines.firstOrNull() == asked && lines.drop(1).all { folder.resolve(it).isFile }) continue
+            }
+            val paths = sortedSetOf<String>()
+            var built = 0
+            val log = layout.buildDirectory.file("real-terrain/${site.name}.log").get().asFile
+            log.parentFile.mkdirs()
+            EngineServe(engineCommand(ae.absolutePath, "serve"), folder, log, realTerrainEngineSeconds).use { engine ->
+                // A request is for at most 25 tiles, so one is made for each block of 5 by 5, as
+                // Studio makes them. The engine does not build a tile that is already there.
+                for (bz in Math.floorDiv(tiles.first, 5)..Math.floorDiv(tiles.last, 5)) {
+                    for (bx in Math.floorDiv(tiles.first, 5)..Math.floorDiv(tiles.last, 5)) {
+                        val result = engine.call("ae/scene/tiles", mapOf(
+                            "assets" to archive.absolutePath,
+                            "compile" to null,
+                            "detail" to 0,
+                            "layers" to listOf("world"),
+                            "region" to mapOf(
+                                "min" to listOf(64 * maxOf(5 * bx, tiles.first), 0, 64 * maxOf(5 * bz, tiles.first)),
+                                "max" to listOf(
+                                    64 * minOf(5 * bx + 4, tiles.last) + 63, 0, 64 * minOf(5 * bz + 4, tiles.last) + 63)),
+                            "registry" to null,
+                            "snapshot" to site.snapshot.take(12)))
+                        for (tile in result["tiles"] as List<*>) {
+                            tile as Map<*, *>
+                            paths.add(tile["path"] as String)
+                            if (tile["built"] == true) built++
+                        }
+                    }
+                }
+            }
+            val side = tiles.last - tiles.first + 1
+            check(paths.size == side * side) {
+                "The engine named ${paths.size} tiles of ${site.name} where ${side * side} were asked for; see $log"
+            }
+            // The note is written whole under a name no other build has and then moved into place,
+            // so a reader sees the old note or the new one.
+            val draft = Files.createTempFile(realTerrainCache.toPath(), "${note.name}.", ".part")
+            try {
+                Files.writeString(draft, (listOf(asked) + paths).joinToString("\n") + "\n")
+                Files.move(draft, note.toPath(),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                Files.deleteIfExists(draft)
+            }
+            logger.lifecycle("Real terrain: ${site.name} has its ${paths.size} tiles of detail 0, $built of them built now.")
+        }
+    } }
+}
+
+fun digest(file: File, algorithm: String): String {
+    val hash = MessageDigest.getInstance(algorithm)
+    file.inputStream().buffered().use { input ->
+        val buffer = ByteArray(65536)
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            hash.update(buffer, 0, count)
+        }
+    }
+    return hash.digest().joinToString("") { "%02x".format(it) }
+}
+
+fun sha256(file: File) = digest(file, "SHA-256")
+
+
+tasks.test {
+    dependsOn(":studio-api:jar")
+    dependsOn(prepareRealTerrainTiles)
+    inputs.file(rootProject.file("contracts/annotations.schema.json")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(rootProject.file("src/main/java")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir("src/main/java").withPathSensitivity(PathSensitivity.RELATIVE)
+    // The architecture check covers the desktop sources and the shared library as one system.
+    for (task in listOf("compileJava", "compileTestJava")) {
+        val classes = rootProject.tasks.named<JavaCompile>(task).flatMap { it.destinationDirectory }
+        inputs.dir(classes).withPathSensitivity(PathSensitivity.RELATIVE)
+        systemProperty("studio.desktop.$task", classes.get().asFile.absolutePath)
+    }
+    exposeRuntimeClasspath()
+    // The tile budget's measurements take minutes; `tileBudget` runs them.
+    useJUnitPlatform { excludeTags("bench") }
+    displayTests.forEach { filter.excludeTestsMatching(it) }
+    // Screenshot tests paint the screens' panels with no window, so they need no display.
+    systemProperty("java.awt.headless", "true")
+    jvmArgs(
+        "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
+        "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
+        "--enable-native-access=ALL-UNNAMED",
+    )
+    systemProperty("studio.root", rootProject.projectDir.absolutePath)
+    systemProperty("studio.screenshots", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
+    // Thousands of tests in one JVM paint full workspaces in three themes; the default heap ran out.
+    maxHeapSize = "1536m"
+    // The suite is mostly live engine tests that wait on a process rather than the CPU, so four JVMs
+    // cut a full run from 43 to 15 minutes with no change to any class's own time. -PtestForks=1
+    // runs it in one JVM again.
+    maxParallelForks = (findProperty("testForks") as String?)?.toInt() ?: 4
+    inputs.dir(rootProject.file("fixtures/test-extension"))
+}
+
+// This subset runs from a source checkout without installing Engine, fetching the game
+// client or reading a captured world. The regular test task also runs these cases.
+tasks.register<Test>("offlineTest") {
+    group = "verification"
+    description = "Checks editing and recovery using only bundled fixtures."
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    useJUnitPlatform()
+    systemProperty("java.awt.headless", "true")
+    systemProperty("studio.root", rootProject.projectDir.absolutePath)
+    systemProperty("studio.screenshots", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
+    inputs.dir(rootProject.file("fixtures/test-extension"))
+    inputs.dir(rootProject.file("demo"))
+    filter {
+        includeTestsMatching("*PendingOperationStoreTest")
+        includeTestsMatching("*DesignStateTest")
+        includeTestsMatching("*OperationFollowThroughTest")
+        includeTestsMatching("*WorkspaceQuitTest")
+        includeTestsMatching("*DynamicPaneTest")
+        includeTestsMatching("*FrozenReviewSiteChangeTest")
+        includeTestsMatching("*MutationDefaultsTest")
+        includeTestsMatching("*MutationPanelTest")
+        includeTestsMatching("*MutationReviewTest")
+        includeTestsMatching("*MutationEventsTest")
+        includeTestsMatching("*FetchWorldTest")
+        includeTestsMatching("*CompactCommandConfirmationTest")
+        includeTestsMatching("*TestExtensionContractTest")
+    }
+}
+
+// These tests exercise real windows and must not compete with the headless test task for focus.
+val shellScreenshots = tasks.register<Test>("shellScreenshots") {
+    group = "verification"
+    description = "Runs the display-dependent tests, including ModernDocking shell screenshots."
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    displayTests.forEach { filter.includeTestsMatching(it) }
+    // This test also exercises a useful headless path in the regular test task.
+    filter.includeTestsMatching("*NeedsSolveScreenshotTest.firstSelectionSettlesFromEitherSurface")
+    dependsOn(":studio-api:jar")
+    mustRunAfter(tasks.test, ":test")
+    maxParallelForks = 1
+    forkEvery = 1
+    doFirst {
+        if (System.getProperty("os.name").startsWith("Mac")) {
+            val process = ProcessBuilder("/usr/sbin/ioreg", "-l", "-w0").redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            check(process.waitFor() == 0) { "Could not inspect macOS secure input before display tests." }
+            val pid = Regex("\"kCGSSessionSecureInputPID\"=(\\d+)").find(output)?.groupValues?.get(1)?.toLong()
+            if (pid != null && pid != ProcessHandle.current().pid()) {
+                val name = ProcessHandle.of(pid).flatMap { it.info().command() }.orElse("unknown process")
+                throw GradleException("Display tests cannot acquire keyboard focus: another app holds secure input: $pid $name")
+            }
+        }
+    }
+    onlyIf("display tests explicitly disabled") {
+        !providers.gradleProperty("skipDisplayTests").map(String::toBoolean).getOrElse(false)
+    }
+    afterSuite(KotlinClosure2<TestDescriptor, TestResult, Unit>({ suite, result ->
+        if (suite.parent == null && result.skippedTestCount > 0) {
+            throw GradleException("Display tests skipped ${result.skippedTestCount} tests; a working display is required.")
+        }
+    }))
+    exposeRuntimeClasspath()
+    systemProperty("java.awt.headless", "false")
+    jvmArgs(
+        "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
+        "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
+        "--enable-native-access=ALL-UNNAMED",
+    )
+    systemProperty("studio.root", rootProject.projectDir.absolutePath)
+    systemProperty("studio.screenshots", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
+    // Never up to date: the picture depends on the desktop session, not only on the inputs.
+    outputs.upToDateWhen { false }
+    testLogging { showStandardStreams = true }
+}
+
+// Measures what a region of 10,000 chunks costs to parse, mesh, hold and draw, through the real
+// offscreen render path. Run separately because this needs a GPU and takes minutes.
+tasks.register<Test>("tileBudget") {
+    group = "verification"
+    description = "Measures the tile budget at 625 tiles."
+    useJUnitPlatform { includeTags("bench") }
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    systemProperty("java.awt.headless", "true")
+    // The app's own direct memory limit, so the run meets what the app meets.
+    jvmArgs(
+        "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
+        "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
+        "--enable-native-access=ALL-UNNAMED",
+        "-XX:MaxDirectMemorySize=1g",
+    )
+    systemProperty("studio.root", rootProject.projectDir.absolutePath)
+    systemProperty("studio.bench.direct", "1g")
+    systemProperty("studio.bench.label", providers.gradleProperty("benchLabel").orElse("").get())
+    // Never up to date: the numbers belong to the machine and the moment.
+    outputs.upToDateWhen { false }
+    testLogging { showStandardStreams = true }
+}
+
+tasks.register<Test>("regionFrameBudget") {
+    group = "verification"
+    dependsOn(prepareRealTerrainTiles)
+    description = "Runs the strict real-terrain wall clock budget on an idle GPU workstation."
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    filter.includeTestsMatching("*RealRegionTest")
+    // The budget is not kept by tests that did not run, whatever the build was told is absent.
+    afterSuite(KotlinClosure2<TestDescriptor, TestResult, Unit>({ suite, result ->
+        if (suite.parent == null && result.skippedTestCount > 0) {
+            throw GradleException(
+                "The region frame budget skipped ${result.skippedTestCount} tests; it needs the real terrain fixture.")
+        }
+    }))
+    systemProperty("java.awt.headless", "true")
+    systemProperty("studio.strictRegionWallClock", "true")
+    jvmArgs("--enable-native-access=ALL-UNNAMED", "-XX:MaxDirectMemorySize=1g")
+    maxHeapSize = "1536m"
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+    outputs.upToDateWhen { false }
+    testLogging { showStandardStreams = true }
+}
+
+tasks.register<Test>("workspaceResponsiveness") {
+    group = "verification"
+    description = "Measures Swing dispatch latency in a copied Earthworks workspace."
+    useJUnitPlatform()
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    filter.includeTestsMatching("*WorkspaceResponsivenessTest")
+    if (!providers.gradleProperty("classicBenchmark").isPresent) {
+        classpath += files(rootProject.tasks.named<Jar>("jar"))
+        systemProperty("studio.desktopBenchmark", "true")
+    }
+    jvmArgs("--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED")
+    environment("STUDIO_MEASURE_EDT", "1")
+    systemProperty("java.awt.headless", "true")
+    systemProperty("studio.root", rootProject.projectDir.absolutePath)
+    maxHeapSize = "1536m"
+    extensions.configure<JacocoTaskExtension> { isEnabled = false }
+    outputs.upToDateWhen { false }
+    testLogging { showStandardStreams = true }
+}
+
+tasks.jacocoTestReport {
+    dependsOn(tasks.test)
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+tasks.check {
+    dependsOn(tasks.jacocoTestReport)
+    dependsOn(shellScreenshots)
+}
+
+spotless {
+    java {
+        googleJavaFormat(libs.versions.googleJavaFormat.get())
+    }
+}
+
+apply(from = rootProject.file("gradle/dependency-policy.gradle.kts"))
+
+val dependencyPolicyControls = tasks.register<Exec>("dependencyPolicyControls") {
+    group = "verification"
+    description = "Exercises the dependency policy in offline fixture builds."
+    commandLine("python3", rootProject.file("gradle/test-dependency-policy.py"))
+}
+tasks.check { dependsOn(dependencyPolicyControls) }
+
+val macLauncherControls = tasks.register<Exec>("macLauncherControls") {
+    group = "verification"
+    description = "Exercises the launcher install in an offline fixture build."
+    commandLine("python3", rootProject.file("gradle/test-mac-launcher.py"))
+}
+tasks.check { dependsOn(macLauncherControls) }
+
+// The install and skip logic behind installEngine, with a fake Engine build in temporary
+// folders, and the strict builder's launcher tests. engineInstallReal builds the real Engine.
+val engineRuntimeTests = tasks.register<Exec>("engineRuntimeTests") {
+    group = "verification"
+    description = "Tests the engine install and the candidate runtime builder's launcher."
+    workingDir = rootProject.projectDir
+    commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "tools/engine-runtime")
+}
+tasks.check { dependsOn(engineRuntimeTests) }
+
+// Not part of `check`: it builds the pinned Engine, which takes minutes, into a temporary folder.
+tasks.register<Exec>("engineInstallReal") {
+    group = "verification"
+    description = "Installs the real pinned Engine in a temporary folder and runs its ae --help."
+    workingDir = rootProject.projectDir
+    val toolchain = javaToolchains.launcherFor(java.toolchain)
+    commandLine("python3", "-B", "-m", "unittest", "discover", "-s", "tools/engine-runtime",
+        "-p", "test_install.py", "-k", "RealInstallTest")
+    environment("STUDIO_INSTALL_ENGINE_REAL", "1")
+    doFirst {
+        environment("STUDIO_JAVA_HOME", toolchain.get().metadata.installationPath.asFile.absolutePath)
+        // The same checkout installEngine would use, -PengineCheckout included.
+        environment("AE_ENGINE_CHECKOUT", engineCheckout.get())
+    }
+}
+
+// This invokes javac in a child process, not a Java source set: Engine APIs never enter Studio's
+// main or test classpaths. The fixture's lock is written by the real pinned ae.
+tasks.register<Exec>("testExtensionFixture") {
+    dependsOn(":studio-api:jar")
+    dependsOn(":studio-testkit:test")
+    group = "verification"
+    description = "Rebuilds and relocks the isolated test extension with the pinned Engine."
+    workingDir = rootProject.projectDir
+    commandLine("python3", rootProject.file("fixtures/test-extension/build.py"))
+    providers.gradleProperty("testExtensionRuntime").orNull?.let {
+        args("--runtime", it)
+    }
+}
+
+// Every test task is told where the real terrain fixture is, since the folder can be moved.
+tasks.withType<Test>().configureEach {
+    systemProperty("studio.realTerrainCache", realTerrainCache.absolutePath)
+    // The tests write why they were skipped here, and the run lists them when it ends.
+    val skips = layout.buildDirectory.file("real-terrain/skipped-$name.txt").get().asFile
+    systemProperty("studio.realTerrainSkips", skips.absolutePath)
+    if (realTerrainAbsent) systemProperty("studio.realTerrain", "absent")
+    doFirst {
+        skips.parentFile.mkdirs()
+        skips.delete()
+    }
+    val skipped = mutableListOf<TestDescriptor>()
+    addTestListener(object : TestListener {
+        override fun beforeSuite(suite: TestDescriptor) {}
+        override fun beforeTest(test: TestDescriptor) {}
+        override fun afterTest(test: TestDescriptor, result: TestResult) {
+            if (result.resultType == TestResult.ResultType.SKIPPED) synchronized(skipped) { skipped.add(test) }
+        }
+        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+            if (suite.parent != null || !skips.isFile) return
+            // A line of the file is a test class, a tab and why its tests were skipped.
+            val reasons = skips.readLines().filter { it.contains('\t') }
+                .associate { it.substringBefore('\t') to it.substringAfter('\t') }
+            val listed = synchronized(skipped) { skipped.filter { it.className in reasons } }
+            if (listed.isEmpty()) return
+            logger.warn("Real terrain: ${listed.size} tests were skipped, as realTerrain=absent asks:")
+            for (test in listed.sortedBy { "${it.className}.${it.name}" })
+                logger.warn("  ${test.className?.substringAfterLast('.')}.${test.name}")
+            for (reason in reasons.values.distinct()) logger.warn("  $reason")
+        }
+    })
+}

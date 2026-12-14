@@ -1,0 +1,1385 @@
+package org.assemblyengine.studio.extensions;
+
+import static org.assemblyengine.studio.extensions.ConfinedFiles.openDirectory;
+import static org.assemblyengine.studio.extensions.ConfinedFiles.openFile;
+
+import java.awt.Color;
+import java.awt.Desktop;
+import java.awt.EventQueue;
+import java.awt.Font;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.channels.Channels;
+import java.nio.channels.ReadableByteChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.FutureTask;
+import java.util.function.BiFunction;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import org.assemblyengine.studio.api.Background;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.Controls;
+import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.api.ProfileSource;
+import org.assemblyengine.studio.api.ProposedEdits;
+import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.api.SiteFiles;
+import org.assemblyengine.studio.api.StudioContext;
+import org.assemblyengine.studio.api.Tokens;
+import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.api.Workspace;
+import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.theme.StudioTheme;
+
+/// Owns one module's contributions, subscriptions and background work for one site.
+public final class ModuleContext implements StudioContext {
+  private final Map<String, Contributions.Pane> panes = new LinkedHashMap<>();
+  private final Map<String, Contributions.Action> actions = new LinkedHashMap<>();
+  private final Map<String, Contributions.InspectorSection> inspectorSections =
+      new LinkedHashMap<>();
+  private final Map<String, Contributions.ToolbarGroup> toolbarGroups = new LinkedHashMap<>();
+  private final Map<String, Supplier<Viewport.Overlay>> overlays = new LinkedHashMap<>();
+  private final Map<String, ProfileSource> profiles = new LinkedHashMap<>();
+  private final Set<String> ids = new LinkedHashSet<>();
+  private final Set<OwnedRegistration> owned = new LinkedHashSet<>();
+  private final Path siteRoot;
+  private Path resolvedRoot;
+  private final ExecutorService executor;
+  private Workspace.Selection selectionSource;
+  private Workspace.Camera cameraSource;
+  private Consumer<Notice> reportFailure;
+  private final String componentId;
+  private final ExtensionControls controls;
+  private volatile Services services;
+  private final List<Runnable> contributionListeners = new ArrayList<>();
+  private final List<Runnable> availabilityListeners = new ArrayList<>();
+  private final List<Runnable> profileRequests = new ArrayList<>();
+  private Optional<Contributions.SolveStatus> solveStatus = Optional.empty();
+  private volatile boolean closed;
+
+  private final Workspace.Selection selection =
+      new Workspace.Selection() {
+        @Override
+        public Workspace.Selected current() {
+          requireActiveEdt();
+          return selectionSource.current();
+        }
+
+        @Override
+        public Registration listen(Consumer<Workspace.Selected> listener) {
+          requireActiveEdt();
+          return follow(listener, selectionSource::listen);
+        }
+      };
+
+  private final Workspace.Findings findings =
+      new Workspace.Findings() {
+        @Override
+        public List<Workspace.Finding> current(String element) {
+          requireActiveEdt();
+          Objects.requireNonNull(element);
+          var server = services.language();
+          var bound = server.elements().stream().filter(e -> element.equals(e.name())).toList();
+          if (bound.size() != 1) return List.of();
+          var source = bound.getFirst();
+          boolean fresh = server.designCurrent();
+          return server.diagnostics().stream()
+              .filter(d ->
+                  d.positioned() && fresh
+                      ? source.contains(d)
+                      : element.equals(d.namedPart())
+                          && (source.path().equals(d.file())
+                              || (!d.positioned() && "site.ae".equals(d.file()))))
+              .map(d ->
+                  new Workspace.Finding(
+                      d.code(),
+                      switch (d.severity()) {
+                        case 1 -> "error";
+                        case 2 -> "warning";
+                        default -> "info";
+                      },
+                      d.message(),
+                      element,
+                      d.positioned()
+                          ? Optional.of(
+                              new Workspace.Range(d.file(), d.line(), d.start(), d.line(), d.end()))
+                          : Optional.empty(),
+                      SolveStanding.of(d).needed()))
+              .toList();
+        }
+
+        @Override
+        public Registration listen(String element, Consumer<List<Workspace.Finding>> listener) {
+          requireActiveEdt();
+          Objects.requireNonNull(element);
+          Objects.requireNonNull(listener);
+          return invalidations(
+              () -> listener.accept(current(element)), services.language()::onChange);
+        }
+      };
+
+  private final Workspace.Camera camera =
+      new Workspace.Camera() {
+        @Override
+        public Workspace.CameraPlace current() {
+          requireActiveEdt();
+          return cameraSource.current();
+        }
+
+        @Override
+        public Registration listen(Consumer<Workspace.CameraPlace> listener) {
+          requireActiveEdt();
+          return follow(listener, cameraSource::listen);
+        }
+
+        @Override
+        public void requestMove(Workspace.CameraPlace place) {
+          requireActiveEdt();
+          cameraSource.requestMove(Objects.requireNonNull(place));
+        }
+      };
+
+  private final Tokens tokens =
+      new Tokens() {
+        @Override
+        public Color color(String name) {
+          requireActiveEdt();
+          return StudioTheme.color(name);
+        }
+
+        @Override
+        public Font type(String name) {
+          requireActiveEdt();
+          return StudioTheme.font(name);
+        }
+
+        @Override
+        public int size(String name) {
+          requireActiveEdt();
+          return StudioTheme.px(name);
+        }
+
+        @Override
+        public Registration listen(Runnable changed) {
+          requireActiveEdt();
+          Objects.requireNonNull(changed);
+          return follow(
+              ignored -> changed.run(),
+              callback -> {
+                var remove = StudioTheme.onSwitch(() -> callback.accept(null));
+                return remove::run;
+              });
+        }
+      };
+
+  private final Background background =
+      new Background() {
+        @Override
+        public <T> Registration submit(
+            Callable<T> work, Consumer<T> success, Consumer<Throwable> failure) {
+          requireActiveEdt();
+          var task =
+              new Task<>(
+                  Objects.requireNonNull(work),
+                  Objects.requireNonNull(success),
+                  Objects.requireNonNull(failure));
+          try {
+            executor.execute(task.future);
+          } catch (RuntimeException | Error failureToStart) {
+            task.close();
+            throw failureToStart;
+          }
+          return task;
+        }
+      };
+
+  private final SiteFiles siteFiles =
+      new SiteFiles() {
+        @Override
+        public List<String> list(String directory) throws IOException {
+          var root = readRoot();
+          var path = relativePath(directory);
+          try {
+            return listDirectory(root, path);
+          } catch (AccessDeniedException denied) {
+            throw storeAccessFailure(path, denied);
+          }
+        }
+
+        private List<String> listDirectory(Path root, Path path) throws IOException {
+          var data = observeData(root, path);
+          var target = data == null ? readablePath(root, path.toString()) : root.resolve(path);
+          try (var stream = openDirectory(target)) {
+            var entries = new ArrayList<String>();
+            for (var child : stream) {
+              var name = child.getFileName().toString();
+              // A confined directory can still contain an unreadable entry.
+              try {
+                var relative = relative(root, target.resolve(name));
+                if (observeData(root, relativePath(relative)) == null) readablePath(root, relative);
+                entries.add(relative);
+              } catch (AccessDeniedException denied) {
+                if (solverStore(path)) throw denied;
+              } catch (IOException | IllegalArgumentException outsideOrMissing) {
+                // Broken links and external targets are deliberately not exposed.
+              }
+            }
+            entries.sort(String::compareTo);
+            if (data != null) data.verify();
+            requireOpen();
+            return List.copyOf(entries);
+          }
+        }
+
+        @Override
+        public String readText(String file) throws IOException {
+          var root = readRoot();
+          try {
+            var data = readableData(root, file);
+            if (data == null) return readUtf8(readablePath(root, file), file, Integer.MAX_VALUE);
+            var text =
+                data.read(input -> decodeUtf8(Channels.newChannel(input), file, Integer.MAX_VALUE));
+            requireOpen();
+            return text;
+          } catch (AccessDeniedException denied) {
+            throw storeAccessFailure(relativePath(file), denied);
+          }
+        }
+
+        @Override
+        public byte[] readBytes(String file, int maxBytes) throws IOException {
+          var root = readRoot();
+          try {
+            var data = readableData(root, file);
+            var bytes =
+                data == null
+                    ? ConfinedFiles.readBytes(readableFile(root, file), maxBytes)
+                    : data.readBytes(maxBytes);
+            requireOpen();
+            return bytes;
+          } catch (AccessDeniedException denied) {
+            throw storeAccessFailure(relativePath(file), denied);
+          }
+        }
+
+        @Override
+        public String readDesignText(String file) throws IOException {
+          return readEffectiveDesignText(file, Integer.MAX_VALUE);
+        }
+
+        @Override
+        public String readDesignText(String file, int maxChars) throws IOException {
+          if (maxChars < 0) throw new IllegalArgumentException("Negative display limit");
+          return readEffectiveDesignText(file, maxChars);
+        }
+
+        private String readEffectiveDesignText(String file, int maxChars) throws IOException {
+          var host = services;
+          var root = readRoot();
+          var path = relativePath(file);
+          if (dataPath(path)) throw new IllegalArgumentException("A design file is required.");
+          Path target;
+          try {
+            target = readableFile(root, file);
+          } catch (NoSuchFileException missing) {
+            // An editor can retain unsaved text after the backing file disappears. Only a
+            // genuinely absent leaf under a still-confined parent can use that buffer.
+            var absent = Path.of(file);
+            if (!Files.notExists(root.resolve(absent), LinkOption.NOFOLLOW_LINKS)) throw missing;
+            var parent = absent.getParent();
+            target =
+                readablePath(root, parent == null ? "." : parent.toString())
+                    .resolve(absent.getFileName());
+            checkPrivateDirectory(absent.normalize());
+            checkPrivateDirectory(root.relativize(target));
+          }
+          if (!path.toString().endsWith(".ae") || !target.toString().endsWith(".ae"))
+            throw new IllegalArgumentException("A design file is required.");
+          var buffer = host.openDesignText().apply(path);
+          if (buffer.isEmpty()) {
+            var canonicalPath = root.relativize(target);
+            if (!path.equals(canonicalPath)) buffer = host.openDesignText().apply(canonicalPath);
+          }
+          if (buffer.isEmpty()) return readUtf8(target, file, maxChars);
+          requireOpen();
+          var text = buffer.get();
+          if (text.length() > maxChars) throw exceedsDisplayLimit(file, maxChars);
+          return text;
+        }
+
+        @Override
+        public boolean legacyStorePresent() throws IOException {
+          return legacyEntry(readRoot()) != null;
+        }
+
+        @Override
+        public void showLegacyStore() {
+          requireActiveEdt();
+          background.submit(
+              () -> {
+                var entry = legacyEntry(readRoot());
+                return entry == null || Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)
+                    ? entry
+                    : entry.getParent();
+              },
+              folder -> {
+                if (folder == null) {
+                  reportFailure.accept(
+                      new Notice(
+                          "The folder for the earlier solve is no longer in this site.", null));
+                  return;
+                }
+                try {
+                  if (!Desktop.isDesktopSupported()
+                      || !Desktop.getDesktop().isSupported(Desktop.Action.OPEN))
+                    throw new IOException("File manager unavailable");
+                  Desktop.getDesktop().open(folder.toFile());
+                } catch (IOException | RuntimeException failure) {
+                  reportLegacyFolderFailure(failure);
+                }
+              },
+              this::reportLegacyFolderFailure);
+        }
+
+        private void reportLegacyFolderFailure(Throwable failure) {
+          reportFailure.accept(
+              new Notice(
+                  "Studio couldn’t open the folder for the earlier solve.",
+                  ExtensionCalls.details(failure)));
+        }
+
+        private Path legacyEntry(Path root) {
+          var stores = root.resolve(".ae").resolve("stores");
+          if (!Files.isDirectory(stores.getParent(), LinkOption.NOFOLLOW_LINKS)
+              || !Files.isDirectory(stores, LinkOption.NOFOLLOW_LINKS)) return null;
+          var entry = stores.resolve(componentId);
+          return Files.exists(entry, LinkOption.NOFOLLOW_LINKS) ? entry : null;
+        }
+
+        @Override
+        public Registration listenDesignChanges(Runnable listener) {
+          requireActiveEdt();
+          return invalidations(
+              Objects.requireNonNull(listener), services.language()::onDesignChange);
+        }
+
+        @Override
+        public AppliedReceipt appliedReceipt(String element) {
+          Objects.requireNonNull(element);
+          var host = services;
+          try {
+            var result = host.appliedReceipt().apply(readRoot(), element);
+            requireOpen();
+            return result;
+          } catch (IOException | SecurityException unreadable) {
+            return new Unknown();
+          }
+        }
+
+        @Override
+        public boolean openReceipt(String id) {
+          requireActiveEdt();
+          return services.openReceipt().test(Objects.requireNonNull(id));
+        }
+      };
+
+  /// Application services owned by this context, never shared between module identities.
+  public record Services(
+      String componentId,
+      LanguageServer language,
+      Function<Path, Optional<String>> openDesignText,
+      Jobs jobs,
+      ProposedEdits edits,
+      Function<Viewport.Tool, Viewport.ToolRegistration> tools,
+      Function<String, Registration> checkpointStores,
+      BiFunction<Path, String, SiteFiles.AppliedReceipt> appliedReceipt,
+      Predicate<String> openReceipt,
+      Function<Controls.PickRequest, Registration> elementPicker,
+      Function<Contributions.ShapeTool, Optional<String>> shapeToolAvailability,
+      Consumer<Contributions.ShapeTool> startShapeDrawing,
+      Registration owner) {
+    public Services {
+      Objects.requireNonNull(componentId);
+      Objects.requireNonNull(language);
+      Objects.requireNonNull(openDesignText);
+      Objects.requireNonNull(jobs);
+      Objects.requireNonNull(edits);
+      Objects.requireNonNull(tools);
+      Objects.requireNonNull(checkpointStores);
+      Objects.requireNonNull(appliedReceipt);
+      Objects.requireNonNull(openReceipt);
+      Objects.requireNonNull(elementPicker);
+      Objects.requireNonNull(shapeToolAvailability);
+      Objects.requireNonNull(startShapeDrawing);
+      Objects.requireNonNull(owner);
+    }
+  }
+
+  /// Creates an EDT-owned context without filesystem I/O. The first background site read resolves
+  /// and validates the root, including a site root reached through a symlink.
+  public ModuleContext(
+      Path siteRoot,
+      Workspace.Selection selection,
+      Workspace.Camera camera,
+      Services services,
+      Consumer<Notice> reportFailure) {
+    this(
+        siteRoot,
+        selection,
+        camera,
+        services,
+        reportFailure,
+        Executors.newVirtualThreadPerTaskExecutor());
+  }
+
+  ModuleContext(
+      Path siteRoot,
+      Workspace.Selection selection,
+      Workspace.Camera camera,
+      Services services,
+      Consumer<Notice> reportFailure,
+      ExecutorService executor) {
+    requireEdt();
+    this.selectionSource = Objects.requireNonNull(selection);
+    this.cameraSource = Objects.requireNonNull(camera);
+    this.services = Objects.requireNonNull(services);
+    this.componentId = services.componentId();
+    this.reportFailure = Objects.requireNonNull(reportFailure);
+    this.executor = Objects.requireNonNull(executor);
+    this.siteRoot = Objects.requireNonNull(siteRoot).toAbsolutePath().normalize();
+    this.controls =
+        new ExtensionControls(
+            this::requireActiveEdt,
+            () -> !closed,
+            componentId,
+            request -> {
+              requireActiveEdt();
+              return services.elementPicker().apply(request);
+            });
+  }
+
+  @Override
+  public Registration pane(Contributions.Pane pane) {
+    requireActiveEdt();
+    Objects.requireNonNull(pane);
+    Objects.requireNonNull(pane.title());
+    Objects.requireNonNull(pane.region());
+    Objects.requireNonNull(pane.content());
+    return contribute(panes, pane.id(), pane);
+  }
+
+  @Override
+  public Registration toolbar(Contributions.ToolbarGroup group) {
+    requireActiveEdt();
+    Objects.requireNonNull(group);
+    Objects.requireNonNull(group.title());
+    if (!toolbarGroups.isEmpty()) {
+      throw new IllegalArgumentException("A module can contribute only one toolbar group");
+    }
+    return contribute(toolbarGroups, group.id(), group);
+  }
+
+  @Override
+  public Registration inspector(Contributions.InspectorSection section) {
+    requireActiveEdt();
+    Objects.requireNonNull(section);
+    Objects.requireNonNull(section.title());
+    Objects.requireNonNull(section.content());
+    return contribute(inspectorSections, section.id(), section);
+  }
+
+  @Override
+  public Registration action(Contributions.Action action) {
+    requireActiveEdt();
+    Objects.requireNonNull(action);
+    Objects.requireNonNull(action.title());
+    Objects.requireNonNull(action.description());
+    action.icon().ifPresent(ModuleContext::requireIcon);
+    Objects.requireNonNull(action.shortcut());
+    Objects.requireNonNull(action.unavailableReason());
+    Objects.requireNonNull(action.run());
+    return contribute(actions, action.id(), action);
+  }
+
+  @Override
+  public Registration shapeTool(Contributions.ShapeTool tool) {
+    requireActiveEdt();
+    Objects.requireNonNull(tool);
+    requireIcon(tool.icon());
+    var declaration =
+        new Contributions.Action(
+            tool.id(),
+            tool.title(),
+            tool.description(),
+            Optional.of(tool.icon()),
+            Optional.empty(),
+            () ->
+                ExtensionCalls.call(
+                    componentId,
+                    "shape tool availability",
+                    () -> services.shapeToolAvailability().apply(tool),
+                    () -> Optional.of("Studio couldn’t tell if this tool is available.")),
+            () -> {
+              requireActiveEdt();
+              if (shapeToolUnavailable(tool).isEmpty()) services.startShapeDrawing().accept(tool);
+            });
+    return action(declaration);
+  }
+
+  private Optional<String> shapeToolUnavailable(Contributions.ShapeTool tool) {
+    requireActiveEdt();
+    return Objects.requireNonNull(services.shapeToolAvailability().apply(tool));
+  }
+
+  @Override
+  public void refreshActionAvailability() {
+    requireActiveEdt();
+    notifyListeners(availabilityListeners);
+  }
+
+  @Override
+  public Viewport.ToolRegistration tool(Viewport.Tool tool) {
+    requireActiveEdt();
+    Objects.requireNonNull(tool);
+    Objects.requireNonNull(tool.title());
+    Objects.requireNonNull(tool.description());
+    requireIcon(tool.icon());
+    Objects.requireNonNull(tool.unavailableReason());
+    Objects.requireNonNull(tool.workerToolId());
+    reserve(tool.id());
+    try {
+      var qualified =
+          new Viewport.Tool(
+              "extension." + componentId.replace('_', '-') + ".tool." + tool.id(),
+              tool.title(),
+              tool.description(),
+              tool.icon(),
+              tool.workerToolId(),
+              actionId(componentId, tool.actionId()),
+              () ->
+                  ExtensionCalls.call(
+                      componentId,
+                      "tool availability",
+                      tool.unavailableReason()::get,
+                      () ->
+                          java.util.Optional.of("Studio couldn’t tell if this tool is available.")),
+              tool.editsDesign(),
+              tool.resultLabel());
+      var registration =
+          new OwnedTool(tool.id(), Objects.requireNonNull(services.tools().apply(qualified)));
+      contributionsChanged();
+      return registration;
+    } catch (RuntimeException | LinkageError failure) {
+      ids.remove(tool.id());
+      throw failure;
+    }
+  }
+
+  private static void requireIcon(String icon) {
+    if (icon == null
+        || !icon.matches("[a-z0-9-]+")
+        || ModuleContext.class.getResource("/org/assemblyengine/studio/icons/" + icon + ".svg")
+            == null) throw new IllegalArgumentException("Unknown Studio icon: " + icon);
+  }
+
+  @Override
+  public Registration overlay(String id, Supplier<Viewport.Overlay> overlay) {
+    requireActiveEdt();
+    return contribute(overlays, id, Objects.requireNonNull(overlay));
+  }
+
+  @Override
+  public Registration profile(String id, ProfileSource source) {
+    requireActiveEdt();
+    return contribute(profiles, id, Objects.requireNonNull(source));
+  }
+
+  @Override
+  public void showProfile() {
+    requireActiveEdt();
+    if (!profiles.isEmpty()) List.copyOf(profileRequests).forEach(Runnable::run);
+  }
+
+  @Override
+  public Registration checkpointStore(String directory) {
+    requireActiveEdt();
+    String path = org.assemblyengine.studio.checkpoint.SiteFiles.checkpointStorePath(directory);
+    var registration = services.checkpointStores().apply(path);
+    return new CleanupRegistration(registration::close);
+  }
+
+  @Override
+  public void publishSolveStatus(Optional<Contributions.SolveStatus> status) {
+    requireActiveEdt();
+    solveStatus = Objects.requireNonNull(status);
+  }
+
+  public Optional<Contributions.SolveStatus> solveStatus() {
+    requireEdt();
+    return solveStatus;
+  }
+
+  private Contributions.LevelRanges levelRanges;
+
+  @Override
+  public Registration levelRanges(Contributions.LevelRanges ranges) {
+    requireActiveEdt();
+    var source = Objects.requireNonNull(ranges);
+    levelRanges = source;
+    return new CleanupRegistration(() -> {
+      if (levelRanges == source) levelRanges = null;
+    });
+  }
+
+  public boolean hasLevelRanges() {
+    requireEdt();
+    return levelRanges != null;
+  }
+
+  /// The module's answer for a level setting, or empty when it gives none or cannot tell. A module
+  /// that fails to answer is reported and treated as giving none, so a pick is never blocked by it.
+  public Optional<Contributions.ReachableLevels> levelRange(
+      Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
+    requireEdt();
+    var source = levelRanges;
+    if (source == null) return Optional.empty();
+    try {
+      var range = source.levelRange(address, footprint);
+      return range == null ? Optional.empty() : range;
+    } catch (RuntimeException | LinkageError failure) {
+      report(failure);
+      return Optional.empty();
+    }
+  }
+
+  private Contributions.ElementPictures pictures;
+  private Contributions.KitFormat kitFormat;
+
+  @Override
+  public Registration pictures(Contributions.ElementPictures source) {
+    requireActiveEdt();
+    var next = Objects.requireNonNull(source);
+    pictures = next;
+    contributionsChanged();
+    return new CleanupRegistration(() -> {
+      if (pictures == next) {
+        pictures = null;
+        contributionsChanged();
+      }
+    });
+  }
+
+  /// The module's pictures for the setting `member` of a `kind` element, or empty when it doesn't
+  /// picture that setting. A module that fails to answer is reported and treated as giving none, so
+  /// the setting keeps its list and a picker still lists every element.
+  public Optional<Function<String, Optional<Contributions.Picture>>> pictures(
+      String kind, String member) {
+    requireEdt();
+    var source = pictures;
+    if (source == null) return Optional.empty();
+    try {
+      if (!source.pictures(kind, member)) return Optional.empty();
+    } catch (RuntimeException | LinkageError failure) {
+      report(failure);
+      return Optional.empty();
+    }
+    return Optional.of(element -> picture(source, element));
+  }
+
+  private Optional<Contributions.Picture> picture(
+      Contributions.ElementPictures source, String element) {
+    requireEdt();
+    if (pictures != source) return Optional.empty();
+    try {
+      var picture = source.picture(element);
+      return picture == null ? Optional.empty() : picture;
+    } catch (RuntimeException | LinkageError failure) {
+      report(failure);
+      return Optional.empty();
+    }
+  }
+
+  @Override
+  public Registration kitFormat(Contributions.KitFormat format) {
+    requireActiveEdt();
+    var next = Objects.requireNonNull(format);
+    kitFormat = next;
+    contributionsChanged();
+    return new CleanupRegistration(() -> {
+      if (kitFormat == next) {
+        kitFormat = null;
+        contributionsChanged();
+      }
+    });
+  }
+
+  /// The module's kit format, if it registered one.
+  public Optional<Contributions.KitFormat> kitFormat() {
+    requireEdt();
+    return Optional.ofNullable(kitFormat);
+  }
+
+  private Map<Viewport.CellRole, String> cellRoleNames = Map.of();
+
+  @Override
+  public void cellRoleNames(Map<Viewport.CellRole, String> names) {
+    requireActiveEdt();
+    var next = Map.copyOf(names);
+    if (next.values().stream().anyMatch(String::isBlank))
+      throw new IllegalArgumentException("Cell role names must not be blank.");
+    cellRoleNames = next;
+    refreshActionAvailability();
+  }
+
+  public Map<Viewport.CellRole, String> cellRoleNames() {
+    requireEdt();
+    return cellRoleNames;
+  }
+
+  /// Returns the current panes in registration order, without exposing the owned collection.
+  public List<Contributions.Pane> panes() {
+    requireEdt();
+    return List.copyOf(panes.values());
+  }
+
+  /// Returns the current actions in registration order.
+  public List<Contributions.Action> actions() {
+    requireEdt();
+    return List.copyOf(actions.values());
+  }
+
+  /// Returns the current inspector sections in registration order.
+  public List<Contributions.InspectorSection> inspectorSections() {
+    requireEdt();
+    return List.copyOf(inspectorSections.values());
+  }
+
+  /// Returns the current toolbar group, if registered.
+  public List<Contributions.ToolbarGroup> toolbarGroups() {
+    requireEdt();
+    return List.copyOf(toolbarGroups.values());
+  }
+
+  /// Returns overlay suppliers keyed by their module-local IDs. Invoke suppliers on the EDT.
+  public Map<String, Supplier<Viewport.Overlay>> overlays() {
+    requireEdt();
+    return java.util.Collections.unmodifiableMap(new LinkedHashMap<>(overlays));
+  }
+
+  /// Returns profile sources keyed by their module-local IDs, in registration order.
+  public Map<String, ProfileSource> profiles() {
+    requireEdt();
+    return java.util.Collections.unmodifiableMap(new LinkedHashMap<>(profiles));
+  }
+
+  /// Follows live contribution changes, including context close. The host removes its listener
+  /// before unmounting; callbacks run synchronously on the EDT.
+  public Registration onContributionsChanged(Runnable listener) {
+    return subscribe(contributionListeners, listener);
+  }
+
+  /// Follows module requests to reevaluate actions without reconciling its contributions.
+  public Registration onActionAvailabilityChanged(Runnable listener) {
+    return subscribe(availabilityListeners, listener);
+  }
+
+  /// Follows requests to open the preview's contributed profile.
+  public Registration onProfileRequested(Runnable listener) {
+    return subscribe(profileRequests, listener);
+  }
+
+  private Registration subscribe(List<Runnable> listeners, Runnable listener) {
+    requireActiveEdt();
+    listeners.add(Objects.requireNonNull(listener));
+    return () -> {
+      requireEdt();
+      listeners.remove(listener);
+    };
+  }
+
+  /// Whether this module has released its context, including an early module-requested close.
+  public boolean isClosed() {
+    requireEdt();
+    return closed;
+  }
+
+  @Override
+  public Workspace.Selection selection() {
+    requireActiveEdt();
+    return selection;
+  }
+
+  @Override
+  public Workspace.Findings findings() {
+    requireActiveEdt();
+    return findings;
+  }
+
+  @Override
+  public Workspace.Camera camera() {
+    requireActiveEdt();
+    return camera;
+  }
+
+  @Override
+  public SiteFiles siteFiles() {
+    requireActiveEdt();
+    return siteFiles;
+  }
+
+  @Override
+  public Jobs jobs() {
+    requireActiveEdt();
+    return services.jobs();
+  }
+
+  @Override
+  public ProposedEdits proposedEdits() {
+    requireActiveEdt();
+    return services.edits();
+  }
+
+  @Override
+  public Tokens tokens() {
+    requireActiveEdt();
+    return tokens;
+  }
+
+  @Override
+  public Controls controls() {
+    requireActiveEdt();
+    return controls;
+  }
+
+  @Override
+  public Background background() {
+    requireActiveEdt();
+    return background;
+  }
+
+  @Override
+  public void close() {
+    requireEdt();
+    if (closed) {
+      return;
+    }
+    closed = true;
+    try {
+      controls.close();
+    } catch (RuntimeException | LinkageError failure) {
+      report(failure);
+    }
+
+    try {
+      for (var registration : List.copyOf(owned)) {
+        try {
+          registration.close();
+        } catch (RuntimeException | LinkageError failure) {
+          report(failure);
+        }
+      }
+      try {
+        services.owner().close();
+      } catch (RuntimeException | LinkageError failure) {
+        report(failure);
+      }
+      executor.shutdownNow();
+    } finally {
+      panes.clear();
+      actions.clear();
+      inspectorSections.clear();
+      toolbarGroups.clear();
+      overlays.clear();
+      profiles.clear();
+      levelRanges = null;
+      pictures = null;
+      kitFormat = null;
+      ids.clear();
+      owned.clear();
+      selectionSource = null;
+      cameraSource = null;
+      services = null;
+      contributionsChanged();
+      contributionListeners.clear();
+      availabilityListeners.clear();
+      profileRequests.clear();
+      reportFailure = null;
+    }
+  }
+
+  /// The one action namespace shared by contribution presentation and authoring tool activation.
+  public static String actionId(String componentId, String localId) {
+    return "extension." + componentId.replace('_', '-') + ".action." + validId(localId);
+  }
+
+  private <T> Registration contribute(Map<String, T> collection, String id, T value) {
+    reserve(id);
+    collection.put(id, value);
+    var registration =
+        new CleanupRegistration(() -> {
+          collection.remove(id);
+          ids.remove(id);
+          contributionsChanged();
+        });
+    contributionsChanged();
+    return registration;
+  }
+
+  private static String validId(String id) {
+    Objects.requireNonNull(id);
+    if (!id.matches("[a-z][a-z0-9-]*(\\.[a-z0-9][a-z0-9-]*)*")) {
+      throw new IllegalArgumentException("Contribution IDs use lower-case dotted words: " + id);
+    }
+    return id;
+  }
+
+  private void reserve(String id) {
+    validId(id);
+    if (!ids.add(id)) throw new IllegalArgumentException("Duplicate module contribution ID: " + id);
+  }
+
+  private void contributionsChanged() {
+    notifyListeners(contributionListeners);
+  }
+
+  private void notifyListeners(List<Runnable> listeners) {
+    for (var listener : List.copyOf(listeners)) {
+      try {
+        listener.run();
+      } catch (RuntimeException | LinkageError failure) {
+        report(failure);
+      }
+    }
+  }
+
+  private Registration invalidations(Runnable callback, Function<Runnable, Runnable> subscribe) {
+    return follow(
+        (Void ignored) -> callback.run(),
+        deliver -> subscribe.apply(() -> deliver.accept(null))::run);
+  }
+
+  private <T> Registration follow(
+      Consumer<T> callback, java.util.function.Function<Consumer<T>, Registration> subscribe) {
+    var registration = new ListenerRegistration<>(Objects.requireNonNull(callback));
+    try {
+      var upstream = Objects.requireNonNull(subscribe.apply(registration::accept));
+      if (registration.disposed) {
+        upstream.close();
+      } else {
+        registration.upstream = upstream;
+      }
+      return registration;
+    } catch (RuntimeException | Error failure) {
+      registration.close();
+      throw failure;
+    }
+  }
+
+  private void report(Throwable failure) {
+    System.getLogger(ModuleContext.class.getName())
+        .log(System.Logger.Level.ERROR, componentId + ": extension update failed", failure);
+    var reporter = reportFailure;
+    if (reporter != null) {
+      try {
+        reporter.accept(
+            new Notice(
+                (componentId.isEmpty()
+                        ? "The extension"
+                        : Character.toUpperCase(componentId.charAt(0)) + componentId.substring(1))
+                    + " couldn’t update Studio. Reopen the site to try again.",
+                ExtensionCalls.details(failure)));
+      } catch (RuntimeException | LinkageError reportingFailure) {
+        System.getLogger(ModuleContext.class.getName())
+            .log(System.Logger.Level.WARNING, "Cannot report module failure", reportingFailure);
+      }
+    }
+  }
+
+  private void requireOpen() {
+    if (closed) {
+      throw new IllegalStateException("This extension has closed");
+    }
+  }
+
+  private void requireActiveEdt() {
+    requireEdt();
+    requireOpen();
+  }
+
+  private static void requireEdt() {
+    if (!EventQueue.isDispatchThread()) {
+      throw new IllegalStateException("Module registrations and UI services require the EDT");
+    }
+  }
+
+  private Path readRoot() throws IOException {
+    requireOpen();
+    if (EventQueue.isDispatchThread()) {
+      throw new IllegalStateException("Blocking site reads require a background thread");
+    }
+    synchronized (this) {
+      if (resolvedRoot == null) {
+        var canonical = siteRoot.toRealPath();
+        SitePath.observe(canonical, Path.of(""));
+        resolvedRoot = canonical;
+      }
+      return resolvedRoot;
+    }
+  }
+
+  private static Path relativePath(String name) {
+    Objects.requireNonNull(name);
+    if (name.indexOf('\\') >= 0 || name.indexOf('\0') >= 0) {
+      throw new IllegalArgumentException("Use a slash-separated site-relative path");
+    }
+    var relative = Path.of(name);
+    if (relative.isAbsolute()) {
+      throw new IllegalArgumentException("An absolute site path is not allowed");
+    }
+    for (var segment : relative) {
+      if (segment.toString().equals("..")) {
+        throw new IllegalArgumentException("A site path cannot escape its root");
+      }
+    }
+    return relative.normalize();
+  }
+
+  private Path confined(Path root, String name) throws IOException {
+    var target = root.resolve(relativePath(name)).toRealPath();
+    if (!target.startsWith(root)) {
+      throw new IllegalArgumentException("A site symlink cannot escape its root");
+    }
+    return target;
+  }
+
+  private Path readableFile(Path root, String name) throws IOException {
+    var target = readablePath(root, name);
+    if (target.equals(root)) throw new IOException("A site file is required");
+    return target;
+  }
+
+  private Path readablePath(Path root, String name) throws IOException {
+    var target = confined(root, name);
+    var requested = relativePath(name);
+    var resolved = root.relativize(target);
+    checkPrivateDirectory(requested);
+    checkPrivateDirectory(resolved);
+    if (solverStore(requested) || solverStore(resolved)) {
+      if (!requested.equals(resolved))
+        throw new IllegalArgumentException("Links to or from a solver store are not readable.");
+      if (resolved.getNameCount() == 5 && Files.isDirectory(target, LinkOption.NOFOLLOW_LINKS))
+        throw new IllegalArgumentException("A solver store cannot contain a nested directory.");
+    }
+    return target;
+  }
+
+  private static boolean dataPath(Path relative) {
+    return relative.getName(0).toString().equalsIgnoreCase("data");
+  }
+
+  private SitePath.Observation readableData(Path root, String name) throws IOException {
+    var observed = observeData(root, relativePath(name));
+    if (observed != null && !observed.attributes().isRegularFile())
+      throw new IOException("A site file is required: " + name);
+    return observed;
+  }
+
+  private SitePath.Observation observeData(Path root, Path relative) throws IOException {
+    if (!dataPath(relative)) return null;
+    if (SitePath.caseVariant(relative)) throw new NoSuchFileException(relative.toString());
+    checkPrivateDirectory(relative);
+    if (solverStore(relative)) readablePath(root, relative.toString());
+    var observed = SitePath.observe(root, relative);
+    if (observed == null) throw new NoSuchFileException(relative.toString());
+    if (solverStore(relative)
+        && relative.getNameCount() == 5
+        && observed.attributes().isDirectory())
+      throw new IllegalArgumentException("A solver store cannot contain a nested directory.");
+    return observed;
+  }
+
+  private void checkPrivateDirectory(Path path) {
+    if (path.getNameCount() < 2) return;
+    var root = path.getName(0).toString();
+    var directory = path.getName(1).toString();
+    if ((".ae".equalsIgnoreCase(root)
+            && (directory.equalsIgnoreCase("components")
+                || directory.equalsIgnoreCase("jobs")
+                || directory.equalsIgnoreCase("stores")))
+        || (solverStore(path)
+            && (path.getNameCount() < 3
+                || path.getNameCount() > 5
+                || !componentId.equals(path.getName(2).toString())))) {
+      throw new IllegalArgumentException("This component directory is not readable.");
+    }
+  }
+
+  private static boolean solverStore(Path path) {
+    return path.getNameCount() >= 2
+        && "data".equalsIgnoreCase(path.getName(0).toString())
+        && "stores".equalsIgnoreCase(path.getName(1).toString());
+  }
+
+  private static IOException storeAccessFailure(Path path, AccessDeniedException denied) {
+    if (!solverStore(path)) return denied;
+    String relative = path.toString().replace(path.getFileSystem().getSeparator(), "/");
+    return new IOException("Studio cannot read " + relative + ". Check the folder's permissions.");
+  }
+
+  private String readUtf8(Path target, String file, int maxChars) throws IOException {
+    if (target.equals(resolvedRoot)) throw new IOException("A site file is required");
+    try (var directory = openDirectory(target.getParent());
+        var channel = openFile(directory, target)) {
+      var text = decodeUtf8(channel, file, maxChars);
+      requireOpen();
+      return text;
+    }
+  }
+
+  private static String decodeUtf8(ReadableByteChannel channel, String file, int maxChars)
+      throws IOException {
+    var decoder = StandardCharsets.UTF_8.newDecoder();
+    var bytes = ByteBuffer.allocate(8192);
+    bytes.limit(0);
+    var units = CharBuffer.allocate(Math.clamp(1L + maxChars, 2, 8192));
+    var text = new StringBuilder();
+    boolean eof = false;
+    while (true) {
+      int remaining = maxChars - text.length();
+      units.clear().limit(Math.min(units.capacity() - 1, remaining) + 1);
+      var result = decoder.decode(bytes, units, eof);
+      int count = units.position();
+      // Enough valid text to refuse takes precedence over malformed input past the probe.
+      if (count > remaining) throw exceedsDisplayLimit(file, maxChars);
+      if (result.isError()) result.throwException();
+      if (result.isOverflow() && count == remaining && units.hasRemaining()) {
+        // UTF-8 decoders emit a supplementary character atomically; validate that pair when only
+        // one probe unit fits so a malformed sequence is not mistaken for extra text.
+        var pair = decoder.decode(bytes, units.clear().limit(2), eof);
+        if (units.position() == 0) pair.throwException();
+        throw exceedsDisplayLimit(file, maxChars);
+      }
+      text.append(units.array(), 0, count);
+      if (result.isUnderflow()) {
+        if (eof) return text.toString();
+        bytes.compact();
+        eof = channel.read(bytes) == -1;
+        bytes.flip();
+      }
+    }
+  }
+
+  private static IOException exceedsDisplayLimit(String file, int maxChars) {
+    return new IOException(file + " exceeds the display limit of " + maxChars + " characters.");
+  }
+
+  private String relative(Path root, Path path) {
+    return root.relativize(path).toString().replace(path.getFileSystem().getSeparator(), "/");
+  }
+
+  private abstract class OwnedRegistration implements Registration {
+    volatile boolean disposed;
+
+    OwnedRegistration() {
+      owned.add(this);
+    }
+
+    @Override
+    public final void close() {
+      requireEdt();
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      owned.remove(this);
+      dispose();
+    }
+
+    abstract void dispose();
+  }
+
+  private final class OwnedTool extends OwnedRegistration implements Viewport.ToolRegistration {
+    private final String id;
+    private Viewport.ToolRegistration source;
+
+    OwnedTool(String id, Viewport.ToolRegistration source) {
+      this.id = id;
+      this.source = source;
+    }
+
+    @Override
+    public java.util.Optional<String> unavailableReason() {
+      requireActiveEdt();
+      if (disposed) throw new IllegalStateException("This tool registration is closed");
+      return source.unavailableReason();
+    }
+
+    @Override
+    public void requestActivation() {
+      requireActiveEdt();
+      if (disposed) throw new IllegalStateException("This tool registration is closed");
+      source.requestActivation();
+    }
+
+    @Override
+    public Registration listenFinished(Consumer<Viewport.Finished> listener) {
+      requireActiveEdt();
+      if (disposed) throw new IllegalStateException("This tool registration is closed");
+      return follow(Objects.requireNonNull(listener), source::listenFinished);
+    }
+
+    @Override
+    void dispose() {
+      var registration = source;
+      source = null;
+      ids.remove(id);
+      try {
+        registration.close();
+      } finally {
+        contributionsChanged();
+      }
+    }
+  }
+
+  private final class CleanupRegistration extends OwnedRegistration {
+    private Runnable cleanup;
+
+    CleanupRegistration(Runnable cleanup) {
+      this.cleanup = cleanup;
+    }
+
+    @Override
+    void dispose() {
+      var remove = cleanup;
+      cleanup = null;
+      remove.run();
+    }
+  }
+
+  private final class ListenerRegistration<T> extends OwnedRegistration {
+    private Consumer<T> callback;
+    private Registration upstream;
+
+    ListenerRegistration(Consumer<T> callback) {
+      this.callback = callback;
+    }
+
+    void accept(T value) {
+      if (!EventQueue.isDispatchThread()) {
+        if (!disposed && !closed) {
+          EventQueue.invokeLater(() -> accept(value));
+        }
+        return;
+      }
+      if (!disposed && !closed) {
+        ExtensionCalls.run(componentId, "change listener", () -> callback.accept(value));
+      }
+    }
+
+    @Override
+    void dispose() {
+      callback = null;
+      var remove = upstream;
+      upstream = null;
+      if (remove != null) {
+        remove.close();
+      }
+    }
+  }
+
+  private final class Task<T> extends OwnedRegistration {
+    private Callable<T> work;
+    private Consumer<T> success;
+    private Consumer<Throwable> failure;
+    private FutureTask<Void> future;
+    private T result;
+    private Throwable error;
+
+    Task(Callable<T> work, Consumer<T> success, Consumer<Throwable> failure) {
+      this.work = work;
+      this.success = success;
+      this.failure = failure;
+      future =
+          new FutureTask<>(() -> {
+            runWork();
+            return null;
+          });
+    }
+
+    private void runWork() {
+      Callable<T> callable;
+      synchronized (this) {
+        if (disposed) {
+          return;
+        }
+        callable = work;
+        work = null;
+      }
+      T value = null;
+      Throwable problem = null;
+      try {
+        value = callable.call();
+      } catch (Throwable caught) {
+        problem = caught;
+      }
+      synchronized (this) {
+        if (disposed || closed) {
+          return;
+        }
+        result = value;
+        error = problem;
+      }
+      EventQueue.invokeLater(this::deliver);
+    }
+
+    private void deliver() {
+      if (disposed || closed) {
+        return;
+      }
+      try {
+        if (error == null) {
+          ExtensionCalls.run(componentId, "background result", () -> success.accept(result));
+        } else {
+          ExtensionCalls.report(componentId, "background work", error);
+          ExtensionCalls.run(componentId, "background failure", () -> failure.accept(error));
+        }
+      } finally {
+        close();
+      }
+    }
+
+    @Override
+    synchronized void dispose() {
+      work = null;
+      success = null;
+      failure = null;
+      result = null;
+      error = null;
+      var cancel = future;
+      future = null;
+      cancel.cancel(true);
+    }
+  }
+}

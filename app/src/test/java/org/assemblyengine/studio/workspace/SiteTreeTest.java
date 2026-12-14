@@ -1,0 +1,383 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
+import javax.swing.JTree;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.TreePath;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class SiteTreeTest {
+  @Test
+  void synchronizationAndRefreshDoNotOpenFiles() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var site =
+          DemoSite.open(
+              Path.of(System.getProperty("studio.root", ".")).resolve("demo/sites/neotrains-east"));
+      var opened = new ArrayList<Path>();
+      var siteTree =
+          new SiteTree(
+              site, WorkspaceToolbar.Mode.RECORDED_DEMO, fileActions(opened::add), ignored -> {});
+      var tree = tree(siteTree);
+      siteTree.selectFile(Path.of("plots/yard.ae"));
+      siteTree.refresh();
+      assertEquals(0, opened.size());
+      siteTree.selectFile(Path.of("missing.ae"));
+      assertNull(tree.getSelectionPath());
+      siteTree.selectFile(null);
+      for (int row = 0; row < tree.getRowCount(); row++) {
+        if (tree.getPathForRow(row).getLastPathComponent().toString().equals("east.ae")) {
+          tree.setSelectionRow(row);
+          break;
+        }
+      }
+      assertEquals(java.util.List.of(Path.of("plots/east.ae")), opened);
+    });
+  }
+
+  @Test
+  void refreshPreservesCollapsedFoldersAndSelectionWhileFilesChange(@TempDir Path directory)
+      throws Exception {
+    Files.writeString(directory.resolve("site.ae"), "site = {}\n");
+    Files.createDirectory(directory.resolve("components"));
+    Files.writeString(directory.resolve("components/old.ae"), "old = {}\n");
+    var site = DemoSite.openLocal(directory);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var opened = new ArrayList<Path>();
+      var view =
+          new SiteTree(site, WorkspaceToolbar.Mode.LOCAL, fileActions(opened::add), ignored -> {});
+      view.setDeclaredComponents(List.of("roads"));
+      view.refresh();
+      var tree = tree(view);
+      var directoryPath = path(tree, "directory:components");
+      var groupPath = path(tree, "group:components");
+      tree.expandPath(groupPath);
+      tree.collapsePath(directoryPath);
+      tree.setSelectionPath(directoryPath);
+      site.publishDesignFiles(
+          site.discoverDesignFiles(() ->
+              java.util.List.of(
+                  Path.of("site.ae"), Path.of("components/new.ae"), Path.of("new-folder/new.ae"))));
+      view.refresh();
+      assertFalse(tree.isExpanded(path(tree, "directory:components")));
+      assertTrue(tree.isExpanded(path(tree, "group:components")));
+      assertEquals(
+          "directory:components",
+          ((SiteTree.Item)
+                  ((DefaultMutableTreeNode) tree.getSelectionPath().getLastPathComponent())
+                      .getUserObject())
+              .key());
+      assertFalse(tree.isExpanded(path(tree, "directory:new-folder")));
+      assertEquals(java.util.List.of(), opened);
+      tree.collapsePath(
+          new TreePath(((DefaultMutableTreeNode) tree.getModel().getRoot()).getPath()));
+      view.refresh();
+      assertFalse(
+          tree.isExpanded(
+              new TreePath(((DefaultMutableTreeNode) tree.getModel().getRoot()).getPath())));
+      tree.expandPath(new TreePath(((DefaultMutableTreeNode) tree.getModel().getRoot()).getPath()));
+      assertTrue(tree.isExpanded(path(tree, "group:components")));
+      assertFalse(tree.isExpanded(path(tree, "directory:components")));
+      assertEquals(java.util.List.of(), opened);
+    });
+  }
+
+  @Test
+  void aCollapsedDesignFileShowsItsSelectedElementOnTheFileRow(@TempDir Path directory)
+      throws Exception {
+    var site = authoringSite(directory);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var opened = new ArrayList<Path>();
+      var view = authoringTree(site, fileActions(opened::add), ignored -> {});
+      var tree = tree(view);
+      var file = Path.of("walkways.ae");
+      var filePath = path(tree, "file:walkways.ae");
+      tree.collapsePath(filePath);
+      view.selectElement("landing", file);
+      assertFalse(tree.isExpanded(filePath));
+      assertEquals(filePath, tree.getSelectionPath());
+
+      view.refresh();
+      filePath = path(tree, "file:walkways.ae");
+      assertFalse(tree.isExpanded(filePath));
+      assertEquals(filePath, tree.getSelectionPath());
+
+      tree.expandPath(filePath);
+      assertEquals(path(tree, "element:landing"), tree.getSelectionPath());
+      tree.collapsePath(filePath);
+      assertEquals(filePath, tree.getSelectionPath());
+      assertTrue(opened.isEmpty());
+    });
+  }
+
+  @Test
+  void localComponentsShowTheConnectedEngineComponents() throws Exception {
+    var site =
+        DemoSite.open(
+            Path.of(System.getProperty("studio.root", ".")).resolve("demo/sites/neotrains-east"));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var view =
+          new SiteTree(
+              site, WorkspaceToolbar.Mode.LOCAL, fileActions(ignored -> {}), ignored -> {});
+      var tree = tree(view);
+      var group = (DefaultMutableTreeNode) path(tree, "group:components").getLastPathComponent();
+      assertEquals(site.lsp().components().size(), group.getChildCount());
+      var component = site.lsp().components().getFirst();
+      var row = (SiteTree.Item) ((DefaultMutableTreeNode) group.getChildAt(0)).getUserObject();
+      assertEquals(component.id(), row.text());
+      assertTrue(row.description().contains(component.id() + " " + component.version()));
+    });
+  }
+
+  @Test
+  void localComponentsAreHiddenWhenNoComponentsAreReportedOrDeclared(@TempDir Path directory)
+      throws Exception {
+    Files.writeString(directory.resolve("site.ae"), "site = {}\n");
+    var site = DemoSite.openLocal(directory);
+    try (var session = (org.assemblyengine.studio.lsp.LanguageServerSession) site.lsp()) {
+      assertFalse(session.connected());
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        var invoked = new ArrayList<String>();
+        var view =
+            new SiteTree(
+                site, WorkspaceToolbar.Mode.LOCAL, fileActions(ignored -> {}), invoked::add);
+        var tree = tree(view);
+        org.junit.jupiter.api.Assertions.assertThrows(
+            AssertionError.class, () -> path(tree, "group:components"));
+        view.setDeclaredComponents(List.of("roads", "blocks"));
+        view.refresh();
+        var group = (DefaultMutableTreeNode) path(tree, "group:components").getLastPathComponent();
+        assertEquals(2, group.getChildCount());
+        var row = (SiteTree.Item) ((DefaultMutableTreeNode) group.getChildAt(0)).getUserObject();
+        assertEquals("roads", row.text());
+        assertEquals("Listed for this site", row.note());
+        assertTrue(invoked.isEmpty());
+      });
+    }
+  }
+
+  @Test
+  void elementsCarryExtentsAndFindingMarksOnTheirOwnRows(@TempDir Path directory) throws Exception {
+    var site = authoringSite(directory);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var view = authoringTree(site, fileActions(ignored -> {}), ignored -> {});
+      var tree = tree(view);
+      var file = path(tree, "file:walkways.ae");
+      assertEquals(file, path(tree, "element:ramp").getParentPath());
+      assertEquals("5 × 1 × 5", item(path(tree, "element:ramp")).note());
+      assertNull(item(path(tree, "element:ramp")).finding());
+      assertEquals(SiteTree.FindingMark.ERROR, item(path(tree, "element:path_turn")).finding());
+      assertTrue(item(path(tree, "element:path_turn")).description().contains("has an error"));
+      assertEquals("2", item(file).note());
+      assertEquals(SiteTree.FindingMark.ERROR, item(file).finding());
+      assertNull(item(path(tree, "file:site.ae")).finding());
+      var ramp = path(tree, "element:ramp");
+      var renderer = tree.getCellRenderer();
+      var stamp =
+          (JLabel)
+              renderer.getTreeCellRendererComponent(
+                  tree,
+                  file.getLastPathComponent(),
+                  false,
+                  true,
+                  false,
+                  tree.getRowForPath(file),
+                  false);
+      var icon = stamp.getIcon();
+      view.refresh();
+      assertSame(
+          file.getLastPathComponent(), path(tree, "file:walkways.ae").getLastPathComponent());
+
+      view.setDirtyFiles(List.of(Path.of("walkways.ae")));
+      var edited = item(path(tree, "file:walkways.ae"));
+      assertTrue(edited.unsaved());
+      assertEquals("walkways.ae, unsaved changes, 2 findings", edited.description());
+      assertSame(ramp.getLastPathComponent(), path(tree, "element:ramp").getLastPathComponent());
+      renderer.getTreeCellRendererComponent(
+          tree, ramp.getLastPathComponent(), false, false, true, tree.getRowForPath(ramp), false);
+      renderer.getTreeCellRendererComponent(
+          tree, file.getLastPathComponent(), false, true, false, tree.getRowForPath(file), false);
+      assertSame(icon, stamp.getIcon(), "Painting another row does not discard the parsed SVG");
+      view.setDirtyFiles(List.of());
+      assertFalse(item(path(tree, "file:walkways.ae")).unsaved());
+    });
+  }
+
+  @Test
+  void selectingALaterElementStillRevealsItsSource(@TempDir Path directory) throws Exception {
+    var site = authoringSite(directory);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var revealed = new ArrayList<LanguageServer.Element>();
+      var opened = new ArrayList<Path>();
+      var view =
+          authoringTree(
+              site,
+              new SiteTree.FileActions(
+                  opened::add, ignored -> {}, revealed::add, ignored -> {}, Runnable::run, null),
+              ignored -> {});
+      var tree = tree(view);
+      assertNull(item(path(tree, "element:lookout")).note());
+
+      tree.setSelectionPath(path(tree, "element:rail_east"));
+      assertEquals(
+          List.of("rail_east"), revealed.stream().map(LanguageServer.Element::name).toList());
+      view.selectElement("rail_east", Path.of("walkways.ae"));
+      view.refresh();
+      assertEquals(path(tree, "element:rail_east"), tree.getSelectionPath());
+      assertEquals(1, revealed.size());
+      view.selectElement(null, Path.of("walkways.ae"));
+      assertEquals(path(tree, "file:walkways.ae"), tree.getSelectionPath());
+    });
+  }
+
+  @Test
+  void menuCommandsActOnTheRowTheMenuWasOpenedFor() throws Exception {
+    var site =
+        DemoSite.open(
+            Path.of(System.getProperty("studio.root", ".")).resolve("demo/sites/neotrains-east"));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var opened = new ArrayList<Path>();
+      var copied = new ArrayList<Path>();
+      var actions = new ArrayList<String>();
+      var view =
+          authoringTree(
+              site,
+              new SiteTree.FileActions(
+                  opened::add, copied::add, ignored -> {}, ignored -> {}, Runnable::run, null),
+              actions::add);
+      var tree = tree(view);
+      var east = Path.of("plots/east.ae");
+      var yard = Path.of("plots/yard.ae");
+      var menu = view.menuFor(path(tree, "file:" + yard));
+      view.selectFile(east);
+
+      var binding = tree.getInputMap().get(KeyStroke.getKeyStroke("shift F10"));
+      assertTrue(tree.getActionMap().get(binding).isEnabled());
+      var open = (JMenuItem) menu.getComponent(1);
+      var copy = (JMenuItem) menu.getComponent(2);
+      var refresh = (JMenuItem) menu.getComponent(4);
+      assertEquals("Open file", open.getText());
+      assertEquals("Copy relative path", copy.getText());
+      assertTrue(menu.getComponent(3) instanceof JPopupMenu.Separator);
+      assertEquals("Refresh site files", refresh.getText());
+      open.doClick();
+      copy.doClick();
+      refresh.doClick();
+      assertEquals(List.of(yard), opened);
+      assertEquals(List.of(yard), copied);
+      assertEquals(List.of("file.refresh-site"), actions);
+      assertEquals(path(tree, "file:" + east), tree.getSelectionPath());
+      view.run("file.copy-relative-path");
+      assertEquals(List.of(yard, east), copied);
+    });
+  }
+
+  static DemoSite authoringSite(Path directory) throws java.io.IOException {
+    var site = Files.createDirectories(directory.resolve("sites/riverside"));
+    var replies = Files.createDirectories(directory.resolve("lsp/riverside/states")).getParent();
+    Files.writeString(site.resolve("site.ae"), "site riverside {}\n");
+    var names = List.of("ramp", "path_turn", "landing", "rail_east", "lookout");
+    var source = new StringBuilder();
+    var elements = new ArrayList<String>();
+    for (int i = 0; i < names.size(); i++) {
+      var name = names.get(i);
+      var box = i == names.size() - 1 ? "null" : "{\"min\": [-2, 64, 10], \"max\": [2, 64, 14]}";
+      source.append("cells ").append(name).append(" {\n}\n\n");
+      elements.add(
+          """
+          {"name":"%s","kind":"cells","component":"kernel","path":"walkways.ae",
+           "range":{"start":{"line":%d,"character":0},"end":{"line":%d,"character":1}},
+           "box":%s}
+          """
+              .formatted(name, 3 * i, 3 * i + 1, box));
+    }
+    Files.writeString(site.resolve("walkways.ae"), source);
+    Files.writeString(
+        replies.resolve("elements.json"), "{\"elements\":[" + String.join(",", elements) + "]}");
+    Files.writeString(replies.resolve("registry.json"), "{\"components\":[]}");
+    Files.writeString(replies.getParent().resolve("catalog.json"), "{\"findings\":{}}");
+    Files.writeString(
+        replies.resolve("states/ready.json"),
+        """
+        {"files":[{"uri":"walkways.ae","diagnostics":[
+          {"range":{"start":{"line":4,"character":0},"end":{"line":4,"character":1}},
+           "severity":1,"code":"test-error","message":"A design error","data":{}},
+          {"range":{"start":{"line":2,"character":0},"end":{"line":2,"character":0}},
+           "severity":2,"code":"test-warning","message":"A file warning","data":{}}
+        ]}]}
+        """);
+    return DemoSite.open(site);
+  }
+
+  static SiteTree authoringTree(
+      DemoSite site, SiteTree.FileActions fileActions, java.util.function.Consumer<String> action) {
+    return new SiteTree(site, WorkspaceToolbar.Mode.LOCAL, fileActions, action);
+  }
+
+  static SiteTree.Item item(TreePath path) {
+    return (SiteTree.Item) ((DefaultMutableTreeNode) path.getLastPathComponent()).getUserObject();
+  }
+
+  private static SiteTree.FileActions fileActions(java.util.function.Consumer<Path> open) {
+    return new SiteTree.FileActions(
+        open, ignored -> {}, ignored -> {}, ignored -> {}, Runnable::run, null);
+  }
+
+  static JTree tree(SiteTree site) {
+    var scroll = (JScrollPane) site.body().getComponent(0);
+    return (JTree) scroll.getViewport().getView();
+  }
+
+  static TreePath path(JTree tree, String key) {
+    var root = (DefaultMutableTreeNode) tree.getModel().getRoot();
+    var nodes = root.depthFirstEnumeration();
+    while (nodes.hasMoreElements()) {
+      var node = (DefaultMutableTreeNode) nodes.nextElement();
+      if (((SiteTree.Item) node.getUserObject()).key().equals(key))
+        return new TreePath(node.getPath());
+    }
+    throw new AssertionError("Missing tree key " + key);
+  }
+
+  @Test
+  void longElementNamesKeepBothEndsSoSiblingsStayDistinct() {
+    var metrics = new JLabel().getFontMetrics(StudioTheme.font("ui-body"));
+    var names = List.of("platform_east_leg_nw", "platform_east_leg_ne", "platform_east_leg_sw");
+    int room = metrics.stringWidth("platform_east") + metrics.stringWidth("…");
+    var shown = names.stream().map(name -> SiteTree.middle(name, metrics, room)).toList();
+    for (var text : shown) {
+      assertTrue(text.contains("…"), text);
+      assertTrue(metrics.stringWidth(text) <= room, text);
+      assertTrue(text.startsWith("plat"), text);
+    }
+    assertEquals(names.size(), shown.stream().distinct().count(), shown.toString());
+    assertEquals("site", SiteTree.middle("site", metrics, room));
+  }
+}

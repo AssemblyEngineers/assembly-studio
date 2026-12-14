@@ -1,0 +1,428 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.BorderLayout;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.api.ProfileSource;
+import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.extensions.ExtensionCalls;
+import org.assemblyengine.studio.extensions.ModuleContext;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.shapes.MemberNames;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Ui;
+
+/// Mounts each module's owned records into the same per-window registries as Studio's own UI.
+final class ExtensionPresentation implements AutoCloseable {
+  private final WorkspaceView owner;
+  private final Map<String, Mount> modules = new LinkedHashMap<>();
+  private final Runnable stopSelection;
+  private final Runnable stopLanguage;
+  private final Runnable stopToolbarAvailability;
+  private boolean closed;
+
+  ExtensionPresentation(WorkspaceView owner, ElementSelection selection, LanguageServer language) {
+    this.owner = owner;
+    stopSelection = selection.onChange(unused -> owner.refreshExtensionAvailability());
+    stopLanguage =
+        language.onChange(() -> {
+          if (SwingUtilities.isEventDispatchThread()) owner.refreshExtensionAvailability();
+          else SwingUtilities.invokeLater(owner::refreshExtensionAvailability);
+        });
+    stopToolbarAvailability = owner.onAvailabilityChanged(this::refreshToolbarAvailability);
+  }
+
+  void mount(String componentId, ModuleContext context) {
+    if (closed) throw new IllegalStateException("The extension presentation is closed");
+    if (modules.containsKey(componentId))
+      throw new IllegalArgumentException("Duplicate module " + componentId);
+    Mount mount = new Mount(componentId, context);
+    modules.put(componentId, mount);
+    try {
+      mount.refresh();
+    } catch (RuntimeException | LinkageError failure) {
+      mount.close();
+      throw failure;
+    }
+  }
+
+  void unmount(String componentId) {
+    var mounted = modules.get(componentId);
+    if (mounted != null) mounted.close();
+  }
+
+  void fallbackSolveState(String componentId, Contributions.SolveStanding standing) {
+    for (var module : modules.values()) {
+      if (module.componentId.equals(componentId)) module.fallbackSolveState(standing);
+      else if (module.fallbackSolve != null) module.fallbackSolve.setVisible(false);
+    }
+  }
+
+  static String actionId(String componentId, String localId) {
+    return ModuleContext.actionId(componentId, localId);
+  }
+
+  static String paneActionId(String componentId, String localId) {
+    return "extension." + componentId.replace('_', '-') + ".pane." + localId;
+  }
+
+  private void refreshToolbar() {
+    if (closed) return;
+    List<WorkspaceToolbar.ExtensionGroup> groups = new ArrayList<>();
+    for (var module : modules.values()) {
+      if (module.closed || module.context.isClosed()) continue;
+      for (var group : module.context.toolbarGroups()) {
+        var commands = new ArrayList<WorkspaceToolbar.ExtensionCommand>();
+        for (String localId : group.actionIds()) {
+          String id = actionId(module.componentId, localId);
+          var action =
+              owner.siteActions().actions().stream()
+                  .filter(value -> value.id().equals(id))
+                  .findFirst();
+          if (action.isEmpty()) continue;
+          var contribution = module.actions.get(localId);
+          var tool = owner.toolCommand(id);
+          if (tool != null) {
+            // Registered tools need their live session state instead of the static action
+            // contribution.
+            commands.add(tool);
+          } else if (contribution != null) {
+            var declared = contribution.value();
+            commands.add(
+                new WorkspaceToolbar.ExtensionCommand(
+                    id,
+                    declared.title(),
+                    declared.description(),
+                    declared.icon().orElse("inspect"),
+                    action.get().keyText(),
+                    null));
+          }
+        }
+        if (!commands.isEmpty())
+          groups.add(
+              new WorkspaceToolbar.ExtensionGroup(module.componentId, group.title(), commands));
+      }
+    }
+    owner.workspaceToolbar().extensionGroups(groups);
+    owner.refreshExtensionAvailability();
+  }
+
+  private void refreshToolbarAvailability() {
+    if (closed) return;
+    if (SwingUtilities.isEventDispatchThread())
+      owner.workspaceToolbar().refreshExtensionAvailability();
+    else SwingUtilities.invokeLater(this::refreshToolbarAvailability);
+  }
+
+  @Override
+  public void close() {
+    if (closed) return;
+    closed = true;
+    stopSelection.run();
+    stopLanguage.run();
+    stopToolbarAvailability.run();
+    for (var module : List.copyOf(modules.values())) module.close();
+    modules.clear();
+    owner.workspaceToolbar().extensionGroups(List.of());
+  }
+
+  private record Mounted<T>(T value, Registration release) {}
+
+  private final class Mount implements AutoCloseable {
+    private final String componentId;
+    private final String extensionLabel;
+    private final ModuleContext context;
+    private final Map<String, Mounted<Contributions.Action>> actions = new LinkedHashMap<>();
+    private final Map<String, Mounted<Contributions.Pane>> panes = new LinkedHashMap<>();
+    private final Map<String, Mounted<Contributions.InspectorSection>> sections =
+        new LinkedHashMap<>();
+    private final Map<String, Mounted<Supplier<Viewport.Overlay>>> overlays = new LinkedHashMap<>();
+    private final Map<String, Mounted<ProfileSource>> profiles = new LinkedHashMap<>();
+    private final Map<String, Mounted<Contributions.KitFormat>> kits = new LinkedHashMap<>();
+    private final Registration changes;
+    private final Registration availability;
+    private final Registration profileRequests;
+    private JLabel fallbackSolve;
+    private Registration fallbackRegistration;
+    private boolean closed;
+
+    Mount(String componentId, ModuleContext context) {
+      this.componentId = componentId;
+      extensionLabel = MemberNames.label(componentId.substring(componentId.lastIndexOf('.') + 1));
+      this.context = context;
+      changes = context.onContributionsChanged(this::refresh);
+      availability = context.onActionAvailabilityChanged(owner::refreshExtensionAvailability);
+      profileRequests =
+          context.onProfileRequested(() ->
+              org.assemblyengine.studio.actions.MenuBars.dispatch(owner, "scene.mode-profile"));
+    }
+
+    void refresh() {
+      if (closed) return;
+      if (context.isClosed()) {
+        close();
+        return;
+      }
+      sync(actions, context.actions(), Contributions.Action::id, this::action);
+      sync(panes, context.panes(), Contributions.Pane::id, this::pane);
+      sync(
+          sections,
+          fallbackSolve == null
+              ? context.inspectorSections()
+              : context.inspectorSections().stream()
+                  .filter(section -> !section.stateLine())
+                  .toList(),
+          Contributions.InspectorSection::id,
+          this::section);
+      sync(
+          overlays,
+          context.overlays(),
+          (id, supplier) ->
+              owner
+                  .view3dPane()
+                  .extensionOverlay(
+                      componentId + "/" + id,
+                      () ->
+                          ExtensionCalls.call(
+                              componentId, "viewport overlay " + id, supplier::get, () -> null)));
+      sync(profiles, context.profiles(), this::profile);
+      sync(
+          kits,
+          context.kitFormat().map(format -> Map.of("kit", format)).orElse(Map.of()),
+          (id, format) -> owner.kitPanes().offer(componentId, extensionLabel, format));
+      refreshToolbar();
+    }
+
+    private Registration profile(String id, ProfileSource source) {
+      return owner
+          .view3dPane()
+          .extensionProfile(
+              componentId + "/" + id,
+              new ProfileSource() {
+                @Override
+                public List<Line> lines() {
+                  return ExtensionCalls.call(
+                      componentId, "profile " + id, () -> List.copyOf(source.lines()), List::of);
+                }
+
+                @Override
+                public boolean sideOn() {
+                  return ExtensionCalls.call(
+                      componentId, "profile " + id, source::sideOn, () -> false);
+                }
+
+                @Override
+                public Registration listen(Runnable changed) {
+                  var subscription =
+                      ExtensionCalls.call(
+                          componentId,
+                          "subscribe to profile " + id,
+                          () -> Objects.requireNonNull(source.listen(changed)),
+                          () -> null);
+                  return () -> {
+                    if (subscription != null)
+                      ExtensionCalls.run(componentId, "close profile " + id, subscription::close);
+                  };
+                }
+              });
+    }
+
+    private Registration action(Contributions.Action action) {
+      String id = actionId(componentId, action.id());
+      String key = action.shortcut().orElse(null);
+      String mac = key == null ? null : key.replaceAll("\\bprimary\\b", "meta");
+      String other = key == null ? null : key.replaceAll("\\bprimary\\b", "ctrl");
+      owner
+          .siteActions()
+          .register(
+              new SiteActions.SiteAction(
+                  id,
+                  action.title() + " (" + componentId + ")",
+                  mac,
+                  other,
+                  null,
+                  () -> {
+                    ExtensionCalls.run(componentId, "action " + action.id(), action.run());
+                  },
+                  () ->
+                      context.isClosed()
+                          ? "This extension is closed."
+                          : ExtensionCalls.call(
+                              componentId,
+                              "availability " + action.id(),
+                              () -> action.unavailableReason().get().orElse(null),
+                              () ->
+                                  "Studio couldn't check whether this extension action is available.")));
+      return () -> owner.siteActions().remove(id);
+    }
+
+    private Registration pane(Contributions.Pane pane) {
+      String id = "extension." + componentId + "." + pane.id();
+      String action = paneActionId(componentId, pane.id());
+      PaneRegion region;
+      try {
+        region = PaneRegion.valueOf(pane.region().toUpperCase(java.util.Locale.ROOT));
+      } catch (IllegalArgumentException invalid) {
+        throw new ExtensionCalls.PaneProblem(
+            "Studio couldn't open a pane from " + extensionLabel + ".",
+            "Unknown extension pane region " + pane.region(),
+            invalid);
+      }
+      var window = new ToolWindow(id, pane.title(), "inspect");
+      window.body().add(content(pane.content(), "pane " + pane.title()), BorderLayout.CENTER);
+      owner
+          .siteActions()
+          .register(
+              SiteActions.SiteAction.of(
+                      action,
+                      "Go to "
+                          + (pane.title().isEmpty()
+                              ? ""
+                              : pane.title().substring(0, 1).toLowerCase(java.util.Locale.ROOT)
+                                  + pane.title().substring(1))
+                          + " ("
+                          + extensionLabel
+                          + ")",
+                      () -> {
+                        owner.dockHost().focusPane(id);
+                      })
+                  .inMenu("View"));
+      try {
+        owner
+            .extensionPanes()
+            .register(
+                new PaneSpec(
+                    id, pane.title(), "inspect", region, 1_000, true, true, action, window));
+      } catch (RuntimeException | LinkageError failure) {
+        owner.siteActions().remove(action);
+        throw failure;
+      }
+      return () -> {
+        owner.extensionPanes().remove(id);
+        owner.siteActions().remove(action);
+      };
+    }
+
+    private Registration section(Contributions.InspectorSection section) {
+      return owner
+          .elementInspector()
+          .extensionSection(
+              componentId + "/" + section.id(),
+              componentId,
+              section.title(),
+              content(section.content(), "inspector section " + section.title()),
+              section.stateLine(),
+              section.message());
+    }
+
+    private void fallbackSolveState(Contributions.SolveStanding standing) {
+      if (fallbackSolve == null) {
+        sections
+            .values()
+            .removeIf(installed -> {
+              if (!installed.value().stateLine()) return false;
+              installed.release().close();
+              return true;
+            });
+        fallbackSolve = Ui.label("", "text-primary");
+        fallbackSolve.setName("inspectorFallbackSolveState");
+        fallbackRegistration =
+            owner
+                .elementInspector()
+                .extensionSection(
+                    "host-fallback/" + componentId,
+                    componentId,
+                    "Solve state",
+                    fallbackSolve,
+                    true);
+      }
+      fallbackSolve.setVisible(standing != null);
+      if (standing != null) {
+        fallbackSolve.setText(standing.label());
+        StudioTheme.fg(
+            fallbackSolve,
+            standing == Contributions.SolveStanding.STOPPED ? "warning-text" : "text-primary");
+      }
+    }
+
+    private JComponent content(Supplier<JComponent> factory, String label) {
+      return ExtensionCalls.pane(componentId, label, factory);
+    }
+
+    @Override
+    public void close() {
+      if (closed) return;
+      closed = true;
+      changes.close();
+      availability.close();
+      profileRequests.close();
+      if (fallbackRegistration != null) fallbackRegistration.close();
+      release(profiles, componentId);
+      release(kits, componentId);
+      release(overlays, componentId);
+      release(sections, componentId);
+      release(panes, componentId);
+      release(actions, componentId);
+      modules.remove(componentId, this);
+      refreshToolbar();
+    }
+  }
+
+  private static <T> void sync(
+      Map<String, Mounted<T>> mounted,
+      List<T> requested,
+      Function<T, String> key,
+      Function<T, Registration> register) {
+    Map<String, T> values = new LinkedHashMap<>();
+    for (T value : requested) values.put(key.apply(value), value);
+    sync(mounted, values, (id, value) -> register.apply(value));
+  }
+
+  private static <T> void sync(
+      Map<String, Mounted<T>> mounted,
+      Map<String, T> requested,
+      java.util.function.BiFunction<String, T, Registration> register) {
+    var iterator = mounted.entrySet().iterator();
+    while (iterator.hasNext()) {
+      var entry = iterator.next();
+      if (requested.get(entry.getKey()) != entry.getValue().value()) {
+        entry.getValue().release().close();
+        iterator.remove();
+      }
+    }
+    for (var entry : requested.entrySet()) {
+      if (!mounted.containsKey(entry.getKey())) {
+        mounted.put(
+            entry.getKey(),
+            new Mounted<>(entry.getValue(), register.apply(entry.getKey(), entry.getValue())));
+      }
+    }
+  }
+
+  private void release(Map<?, ? extends Mounted<?>> mounted, String componentId) {
+    for (var entry : List.copyOf(mounted.values())) {
+      try {
+        entry.release().close();
+      } catch (RuntimeException | LinkageError failure) {
+        owner.showWorkspaceProblem(
+            "extension-remove-" + componentId,
+            "Extension controls",
+            "Studio couldn't remove the extension's controls.",
+            failure,
+            null);
+      }
+    }
+    mounted.clear();
+  }
+}

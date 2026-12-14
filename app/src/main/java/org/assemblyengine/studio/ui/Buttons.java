@@ -1,0 +1,436 @@
+package org.assemblyengine.studio.ui;
+
+import static org.assemblyengine.studio.theme.StudioTheme.px;
+
+import com.formdev.flatlaf.FlatClientProperties;
+import com.formdev.flatlaf.util.UIScale;
+import java.awt.BasicStroke;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Insets;
+import java.awt.RenderingHints;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
+import java.awt.font.TextAttribute;
+import java.util.Map;
+import javax.accessibility.AccessibleContext;
+import javax.accessibility.AccessibleRole;
+import javax.swing.AbstractButton;
+import javax.swing.Icon;
+import javax.swing.JButton;
+import javax.swing.JToggleButton;
+import javax.swing.KeyStroke;
+import org.assemblyengine.studio.theme.StudioTheme;
+
+/// Every button in Studio, in three roles and two heights.
+///
+/// - [Role#PRIMARY]: filled with the accent, the one main action of its place.
+/// - [Role#SECONDARY]: outlined, for the actions beside a primary one and for empty states.
+/// - [Role#QUIET]: text or icon with no outline, for toolbars and inline actions.
+///
+/// A button is at the control height unless it is built [Height#COMPACT], for inspectors, headers
+/// and blocks that sit inside another box. Buttons are as wide as their content; a form row that
+/// needs aligned buttons sets that itself. No pane stretches a button to its full width.
+///
+/// The code in `studio.quality` rejects a button created anywhere else.
+public final class Buttons {
+  /// How much emphasis a button has.
+  public enum Role {
+    PRIMARY,
+    SECONDARY,
+    QUIET
+  }
+
+  /// The two button heights, named by the size token each reads.
+  public enum Height {
+    CONTROL("control-height"),
+    COMPACT("control-height-compact");
+
+    private final String token;
+
+    Height(String token) {
+      this.token = token;
+    }
+
+    /// The height in pixels at 100% scale.
+    public int pixels() {
+      return StudioTheme.px(token);
+    }
+  }
+
+  private static final String ROLE = "studio.button.role";
+
+  private Buttons() {}
+
+  /// The same focus and selection treatment applies to rail icons and inline workspace actions.
+  public abstract static class WorkspaceButton extends JButton {
+    private final boolean vertical;
+
+    protected WorkspaceButton(boolean vertical) {
+      this.vertical = vertical;
+    }
+
+    protected final void presentation(String name, String icon) {
+      setText(Html.literal(name));
+      getAccessibleContext().setAccessibleName(name);
+      putClientProperty(ROLE, Role.QUIET);
+      setFocusable(true);
+      setOpaque(false);
+      setContentAreaFilled(false);
+      setFocusPainted(false);
+      setRolloverEnabled(true);
+      setBorder(Ui.pad(px("space-6"), px("space-8"), px("space-6"), px("space-8")));
+      setIconTextGap(px("space-4"));
+      setIcon(Icons.get(icon, px(vertical ? "icon-lg" : "icon-md"), "text-primary"));
+      setFont(StudioTheme.font(vertical ? "ui-small" : "ui-body"));
+      StudioTheme.fg(this, "text-primary");
+      if (vertical) {
+        setBorder(Ui.pad(px("space-6"), px("space-6"), px("space-6"), px("space-6")));
+        setHorizontalTextPosition(CENTER);
+        setVerticalTextPosition(BOTTOM);
+        setAlignmentX(CENTER_ALIGNMENT);
+      }
+      getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "pressed");
+      getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0, true), "released");
+    }
+
+    @Override
+    public Dimension getMaximumSize() {
+      var size = getPreferredSize();
+      if (vertical) size.width = Integer.MAX_VALUE;
+      return size;
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      var brush = (Graphics2D) graphics.create();
+      brush.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+      int radius = px("radius-lg") * 2;
+      int stroke = px("stroke-focus");
+      if (isSelected() || getModel().isRollover() || getModel().isPressed()) {
+        brush.setColor(
+            StudioTheme.color(
+                isSelected()
+                    ? "surface-selected-focus"
+                    : getModel().isPressed() ? "surface-pressed" : "surface-hover"));
+        brush.fillRoundRect(0, 0, getWidth(), getHeight(), radius, radius);
+      }
+      if (isFocusOwner()) {
+        brush.setStroke(new BasicStroke(stroke));
+        brush.setColor(StudioTheme.color("focus-ring"));
+        brush.drawRoundRect(
+            stroke, stroke, getWidth() - 2 * stroke, getHeight() - 2 * stroke, radius, radius);
+      }
+      brush.dispose();
+      super.paintComponent(graphics);
+    }
+  }
+
+  /// A button that says its verb, filled with the accent: the one main action of its place.
+  public static JButton primary(String text) {
+    return primary(text, Height.CONTROL);
+  }
+
+  /// A primary button at a given height.
+  public static JButton primary(String text, Height height) {
+    var button = new ControlButton(text, height);
+    // A style class the theme defines, so the button follows theme switches.
+    button.putClientProperty(FlatClientProperties.STYLE_CLASS, "primary");
+    button.putClientProperty(ROLE, Role.PRIMARY);
+    return button;
+  }
+
+  /// Makes a button the main action of its place, or one of the actions beside it. For an action
+  /// that stays where it is but stops being what the place recommends, such as keeping changes that
+  /// have a finding which stops a plan. Only for a button made by [#primary] or [#secondary]: a
+  /// quiet or link button has no outline to fill, and would become an outlined one here.
+  public static void main(JButton button, boolean main) {
+    button.putClientProperty(FlatClientProperties.STYLE_CLASS, main ? "primary" : null);
+    button.putClientProperty(ROLE, main ? Role.PRIMARY : Role.SECONDARY);
+  }
+
+  /// An outlined button, for the actions beside a primary one.
+  public static JButton secondary(String text) {
+    return secondary(text, Height.CONTROL);
+  }
+
+  /// A secondary button at a given height.
+  public static JButton secondary(String text, Height height) {
+    var button = new ControlButton(text, height);
+    button.putClientProperty(ROLE, Role.SECONDARY);
+    return button;
+  }
+
+  /// A text button with no outline, for toolbars and inline actions.
+  public static JButton quiet(String text) {
+    return quiet(text, Height.CONTROL);
+  }
+
+  /// A quiet text button at a given height.
+  public static JButton quiet(String text, Height height) {
+    var button = new ControlButton(text, height);
+    quietStyle(button);
+    return button;
+  }
+
+  /// An unbordered accent action that underlines its label on hover or keyboard focus.
+  public static JButton link(String text, Height height) {
+    var button = quiet(text, height);
+    linkStyle(button);
+    return button;
+  }
+
+  public static JToggleButton linkToggle(String text, Height height) {
+    var button = quietToggle(text, height);
+    linkStyle(button);
+    return button;
+  }
+
+  private static void linkStyle(AbstractButton button) {
+    StudioTheme.fg(button, "accent-text");
+    button.setBorderPainted(false);
+    button.setContentAreaFilled(false);
+    button.setRolloverEnabled(true);
+    var font = button.getFont();
+    var underlined = font.deriveFont(Map.of(TextAttribute.UNDERLINE, TextAttribute.UNDERLINE_ON));
+    Runnable refresh =
+        () ->
+            button.setFont(button.hasFocus() || button.getModel().isRollover() ? underlined : font);
+    button.getModel().addChangeListener(event -> refresh.run());
+    button.addFocusListener(
+        new FocusAdapter() {
+          @Override
+          public void focusGained(FocusEvent event) {
+            refresh.run();
+          }
+
+          @Override
+          public void focusLost(FocusEvent event) {
+            refresh.run();
+          }
+        });
+  }
+
+  /// An icon-only quiet button, square at the toolbar button size.
+  ///
+  /// The name is the button's tooltip and its accessible name, since an icon alone says nothing to
+  /// a screen reader. Like the buttons of an IDE toolbar it takes no keyboard focus, so a click
+  /// leaves no focus ring that reads as a second kind of selected; the command it runs has its own
+  /// keyboard path.
+  public static JButton quiet(Icon icon, String accessibleName) {
+    return quiet(icon, accessibleName, Height.CONTROL);
+  }
+
+  /// An icon-only quiet button at the square size of the given height.
+  public static JButton quiet(Icon icon, String accessibleName, Height height) {
+    var button = new ControlButton(null, height);
+    button.setIcon(icon);
+    quietStyle(button);
+    iconOnly(button, accessibleName, height);
+    return button;
+  }
+
+  /// A quiet toggle with a text label, for a filter or a view that is on or off.
+  public static JToggleButton quietToggle(String text) {
+    return quietToggle(text, Height.CONTROL);
+  }
+
+  /// A quiet text toggle at a given height.
+  public static JToggleButton quietToggle(String text, Height height) {
+    var button = new ControlToggle(text, height);
+    quietStyle(button);
+    return button;
+  }
+
+  /// An icon-only quiet toggle, square at the toolbar button size.
+  public static JToggleButton quietToggle(Icon icon, String accessibleName) {
+    var button = new ControlToggle(null, Height.CONTROL);
+    button.setIcon(icon);
+    quietStyle(button);
+    iconOnly(button, accessibleName, Height.CONTROL);
+    return button;
+  }
+
+  /// A toggle drawn as a tab of an underlined strip. See [Tabs#strip].
+  static JToggleButton tab(String text) {
+    // The strip is as tall as a pane header, whatever the control height is.
+    var button = new ControlToggle(text, StudioTheme.px("header-height"));
+    button.putClientProperty(
+        FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TAB);
+    button.putClientProperty(ROLE, Role.QUIET);
+    button.setFont(StudioTheme.font("ui-small"));
+    button.setMargin(new Insets(0, StudioTheme.px("space-8"), 0, StudioTheme.px("space-8")));
+    return button;
+  }
+
+  /// The role a button was built with.
+  ///
+  /// A button from outside this class, such as a dock's own tab buttons, is quiet when styled as a
+  /// toolbar button and secondary otherwise.
+  public static Role role(AbstractButton button) {
+    if (button.getClientProperty(ROLE) instanceof Role role) {
+      return role;
+    }
+    return FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON.equals(
+            button.getClientProperty(FlatClientProperties.BUTTON_TYPE))
+        ? Role.QUIET
+        : Role.SECONDARY;
+  }
+
+  private static void quietStyle(AbstractButton button) {
+    button.putClientProperty(
+        FlatClientProperties.BUTTON_TYPE, FlatClientProperties.BUTTON_TYPE_TOOLBAR_BUTTON);
+    button.putClientProperty(ROLE, Role.QUIET);
+  }
+
+  private static void iconOnly(AbstractButton button, String accessibleName, Height height) {
+    int side =
+        UIScale.scale(
+            height == Height.CONTROL ? StudioTheme.px("toolbar-button") : height.pixels());
+    button.setFocusable(false);
+    button.getAccessibleContext().setAccessibleName(accessibleName);
+    button.setToolTipText(accessibleName);
+    button.setMargin(new Insets(0, 0, 0, 0));
+    button.setPreferredSize(new Dimension(side, side));
+  }
+
+  /// The minimum a button needs, so box layouts keep it at its content size and no smaller than its
+  /// height.
+  private static Dimension atLeast(Dimension size, int height) {
+    return new Dimension(size.width, Math.max(size.height, UIScale.scale(height)));
+  }
+
+  /// Control buttons pad their text by `space-8` and compact ones by `space-6`, so a row of compact
+  /// buttons in a header or filter bar stays on one line.
+  private static Insets inset(int height) {
+    var side = StudioTheme.px(height == Height.COMPACT.pixels() ? "space-6" : "space-8");
+    return new Insets(0, side, 0, side);
+  }
+
+  /// A button at one of the two heights, which box layouts keep at its own size.
+  ///
+  /// The height is a minimum: a button whose content needs more is taller. Box layouts would
+  /// otherwise stretch a button to fill the strip it sits in.
+  private static final class ControlButton extends JButton {
+    private final int height;
+
+    ControlButton(String text, Height height) {
+      super(text);
+      this.height = height.pixels();
+      setMargin(inset(this.height));
+      // FlatLaf keeps a global minimum at the control height; a compact button lowers its own.
+      putClientProperty(FlatClientProperties.MINIMUM_HEIGHT, this.height);
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      return isPreferredSizeSet()
+          ? super.getPreferredSize()
+          : atLeast(super.getPreferredSize(), height);
+    }
+
+    @Override
+    public Dimension getMinimumSize() {
+      return isMinimumSizeSet() ? super.getMinimumSize() : atLeast(super.getMinimumSize(), height);
+    }
+
+    /// The preferred size unless a maximum was set, so box layouts do not stretch the button.
+    @Override
+    public Dimension getMaximumSize() {
+      return isMaximumSizeSet() ? super.getMaximumSize() : getPreferredSize();
+    }
+  }
+
+  /// How a drawn toggle sizes and paints its face.
+  public interface Face {
+    Dimension preferredSize(JToggleButton button);
+
+    void paint(JToggleButton button, Graphics2D g);
+  }
+
+  /// A toggle whose face the caller draws, for a choice that is shown as a picture rather than a
+  /// word. It keeps the text for screen readers and reports `role`, so a set of them can read as
+  /// radio buttons.
+  public static JToggleButton drawnToggle(String text, AccessibleRole role, Face face) {
+    return new DrawnToggle(text, role, face);
+  }
+
+  private static final class DrawnToggle extends JToggleButton {
+    private final AccessibleRole role;
+    private final Face face;
+
+    DrawnToggle(String text, AccessibleRole role, Face face) {
+      super(text);
+      this.role = role;
+      this.face = face;
+      setOpaque(false);
+      setContentAreaFilled(false);
+      setBorderPainted(false);
+      setFocusPainted(false);
+      setRolloverEnabled(true);
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      return isPreferredSizeSet() ? super.getPreferredSize() : face.preferredSize(this);
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      var g = (Graphics2D) graphics.create();
+      try {
+        face.paint(this, g);
+      } finally {
+        g.dispose();
+      }
+    }
+
+    @Override
+    public AccessibleContext getAccessibleContext() {
+      if (accessibleContext == null)
+        accessibleContext =
+            new AccessibleJToggleButton() {
+              @Override
+              public AccessibleRole getAccessibleRole() {
+                return role;
+              }
+            };
+      return accessibleContext;
+    }
+  }
+
+  /// A toggle button sized like [ControlButton].
+  private static final class ControlToggle extends JToggleButton {
+    private final int height;
+
+    ControlToggle(String text, Height height) {
+      this(text, height.pixels());
+    }
+
+    ControlToggle(String text, int height) {
+      super(text);
+      this.height = height;
+      setMargin(inset(this.height));
+      putClientProperty(FlatClientProperties.MINIMUM_HEIGHT, this.height);
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      return isPreferredSizeSet()
+          ? super.getPreferredSize()
+          : atLeast(super.getPreferredSize(), height);
+    }
+
+    @Override
+    public Dimension getMinimumSize() {
+      return isMinimumSizeSet() ? super.getMinimumSize() : atLeast(super.getMinimumSize(), height);
+    }
+
+    @Override
+    public Dimension getMaximumSize() {
+      return isMaximumSizeSet() ? super.getMaximumSize() : getPreferredSize();
+    }
+  }
+}

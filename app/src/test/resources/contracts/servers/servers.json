@@ -1,0 +1,17 @@
+{
+  "sandbox-1": {
+    "sites": ["/home/maintainer/sites/harbor"],
+    "sandbox": true,
+    "port": 25580,
+    "key": "c2FuZGJveC1rZXktZm9yLWZpeHR1cmVzLW9ubHk="
+  },
+  "main": {
+    "port": 25575,
+    "key": "bWFpbi1rZXktZm9yLWZpeHR1cmVzLW9ubHk=",
+    "sandbox": false,
+    "sites": [
+      "/home/maintainer/sites/harbor",
+      "/home/maintainer/sites/rail-yard"
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{"expect":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false},"clientInfo":{"name":"assembly-studio","title":"Assembly Studio","version":"1"}}}}
+{"send":{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"promptCapabilities":{"image":true}},"agentInfo":{"name":"@agentclientprotocol/claude-agent-acp","title":"Claude Agent","version":"0.107.0"},"authMethods":[]}}}
+{"expect":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"$site","mcpServers":[],"_meta":"$meta"}}}
+{"send":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"recorded-session","modes":{"currentModeId":"auto","availableModes":[{"id":"default","name":"Manual"}]}}}}
+{"expect":{"jsonrpc":"2.0","id":3,"method":"session/set_mode","params":{"sessionId":"recorded-session","modeId":"default"}}}
+{"send":{"jsonrpc":"2.0","id":3,"result":{}}}
+{"expect":{"jsonrpc":"2.0","id":4,"method":"session/prompt","params":{"sessionId":"recorded-session","prompt":[{"type":"text","text":"Run touch probe.txt"}]}}}
+{"send":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"recorded-session","update":{"sessionUpdate":"tool_call","toolCallId":"recorded-tool","name":"Bash","status":"pending","title":"Terminal","kind":"execute","rawInput":{},"content":[]}}}}
+{"send":{"jsonrpc":"2.0","id":0,"method":"session/request_permission","params":{"sessionId":"recorded-session","toolCall":{"toolCallId":"recorded-tool","name":"Bash","title":"touch probe.txt","kind":"execute","rawInput":{"command":"touch probe.txt","description":"Create empty probe file"}},"options":[{"optionId":"allow-once","name":"Yes","kind":"allow_once"},{"optionId":"reject","name":"No","kind":"reject_once"}]}}}
+{"expect":{"jsonrpc":"2.0","id":0,"result":{"outcome":{"outcome":"selected","optionId":"reject"}}}}
+{"send":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"recorded-session","update":{"sessionUpdate":"tool_call_update","toolCallId":"recorded-tool","status":"failed","rawOutput":"User refused permission to run tool"}}}}
+{"send":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"recorded-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"touch probe.txt did not run because you declined the permission prompt."}}}}}
+{"send":{"jsonrpc":"2.0","id":4,"result":{"stopReason":"end_turn"}}}
+{"expect":{"jsonrpc":"2.0","id":5,"method":"session/prompt","params":{"sessionId":"recorded-session","prompt":[{"type":"text","text":"Run touch probe.txt"}]}}}
+{"send":{"jsonrpc":"2.0","id":1,"method":"session/request_permission","params":{"sessionId":"recorded-session","toolCall":{"toolCallId":"recorded-tool-2","name":"Bash","title":"touch probe.txt","rawInput":{"command":"touch probe.txt"}},"options":[{"optionId":"allow-once","name":"Yes","kind":"allow_once"},{"optionId":"reject","name":"No","kind":"reject_once"}]}}}
+{"expect":{"jsonrpc":"2.0","id":1,"result":{"outcome":{"outcome":"selected","optionId":"allow-once"}}}}
+{"send":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"recorded-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"probe.txt now exists in the working directory."}}}}}
+{"send":{"jsonrpc":"2.0","id":5,"result":{"stopReason":"end_turn"}}}
+{"expect":{"jsonrpc":"2.0","id":6,"method":"session/prompt","params":{"sessionId":"recorded-session","prompt":[{"type":"text","text":"Write a railway description"}]}}}
+{"send":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"recorded-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"The Harr"}}}}}
+{"expect":{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"recorded-session"}}}
+{"send":{"jsonrpc":"2.0","id":6,"result":{"stopReason":"cancelled"}}}
+{"expect":{"jsonrpc":"2.0","id":7,"method":"session/prompt","params":{"sessionId":"recorded-session","prompt":[{"type":"text","text":"Say hi"}]}}}
+{"send":{"jsonrpc":"2.0","id":7,"error":{"code":-32000,"message":"Authentication required"}}}

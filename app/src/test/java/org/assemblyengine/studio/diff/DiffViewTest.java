@@ -1,0 +1,539 @@
+package org.assemblyengine.studio.diff;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Rectangle;
+import java.awt.event.KeyEvent;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+final class DiffViewTest {
+  private static final String BEFORE = resource("east-before.ae");
+  private static final String AFTER = resource("east-after.ae");
+
+  @BeforeEach
+  void installTheme() throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
+  }
+
+  @Test
+  void unchangedRunsFarFromAChangeAreFoldedIntoOneLineEach() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+
+    var lines = shown(view);
+    var folds = lines.stream().filter(line -> line.startsWith("… ")).toList();
+    assertEquals(
+        List.of("… 5 unchanged lines", "… 16 unchanged lines", "… 6 unchanged lines"), folds);
+    // Every changed line and its neighbours stay.
+    assertTrue(lines.contains("    max = [143, 64, -32]"));
+    assertTrue(lines.contains("    max = [147, 64, -32]"));
+    assertTrue(lines.contains("  roof = \"minecraft:spruce_slab\""));
+    assertFalse(lines.contains("cells signal_posts {"));
+  }
+
+  @Test
+  void aFoldOpensWhenItsLineIsClickedOrEntered() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+    int fold = shown(view).indexOf("… 16 unchanged lines");
+
+    assertTrue(call(() -> view.expandAt(fold)));
+
+    var lines = shown(view);
+    assertFalse(lines.contains("… 16 unchanged lines"));
+    assertTrue(lines.contains("cells signal_posts {"));
+    assertEquals(2, lines.stream().filter(line -> line.startsWith("… ")).count());
+    // A line that is not a fold does nothing.
+    assertFalse(call(() -> view.expandAt(0)));
+    assertFalse(call(() -> view.expandAt(10_000)));
+  }
+
+  @Test
+  void enterOnAFoldLineOpensIt() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+    int fold = shown(view).indexOf("… 16 unchanged lines");
+
+    run(() -> {
+      view.area().setCaretPosition(view.area().getLineStartOffset(fold));
+      return SwingUtilities.processKeyBindings(
+          new KeyEvent(
+              view.area(), KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, KeyEvent.CHAR_UNDEFINED));
+    });
+
+    assertFalse(shown(view).contains("… 16 unchanged lines"));
+  }
+
+  @Test
+  void changedWordsAreMarkedAndNothingElseIs() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+
+    var marked = new ArrayList<String>();
+    run(() -> {
+      for (var highlight : view.area().getHighlighter().getHighlights()) {
+        marked.add(
+            view.area()
+                .getText(
+                    highlight.getStartOffset(),
+                    highlight.getEndOffset() - highlight.getStartOffset()));
+      }
+      return null;
+    });
+    assertEquals(
+        List.of("143", "147", "37", "36", "oak_planks", "spruce_planks"),
+        marked.stream().sorted(java.util.Comparator.comparingInt(DiffViewTest::order)).toList());
+  }
+
+  /// Orders the marked words by where they come in the file.
+  private static int order(String word) {
+    return List.of("143", "147", "37", "36", "oak_planks", "spruce_planks").indexOf(word);
+  }
+
+  @Test
+  void nextAndPreviousChangeMoveBetweenTheChangesInOrder() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+    assertEquals(3, view.changeCount());
+    assertEquals(0, view.currentChange());
+    assertFalse(call(view::canGoToPreviousChange));
+
+    assertTrue(call(view::nextChange));
+    assertEquals(1, view.currentChange());
+    assertEquals("    max = [143, 64, -32]", currentLine(view));
+
+    assertTrue(call(view::nextChange));
+    assertEquals(2, view.currentChange());
+    assertEquals("    [104, 62, -37]", currentLine(view));
+
+    assertTrue(call(view::nextChange));
+    assertEquals(3, view.currentChange());
+    assertEquals("  block = \"minecraft:oak_planks\"", currentLine(view));
+
+    assertFalse(call(view::canGoToNextChange));
+    assertFalse(call(view::nextChange));
+    assertEquals(3, view.currentChange());
+
+    assertTrue(call(view::previousChange));
+    assertEquals(2, view.currentChange());
+    assertTrue(call(view::previousChange));
+    assertEquals(1, view.currentChange());
+    assertFalse(call(view::previousChange));
+    assertEquals(1, view.currentChange());
+  }
+
+  @Test
+  void aChangeOnTheFirstLineIsReachedByNext() throws Exception {
+    var view = view("a.ae", "one\ntwo\n", "ONE\ntwo\n");
+
+    assertTrue(call(view::nextChange));
+    assertEquals(1, view.currentChange());
+    assertFalse(call(view::nextChange));
+  }
+
+  @Test
+  void previousChangeFromBelowTheLastChangeGoesToThatChange() throws Exception {
+    var view =
+        view(
+            "a.ae",
+            "one\ntwo\nthree\nfour\nfive\nsix\nseven\n",
+            "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n");
+    run(() -> {
+      view.area().setCaretPosition(view.area().getText().length());
+      return null;
+    });
+
+    assertEquals(0, view.currentChange());
+    assertTrue(call(view::previousChange));
+    assertEquals(1, view.currentChange());
+  }
+
+  @Test
+  void theKeysOfTheChangeActionsMoveWhileTheDiffHasFocus() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+    var next = Actions.get("diff.next-change").keyStroke();
+    var previous = Actions.get("diff.prev-change").keyStroke();
+
+    assertTrue(press(view, next.getKeyCode(), next.getModifiers()));
+    assertTrue(press(view, next.getKeyCode(), next.getModifiers()));
+    assertEquals(2, view.currentChange());
+    assertTrue(press(view, previous.getKeyCode(), previous.getModifiers()));
+    assertEquals(1, view.currentChange());
+  }
+
+  @Test
+  void theChangeActionsHaveKeysOnEveryPlatform() {
+    for (var id : List.of("diff.next-change", "diff.prev-change")) {
+      var action = Actions.get(id);
+      assertTrue(action.mac() != null && action.other() != null, id);
+    }
+  }
+
+  @Test
+  void theButtonsMoveAndAreDisabledWhereThereIsNowhereToGo() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+    var previous = button(view, "Previous change");
+    var next = button(view, "Next change");
+
+    assertFalse(previous.isEnabled());
+    assertTrue(next.isEnabled());
+    run(() -> {
+      next.doClick();
+      return null;
+    });
+    assertEquals(1, view.currentChange());
+    assertEquals("Change 1 of 3", positionText(view));
+    assertFalse(previous.isEnabled());
+    run(() -> {
+      next.doClick();
+      next.doClick();
+      return null;
+    });
+    assertFalse(next.isEnabled());
+    assertTrue(previous.isEnabled());
+    assertTrue(next.getToolTipText().startsWith("Next change ("));
+  }
+
+  @Test
+  void aFileThatDidNotExistShowsAsAllAdded() throws Exception {
+    var view = view("plots/new.ae", null, "cells a {\n}\n");
+
+    assertEquals(2, view.diff().added());
+    assertEquals(0, view.diff().removed());
+    assertTrue(view.diff().rows().stream().allMatch(row -> row.kind() == TextDiff.Kind.ADDED));
+    assertTrue(texts(view).contains("Design file added"));
+    assertEquals(List.of("cells a {", "}"), shown(view));
+  }
+
+  @Test
+  void aFileThatNoLongerExistsShowsAsAllRemoved() throws Exception {
+    var view = view("plots/old.ae", "cells a {\n}\n", null);
+
+    assertEquals(2, view.diff().removed());
+    assertEquals(0, view.diff().added());
+    assertTrue(view.diff().rows().stream().allMatch(row -> row.kind() == TextDiff.Kind.REMOVED));
+    assertTrue(texts(view).contains("Design file deleted"));
+  }
+
+  @Test
+  void anEmptyAddedFileSaysSoInsteadOfShowingNothing() throws Exception {
+    var view = view("plots/new.ae", null, "");
+
+    assertTrue(texts(view).contains("Design file added"));
+    assertEquals(List.of("… Empty file"), shown(view));
+  }
+
+  @Test
+  void aFileThatIsTheSameIsLabeledAndFoldedWhole() throws Exception {
+    var text = "one\ntwo\nthree\nfour\n";
+    var view = view("plots/same.ae", text, text);
+
+    assertTrue(texts(view).contains("No changes"));
+    assertEquals(List.of("… 4 unchanged lines"), shown(view));
+    assertEquals(0, view.changeCount());
+    assertFalse(call(view::canGoToNextChange));
+  }
+
+  @Test
+  void aChangedFileIsLabeledWithItsKindOfFile() throws Exception {
+    assertTrue(texts(view("plots/east.ae", BEFORE, AFTER)).contains("Design file changed"));
+    assertTrue(texts(view("data/blocks.json", "{}\n", "{ }\n")).contains("File changed"));
+  }
+
+  @Test
+  void theHeaderCountsAddedAndRemovedLines() throws Exception {
+    var texts = texts(view("plots/east.ae", BEFORE, AFTER));
+
+    assertTrue(texts.contains("+4"));
+    assertTrue(texts.contains("-3"));
+  }
+
+  @Test
+  void aNarrowHeaderKeepsEveryPartInsideItAndApartFromTheOthers() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+
+    for (boolean moved : List.of(false, true)) {
+      run(() -> {
+        if (moved) {
+          view.nextChange();
+        }
+        return null;
+      });
+      for (int width : List.of(420, 460)) {
+        var header = layOut(view, width);
+        var shape = "at " + width + " px, " + (moved ? "on a change" : "before moving");
+        var bounds = new Rectangle(0, 0, header.getWidth(), header.getHeight());
+
+        var parts = new ArrayList<Component>();
+        parts.addAll(all(header, JLabel.class));
+        parts.addAll(all(header, JButton.class));
+        assertTrue(parts.size() >= 7, shape);
+        for (var part : parts) {
+          var rectangle =
+              SwingUtilities.convertRectangle(part.getParent(), part.getBounds(), header);
+          assertTrue(
+              bounds.contains(rectangle), shape + ": " + describe(part) + " leaves the header");
+          // A part that is given less than it needs would be clipped or end in an ellipsis. Only
+          // the file name may shorten.
+          if (!isFileName(part)) {
+            assertTrue(
+                part.getWidth() >= part.getPreferredSize().width, shape + ": " + describe(part));
+          }
+        }
+        for (int i = 0; i < parts.size(); i++) {
+          for (int j = i + 1; j < parts.size(); j++) {
+            var a =
+                SwingUtilities.convertRectangle(
+                    parts.get(i).getParent(), parts.get(i).getBounds(), header);
+            var b =
+                SwingUtilities.convertRectangle(
+                    parts.get(j).getParent(), parts.get(j).getBounds(), header);
+            assertFalse(
+                a.intersects(b),
+                shape + ": " + describe(parts.get(i)) + " overlaps " + describe(parts.get(j)));
+          }
+        }
+
+        // The counts keep a gap from tokens between them.
+        var added = part(header, "+4");
+        var removed = part(header, "-3");
+        int gap = StudioTheme.px("space-8");
+        assertTrue(
+            removed.x() - (added.x() + added.width()) >= gap
+                || added.y() + added.height() <= removed.y(),
+            shape + ": the counts run together");
+      }
+    }
+  }
+
+  @Test
+  void theHeaderIsOneRowWhereItFitsAndTwoWhereItDoesNot() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+    int row = StudioTheme.px("header-height");
+
+    assertEquals(row, layOut(view, 1000).getHeight());
+    assertEquals(2 * row - 1, layOut(view, 420).getHeight());
+    assertEquals(row, layOut(view, 1000).getHeight());
+  }
+
+  @Test
+  void aNarrowHeaderShortensALongFileNameBeforeAnythingElse() throws Exception {
+    var name = "plots/a/very/long/path/of/folders/that/goes/on/and/on/east.ae";
+    var view = view(name, BEFORE, AFTER);
+    var header = layOut(view, 420);
+    var bounds = new Rectangle(0, 0, header.getWidth(), header.getHeight());
+
+    for (var label : all(header, JLabel.class)) {
+      var rectangle = SwingUtilities.convertRectangle(label.getParent(), label.getBounds(), header);
+      assertTrue(bounds.contains(rectangle), describe(label));
+    }
+    var file = all(header, JLabel.class).stream().filter(l -> l.getText().equals(name)).findFirst();
+    assertTrue(file.orElseThrow().getWidth() < file.orElseThrow().getPreferredSize().width);
+    assertEquals(name, file.orElseThrow().getToolTipText());
+  }
+
+  @Test
+  void theNarrowHeaderButtonsKeepTheirNamesAndKeys() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+    layOut(view, 420);
+
+    var next = button(view, "Next change");
+    var previous = button(view, "Previous change");
+    assertTrue(
+        next.getToolTipText().endsWith("(" + Actions.get("diff.next-change").keyText() + ")"));
+    assertTrue(
+        previous.getToolTipText().endsWith("(" + Actions.get("diff.prev-change").keyText() + ")"));
+  }
+
+  /// Sizes the view and lays it out as the screenshots do, top down and twice, since a header that
+  /// wraps is taller once it knows its width.
+  private static Container layOut(DiffView view, int width) throws Exception {
+    return call(() -> {
+      view.setSize(width, 300);
+      for (int pass = 0; pass < 2; pass++) {
+        layOut((Component) view);
+      }
+      return (Container) named(view, "diffHeader");
+    });
+  }
+
+  private static void layOut(Component component) {
+    component.invalidate();
+    component.doLayout();
+    if (component instanceof Container container) {
+      for (var child : container.getComponents()) {
+        layOut(child);
+      }
+    }
+  }
+
+  private static Component named(Container root, String name) {
+    return all(root, javax.swing.JPanel.class).stream()
+        .filter(panel -> name.equals(panel.getName()))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private record Part(int x, int y, int width, int height) {}
+
+  private static Part part(Container header, String text) {
+    var label =
+        all(header, JLabel.class).stream()
+            .filter(candidate -> text.equals(candidate.getText()))
+            .findFirst()
+            .orElseThrow();
+    var rectangle = SwingUtilities.convertRectangle(label.getParent(), label.getBounds(), header);
+    return new Part(rectangle.x, rectangle.y, rectangle.width, rectangle.height);
+  }
+
+  private static boolean isFileName(Component part) {
+    return part instanceof JLabel label && label.getText().endsWith(".ae");
+  }
+
+  private static String describe(Component part) {
+    return part instanceof javax.swing.AbstractButton button
+        ? "button " + button.getText()
+        : part instanceof JLabel label ? "label " + label.getText() : part.toString();
+  }
+
+  @Test
+  void aMissingFinalNewlineIsNotedBelowItsLine() throws Exception {
+    var view = view("a.ae", "one\ntwo", "one\ntwo\n");
+
+    assertEquals(List.of("one", "two", "… No newline at end of file", "two"), shown(view));
+  }
+
+  @Test
+  void bothTextsNullIsRefused() {
+    assertThrows(IllegalArgumentException.class, () -> new DiffView("a.ae", null, null));
+  }
+
+  @Test
+  void settingNewTextsClosesFoldsAndStartsAgain() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+    int fold = shown(view).indexOf("… 16 unchanged lines");
+    run(() -> {
+      view.nextChange();
+      return view.expandAt(fold);
+    });
+
+    run(() -> {
+      view.setTexts(BEFORE, AFTER);
+      return null;
+    });
+
+    assertEquals(3, shown(view).stream().filter(line -> line.startsWith("… ")).count());
+    assertEquals(0, view.currentChange());
+  }
+
+  @Test
+  void noDiffHasFocusInATestWithNoWindow() throws Exception {
+    assertNull(call(DiffView::focused));
+  }
+
+  private static boolean press(DiffView view, int keyCode, int modifiers) throws Exception {
+    return call(() ->
+        SwingUtilities.processKeyBindings(
+            new KeyEvent(
+                view.area(),
+                KeyEvent.KEY_PRESSED,
+                0,
+                modifiers,
+                keyCode,
+                KeyEvent.CHAR_UNDEFINED)));
+  }
+
+  private static DiffView view(String name, String before, String after) throws Exception {
+    return call(() -> new DiffView(name, before, after));
+  }
+
+  private static List<String> shown(DiffView view) throws Exception {
+    return List.of(call(view::shownText).split("\n", -1));
+  }
+
+  private static String currentLine(DiffView view) throws Exception {
+    return call(() -> {
+      var area = view.area();
+      int line = area.getLineOfOffset(area.getCaretPosition());
+      return area.getText(
+          area.getLineStartOffset(line),
+          area.getLineEndOffset(line)
+              - area.getLineStartOffset(line)
+              - (line < area.getLineCount() - 1 ? 1 : 0));
+    });
+  }
+
+  private static JButton button(DiffView view, String text) {
+    return all(view, JButton.class).stream()
+        .filter(button -> text.equals(button.getText()))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static String positionText(DiffView view) {
+    return all(view, JLabel.class).stream()
+        .map(JLabel::getText)
+        .filter(text -> text.startsWith("Change ") || text.endsWith(" changes"))
+        .findFirst()
+        .orElse("");
+  }
+
+  private static List<String> texts(DiffView view) {
+    return all(view, JLabel.class).stream().map(JLabel::getText).toList();
+  }
+
+  private static <T extends Component> List<T> all(Container root, Class<T> type) {
+    var found = new ArrayList<T>();
+    for (var child : root.getComponents()) {
+      if (type.isInstance(child)) {
+        found.add(type.cast(child));
+      }
+      if (child instanceof Container container) {
+        found.addAll(all(container, type));
+      }
+    }
+    return found;
+  }
+
+  private static <T> T call(Callable<T> task) throws Exception {
+    var result = new AtomicReference<T>();
+    var failure = new AtomicReference<Exception>();
+    SwingUtilities.invokeAndWait(() -> {
+      try {
+        result.set(task.call());
+      } catch (Exception e) {
+        failure.set(e);
+      }
+    });
+    if (failure.get() != null) {
+      throw failure.get();
+    }
+    return result.get();
+  }
+
+  private static void run(Callable<?> task) throws Exception {
+    call(task);
+  }
+
+  private static String resource(String name) {
+    try (var in = DiffViewTest.class.getResourceAsStream(name)) {
+      return new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
+    }
+  }
+}

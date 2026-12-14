@@ -1,0 +1,977 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Rectangle;
+import java.awt.event.KeyEvent;
+import java.awt.image.BufferedImage;
+import java.nio.file.Path;
+import java.util.List;
+import javax.swing.JButton;
+import javax.swing.JPanel;
+import javax.swing.JSplitPane;
+import javax.swing.JTabbedPane;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class DockAreaTest {
+  @BeforeEach
+  void installTheme() throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
+  }
+
+  @Test
+  void paneDigitsOpenFocusAndHideTheirPaneThenReturnToSource() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var original = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      class Focus extends java.awt.DefaultKeyboardFocusManager {
+        void give(Component component) {
+          setGlobalFocusOwner(component);
+        }
+      }
+      var focus = new Focus();
+      var fields = new java.util.HashMap<String, javax.swing.JTextField>();
+      for (var id :
+          List.of(
+              "site",
+              "editor",
+              "run",
+              "inspector",
+              "agent",
+              "view3d",
+              "review",
+              "plan",
+              "annotations")) {
+        fields.put(
+            id,
+            new javax.swing.JTextField() {
+              @Override
+              public boolean requestFocusInWindow() {
+                focus.give(this);
+                return true;
+              }
+            });
+      }
+      var registry = new PaneRegistry();
+      WorkspacePanes.register(
+          registry,
+          fields.get("site"),
+          fields.get("editor"),
+          fields.get("run"),
+          fields.get("inspector"),
+          fields.get("agent"),
+          fields.get("view3d"),
+          fields.get("review"),
+          fields.get("plan"),
+          fields.get("annotations"),
+          fields.get("findings"));
+      var dock = new DockArea[1];
+      ActionContext context =
+          new ActionContext() {
+            public void run(String id) {
+              registry.panes().stream()
+                  .filter(spec -> id.equals(spec.viewAction()))
+                  .findFirst()
+                  .ifPresent(spec -> dock[0].togglePane(spec.id()));
+            }
+
+            public String commandLine(String id) {
+              return null;
+            }
+
+            public void status(String text) {}
+          };
+      dock[0] = new DockArea(registry, context);
+      java.awt.KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+      try {
+        org.assemblyengine.studio.actions.KeyBindings.install(
+            dock[0], JPanel.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, context);
+        var ids = List.of("site", "inspector", "review", "plan", "agent", "annotations", "view3d");
+        int modifier =
+            org.assemblyengine.studio.actions.StudioAction.MAC
+                ? KeyEvent.META_DOWN_MASK
+                : KeyEvent.ALT_DOWN_MASK;
+        for (int width : List.of(1440, 1100)) {
+          resize(dock[0], width);
+          focus.give(fields.get("editor"));
+          for (int i = 0; i < ids.size(); i++) {
+            var id = ids.get(i);
+            int digit = KeyEvent.VK_1 + i;
+            char display = (char) ('1' + i);
+            assertTrue(
+                SwingUtilities.processKeyBindings(
+                    new KeyEvent(
+                        fields.get("editor"), KeyEvent.KEY_PRESSED, 1, modifier, digit, display)));
+            assertEquals(id, dock[0].focusedPane());
+            assertTrue(dock[0].isOpen(id), id);
+            assertTrue(
+                SwingUtilities.processKeyBindings(
+                    new KeyEvent(
+                        fields.get(id), KeyEvent.KEY_PRESSED, 2, modifier, digit, display)));
+            assertEquals("editor", dock[0].focusedPane());
+            assertFalse(dock[0].isOpen(id), id);
+          }
+        }
+      } finally {
+        dock[0].dispose();
+        java.awt.KeyboardFocusManager.setCurrentKeyboardFocusManager(original);
+      }
+    });
+  }
+
+  @Test
+  void rightColumnTabIconsInEveryTheme() throws Exception {
+    for (var theme : Theme.values()) {
+      var parts =
+          ExtensionUiFixture.edt(() -> {
+            StudioTheme.install(theme);
+            var registry = registry(new ToolWindow("site", "Site", "folder"));
+            var area = new DockArea(registry, new FakeContext());
+            area.setSize(1440, 900);
+            layoutTree(area);
+            var tabs = (JTabbedPane) registry.find("inspector").component().getParent();
+            assertEquals(4, tabs.getTabCount());
+            for (int i = 0; i < tabs.getTabCount(); i++) assertTrue(tabs.getIconAt(i) != null);
+            return new Object[] {area, tabs};
+          });
+      var area = (DockArea) parts[0];
+      var tabs = (JTabbedPane) parts[1];
+      try {
+        ReviewScreenshotTest.shoot("dock-right-tabs", theme, tabs, tabs.getSize());
+      } finally {
+        ExtensionUiFixture.edt(() -> {
+          area.dispose();
+          return null;
+        });
+      }
+    }
+  }
+
+  @Test
+  void fiveRightColumnTabsFitWithoutLosingNamesInEveryTheme() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      for (var theme : Theme.values()) {
+        StudioTheme.install(theme);
+        var registry = registry(new ToolWindow("site", "Site", "folder"));
+        registry.register(
+            new PaneSpec(
+                "plan",
+                "Plan",
+                "plan",
+                PaneRegion.RIGHT,
+                4,
+                true,
+                true,
+                "view.plan",
+                new ToolWindow("plan", "Plan", "plan")));
+        var area = new DockArea(registry, new FakeContext());
+        try {
+          for (int width : List.of(1440, 1280, 960)) {
+            area.setSize(width, 800);
+            layoutTree(area);
+            var tabs = (JTabbedPane) registry.find("inspector").component().getParent();
+            assertEquals(5, tabs.getTabCount());
+            assertCompactTabs(tabs);
+            area.showPane("plan");
+            layoutTree(area);
+            assertCompactTabs(tabs);
+          }
+          var tabs = (JTabbedPane) registry.find("inspector").component().getParent();
+          var image =
+              new BufferedImage(tabs.getWidth(), tabs.getHeight(), BufferedImage.TYPE_INT_RGB);
+          var graphics = image.createGraphics();
+          tabs.paint(graphics);
+          graphics.dispose();
+          var output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+          try {
+            java.nio.file.Files.createDirectories(output);
+            javax.imageio.ImageIO.write(
+                image,
+                "png",
+                output
+                    .resolve(
+                        "dock-right-compact-"
+                            + theme.name().toLowerCase(java.util.Locale.ROOT)
+                            + ".png")
+                    .toFile());
+          } catch (java.io.IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+          }
+        } finally {
+          area.dispose();
+        }
+      }
+    });
+  }
+
+  @Test
+  void compactSiteDrawerAndFullHeightRightTabsKeepThePreviewInTheCentre() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var registry = registry(new ToolWindow("site", "Site", "folder"));
+      var area = new DockArea(registry, new FakeContext());
+      try {
+        // The task pane folds below the roomy breakpoint, or where its own width would squeeze
+        // the pair, whichever is wider.
+        int boundary =
+            Math.max(
+                PaneLayout.compactWidth(
+                    PaneLayout.defaultNavigationWidth(1),
+                    DockOverlay.px("dock-properties-width"),
+                    false),
+                com.formdev.flatlaf.util.UIScale.scale(WorkspaceFit.ROOMY));
+        resize(area, boundary);
+        var site = registry.find("site").component();
+        var editor = registry.find("editor").component();
+        var preview = registry.find("view3d").component();
+        var review = registry.find("review").component();
+        var drawer = (JPanel) findNamed(area, "dockOverlay");
+        assertEquals(PaneLayout.defaultNavigationWidth(boundary), site.getWidth());
+        resize(area, boundary - 1);
+        assertFalse(site.getParent().isVisible());
+        resize(area, 960);
+        var sourceBounds = boundsIn(editor, area);
+        var previewBounds = boundsIn(preview, area);
+        area.toggleLeft();
+        layoutTree(area);
+        assertTrue(drawer.isVisible());
+        assertSame(drawer, site.getParent());
+        assertEquals(DockOverlay.px("dock-overlay-width"), drawer.getWidth());
+        assertTrue(sourceBounds.intersects(boundsIn(drawer, area)));
+        assertTrue(previewBounds.intersects(boundsIn(drawer, area)));
+        assertEquals(previewBounds, boundsIn(preview, area));
+        var escape = new KeyEvent(site, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ESCAPE, (char) 27);
+        assertTrue(((DockOverlay) drawer.getParent()).escape(escape));
+        assertFalse(drawer.isVisible());
+        area.showPane("review");
+        layoutTree(area);
+        assertFalse(SwingUtilities.isDescendingFrom(review, drawer));
+        assertSame(review, ((JTabbedPane) review.getParent()).getSelectedComponent());
+        assertEquals(previewBounds.x, boundsIn(preview, area).x);
+        assertFalse(drawer.isVisible());
+        resize(area, 1440);
+        assertFalse(drawer.isVisible());
+        assertSame(review, ((JTabbedPane) review.getParent()).getSelectedComponent());
+        assertTrue(boundsIn(editor, area).x < boundsIn(preview, area).x);
+        layoutTree(area);
+        assertTrue(boundsIn(editor, area).x < boundsIn(preview, area).x);
+        assertSame(review, ((JTabbedPane) review.getParent()).getSelectedComponent());
+      } finally {
+        area.dispose();
+      }
+    });
+  }
+
+  static Rectangle boundsIn(Component component, Container host) {
+    return SwingUtilities.convertRectangle(component.getParent(), component.getBounds(), host);
+  }
+
+  static void assertCompactTabs(JTabbedPane tabs) {
+    assertTrue(tabs.getTabCount() > 0);
+    assertTabNames(tabs);
+    for (int i = 0; i < tabs.getTabCount(); i++) {
+      var bounds = tabs.getBoundsAt(i);
+      assertTrue(bounds.width > 0);
+      assertTrue(bounds.x >= 0, tabs.getTitleAt(i) + ": " + bounds);
+      assertTrue(bounds.x + bounds.width <= tabs.getWidth(), tabs.getTitleAt(i) + ": " + bounds);
+      assertTrue(bounds.y >= 0 && bounds.y + bounds.height <= tabs.getHeight());
+    }
+  }
+
+  @Test
+  void siteAndBothCenterPanesStayUsableAtMinimumWidthInEveryTheme() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var root = Path.of(System.getProperty("studio.root", "."));
+      for (var theme : Theme.values()) {
+        StudioTheme.install(theme);
+        var view = new WorkspaceView(DemoSite.open(root.resolve("demo/sites/neotrains-east")));
+        try {
+          for (int width : List.of(960, 1440)) {
+            layoutWorkspace(view, width, 900);
+            var editor = findType(view, EditorPanel.class);
+            var preview = findType(view, org.assemblyengine.studio.view3d.View3dPane.class);
+            assertTrue(
+                editor.getWidth() >= 200,
+                theme + " at " + width + ": editor width=" + editor.getWidth());
+            assertTrue(
+                preview.getWidth() >= 200,
+                theme + " at " + width + ": preview width=" + preview.getWidth());
+            if (PaneLayout.stacked(width, 0, false))
+              assertEquals(editor.getWidth(), preview.getWidth());
+            else
+              assertTrue(
+                  DockAreaTest.boundsIn(editor, view).x < DockAreaTest.boundsIn(preview, view).x);
+            assertEquals(
+                !PaneLayout.compact(width, PaneLayout.defaultNavigationWidth(width), 0, false),
+                view.dockHost().isOpen("site"));
+          }
+        } finally {
+          view.dispose();
+        }
+      }
+    });
+  }
+
+  @Test
+  void previewSharesCentreAndInspectorHasFullHeight() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var registry = registry(new ToolWindow("site", "Site", "folder"));
+      var area = new DockArea(registry, new FakeContext());
+      try {
+        for (int width : List.of(960, 1440)) {
+          area.setSize(width, 800);
+          layoutTree(area);
+          var preview = registry.find("view3d").component();
+          var editor = registry.find("editor").component();
+          var tools = registry.find("inspector").component();
+          var source = boundsIn(editor, area);
+          var drawing = boundsIn(preview, area);
+          var properties = boundsIn(tools, area);
+          assertTrue(drawing.getMaxX() <= properties.x);
+          assertTrue(boundsIn(tools.getParent(), area).y <= source.y);
+          assertTrue(properties.getMaxY() >= drawing.getMaxY());
+          if (PaneLayout.stacked(width, DockOverlay.px("dock-properties-width"), false)) {
+            assertEquals(source.x, drawing.x);
+            assertTrue(source.getMaxY() <= drawing.y);
+          } else {
+            assertTrue(source.getMaxX() <= drawing.x);
+            assertEquals(source.y, drawing.y);
+          }
+          assertFalse(area.isOpen("run"));
+          assertEquals(
+              "Run", registry.find("run").component().getAccessibleContext().getAccessibleName());
+          var right = (JTabbedPane) registry.find("inspector").component().getParent();
+          assertEquals(JTabbedPane.SCROLL_TAB_LAYOUT, right.getTabLayoutPolicy());
+          assertEquals(List.of("Inspector", "Review", "Agent", "Annotations"), tabTitles(right));
+          assertEquals(0, right.getSelectedIndex());
+          assertTabNames(right);
+        }
+        area.showPane("agent");
+        area.showPane("run");
+        assertTrue(area.isOpen("run"));
+        assertTrue(registry.find("run").component().getParent().isVisible());
+        area.resetLayout();
+        assertTrue(registry.find("inspector").component().isVisible());
+        assertFalse(area.isOpen("run"));
+      } finally {
+        area.dispose();
+      }
+    });
+  }
+
+  private static List<String> tabTitles(JTabbedPane tabs) {
+    return java.util.stream.IntStream.range(0, tabs.getTabCount())
+        .mapToObj(tabs::getTitleAt)
+        .toList();
+  }
+
+  static void assertTabNames(JTabbedPane tabs) {
+    assertEquals("Workspace panes", tabs.getAccessibleContext().getAccessibleName());
+    for (int i = 0; i < tabs.getTabCount(); i++) {
+      assertEquals(
+          tabs.getTitleAt(i),
+          tabs.getAccessibleContext()
+              .getAccessibleChild(i)
+              .getAccessibleContext()
+              .getAccessibleName());
+    }
+  }
+
+  @Test
+  void resetRestoresInitialVisibilityAfterCollapseAndExpansion() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var site = new ToolWindow("site", "Site", "folder");
+      var area = area(new FakeContext(), site);
+      area.setSize(1200, 800);
+      area.doLayout();
+      area.toggleLeft();
+      area.toggleBottom();
+      area.resetLayout();
+
+      assertTrue(site.isVisible());
+      assertTrue(find(area, "Editor").isVisible());
+      assertTrue(find(area, "3D view").isVisible());
+      assertFalse(area.bottomExpanded());
+    });
+  }
+
+  @Test
+  void revealingPreviewRestoresItsColumnFromExpandedFindings() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = area(new FakeContext(), new ToolWindow("site", "Site", "folder"));
+      area.setSize(1200, 800);
+      area.doLayout();
+      assertTrue(area.toggleBottom());
+      area.revealPreview();
+      assertFalse(area.bottomExpanded());
+      assertTrue(find(area, "Editor").isVisible());
+      var preview = find(area, "3D view");
+      assertTrue(preview.isVisible());
+      assertTrue(preview.getParent().isVisible());
+    });
+  }
+
+  @Test
+  void resizeKeepsEditorUsableAndRestoresDraggedShare() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = area(new FakeContext(), new ToolWindow("site", "Site", "folder"));
+      resize(area, 1440);
+      var split = widthSplit(find(area, "Editor"));
+      int initial = split.getDividerLocation();
+      assertTrue(find(area, "Inspector").getWidth() >= 300);
+      resize(area, 960);
+      assertTrue(
+          find(area, "Editor").getWidth() >= 200,
+          "Editor width="
+              + find(area, "Editor").getWidth()
+              + " center divider="
+              + split.getDividerLocation());
+      resize(area, 1440);
+      assertTrue(Math.abs(initial - split.getDividerLocation()) <= 1);
+
+      int dragged = initial + 40;
+      split.setDividerLocation(dragged);
+      resize(area, 960);
+      assertTrue(find(area, "Editor").getWidth() >= 200);
+      resize(area, 1440);
+      assertTrue(Math.abs(dragged - split.getDividerLocation()) <= 1);
+      area.toggleBottom();
+      area.revealPreview();
+      assertTrue(Math.abs(dragged - split.getDividerLocation()) <= 1);
+      area.resetLayout();
+      assertTrue(Math.abs(initial - split.getDividerLocation()) <= 1);
+    });
+  }
+
+  @Test
+  void paintedWorkspaceKeepsEditorUsableAndRestoresDraggedShare() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var root = Path.of(System.getProperty("studio.root", "."));
+      var view = new WorkspaceView(DemoSite.open(root.resolve("demo/sites/neotrains-east")));
+      try {
+        layoutWorkspace(view, 1440, 900);
+        paintWorkspace(view);
+        var editor = find(view, "editor");
+        // The editor and preview divider: nothing is pinned on the right by default.
+        var split = ancestorSplit(editor, JSplitPane.HORIZONTAL_SPLIT);
+        int dragged = split.getDividerLocation() + 40;
+        split.setDividerLocation(dragged);
+        layoutTree(view);
+        paintWorkspace(view);
+
+        layoutWorkspace(view, 960, 640);
+        assertTrue(editor.getWidth() >= 200, "Editor width: " + editor.getWidth());
+        layoutWorkspace(view, 1440, 900);
+        assertTrue(
+            Math.abs(dragged - split.getDividerLocation()) <= 1,
+            "Center divider: " + split.getDividerLocation());
+      } finally {
+        view.dispose();
+      }
+    });
+  }
+
+  @Test
+  void resizedWorkspaceKeepsActualEditorViewportUsableInEveryTheme() throws Exception {
+    var root = java.nio.file.Files.createTempDirectory("studio-dock-resize-");
+    java.nio.file.Files.writeString(root.resolve("site.ae"), "site = {}\n");
+    for (Theme theme : Theme.values()) {
+      var view = new WorkspaceView[1];
+      var opened = new java.util.concurrent.CountDownLatch(1);
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        view[0] = new WorkspaceView(DemoSite.openLocal(root));
+        var editor = findType(view[0], EditorPanel.class);
+        editor.onStateChanged(() -> {
+          if (Path.of("site.ae").equals(editor.currentFile())) opened.countDown();
+        });
+        editor.open(Path.of("site.ae"));
+      });
+      try {
+        assertTrue(opened.await(5, java.util.concurrent.TimeUnit.SECONDS));
+        SwingUtilities.invokeAndWait(() -> {
+          layoutWorkspace(view[0], 1440, 900);
+          paintWorkspace(view[0]);
+          layoutWorkspace(view[0], 960, 640);
+          paintWorkspace(view[0]);
+          layoutTree(view[0]);
+          var text = findType(view[0], org.fife.ui.rsyntaxtextarea.RSyntaxTextArea.class);
+          var viewport =
+              (javax.swing.JViewport)
+                  SwingUtilities.getAncestorOfClass(javax.swing.JViewport.class, text);
+          assertTrue(
+              viewport.getHeight() >= 4 * StudioTheme.px("row-height"),
+              theme + " editor viewport height: " + viewport.getHeight());
+          assertFalse(view[0].dockHost().isOpen("run"));
+          var image = new BufferedImage(960, 640, BufferedImage.TYPE_INT_ARGB);
+          var graphics = image.createGraphics();
+          view[0].paint(graphics);
+          graphics.dispose();
+          try {
+            var path =
+                Path.of("build/screenshots/dock-resize-" + theme.name().toLowerCase() + ".png");
+            java.nio.file.Files.createDirectories(path.getParent());
+            javax.imageio.ImageIO.write(image, "png", path.toFile());
+          } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+          }
+        });
+      } finally {
+        SwingUtilities.invokeAndWait(() -> view[0].dispose());
+      }
+    }
+  }
+
+  private static <T extends Component> T findType(Container root, Class<T> type) {
+    for (var child : root.getComponents()) {
+      if (type.isInstance(child)) return type.cast(child);
+      if (child instanceof Container nested) {
+        var result = findTypeOptional(nested, type);
+        if (result != null) return result;
+      }
+    }
+    throw new AssertionError("Missing " + type.getSimpleName());
+  }
+
+  private static <T extends Component> T findTypeOptional(Container root, Class<T> type) {
+    for (var child : root.getComponents()) {
+      if (type.isInstance(child)) return type.cast(child);
+      if (child instanceof Container nested) {
+        var result = findTypeOptional(nested, type);
+        if (result != null) return result;
+      }
+    }
+    return null;
+  }
+
+  static Component findNamed(Container root, String name) {
+    for (var child : root.getComponents()) {
+      if (name.equals(child.getName())) return child;
+      if (child instanceof Container nested) {
+        try {
+          return findNamed(nested, name);
+        } catch (AssertionError ignored) {
+          // Continue searching siblings.
+        }
+      }
+    }
+    throw new AssertionError("Missing " + name);
+  }
+
+  @Test
+  void theInspectorIsPinnedOnTheRightOnlyWhereItFitsUnlessTheBuilderChose() throws Exception {
+    var root = java.nio.file.Files.createTempDirectory("studio-inspector-pin-");
+    java.nio.file.Files.writeString(root.resolve("site.ae"), "site = {}\n");
+    var view = new WorkspaceView[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      view[0] = new WorkspaceView(DemoSite.openLocal(root));
+    });
+    try {
+      pinAt(view[0], 1920, 983, true, "a 1920 window has room beside both surfaces");
+      pinAt(view[0], 1440, 900, false, "the pin goes before a work surface loses space");
+      pinAt(view[0], 1920, 983, true, "and comes back with the room");
+      SwingUtilities.invokeAndWait(() -> view[0].pinInspector(false));
+      pinAt(view[0], 1920, 983, false, "an explicit unpin is kept");
+      pinAt(view[0], 2200, 983, false, "at every width");
+      SwingUtilities.invokeAndWait(() -> view[0].pinInspector(true));
+      pinAt(view[0], 1440, 900, true, "a chosen pin stays where a task pane still fits");
+      pinAt(view[0], 1100, 700, false, "but not where it would squeeze the work");
+      SwingUtilities.invokeAndWait(() -> {
+        var inspector = findType(view[0], ElementInspector.class);
+        assertTrue(inspector != null, "the same Inspector moves; no second one is made");
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view[0]::dispose);
+    }
+  }
+
+  private static void pinAt(WorkspaceView view, int width, int height, boolean pinned, String why)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> layoutWorkspace(view, width, height));
+    // The resize arrives as a component event, after the layout.
+    SwingUtilities.invokeAndWait(() -> {});
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(pinned, view.inspectorPinned(), why + " (" + width + " wide)");
+      assertEquals(pinned, view.isActionSelected("view.pin-inspector"));
+    });
+  }
+
+  private static void layoutWorkspace(WorkspaceView view, int width, int height) {
+    view.setSize(width, height);
+    layoutTree(view);
+    layoutTree(view);
+  }
+
+  private static void layoutTree(Container container) {
+    container.doLayout();
+    for (var child : container.getComponents()) {
+      if (child instanceof Container nested) layoutTree(nested);
+    }
+  }
+
+  private static void paintWorkspace(WorkspaceView view) {
+    var image = new BufferedImage(view.getWidth(), view.getHeight(), BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    try {
+      view.paint(graphics);
+    } finally {
+      graphics.dispose();
+    }
+  }
+
+  private static void resize(DockArea area, int width) {
+    area.setSize(width, 640);
+    layoutTree(area);
+  }
+
+  /// A review moves the preview over the editor and draws Before and after in place of its header;
+  /// closing it moves the preview back to the right column. The mode tabs are laid out again on the
+  /// way back, through Swing's own validation, and the docking library's hidden tab row of a pane
+  /// with its own header leaves them uncovered.
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  void previewModeTabsStayWholeIntoAndOutOfTheReviewLayout(Theme theme) throws Exception {
+    var group = new JTabbedPane[1];
+    var preview = new org.assemblyengine.studio.view3d.View3dPane[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      var registry = registry(new ToolWindow("site", "Site", "folder"));
+      var old = registry.find("view3d");
+      registry.remove("view3d");
+      preview[0] =
+          new org.assemblyengine.studio.view3d.View3dPane(
+              new org.assemblyengine.studio.view3d.TestScene(), text -> {});
+      preview[0].toolControls(org.assemblyengine.studio.ui.Buttons.quiet("Tools…"));
+      registry.register(
+          new PaneSpec(
+              old.id(),
+              old.title(),
+              old.icon(),
+              old.region(),
+              old.order(),
+              old.closable(),
+              old.floatable(),
+              old.viewAction(),
+              preview[0]));
+      var area = new DockArea(registry, new FakeContext());
+      try {
+        // Displayable, so validate() lays out only what Swing marked invalid, as in a window.
+        area.addNotify();
+        area.setSize(1440, 900);
+        area.validate();
+        for (boolean review : List.of(false, true, false)) {
+          try {
+            preview[0].compareReview(
+                review ? ReviewPaneTest.demoReview() : null,
+                List.of(),
+                org.assemblyengine.studio.view3d.ReviewMarks.NONE,
+                null,
+                false);
+          } catch (Exception e) {
+            throw new AssertionError(e);
+          }
+          area.validate();
+          if (review) continue;
+          assertTrue(preview[0].getWidth() < 520, "width " + preview[0].getWidth());
+          var modes = preview[0].headerDragArea();
+          assertEquals(4, modes.getComponentCount());
+          for (var tab : modes.getComponents()) assertUncovered(tab, area);
+        }
+        area.removeNotify();
+      } finally {
+        area.dispose();
+      }
+      // The docking library holds the preview alone in a tab group whose row is hidden.
+      group[0] = org.assemblyengine.studio.ui.Tabs.create();
+      org.assemblyengine.studio.ui.Tabs.namePages(group[0]);
+      group[0].addTab("3D view", preview[0]);
+      org.assemblyengine.studio.ui.Tabs.namePages(group[0]);
+      org.assemblyengine.studio.ui.Tabs.ownHeader(group[0], true);
+    });
+    try {
+      ReviewScreenshotTest.shoot(
+          "preview-after-review", theme, group[0], new java.awt.Dimension(500, 320));
+      SwingUtilities.invokeAndWait(() -> {
+        for (var tab : preview[0].headerDragArea().getComponents()) assertUncovered(tab, group[0]);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(preview[0]::close);
+    }
+  }
+
+  /// Fails when `target` is hidden, clipped by an ancestor, or under a sibling painted after it.
+  static void assertUncovered(Component target, Component root) {
+    assertTrue(target.isVisible(), target + " is hidden");
+    var area = new Rectangle(target.getSize());
+    for (Component child = target; child != root; child = child.getParent()) {
+      var parent = child.getParent();
+      assertTrue(parent != null, target + " is outside " + root);
+      assertTrue(child.isVisible(), child + " is hidden");
+      area.translate(child.getX(), child.getY());
+      assertEquals(area, area.intersection(new Rectangle(parent.getSize())), "clipped");
+      // Swing paints lower indexes last, over the later ones.
+      for (var sibling : parent.getComponents()) {
+        if (sibling == child) break;
+        assertFalse(
+            sibling.isVisible() && sibling.getBounds().intersects(area),
+            sibling.getClass().getName() + " at " + sibling.getBounds() + " covers " + target);
+      }
+    }
+  }
+
+  @Test
+  void railNeedsTwoLeftPanesAndRevealsTheChosenOne() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new FakeContext();
+      var panes = registry(new ToolWindow("site", "Site", "folder"));
+      var area = new DockArea(panes, context);
+      try {
+        resize(area, 1440);
+        assertNull(findButton(area, "Site"));
+        var extension =
+            new PaneSpec(
+                "left-extension",
+                "Extension",
+                "extension",
+                PaneRegion.LEFT,
+                1,
+                true,
+                true,
+                "view.left-extension",
+                new JPanel());
+        context
+            .siteActions()
+            .register(
+                SiteActions.SiteAction.of(
+                    extension.viewAction(),
+                    "View extension",
+                    () -> area.focusPane(extension.id())));
+        panes.register(extension);
+        assertNull(findButton(area, "Search"));
+        assertNull(findButton(area, "Agent"));
+        button(area, "Extension").doClick();
+        var tabs = (JTabbedPane) extension.component().getParent();
+        assertSame(extension.component(), tabs.getSelectedComponent());
+        button(area, "Site").doClick();
+        assertSame(panes.find("site").component(), tabs.getSelectedComponent());
+        panes.remove(extension.id());
+        assertNull(findButton(area, "Site"));
+      } finally {
+        area.dispose();
+        context.siteActions().close();
+      }
+    });
+  }
+
+  @Test
+  void pressingTheRailIconOfWhatIsInFrontHidesItAndReturnsToTheEditor() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new FakeContext();
+      var panes = registry(new ToolWindow("site", "Site", "folder"));
+      var area = new DockArea(panes, context);
+      try {
+        resize(area, 1440);
+        var extension =
+            new PaneSpec(
+                "left-extension",
+                "Extension",
+                "extension",
+                PaneRegion.LEFT,
+                1,
+                true,
+                true,
+                "view.left-extension",
+                new JPanel());
+        panes.register(extension);
+        assertEquals("site", area.selectedTaskPane());
+        button(area, "Site").doClick();
+        assertNull(area.selectedTaskPane(), "the second press hides the task slot");
+        assertFalse(area.isOpen("site"));
+        button(area, "Site").doClick();
+        assertEquals("site", area.selectedTaskPane(), "a third press shows it again");
+
+        var run = panes.find("run");
+        assertNull(area.selectedDrawerPane());
+        area.showPane("run");
+        assertEquals("run", area.selectedDrawerPane());
+        assertTrue(area.railPressed(run));
+        assertNull(area.selectedDrawerPane(), "the drawer closes");
+        assertFalse(area.isOpen("run"));
+        assertFalse(area.railPressed(run), "a closed drawer is shown by the press instead");
+      } finally {
+        area.dispose();
+        context.siteActions().close();
+      }
+    });
+  }
+
+  private static DockArea area(ActionContext context, ToolWindow site) {
+    return new DockArea(registry(site), context);
+  }
+
+  /// The default workspace panes, as bare tool windows.
+  static PaneRegistry registry(ToolWindow site) {
+    var registry = new PaneRegistry();
+    registry.register(
+        new PaneSpec("site", "Site", "folder", PaneRegion.LEFT, 0, true, true, "view.site", site));
+    registry.register(
+        new PaneSpec(
+            "view3d",
+            "3D view",
+            "tree",
+            PaneRegion.CENTER,
+            0,
+            true,
+            true,
+            "view.3d",
+            new ToolWindow("view3d", "3D view", "tree")));
+    registry.register(
+        new PaneSpec(
+            "editor",
+            "Editor",
+            "design-file",
+            PaneRegion.CENTER,
+            1,
+            false,
+            false,
+            null,
+            new ToolWindow("editor", "Editor", "design-file")));
+    registry.register(
+        new PaneSpec(
+            "run",
+            "Run",
+            "tree",
+            PaneRegion.BOTTOM,
+            1,
+            true,
+            true,
+            "view.run",
+            new ToolWindow("run", "Run", "tree")));
+    registry.register(
+        new PaneSpec(
+            "inspector",
+            "Inspector",
+            "inspect",
+            PaneRegion.RIGHT,
+            0,
+            true,
+            true,
+            "view.inspector",
+            new ToolWindow("inspector", "Inspector", "inspect")));
+    registry.register(
+        new PaneSpec(
+            "agent",
+            "Agent",
+            "agent",
+            PaneRegion.RIGHT,
+            2,
+            true,
+            true,
+            "view.agent",
+            new ToolWindow("agent", "Agent", "agent")));
+    for (var entry : List.of("review", "annotations")) {
+      var title = entry.equals("review") ? "Review" : "Annotations";
+      var icon = entry.equals("review") ? "proposal" : "annotation";
+      registry.register(
+          new PaneSpec(
+              entry,
+              title,
+              icon,
+              PaneRegion.RIGHT,
+              entry.equals("review") ? 1 : 3,
+              true,
+              true,
+              "view." + entry,
+              new ToolWindow(entry, title, icon)));
+    }
+    return registry;
+  }
+
+  private static JSplitPane ancestorSplit(Component component, int orientation) {
+    for (var parent = component.getParent(); parent != null; parent = parent.getParent()) {
+      if (parent instanceof JSplitPane split && split.getOrientation() == orientation) return split;
+    }
+    throw new AssertionError("Missing split");
+  }
+
+  private static JSplitPane widthSplit(Component editor) {
+    return ancestorSplit(
+        ancestorSplit(editor, JSplitPane.VERTICAL_SPLIT), JSplitPane.HORIZONTAL_SPLIT);
+  }
+
+  private static JButton button(Container root, String accessibleName) {
+    var result = findButton(root, accessibleName);
+    if (result == null) throw new AssertionError("Missing button " + accessibleName);
+    return result;
+  }
+
+  private static JButton findButton(Container root, String accessibleName) {
+    for (var component : root.getComponents()) {
+      if (component instanceof JButton button
+          && accessibleName.equals(button.getAccessibleContext().getAccessibleName())) {
+        return button;
+      }
+      if (component instanceof Container container) {
+        var match = findButton(container, accessibleName);
+        if (match != null) return match;
+      }
+    }
+    return null;
+  }
+
+  private static Component find(Container root, String name) {
+    for (var component : root.getComponents()) {
+      if (component instanceof ToolWindow window && name.equals(window.getName())) return window;
+      if (component instanceof Container container) {
+        var match = findOptional(container, name);
+        if (match != null) return match;
+      }
+    }
+    throw new AssertionError("Missing tool window " + name);
+  }
+
+  private static Component findOptional(Container root, String name) {
+    for (var component : root.getComponents()) {
+      if (component instanceof ToolWindow window && name.equals(window.getName())) return window;
+      if (component instanceof Container container) {
+        var match = findOptional(container, name);
+        if (match != null) return match;
+      }
+    }
+    return null;
+  }
+
+  static final class FakeContext implements ActionContext {
+    private final SiteActions actions = new SiteActions();
+
+    @Override
+    public void run(String id) {
+      if (actions.has(id)) actions.run(id);
+    }
+
+    @Override
+    public String commandLine(String id) {
+      return null;
+    }
+
+    @Override
+    public void status(String text) {}
+
+    @Override
+    public SiteActions siteActions() {
+      return actions;
+    }
+  }
+}

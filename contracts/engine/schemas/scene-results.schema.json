@@ -1,0 +1,113 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scene requests",
+  "description": "The parameters and results of ae/scene/tiles and ae/scene/designCells. The schema checks parameter shape. The server validates parameter values.",
+  "$defs": {
+    "Fingerprint": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "Identity": {
+      "description": "The identity of a bound compile.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "Position": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "integer" }
+    },
+    "Box": {
+      "type": "object",
+      "required": ["max", "min"],
+      "additionalProperties": false,
+      "properties": {
+        "max": { "$ref": "#/$defs/Position" },
+        "min": { "$ref": "#/$defs/Position" }
+      }
+    },
+    "Versions": {
+      "type": "object",
+      "additionalProperties": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 }
+    },
+    "tilesParams": {
+      "description": "The parameters of ae/scene/tiles.",
+      "type": "object",
+      "required": ["assets", "compile", "detail", "layers", "region", "registry", "snapshot"],
+      "additionalProperties": false,
+      "properties": {
+        "assets": { "type": ["string", "null"] },
+        "compile": {
+          "oneOf": [{ "$ref": "#/$defs/Identity" }, { "type": "null" }]
+        },
+        "detail": { "type": "integer" },
+        "layers": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "region": { "$ref": "#/$defs/Box" },
+        "registry": { "type": ["string", "null"] },
+        "snapshot": { "type": "string" }
+      }
+    },
+    "tilesResult": {
+      "description": "The result of ae/scene/tiles.",
+      "type": "object",
+      "required": ["assets", "compile", "stale", "tiles", "versions"],
+      "additionalProperties": false,
+      "properties": {
+        "assets": {
+          "oneOf": [{ "$ref": "#/$defs/Fingerprint" }, { "type": "null" }]
+        },
+        "compile": {
+          "oneOf": [{ "$ref": "#/$defs/Identity" }, { "type": "null" }]
+        },
+        "stale": { "type": "boolean" },
+        "tiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["built", "detail", "key", "layer", "path", "quads", "tx", "tz"],
+            "additionalProperties": false,
+            "properties": {
+              "built": { "type": "boolean" },
+              "detail": { "enum": [0, 1] },
+              "key": { "$ref": "#/$defs/Fingerprint" },
+              "layer": { "enum": ["design", "world"] },
+              "path": { "type": "string", "pattern": "^\\.ae/scene/tiles/[0-9a-f]{64}\\.json$" },
+              "quads": { "type": "integer", "minimum": 0, "maximum": 1048576 },
+              "tx": { "type": "integer" },
+              "tz": { "type": "integer" }
+            }
+          }
+        },
+        "versions": { "$ref": "#/$defs/Versions" }
+      }
+    },
+    "designCellsParams": {
+      "description": "The parameters of ae/scene/designCells.",
+      "type": "object",
+      "required": ["compile", "region"],
+      "additionalProperties": false,
+      "properties": {
+        "compile": { "$ref": "#/$defs/Identity" },
+        "region": { "$ref": "#/$defs/Box" }
+      }
+    },
+    "designCellsResult": {
+      "description": "The result of ae/scene/designCells.",
+      "type": "object",
+      "required": ["built", "compile", "path", "runs", "stale", "versions"],
+      "additionalProperties": false,
+      "properties": {
+        "built": { "type": "boolean" },
+        "compile": { "$ref": "#/$defs/Identity" },
+        "path": { "type": "string", "pattern": "^\\.ae/scene/cells/[0-9a-f]{64}\\.json$" },
+        "runs": { "type": "integer", "minimum": 0 },
+        "stale": { "type": "boolean" },
+        "versions": { "$ref": "#/$defs/Versions" }
+      }
+    }
+  }
+}

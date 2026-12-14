@@ -1,0 +1,1018 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+import javax.swing.AbstractButton;
+import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.TileStreamer;
+import org.assemblyengine.studio.view3d.ViewMode;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+
+/// Findings that are not about a shape: a syntax error is titled by what it is and goes to the
+/// source, an error outside every element shows in the Inspector and the preview, and a result that
+/// needs no change is a quiet sentence, never a finding.
+class FindingSurfacesTest {
+  private static final Path ROOT = Path.of(System.getProperty("studio.root", ".."));
+  private static final Dimension WINDOW = new Dimension(1440, 900);
+  private static final String ENGINE_WORDS =
+      "`@` cannot appear here after `4`: the language expects a value: an integer, a string in"
+          + " double quotes, a list `[...]` or a record `{...}`.\nRemove or replace `@`.";
+  @TempDir Path root;
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aSyntaxErrorIsTitledByWhatItIsAndItsOnlyActionIsGoToSource(Theme theme) throws Exception {
+    try (var surface = new Surface(theme, "", true)) {
+      surface.select("sample");
+      SwingUtilities.invokeAndWait(() -> {
+        var preview = surface.view.view3dPane();
+        preview.setMode(ViewMode.PLAN);
+        preview.showPreviewProblem(
+            "test-world",
+            new TileStreamer.PreviewProgress("Loading the world", 0, 1, null, () -> {}, null));
+        assertNull(preview.previewProgressUnavailable("scene.cancel-loading"));
+      });
+      surface.language.diagnostics =
+          List.of(
+              new Diagnostic(
+                  "piece.ae", 2, 14, 15, 1, "AE1001", null, "unexpected_character", ENGINE_WORDS));
+      surface.language.fire();
+
+      surface.await(() -> "Unexpected @ in sample".equals(text(surface.problems())));
+      assertEquals("Unexpected @ in sample", text(surface.preview()));
+      for (Component place : List.of(surface.problems(), surface.preview())) {
+        var action = assertInstanceOf(JButton.class, named(place, "designMessageAction"));
+        assertEquals("Go to source", action.getText());
+        assertEquals("finding.go-to-source", action.getActionCommand(), "never a setting to go to");
+      }
+      assertNull(
+          buttonWith(surface.view, "Go to setting"), "no surface offers a setting for a typo");
+      var details =
+          assertInstanceOf(
+              AbstractButton.class,
+              named(named(surface.inspector(), "inspectorElementMessage"), "designMessageDetails"));
+      SwingUtilities.invokeAndWait(details::doClick);
+      var raw =
+          assertInstanceOf(
+              JTextComponent.class,
+              named(named(surface.inspector(), "inspectorElementMessage"), "designMessageRaw"));
+      assertTrue(raw.getText().startsWith("AE1001\n"), raw.getText());
+      assertTrue(raw.getText().contains("Remove or replace `@`."), "the engine's words stay");
+      ReviewScreenshotTest.shoot("finding-syntax-error", theme, surface.view, WINDOW);
+
+      SwingUtilities.invokeAndWait(
+          () -> ((JButton) named(surface.preview(), "designMessageAction")).doClick());
+      surface.await(() -> surface.editor.caretLine() == 3);
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"grade, true", "platform_deck, true", "platform_deck, false"})
+  void aMissingDelimiterUsesTheEnginesExactCopy(String element, boolean retainedElement)
+      throws Exception {
+    var message = "Expected { after " + element;
+    try (var surface = new Surface(Theme.DARK, "", retainedElement, element)) {
+      if (retainedElement) surface.select(element);
+      SwingUtilities.invokeAndWait(() -> surface.view.view3dPane().setMode(ViewMode.PLAN));
+      surface.language.diagnostics =
+          List.of(
+              new Diagnostic(
+                  "piece.ae", 1, 2, 3, 1, "AE1001", null, "unexpected_character", message));
+      surface.language.fire();
+
+      assertSyntaxCopy(surface.view, message, message, "piece.ae:2");
+    }
+  }
+
+  @Test
+  void aMissingEarthworkBraceUsesTheEnginesExactMessageAcrossSurfaces() throws Exception {
+    var runtime = TestEngine.earthworksRuntime();
+    var fixture =
+        Path.of(
+            System.getenv()
+                .getOrDefault(
+                    "AE_EARTHWORKS_FIXTURE",
+                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
+    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
+    assumeTrue(
+        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
+        "Build the Earthworks fixture using its pinned engine to read the real finding");
+    var site = root.toRealPath().resolve("site");
+    try (var files = Files.walk(fixture)) {
+      for (var file : files.toList()) {
+        var relative = fixture.relativize(file);
+        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
+        var target = site.resolve(relative);
+        if (Files.isDirectory(file)) Files.createDirectories(target);
+        else Files.copy(file, target);
+      }
+    }
+    var model = DemoSite.openLocal(site);
+    var engine = (LanguageServerSession) model.lsp();
+    var state = Files.createDirectories(root.resolve("state"));
+    var consent = Files.createDirectories(state.resolve("extension-consent"));
+    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
+    Files.writeString(
+        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
+    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
+    preferences.setSiteTrust(site, true);
+    preferences.setEnginePath(ae);
+    var view =
+        edt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return new WorkspaceView(model, path -> {}, t -> {}, () -> {}, preferences);
+        });
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
+      var grade = Path.of("grade.ae");
+      String original = Files.readString(site.resolve(grade));
+      String withoutBrace = original.replace("earthwork grade {", "earthwork grade");
+      assertFalse(original.equals(withoutBrace), "remove the opening brace from the fixture");
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(grade));
+      await(
+          () ->
+              original.equals(view.editorPanel().currentText())
+                  && engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+          "The Earthworks design did not load");
+      SwingUtilities.invokeAndWait(() -> {
+        view.reveal("grade");
+        view.view3dPane().setMode(ViewMode.PLAN);
+        ExtensionUiFixture.currentEditor(view.editorPanel()).setText(withoutBrace);
+      });
+      String expected = "Expected `{` after `grade`.";
+      await(
+          () ->
+              engine.diagnostics().stream()
+                  .anyMatch(d ->
+                      "AE1001".equals(d.code())
+                          && "unexpected_character".equals(d.cause())
+                          && d.message().startsWith(expected + "\n")),
+          "The engine did not report the missing opening brace");
+      assertSyntaxCopy(view, expected, expected, "grade.ae:2");
+
+      int closing = original.indexOf("\n}\n\nlandform");
+      assertTrue(closing > 0, "find the grade block's closing brace");
+      String unclosed = original.substring(0, closing);
+      SwingUtilities.invokeAndWait(
+          () -> ExtensionUiFixture.currentEditor(view.editorPanel()).setText(unclosed));
+      String closingMessage = "Expected `}` to close `grade`.";
+      await(
+          () ->
+              engine.diagnostics().stream()
+                  .anyMatch(
+                      d -> "AE1001".equals(d.code()) && d.message().startsWith(closingMessage)),
+          "The engine did not name the unclosed block");
+      var diagnostic =
+          engine.diagnostics().stream()
+              .filter(d -> d.message().startsWith(closingMessage))
+              .findFirst()
+              .orElseThrow();
+      assertSyntaxCopy(view, closingMessage, closingMessage, "grade.ae:" + (diagnostic.line() + 1));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void assertSyntaxCopy(
+      WorkspaceView view, String headline, String listTitle, String location) throws Exception {
+    await(
+        () -> headline.equals(text(inspectorMessage(view))),
+        "The Inspector did not show: " + headline);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(headline, text(view.view3dPane()), "preview notice");
+      var action =
+          assertInstanceOf(JButton.class, named(inspectorMessage(view), "designMessageAction"));
+      assertEquals("Go to source", action.getText());
+      var source = ExtensionUiFixture.currentEditor(view.editorPanel()).getAccessibleContext();
+      var marker = assertInstanceOf(JLabel.class, source.getAccessibleChild(0));
+      // The line beside the source is plain text, so the catalog's backticks are left out.
+      assertEquals(FindingCopy.plain(headline), marker.getText(), "editor problem line");
+      var problems = view.allFindings().surface();
+      var list = problemList(problems);
+      assertEquals(listTitle + ", " + location, firstProblemLabel(list), "Problems list");
+      list.setSelectedIndex(0);
+      assertEquals(headline, text(problems), "Problems detail");
+    });
+  }
+
+  private static JList<?> problemList(Component component) {
+    if (component instanceof JList<?> list) return list;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var list = problemList(child);
+        if (list != null) return list;
+      }
+    return null;
+  }
+
+  private static <T> String firstProblemLabel(JList<T> list) {
+    assertEquals(1, list.getModel().getSize());
+    return list.getCellRenderer()
+        .getListCellRendererComponent(list, list.getModel().getElementAt(0), 0, false, false)
+        .getAccessibleContext()
+        .getAccessibleName();
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void anErrorOutsideEveryElementShowsItsFindingTitle(Theme theme) throws Exception {
+    try (var surface = new Surface(theme, "\n/\n", false)) {
+      outsideError(surface);
+      String title = "Unexpected /";
+      surface.await(() -> title.equals(text(surface.problems())));
+      assertTrue(
+          SwingUtilities.isDescendingFrom(
+              named(surface.problems(), "designMessageText"),
+              named(surface.inspector(), "inspectorEmptyMessage")),
+          "it sits above the empty state: "
+              + chain(named(surface.problems(), "designMessageText")));
+      afterwards(surface, theme, "finding-outside-element-none-selected", title);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aDuplicateNameFindingOnAnElementHeaderIsAttributedByItsRange(Theme theme) throws Exception {
+    try (var surface = new Surface(theme, "", true, "grade")) {
+      surface.select("grade");
+      surface.language.reportedElements =
+          List.of(
+              new LanguageServer.Element(
+                  "grade",
+                  "test_piece",
+                  "fixture.test",
+                  "piece.ae",
+                  0,
+                  12,
+                  new LanguageServer.Box(2, 3, 4, 6, 3, 8),
+                  15,
+                  20),
+              new LanguageServer.Element(
+                  "grade",
+                  "test_piece",
+                  "fixture.test",
+                  "piece.ae",
+                  14,
+                  26,
+                  new LanguageServer.Box(2, 3, 4, 6, 3, 8)));
+      String title = "More than one block is named `grade`";
+      surface.language.diagnostics =
+          List.of(new Diagnostic("piece.ae", 0, 0, 5, 1, "AE2001", null, null, title));
+      SwingUtilities.invokeAndWait(() -> surface.view.view3dPane().setMode(ViewMode.PLAN));
+      surface.language.fire();
+
+      surface.await(() -> ("grade: " + title).equals(text(surface.preview())));
+      assertEquals("grade: " + title, text(surface.problems()));
+      assertEquals(
+          "Go to source",
+          assertInstanceOf(JButton.class, named(surface.preview(), "designMessageAction"))
+              .getText());
+      ReviewScreenshotTest.shoot("finding-duplicate-name-header", theme, surface.view, WINDOW);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void anErrorOutsideTheSelectedElementShowsInItsElementAreaToo(Theme theme) throws Exception {
+    try (var surface = new Surface(theme, "\n/\n", true)) {
+      surface.select("sample");
+      outsideError(surface);
+      String title = "Unexpected /";
+      surface.await(() -> title.equals(text(surface.problems())));
+      assertTrue(
+          SwingUtilities.isDescendingFrom(
+              named(surface.problems(), "designMessageText"),
+              named(surface.inspector(), "inspectorElementMessage")),
+          chain(named(surface.problems(), "designMessageText")));
+      afterwards(surface, theme, "finding-outside-element-selected", title);
+    }
+  }
+
+  /// The repair the source card offers for a block in `site.ae` is also beside the finding in the
+  /// preview and in the Inspector, with the way to the source as the quieter link.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aBlockSiteAeCannotHoldOffersItsRepairInThePreviewAndTheInspector(Theme theme)
+      throws Exception {
+    try (var surface = new Surface(theme, "", false)) {
+      var asked = new java.util.ArrayList<String>();
+      SwingUtilities.invokeAndWait(() ->
+          surface.view.moveBlockAskForTest(
+              (request, blocked, io, mover) -> asked.add(request.suggested())));
+      surface.language.diagnostics =
+          List.of(
+              new Diagnostic(
+                  "site.ae",
+                  0,
+                  0,
+                  5,
+                  1,
+                  "AE2002",
+                  "block.placement",
+                  "not_accepted",
+                  "`site.ae` holds only the site block, so a `cells` block cannot be here.\n"
+                      + "Move this block to a design file, such as `platform.ae`.",
+                  null,
+                  "Move this block to a design file, such as `platform.ae`.",
+                  ""));
+      SwingUtilities.invokeAndWait(() -> surface.view.view3dPane().setMode(ViewMode.PLAN));
+      surface.language.fire();
+
+      String title = "site.ae holds only the site block, so a cells block cannot be here";
+      surface.await(() -> title.equals(text(surface.problems())));
+      assertEquals(title, text(surface.preview()));
+      SwingUtilities.invokeAndWait(() -> {
+        surface.view.doLayout();
+        for (Component place : List.of(surface.problems(), surface.preview())) {
+          var repair = assertInstanceOf(JButton.class, named(place, "designMessageAction"));
+          assertEquals("Move block…", repair.getText());
+          assertEquals("file.new-design", repair.getActionCommand());
+          var source =
+              assertInstanceOf(AbstractButton.class, named(place, "designMessageSecondary"));
+          assertEquals("Go to source", source.getText());
+          repair.doClick();
+        }
+      });
+      assertEquals(List.of("platform.ae", "platform.ae"), asked);
+      ReviewScreenshotTest.shoot("finding-site-block-repair", theme, surface.view, WINDOW);
+      SwingUtilities.invokeAndWait(
+          () -> ((AbstractButton) named(surface.problems(), "designMessageSecondary")).doClick());
+      surface.await(() -> "site.ae:1".equals(surface.view.caretPlace()));
+    }
+  }
+
+  private static void outsideError(Surface surface) throws Exception {
+    surface.language.diagnostics =
+        List.of(
+            new Diagnostic(
+                "piece.ae",
+                11,
+                0,
+                1,
+                1,
+                "AE1001",
+                null,
+                "unexpected_character",
+                "`/` cannot appear here after `}`: the language expects a block header such as"
+                    + " `cells floor {`.\nRemove or replace `/`."));
+    SwingUtilities.invokeAndWait(() -> surface.view.view3dPane().setMode(ViewMode.PLAN));
+    surface.language.fire();
+  }
+
+  private static void afterwards(Surface surface, Theme theme, String shot, String title)
+      throws Exception {
+    assertEquals(title, text(surface.preview()));
+    assertEquals(
+        "Go to source",
+        assertInstanceOf(JButton.class, named(surface.problems(), "designMessageAction"))
+            .getText());
+    assertFalse(
+        showingText(surface.preview(), "No cells"), "no unrelated empty layer text beside it");
+    for (var again : List.of("blocks the preview", "No cells to show yet"))
+      assertFalse(
+          showingText(surface.preview(), again),
+          "one state, one message: the empty state repeats nothing of the notice: " + again);
+    assertNull(
+        buttonWith(surface.preview(), "Open finding"), "and offers no second way to the finding");
+    ReviewScreenshotTest.shoot(shot, theme, surface.view, WINDOW);
+    SwingUtilities.invokeAndWait(
+        () -> ((JButton) named(surface.problems(), "designMessageAction")).doClick());
+    surface.await(() -> surface.editor.caretLine() == 12);
+  }
+
+  /// Journey runs 1 and 2: the tools beside the preview are an extension's, and a site without one
+  /// was told to draw with them. The workspace says what its own rail holds.
+  @Test
+  void theEmptyTopViewNamesDrawingToolsOnlyOnceTheRailHasThem() throws Exception {
+    try (var surface = new Surface(Theme.DARK, "", false)) {
+      SwingUtilities.invokeAndWait(() -> surface.view.view3dPane().setMode(ViewMode.PLAN));
+      surface.language.fire();
+      surface.await(() ->
+          showingText(surface.preview(), "Add an element to a design file to see its cells."));
+      assertFalse(showingText(surface.preview(), "Draw with the tools"));
+
+      // Any registered id stands in for an extension's tool.
+      var tool =
+          new WorkspaceToolbar.ExtensionCommand(
+              "view.zoom-in", "Grade area", "Set a grade.", "area", "A", () -> false);
+      SwingUtilities.invokeAndWait(() -> {
+        surface
+            .view
+            .workspaceToolbar()
+            .extensionGroups(
+                List.of(
+                    new WorkspaceToolbar.ExtensionGroup(
+                        "earthworks", "Earthworks", List.of(tool))));
+        // The sentence follows the rail at once, not at the next design check.
+        assertTrue(showingText(surface.preview(), "Draw with the tools on the left."));
+      });
+      assertFalse(showingText(surface.preview(), "Add an element"));
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aResultThatNeedsNoChangeIsAQuietSentenceNotAFinding(Theme theme) throws Exception {
+    try (var surface = new Surface(theme, "", true)) {
+      surface.useReadableSnapshot();
+      surface.select("sample");
+      // A check of the text as it is, so its word on the cells stands.
+      surface.language.current = true;
+      surface.language.outcomes =
+          List.of(
+              new Diagnostic(
+                  "piece.ae",
+                  0,
+                  0,
+                  4,
+                  2,
+                  "AE5007",
+                  null,
+                  "nothing_written",
+                  "sample wrote nothing: nothing_written."));
+      surface.language.fire();
+      // The Inspector is a task pane: selecting an element no longer brings it forward.
+      SwingUtilities.invokeAndWait(() -> surface.view.dockHost().showPane("inspector"));
+
+      surface.await(() ->
+          named(surface.inspector(), "inspectorStateNote") instanceof JLabel note
+              && visible(note)
+              && "The cells are already in place"
+                  .equals(note.getAccessibleContext().getAccessibleName()));
+      // The scripted language service has no settings to give, so the Inspector's own "couldn't
+      // load the settings" problem turns up whenever that reply fails. It sits in the settings
+      // area, not where findings go, so only the finding places are checked.
+      assertNull(named(surface.problems(), "designMessage"), "no finding in the Inspector");
+      assertNull(named(surface.preview(), "designMessage"), "no notice in the preview");
+      assertNull(FindingCount.item(surface.language.server, null), "the status bar counts nothing");
+      assertTrue(surface.view.allFindings().live().isEmpty(), "the findings list stays empty");
+      ReviewScreenshotTest.shoot("finding-quiet-outcome", theme, surface.view, WINDOW);
+
+      surface.language.outcomes = List.of();
+      surface.language.fire();
+      surface.await(() -> !((JLabel) named(surface.inspector(), "inspectorStateNote")).isVisible());
+    }
+  }
+
+  /// The engine says cells are in place from the site's world snapshot. After a Roll back that
+  /// snapshot is older than the world, so the Inspector says so and offers the fetch, as the Plan
+  /// pane does, and never that the cells are in place.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void cellsInPlaceInASnapshotOlderThanARollBackAreNotSaidToBeInPlace(Theme theme)
+      throws Exception {
+    try (var surface = new Surface(theme, "", true)) {
+      var rollback =
+          new org.assemblyengine.studio.artifacts.SiteArtifacts.Receipt(
+              "r-000000000002",
+              "p-93eac92c8fbfeb59",
+              "rollback",
+              "done",
+              "sandbox",
+              java.time.Instant.parse("2026-12-11T05:46:00Z"),
+              2_579_397L);
+      var world =
+          new java.util.concurrent.atomic.AtomicReference<>(
+              new PlanList.World(PlanList.World.Kind.CHANGED, rollback));
+      edt(() -> {
+        surface.view.siteSnapshotWorldForTest(world::get, () -> true);
+        return null;
+      });
+      surface.select("sample");
+      // A check of the text as it is, so its word on the cells stands.
+      surface.language.current = true;
+      surface.language.outcomes =
+          List.of(
+              new Diagnostic(
+                  "piece.ae",
+                  0,
+                  0,
+                  4,
+                  2,
+                  "AE5007",
+                  null,
+                  "nothing_written",
+                  "sample wrote nothing: nothing_written."));
+      surface.language.fire();
+
+      surface.await(() ->
+          named(surface.problems(), "designMessageText") instanceof Component text
+              && text.getAccessibleContext()
+                  .getAccessibleName()
+                  .equals(
+                      "The world snapshot is older than Roll back r-2, so Studio can't tell"
+                          + " whether these cells are in place now."));
+      edt(() -> {
+        assertFalse(
+            ((JLabel) named(surface.inspector(), "inspectorStateNote")).isVisible(),
+            "the Inspector never says the cells are in place");
+        var fetch = (JButton) named(surface.problems(), "designMessageAction");
+        assertEquals("Fetch world…", fetch.getText());
+        assertEquals("server.fetch-world", fetch.getActionCommand());
+        assertTrue(fetch.isFocusable(), "the fetch is reached by keyboard");
+        assertNull(named(surface.preview(), "designMessage"), "the 3D view draws the snapshot");
+        return null;
+      });
+      ReviewScreenshotTest.shoot(
+          "inspector-snapshot-older-than-rollback", theme, surface.view, WINDOW);
+
+      // Once the site uses a snapshot fetched after the Roll back, the engine's word stands.
+      world.set(new PlanList.World(PlanList.World.Kind.CURRENT, null));
+      edt(() -> {
+        surface.view.siteSnapshotWorldForTest(world::get, () -> true);
+        return null;
+      });
+      surface.await(() ->
+          named(surface.inspector(), "inspectorStateNote") instanceof JLabel note
+              && note.isVisible()
+              && "The cells are already in place"
+                  .equals(note.getAccessibleContext().getAccessibleName()));
+      assertNull(named(surface.problems(), "designMessage"));
+    }
+  }
+
+  /// Journey 12 review: the engine says when an element's cells are all in place, and its silence
+  /// says nothing about them. An element that adopts its cells never gets that word, and a plan the
+  /// engine refuses for the whole site drops it from every element, so in neither case may the
+  /// Inspector claim the cells are not in place, however current the check and the snapshot.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void theEngineSilenceAboutCellsMakesNoClaimAboutTheWorld(Theme theme) throws Exception {
+    try (var surface = new Surface(theme, "", true)) {
+      edt(() -> {
+        surface.view.siteSnapshotWorldForTest(
+            () -> new PlanList.World(PlanList.World.Kind.CURRENT, null), () -> true);
+        return null;
+      });
+      surface.language.current = true;
+      surface.select("sample");
+      var inPlace =
+          List.of(
+              new Diagnostic(
+                  "piece.ae",
+                  0,
+                  0,
+                  4,
+                  2,
+                  "AE5007",
+                  null,
+                  "nothing_written",
+                  "sample wrote nothing: nothing_written."));
+      surface.language.outcomes = inPlace;
+      surface.language.fire();
+      surface.await(() -> "The cells are already in place".equals(stateNote(surface)));
+
+      // An element that adopts its cells gets no word that they are in place.
+      surface.language.outcomes = List.of();
+      surface.language.fire();
+      surface.await(() -> stateNote(surface) == null);
+      ReviewScreenshotTest.shoot("inspector-adopting-element", theme, surface.view, WINDOW);
+
+      surface.language.outcomes = inPlace;
+      surface.language.fire();
+      surface.await(() -> "The cells are already in place".equals(stateNote(surface)));
+
+      // A plan refused for the whole site publishes only that refusal.
+      surface.language.outcomes = List.of();
+      surface.language.diagnostics =
+          List.of(
+              new Diagnostic(
+                  "site.ae",
+                  0,
+                  0,
+                  0,
+                  1,
+                  "AE5003",
+                  "index.invalid",
+                  "inconsistent",
+                  "The ownership index is invalid: index/cells (inconsistent).",
+                  null,
+                  null,
+                  null,
+                  null,
+                  false,
+                  null));
+      surface.language.fire();
+      surface.await(() -> stateNote(surface) == null);
+
+      surface.language.diagnostics = List.of();
+      surface.language.outcomes = inPlace;
+      surface.language.fire();
+      surface.await(() -> "The cells are already in place".equals(stateNote(surface)));
+
+      // Journey 12 review: the word is of an earlier check while the text or snapshot it was of
+      // has changed, so it is no claim about the cells now.
+      surface.language.current = false;
+      surface.language.fire();
+      surface.await(() -> stateNote(surface) == null);
+    }
+  }
+
+  /// What the Inspector's line under the element says, or null when it shows none.
+  private static String stateNote(Surface surface) {
+    return named(surface.inspector(), "inspectorStateNote") instanceof JLabel note
+            && note.isVisible()
+        ? note.getAccessibleContext().getAccessibleName()
+        : null;
+  }
+
+  /// Journey 11 review: when Studio can't read when the site's world snapshot was fetched, the Plan
+  /// pane withholds "in world", and the Inspector still said the cells were in place. It says what
+  /// Studio can't tell, and while the snapshot is still being read it says nothing of the cells.
+  @Test
+  void cellsInPlaceInASnapshotWhoseTickCantBeReadAreNotSaidToBeInPlace() throws Exception {
+    try (var surface = new Surface(Theme.DARK, "", true)) {
+      var world =
+          new java.util.concurrent.atomic.AtomicReference<PlanList.World>(PlanList.World.UNKNOWN);
+      edt(() -> {
+        surface.view.siteSnapshotWorldForTest(world::get, () -> true);
+        return null;
+      });
+      surface.select("sample");
+      // A check of the text as it is, so its word on the cells stands.
+      surface.language.current = true;
+      surface.language.outcomes =
+          List.of(
+              new Diagnostic(
+                  "piece.ae",
+                  0,
+                  0,
+                  4,
+                  2,
+                  "AE5007",
+                  null,
+                  "nothing_written",
+                  "sample wrote nothing: nothing_written."));
+      surface.language.fire();
+      surface.await(() ->
+          named(surface.problems(), "designMessageText") instanceof Component text
+              && PlanList.World.UNREAD_SNAPSHOT.equals(
+                  text.getAccessibleContext().getAccessibleName()));
+      edt(() -> {
+        assertFalse(
+            ((JLabel) named(surface.inspector(), "inspectorStateNote")).isVisible(),
+            "the Inspector never says the cells are in place");
+        assertEquals(
+            "Fetch world…", ((JButton) named(surface.problems(), "designMessageAction")).getText());
+        return null;
+      });
+
+      // While the snapshot's tick is still being read, nothing is said of the cells.
+      world.set(null);
+      edt(() -> {
+        surface.view.siteSnapshotWorldForTest(world::get, () -> true);
+        return null;
+      });
+      surface.await(() -> named(surface.problems(), "designMessage") == null);
+      edt(() -> {
+        assertFalse(
+            ((JLabel) named(surface.inspector(), "inspectorStateNote")).isVisible(),
+            "the Inspector never says the cells are in place");
+        return null;
+      });
+    }
+  }
+
+  /// Journey 11 review: the site's world snapshot may be a tile of a whole-site fetch, which the
+  /// snapshot choosers leave out, and its tick was never read, so Studio could not tell whether a
+  /// run came after it. A snapshot the site comes to use is read, and the engine's word stands once
+  /// nothing came after it.
+  @Test
+  void theTileTheSiteUsesIsReadToTellWhetherItsCellsAreInPlace() throws Exception {
+    var tile = "7b".repeat(32);
+    Files.createDirectories(root.resolve(".ae/manifests"));
+    Files.createDirectories(root.resolve(".ae/snapshots"));
+    Files.writeString(
+        root.resolve(".ae/manifests/" + "7c".repeat(32) + ".json"),
+        "{\"dimension\":\"minecraft:overworld\",\"height\":384,\"min_y\":-64,\"tick\":100,"
+            + "\"tiles\":[{\"digest\":\"sha256:"
+            + tile
+            + "\"}]}");
+    Files.writeString(
+        root.resolve(".ae/snapshots/" + tile + ".json"),
+        "{\"blocks\":[],\"dimension\":\"minecraft:overworld\",\"height\":384,\"min_y\":-64,"
+            + "\"tick\":100}");
+    try (var surface = new Surface(Theme.DARK, "", true)) {
+      // The watcher's late word on the files written above would read the snapshots again by
+      // itself.
+      edt(() -> {
+        surface.view.stopWatchingSiteForTest();
+        return null;
+      });
+      surface.select("sample");
+      // A check of the text as it is, so its word on the cells stands.
+      surface.language.current = true;
+      surface.language.outcomes =
+          List.of(
+              new Diagnostic(
+                  "piece.ae",
+                  0,
+                  0,
+                  4,
+                  2,
+                  "AE5007",
+                  null,
+                  "nothing_written",
+                  "sample wrote nothing: nothing_written."));
+      surface.language.fire();
+      // No snapshot is chosen yet, and the Inspector says so rather than that it can't read when
+      // one was fetched.
+      surface.await(() ->
+          named(surface.problems(), "designMessageText") instanceof Component text
+              && PlanList.World.NO_SNAPSHOT_CHOSEN.equals(
+                  text.getAccessibleContext().getAccessibleName()));
+
+      surface.language.context =
+          new org.assemblyengine.studio.lsp.LanguageContext(
+              1, new org.assemblyengine.studio.lsp.LanguageContext.Input(tile, "stored"), null);
+      surface.language.fire();
+      surface.await(() ->
+          named(surface.inspector(), "inspectorStateNote") instanceof JLabel note
+              && note.isVisible()
+              && "The cells are already in place"
+                  .equals(note.getAccessibleContext().getAccessibleName()));
+      assertNull(edt(() -> named(surface.problems(), "designMessage")));
+    }
+  }
+
+  @Test
+  void aStrayCharacterNamesItselfAndOtherSyntaxErrorsUseTheEnginesFirstSentence() {
+    assertEquals("Unexpected @", FindingCopy.title(finding("unexpected_character", ENGINE_WORDS)));
+    assertEquals(
+        "Unexpected character U+00A0",
+        FindingCopy.title(
+            finding(
+                "unexpected_character",
+                "the character U+00A0 cannot appear here after `4`: the language expects a"
+                    + " value.\nDelete the invisible character the character U+00A0; it often"
+                    + " arrives by copying text.")));
+    assertEquals(
+        "grade.ae ends before block grade is closed: the { on line 1 has no matching }",
+        FindingCopy.title(
+            finding(
+                "unexpected_end",
+                "`grade.ae` ends before block grade is closed: the `{` on line 1 has no matching"
+                    + " `}`.\nAdd the missing `}`.")));
+    assertEquals(
+        "The block platform_deck never closes",
+        FindingCopy.title(
+            finding("unexpected_end", "The block `platform_deck` never closes.\nAdd `}`.")));
+    assertEquals(
+        "Unexpected character",
+        FindingCopy.title(
+            finding(
+                "unexpected_character",
+                "The file cannot be read as the .ae language: unexpected_character.")));
+  }
+
+  private static org.assemblyengine.studio.findings.Findings.Finding finding(
+      String cause, String message) {
+    return org.assemblyengine.studio.findings.Findings.fromDiagnostic(
+        new Diagnostic("grade.ae", 0, 0, 1, 1, "AE1001", null, cause, message));
+  }
+
+  private static String chain(Component component) {
+    var names = new StringBuilder();
+    for (var at = component; at != null; at = at.getParent())
+      names.append(at.getClass().getSimpleName()).append('[').append(at.getName()).append("] < ");
+    return names.toString();
+  }
+
+  private static String text(Component place) {
+    return named(place, "designMessageText") instanceof JTextComponent prose
+        ? prose.getText()
+        : null;
+  }
+
+  private static Component inspectorMessage(WorkspaceView view) {
+    var empty = named(view.elementInspector(), "inspectorEmptyMessage");
+    return empty != null && empty.isVisible()
+        ? empty
+        : named(view.elementInspector(), "inspectorElementMessage");
+  }
+
+  private static void await(BooleanSupplier condition, String failure) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+    while (!edt(condition::getAsBoolean)) {
+      if (System.nanoTime() >= deadline) fail(failure);
+      Thread.sleep(20);
+    }
+  }
+
+  private static AbstractButton buttonWith(Component root, String label) {
+    if (root instanceof AbstractButton button && root.isShowing() && label.equals(button.getText()))
+      return button;
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = buttonWith(child, label);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static boolean visible(Component component) {
+    for (var at = component; at != null; at = at.getParent()) if (!at.isVisible()) return false;
+    return true;
+  }
+
+  private static boolean showingText(Component root, String prefix) {
+    if (!root.isVisible()) return false;
+    if (((root instanceof JLabel label
+            && label.getText() != null
+            && label.getText().contains(prefix))
+        || (root instanceof JTextComponent field
+            && field.getText() != null
+            && field.getText().contains(prefix)))) return true;
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) if (showingText(child, prefix)) return true;
+    return false;
+  }
+
+  /// A workspace whose engine is scripted: one element in lines 0 to 9 of `piece.ae`.
+  private static final String SITE_SNAPSHOT = "5a".repeat(32);
+
+  private final class Surface implements AutoCloseable {
+    final Language language;
+    WorkspaceView view;
+    EditorPanel editor;
+
+    Surface(Theme theme, String trailer, boolean elements) throws Exception {
+      this(theme, trailer, elements, "sample");
+    }
+
+    Surface(Theme theme, String trailer, boolean elements, String element) throws Exception {
+      language = new Language(element);
+      language.elements = elements;
+      root = root.toRealPath();
+      Files.writeString(
+          root.resolve("piece.ae"),
+          Files.readString(ROOT.resolve("fixtures/test-extension/site/piece.ae"))
+                  .replace("test_piece sample", "test_piece " + element)
+              + trailer);
+      Files.writeString(root.resolve("site.ae"), "site test {}\n");
+      var constructor =
+          DemoSite.class.getDeclaredConstructor(
+              Path.class, LanguageServer.class, boolean.class, List.class);
+      constructor.setAccessible(true);
+      var demo =
+          constructor.newInstance(
+              root, language.server, false, List.of(Path.of("site.ae"), Path.of("piece.ae")));
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        view = new WorkspaceView(demo);
+        view.setSize(WINDOW);
+        editor = view.editorPanel();
+      });
+      WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> editor.open(Path.of("piece.ae")));
+      await(() -> editor.currentText() != null && !editor.currentText().isEmpty());
+    }
+
+    Component inspector() {
+      return view.elementInspector();
+    }
+
+    /// Where the Inspector keeps what is wrong with the design: under the strip of the selected
+    /// element, or above the empty state. Its own load problems sit elsewhere.
+    Component problems() {
+      return inspectorMessage(view);
+    }
+
+    Component preview() {
+      return view.view3dPane();
+    }
+
+    /// Has the site use a world snapshot whose tick Studio reads, with no run after it, so the
+    /// engine's word that cells are in place stands.
+    void useReadableSnapshot() throws Exception {
+      Files.createDirectories(root.resolve(".ae/manifests"));
+      Files.writeString(
+          root.resolve(".ae/manifests/" + SITE_SNAPSHOT + ".json"),
+          "{\"dimension\":\"minecraft:overworld\",\"height\":384,\"min_y\":-64,\"tick\":100,"
+              + "\"tiles\":[]}");
+      language.context =
+          new org.assemblyengine.studio.lsp.LanguageContext(
+              1,
+              new org.assemblyengine.studio.lsp.LanguageContext.Input(SITE_SNAPSHOT, "stored"),
+              null);
+      language.fire();
+    }
+
+    void select(String element) throws Exception {
+      SwingUtilities.invokeAndWait(() -> view.reveal(element));
+      await(() -> element.equals(view.elementInspector().shownElement()));
+    }
+
+    void await(BooleanSupplier condition) throws Exception {
+      for (int attempts = 0; attempts < 500; attempts++) {
+        if (edt(condition::getAsBoolean)) return;
+        Thread.sleep(20);
+      }
+      fail("The condition was not met in time");
+    }
+
+    @Override
+    public void close() {
+      try {
+        SwingUtilities.invokeAndWait(view::dispose);
+      } catch (InterruptedException failure) {
+        Thread.currentThread().interrupt();
+        throw new IllegalStateException(failure);
+      } catch (java.lang.reflect.InvocationTargetException failure) {
+        throw new IllegalStateException(failure.getCause());
+      }
+    }
+  }
+
+  /// A language service that reports what a test sets and says so to whoever listens.
+  private static final class Language {
+    volatile List<Diagnostic> diagnostics = List.of();
+    volatile List<Diagnostic> outcomes = List.of();
+    volatile boolean elements = true;
+    // Whether the last check is of the files as they are.
+    volatile boolean current;
+    volatile org.assemblyengine.studio.lsp.LanguageContext context;
+    volatile List<LanguageServer.Element> reportedElements;
+    private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    final LanguageServer server;
+
+    Language(String name) {
+      reportedElements =
+          List.of(
+              new LanguageServer.Element(
+                  name,
+                  "test_piece",
+                  "fixture.test",
+                  "piece.ae",
+                  0,
+                  9,
+                  new LanguageServer.Box(2, 3, 4, 6, 3, 8)));
+      var unavailable = new UnavailableLanguageServer();
+      server =
+          (LanguageServer)
+              Proxy.newProxyInstance(
+                  LanguageServer.class.getClassLoader(),
+                  new Class<?>[] {LanguageServer.class},
+                  (proxy, method, args) ->
+                      switch (method.getName()) {
+                        case "state" -> LanguageServer.State.READY;
+                        case "elements", "shownElements" ->
+                            elements ? reportedElements : List.<LanguageServer.Element>of();
+                        case "fileVersions" -> Map.of("piece.ae", 1);
+                        case "designCurrent" -> current;
+                        case "diagnostics" -> diagnostics;
+                        case "outcomes" -> outcomes;
+                        case "context", "chosenContext" -> java.util.Optional.ofNullable(context);
+                        case "onChange" -> {
+                          var listener = (Runnable) args[0];
+                          listeners.add(listener);
+                          yield (Runnable) () -> listeners.remove(listener);
+                        }
+                        default -> method.invoke(unavailable, args);
+                      });
+    }
+
+    void fire() {
+      for (var listener : listeners) listener.run();
+    }
+  }
+}

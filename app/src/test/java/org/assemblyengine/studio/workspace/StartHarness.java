@@ -1,0 +1,267 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
+import javax.swing.AbstractButton;
+import javax.swing.JList;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.FakeAe;
+import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
+import org.assemblyengine.studio.contracts.ServerKey;
+import org.assemblyengine.studio.contracts.ServersFile;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+
+/// The way from a server to a site with its machine in a temporary folder: a stand-in `ae`, a
+/// configuration folder of its own, an editor that confirms or declines the change to
+/// `servers.json` as the test says, and choosers that answer what the test gave them.
+///
+/// Nothing here reaches a real server, a real `servers.json` or Studio's real configuration folder.
+final class StartHarness {
+  // A synthetic key, in the shape the schema gives a key.
+  static final String KEY = "c3RhcnQta2V5LWZvci10ZXN0cy1vbmx5";
+
+  final Path root;
+  final Path config;
+  final Path sites;
+  final Path servers;
+  final StudioPreferences preferences;
+  final FakeAe ae;
+  final List<Path> opened = new CopyOnWriteArrayList<>();
+  final List<String> edits = new CopyOnWriteArrayList<>();
+  final Journey journey;
+  final StartFromServer wizard;
+  volatile boolean confirm = true;
+  volatile boolean closed;
+  volatile Path chosenFile;
+  volatile Path chosenFolder;
+
+  /// @param withServer whether `servers.json` lists a server called `main` already
+  StartHarness(Path root, boolean withServer) throws Exception {
+    this(root, withServer, false);
+  }
+
+  /// @param listsSite whether the server already lists the folder the tests give the new site
+  StartHarness(Path root, boolean withServer, boolean listsSite) throws Exception {
+    this(root, withServer, listsSite, Theme.DARK);
+  }
+
+  StartHarness(Path root, boolean withServer, boolean listsSite, Theme theme) throws Exception {
+    this.root = root;
+    this.config = Files.createDirectories(root.resolve("config"));
+    this.sites = Files.createDirectories(root.resolve("sites"));
+    this.servers = config.resolve("servers.json");
+    this.preferences = new StudioPreferences(config.resolve("preferences.properties"));
+    this.ae = new FakeAe(root.resolve("bin"));
+    if (withServer) {
+      Files.writeString(
+          servers,
+          "{\"main\":{\"key\":\""
+              + KEY
+              + "\",\"port\":25575,\"sandbox\":true,\"sites\":[\""
+              + root.resolve("elsewhere").toAbsolutePath()
+              + "\""
+              + (listsSite ? ",\"" + sites.toRealPath().resolve("harbor") + "\"" : "")
+              + "]}}\n");
+    }
+    Journey.Browser browser =
+        new Journey.Browser() {
+          public Optional<Path> folder(Component parent, String title, String result, Path start) {
+            return Optional.ofNullable(chosenFolder);
+          }
+
+          public Optional<Path> file(
+              Component parent, String title, String result, Path start, String extension) {
+            return Optional.ofNullable(chosenFile);
+          }
+        };
+    var engine = org.assemblyengine.studio.cli.Engine.of(ae.executable());
+    var made = new AtomicReference<StartFromServer>();
+    var held = new AtomicReference<Journey>();
+    onEdt(() -> {
+      StudioTheme.install(theme);
+      var journey =
+          new Journey(preferences, this::edit, browser, () -> Optional.of(engine), opened::add);
+      journey.engine = engine;
+      held.set(journey);
+      var wizard = new StartFromServer(journey);
+      wizard.onClose(() -> closed = true);
+      made.set(wizard);
+      wizard.begin();
+    });
+    this.journey = held.get();
+    this.wizard = made.get();
+  }
+
+  // ---- the editor of servers.json: confirms or declines, as the person would ----
+
+  private void edit(
+      Component parent,
+      ServersFile file,
+      ServerEditPanel.Mode mode,
+      Server selected,
+      String newSite,
+      Runnable written) {
+    edits.add(mode + " " + newSite);
+    if (!confirm) return;
+    try {
+      var plan =
+          mode == ServerEditPanel.Mode.ADD_SITE
+              ? file.addSite(selected.name(), newSite)
+              : file.add(new Server("main", 25575, true, List.of(newSite), new ServerKey(KEY)));
+      assertTrue(plan.valid(), plan.problems().toString());
+      plan.write();
+    } catch (java.io.IOException failure) {
+      throw new java.io.UncheckedIOException(failure);
+    }
+    written.run();
+  }
+
+  // ---- driving the screens ----
+
+  static void onEdt(Runnable task) throws Exception {
+    if (SwingUtilities.isEventDispatchThread()) task.run();
+    else SwingUtilities.invokeAndWait(task);
+  }
+
+  static <T> T onEdt(Supplier<T> task) throws Exception {
+    var result = new AtomicReference<T>();
+    onEdt(() -> result.set(task.get()));
+    return result.get();
+  }
+
+  <T extends Component> T find(Class<T> type, String name) {
+    var found = find(wizard, type, name);
+    if (found == null) throw new AssertionError("no " + type.getSimpleName() + " named " + name);
+    return found;
+  }
+
+  private static <T extends Component> T find(Container root, Class<T> type, String name) {
+    for (var child : root.getComponents()) {
+      if (type.isInstance(child) && name.equals(child.getName())) return type.cast(child);
+      if (child instanceof Container nested) {
+        var found = find(nested, type, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  void click(String name) throws Exception {
+    onEdt(() -> {
+      var button = find(AbstractButton.class, name);
+      assertTrue(button.isEnabled(), name + " is enabled");
+      button.doClick();
+    });
+    awaitSiteLocation();
+  }
+
+  /// What the dialog's main button says.
+  String wizardNextLabel() throws Exception {
+    return onEdt(() -> find(AbstractButton.class, "startNext").getText());
+  }
+
+  boolean enabled(String name) throws Exception {
+    return onEdt(() -> find(AbstractButton.class, name).isEnabled());
+  }
+
+  String text(String name) throws Exception {
+    return onEdt(() -> find(JTextComponent.class, name).getText());
+  }
+
+  /// A text as it is now, for a condition that is already on the event thread.
+  String shown(String name) {
+    return find(JTextComponent.class, name).getText();
+  }
+
+  void set(String name, String text) throws Exception {
+    onEdt(() -> find(JTextField.class, name).setText(text));
+    awaitSiteLocation();
+  }
+
+  private void awaitSiteLocation() throws Exception {
+    if (step() == 1) await("the site folder check", () -> !((SiteStep) wizard.step(1)).checking());
+  }
+
+  @SuppressWarnings("unchecked")
+  <T> JList<T> list(String name) {
+    return find(JList.class, name);
+  }
+
+  int step() throws Exception {
+    return onEdt(wizard::index);
+  }
+
+  void await(String what, BooleanSupplier condition) throws Exception {
+    long end = System.nanoTime() + 20_000_000_000L;
+    while (System.nanoTime() < end) {
+      if (onEdt(condition::getAsBoolean)) return;
+      Thread.sleep(25);
+    }
+    var runs = new StringBuilder();
+    onEdt(() -> {
+      for (var run : journey.log.runs()) {
+        runs.append("\n").append(run.title()).append(" ").append(run.state());
+        run.lines()
+            .forEach(
+                line -> runs.append("\n  ").append(line.name()).append(" ").append(line.text()));
+      }
+    });
+    throw new AssertionError("timed out waiting for " + what + runs);
+  }
+
+  /// Walks the steps with the answers a new user gives, as far as `target`.
+  void goTo(int target) throws Exception {
+    for (int at = step(); at < target; at = step()) {
+      switch (at) {
+        case 0 -> click("startNext");
+        case 1 -> {
+          set("startSiteParent", sites.toString());
+          set("startSiteName", "harbor");
+          click("startNext");
+        }
+        case 2 -> {
+          click("startRunInfo");
+          await("the dimensions", () -> journey.dimension != null);
+          click("startNext");
+        }
+        case 3 -> click("startNext");
+        case 4 -> {
+          var jar = Files.writeString(root.resolve("client.jar"), "jar");
+          click("startAssetsBuild");
+          set("startAssetsClient", jar.toString());
+          click("startRunAssets");
+          await("the archive", () -> journey.archive != null && !journey.running());
+          click("startNext");
+        }
+        default -> throw new AssertionError("no step after " + at);
+      }
+      int moved = at;
+      await("step " + (at + 1), () -> wizard.index() > moved);
+    }
+  }
+
+  /// The folder the new site goes in, by its real path, as the Engine compares sites.
+  Path site() throws Exception {
+    return sites.toRealPath().resolve("harbor");
+  }
+
+  /// The lines of `calls.log`, in order.
+  List<String> calls() throws Exception {
+    return new ArrayList<>(ae.calls());
+  }
+}

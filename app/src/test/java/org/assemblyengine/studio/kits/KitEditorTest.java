@@ -1,0 +1,355 @@
+package org.assemblyengine.studio.kits;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.event.ActionEvent;
+import java.awt.image.BufferedImage;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.imageio.ImageIO;
+import javax.swing.JComponent;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.extensions.SpanTypesFixture;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+/// The grid editor: it paints a kit section from the keyboard and round-trips it to its file,
+/// through a kit format only the test extension knows.
+class KitEditorTest {
+  private static final Path OUT =
+      Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+  private static final String KIT = "kits/stone.testkit";
+
+  @TempDir Path temporary;
+
+  @Test
+  void paintsASectionAndRoundTripsItToItsFile() throws Exception {
+    try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
+      var file = fixture.site.resolve(KIT);
+      var before = Files.readString(file);
+      var saved = new AtomicReference<CompletableFuture<Optional<String>>>();
+      var editor = new KitEditor[1];
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        editor[0] = editor(fixture, format(fixture));
+        var grid = editor[0].grid();
+        assertFalse(editor[0].changed());
+        // Down to the leg row, a leg in the middle by keyboard only.
+        press(grid, "DOWN");
+        press(grid, "DOWN");
+        press(grid, "DOWN");
+        press(grid, "RIGHT");
+        press(grid, "RIGHT");
+        press(grid, "RIGHT");
+        press(grid, "4");
+        assertEquals("Leg", editor[0].palette().getSelectedValue());
+        press(grid, "SPACE");
+        assertTrue(editor[0].changed());
+        // Shift and an arrow move and paint, Delete empties the cell under the cursor.
+        press(grid, "1");
+        press(grid, "shift DOWN");
+        press(grid, "RIGHT");
+        press(grid, "RIGHT");
+        press(grid, "DELETE");
+        saved.set(editor[0].save());
+        assertTrue(editor[0].saving(), "the file is written away from the event thread");
+      });
+      assertEquals(Optional.empty(), saved.get().get(10, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> assertFalse(editor[0].changed()));
+      var after = Files.readString(file, StandardCharsets.UTF_8);
+      var kit = format(fixture).read(after);
+      var section = kit.sections().getFirst();
+      assertEquals("deck_7", section.name());
+      assertEquals(
+          List.of(
+              "barrier . . . . . barrier",
+              "barrier surface surface surface surface surface barrier",
+              "deck deck deck deck deck deck deck",
+              ". leg . leg . leg .",
+              ". leg . deck . . ."),
+          rows(section));
+      assertEquals(
+          rows(format(fixture).read(before).sections().get(1)),
+          rows(kit.sections().get(1)),
+          "a section left alone is written as it was");
+      for (var line : before.lines().toList())
+        if (line.startsWith("#") || line.startsWith("blocks") || line.startsWith("fill"))
+          assertTrue(after.lines().toList().contains(line), "kept: " + line);
+    }
+  }
+
+  @Test
+  void theSectionListChangesWhichSectionIsPaintedAndNothingSavesUntilAsked() throws Exception {
+    try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
+      var file = fixture.site.resolve(KIT);
+      var before = Files.readString(file);
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        var format = format(fixture);
+        var editor = editor(fixture, format);
+        editor.sections().setSelectedIndex(1);
+        editor.chooseFill("");
+        editor.moveTo(1, 1);
+        editor.paintCell();
+        assertEquals("", editor.kit().sections().get(1).cell(1, 1));
+      });
+      assertEquals(before, Files.readString(file), "painting alone never writes the file");
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void showsTheGridPaletteAndOneBayInEveryTheme(Theme theme) throws Exception {
+    try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
+      var file = fixture.site.resolve(KIT);
+      var text = Files.readString(file);
+      var shot = new BufferedImage(960, 300, BufferedImage.TYPE_INT_RGB);
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        var editor = editor(fixture, format(fixture));
+        editor.moveTo(2, 1);
+        editor.chooseFill("surface");
+        editor.setSize(shot.getWidth(), shot.getHeight());
+        layout(editor);
+        var g = shot.createGraphics();
+        try {
+          editor.paint(g);
+        } finally {
+          g.dispose();
+        }
+        var preview = named(editor, "kitPreview");
+        assertNotNull(preview);
+        assertTrue(preview.getWidth() > 0, "the bay preview is laid out");
+        var at = javax.swing.SwingUtilities.convertPoint(preview, 0, 0, editor);
+        var area = shot.getSubimage(at.x, at.y, preview.getWidth(), preview.getHeight());
+        var canvas = StudioTheme.color("surface-canvas");
+        var surface = StudioTheme.color("cad-role-2");
+        // The deck's top shows Surface leaning toward the canvas, never a washed out tint.
+        assertTrue(
+            contains(area, KitEditor.shade(surface, canvas, KitEditor.TOP_SHADE).getRGB()),
+            "the top faces are shaded from the theme's own colors");
+        assertFalse(
+            contains(area, surface.brighter().getRGB()),
+            "no face is a lighter tint the theme doesn't name");
+        assertTrue(
+            contains(area, StudioTheme.color("accent").getRGB()),
+            "the grid's cursor shows on the bay");
+      });
+      Files.createDirectories(OUT);
+      ImageIO.write(
+          shot,
+          "png",
+          OUT.resolve("kit-editor-" + theme.name().toLowerCase(Locale.ROOT) + ".png").toFile());
+    }
+  }
+
+  @Test
+  void theHeaderNamesTheCellByColumnAndRowAndSaysSavedOnlyAfterASave() throws Exception {
+    try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
+      var saved = new AtomicReference<CompletableFuture<Optional<String>>>();
+      var editor = new KitEditor[1];
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        editor[0] = editor(fixture, format(fixture));
+        var status = (javax.swing.JLabel) named(editor[0], "kitStatus");
+        var cursor = (javax.swing.JLabel) named(editor[0], "kitCursor");
+        assertEquals("", status.getText(), "a file just opened has nothing to report");
+        assertEquals("Column 1, row 1: Barrier", cursor.getText());
+        editor[0].moveTo(2, 1);
+        assertEquals("Column 3, row 2: Surface", cursor.getText());
+        assertEquals(
+            "deck_7, column 3, row 2, Surface",
+            editor[0].grid().getAccessibleContext().getAccessibleDescription());
+        var help = (JComponent) named(editor[0], "kitHelp");
+        assertTrue(
+            help.getAccessibleContext().getAccessibleName().contains("0 chooses Empty"),
+            "the help says how to choose the empty cell");
+        assertEquals(
+            named(editor[0], "kitPalette").getAlignmentX(),
+            help.getAlignmentX(),
+            "the help lines up with the palette");
+        editor[0].paintCell();
+        assertEquals("Not saved", status.getText());
+        saved.set(editor[0].save());
+      });
+      assertEquals(Optional.empty(), saved.get().get(10, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() ->
+          assertEquals("Saved", ((javax.swing.JLabel) named(editor[0], "kitStatus")).getText()));
+    }
+  }
+
+  @Test
+  void aKitThatDoesNotReadBackAsPaintedIsNotSaved() throws Exception {
+    try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
+      var file = fixture.site.resolve(KIT);
+      var before = Files.readString(file);
+      var format = format(fixture);
+      // A format that forgets the painting when it writes, so the written kit reads back unpainted.
+      var forgetful =
+          new Contributions.KitFormat() {
+            @Override
+            public String extension() {
+              return format.extension();
+            }
+
+            @Override
+            public Contributions.Kit read(String text) {
+              return format.read(text);
+            }
+
+            @Override
+            public String write(String original, Contributions.Kit kit) {
+              return original + "# rewritten\n";
+            }
+          };
+      var saved = new AtomicReference<CompletableFuture<Optional<String>>>();
+      var editor = new KitEditor[1];
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        editor[0] = editor(fixture, forgetful);
+        editor[0].chooseFill("leg");
+        editor[0].moveTo(0, 0);
+        editor[0].paintCell();
+        saved.set(editor[0].save());
+      });
+      assertEquals(
+          Optional.of(
+              "The extension wrote a kit that doesn't read back as painted. Nothing saved."),
+          saved.get().get(10, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> assertTrue(editor[0].changed(), "the paint stays"));
+      assertEquals(before, Files.readString(file), "nothing written");
+    }
+  }
+
+  @Test
+  void aKitFileChangedOnDiskIsNotOverwrittenUnasked() throws Exception {
+    try (var fixture = SpanTypesFixture.start(temporary.resolve("site"))) {
+      var file = fixture.site.resolve(KIT);
+      var editor = new KitEditor[1];
+      var asked = new ArrayList<Path>();
+      var answer = new int[] {KitEditor.KEEP};
+      var reloaded = new boolean[1];
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        editor[0] = editor(fixture, format(fixture));
+        editor[0].onConflict(
+            path -> {
+              asked.add(path);
+              return answer[0];
+            },
+            () -> reloaded[0] = true);
+        editor[0].chooseFill("leg");
+        editor[0].moveTo(0, 0);
+        editor[0].paintCell();
+      });
+      // Someone else changes the kit after Studio opened it.
+      var theirs = Files.readString(file) + "# their change\n";
+      Files.writeString(file, theirs);
+      var saved = new AtomicReference<CompletableFuture<Optional<String>>>();
+      SwingUtilities.invokeAndWait(() -> saved.set(editor[0].save()));
+      assertEquals(
+          Optional.of(KIT + " changed on disk. Nothing saved; your painting is still open."),
+          saved.get().get(10, TimeUnit.SECONDS));
+      assertEquals(1, asked.size(), "the builder is asked");
+      assertEquals(theirs, Files.readString(file), "their change is kept");
+      SwingUtilities.invokeAndWait(() -> assertTrue(editor[0].changed()));
+
+      answer[0] = KitEditor.RELOAD;
+      SwingUtilities.invokeAndWait(() -> saved.set(editor[0].save()));
+      assertEquals(
+          Optional.of("Reloaded " + KIT + " from disk."), saved.get().get(10, TimeUnit.SECONDS));
+      assertTrue(reloaded[0], "the host reopens the file");
+      assertEquals(theirs, Files.readString(file));
+
+      answer[0] = KitEditor.OVERWRITE;
+      SwingUtilities.invokeAndWait(() -> saved.set(editor[0].save()));
+      assertEquals(Optional.empty(), saved.get().get(10, TimeUnit.SECONDS));
+      var after = Files.readString(file);
+      assertTrue(after.startsWith("# A hand-written kit"), after);
+      assertTrue(after.contains("\nleg . . . . . barrier\n"), after);
+      assertFalse(after.contains("# their change"), "overwritten only when asked to");
+    }
+  }
+
+  private static KitEditor editor(SpanTypesFixture fixture, Contributions.KitFormat format) {
+    try {
+      return new KitEditor(StudioDocument.openInSite(fixture.site, Path.of(KIT)), KIT, format);
+    } catch (java.io.IOException failure) {
+      throw new java.io.UncheckedIOException(failure);
+    }
+  }
+
+  private static Contributions.KitFormat format(SpanTypesFixture fixture) {
+    var format = new Contributions.KitFormat[1];
+    Runnable read = () -> format[0] = fixture.context.kitFormat().orElseThrow();
+    if (SwingUtilities.isEventDispatchThread()) read.run();
+    else
+      try {
+        SwingUtilities.invokeAndWait(read);
+      } catch (Exception failure) {
+        throw new IllegalStateException(failure);
+      }
+    return format[0];
+  }
+
+  private static boolean contains(BufferedImage image, int color) {
+    for (int y = 0; y < image.getHeight(); y++)
+      for (int x = 0; x < image.getWidth(); x++) if (image.getRGB(x, y) == color) return true;
+    return false;
+  }
+
+  private static List<String> rows(Contributions.Section section) {
+    var rows = new java.util.ArrayList<String>();
+    for (int row = 0; row < section.height(); row++) {
+      var words = new java.util.ArrayList<String>();
+      for (int column = 0; column < section.width(); column++) {
+        var cell = section.cell(column, row);
+        words.add(cell.isEmpty() ? "." : cell);
+      }
+      rows.add(String.join(" ", words));
+    }
+    return rows;
+  }
+
+  private static void press(JComponent component, String key) {
+    var binding = component.getInputMap().get(KeyStroke.getKeyStroke(key));
+    assertNotNull(binding, key);
+    component.getActionMap().get(binding).actionPerformed(new ActionEvent(component, 0, key));
+  }
+
+  private static Component named(Component component, String name) {
+    if (name.equals(component.getName())) return component;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = named(child, name);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static void layout(Component component) {
+    component.doLayout();
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) layout(child);
+  }
+}

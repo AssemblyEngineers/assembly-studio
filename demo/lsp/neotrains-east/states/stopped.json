@@ -1,0 +1,6 @@
+{
+  "comment": "The ae lsp process exited. Studio keeps the last diagnostics it received and marks them as last known.",
+  "process": { "command": "ae lsp", "cwd": "~/sites/neotrains-east", "exit": 1,
+    "stderr": [ "Exception in thread \"compile\" java.lang.OutOfMemoryError: Java heap space",
+                "\tat org.assemblyengine.engine.plan.LoweringHost.lower(LoweringHost.java:212)" ] }
+}

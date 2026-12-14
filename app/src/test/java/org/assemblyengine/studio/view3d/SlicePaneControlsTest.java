@@ -1,0 +1,451 @@
+package org.assemblyengine.studio.view3d;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.image.BufferedImage;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import javax.swing.AbstractButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JSlider;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.lsp.LanguageServer.Run;
+import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.schematic.SchematicView.Mode;
+import org.assemblyengine.studio.schematic.SchematicView.Role;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.PaneContent;
+import org.junit.jupiter.api.Test;
+
+class SlicePaneControlsTest {
+  private static SliceSource source() {
+    return new SliceSource() {
+      public Slice slice(Plane plane, int at, int limit) {
+        var runs = new ArrayList<CellRun>();
+        for (var kind : CellRun.Kind.values())
+          runs.add(new CellRun(kind.ordinal() * 3, 8, 3, 1, kind, List.of("floor"), "stone"));
+        return new Slice(runs, false);
+      }
+
+      public Optional<Extent> extent() {
+        return Optional.of(new Extent(0, 8, 3, 12, 8, 3));
+      }
+
+      public int nearest(Plane plane, int middle) {
+        return plane == Plane.LAYER ? 8 : 3;
+      }
+
+      public void onChange(Runnable listener) {}
+    };
+  }
+
+  @Test
+  void resettingFiltersRestoresDefaultsIncludingTheLayerBelow() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new SlicePane(ignored -> {}, ignored -> {});
+      var outlines = new OutlineLayer();
+      pane.outlines(
+          outlines,
+          () -> {
+            outlines.toggle();
+            pane.outlinesChanged();
+          });
+      try {
+        pane.useSource(source());
+        pane.enter(Mode.PLAN, 8, 3);
+        for (var role : Role.values()) {
+          pane.view().setShown(role, role == Role.ADOPT || role == Role.HELD);
+        }
+        pane.view().setLayerBelow(false);
+        option(pane.visibilityOptions(), "previewOutlines").doClick(0);
+        assertFalse(outlines.shown());
+        ((JCheckBox) option(pane.visibilityOptions(), "previewWorld")).doClick();
+        option(pane.visibilityOptions(), "previewResetFilters").doClick();
+        assertTrue(option(pane.visibilityOptions(), "previewWorld").isSelected());
+        assertTrue(outlines.shown());
+        assertTrue(pane.view().layerBelow());
+        for (var role : Role.values()) {
+          boolean expected = role != Role.ADOPT && role != Role.HELD;
+          assertEquals(expected, box(pane, "previewRole." + role.label()).isSelected());
+          assertEquals(expected, pane.view().isShown(role));
+        }
+        assertFalse(pane.view().visible().isEmpty());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  private static javax.swing.JButton button(Container root, String text) {
+    for (var child : root.getComponents()) {
+      if (child instanceof javax.swing.JButton button && text.equals(button.getText()))
+        return button;
+      if (child instanceof Container nested) {
+        var found = button(nested, text);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  @Test
+  void visibleRoleFiltersFollowBothModesAndViewChanges() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new SlicePane(ignored -> {}, ignored -> {});
+      pane.useSource(source());
+      for (var mode : Mode.values()) {
+        pane.enter(mode, 8, 3);
+        for (var role : Role.values()) {
+          var box = box(pane, "previewRole." + role.label());
+          assertTrue(box.isVisible());
+          assertEquals(
+              role != Role.ADOPT && role != Role.HELD || mode == Mode.ELEVATION, box.isSelected());
+          pane.view().setShown(role, true);
+          assertTrue(box.getAccessibleContext().getAccessibleName().startsWith("Show "));
+          assertTrue(pane.view().visible().stream().anyMatch(mark -> mark.role() == role));
+          box.doClick();
+          assertFalse(pane.view().isShown(role));
+          assertTrue(pane.view().visible().stream().noneMatch(mark -> mark.role() == role));
+          pane.view().setShown(role, true);
+          assertTrue(box.isSelected());
+        }
+      }
+      pane.close();
+    });
+  }
+
+  @Test
+  void historicalPlansKeepTheAdoptRoleDiscoverable() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new SlicePane(ignored -> {}, ignored -> {});
+      try {
+        pane.showPlan(List.of());
+        pane.enter(Mode.PLAN, 0, 0);
+        var adopt = box(pane, "previewRole.adopt");
+        assertEquals("Adopted", adopt.getText());
+        assertEquals("Show adopted", adopt.getAccessibleContext().getAccessibleName());
+        assertTrue(adopt.getToolTipText().contains("keeps the existing block"));
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void previewModeControlsFitInsideNarrowPanes() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      for (var theme : Theme.values()) {
+        StudioTheme.install(theme);
+        var pane = new View3dPane(new TestScene(), ignored -> {});
+        try {
+          for (int width : new int[] {200, 239, 430}) {
+            pane.setSize(width, 480);
+            layout(pane);
+            layout(pane);
+            var bar =
+                (Container)
+                    ((java.awt.BorderLayout) pane.getLayout())
+                        .getLayoutComponent(java.awt.BorderLayout.NORTH);
+            for (var child : bar.getComponents()) {
+              if (child.isVisible() && child instanceof javax.swing.AbstractButton) {
+                assertTrue(child.getY() + child.getHeight() <= bar.getHeight());
+                assertTrue(child.getX() + child.getWidth() <= bar.getWidth());
+              }
+            }
+          }
+        } finally {
+          pane.close();
+        }
+      }
+    });
+  }
+
+  @Test
+  void sliderAndKeyboardAccessibleVisibilityMenuStayInOneRowInEveryTheme() throws Exception {
+    for (var theme : Theme.values()) {
+      var images = new java.util.LinkedHashMap<String, BufferedImage>();
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        var pane = new SlicePane(ignored -> {}, ignored -> {});
+        pane.useSource(source());
+        for (var mode : Mode.values()) {
+          pane.enter(mode, 8, 3);
+          int wide = checkSliceRow(pane, mode, 480, images);
+          int narrow = checkSliceRow(pane, mode, 300, images);
+          assertTrue(wide > narrow, "The slider takes extra width");
+        }
+        pane.close();
+      });
+      for (var image : images.entrySet())
+        View3dPaneTest.write(image.getValue(), image.getKey() + "-" + theme.id());
+    }
+  }
+
+  @Test
+  void showPopoverInEachTheme() throws Exception {
+    for (var theme : Theme.values()) {
+      var image = new java.awt.image.BufferedImage[1];
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        var pane = new SlicePane(ignored -> {}, ignored -> {});
+        try {
+          pane.useSource(source());
+          pane.enter(Mode.PLAN, 8, 3);
+          var popover = pane.visibilityOptions();
+          popover.setSize(popover.getPreferredSize());
+          layout(popover);
+          image[0] =
+              new java.awt.image.BufferedImage(
+                  popover.getWidth(),
+                  popover.getHeight(),
+                  java.awt.image.BufferedImage.TYPE_INT_ARGB);
+          var g = image[0].createGraphics();
+          try {
+            popover.printAll(g);
+          } finally {
+            g.dispose();
+          }
+        } finally {
+          pane.close();
+        }
+      });
+      View3dPaneTest.write(image[0], "preview-show-" + theme.id());
+    }
+  }
+
+  @Test
+  void sceneShowUsesCheckedActionsAndSliceOptionsDispatchRegisteredIds() throws Exception {
+    var layerIds =
+        List.of(
+            "scene.toggle-world",
+            "scene.toggle-design",
+            "scene.toggle-plan",
+            "scene.toggle-findings",
+            "scene.toggle-outlines");
+    var layerNames = List.of("World", "Design", "Plan changes", "Finding markers", "Outlines");
+    for (var theme : Theme.values()) {
+      var image = new BufferedImage[1];
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        var pane = new View3dPane(new TestScene(), ignored -> {});
+        var selected = new java.util.HashSet<>(List.of(layerIds.get(1), layerIds.get(4)));
+        var runs = new ArrayList<String>();
+        try {
+          pane.attachActions(
+              new ActionContext() {
+                public void run(String id) {
+                  runs.add(id);
+                  if (id.startsWith("slice.")) {
+                    pane.runSliceFilter(id);
+                  } else if (!selected.remove(id)) {
+                    selected.add(id);
+                  }
+                }
+
+                public String commandLine(String id) {
+                  return null;
+                }
+
+                public void status(String text) {}
+
+                public String unavailableReason(String id) {
+                  return id.equals(layerIds.getFirst()) ? "No world loaded." : null;
+                }
+
+                public boolean isActionSelected(String id) {
+                  return selected.contains(id);
+                }
+              });
+          var menu = pane.sceneVisibilityMenu();
+          assertEquals(layerIds.size() + 2, menu.getComponentCount());
+          var archive =
+              assertInstanceOf(javax.swing.JMenuItem.class, menu.getComponent(layerIds.size() + 1));
+          assertEquals("scene.choose-assets", archive.getClientProperty("studio.actionId"));
+          assertEquals("Choose asset archive…", archive.getText());
+          for (int i = 0; i < layerIds.size(); i++) {
+            var layer = assertInstanceOf(javax.swing.JCheckBoxMenuItem.class, menu.getComponent(i));
+            assertEquals(layerNames.get(i), layer.getText());
+            assertEquals(layerIds.get(i), layer.getClientProperty("studio.actionId"));
+            assertEquals(selected.contains(layerIds.get(i)), layer.isSelected());
+          }
+          assertFalse(menu.getComponent(0).isEnabled());
+          ((AbstractButton) menu.getComponent(1)).doClick(0);
+          assertFalse(((AbstractButton) pane.sceneVisibilityMenu().getComponent(1)).isSelected());
+          pane.setMode(ViewMode.PLAN);
+          var option =
+              option(pane.slicePane().visibilityOptions(), "previewRole." + Role.WRITE.label());
+          option.doClick(0);
+          assertFalse(pane.sliceView().isShown(Role.WRITE));
+          var reset = option(pane.slicePane().visibilityOptions(), "previewResetFilters");
+          reset.doClick(0);
+          assertTrue(pane.sliceView().isShown(Role.WRITE));
+          assertEquals(
+              List.of("scene.toggle-design", "slice.toggle-write", "slice.reset-filters"), runs);
+          menu.setSize(menu.getPreferredSize());
+          layout(menu);
+          image[0] =
+              new BufferedImage(menu.getWidth(), menu.getHeight(), BufferedImage.TYPE_INT_ARGB);
+          var graphics = image[0].createGraphics();
+          try {
+            menu.printAll(graphics);
+          } finally {
+            graphics.dispose();
+          }
+        } finally {
+          pane.close();
+        }
+      });
+      View3dPaneTest.write(image[0], "preview-scene-show-" + theme.id());
+    }
+  }
+
+  @Test
+  void conflictRevealKeepsDesignAndReenablesItsVisibleFilterWithoutASource() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new SlicePane(ignored -> {}, ignored -> {});
+      pane.useSource(source());
+      pane.enter(Mode.ELEVATION, 8, 3);
+      pane.view().setShown(Role.CONFLICT, false);
+      var conflict = new Run(8, 3, 1, 1, "conflict", "two structure parts");
+      assertEquals(SchematicView.RevealResult.SHOWN, pane.showConflict("a", List.of(conflict)));
+      assertEquals(Mode.PLAN, pane.view().mode());
+      assertEquals(8, pane.view().layerY());
+      assertEquals("a", pane.view().selected());
+      assertTrue(box(pane, "previewRole.conflict").isSelected());
+      assertTrue(pane.view().visible().stream().anyMatch(mark -> mark.role() == Role.WRITE));
+      assertTrue(pane.view().visible().stream().anyMatch(mark -> mark.element().equals("a")));
+      pane.useSource(null);
+      assertEquals(SchematicView.RevealResult.SHOWN, pane.showConflict("a", List.of(conflict)));
+      assertFalse(pane.showsEmpty());
+      assertEquals(SchematicView.RevealResult.NOT_FOUND, pane.showConflict("missing", List.of()));
+      assertEquals("a", pane.view().selected());
+      pane.close();
+      assertEquals(
+          SchematicView.RevealResult.UNAVAILABLE, pane.showConflict("a", List.of(conflict)));
+    });
+  }
+
+  @Test
+  void zoomKeyboardRechecksAvailabilityBeforeDispatch() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var pane = new SlicePane(ignored -> {}, ignored -> {});
+      pane.useSource(source());
+      var blocked = new boolean[] {true};
+      var runs = new ArrayList<String>();
+      var status = new String[1];
+      pane.view()
+          .bindActions(
+              new ActionContext() {
+                public void run(String id) {
+                  runs.add(id);
+                }
+
+                public String commandLine(String id) {
+                  return null;
+                }
+
+                public void status(String text) {
+                  status[0] = text;
+                }
+
+                public String unavailableReason(String id) {
+                  return blocked[0] ? "Unavailable" : null;
+                }
+              });
+      pane.view().getActionMap().get("EQUALS").actionPerformed(null);
+      assertTrue(runs.isEmpty());
+      assertEquals("Unavailable", status[0]);
+      blocked[0] = false;
+      pane.view().getActionMap().get("EQUALS").actionPerformed(null);
+      assertEquals(List.of("view.zoom-in"), runs);
+      blocked[0] = true;
+      pane.view().getActionMap().get("MINUS").actionPerformed(null);
+      pane.view().getActionMap().get("0").actionPerformed(null);
+      assertEquals(List.of("view.zoom-in"), runs);
+      pane.close();
+    });
+  }
+
+  private static JCheckBox box(SlicePane pane, String name) {
+    return (JCheckBox) option(pane.visibilityOptions(), name);
+  }
+
+  private static AbstractButton option(Container parent, String name) {
+    for (var item : parent.getComponents()) {
+      if (item instanceof AbstractButton button && name.equals(button.getName())) return button;
+      if (item instanceof Container nested) {
+        var found = option(nested, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  private static int checkSliceRow(
+      SlicePane pane, Mode mode, int width, java.util.Map<String, BufferedImage> images) {
+    pane.setSize(width, 320);
+    layout(pane);
+    var row = (PaneContent) pane.getComponent(0);
+    var controls = (Container) row.getComponent(0);
+    var axis = (JLabel) controls.getComponent(0);
+    var slider = (JSlider) axis.getLabelFor();
+    var show = button(pane, "Layers");
+    assertTrue(show.isFocusable());
+    assertContained(show, pane);
+    assertEquals("Show or hide slice layers", show.getAccessibleContext().getAccessibleName());
+    assertNotNull(option(pane.visibilityOptions(), "previewWorld"));
+    var start = SwingUtilities.convertPoint(axis, 0, 0, pane);
+    var end = SwingUtilities.convertPoint(show, show.getWidth(), 0, pane);
+    assertEquals(PaneContent.inset(), start.x);
+    assertEquals(width - PaneContent.inset(), end.x);
+    for (JComponent item : new JComponent[] {axis, slider, show}) {
+      var center = SwingUtilities.convertPoint(item, 0, item.getHeight() / 2, row);
+      assertEquals(row.getHeight() / 2, center.y);
+    }
+    var image = new BufferedImage(width, pane.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var g = image.createGraphics();
+    try {
+      pane.printAll(g);
+    } finally {
+      g.dispose();
+    }
+    int y = row.getY() + row.getHeight() / 2;
+    int color = StudioTheme.color("surface-header").getRGB();
+    assertEquals(color, image.getRGB(0, y));
+    assertEquals(color, image.getRGB(width - 1, y));
+    images.put((mode == Mode.PLAN ? "preview-top-" : "preview-side-") + width, image);
+    return slider.getWidth();
+  }
+
+  private static void layout(Container container) {
+    container.doLayout();
+    for (var child : container.getComponents())
+      if (child instanceof Container nested) layout(nested);
+  }
+
+  private static void assertContained(Component child, Container root) {
+    for (var parent = child.getParent(); parent != null; parent = parent.getParent()) {
+      var bounds = SwingUtilities.convertRectangle(child.getParent(), child.getBounds(), parent);
+      assertTrue(bounds.x >= 0 && bounds.y >= 0);
+      assertTrue(bounds.x + bounds.width <= parent.getWidth());
+      assertTrue(bounds.y + bounds.height <= parent.getHeight());
+      if (parent == root) break;
+    }
+  }
+}

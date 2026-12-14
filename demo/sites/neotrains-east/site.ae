@@ -1,0 +1,6 @@
+site neotrains_east {
+  language = 1
+  dimension = "minecraft:overworld"
+  bounds = { min = [64, 40, -96] max = [191, 120, 31] }
+  uses = ["neotrains.roads", "create.blocks"]
+}

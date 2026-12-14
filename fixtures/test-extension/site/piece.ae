@@ -1,0 +1,10 @@
+test_piece sample {
+  box = { min = [2, 3, 4] max = [6, 3, 8] }
+  points = [[2, 4, 4], [6, 4, 8]]
+  mode = bridge
+  grade = 1/6
+  supports = [
+    { height = 2 style = plain },
+    { height = 4 style = ribbed }
+  ]
+}

@@ -1,0 +1,411 @@
+package org.assemblyengine.studio.workspace;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.PlanCellFiles;
+import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.FindingLayer;
+import org.assemblyengine.studio.view3d.LayeredScene;
+import org.assemblyengine.studio.view3d.PlanLayer;
+import org.assemblyengine.studio.view3d.SliceSource;
+import org.assemblyengine.studio.view3d.TileStreamer;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.ViewMode;
+
+/// The plan and finding layers of the 3D view, joined to the rest of the workspace: the plan chosen
+/// in Plans, the findings the list shows, a click on a finding's marker and the camera.
+///
+/// The layers draw over any scene, so a demo site's built-in scene and a local site's tiles share
+/// this. Everything here runs on the event thread. The plan's cell files are read, and the boxes
+/// built, on the plan layer's own thread; a plan chosen after another supersedes it, and the answer
+/// for the first is dropped.
+///
+/// Findings are marked by their position in the list the panel last showed, so the ids a click
+/// returns mean that list and no other, and a click on a marker of a list that has since changed
+/// selects nothing.
+final class SceneMarks {
+  // The camera looks at a plan from this many times its longer side, and never from nearer than
+  // this many blocks.
+  private static final double FRAMING_SPAN = 1.2;
+  private static final double MIN_FRAMING_BLOCKS = 32;
+
+  // How near the camera gets to a finding, in blocks.
+  private static final double FINDING_DISTANCE = 24;
+  private static final String PLAN_PROBLEM = "plan-cells";
+  private static final String FINDING_PROBLEM = "scene-finding";
+  private static final String FINDING_SOURCE = "scene.finding-source";
+  private static final String SHOW_PLAN = "view.plan";
+
+  private final View3dPane pane;
+  private final PlanLayer plan;
+  private final FindingLayer markers;
+  private Predicate<Finding> select = finding -> false;
+  private Runnable showFindings;
+  private Consumer<Finding> goToSource;
+  private Finding sourceFinding;
+  private List<Finding> shown = List.of();
+  // Whether a selection in the list came from a click on a marker, which does not move the camera.
+  private boolean clicking;
+  private PlanLayer.State framed;
+  private PlanLayer.State failedPlan;
+  private PlanLoad planLoad;
+  private Runnable showPlan;
+  // What a review of a proposal says about the cells it draws, or null.
+  private String reviewText;
+  private boolean closed;
+
+  private static final class PlanLoad {
+    final Path site;
+    final String id;
+    volatile boolean retryable;
+
+    PlanLoad(Path site, String id) {
+      this.site = site;
+      this.id = id;
+    }
+  }
+
+  SceneMarks(View3dPane pane, LayeredScene scene) {
+    this.pane = pane;
+    this.plan = scene.plan();
+    this.markers = scene.findings();
+    scene.onChange(() -> SwingUtilities.invokeLater(this::note));
+    pane.onPickClaim(this::claim);
+  }
+
+  /// Chooses how a click on a finding's marker selects that finding in the list. The answer says
+  /// whether the finding was found there.
+  void onSelect(Predicate<Finding> selector) {
+    select = selector;
+  }
+
+  void onFindingActions(Runnable showFindings, Consumer<Finding> goToSource) {
+    this.showFindings = showFindings;
+    this.goToSource = goToSource;
+  }
+
+  void onShowPlan(Runnable action) {
+    showPlan = action;
+  }
+
+  String findingSourceUnavailable() {
+    return sourceFinding == null ? "No preview finding has a source to go to." : null;
+  }
+
+  void goToFindingSource() {
+    var finding = sourceFinding;
+    if (finding == null) return;
+    clearFindingProblem();
+    goToSource.accept(finding);
+  }
+
+  private void showSourceAction(Finding finding, String message, String details) {
+    var location =
+        finding.diagnostic() == null
+            ? DiagnosticLocation.from(finding.sourceLocation())
+            : DiagnosticLocation.from(finding.diagnostic());
+    if (goToSource != null && location.isPresent()) {
+      sourceFinding = finding;
+      pane.noticeAction(message, "Go to source", FINDING_SOURCE, this::goToFindingSource, details);
+    } else if (details != null) {
+      pane.showPreviewProblem(
+          FINDING_PROBLEM, new TileStreamer.PreviewProgress(message, 0, 0, details, null, null));
+    } else pane.notice(message);
+  }
+
+  private void clearFindingProblem() {
+    pane.showPreviewProblem(FINDING_PROBLEM, null);
+    pane.clearNoticeAction(FINDING_SOURCE);
+    sourceFinding = null;
+  }
+
+  // ---- plan ----
+
+  /// Draws the cells the plan `id` of the site at `site` changes, replacing the last plan's.
+  void showPlan(Path site, String id) {
+    if (closed) return;
+    var directory = site.resolve(".ae").resolve("plans").resolve(id);
+    var load = new PlanLoad(site, id);
+    planLoad = load;
+    plan.load(label(id), () -> read(directory, load));
+    note();
+  }
+
+  /// Draws no plan, as when none is selected.
+  void clearPlan() {
+    if (closed) return;
+    plan.clear();
+    framed = null;
+    planLoad = null;
+    note();
+  }
+
+  private static String label(String id) {
+    return id.length() > 10 ? id.substring(0, 10) : id;
+  }
+
+  private static PlanLayer.Loaded read(Path directory, PlanLoad load) {
+    var read = PlanCellFiles.read(directory);
+    load.retryable = read.status() == PlanCellFiles.Status.UNREADABLE;
+    if (read.status() != PlanCellFiles.Status.AVAILABLE)
+      return new PlanLayer.Loaded(List.of(), false, read.reason());
+    var cells = new ArrayList<PlanLayer.Cell>(read.cells().size());
+    for (var change : read.cells())
+      cells.add(
+          new PlanLayer.Cell(
+              change.x(),
+              change.y(),
+              change.z(),
+              change.kind() == PlanCellFiles.Kind.WRITE
+                  ? PlanLayer.Kind.WRITE
+                  : PlanLayer.Kind.CLEAR));
+    return new PlanLayer.Loaded(cells, read.truncated(), null);
+  }
+
+  /// Shows or hides the plan's cells and the finding markers, as a remembered view has them.
+  void restoreLayers(boolean planShown, boolean findingsShown) {
+    if (closed) return;
+    plan.setVisible(planShown);
+    markers.setVisible(findingsShown);
+    note();
+  }
+
+  /// Whether the plan's cells are shown.
+  boolean planVisible() {
+    return plan.isVisible();
+  }
+
+  /// Whether the finding markers are shown.
+  boolean findingsVisible() {
+    return markers.isVisible();
+  }
+
+  /// Shows or hides the plan's cells.
+  void togglePlan() {
+    plan.setVisible(!plan.isVisible());
+    note();
+  }
+
+  // ---- review ----
+
+  /// Adds a review's words to the readout, or takes them away for null.
+  void reviewNote(String text) {
+    reviewText = text;
+    note();
+  }
+
+  // ---- findings ----
+
+  /// Marks the cells of the findings the list shows, replacing the last list's markers.
+  void findingsShown(List<Finding> next) {
+    if (closed) return;
+    if (sourceFinding != null && !next.contains(sourceFinding)) clearFindingProblem();
+    shown = List.copyOf(next);
+    var list = new ArrayList<FindingLayer.Marker>();
+    for (int i = 0; i < shown.size(); i++) {
+      var cells = shown.get(i).cells().cells();
+      // A pending solve is not a finding, so it leaves no finding marker.
+      if (cells.isEmpty()
+          || org.assemblyengine.studio.findings.Findings.NEEDS_SOLVE.equals(
+              shown.get(i).severity())) continue;
+      list.add(
+          new FindingLayer.Marker(
+              i,
+              shown.get(i).severity(),
+              cells.stream().map(c -> new FindingLayer.Cell(c.x(), c.y(), c.z())).toList()));
+    }
+    markers.show(list);
+    note();
+  }
+
+  /// Shows or hides the markers.
+  void toggleFindings() {
+    markers.setVisible(!markers.isVisible());
+    note();
+  }
+
+  /// Takes a click that lands on a marker, selecting its finding in the list. A click elsewhere is
+  /// left to the design layer.
+  private boolean claim(org.assemblyengine.studio.view3d.Ray ray) {
+    var id = markers.pick(ray, pane.cutLevel());
+    if (id.isEmpty() || id.get() >= shown.size()) return false;
+    clearFindingProblem();
+    var finding = shown.get(id.get());
+    clicking = true;
+    try {
+      if (select.test(finding)) pane.pickNote(describe(finding));
+      else
+        showSourceAction(
+            finding, "This finding is no longer in the list.", findingDetails(finding));
+    } finally {
+      clicking = false;
+    }
+    return true;
+  }
+
+  static String describe(Finding finding) {
+    var cell = finding.cells().cells().getFirst();
+    return "Finding at X " + cell.x() + ", Y " + cell.y() + ", Z " + cell.z() + ".";
+  }
+
+  private static String findingDetails(Finding finding) {
+    return finding.code() + ": " + finding.message();
+  }
+
+  /// A finding was selected in the list. When the markers are shown and it has cells, the camera
+  /// moves to it, unless the selection came from a click on its marker.
+  void findingSelected(Finding finding) {
+    if (closed || clicking) return;
+    clearFindingProblem();
+    if (finding == null) return;
+    if (!markers.isVisible() || finding.cells().isEmpty()) return;
+    lookAt(finding);
+  }
+
+  /// Frames all the cells the engine listed and makes the finding layer visible.
+  ///
+  /// @return whether the camera moved
+  boolean showFinding(Finding finding, Consumer<String> status) {
+    clearFindingProblem();
+    if (finding == null) {
+      String message = "Select a finding before showing it in 3D.";
+      if (showFindings == null) status.accept(message);
+      else
+        pane.noticeAction(
+            message,
+            "All findings",
+            "view.findings",
+            () -> {
+              pane.clearNoticeAction("view.findings");
+              showFindings.run();
+            });
+      return false;
+    }
+    if (finding.cells().isEmpty()) {
+      showSourceAction(finding, "This finding doesn't name a world cell.", findingDetails(finding));
+      return false;
+    }
+    pane.setMode(ViewMode.SCENE);
+    markers.setVisible(true);
+    var cells = finding.cells().cells();
+    int[] low = {Integer.MAX_VALUE, Integer.MAX_VALUE, Integer.MAX_VALUE};
+    int[] high = {Integer.MIN_VALUE, Integer.MIN_VALUE, Integer.MIN_VALUE};
+    for (var cell : cells) {
+      low[0] = Math.min(low[0], cell.x());
+      low[1] = Math.min(low[1], cell.y());
+      low[2] = Math.min(low[2], cell.z());
+      high[0] = Math.max(high[0], cell.x());
+      high[1] = Math.max(high[1], cell.y());
+      high[2] = Math.max(high[2], cell.z());
+    }
+    pane.frameFinding(new SliceSource.Extent(low[0], low[1], low[2], high[0], high[1], high[2]));
+    note();
+    return true;
+  }
+
+  private void lookAt(Finding finding) {
+    var cell = finding.cells().cells().getFirst();
+    // The cell's middle, from near enough that a single cell is not a speck.
+    var base = pane.camera();
+    pane.moveTo(
+        new Camera(
+            cell.x() + 0.5,
+            cell.y() + 0.5,
+            cell.z() + 0.5,
+            base.yaw(),
+            base.pitch(),
+            Math.min(base.distance(), FINDING_DISTANCE)));
+  }
+
+  // ---- readout and framing ----
+
+  /// Says what the layers show on the readout and, once, frames a plan that has just been read when
+  /// the user has not moved the camera.
+  private void note() {
+    if (closed) return;
+    var parts = new ArrayList<String>();
+    var state = plan.state();
+    var failed = state != null && state.failure() != null && plan.isVisible() ? state : null;
+    updatePlanFailure(failed);
+    if (state != null) {
+      if (state.failure() == null) {
+        var text =
+            state.written() == 0 && state.cleared() == 0 && !state.truncated()
+                ? "This plan changes no cells."
+                : "Plan "
+                    + state.plan()
+                    + ": "
+                    + state.written()
+                    + " written, "
+                    + state.cleared()
+                    + " cleared.";
+        if (state.truncated())
+          text +=
+              " Showing the first "
+                  + String.format(Locale.ROOT, "%,d", PlanCellFiles.MAX_CELLS)
+                  + " changed cells; the plan has more.";
+        else if (!state.drawnInFull()) text += " Some changed cells are not drawn.";
+        parts.add(text);
+      }
+      if (!plan.isVisible()) parts.add("Hiding the plan.");
+      if (state != framed && state.extent() != null) {
+        framed = state;
+        frame(state.extent());
+      }
+    }
+    if (!markers.isVisible()) parts.add("Finding markers are hidden.");
+    else if (markers.count() > 0) {
+      var text = markers.count() + (markers.count() == 1 ? " finding" : " findings") + " marked.";
+      if (markers.omitted() > 0) text += " " + markers.omitted() + " cells have no marker.";
+      parts.add(text);
+    }
+    if (reviewText != null) parts.add(reviewText);
+    pane.layerNote(parts.isEmpty() ? null : String.join(" ", parts));
+  }
+
+  private void updatePlanFailure(PlanLayer.State failed) {
+    if (failed == failedPlan) return;
+    failedPlan = failed;
+    pane.clearNoticeAction(SHOW_PLAN);
+    pane.showPreviewProblem(PLAN_PROBLEM, null);
+    if (failed == null) return;
+    String message = "Could not show cells for plan " + failed.plan() + ".";
+    var load = planLoad;
+    if (load != null && load.retryable) {
+      pane.showPreviewProblem(
+          PLAN_PROBLEM,
+          new TileStreamer.PreviewProgress(
+              message, 0, 0, failed.failure(), null, () -> showPlan(load.site, load.id)));
+    } else if (showPlan != null)
+      pane.noticeAction(message, "Show Plan", SHOW_PLAN, showPlan, failed.failure());
+    else
+      pane.showPreviewProblem(
+          PLAN_PROBLEM,
+          new TileStreamer.PreviewProgress(message, 0, 0, failed.failure(), null, null));
+  }
+
+  private void frame(PlanLayer.Extent extent) {
+    double spanX = extent.maxX() - extent.minX() + 1;
+    double spanZ = extent.maxZ() - extent.minZ() + 1;
+    var base = pane.camera();
+    pane.frameCamera(
+        new Camera(
+            (extent.minX() + extent.maxX() + 1) / 2.0,
+            (extent.minY() + extent.maxY() + 1) / 2.0,
+            (extent.minZ() + extent.maxZ() + 1) / 2.0,
+            base.yaw(),
+            base.pitch(),
+            Math.max(MIN_FRAMING_BLOCKS, FRAMING_SPAN * Math.max(spanX, spanZ))));
+  }
+
+  /// Ends the layers' work with the workspace.
+  void close() {
+    closed = true;
+  }
+}

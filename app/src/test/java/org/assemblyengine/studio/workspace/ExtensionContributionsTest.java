@@ -1,0 +1,681 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JLabel;
+import javax.swing.JMenu;
+import javax.swing.JMenuItem;
+import javax.swing.JTabbedPane;
+import javax.swing.event.MenuEvent;
+import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.CommandPaletteTest;
+import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.extensions.ModuleContext;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.InspectorViewTest;
+import org.assemblyengine.studio.view3d.ViewMode;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+@Timeout(30)
+class ExtensionContributionsTest {
+  @TempDir Path temporary;
+
+  @Test
+  void catalogueIncludesRealTestExtension() throws Exception {
+    auditCatalogue(null);
+  }
+
+  @Test
+  void liveTestExtensionReportsSolveOptionsAfterEngineIsReady() throws Exception {
+    var engine = TestEngine.runtime().resolve("ae");
+    org.junit.jupiter.api.Assumptions.assumeTrue(Files.isExecutable(engine));
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK, null, engine);
+    var view = opened.view();
+    var language = opened.site().lsp();
+    try {
+      org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded(view);
+      ExtensionUiFixture.edt(() -> {
+        view.editorPanel().open(Path.of("piece.ae"));
+        return null;
+      });
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+      while (language.elements().stream().noneMatch(e -> e.name().equals("sample"))
+          && System.nanoTime() < deadline) Thread.sleep(25);
+      assertTrue(
+          language.elements().stream().anyMatch(e -> e.name().equals("sample")),
+          () -> "state=" + language.state() + ", diagnostics=" + language.diagnostics());
+      ExtensionUiFixture.edt(() -> {
+        view.reveal("sample");
+        return null;
+      });
+      while (ExtensionUiFixture.edt(view::solveElementLoading) && System.nanoTime() < deadline)
+        Thread.sleep(25);
+      assertFalse(ExtensionUiFixture.edt(view::solveElementLoading));
+      var reply = language.request("ae/job/list", null).get(10, TimeUnit.SECONDS);
+      new org.assemblyengine.studio.serve.JobClient(
+              org.assemblyengine.studio.serve.ServeChannel.over(language))
+          .list()
+          .get(10, TimeUnit.SECONDS);
+      String reason = ExtensionUiFixture.edt(() -> view.unavailableReason("solve.options"));
+      while (reason != null
+          && reason.startsWith("Loading solve options")
+          && System.nanoTime() < deadline) {
+        Thread.sleep(25);
+        reason = ExtensionUiFixture.edt(() -> view.unavailableReason("solve.options"));
+      }
+      assertEquals(
+          "Studio has no solve options for sample.",
+          reason,
+          "engine=" + language.state() + ", solvers=" + reply);
+      assertEquals(
+          "The extension doesn't offer Solve in Studio for sample.",
+          ExtensionUiFixture.edt(() -> view.unavailableReason("solve.last-element")));
+      var solveButton =
+          (javax.swing.JButton)
+              ExtensionUiFixture.edt(() -> ExtensionUiFixture.named(view, "workspaceSolve"));
+      assertFalse(ExtensionUiFixture.edt(solveButton::isEnabled));
+      assertEquals(
+          "The extension doesn't offer Solve in Studio for sample.",
+          ExtensionUiFixture.edt(solveButton::getToolTipText));
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void solveReasonsDistinguishSelectionSolverAndEngineWithRealModule() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    try {
+      ExtensionUiFixture.edt(() -> {
+        var module =
+            opened.view().extensionSession().loadedModules().stream()
+                .filter(item -> item.name().equals("fixture.test"))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(module.context().solveStatus().isEmpty());
+        return null;
+      });
+      var recording =
+          Path.of(
+              System.getProperty("studio.root"),
+              "fixtures/test-extension/recordings/observed.jsonl");
+      var reply =
+          Files.readAllLines(recording).stream()
+              .map(org.assemblyengine.studio.json.Json::parse)
+              .map(org.assemblyengine.studio.json.Json::object)
+              .filter(row -> "ae/job/list".equals(row.get("method")))
+              .findFirst()
+              .orElseThrow();
+      var jobs =
+          org.assemblyengine.studio.json.Json.array(
+              org.assemblyengine.studio.json.Json.object(reply.get("result")).get("jobs"));
+      var solvers =
+          jobs.stream()
+              .map(value -> {
+                var job = org.assemblyengine.studio.json.Json.object(value);
+                return new org.assemblyengine.studio.serve.JobClient.Solver(
+                    (String) job.get("component"),
+                    (String) job.get("name"),
+                    org.assemblyengine.studio.json.Json.array(job.get("kinds")).stream()
+                        .map(String.class::cast)
+                        .toList());
+              })
+              .toList();
+      var ready = org.assemblyengine.studio.lsp.LanguageServer.State.READY;
+      var sample =
+          new org.assemblyengine.studio.lsp.LanguageServer.Element(
+              "sample", "test_piece", "fixture.test", "piece.ae", 0, 12, null);
+      var other =
+          new org.assemblyengine.studio.lsp.LanguageServer.Element(
+              "other", "other_kind", "fixture.test", "piece.ae", 0, 1, null);
+      assertEquals(
+          ElementSelection.SELECT_TO_SOLVE,
+          ExtensionWorkspace.missingSolveReason(ready, null, null, solvers, false));
+      assertEquals(
+          "Loading sample. Solve is offered when it has loaded.",
+          ExtensionWorkspace.missingSolveReason(ready, "sample", null, solvers, true));
+      assertEquals(
+          "Loading solve options for sample.",
+          ExtensionWorkspace.missingSolveReason(ready, "sample", sample, null, false));
+      assertEquals(
+          "Loading sample. Solve is offered when it has loaded.",
+          ExtensionWorkspace.missingSolveReason(ready, "sample", sample, null, true));
+      assertEquals(
+          "There is nothing to solve for other (other_kind).",
+          ExtensionWorkspace.missingSolveReason(ready, "other", other, solvers, false));
+      assertEquals(
+          "Studio has no solve options for sample.",
+          ExtensionWorkspace.missingSolveReason(ready, "sample", sample, solvers, false));
+      assertEquals(
+          "The engine is starting.",
+          ExtensionWorkspace.missingSolveReason(
+              org.assemblyengine.studio.lsp.LanguageServer.State.RELOADING,
+              "sample",
+              sample,
+              null,
+              true));
+      assertEquals(
+          "Studio couldn't load solve options for sample.",
+          ExtensionWorkspace.missingSolveReason(
+              true, false, "sample", sample, null, false, true, false));
+      assertEquals(
+          "The engine is starting.",
+          ExtensionWorkspace.missingSolveReason(
+              org.assemblyengine.studio.lsp.LanguageServer.State.RELOADING,
+              "sample",
+              sample,
+              null,
+              false));
+      assertEquals(
+          "Loading sample. Solve is offered when it has loaded.",
+          ExtensionWorkspace.missingSolveReason(
+              false, false, "sample", sample, null, true, false, true));
+      assertEquals(
+          "The engine is not ready.",
+          ExtensionWorkspace.missingSolveReason(
+              false, false, "sample", sample, null, false, false, true));
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        opened.view().dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void catalogueIncludesRealTestAndEarthworksModules() throws Exception {
+    var component =
+        Path.of(
+            System.getenv()
+                .getOrDefault(
+                    "AE_EARTHWORKS_COMPONENT",
+                    TestEngine.projectRoot()
+                        .resolve("../assembly-earthworks/build/libs/earthworks.jar")
+                        .toString()));
+    org.junit.jupiter.api.Assumptions.assumeTrue(
+        Files.isRegularFile(component), "Earthworks component is not installed");
+    auditCatalogue(component);
+  }
+
+  private void auditCatalogue(Path component) throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK, component);
+    var view = opened.view();
+    try {
+      ExtensionUiFixture.edt(() -> {
+        var modules =
+            view.extensionSession().loadedModules().stream()
+                .map(module -> module.name())
+                .collect(java.util.stream.Collectors.toSet());
+        assertTrue(modules.contains("fixture.test"), modules.toString());
+        if (component != null) assertTrue(modules.contains("earthworks"), modules.toString());
+        var paneAction =
+            view.siteActions().actions().stream()
+                .filter(action -> action.id().equals("extension.fixture.test.pane.status"))
+                .findFirst()
+                .orElseThrow();
+        assertEquals("Go to test extension (Test)", paneAction.name());
+        var rows = CommandPaletteTest.auditWorkspaceRegistry(view);
+        assertTrue(rows.stream().anyMatch(row -> row.contains("Test extension")));
+        if (component != null)
+          assertTrue(rows.stream().anyMatch(row -> row.contains("Earthworks extension")));
+        if (System.getenv("STUDIO_CATALOGUE_AUDIT") != null) {
+          System.out.println("CATALOGUE_BEGIN");
+          rows.forEach(System.out::println);
+          System.out.println("CATALOGUE_END");
+        }
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void paletteOnlyActionsInEachGroupBuildWorkspaceSurfacesAndRunWithoutAKey() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var view = opened.view();
+    try {
+      ExtensionUiFixture.edt(() -> {
+        var executed = new java.util.ArrayList<String>();
+        var groups =
+            Actions.all().stream()
+                .map(action -> action.id().substring(0, action.id().indexOf('.')))
+                .distinct()
+                .toList();
+        for (String group : groups) {
+          String id = group + ".palette-only-test";
+          view.siteActions()
+              .register(
+                  SiteActions.SiteAction.of(id, "Test action: " + group, () -> executed.add(id)));
+        }
+        String menuId = "view.menu-without-key-test";
+        view.siteActions()
+            .register(
+                SiteActions.SiteAction.of(menuId, "Test action in View", () -> executed.add(menuId))
+                    .inMenu("View"));
+        assertNull(Actions.get("handles.open-design-file").keyStroke());
+        view.setSize(1280, 900);
+        layoutTree(view);
+        assertNotNull(ExtensionUiFixture.named(view.elementInspector(), "inspectorSelectionStrip"));
+        assertNotNull(ExtensionUiFixture.named(view.view3dPane(), "previewGripStatus"));
+        InspectorViewTest.assertGripSurfaceBuildsWithoutAKey();
+        assertNotNull(
+            ExtensionUiFixture.named(
+                view.workspaceToolbar().previewTools(),
+                "extension-action-" + ExtensionPresentation.actionId("fixture.test", "greet")));
+        var menus = MenuBars.build(view);
+        var viewMenu =
+            java.util.stream.IntStream.range(0, menus.getMenuCount())
+                .mapToObj(menus::getMenu)
+                .filter(menu -> menu.getText().equals("View"))
+                .findFirst()
+                .orElseThrow();
+        var menuAction =
+            java.util.stream.IntStream.range(0, viewMenu.getItemCount())
+                .mapToObj(viewMenu::getItem)
+                .filter(java.util.Objects::nonNull)
+                .filter(item -> item.getText().equals("Test action in View"))
+                .findFirst()
+                .orElseThrow();
+        assertNull(menuAction.getAccelerator());
+        for (String group : groups)
+          CommandPaletteTest.chooseWithoutShortcut(view, group + ".palette-only-test");
+        assertEquals(
+            groups.stream()
+                // A real site cannot run the Demo group's actions.
+                .filter(group -> !group.equals("demo"))
+                .map(group -> group + ".palette-only-test")
+                .toList(),
+            executed);
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  private static void layoutTree(Container container) {
+    container.doLayout();
+    for (var child : container.getComponents())
+      if (child instanceof Container nested) layoutTree(nested);
+  }
+
+  @Test
+  void realFixtureUsesPaneActionInspectorAndToolbarRegistriesAndReleasesThemOnClose()
+      throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var view = opened.view();
+    try {
+      ExtensionUiFixture.edt(() -> {
+        ModuleContext context = view.extensionSession().loadedModules().getFirst().context();
+        String action = ExtensionPresentation.actionId("fixture.test", "greet");
+        String paneId = "extension.fixture.test.status";
+        String paneAction = ExtensionPresentation.paneActionId("fixture.test", "status");
+        assertTrue(view.siteActions().has(action));
+        var registered =
+            view.siteActions().actions().stream()
+                .filter(item -> item.id().equals(action))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(StudioAction.WorldEffect.NONE, registered.worldEffect());
+        assertNull(registered.mac());
+        assertNull(registered.other());
+        assertNull(view.unavailableReason(action));
+        assertTrue(view.view3dPane().hasExtensionProfiles());
+        assertNull(view.unavailableReason("scene.mode-profile"));
+        view.run("scene.mode-profile");
+        assertEquals(ViewMode.PROFILE, view.view3dPane().mode());
+        var pane = view.extensionPanes().find(paneId);
+        assertNotNull(pane);
+        assertEquals(PaneRegion.RIGHT, pane.region());
+        assertNotNull(ExtensionUiFixture.named(view.elementInspector(), "fixture.test.activity"));
+        assertNotNull(ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + action));
+        JMenu viewMenu = viewMenu(MenuBars.build(view));
+        for (var listener : viewMenu.getMenuListeners())
+          listener.menuSelected(new MenuEvent(viewMenu));
+        var paneItems = new java.util.ArrayList<JMenuItem>();
+        for (Component component : viewMenu.getMenuComponents()) {
+          if (component instanceof JMenuItem item
+              && paneAction.equals(item.getClientProperty("studio.actionId"))) {
+            paneItems.add(item);
+          }
+        }
+        assertEquals(1, paneItems.size(), "View menu must list the registered pane exactly once");
+        assertTrue(paneItems.getFirst().isEnabled());
+        paneItems.getFirst().doClick();
+        assertTrue(view.dockHost().isOpen(paneId));
+        assertTrue(selectedInTabs(pane.component()));
+        view.run(action);
+        var status = (JLabel) ExtensionUiFixture.named(pane.component(), "fixture.test.status");
+        assertEquals("Action invoked 1", status.getText());
+        view.dispose();
+        assertTrue(context.actions().isEmpty());
+        assertTrue(context.panes().isEmpty());
+        assertTrue(context.toolbarGroups().isEmpty());
+        assertTrue(context.inspectorSections().isEmpty());
+        assertTrue(context.overlays().isEmpty());
+        assertTrue(context.profiles().isEmpty());
+        assertFalse(view.view3dPane().hasExtensionProfiles());
+        assertTrue(view.siteActions().actions().isEmpty());
+        assertTrue(
+            view.extensionPanes().panes().stream()
+                .noneMatch(item -> item.id().startsWith("extension.")));
+        assertNull(ExtensionUiFixture.named(view.elementInspector(), "fixture.test.activity"));
+        assertNull(ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + action));
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void moduleReadsTheLiveOpenDesignBufferAndFallsBackToDiskWhenItCloses() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var view = opened.view();
+    var file = Path.of("site.ae");
+    var disk = Files.readString(opened.site().root().resolve(file));
+    try {
+      var files =
+          ExtensionUiFixture.edt(
+              () -> view.extensionSession().loadedModules().getFirst().context().siteFiles());
+      long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      while (!ExtensionUiFixture.edt(() -> file.equals(view.editorPanel().currentFile()))) {
+        assertTrue(System.nanoTime() < deadline, "The design file did not open.");
+        Thread.sleep(5);
+      }
+      assertEquals(disk, files.readDesignText("site.ae"));
+      var next = disk + "\n# unsaved drawing\n";
+      ExtensionUiFixture.edt(() -> {
+        ExtensionUiFixture.currentEditor(view.editorPanel()).setText(next);
+        return null;
+      });
+      assertEquals(next, files.readDesignText("site.ae", next.length()));
+      assertEquals(disk, Files.readString(opened.site().root().resolve(file)));
+      ExtensionUiFixture.edt(() -> {
+        ExtensionUiFixture.currentEditor(view.editorPanel()).setText(disk);
+        assertTrue(view.editorPanel().closeCurrent());
+        return null;
+      });
+      var newDisk =
+          Files.writeString(opened.site().root().resolve(file), disk + "\n# saved text\n");
+      assertEquals(Files.readString(newDisk), files.readDesignText("site.ae"));
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void lockedModuleStoreAppearsInReviewAndRejectRestoresOnlyItsScope() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var view = opened.view();
+    try {
+      var context =
+          ExtensionUiFixture.edt(
+              () -> view.extensionSession().loadedModules().getFirst().context());
+      ExtensionUiFixture.edt(() -> {
+        for (var invalid :
+            List.of(
+                ".ae/components", ".ae/../outside", ".ae/fixture-test/sub", ".ae/FIXTURE-TEST")) {
+          assertThrows(IllegalArgumentException.class, () -> context.checkpointStore(invalid));
+        }
+        return null;
+      });
+      var store = Files.createDirectories(opened.site().root().resolve(".ae/fixture-test"));
+      var existing = Files.writeString(store.resolve("result.json"), "{}");
+      var sibling = Files.writeString(store.resolveSibling("other.json"), "original");
+      var proposal = ExtensionUiFixture.edt(() -> view.proposals().proposal());
+      assertNotNull(proposal);
+      proposal.start(Optional.empty());
+
+      Files.writeString(existing, "{\"solved\":true}");
+      var added = Files.writeString(store.resolve("new.json"), "{}");
+      Files.writeString(sibling, "untracked");
+      var files = proposal.review(Optional.empty(), "").files();
+      assertEquals(
+          List.of(".ae/fixture-test/new.json", ".ae/fixture-test/result.json"),
+          files.stream().map(file -> file.path()).toList());
+      var diff = files.getLast();
+      assertEquals(FileChange.Kind.CHANGED, diff.kind());
+      assertEquals("{}", diff.before());
+      assertEquals("{\"solved\":true}", diff.after());
+      ExtensionUiFixture.edt(() -> {
+        context.close();
+        return null;
+      });
+
+      proposal.reject();
+      assertEquals("{}", Files.readString(existing));
+      assertFalse(Files.exists(added));
+      assertEquals("untracked", Files.readString(sibling));
+
+      proposal.start(Optional.empty());
+      Files.writeString(existing, "not covered after module close");
+      assertTrue(proposal.review(Optional.empty(), "").files().isEmpty());
+      proposal.reject();
+      assertEquals("not covered after module close", Files.readString(existing));
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void liveActionsAndGroupsFollowRegistrationAndAvailability() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.LIGHT);
+    var view = opened.view();
+    ModuleContext extra =
+        ExtensionUiFixture.edt(() -> ExtensionUiFixture.extra(opened, "fixture.inspection"));
+    try {
+      ExtensionUiFixture.edt(() -> {
+        var heard = new AtomicInteger();
+        var unavailable = new AtomicReference<String>();
+        var registration =
+            extra.action(
+                new Contributions.Action(
+                    "inspect",
+                    "Inspect extension data",
+                    "Inspect the selected element.",
+                    Optional.of("inspect"),
+                    Optional.empty(),
+                    () -> Optional.ofNullable(unavailable.get()),
+                    heard::incrementAndGet));
+        extra.toolbar(
+            new Contributions.ToolbarGroup("tools", "Inspection tools", List.of("inspect")));
+        String primary = ExtensionPresentation.actionId("fixture.test", "greet");
+        String secondary = ExtensionPresentation.actionId("fixture.inspection", "inspect");
+        assertNotNull(ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + primary));
+        ((javax.swing.AbstractButton)
+                ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + secondary))
+            .doClick();
+        assertEquals(1, heard.get());
+        String buttonId = "extension-action-" + secondary;
+        var button = ExtensionUiFixture.named(view.view3dPane(), buttonId);
+        assertNotNull(button);
+        assertTrue(button.isVisible());
+        unavailable.set("Choose a design file.");
+        assertTrue(button.isVisible());
+        extra.refreshActionAvailability();
+        assertSame(button, ExtensionUiFixture.named(view.view3dPane(), buttonId));
+        assertTrue(button.isVisible());
+        assertTrue(button.isEnabled());
+        assertEquals(
+            "Inspect extension data\nChoose a design file.",
+            ((javax.swing.JComponent) button).getToolTipText());
+        ((javax.swing.AbstractButton) button).doClick();
+        assertEquals(1, heard.get());
+        unavailable.set(null);
+        extra.refreshActionAvailability();
+        ((javax.swing.AbstractButton) button).doClick();
+        assertEquals(2, heard.get());
+        assertTrue(button.isVisible());
+        assertNotNull(ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + primary));
+        registration.close();
+        assertFalse(view.siteActions().has(secondary));
+        assertNull(ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + secondary));
+        extra.close();
+        assertThrows(IllegalStateException.class, extra::refreshActionAvailability);
+        assertNotNull(ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + primary));
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        extra.close();
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void usingAModuleWithoutAToolbarLeavesOtherGroupsInPlace() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var view = opened.view();
+    ModuleContext extra =
+        ExtensionUiFixture.edt(() -> ExtensionUiFixture.extra(opened, "fixture.inspection"));
+    try {
+      ExtensionUiFixture.edt(() -> {
+        var heard = new AtomicInteger();
+        extra.action(
+            new Contributions.Action(
+                "inspect",
+                "Inspect extension data",
+                "Inspect the selected element.",
+                Optional.of("inspect"),
+                Optional.empty(),
+                Optional::empty,
+                heard::incrementAndGet));
+        view.run(ExtensionPresentation.actionId("fixture.inspection", "inspect"));
+        assertEquals(1, heard.get());
+        assertNotNull(
+            ExtensionUiFixture.named(
+                view.view3dPane(),
+                "extension-action-" + ExtensionPresentation.actionId("fixture.test", "greet")));
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        extra.close();
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  @Test
+  void selectingAnElementKeepsEveryExtensionButtonInPlace() throws Exception {
+    var opened = ExtensionUiFixture.open(temporary, Theme.DARK);
+    var view = opened.view();
+    var recorded =
+        org.assemblyengine.studio.demo.DemoSite.open(
+            Path.of(System.getProperty("studio.root"), "demo/sites/neotrains-east"));
+    var element = recorded.lsp().elements().getFirst();
+    var selected = new ElementSelection();
+    var presentation =
+        ExtensionUiFixture.edt(() -> new ExtensionPresentation(view, selected, recorded.lsp()));
+    var primary =
+        ExtensionUiFixture.edt(
+            () -> ExtensionUiFixture.extra(opened, element.component(), presentation));
+    var secondary =
+        ExtensionUiFixture.edt(
+            () -> ExtensionUiFixture.extra(opened, "fixture.secondary", presentation));
+    try {
+      ExtensionUiFixture.edt(() -> {
+        for (var context : List.of(primary, secondary)) {
+          var count = new AtomicInteger();
+          context.action(
+              new Contributions.Action(
+                  "inspect",
+                  "Inspect component",
+                  "Inspect the selected element.",
+                  Optional.of("inspect"),
+                  Optional.empty(),
+                  Optional::empty,
+                  count::incrementAndGet));
+          context.toolbar(
+              new Contributions.ToolbarGroup("tools", "Component tools", List.of("inspect")));
+        }
+        String first = ExtensionPresentation.actionId(element.component(), "inspect");
+        String second = ExtensionPresentation.actionId("fixture.secondary", "inspect");
+        var button = ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + first);
+        assertNotNull(button);
+        view.run(second);
+        assertNotNull(ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + second));
+        selected.select(element.name());
+        assertSame(
+            button, ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + first));
+        view.run(second);
+        assertNotNull(ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + first));
+        selected.select(null);
+        assertNotNull(ExtensionUiFixture.named(view.view3dPane(), "extension-action-" + second));
+        return null;
+      });
+    } finally {
+      ExtensionUiFixture.edt(() -> {
+        primary.close();
+        secondary.close();
+        presentation.close();
+        selected.dispose();
+        recorded.lsp().close();
+        view.dispose();
+        return null;
+      });
+    }
+  }
+
+  private static JMenu viewMenu(javax.swing.JMenuBar bar) {
+    for (int index = 0; index < bar.getMenuCount(); index++) {
+      JMenu menu = bar.getMenu(index);
+      if (menu != null && menu.getText().equals("View")) return menu;
+    }
+    throw new AssertionError("Missing View menu");
+  }
+
+  private static boolean selectedInTabs(Component component) {
+    for (Component child = component, parent = child.getParent();
+        parent != null;
+        child = parent, parent = parent.getParent()) {
+      if (parent instanceof JTabbedPane tabs && tabs.getSelectedComponent() != child) return false;
+    }
+    return true;
+  }
+}

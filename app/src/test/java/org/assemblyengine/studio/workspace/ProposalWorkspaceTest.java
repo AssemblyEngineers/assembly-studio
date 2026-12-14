@@ -1,0 +1,1006 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.FileWrites;
+import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.proposal.Annotation;
+import org.assemblyengine.studio.proposal.Annotations;
+import org.assemblyengine.studio.review.ChangeTree;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.Camera;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/// A proposal in a window on a local site: starting a turn, the files and cells that changed since
+/// it, the pane and the 3D view that show them, and the three ways to end the review.
+class ProposalWorkspaceTest {
+  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+  private static final Path CHANGES = ROOT.resolve("demo/changes/neotrains-east");
+  private static final String BEFORE_CELLS = ".ae/scene/cells/" + "aa".repeat(32) + ".json";
+  private static final String AFTER_CELLS = ".ae/scene/cells/" + "bb".repeat(32) + ".json";
+  private static final String GATE =
+      "block deck {\n  box = [0, 0, 0]\n}\nblock rail {\n  box = [1, 1, 1]\n}\n";
+
+  @TempDir Path temp;
+  private Path site;
+  private StudioPreferences preferences;
+  private WorkspaceView view;
+  private final AtomicReference<String> cellsPath = new AtomicReference<>(BEFORE_CELLS);
+
+  @BeforeEach
+  void open() throws Exception {
+    site = Files.createDirectories(temp.resolve("gate")).toRealPath();
+    write("site.ae", "site gate {\n  language = 1\n}\n");
+    write("gate.ae", GATE);
+    write("plots/east.ae", "block shed {\n  box = [5, 5, 5]\n}\n");
+    Files.createDirectories(site.resolve(".ae/scene/cells"));
+    Files.copy(CHANGES.resolve("before.json"), site.resolve(BEFORE_CELLS));
+    Files.copy(CHANGES.resolve("after.json"), site.resolve(AFTER_CELLS));
+    preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
+    // A declined site is never asked and starts no service.
+    preferences.setSiteTrust(site, false);
+    openWindow();
+  }
+
+  private void openWindow() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      view =
+          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+      view.proposals().cellsForTest(cellsPath::get);
+      view.proposals().noticeForTest(text -> {});
+      view.view3dPane().setSize(800, 520);
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+    until(() -> view.proposals().proposal() != null);
+  }
+
+  @AfterEach
+  void close() throws Exception {
+    SwingUtilities.invokeAndWait(view::dispose);
+  }
+
+  private void write(String path, String text) throws IOException {
+    var file = site.resolve(path);
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, text, StandardCharsets.UTF_8);
+  }
+
+  private String read(String path) throws IOException {
+    return Files.readString(site.resolve(path), StandardCharsets.UTF_8);
+  }
+
+  private interface Condition {
+    boolean holds() throws Exception;
+  }
+
+  private void until(Condition condition) throws Exception {
+    long deadline = System.nanoTime() + 20_000_000_000L;
+    while (!condition.holds()) {
+      SwingUtilities.invokeAndWait(() -> {});
+      if (System.nanoTime() > deadline) throw new AssertionError("The condition never held.");
+      Thread.sleep(5);
+    }
+  }
+
+  private <T> T ui(java.util.function.Supplier<T> read) throws Exception {
+    var out = new AtomicReference<T>();
+    SwingUtilities.invokeAndWait(() -> out.set(read.get()));
+    return out.get();
+  }
+
+  private void run(String id) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.run(id));
+  }
+
+  private String reason(String id) throws Exception {
+    return ui(() -> view.unavailableReason(id));
+  }
+
+  /// Runs a proposal command and waits for its background step to end.
+  private void step(String id) throws Exception {
+    run(id);
+    until(() -> !ui(() -> view.proposals().busy()));
+  }
+
+  private void startProposal() throws Exception {
+    cellsPath.set(BEFORE_CELLS);
+    step("checkpoint.save");
+    step("proposal.review");
+    assertTrue(ui(() -> view.proposals().isOpen()));
+  }
+
+  private void startAgentReview() throws Exception {
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    write("gate.ae", GATE + "\n# Changed by the agent\n");
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+  }
+
+  private void reviewAfterEditing() throws Exception {
+    cellsPath.set(AFTER_CELLS);
+    run("proposal.review");
+    // The design cells of today differ from the checkpoint's only once this review has been made.
+    until(() -> {
+      var review = ui(() -> view.proposals().review());
+      return review != null && review.design().map(d -> !d.isEmpty()).orElse(false);
+    });
+  }
+
+  private String statusText() throws Exception {
+    return ui(() -> {
+      var text = new StringBuilder();
+      collect(view.statusBar(), text);
+      return text.toString();
+    });
+  }
+
+  private static void collect(java.awt.Component root, StringBuilder text) {
+    if (root instanceof JLabel label && label.getText() != null && !label.getText().isEmpty())
+      text.append(label.getText()).append(" | ");
+    if (root instanceof java.awt.Container container)
+      for (var child : container.getComponents()) collect(child, text);
+  }
+
+  private static final List<String> ENDING =
+      List.of(
+          "proposal.review",
+          "proposal.refresh",
+          "proposal.accept",
+          "proposal.send-back",
+          "proposal.reject");
+
+  @Test
+  void withNoProposalReviewAcceptSendBackAndRejectAreUnavailableWithReasons() throws Exception {
+    for (var id : ENDING) {
+      var why = reason(id);
+      assertNotNull(why, id);
+    }
+    assertEquals("There is no accept to undo.", reason("proposal.undo-accept"));
+    assertNull(reason("checkpoint.save"));
+    assertNull(ui(() -> view.proposals().review()));
+  }
+
+  @Test
+  void aDemoWindowAndAWindowWithNoPreferencesSayWhyTheyHaveNoProposals() throws Exception {
+    var demo = DemoSite.open(ROOT.resolve("demo/sites/neotrains-east"));
+    var windows = new WorkspaceView[2];
+    SwingUtilities.invokeAndWait(() -> {
+      windows[0] = new WorkspaceView(demo);
+      windows[1] = new WorkspaceView(DemoSite.openLocal(site));
+    });
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        for (var id : List.of("checkpoint.save", "proposal.review", "proposal.accept"))
+          assertEquals(
+              "Proposals require a local site. The demo changes no files.",
+              windows[0].unavailableReason(id));
+        for (var id : List.of("checkpoint.save", "proposal.review", "proposal.reject"))
+          assertEquals(
+              "Studio has no folder for checkpoints here.", windows[1].unavailableReason(id));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        windows[0].dispose();
+        windows[1].dispose();
+      });
+    }
+  }
+
+  @Test
+  void comparingASavedCheckpointOpensAReviewWithoutAgentControls() throws Exception {
+    assertFalse(statusText().contains("Proposal open"));
+
+    startProposal();
+
+    assertTrue(statusText().contains("Proposal open"), statusText());
+    var checkpoint = ui(() -> view.proposals().proposal().checkpoint()).orElseThrow();
+    assertTrue(checkpoint.hasDesignCells(), "the cells of the moment are kept");
+    assertEquals(List.of("gate.ae", "plots/east.ae", "site.ae"), checkpoint.designFiles());
+    assertNull(reason("proposal.review"));
+    assertNull(reason("proposal.accept"));
+    assertNull(reason("proposal.reject"));
+    assertNotNull(reason("proposal.send-back"));
+    assertTrue(reason("checkpoint.save").contains("already open"), reason("checkpoint.save"));
+    assertNotNull(reason("proposal.undo-accept"));
+    run("proposal.review-files");
+    assertEquals(1, ui(() -> view.proposals().pane().tabs().getSelectedIndex()));
+  }
+
+  @Test
+  void preparingAnAgentTurnWaitsForItsCheckpointAndReservesProposalCommands() throws Exception {
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .cellsForTest(() -> {
+              assertFalse(SwingUtilities.isEventDispatchThread());
+              entered.countDown();
+              assertTrue(release.await(20, TimeUnit.SECONDS));
+              return BEFORE_CELLS;
+            }));
+    var prepared = ui(() -> view.proposals().prepareAgentTurn());
+    try {
+      assertTrue(entered.await(20, TimeUnit.SECONDS));
+      assertFalse(prepared.isDone(), "the prompt cannot run before the checkpoint exists");
+      for (var id :
+          List.of(
+              "checkpoint.save",
+              "proposal.accept",
+              "proposal.reject",
+              "proposal.send-back",
+              "proposal.undo-accept",
+              "job.preview-result")) {
+        var blocked = reason(id);
+        assertTrue(blocked.contains("Wait for the agent to finish"), id + ": " + blocked);
+        assertTrue(
+            blocked.contains("keeping the files from before its changes"), id + ": " + blocked);
+      }
+      run("proposal.reject");
+      assertNotNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+    } finally {
+      release.countDown();
+    }
+    var turn = prepared.get(20, TimeUnit.SECONDS);
+    assertTrue(turn.created());
+    var checkpoint = ui(() -> view.proposals().proposal().checkpoint()).orElseThrow();
+    assertEquals(turn.checkpoint(), checkpoint.id());
+    assertTrue(Files.isRegularFile(checkpoint.directory().resolve("manifest.json")));
+    assertTrue(checkpoint.hasDesignCells());
+    assertFalse(ui(() -> view.editorPanel().isBusy()));
+
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertFalse(Files.exists(checkpoint.directory()));
+    assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+  }
+
+  @Test
+  void finishingAnAgentTurnInspectsDiskAndOpensAReadyReview() throws Exception {
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    write("gate.ae", "agent changed the design\n");
+    write("agent-added.ae", "agent added a design file\n");
+    cellsPath.set(AFTER_CELLS);
+    var completedOnEdt = new CompletableFuture<Boolean>();
+    var finished =
+        ui(() -> {
+          var future = view.proposals().finishAgentTurn(turn);
+          future.thenAccept(
+              message -> completedOnEdt.complete(SwingUtilities.isEventDispatchThread()));
+          return future;
+        });
+
+    assertEquals("Proposal ready for review.", finished.get(20, TimeUnit.SECONDS));
+    assertTrue(completedOnEdt.get(20, TimeUnit.SECONDS));
+    assertEquals(
+        List.of("agent-added.ae", "gate.ae"),
+        ui(() -> view.proposals().review().files()).stream().map(file -> file.path()).toList());
+    assertEquals(turn.checkpoint(), ui(() -> view.proposals().review().checkpoint()));
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    assertTrue(statusText().contains("Proposal ready for review."));
+    assertNull(reason("proposal.accept"));
+    assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+  }
+
+  @Test
+  void anUnchangedTurnReusesAndPreservesAnAlreadyOpenProposal() throws Exception {
+    startAgentReview();
+    var original = ui(() -> view.proposals().proposal().checkpoint()).orElseThrow();
+
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    assertFalse(turn.created());
+    assertEquals(original.id(), turn.checkpoint());
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+
+    assertEquals(
+        List.of("gate.ae"),
+        ui(() -> view.proposals().review().files()).stream().map(file -> file.path()).toList());
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    assertTrue(Files.exists(original.directory()));
+    assertEquals(
+        original.id(), ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().id());
+    assertNull(reason("proposal.reject"));
+  }
+
+  @Test
+  void normalEditorSavesDuringATurnCountAsProposalChanges() throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
+    until(() -> ui(() -> view.editorPanel().selectPath(Path.of("gate.ae"))));
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(view.editorPanel().toggleCommentCurrent());
+      view.editorPanel().saveAll(saved::complete);
+    });
+    assertNull(saved.get(20, TimeUnit.SECONDS).error());
+
+    assertEquals(
+        "Proposal ready for review.",
+        ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS));
+    assertEquals(
+        List.of("gate.ae"),
+        ui(() -> view.proposals().review().files()).stream().map(file -> file.path()).toList());
+  }
+
+  @Test
+  void dirtyBuffersRefusePreparationAndPreparationFailuresReleaseTheReservation() throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("gate.ae")));
+    until(() -> ui(() -> view.editorPanel().selectPath(Path.of("gate.ae"))));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().toggleCommentCurrent());
+    assertTrue(ui(() -> view.proposals().agentTurnUnavailableReason()).contains("Save"));
+    var refused = ui(() -> view.proposals().prepareAgentTurn());
+    assertThrows(ExecutionException.class, () -> refused.get(20, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      view.editorPanel().undoCurrent();
+      view.proposals()
+          .cellsForTest(() -> {
+            throw new IllegalStateException("cells failed");
+          });
+    });
+    var failed = ui(() -> view.proposals().prepareAgentTurn());
+
+    var root = assertThrows(ExecutionException.class, () -> failed.get(20, TimeUnit.SECONDS));
+    assertEquals("cells failed", root.getCause().getMessage());
+    assertFalse(ui(() -> view.proposals().busy()));
+    assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+    assertFalse(statusText().contains("cells failed"));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+  }
+
+  @Test
+  void finishFailuresAreExplicitAndLeaveTheProposalAvailableForRecovery() throws Exception {
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    write("gate.ae", "changed before the agent failed\n");
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .cellsForTest(() -> {
+              throw new IllegalStateException("review cells failed");
+            }));
+
+    var finished = ui(() -> view.proposals().finishAgentTurn(turn));
+
+    var root = assertThrows(ExecutionException.class, () -> finished.get(20, TimeUnit.SECONDS));
+    assertEquals("review cells failed", root.getCause().getMessage());
+    assertFalse(statusText().contains("review cells failed"));
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    assertFalse(ui(() -> view.proposals().busy()));
+    assertNull(reason("proposal.reject"));
+    assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+    assertEquals("changed before the agent failed\n", read("gate.ae"));
+  }
+
+  @Test
+  void closingTheControllerCompletesPendingPreparationExceptionally() throws Exception {
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .cellsForTest(() -> {
+              entered.countDown();
+              release.await();
+              return BEFORE_CELLS;
+            }));
+    var prepared = ui(() -> view.proposals().prepareAgentTurn());
+    assertTrue(entered.await(20, TimeUnit.SECONDS));
+    try {
+      SwingUtilities.invokeAndWait(() -> view.proposals().close());
+      assertThrows(ExecutionException.class, () -> prepared.get(20, TimeUnit.SECONDS));
+      assertNotNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+    } finally {
+      release.countDown();
+    }
+  }
+
+  @Test
+  void closingTheControllerCompletesPendingFinishExceptionallyAndPreservesChanges()
+      throws Exception {
+    var turn = ui(() -> view.proposals().prepareAgentTurn()).get(20, TimeUnit.SECONDS);
+    write("gate.ae", "changed before closing\n");
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .cellsForTest(() -> {
+              entered.countDown();
+              release.await();
+              return BEFORE_CELLS;
+            }));
+    var finished = ui(() -> view.proposals().finishAgentTurn(turn));
+    assertTrue(entered.await(20, TimeUnit.SECONDS));
+    try {
+      SwingUtilities.invokeAndWait(() -> view.proposals().close());
+      assertThrows(ExecutionException.class, () -> finished.get(20, TimeUnit.SECONDS));
+      assertEquals("changed before closing\n", read("gate.ae"));
+    } finally {
+      release.countDown();
+    }
+  }
+
+  @Test
+  void checkpointsAndAgentWaitForAnEditorSave() throws Exception {
+    // Assert the opening state in the same event turn, before the file read can be published.
+    SwingUtilities.invokeAndWait(() -> {
+      view.editorPanel().open(Path.of("gate.ae"));
+      assertEquals("Opening design files.", view.unavailableReason("checkpoint.save"));
+    });
+    until(() -> ui(() -> view.editorPanel().selectPath(Path.of("gate.ae"))));
+    var delivery = new CompletableFuture<Runnable>();
+    var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.editorPanel().saveDeliveryForTest(delivery::complete);
+      view.editorPanel().toggleCommentCurrent();
+      view.editorPanel().saveAll(saved::complete);
+    });
+    var publish = delivery.get(20, TimeUnit.SECONDS);
+    try {
+      assertEquals(
+          "Updating design files.", ui(() -> view.proposals().agentTurnUnavailableReason()));
+      assertEquals("Updating design files.", reason("checkpoint.save"));
+      var refused = ui(() -> view.proposals().prepareAgentTurn());
+      assertThrows(ExecutionException.class, () -> refused.get(20, TimeUnit.SECONDS));
+      assertFalse(ui(() -> view.proposals().isOpen()));
+    } finally {
+      SwingUtilities.invokeAndWait(publish);
+    }
+    assertNull(saved.get(20, TimeUnit.SECONDS).error());
+    assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+    run("checkpoint.save");
+    until(() -> ui(() -> view.proposals().proposal().manualCheckpoint()));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+  }
+
+  @Test
+  void aCheckpointCanBeComparedWithoutDesignCells() throws Exception {
+    // The live source: no service, so no compile to ask the cells of.
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .cellsForTest(() -> {
+              throw new IOException("The language service has no compiled design yet.");
+            }));
+
+    step("checkpoint.save");
+    step("proposal.review");
+
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    assertFalse(ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().hasDesignCells());
+  }
+
+  @Test
+  void theReviewListsTheFilesSavedSinceAndTheCellsThatChanged() throws Exception {
+    startProposal();
+    write("gate.ae", GATE.replace("[1, 1, 1]", "[2, 2, 2]"));
+    write("plots/west.ae", "block fence {\n  box = [9, 9, 9]\n}\n");
+    Files.delete(site.resolve("plots/east.ae"));
+
+    reviewAfterEditing();
+
+    var pane = ui(() -> view.proposals().pane());
+    var files = ui(() -> pane.review().files());
+    assertEquals(
+        List.of("gate.ae", "plots/east.ae", "plots/west.ae"),
+        files.stream().map(f -> f.path()).toList());
+    assertEquals(3, ui(() -> pane.fileList().getModel().getSize()));
+    var design = ui(() -> pane.review().design()).orElseThrow();
+    assertFalse(design.isEmpty());
+    assertTrue(design.elements().stream().anyMatch(e -> e.name().equals("platform_deck")));
+    // The diff of the selected file is shown.
+    assertNotNull(ui(pane::diffView));
+    assertTrue(ui(() -> pane.diffView().changeCount()) > 0);
+  }
+
+  @Test
+  void clickingAChangeMovesThe3DViewToItAndSelectsIt() throws Exception {
+    startProposal();
+    reviewAfterEditing();
+    until(() -> !ui(() -> view.sceneLayers().review().boxes().isEmpty()));
+    var pane = ui(() -> view.proposals().pane());
+    var design = ui(() -> pane.review().design()).orElseThrow();
+    var element =
+        design.elements().stream()
+            .filter(e -> e.name().equals("platform_deck"))
+            .findFirst()
+            .orElseThrow();
+    var cells = element.cells().getFirst();
+
+    SwingUtilities.invokeAndWait(() -> pane.changeTree().select("platform_deck"));
+
+    var camera = ui(() -> view.view3dPane().camera());
+    assertTrue(Math.abs(camera.x() - (cells.x() + cells.length() / 2.0)) < 60, "near the deck");
+    assertTrue(ui(() -> view.view3dPane().cameraMoved()), "the view moved to the change");
+    // The row is the selection of the whole window.
+    assertEquals("platform_deck", ui(() -> pane.changeTree().selected()).orElseThrow().element());
+  }
+
+  @Test
+  void clickingACellOfAChangeInThe3DViewSelectsItsRowAndLeavesTheCameraAlone() throws Exception {
+    startProposal();
+    reviewAfterEditing();
+    until(() -> !ui(() -> view.sceneLayers().review().boxes().isEmpty()));
+    var pane = ui(() -> view.proposals().pane());
+    var design = ui(() -> pane.review().design()).orElseThrow();
+    // An element with one box of changed cells, so the click cannot land on a neighbour of it.
+    var alone =
+        design.elements().stream().filter(e -> e.cells().size() == 1).findFirst().orElseThrow();
+    var cells = alone.cells().getFirst();
+    SwingUtilities.invokeAndWait(() -> {
+      var base = view.view3dPane().camera();
+      view.view3dPane()
+          .moveTo(
+              new Camera(
+                  cells.x() + 0.5,
+                  cells.y() + 0.5,
+                  cells.z() + 0.5,
+                  base.yaw(),
+                  base.pitch(),
+                  base.distance()));
+      pane.changeTree().select("platform_deck");
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      // Back to the lone element's cell, which the selection above moved away from.
+      var base = view.view3dPane().camera();
+      view.view3dPane()
+          .moveTo(
+              new Camera(
+                  cells.x() + 0.5,
+                  cells.y() + 0.5,
+                  cells.z() + 0.5,
+                  base.yaw(),
+                  base.pitch(),
+                  base.distance()));
+    });
+    var aimed = ui(() -> view.view3dPane().camera());
+
+    SwingUtilities.invokeAndWait(() -> view.view3dPane().click(400, 260));
+
+    var selected = ui(() -> pane.changeTree().selected()).orElseThrow();
+    assertEquals(alone.name(), selected.element());
+    assertTrue(selected instanceof ChangeTree.Target.OfCells);
+    assertEquals(cells, ((ChangeTree.Target.OfCells) selected).cells());
+    assertEquals(aimed.x(), ui(() -> view.view3dPane().camera().x()), 0.001, "no recentring");
+  }
+
+  @Test
+  void theThreeViewsDrawTheChangesOrTheDesignAsItWasOrIs() throws Exception {
+    startProposal();
+    reviewAfterEditing();
+    var pane = ui(() -> view.proposals().pane());
+    var layer = view.sceneLayers().review();
+    until(() -> !ui(() -> layer.boxes().isEmpty()));
+    var changeBoxes = ui(() -> layer.boxes().size());
+    assertTrue(ui(() -> layer.boxes().stream().allMatch(b -> b.kind() != null)));
+    assertFalse(ui(() -> view.sceneLayers().isDesignHidden()));
+
+    SwingUtilities.invokeAndWait(() -> pane.chooseView(ReviewView.BEFORE));
+    until(
+        () -> ui(() -> layer.boxes().stream().allMatch(b -> b.kind() == null && b.index() == -1)));
+    var before = ui(() -> layer.boxes().size());
+    assertTrue(ui(() -> view.sceneLayers().isDesignHidden()), "today's tiles give way");
+
+    SwingUtilities.invokeAndWait(() -> pane.chooseView(ReviewView.AFTER));
+    until(() -> ui(() -> layer.boxes().size()) != before);
+    assertTrue(ui(() -> view.sceneLayers().isDesignHidden()));
+
+    SwingUtilities.invokeAndWait(() -> pane.chooseView(ReviewView.CHANGES));
+    until(() -> ui(() -> layer.boxes().size()) == changeBoxes);
+    assertFalse(ui(() -> view.sceneLayers().isDesignHidden()));
+  }
+
+  @Test
+  void activatingAFileOpensItInTheEditorAtItsFirstChangedLine() throws Exception {
+    startProposal();
+    write("gate.ae", GATE.replace("[1, 1, 1]", "[2, 2, 2]"));
+    reviewAfterEditing();
+    var pane = ui(() -> view.proposals().pane());
+
+    SwingUtilities.invokeAndWait(() -> {
+      pane.tabs().setSelectedIndex(1);
+      pane.selectFile("gate.ae");
+      pane.fileList()
+          .getActionMap()
+          .get("activateFile")
+          .actionPerformed(new java.awt.event.ActionEvent(pane.fileList(), 0, "activateFile"));
+    });
+
+    until(() -> ui(() -> view.caretPlace()).startsWith("gate.ae:"));
+    assertEquals("gate.ae:5", ui(() -> view.caretPlace()));
+  }
+
+  @Test
+  void rejectAsksWithTheFilesItWritesAndDeletesThenRestoresThemAndTheOpenTabs() throws Exception {
+    startProposal();
+    write("gate.ae", GATE.replace("[1, 1, 1]", "[2, 2, 2]"));
+    write("plots/west.ae", "block fence {\n  box = [9, 9, 9]\n}\n");
+    Files.delete(site.resolve("plots/east.ae"));
+    reviewAfterEditing();
+    var pane = ui(() -> view.proposals().pane());
+    var editor = view.editorPanel();
+    // Both a file that will be written back and one that will be deleted are open.
+    for (var path : List.of("gate.ae", "plots/west.ae")) {
+      SwingUtilities.invokeAndWait(() -> {
+        pane.tabs().setSelectedIndex(1);
+        pane.selectFile(path);
+        pane.fileList()
+            .getActionMap()
+            .get("activateFile")
+            .actionPerformed(new java.awt.event.ActionEvent(pane.fileList(), 0, "activateFile"));
+      });
+      until(() -> ui(() -> view.caretPlace()).startsWith(path));
+    }
+    var asked = new ArrayList<Object[]>();
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .confirmationForTest((plan, unsaved) -> {
+              asked.add(new Object[] {plan, unsaved});
+              return true;
+            }));
+
+    step("proposal.reject");
+
+    assertEquals(1, asked.size());
+    var plan = (CheckpointStore.Restoration) asked.getFirst()[0];
+    assertEquals(List.of("gate.ae", "plots/east.ae"), plan.written());
+    assertEquals(List.of("plots/west.ae"), plan.deleted());
+    assertEquals(GATE, read("gate.ae"));
+    assertTrue(Files.isRegularFile(site.resolve("plots/east.ae")));
+    assertFalse(Files.exists(site.resolve("plots/west.ae")));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertFalse(statusText().contains("Proposal open"));
+    assertTrue(statusText().contains("Proposal rejected."), statusText());
+    // The open tab of the restored file reads the restored text, and the one of the deleted file is
+    // closed.
+    until(() ->
+        GATE.equals(ui(() -> editor.selectPath(Path.of("gate.ae")) ? editor.currentText() : null)));
+    assertFalse(ui(() -> editor.selectPath(Path.of("plots/west.ae"))));
+    assertFalse(ui(editor::dirty), "nothing is left asking to be saved");
+    assertNotNull(reason("proposal.review"));
+  }
+
+  @Test
+  void rejectWarnsOfUnsavedEditsInTheFilesItWillReplaceAndKeepsTheProposalWhenDeclined()
+      throws Exception {
+    startProposal();
+    write("gate.ae", GATE.replace("[1, 1, 1]", "[2, 2, 2]"));
+    var asked = new ArrayList<Object[]>();
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .confirmationForTest((plan, unsaved) -> {
+              asked.add(new Object[] {plan, unsaved});
+              return false;
+            }));
+
+    step("proposal.reject");
+
+    assertEquals(1, asked.size());
+    assertEquals(List.of(), asked.getFirst()[1]);
+    assertTrue(ui(() -> view.proposals().isOpen()), "declined, so still open");
+    assertEquals(GATE.replace("[1, 1, 1]", "[2, 2, 2]"), read("gate.ae"));
+    assertTrue(statusText().contains("The proposal is kept."), statusText());
+  }
+
+  @Test
+  void acceptingMovesTheCheckpointForwardAndUndoAcceptBringsTheProposalBack() throws Exception {
+    startProposal();
+    var first = ui(() -> view.proposals().proposal().checkpoint()).orElseThrow();
+    var edited = GATE.replace("[1, 1, 1]", "[2, 2, 2]");
+    write("gate.ae", edited);
+
+    cellsPath.set(AFTER_CELLS);
+    step("proposal.accept");
+
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertEquals(edited, read("gate.ae"), "accept changes no file");
+    assertFalse(statusText().contains("Proposal open"));
+    assertNull(reason("proposal.undo-accept"));
+    assertNotNull(reason("proposal.accept"));
+    assertNotNull(reason("proposal.reject"));
+    assertNull(reason("checkpoint.save"));
+
+    step("proposal.undo-accept");
+
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    assertEquals(first.id(), ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().id());
+    assertNotNull(reason("proposal.undo-accept"));
+    assertTrue(statusText().contains("Proposal open"));
+    until(() -> ui(() -> view.proposals().review()) != null);
+    assertEquals(
+        List.of("gate.ae"),
+        ui(() -> view.proposals().review().files()).stream().map(f -> f.path()).toList());
+  }
+
+  @Test
+  void sourceUndoAndRedoReplayAnAcceptedProposalAndKeepEarlierTyping() throws Exception {
+    Path file = Path.of("gate.ae");
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+    until(() -> ui(() -> view.editorPanel().selectPath(file) && !view.editorPanel().isBusy()));
+    String baseline = GATE + "\n# builder typed this first\n";
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().selectedEditor().area().append("\n# builder typed this first\n"));
+    saveOpenFiles();
+    assertEquals(baseline, read("gate.ae"));
+    startProposal();
+
+    String proposed = baseline.replace("[1, 1, 1]", "[2, 2, 2]");
+    SwingUtilities.invokeAndWait(() -> {
+      var area = view.editorPanel().selectedEditor().area();
+      int at = area.getText().indexOf("[1, 1, 1]");
+      area.replaceRange("[2, 2, 2]", at, at + "[1, 1, 1]".length());
+    });
+    saveOpenFiles();
+    cellsPath.set(AFTER_CELLS);
+    step("proposal.accept");
+    assertEquals(proposed, read("gate.ae"));
+
+    pressSourceHistory("edit.undo", "Undo Accept proposal");
+    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    assertEquals(baseline, read("gate.ae"));
+    assertEquals(baseline, ui(() -> view.editorPanel().currentText()));
+    assertEquals("Undo Typing", ui(() -> view.editorPanel().historyName(false, false)));
+    assertEquals(
+        List.of("gate.ae"),
+        ui(() -> view.proposals().review().files()).stream()
+            .map(fileDiff -> fileDiff.path())
+            .toList());
+
+    pressSourceHistory("edit.redo", "Redo Accept proposal");
+    until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
+    assertEquals(proposed, read("gate.ae"));
+    assertEquals(proposed, ui(() -> view.editorPanel().currentText()));
+
+    pressSourceHistory("edit.undo", "Undo Accept proposal");
+    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    pressSourceHistory("edit.undo", "Undo Typing");
+    assertEquals(GATE, ui(() -> view.editorPanel().currentText()));
+    assertEquals(baseline, read("gate.ae"), "native undo of typing stays in the editor");
+  }
+
+  private void pressSourceHistory(String action, String title) throws Exception {
+    if (title.endsWith("Accept proposal"))
+      until(
+          () -> ui(() -> view.editorPanel().designHistoryReason(action.endsWith("redo")) == null));
+    SwingUtilities.invokeAndWait(() -> {
+      var area = view.editorPanel().selectedEditor().area();
+      assertEquals(title, view.historyActionName(action.endsWith("redo"), area));
+      try (var focus = new DesignEditUndoTest.Focus()) {
+        focus.press(area, action);
+      }
+    });
+  }
+
+  private void saveOpenFiles() throws Exception {
+    var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().saveAll(saved::complete));
+    assertNull(saved.get(20, TimeUnit.SECONDS).error());
+    until(() -> !ui(() -> view.editorPanel().isBusy()));
+  }
+
+  @Test
+  void sendingBackSavesTheCommentAsAnAnnotationAndKeepsTheProposalOpen() throws Exception {
+    startAgentReview();
+    var pane = ui(() -> view.proposals().pane());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("gate.ae", pane.proposalFiles.selectedFile().path());
+      pane.commentArea().setText("  Keep the deck one block lower.  ");
+    });
+
+    step("proposal.send-back");
+
+    var kept = Annotations.read(site);
+    assertEquals(1, kept.size());
+    assertEquals("Keep the deck one block lower.", kept.getFirst().note());
+    assertEquals(Optional.of("gate.ae"), kept.getFirst().file());
+    assertEquals(
+        Optional.of(ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().id()),
+        kept.getFirst().proposal());
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    assertEquals("", ui(() -> pane.commentArea().getText()), "the box is empty once saved");
+    String outcome = statusText();
+    assertTrue(outcome.contains("saved the review comments in the annotations file"), outcome);
+    assertTrue(outcome.contains("couldn't send them without an agent connection"), outcome);
+    assertNull(reason("proposal.accept"));
+  }
+
+  @Test
+  void sendBackHandsCommentsToTheNextTurnOnEdtAfterBusyIsCleared() throws Exception {
+    startAgentReview();
+    var nextTurn = new CompletableFuture<ProposalController.AgentTurn>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.proposals()
+          .handoff((checkpoint, comments) -> {
+            assertTrue(SwingUtilities.isEventDispatchThread());
+            assertFalse(view.proposals().busy());
+            assertNull(view.proposals().agentTurnUnavailableReason());
+            assertEquals("Please lower the deck.", comments.getFirst().note());
+            assertEquals("Saved 1 comment for the agent.", view.statusBar().message());
+            view.proposals()
+                .prepareAgentTurn()
+                .whenComplete((turn, failure) -> {
+                  if (failure == null) nextTurn.complete(turn);
+                  else nextTurn.completeExceptionally(failure);
+                });
+          });
+      view.proposals().pane().commentArea().setText("Please lower the deck.");
+    });
+
+    run("proposal.send-back");
+    var turn = nextTurn.get(20, TimeUnit.SECONDS);
+
+    assertFalse(turn.created());
+    assertEquals(turn.checkpoint(), Annotations.read(site).getFirst().proposal().orElseThrow());
+    ui(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    assertTrue(ui(() -> view.proposals().isOpen()));
+  }
+
+  @Test
+  void sendingBackWithNoCommentAsksForOneAndWritesNothing() throws Exception {
+    startAgentReview();
+
+    step("proposal.send-back");
+
+    assertFalse(Files.exists(Annotations.file(site)));
+    assertTrue(statusText().contains("Write a comment"), statusText());
+    assertTrue(ui(() -> view.proposals().isOpen()));
+  }
+
+  @Test
+  void openingTheSiteKeepsDoneNotesReopenableAndPreservesAgentFields() throws Exception {
+    SwingUtilities.invokeAndWait(view::dispose);
+    write(
+        ".ae/studio/annotations.json",
+        """
+        {"version":1,"annotations":[
+          {"id":"a1","at":[72,68,33],"note":"finished","snapshot":"sha256:7d10e4","status":"done"},
+          {"id":"agent-note","note":"keep working","status":"open","owner":"agent"}
+        ]}
+        """);
+    var original = Files.readString(Annotations.file(site));
+
+    openWindow();
+    assertEquals(original, Files.readString(Annotations.file(site)));
+
+    var notes = Annotations.read(site);
+    assertEquals(List.of("a1", "agent-note"), notes.stream().map(Annotation::id).toList());
+    assertEquals(Annotation.Status.DONE, notes.getFirst().status());
+    run("view.annotations");
+    var panel = ui(() -> WorkspaceTestSupport.component(view, AnnotationsPanel.class));
+    until(() -> !ui(panel::loading));
+    SwingUtilities.invokeAndWait(() -> panel.select("a1"));
+    assertNull(reason("annotations.reopen"));
+    run("annotations.reopen");
+    until(() -> Annotations.read(site).getFirst().status() == Annotation.Status.OPEN);
+    assertTrue(Files.readString(Annotations.file(site)).contains("\"owner\":\"agent\""));
+    assertEquals("*\n", Files.readString(Annotations.file(site).getParent().resolve(".gitignore")));
+  }
+
+  @Test
+  void aProposalStillOpenWhenTheWindowClosedIsOpenInTheNextOne() throws Exception {
+    startProposal();
+    SwingUtilities.invokeAndWait(view::dispose);
+
+    openWindow();
+
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    until(() -> statusText().contains("Proposal open"));
+  }
+
+  @Test
+  void aRestoreACrashCutShortIsFinishedAndToldOnceWhenTheSiteOpens() throws Exception {
+    // A checkpoint, then a reject that crashes after writing one file and before deleting another.
+    SwingUtilities.invokeAndWait(view::dispose);
+    var checkpoint = CheckpointStore.open(preferences.checkpointsDirectory(), site);
+    checkpoint.create(Optional.empty());
+    write("gate.ae", GATE.replace("[1, 1, 1]", "[2, 2, 2]"));
+    write("plots/west.ae", "block fence {\n}\n");
+    var crashing =
+        CheckpointStore.open(
+            preferences.checkpointsDirectory(),
+            site,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                FileWrites.ATOMIC.put(source, target);
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                throw new IOException("crash");
+              }
+            });
+    try {
+      crashing.restore();
+    } catch (IOException expected) {
+      // The record stays, as it would after a crash.
+    }
+    assertTrue(Files.exists(site.resolve("plots/west.ae")));
+    var told = new ArrayList<String>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      view =
+          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+      // Before the first event runs, which opens the proposal.
+      view.proposals().noticeForTest(told::add);
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+    until(() -> !told.isEmpty());
+    ui(() -> view.extensionSession().ready()).get(5, TimeUnit.SECONDS);
+
+    assertEquals(1, told.size());
+    assertTrue(told.getFirst().contains("finished a restore that was cut short"), told.getFirst());
+    assertFalse(Files.exists(site.resolve("plots/west.ae")));
+    assertEquals(GATE, read("gate.ae"));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertTrue(statusText().contains("Finished a restore that was cut short."), statusText());
+  }
+
+  @Test
+  void theReviewPaneIsOneOfTheWindowsPanesAndItsActionOpensIt() throws Exception {
+    ui(() -> {
+      var bar = org.assemblyengine.studio.actions.MenuBars.build(view);
+      var viewMenu =
+          java.util.stream.IntStream.range(0, bar.getMenuCount())
+              .mapToObj(bar::getMenu)
+              .filter(menu -> menu.getText().equals("View"))
+              .findFirst()
+              .orElseThrow();
+      var items =
+          java.util.Arrays.stream(viewMenu.getMenuComponents())
+              .filter(javax.swing.JMenuItem.class::isInstance)
+              .map(javax.swing.JMenuItem.class::cast)
+              .toList();
+      for (var id : view.viewPaneActions()) {
+        assertTrue(
+            items.stream().anyMatch(item -> id.equals(item.getClientProperty("studio.actionId"))),
+            id);
+      }
+      var review =
+          items.stream().filter(item -> item.getText().equals("Review")).findFirst().orElseThrow();
+      assertTrue(review.isEnabled(), "View > Review works before a proposal is open");
+      review.doClick();
+      return null;
+    });
+    startProposal();
+
+    run("proposal.review");
+
+    assertNotNull(ui(() -> view.proposals().pane()));
+    until(() -> ui(() -> view.proposals().review()) != null);
+    assertEquals(
+        ui(() -> view.proposals().proposal().checkpoint()).orElseThrow().id(),
+        ui(() -> view.proposals().review().checkpoint()));
+  }
+
+  @Test
+  void theStatusItemOpensTheReview() throws Exception {
+    startProposal();
+    var item = ui(() -> ProposalController.statusItem(view.statusBar()));
+    assertNotNull(item);
+    assertEquals("Proposal open", item.getText());
+    assertEquals("Review the proposal", item.getToolTipText());
+  }
+}

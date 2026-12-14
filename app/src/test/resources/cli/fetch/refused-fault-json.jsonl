@@ -1,0 +1,2 @@
+{"command":"fetch registry","event":"started","server":"main"}
+{"event":"refused","findings":[{"cause":"fault","code":"AE6001","message":"The server refused the request: fault."}]}

@@ -1,0 +1,1335 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.GridLayout;
+import java.awt.Rectangle;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import javax.swing.AbstractAction;
+import javax.swing.Box;
+import javax.swing.ButtonGroup;
+import javax.swing.DefaultListModel;
+import javax.swing.Icon;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTabbedPane;
+import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
+import javax.swing.KeyStroke;
+import javax.swing.ListCellRenderer;
+import javax.swing.ListSelectionModel;
+import javax.swing.Scrollable;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.diff.DiffView;
+import org.assemblyengine.studio.diff.TextDiff;
+import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.proposal.SolverAcceptance.FileSummary;
+import org.assemblyengine.studio.proposal.SolverOffer;
+import org.assemblyengine.studio.review.AddressList;
+import org.assemblyengine.studio.review.ChangeTree;
+import org.assemblyengine.studio.shapes.AddressChanges;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Banner;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Chip;
+import org.assemblyengine.studio.ui.Dates;
+import org.assemblyengine.studio.ui.EmptyState;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.PaneContent;
+import org.assemblyengine.studio.ui.ProblemDetails;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Tabs;
+import org.assemblyengine.studio.ui.Ui;
+
+/// The changes waiting for a decision, including the source, files and findings. Only an agent
+/// review has a comment and a way to send the changes back.
+///
+/// Decisions use the same action ids as the menu and keymap. Everything runs on the event thread.
+final class ReviewPane extends ToolWindow {
+  /// What the owner of the pane does with what the reviewer picks.
+  interface Host {
+    /// A row of the change list was selected, by click or key.
+    void changeSelected(ChangeTree.Target target);
+
+    /// A row of the change list was activated, by double click or Enter.
+    void changeActivated(ChangeTree.Target target);
+
+    /// A file was activated: the editor opens it at `line`, 1-based.
+    void fileActivated(Review.FileDiff file, int line);
+
+    /// A finding was activated: the editor opens its place.
+    void findingActivated(Finding finding);
+
+    /// The reviewer chose what the 3D view shows.
+    void viewChosen(ReviewView view);
+
+    /// A change listed by address was selected, by click or key.
+    void addressSelected(AddressChanges.Change change);
+
+    /// What the builder has to do before Accept can take the open review set, or null when nothing
+    /// is asked of them: Accept is available, or it waits on a step or on the out of date banner.
+    default String setAcceptNotice() {
+      return null;
+    }
+
+    /// The action that solves the selected element, or null while it is not offered.
+    default String solveAction() {
+      return null;
+    }
+
+    /// Why Solve is not offered for the workspace's selection.
+    default String solveUnavailableReason() {
+      return ElementSelection.SELECT_TO_SOLVE;
+    }
+  }
+
+  record Source(String title, String extension) {
+    static final Source AGENT = new Source("Changes from the agent", "");
+    static final Source CHECKPOINT = new Source("Changes since your checkpoint", "");
+    static final Source JOB = new Source("Job result", "");
+  }
+
+  private static final String NO_REVIEW = "Changes from the agent or a solve appear here.";
+  private static final String REVIEW_CARD = "review";
+  private static final String NONE_CARD = "none";
+  private static final String ACCEPT = "proposal.accept";
+  private static final String SEND_BACK = "proposal.send-back";
+  private static final String REJECT = "proposal.reject";
+  private static final String REFRESH = "proposal.refresh";
+  private static final String REVIEW_FILES = "proposal.review-files";
+  private static final int COMMENT_ROWS = 3;
+  // The most file rows the list shows before it scrolls.
+  private static final int FILE_ROWS = 5;
+  private static final String SOLVE_SAFETY =
+      "Accept saves files in this site. It does not change the world.";
+  private static final KeyStroke ESCAPE = KeyStroke.getKeyStroke("ESCAPE");
+
+  private final ActionContext context;
+  private final Host host;
+  private final CardLayout cards = new CardLayout();
+  private final JPanel content = new StudioPanel(cards);
+  private final JPanel storeReview = new StudioPanel(new BorderLayout());
+  private final JLabel acceptedAt = Ui.small("", "text-secondary");
+  private final JButton emptyNext = Buttons.secondary("Save checkpoint", Buttons.Height.COMPACT);
+  private String emptyNextAction = ProposalController.SAVE_CHECKPOINT;
+  private final JButton undoSolve = Buttons.secondary("Undo Accept solve", Buttons.Height.COMPACT);
+  private final JButton acceptStore = Buttons.primary("Accept", Buttons.Height.COMPACT);
+  private final JButton declineStore = Buttons.quiet("Reject", Buttons.Height.COMPACT);
+  private final Prose solveDecisionNotice = Prose.small(SOLVE_SAFETY, "text-secondary");
+  // Why a review set cannot be accepted now, said in Review and not only in Accept's tooltip, since
+  // closing a design file is something the builder has to do before Accept works.
+  private final Prose acceptBlocked = Prose.small("", "warning-text");
+  private boolean showingSet;
+  // The notice row of a solve Review: its design changed after the solve, with Solve to redo it.
+  private final JPanel outOfDate = new StudioPanel(new BorderLayout());
+  private final JButton solveAgain = Buttons.secondary("Solve", Buttons.Height.COMPACT);
+  private final Prose solveAgainReason = Prose.small("", "text-secondary");
+  private final JToggleButton previewBefore =
+      Buttons.quietToggle("Before: last accepted solve", Buttons.Height.COMPACT);
+  private final JToggleButton previewProposed =
+      Buttons.quietToggle("Proposed: this solve", Buttons.Height.COMPACT);
+  private final Prose solveSummary = Prose.of("", "text-primary");
+  private final JPanel previewChoice =
+      Ui.row(StudioTheme.px("space-4"), previewBefore, previewProposed);
+  private Jobs.PreviewSide solveSide;
+  private final JLabel reviewTitle = sourceTitle("");
+  private final JLabel extension = Ui.small("", "text-secondary");
+  private final AddressList changeAddresses = new AddressList();
+  private final CappedScroll addressScroll = new CappedScroll(changeAddresses);
+  // The comments are for an agent, so a job's result has none to write.
+  private final JPanel decisionFooter = new StudioPanel(new BorderLayout());
+  private final JPanel commentBox = new StudioPanel(new BorderLayout());
+  private final JLabel checkpointLabel = Ui.small("", "text-secondary");
+  private final JLabel summary = Ui.small("", "text-primary");
+  private final JTextArea designNote = new JTextArea();
+  private final Map<ReviewView, JToggleButton> viewButtons = new EnumMap<>(ReviewView.class);
+  private final JButton refreshButton =
+      Buttons.quiet(Icons.get("reload"), "Refresh", Buttons.Height.COMPACT);
+  private final JTabbedPane tabs = Tabs.create();
+  private final ChangeTree changes = new ChangeTree();
+  private final CardLayout findingCards = new CardLayout();
+  private final JPanel findings = new StudioPanel(findingCards);
+  private final JButton reviewFiles = Buttons.secondary("Show files", Buttons.Height.COMPACT);
+  private final JButton engineSettings =
+      Buttons.quiet(Actions.get("engine.settings").name(), Buttons.Height.COMPACT);
+  private final PaneContent comparisonActions =
+      PaneContent.header(Ui.row(StudioTheme.px("space-4"), reviewFiles, engineSettings));
+  private final Map<FileChange.Kind, Icon> fileIcons =
+      Map.of(
+          FileChange.Kind.ADDED, fileIcon("success-text"),
+          FileChange.Kind.DELETED, fileIcon("danger-text"),
+          FileChange.Kind.CHANGED, fileIcon("warning-text"));
+  private final DefaultListModel<Review.FileDiff> fileModel = new DefaultListModel<>();
+  private final JList<Review.FileDiff> fileList = fitList(fileModel);
+  private final JScrollPane fileScroll = new JScrollPane(fileList);
+  private final JPanel diffHolder = new StudioPanel(new BorderLayout());
+  private final JButton resumeComparison =
+      Buttons.secondary("Resume comparison", Buttons.Height.COMPACT);
+  private final JComponent resumeBar = PaneContent.bar(Ui.row(0, resumeComparison));
+  private final DefaultListModel<Finding> findingModel = new DefaultListModel<>();
+  private final JList<Finding> findingList = fitList(findingModel);
+  private final JPanel findingSelection = new StudioPanel(new BorderLayout());
+  private final JTextArea comment = new JTextArea(COMMENT_ROWS, 20);
+  private final JLabel about = Ui.small("", "text-secondary");
+  private final Map<String, JButton> buttons = new java.util.LinkedHashMap<>();
+  private Review review;
+  private DiffView diff;
+  private Review.FileDiff displayedFile;
+  private Source reviewSource;
+  private ReviewView view = ReviewView.CHANGES;
+  private boolean quiet;
+  final ProposalFiles proposalFiles;
+  private boolean agentReview;
+
+  void showAgent(
+      Review next,
+      int saved,
+      Map<String, String> decisions,
+      String checked,
+      String checkAction,
+      boolean reopened,
+      boolean cellsPending) {
+    proposalFiles.showComments(commentBox);
+    review = next;
+    agentReview = true;
+    proposalFiles.showReview(next, saved, decisions, checked, checkAction, reopened, cellsPending);
+    updateAbout();
+    cards.show(content, "agentReview");
+  }
+
+  boolean showingAgent() {
+    return agentReview && review != null;
+  }
+
+  void comparisonPaused(boolean paused) {
+    resumeBar.setVisible(paused);
+  }
+
+  ReviewPane(ActionContext context, Host host) {
+    super("review", "Review", "proposal");
+    this.context = context;
+    this.host = host;
+    proposalFiles = new ProposalFiles(context);
+    proposalFiles.addressSelected = change -> host.addressSelected(change);
+    proposalFiles.findingActivated = host::findingActivated;
+    setName("reviewPane");
+    var gap = StudioTheme.px("space-6");
+
+    var noneTitle = Ui.heading("Nothing to review");
+    noneTitle.setName("reviewNoneTitle");
+    var none = Ui.small(NO_REVIEW, "text-secondary");
+    none.setName("reviewNone");
+    none.getAccessibleContext().setAccessibleName(NO_REVIEW);
+    emptyNext.setName("reviewEmptyNext");
+    emptyNext.addActionListener(event -> context.run(emptyNextAction));
+    var nonePanel = new EmptyState("proposal", noneTitle, none, emptyNext);
+    reviewTitle.setName("reviewSourceTitle");
+    extension.setName("reviewSourceExtension");
+
+    var reviewPanel = new StudioPanel(new BorderLayout());
+    reviewPanel.setOpaque(false);
+    reviewPanel.add(PaneContent.header(header(gap)), BorderLayout.NORTH);
+    reviewPanel.add(buildTabs(), BorderLayout.CENTER);
+    reviewPanel.add(PaneContent.fill(footer(gap)), BorderLayout.SOUTH);
+
+    content.setOpaque(false);
+    content.add(nonePanel, NONE_CARD);
+    acceptedAt.setName("solveAcceptedAt");
+    undoSolve.putClientProperty("studio.actionId", ProposalController.UNDO_ACCEPT);
+    actionButton(ProposalController.UNDO_ACCEPT, undoSolve, "undoAcceptedSolve");
+    content.add(
+        PaneContent.top(Ui.column(StudioTheme.px("space-8"), acceptedAt, Ui.row(0, undoSolve))),
+        "acceptedSolve");
+    content.add(reviewPanel, REVIEW_CARD);
+    content.add(storeReview, "solverStore");
+    acceptStore.setName("reviewSolveAccept");
+    declineStore.setName("reviewSolveReject");
+    solveAcceptanceButton(ACCEPT, "Accept");
+    declineStore.putClientProperty("studio.actionId", REJECT);
+    acceptStore.addActionListener(e -> context.run(e.getActionCommand()));
+    declineStore.addActionListener(e -> context.run(REJECT));
+    outOfDate.setOpaque(false);
+    outOfDate.setVisible(false);
+    solveAgain.setName("reviewSolveAgain");
+    solveAgainReason.setName("reviewSolveAgainReason");
+    solveAgainReason.setFocusable(false);
+    solveAgainReason.setOpaque(true);
+    StudioTheme.bg(solveAgainReason, "warning-bg");
+    solveAgainReason.setBorder(
+        Ui.pad(
+            0, StudioTheme.px("space-12"), StudioTheme.px("space-8"), StudioTheme.px("space-12")));
+    solveAgain.addActionListener(e -> {
+      var id = (String) solveAgain.getClientProperty("studio.actionId");
+      if (id != null) context.run(id);
+    });
+    getActionMap()
+        .put(
+            ProposalController.CANCEL_ACCEPT,
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(java.awt.event.ActionEvent event) {
+                context.run(ProposalController.CANCEL_ACCEPT);
+              }
+            });
+    var compare = new ButtonGroup();
+    compare.add(previewBefore);
+    compare.add(previewProposed);
+    prepareChoice(previewBefore, Jobs.PreviewSide.BEFORE, "solvePreviewBefore");
+    prepareChoice(previewProposed, Jobs.PreviewSide.PROPOSED, "solvePreviewProposed");
+    solveSummary.setName("solvePreviewSummary");
+    solveSummary.setFont(StudioTheme.font("ui-title"));
+    var agentPanel = new StudioPanel(new BorderLayout());
+    resumeComparison.setName("resumeComparison");
+    resumeComparison.putClientProperty("studio.actionId", REVIEW_FILES);
+    resumeComparison.addActionListener(e -> context.run(REVIEW_FILES));
+    resumeBar.setVisible(false);
+    agentPanel.add(resumeBar, BorderLayout.NORTH);
+    agentPanel.add(proposalFiles, BorderLayout.CENTER);
+    content.add(agentPanel, "agentReview");
+    body().add(content, BorderLayout.CENTER);
+    setPreferredSize(new Dimension(440, 640));
+    // The pane shares a tab group with the agent, and a minimum of its own would stop the dividers
+    // around that group from moving; its content scrolls when there is little room.
+    setMinimumSize(new Dimension(0, 0));
+    cards.show(content, NONE_CARD);
+  }
+
+  private static void describe(JTextArea area) {
+    area.setEditable(false);
+    area.setFocusable(false);
+    area.setLineWrap(true);
+    area.setWrapStyleWord(true);
+    area.setOpaque(false);
+    area.setBorder(null);
+    area.setFont(StudioTheme.font("ui-small"));
+    StudioTheme.fg(area, "text-secondary");
+  }
+
+  private JComponent header(int gap) {
+    var state = new Chip("Awaiting decision", Chip.Kind.INFO);
+    state.setName("reviewState");
+    checkpointLabel.setName("reviewCheckpoint");
+    summary.setName("reviewSummary");
+    designNote.setName("reviewDesignNote");
+    describe(designNote);
+
+    var group = new ButtonGroup();
+    var views = new ArrayList<Component>();
+    views.add(Ui.small("3D view", "text-secondary"));
+    for (var choice : ReviewView.values()) {
+      var button = Buttons.quietToggle(choice.label(), Buttons.Height.COMPACT);
+      button.setName("reviewView" + choice.label());
+      button.setFont(StudioTheme.font("ui-small"));
+      button.setSelected(choice == view);
+      button.addActionListener(e -> {
+        if (quiet) return;
+        view = choice;
+        host.viewChosen(choice);
+      });
+      group.add(button);
+      viewButtons.put(choice, button);
+      views.add(button);
+    }
+    refreshButton.setName("reviewRefresh");
+    refreshButton.setFocusable(true);
+    refreshButton.addActionListener(e -> context.run(REFRESH));
+    buttons.put(REFRESH, refreshButton);
+
+    var top = new StudioPanel(new BorderLayout(gap, 0));
+    top.setOpaque(false);
+    top.add(state, BorderLayout.WEST);
+    top.add(checkpointLabel, BorderLayout.CENTER);
+    top.add(refreshButton, BorderLayout.EAST);
+    var switcher = Ui.row(StudioTheme.px("space-4"), views.toArray(Component[]::new));
+    return Ui.column(gap, reviewTitle, extension, top, summary, designNote, switcher);
+  }
+
+  private static <T> JList<T> fitList(DefaultListModel<T> model) {
+    return new JList<>(model) {
+      @Override
+      public boolean getScrollableTracksViewportWidth() {
+        return true;
+      }
+    };
+  }
+
+  private JComponent buildTabs() {
+    changes.onSelect(target -> {
+      if (!quiet) host.changeSelected(target);
+      updateAbout();
+    });
+    changes.onActivate(host::changeActivated);
+
+    fileList.setName("reviewFiles");
+    fileList.getAccessibleContext().setAccessibleName("Files changed since the checkpoint");
+    ListRows.install(fileList, this::fileRow);
+    StudioTheme.bg(fileList, "surface-panel");
+    fileList.addListSelectionListener(e -> {
+      if (!quiet && !e.getValueIsAdjusting()) showDiff(fileList.getSelectedValue());
+      updateAbout();
+    });
+    fileList
+        .getInputMap(JComponent.WHEN_FOCUSED)
+        .put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), "activateFile");
+    fileList
+        .getActionMap()
+        .put(
+            "activateFile",
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(java.awt.event.ActionEvent event) {
+                activateFile();
+              }
+            });
+    fileList.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mouseClicked(MouseEvent event) {
+            if (event.getClickCount() == 2) activateFile();
+          }
+        });
+    diffHolder.setOpaque(false);
+    // The list takes the height of its rows, up to a few, and the diff has the rest.
+    fileScroll.setName("reviewFilesScroll");
+    fileScroll.setBorder(Ui.line(0, 0, 1, 0));
+    fileScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    var files = new StudioPanel(new BorderLayout());
+    files.setOpaque(false);
+    files.add(fileScroll, BorderLayout.NORTH);
+    files.add(diffHolder, BorderLayout.CENTER);
+
+    findingList.setName("reviewFindings");
+    findingList.getAccessibleContext().setAccessibleName("Findings in the changed files");
+    findingList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+    findingList.setCellRenderer(new FindingRenderer());
+    findingList.setFixedCellHeight(2 * ListRows.height());
+    findingList.setToolTipText("");
+    StudioTheme.bg(findingList, "surface-panel");
+    findingList
+        .getInputMap(JComponent.WHEN_FOCUSED)
+        .put(KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ENTER, 0), "activateFinding");
+    findingList
+        .getActionMap()
+        .put(
+            "activateFinding",
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(java.awt.event.ActionEvent event) {
+                var picked = findingList.getSelectedValue();
+                if (picked != null) host.findingActivated(picked);
+              }
+            });
+    findingList.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mouseClicked(MouseEvent event) {
+            var picked = findingList.getSelectedValue();
+            if (event.getClickCount() == 2 && picked != null) host.findingActivated(picked);
+          }
+        });
+    findingSelection.setOpaque(false);
+    findingSelection.setVisible(false);
+    findingList.addListSelectionListener(event -> {
+      if (!event.getValueIsAdjusting()) showSelectedFinding(findingList.getSelectedValue());
+    });
+
+    tabs.setName("reviewTabs");
+    var comparison = new StudioPanel(new BorderLayout());
+    comparison.setOpaque(false);
+    changeAddresses.onSelect(change -> host.addressSelected(change));
+    addressScroll.setVisible(false);
+    comparison.add(addressScroll, BorderLayout.NORTH);
+    comparison.add(changes, BorderLayout.CENTER);
+    actionButton(REVIEW_FILES, reviewFiles, "reviewFilesButton");
+    actionButton("engine.settings", engineSettings, "reviewEngineSettings");
+    comparisonActions.setVisible(false);
+    comparison.add(comparisonActions, BorderLayout.SOUTH);
+    tabs.addTab("Changes", comparison);
+    tabs.addTab("Files", PaneContent.fill(files));
+    var findingScroll = new JScrollPane(findingList);
+    findingScroll.setBorder(null);
+    findingScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    findings.setOpaque(false);
+    var findingPanel = new StudioPanel(new BorderLayout());
+    findingPanel.setOpaque(false);
+    findingPanel.add(findingScroll);
+    findingPanel.add(findingSelection, BorderLayout.SOUTH);
+    findings.add(PaneContent.fill(findingPanel), "list");
+    var message = Ui.small("No findings reported for these files.", "text-secondary");
+    message.setName("reviewNoFindings");
+    findings.add(new EmptyState("findings", Ui.heading("No findings"), message, null), "empty");
+    findingCards.show(findings, "empty");
+    tabs.addTab("Findings", findings);
+    tabs.addChangeListener(e -> updateAbout());
+    return tabs;
+  }
+
+  private JComponent footer(int gap) {
+    comment.setName("reviewComment");
+    comment.setLineWrap(true);
+    comment.setWrapStyleWord(true);
+    comment.setFont(StudioTheme.font("ui-body"));
+    comment.getAccessibleContext().setAccessibleName("Comments to send back");
+    about.setName("reviewAbout");
+
+    var accept =
+        actionButton(ACCEPT, Buttons.primary("Accept", Buttons.Height.COMPACT), "reviewAccept");
+    var sendBack =
+        actionButton(
+            SEND_BACK, Buttons.secondary("Send back", Buttons.Height.COMPACT), "reviewSendBack");
+    var reject =
+        actionButton(REJECT, Buttons.quiet("Reject", Buttons.Height.COMPACT), "reviewReject");
+    var buttonRow = Ui.row(StudioTheme.px("space-4"), accept, reject);
+
+    var footer = decisionFooter;
+    ((BorderLayout) footer.getLayout()).setVgap(gap);
+    footer.setOpaque(false);
+    var label = new StudioPanel(new BorderLayout(gap, 0));
+    label.setOpaque(false);
+    label.add(Ui.small("Comments for the agent", "text-primary"), BorderLayout.WEST);
+    label.add(about, BorderLayout.CENTER);
+    footer.add(commentBox, BorderLayout.CENTER);
+    commentBox.setOpaque(false);
+    commentBox.setName("reviewAgentControls");
+    ((BorderLayout) commentBox.getLayout()).setVgap(gap);
+    commentBox.add(label, BorderLayout.NORTH);
+    commentBox.add(new JScrollPane(comment), BorderLayout.CENTER);
+    commentBox.add(Ui.row(StudioTheme.px("space-4"), sendBack), BorderLayout.SOUTH);
+    footer.add(buttonRow, BorderLayout.SOUTH);
+    return footer;
+  }
+
+  private JButton actionButton(String id, JButton button, String name) {
+    button.setName(name);
+    button.addActionListener(e -> context.run(id));
+    buttons.put(id, button);
+    return button;
+  }
+
+  private void prepareChoice(JToggleButton button, Jobs.PreviewSide side, String name) {
+    button.setName(name);
+    button.putClientProperty("studio.actionId", ProposalController.TOGGLE_PREVIEW);
+    button.addActionListener(e -> {
+      if (solveSide != side) context.run(ProposalController.TOGGLE_PREVIEW);
+    });
+  }
+
+  void previewSide(Jobs.PreviewSide side) {
+    solveSide = side;
+    (side == Jobs.PreviewSide.BEFORE ? previewBefore : previewProposed).setSelected(true);
+  }
+
+  void clearSolvePreview() {
+    solveSide = null;
+    previewChoice.setVisible(false);
+    solveSummary.setVisible(false);
+  }
+
+  // ---- what the pane shows ----
+
+  /// There are no changes waiting for a decision.
+  void showNone(boolean checkpoint) {
+    emptyNextAction = checkpoint ? ProposalController.REVIEW : ProposalController.SAVE_CHECKPOINT;
+    emptyNext.setText(checkpoint ? "Review changes" : "Save checkpoint");
+    emptyNext.setActionCommand(emptyNextAction);
+    review = null;
+    agentReview = false;
+    proposalFiles.clear();
+    clearComment();
+    cards.show(content, NONE_CARD);
+    refreshActions();
+  }
+
+  void showAcceptedSolve(Proposal.AcceptedSolve solve) {
+    showNone(false);
+    acceptedAt.setText(solve.element() + " · Accepted " + Dates.format(solve.time()));
+    cards.show(content, "acceptedSolve");
+  }
+
+  private static JLabel sourceTitle(String text) {
+    var title = Ui.title("");
+    title.putClientProperty("html.disable", true);
+    title.setText(text);
+    return title;
+  }
+
+  /// Review uses the files the solve will save, not the unchanged design text.
+  void showStore(
+      Source source,
+      JobReport report,
+      SolverOffer offer,
+      List<FileSummary> summaries,
+      Jobs.Preview preview,
+      boolean previewFailed) {
+    showingSet = false;
+    review = null;
+    agentReview = false;
+    proposalFiles.clear();
+    storeReview.removeAll();
+    clearSolvePreview();
+    if (preview != null) {
+      previewChoice.setVisible(true);
+      previewSide(Jobs.PreviewSide.PROPOSED);
+      String result = preview.summary();
+      solveSummary.setText(result);
+      solveSummary.setToolTipText(result);
+      solveSummary.getAccessibleContext().setAccessibleName(result);
+      solveSummary.setVisible(!result.isBlank());
+    }
+    var title = sourceTitle(source.title());
+    if (solveSummary.isVisible()) {
+      title.setFont(StudioTheme.font("ui-small"));
+      StudioTheme.fg(title, "text-secondary");
+    }
+    var intro =
+        Ui.column(
+            StudioTheme.px("space-6"),
+            solveSummary,
+            title,
+            Ui.small(source.extension(), "text-secondary"));
+    var previewNotice =
+        previewFailed
+            ? Prose.small(
+                "The extension couldn’t show the proposed preview. You can still review the"
+                    + " files.",
+                "text-secondary")
+            : null;
+    var sections =
+        Ui.column(
+            PaneContent.inset(),
+            intro,
+            previewChoice,
+            previewNotice == null ? Box.createVerticalStrut(0) : previewNotice,
+            new JobReportPanel(report),
+            solveFiles(source, offer.store(), summaries));
+    var scroll = new JScrollPane(new SolvePage(sections));
+    scroll.setBorder(null);
+    scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    storeReview.add(scroll, BorderLayout.CENTER);
+    storeReview.add(solveFooter(), BorderLayout.SOUTH);
+    outOfDate.removeAll();
+    outOfDate.setVisible(false);
+    storeReview.add(outOfDate, BorderLayout.NORTH);
+    cards.show(content, "solverStore");
+    refreshActions();
+  }
+
+  /// One proposal of a review set, as Review lists it.
+  record SetEntry(
+      String element, Source source, JobReport report, Path store, List<FileSummary> files) {}
+
+  /// Shows the proposals of one `ae solve --stale` run as one Review, in the order they were
+  /// solved. Each was solved against the proposals before it, so Accept and Reject decide them all
+  /// together; there is no control for one alone.
+  void showStoreSet(List<SetEntry> entries) {
+    review = null;
+    agentReview = false;
+    proposalFiles.clear();
+    storeReview.removeAll();
+    clearSolvePreview();
+    showingSet = true;
+    int count = entries.size();
+    var title = sourceTitle(count == 1 ? "Solve of 1 element" : "Solves of " + count + " elements");
+    title.setName("reviewSetTitle");
+    var note =
+        Prose.small(
+            count == 1
+                ? "Solved because it was out of date. Accept or reject it."
+                : "Solved in this order, each from the proposals before it, so they are accepted"
+                    + " or rejected together.",
+            "text-secondary");
+    note.setName("reviewSetNote");
+    var rows = new ArrayList<java.awt.Component>();
+    rows.add(Ui.column(StudioTheme.px("space-6"), title, note));
+    for (int i = 0; i < count; i++) {
+      var entry = entries.get(i);
+      var heading = sourceTitle((i + 1) + ". " + entry.element());
+      heading.setName("reviewSetElement");
+      rows.add(
+          Ui.column(
+              StudioTheme.px("space-6"),
+              heading,
+              Ui.small(entry.source().extension(), "text-secondary"),
+              new JobReportPanel(entry.report()),
+              solveFiles(entry.source(), entry.store(), entry.files())));
+    }
+    var sections = Ui.column(PaneContent.inset(), rows.toArray(java.awt.Component[]::new));
+    var scroll = new JScrollPane(new SolvePage(sections));
+    scroll.setBorder(null);
+    scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    storeReview.add(scroll, BorderLayout.CENTER);
+    storeReview.add(solveFooter(), BorderLayout.SOUTH);
+    outOfDate.removeAll();
+    outOfDate.setVisible(false);
+    storeReview.add(outOfDate, BorderLayout.NORTH);
+    cards.show(content, "solverStore");
+    refreshActions();
+  }
+
+  /// Says at the top of a solve Review that the design changed after the solve it shows, which can
+  /// no longer be accepted, and offers Solve to make a new one in its place.
+  void solveOutOfDate(String text) {
+    if (outOfDate.isVisible()) return;
+    var banner = Banner.inline(Banner.Kind.WARN, text, null, solveAgain);
+    banner.setName("reviewSolveOutOfDate");
+    outOfDate.add(banner, BorderLayout.CENTER);
+    outOfDate.add(solveAgainReason, BorderLayout.SOUTH);
+    outOfDate.setVisible(true);
+    storeReview.revalidate();
+    storeReview.repaint();
+    refreshActions();
+  }
+
+  void solveAcceptanceButton(String action, String label) {
+    acceptStore.setText(label);
+    acceptStore.setActionCommand(action);
+    acceptStore.putClientProperty("studio.actionId", action);
+    boolean cancel = action.equals(ProposalController.CANCEL_ACCEPT);
+    solveDecisionNotice.setText(cancel ? EditorPanel.SOLVE_ADMISSION_WAIT : SOLVE_SAFETY);
+    if (cancel) {
+      getInputMap(WHEN_FOCUSED).put(ESCAPE, action);
+      getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(ESCAPE, action);
+    } else {
+      getInputMap(WHEN_FOCUSED).remove(ESCAPE);
+      getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).remove(ESCAPE);
+    }
+  }
+
+  private JComponent solveFooter() {
+    var buttons = Ui.row(StudioTheme.px("space-4"), acceptStore, declineStore);
+    acceptBlocked.setName("reviewSetAcceptBlocked");
+    acceptBlocked.setVisible(false);
+    return PaneContent.fill(
+        Ui.column(StudioTheme.px("space-6"), solveDecisionNotice, acceptBlocked, buttons));
+  }
+
+  private static JPanel solveFiles(Source source, Path store, List<FileSummary> files) {
+    var grid = new StudioPanel(new GridBagLayout());
+    grid.setOpaque(false);
+    var c = new GridBagConstraints();
+    c.gridy = 0;
+    c.anchor = GridBagConstraints.LINE_START;
+    c.fill = GridBagConstraints.HORIZONTAL;
+    c.gridx = 0;
+    c.gridwidth = GridBagConstraints.REMAINDER;
+    c.weightx = 1;
+    var heading = Ui.title("Accepting saves these files");
+    int belowHeading = StudioTheme.px("space-6");
+    heading.setBorder(Ui.pad(0, 0, belowHeading, 0));
+    grid.add(heading, c);
+    c.gridy++;
+    boolean inStore = false;
+    int gap = StudioTheme.px("space-8");
+    for (var file : files) {
+      var path = file.path();
+      if (store != null && path.startsWith(store)) {
+        if (!inStore) {
+          var caption =
+              Prose.small("Kept by " + source.extension() + " in " + store, "text-secondary");
+          caption.setBorder(Ui.pad(gap, 0, StudioTheme.px("space-4"), 0));
+          c.gridx = 0;
+          c.gridwidth = GridBagConstraints.REMAINDER;
+          grid.add(caption, c);
+          c.gridy++;
+          inStore = true;
+        }
+        path = store.relativize(path);
+      }
+      c.gridwidth = 1;
+      c.gridx = 0;
+      c.weightx = 1;
+      var name = Prose.mono(path.toString(), "text-primary");
+      name.setName("solveFilePath");
+      name.setToolTipText(file.path().toString());
+      name.getAccessibleContext().setAccessibleName(file.path().toString());
+      grid.add(name, c);
+      var change =
+          file.size() == null
+              ? "Missing"
+              : file.previousSize() == null
+                  ? "New"
+                  : file.change().equals("Unchanged") ? "Unchanged" : "Replaces existing file";
+      var status = Ui.small(change, "text-secondary");
+      status.setName("solveFileStatus");
+      status.setHorizontalAlignment(JLabel.TRAILING);
+      status.setBorder(Ui.pad(0, gap, 0, 0));
+      if (file.size() == null) status.setToolTipText("The proposed file is missing. Solve again.");
+      c.gridx++;
+      c.weightx = 0;
+      grid.add(status, c);
+      c.gridy++;
+      var before = file.previousSize() == null ? null : "Before " + fileSize(file.previousSize());
+      var proposed = file.size() == null ? null : "Proposed " + fileSize(file.size());
+      if (before != null || proposed != null) {
+        var details =
+            before == null ? proposed : proposed == null ? before : before + " · " + proposed;
+        var sizes = Ui.small(details, "text-secondary");
+        sizes.setName("solveFileSizes");
+        sizes.setBorder(Ui.pad(0, 0, StudioTheme.px("space-4"), 0));
+        c.gridx = 0;
+        c.gridwidth = GridBagConstraints.REMAINDER;
+        c.weightx = 1;
+        grid.add(sizes, c);
+        c.gridy++;
+      }
+    }
+    return grid;
+  }
+
+  private static String fileSize(long bytes) {
+    if (bytes < 1_000) return bytes + " B";
+    if (bytes < 1_000_000) return "%.1f KB".formatted(bytes / 1_000.0);
+    if (bytes < 1_000_000_000) return "%.1f MB".formatted(bytes / 1_000_000.0);
+    return "%.1f GB".formatted(bytes / 1_000_000_000.0);
+  }
+
+  /// The most the changes listed by address take before they scroll, so the tree under them stays
+  /// in view.
+  private static final class CappedScroll extends JScrollPane {
+    private static final int MOST_ROWS = 6;
+
+    CappedScroll(JComponent view) {
+      super(view, VERTICAL_SCROLLBAR_AS_NEEDED, HORIZONTAL_SCROLLBAR_NEVER);
+      setBorder(Ui.line(0, 0, 1, 0));
+      setOpaque(false);
+      getViewport().setOpaque(false);
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      var size = super.getPreferredSize();
+      int most = MOST_ROWS * 2 * ListRows.height();
+      var wanted = getViewport().getView().getPreferredSize().height;
+      return new Dimension(size.width, Math.min(wanted, most));
+    }
+  }
+
+  private static final class SolvePage extends StudioPanel implements Scrollable {
+    SolvePage(JComponent sections) {
+      super(new BorderLayout());
+      setOpaque(false);
+      add(PaneContent.top(sections), BorderLayout.NORTH);
+    }
+
+    public Dimension getPreferredScrollableViewportSize() {
+      return getPreferredSize();
+    }
+
+    public boolean getScrollableTracksViewportWidth() {
+      return true;
+    }
+
+    public boolean getScrollableTracksViewportHeight() {
+      return false;
+    }
+
+    public int getScrollableUnitIncrement(Rectangle bounds, int orientation, int direction) {
+      return ListRows.height();
+    }
+
+    public int getScrollableBlockIncrement(Rectangle bounds, int orientation, int direction) {
+      return Math.max(ListRows.height(), bounds.height - ListRows.height());
+    }
+  }
+
+  /// Keeps the reviewer's selection, tab and comment on refresh.
+  void showReview(Review next, Source source) {
+    boolean sameReview =
+        review != null
+            && !agentReview
+            && review.checkpoint() == next.checkpoint()
+            && source.equals(reviewSource);
+    boolean sameFiles = sameReview && review.files().equals(next.files());
+    agentReview = false;
+    reviewSource = source;
+    proposalFiles.clear();
+    reviewTitle.setText(source.title());
+    extension.setText(source.extension());
+    extension.setVisible(!source.extension().isEmpty());
+    commentBox.setVisible(source == Source.AGENT);
+    if (source == Source.AGENT) decisionFooter.add(commentBox, BorderLayout.CENTER);
+    boolean checkpoint = source == Source.CHECKPOINT;
+    boolean agent = source == Source.AGENT;
+    buttons.get(ACCEPT).setText(checkpoint || agent ? "Keep changes" : "Accept");
+    boolean restores = !next.files().isEmpty();
+    buttons
+        .get(REJECT)
+        .setText(
+            (checkpoint ? "Restore checkpoint" : agent ? "Undo changes" : "Reject")
+                + (restores ? "…" : ""));
+    var selectedFile = fileList.getSelectedValue();
+    var selectedPath = !sameReview || selectedFile == null ? null : selectedFile.path();
+    quiet = true;
+    try {
+      review = next;
+      checkpointLabel.setText(
+          "Checkpoint "
+              + next.checkpoint()
+              + " · Saved "
+              + org.assemblyengine.studio.ui.Dates.format(next.created()));
+      summary.setText(summaryText(next));
+      checkpointLabel.setToolTipText(checkpointLabel.getText());
+      designNote.setText(next.designNote());
+      designNote.setVisible(!next.designNote().isEmpty());
+      if (next.design().isPresent()) changes.setChanges(next.design().get());
+      else changes.showMessage("Not compared", next.designNote());
+      reviewFiles.setVisible(
+          next.design().isEmpty()
+              || next.design().get().outcome()
+                  != org.assemblyengine.studio.review.DesignChanges.Outcome.COMPARED);
+      engineSettings.setVisible(next.after().isEmpty());
+      comparisonActions.setVisible(reviewFiles.isVisible() || engineSettings.isVisible());
+
+      if (!sameFiles) {
+        if (!sameReview) displayedFile = null;
+        fileModel.clear();
+        for (var file : next.files()) fileModel.addElement(file);
+      }
+      fileScroll.setVisible(!next.files().isEmpty());
+      fileScroll.setPreferredSize(
+          new Dimension(0, ListRows.height() * Math.min(next.files().size(), FILE_ROWS) + 1));
+      tabs.setTitleAt(1, next.files().isEmpty() ? "Files" : "Files " + next.files().size());
+      if (!sameFiles) {
+        if (selectedPath != null) selectFile(selectedPath);
+        if (fileList.isSelectionEmpty() && !next.files().isEmpty()) fileList.setSelectedIndex(0);
+        showDiff(fileList.getSelectedValue());
+      }
+
+      viewButtons.get(ReviewView.BEFORE).setEnabled(next.before().isPresent());
+      viewButtons
+          .get(ReviewView.BEFORE)
+          .setToolTipText(next.before().isPresent() ? null : "The checkpoint has no cells.");
+      viewButtons.get(ReviewView.AFTER).setEnabled(next.after().isPresent());
+      viewButtons
+          .get(ReviewView.AFTER)
+          .setToolTipText(
+              next.after().isPresent() ? null : "The engine has not provided cells yet.");
+      if (!viewButtons.get(view).isEnabled()) view = ReviewView.CHANGES;
+      viewButtons.get(view).setSelected(true);
+    } finally {
+      quiet = false;
+    }
+    cards.show(content, REVIEW_CARD);
+    updateAbout();
+    refreshActions();
+  }
+
+  private static String summaryText(Review review) {
+    var counts = new EnumMap<FileChange.Kind, Integer>(FileChange.Kind.class);
+    for (var file : review.files()) counts.merge(file.kind(), 1, Integer::sum);
+    var parts = new ArrayList<String>();
+    if (counts.containsKey(FileChange.Kind.CHANGED))
+      parts.add(counts.get(FileChange.Kind.CHANGED) + " changed");
+    if (counts.containsKey(FileChange.Kind.ADDED))
+      parts.add(counts.get(FileChange.Kind.ADDED) + " added");
+    if (counts.containsKey(FileChange.Kind.DELETED))
+      parts.add(counts.get(FileChange.Kind.DELETED) + " deleted");
+    var files =
+        review.files().isEmpty()
+            ? "No design file has changed"
+            : review.files().size()
+                + (review.files().size() == 1 ? " file" : " files")
+                + ": "
+                + String.join(", ", parts);
+    return files + ".";
+  }
+
+  /// Lists the changes by address on the screen that shows: the agent's, or the Changes tab.
+  void setAddresses(List<AddressChanges.Change> changes) {
+    if (showingAgent()) proposalFiles.setAddresses(changes);
+    else {
+      changeAddresses.setChanges(changes);
+      addressScroll.setVisible(!changes.isEmpty());
+      addressScroll.revalidate();
+    }
+  }
+
+  /// The list of changes by address that is showing, for tests and for the owner's selection.
+  AddressList addresses() {
+    return showingAgent() ? proposalFiles.addresses() : changeAddresses;
+  }
+
+  /// Shows the current findings of the changed files, which the reviewer reads next to the changes.
+  void setFindings(List<Finding> findings) {
+    findingModel.clear();
+    for (var finding : findings) findingModel.addElement(finding);
+    findingCards.show(this.findings, findings.isEmpty() ? "empty" : "list");
+    // A pending solve is listed but is not a finding, so the tab does not count it.
+    long counted =
+        findings.stream()
+            .filter(finding ->
+                !org.assemblyengine.studio.findings.Findings.NEEDS_SOLVE.equals(finding.severity()))
+            .count();
+    tabs.setTitleAt(2, counted == 0 ? "Findings" : "Findings " + counted);
+  }
+
+  private void showSelectedFinding(Finding finding) {
+    findingSelection.removeAll();
+    findingSelection.setVisible(finding != null);
+    if (finding != null) {
+      var go = Buttons.secondary("Open finding", Buttons.Height.COMPACT);
+      go.setActionCommand("finding.go-to-source");
+      go.addActionListener(event -> host.findingActivated(finding));
+      var detail = ProblemDetails.disclosure("reviewFindingDetails", FindingCopy.details(finding));
+      findingSelection.add(Ui.column(StudioTheme.px("space-4"), Ui.row(0, go), detail));
+    }
+    findingSelection.revalidate();
+    findingSelection.repaint();
+  }
+
+  private void showDiff(Review.FileDiff file) {
+    if (file != null && Objects.equals(displayedFile, file)) return;
+    displayedFile = file;
+    diffHolder.removeAll();
+    diff = null;
+    if (file == null) {
+      boolean unchanged = review != null && review.files().isEmpty();
+      diffHolder.add(
+          new EmptyState(
+              "design-file",
+              Ui.heading(unchanged ? "No files changed" : "No file selected"),
+              Ui.small(
+                  unchanged
+                      ? "No files changed since the checkpoint."
+                      : "Select a file to see its changes.",
+                  "text-secondary"),
+              null),
+          BorderLayout.CENTER);
+    } else if (!file.text()) {
+      var note =
+          new JTextArea(
+              file.path()
+                  + switch (file.kind()) {
+                    case ADDED -> " was added.";
+                    case DELETED -> " was deleted.";
+                    case CHANGED -> " changed.";
+                  }
+                  + " This file isn’t text, so Studio can’t show a line-by-line comparison.");
+      note.setName("reviewNoDiff");
+      describe(note);
+      note.setBorder(Ui.pad(StudioTheme.px("space-6"), 0, 0, 0));
+      diffHolder.add(note, BorderLayout.CENTER);
+    } else {
+      diff = new DiffView(file.path(), file.before(), file.after());
+      diff.setName("reviewDiff");
+      diffHolder.add(diff, BorderLayout.CENTER);
+    }
+    diffHolder.revalidate();
+    diffHolder.repaint();
+  }
+
+  private void activateFile() {
+    var file = fileList.getSelectedValue();
+    if (file != null) host.fileActivated(file, firstChangedLine(file));
+  }
+
+  /// The 1-based line of the file as it is now where its first change is, so the editor opens on
+  /// it. A deleted file, or one with no change, gives line 1.
+  static int firstChangedLine(Review.FileDiff file) {
+    if (!file.text() || file.after() == null) return 1;
+    var rows = TextDiff.of(file.before() == null ? "" : file.before(), file.after()).rows();
+    for (int i = 0; i < rows.size(); i++) {
+      if (rows.get(i).kind() == TextDiff.Kind.CONTEXT) continue;
+      // A removed line has no number now, so the next line that has one stands in for it.
+      for (int j = i; j < rows.size(); j++)
+        if (rows.get(j).afterNumber() > 0) return rows.get(j).afterNumber();
+      return Math.max(1, rows.get(Math.max(0, i - 1)).afterNumber());
+    }
+    return 1;
+  }
+
+  // ---- selection and comments ----
+
+  /// Selects the row of an element, as a click in the 3D view does, without telling the host.
+  void selectElementQuietly(String element) {
+    quiet = true;
+    try {
+      changes.select(element);
+    } finally {
+      quiet = false;
+    }
+    updateAbout();
+  }
+
+  /// Selects the row of cells, as a click in the 3D view does, without telling the host.
+  void selectCellsQuietly(
+      String element, org.assemblyengine.studio.review.DesignChanges.CellChange cells) {
+    quiet = true;
+    try {
+      changes.select(element, cells);
+    } finally {
+      quiet = false;
+    }
+    updateAbout();
+  }
+
+  /// Selects the file at `path` in the file list. Nothing happens when it is not listed.
+  void selectFile(String path) {
+    for (int i = 0; i < fileModel.size(); i++)
+      if (fileModel.get(i).path().equals(path)) {
+        fileList.setSelectedIndex(i);
+        fileList.ensureIndexIsVisible(i);
+        return;
+      }
+  }
+
+  /// Shows the Changes tab, as a click on a change in the 3D view needs.
+  void showChangesTab() {
+    tabs.setSelectedIndex(0);
+  }
+
+  private Optional<ChangeTree.Target> aboutChange() {
+    return tabs.getSelectedIndex() == 0 ? changes.selected() : Optional.empty();
+  }
+
+  private Optional<Review.FileDiff> aboutFile() {
+    return tabs.getSelectedIndex() == 1
+        ? Optional.ofNullable(fileList.getSelectedValue())
+        : Optional.empty();
+  }
+
+  void updateAbout() {
+    var text =
+        showingAgent()
+            ? Optional.ofNullable(proposalFiles.selectedFile())
+                .map(file -> "About " + file.path())
+                .orElse("About the whole proposal")
+            : aboutChange()
+                .map(target -> "About element " + target.element())
+                .or(() -> aboutFile().map(file -> "About " + file.path()))
+                .orElse("About the whole proposal");
+    about.setText(text);
+    about.setToolTipText(text);
+  }
+
+  /// The comment the reviewer wrote, about what is selected in the tab that is showing, or empty
+  /// when the box holds no text.
+  Optional<Proposal.Comment> comment() {
+    var text = comment.getText().strip();
+    if (text.isEmpty()) return Optional.empty();
+    var element =
+        showingAgent() ? Optional.<String>empty() : aboutChange().map(ChangeTree.Target::element);
+    var file = showingAgent() ? Optional.ofNullable(proposalFiles.selectedFile()) : aboutFile();
+    return Optional.of(
+        new Proposal.Comment(
+            element,
+            file.map(Review.FileDiff::path),
+            file.filter(f -> f.text() && f.after() != null).map(ReviewPane::firstChangedLine),
+            text));
+  }
+
+  /// Empties the comment box, after its text was sent.
+  void clearComment() {
+    comment.setText("");
+  }
+
+  /// Puts the comment box in the reviewer's hands, for the Send back action.
+  void focusComment() {
+    comment.requestFocusInWindow();
+  }
+
+  /// Brings every button in line with whether its action is available now, saying why in the
+  /// tooltip when it is not.
+  void refreshActions() {
+    var emptyReason = context.unavailableReason(emptyNextAction);
+    emptyNext.setVisible(emptyReason == null);
+    emptyNext.setEnabled(emptyReason == null);
+    if (showingAgent() && resumeBar.isVisible()) {
+      var reason = context.unavailableReason(REVIEW_FILES);
+      resumeComparison.setEnabled(reason == null);
+      resumeComparison.setToolTipText(reason);
+      resumeComparison.getAccessibleContext().setAccessibleDescription(reason);
+    }
+    if (storeReview.isVisible()) {
+      var why = context.unavailableReason(acceptStore.getActionCommand());
+      acceptStore.setEnabled(why == null);
+      acceptStore.setToolTipText(why);
+      var notice = showingSet ? host.setAcceptNotice() : null;
+      acceptBlocked.setText(notice == null ? "" : notice);
+      acceptBlocked.setVisible(notice != null);
+      why = context.unavailableReason(REJECT);
+      declineStore.setEnabled(why == null);
+      declineStore.setToolTipText(why);
+      why = context.unavailableReason(ProposalController.TOGGLE_PREVIEW);
+      previewBefore.setEnabled(solveSide != null && why == null);
+      previewProposed.setEnabled(solveSide != null && why == null);
+      previewBefore.setToolTipText(why);
+      previewProposed.setToolTipText(why);
+    }
+    if (outOfDate.isVisible()) {
+      var id = host.solveAction();
+      var why = id == null ? host.solveUnavailableReason() : context.unavailableReason(id);
+      solveAgain.putClientProperty("studio.actionId", id);
+      solveAgain.setEnabled(why == null);
+      solveAgain.setToolTipText(why);
+      solveAgain.getAccessibleContext().setAccessibleDescription(why);
+      solveAgainReason.setText(why == null ? "" : why);
+      solveAgainReason.setVisible(why != null);
+    }
+    if (showingAgent()) proposalFiles.refreshActions();
+    for (var entry : buttons.entrySet()) {
+      var reason = context.unavailableReason(entry.getKey());
+      var button = entry.getValue();
+      button.setEnabled(reason == null);
+      button.setToolTipText(
+          button == refreshButton ? (reason == null ? "Refresh" : "Refresh. " + reason) : reason);
+      button.getAccessibleContext().setAccessibleDescription(reason);
+    }
+  }
+
+  /// The 3D view the reviewer chose.
+  ReviewView view() {
+    return view;
+  }
+
+  /// Chooses what the 3D view shows, as the buttons do, and tells the host.
+  void chooseView(ReviewView next) {
+    var button = viewButtons.get(next);
+    if (button == null || !button.isEnabled()) return;
+    view = next;
+    quiet = true;
+    try {
+      button.setSelected(true);
+    } finally {
+      quiet = false;
+    }
+    host.viewChosen(next);
+  }
+
+  // ---- for tests and the owner ----
+
+  /// The review being shown, or null when none is.
+  Review review() {
+    return review;
+  }
+
+  ChangeTree changeTree() {
+    return changes;
+  }
+
+  JList<Review.FileDiff> fileList() {
+    return fileList;
+  }
+
+  JList<Finding> findingList() {
+    return findingList;
+  }
+
+  /// The diff of the selected file, or null when the file has none to show.
+  DiffView diffView() {
+    return diff;
+  }
+
+  JTextArea commentArea() {
+    return comment;
+  }
+
+  JTabbedPane tabs() {
+    return tabs;
+  }
+
+  JButton button(String actionId) {
+    return buttons.get(actionId);
+  }
+
+  // ---- renderers ----
+
+  private static Icon fileIcon(String token) {
+    return Icons.get("design-file", StudioTheme.px("icon-md"), token);
+  }
+
+  private ListRows.Cell fileRow(Review.FileDiff file) {
+    var detail =
+        switch (file.kind()) {
+          case ADDED -> "Added";
+          case DELETED -> "Deleted";
+          case CHANGED -> "Changed";
+        };
+    return new ListRows.Cell(
+        file.path(), detail, fileIcons.get(file.kind()), false, file.path() + " · " + detail);
+  }
+
+  /// Keeps a finding's message separate from its code and location, even in the narrow pane.
+  private static final class FindingRenderer extends StudioPanel
+      implements ListCellRenderer<Finding> {
+    private final JLabel facts = Ui.small("", "text-secondary");
+    private final JLabel message = Ui.label("", "text-primary");
+    private final Map<String, Icon> icons = new java.util.HashMap<>();
+    private boolean selected;
+    private boolean focused;
+
+    FindingRenderer() {
+      super(new GridLayout(2, 1));
+      int inset = StudioTheme.px("space-4") + StudioTheme.px("space-8");
+      setBorder(Ui.pad(0, inset, 0, inset));
+      setOpaque(false);
+      facts.setFont(StudioTheme.font("code-small"));
+      facts.setIconTextGap(StudioTheme.px("space-6"));
+      message.setBorder(Ui.pad(0, StudioTheme.px("icon-md") + StudioTheme.px("space-6"), 0, 0));
+      add(facts);
+      add(message);
+    }
+
+    @Override
+    public Component getListCellRendererComponent(
+        JList<? extends Finding> list,
+        Finding finding,
+        int index,
+        boolean selected,
+        boolean focus) {
+      this.selected = selected;
+      focused = focus || list.hasFocus();
+      var location = finding.place();
+      facts.setText(location);
+      var token = SeverityStyle.textToken(finding);
+      var icon = icons.get(token);
+      if (icon == null) {
+        icon = Icons.get(SeverityStyle.iconName(finding), StudioTheme.px("icon-md"), token);
+        icons.put(token, icon);
+      }
+      facts.setIcon(icon);
+      var title = FindingCopy.title(finding);
+      message.setText(title);
+      var description = title + " · " + location;
+      setToolTipText(description);
+      getAccessibleContext().setAccessibleName(description);
+      return this;
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      super.paintComponent(graphics);
+      if (selected) ListRows.paintSelection(graphics, getWidth(), getHeight(), focused);
+    }
+
+    @Override
+    protected void paintChildren(Graphics graphics) {
+      doLayout();
+      super.paintChildren(graphics);
+    }
+  }
+}

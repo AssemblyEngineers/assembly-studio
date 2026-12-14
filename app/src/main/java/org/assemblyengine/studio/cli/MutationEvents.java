@@ -1,0 +1,285 @@
+package org.assemblyengine.studio.cli;
+
+import static org.assemblyengine.studio.cli.EventFields.bad;
+import static org.assemblyengine.studio.cli.EventFields.integer;
+import static org.assemblyengine.studio.cli.EventFields.keys;
+import static org.assemblyengine.studio.cli.EventFields.object;
+import static org.assemblyengine.studio.cli.EventFields.string;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.OptionalInt;
+import java.util.Set;
+import org.assemblyengine.studio.contracts.EngineFinding;
+import org.assemblyengine.studio.json.Json;
+
+/** Parses reported mutation events without asserting artifact integrity or world state. */
+public final class MutationEvents {
+  private MutationEvents() {}
+
+  public enum Status {
+    COMPLETE_SUCCESS,
+    REFUSED,
+    FAULT,
+    INCOMPLETE
+  }
+
+  public record Stage(
+      long stage, String receiptId, String path, String planId, String rollsBack, long cells) {}
+
+  public record Terminal(
+      String event,
+      String receiptId,
+      String path,
+      String planId,
+      String rollsBack,
+      Long cells,
+      List<EngineFinding> findings,
+      String faultKind,
+      String faultDetail,
+      String faultMessage) {
+    public Terminal {
+      findings = List.copyOf(findings);
+    }
+  }
+
+  public record Evidence(
+      Status status, List<Stage> reportedStages, Terminal reportedTerminal, String reason) {
+    public Evidence {
+      reportedStages = List.copyOf(reportedStages);
+    }
+  }
+
+  public static Evidence parse(
+      String stdout,
+      OptionalInt exit,
+      MutationReview.Mode mode,
+      String inputFullId,
+      String server,
+      boolean captureComplete) {
+    var stream = new Report(mode, inputFullId);
+    try {
+      if (mode == null
+          || exit == null
+          || server == null
+          || !server.matches("[a-z][a-z0-9_-]{0,63}")) throw bad("invalid request");
+      if (stdout == null) throw bad("stream unavailable");
+      if (stdout.length() > MAX_CAPTURE) {
+        stdout = stdout.substring(0, MAX_CAPTURE);
+        captureComplete = false;
+      }
+      stream.read(stdout, server);
+      if (!captureComplete || exit.isEmpty()) throw bad("incomplete capture");
+      return stream.complete(exit.getAsInt());
+    } catch (IllegalArgumentException invalid) {
+      return stream.incomplete();
+    }
+  }
+
+  private static final int MAX_CAPTURE = 1024 * 1024;
+
+  /// A malformed suffix makes the outcome unknown. Keep the validated prefix so recovery can still
+  /// show the receipts the process reported before it stopped.
+  private static final class Report {
+    private final MutationReview.Mode mode;
+    private final String inputFullId;
+    private final boolean apply;
+    private final List<Stage> stages = new ArrayList<>();
+    private final Set<String> receipts = new HashSet<>();
+    private final Set<String> originals = new HashSet<>();
+    private long sum;
+    private long previous;
+    private Terminal terminal;
+
+    Report(MutationReview.Mode mode, String inputFullId) {
+      this.mode = mode;
+      this.inputFullId = inputFullId;
+      apply = mode == MutationReview.Mode.APPLY;
+      previous = apply ? -1 : Long.MAX_VALUE;
+    }
+
+    void read(String stdout, String server) {
+      if (inputFullId == null || !inputFullId.matches(apply ? "p-[0-9a-f]{16}" : "r-[0-9]{12}"))
+        throw bad("invalid input identity");
+      // Leave any excess as one unterminated line, preserving the valid stages before it.
+      String[] lines = stdout.split("\n", 4098);
+      if (lines.length < 2) throw bad("invalid stream length");
+      start(object(Json.parse(lines[0])), server);
+      for (int i = 1; i < lines.length - 1; i++) {
+        if (lines[i].isEmpty()) throw bad("empty line");
+        if (terminal != null) throw bad("event after terminal");
+        accept(object(Json.parse(lines[i])));
+      }
+      if (!lines[lines.length - 1].isEmpty()) throw bad("truncated line");
+    }
+
+    private void start(Map<String, Object> start, String server) {
+      String idKey = apply ? "plan_id" : "receipt_id";
+      keys(start, Set.of("event", "command", "server", idKey), Set.of());
+      if (!"started".equals(string(start, "event"))
+          || !(apply ? "apply" : "rollback").equals(string(start, "command"))
+          || !server.equals(string(start, "server"))
+          || !inputFullId.equals(string(start, idKey))) throw bad("start mismatch");
+    }
+
+    private void accept(Map<String, Object> event) {
+      switch (string(event, "event")) {
+        case "stage_finished" -> stageFinished(event);
+        case "finished" -> terminal = finished(event);
+        case "refused" -> terminal = refused(event);
+        case "failed" -> terminal = failed(event);
+        default -> throw bad("unexpected event");
+      }
+    }
+
+    /// Apply reports increasing stage numbers. Staged rollback unwinds them in reverse.
+    private void stageFinished(Map<String, Object> event) {
+      if (mode == MutationReview.Mode.ROLLBACK) throw bad("unexpected stage");
+      keys(
+          event,
+          apply
+              ? Set.of("event", "stage", "receipt_id", "path", "plan_id", "cells")
+              : Set.of("event", "stage", "receipt_id", "path", "rolls_back", "cells"),
+          Set.of());
+      long stage = integer(event, "stage");
+      if (stage > Integer.MAX_VALUE) throw bad("stage out of range");
+      boolean ordered = apply ? stage > previous : stage < previous;
+      if (!ordered) throw bad("stage order");
+      String receipt = receipt(event, "receipt_id");
+      String path = path(event, receipt);
+      String plan = apply ? string(event, "plan_id") : null;
+      String original = apply ? null : receipt(event, "rolls_back");
+      if (apply && !inputFullId.equals(plan)) throw bad("stage plan mismatch");
+      if (!receipts.add(receipt) || (!apply && !originals.add(original)))
+        throw bad("duplicate receipt");
+      long cells = integer(event, "cells");
+      try {
+        sum = Math.addExact(sum, cells);
+      } catch (ArithmeticException e) {
+        throw bad("cell sum overflow");
+      }
+      stages.add(new Stage(stage, receipt, path, plan, original, cells));
+      previous = stage;
+    }
+
+    private Terminal finished(Map<String, Object> event) {
+      long cells = integer(event, "cells");
+      return switch (mode) {
+        case APPLY -> applied(event, cells);
+        case ROLLBACK -> rolledBack(event, cells);
+        case ROLLBACK_STAGED -> stagesRolledBack(event, cells);
+      };
+    }
+
+    private Terminal applied(Map<String, Object> event, long cells) {
+      String plan = string(event, "plan_id");
+      if (!inputFullId.equals(plan)) throw bad("terminal plan mismatch");
+      if (event.containsKey("receipt_id")) {
+        keys(event, Set.of("event", "plan_id", "receipt_id", "path", "cells"), Set.of());
+        if (!stages.isEmpty()) throw bad("individual terminal after stages");
+        String id = receipt(event, "receipt_id");
+        return new Terminal(
+            "finished", id, path(event, id), plan, null, cells, List.of(), null, null, null);
+      }
+      keys(event, Set.of("event", "plan_id", "cells"), Set.of());
+      if (sum != cells) throw bad("stage sum mismatch");
+      return new Terminal("finished", null, null, plan, null, cells, List.of(), null, null, null);
+    }
+
+    private Terminal rolledBack(Map<String, Object> event, long cells) {
+      keys(event, Set.of("event", "receipt_id", "rolls_back", "path", "cells"), Set.of());
+      String id = receipt(event, "receipt_id");
+      if (!inputFullId.equals(receipt(event, "rolls_back")))
+        throw bad("rollback identity mismatch");
+      return new Terminal(
+          "finished", id, path(event, id), null, inputFullId, cells, List.of(), null, null, null);
+    }
+
+    private Terminal stagesRolledBack(Map<String, Object> event, long cells) {
+      keys(event, Set.of("event", "rolls_back", "cells"), Set.of());
+      if (!inputFullId.equals(receipt(event, "rolls_back")) || sum != cells)
+        throw bad("rollback aggregate mismatch");
+      return new Terminal(
+          "finished", null, null, null, inputFullId, cells, List.of(), null, null, null);
+    }
+
+    Evidence complete(int exit) {
+      if (terminal == null) throw bad("missing terminal");
+      return switch (terminal.event()) {
+        case "finished" -> verifiedExit(exit, 0, Status.COMPLETE_SUCCESS);
+        case "refused" -> verifiedExit(exit, 1, Status.REFUSED);
+        case "failed" ->
+            verifiedExit(exit, terminal.faultKind().equals("engine") ? 3 : 4, Status.FAULT);
+        default -> throw bad("unexpected terminal");
+      };
+    }
+
+    private Evidence verifiedExit(int exit, int expected, Status status) {
+      if (exit != expected) throw bad("exit mismatch");
+      return new Evidence(
+          status,
+          stages,
+          terminal,
+          "These events describe what the engine reported, not the world's current state.");
+    }
+
+    Evidence incomplete() {
+      return new Evidence(
+          Status.INCOMPLETE,
+          stages,
+          terminal,
+          "Incomplete or invalid reported event stream; outcome is unknown.");
+    }
+  }
+
+  private static Terminal refused(Map<String, Object> event) {
+    keys(event, Set.of("event", "findings"), Set.of());
+    if (!(event.get("findings") instanceof List<?> findings) || findings.isEmpty())
+      throw bad("invalid findings");
+    var parsed = new ArrayList<EngineFinding>();
+    for (Object finding : findings) {
+      var value = object(finding);
+      keys(value, Set.of("code", "cause", "message"), Set.of("path", "line", "column", "name"));
+      parsed.add(EngineFinding.parse(value));
+    }
+    return new Terminal("refused", null, null, null, null, null, parsed, null, null, null);
+  }
+
+  private static Terminal failed(Map<String, Object> event) {
+    keys(event, Set.of("event", "fault"), Set.of());
+    var fault = object(event.get("fault"));
+    String faultKind = string(fault, "kind");
+    String detail =
+        switch (faultKind) {
+          case "engine" -> "invariant";
+          case "io" -> "path";
+          default -> throw bad("unknown fault");
+        };
+    keys(fault, Set.of("kind", "message", detail), Set.of());
+    return new Terminal(
+        "failed",
+        null,
+        null,
+        null,
+        null,
+        null,
+        List.of(),
+        faultKind,
+        string(fault, detail),
+        string(fault, "message"));
+  }
+
+  private static String receipt(Map<String, Object> event, String key) {
+    String id = string(event, key);
+    if (!id.matches("r-[0-9]{12}")) throw bad("invalid receipt");
+    return id;
+  }
+
+  private static String path(Map<String, Object> event, String receipt) {
+    String value = string(event, "path");
+    if (!value.equals("receipts/" + receipt)) throw bad("invalid receipt path");
+    return value;
+  }
+}

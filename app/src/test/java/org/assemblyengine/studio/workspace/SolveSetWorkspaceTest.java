@@ -1,0 +1,443 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.StaleSetSite;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.StaleSolveEvents;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/// Solving everything out of date in a window on a local site: the run's proposals open as one
+/// Review, and Accept or Reject decides them all together. The command's output is the Engine's,
+/// from its conformance cases or in their shape for this site.
+class SolveSetWorkspaceTest {
+  private static final List<String> CHAIN = List.of("trunk", "bridge", "cut");
+  private static final String SOLVE = "solve.out-of-date";
+
+  @TempDir Path temp;
+  private Path site;
+  private StaleSetSite set;
+  private WorkspaceView view;
+  private SessionOperations operations;
+  // What each run of the command answers, in turn.
+  private final ConcurrentLinkedQueue<StaleSolveEvents.Outcome> runs =
+      new ConcurrentLinkedQueue<>();
+
+  @BeforeEach
+  void open() throws Exception {
+    site = Files.createDirectories(temp.resolve("chain")).toRealPath();
+    set = StaleSetSite.create(site, CHAIN);
+    var preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
+    preferences.setSiteTrust(site, false);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var runs = new MutationRuns();
+      operations = new SessionOperations();
+      view =
+          new WorkspaceView(
+              DemoSite.openLocal(site),
+              path -> {},
+              nextTheme -> {},
+              null,
+              preferences,
+              runs,
+              new LocalCommandRuns(runs.ownership()),
+              operations,
+              LanguageStartup::forWorkspace,
+              WorkspaceEngine.none());
+      view.proposals().noticeForTest(text -> {});
+      view.proposals().confirmationForTest((plan, unsaved) -> true);
+      view.proposals().staleSolveForTest(invocation -> this.runs.remove());
+      view.proposals()
+          .setBindingsForTest(
+              element -> new JobClient.Binding("design.ae", element, Set.of("solved")));
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+    until("load the proposal", () -> ui(() -> view.proposals().proposal() != null));
+  }
+
+  @AfterEach
+  void close() throws Exception {
+    SwingUtilities.invokeAndWait(view::dispose);
+  }
+
+  private static StaleSolveEvents.Outcome recorded(String name, int exit) throws IOException {
+    try (InputStream in =
+        SolveSetWorkspaceTest.class.getResourceAsStream(
+            "/contracts/solve-stale/" + name + ".jsonl")) {
+      return StaleSolveEvents.parse(
+          new String(Objects.requireNonNull(in).readAllBytes(), StandardCharsets.UTF_8), exit);
+    }
+  }
+
+  private void solve(StaleSolveEvents.Outcome outcome) throws Exception {
+    runs.add(outcome);
+    runWhenAvailable(SOLVE);
+    until("finish the solve", () -> runs.isEmpty() && settled());
+  }
+
+  private boolean settled() throws Exception {
+    return ui(() -> !view.proposals().busy() && !operations.pending());
+  }
+
+  /// Every file of the site but the job directories, by content.
+  private Map<String, String> files() throws IOException {
+    var state = new TreeMap<String, String>();
+    try (var paths = Files.walk(site)) {
+      for (var p : paths.filter(Files::isRegularFile).toList()) {
+        var name = site.relativize(p).toString();
+        if (!name.startsWith(".ae/")) state.put(name, Files.readString(p));
+      }
+    }
+    return state;
+  }
+
+  // Plant: accepting the proposals one at a time, each with its own checkpoint, leaves trunk and
+  // bridge after one undo; dropping the chained store check refuses bridge.
+  @Test
+  void theSetOpensAsOneReviewAndIsAcceptedWhole() throws Exception {
+    var before = files();
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    assertEquals(List.of("1. trunk", "2. bridge", "3. cut"), paneLabels("reviewSetElement"));
+    assertEquals(before, files(), "a review writes nothing");
+    assertTrue(statusText().contains("3 solves are ready for review."), statusText());
+
+    runWhenAvailable("proposal.accept");
+    until("show Solve accepted", () -> statusText().contains("Solve accepted."));
+    until("settle", this::settled);
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    for (var element : CHAIN)
+      assertEquals("solved " + element, Files.readString(site.resolve(StaleSetSite.data(element))));
+    assertEquals("ground after cut", Files.readString(site.resolve(StaleSetSite.GROUND)));
+
+    // One undo restores every file the set saved.
+    // The files are read once the undo says it is done, and not while it runs: a restore writes
+    // each file beside its target and moves it, so a listing taken meanwhile can name a temporary
+    // file that is gone when it is read.
+    runWhenAvailable(ProposalController.UNDO_ACCEPT);
+    until("say the solve is undone", () -> statusText().contains("Solve undone."));
+    until("settle", this::settled);
+    assertEquals(before, files(), "and no temporary file of the restore is left");
+  }
+
+  // Plant: a cancel that only stops the command lets a set whose results are being matched to
+  // their elements open after Cancel said it was cancelling.
+  @Test
+  void cancelWhileResultsAreMatchedOpensNoSet() throws Exception {
+    var before = files();
+    var matching = new java.util.concurrent.CountDownLatch(1);
+    var release = new java.util.concurrent.CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .setBindingsForTest(element -> {
+              matching.countDown();
+              try {
+                release.await();
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              return new JobClient.Binding("design.ae", element, Set.of("solved"));
+            }));
+    runs.add(StaleSolveEvents.parse(set.stdout(), 0));
+    runWhenAvailable(SOLVE);
+    assertTrue(matching.await(20, java.util.concurrent.TimeUnit.SECONDS));
+    assertNull(reason("solve.cancel"), "Cancel is offered while results are matched");
+    SwingUtilities.invokeAndWait(() -> view.run("solve.cancel"));
+    assertTrue(statusText().contains("Cancelling the solve."), statusText());
+    release.countDown();
+    until(
+        "say the finished run was cancelled",
+        () ->
+            statusText()
+                .contains(
+                    "Solve cancelled. No files changed. The finished solves of trunk, bridge, cut"
+                        + " stay in .ae/jobs."));
+    until("settle", this::settled);
+    assertFalse(ui(() -> view.proposals().isOpen()), "no set opens");
+    assertEquals(List.of(), paneLabels("reviewSetElement"));
+    assertEquals(before, files());
+  }
+
+  // Plant: calling the jobs of a run that finished before the cancel came unfinished.
+  @Test
+  void cancelRacingAFinishedRunSaysTheJobsFinished() throws Exception {
+    var running = new java.util.concurrent.CountDownLatch(1);
+    var finish = new java.util.concurrent.CountDownLatch(1);
+    var outcome = StaleSolveEvents.parse(set.stdout(), 0);
+    SwingUtilities.invokeAndWait(() ->
+        view.proposals()
+            .staleSolveForTest(invocation -> {
+              running.countDown();
+              try {
+                finish.await();
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              // The command wrote its whole review set before the stop landed.
+              return outcome;
+            }));
+    runWhenAvailable(SOLVE);
+    assertTrue(running.await(20, java.util.concurrent.TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> view.run("solve.cancel"));
+    finish.countDown();
+    until("settle", () -> statusText().contains("Solve cancelled.") && settled());
+    assertTrue(
+        statusText()
+            .contains(
+                "Solve cancelled. No files changed. The finished solves of trunk, bridge, cut stay"
+                    + " in .ae/jobs."),
+        statusText());
+    assertFalse(statusText().contains("unfinished"), statusText());
+    assertFalse(ui(() -> view.proposals().isOpen()));
+  }
+
+  // Plant: a Reject that keeps the review set open, or writes the first proposal, fails this.
+  @Test
+  void rejectDecidesTheWholeSetAndWritesNothing() throws Exception {
+    var before = files();
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    runWhenAvailable("proposal.reject");
+    until("close the review", () -> !ui(() -> view.proposals().isOpen()));
+    assertEquals(before, files());
+    assertTrue(statusText().contains("Solves rejected. No files changed."), statusText());
+  }
+
+  // Plant: opening an empty Review for an empty set leaves a review open and blocks the next run.
+  @Test
+  void nothingOutOfDateOpensNoReviewAndASecondRunChangesNothing() throws Exception {
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    runWhenAvailable("proposal.accept");
+    until("show Solve accepted", () -> statusText().contains("Solve accepted."));
+    until("settle", this::settled);
+    var accepted = files();
+
+    // As the Engine's chain case answers a second run once its set is accepted (again.txt).
+    solve(recorded("nothing-pending", 0));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertTrue(statusText().contains("Nothing is out of date. No files changed."), statusText());
+    assertEquals(accepted, files());
+    assertNull(reason(SOLVE), "another run can start");
+  }
+
+  // Plant: showing the run's findings without the cycle's element names drops "a, b" and "d".
+  @Test
+  void aCycleOpensNoReviewAndNamesTheLoop() throws Exception {
+    var before = files();
+    solve(recorded("cycle", 1));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    var said = statusText();
+    assertTrue(said.contains("read each other’s results in a loop"), said);
+    assertTrue(said.contains("a, b; d"), said);
+    assertEquals(before, files());
+  }
+
+  // Plant: a Refused outcome that opens the jobs done before the stop as a Review fails isOpen.
+  @Test
+  void aStoppedOrFailedJobOffersNoPartOfTheRun() throws Exception {
+    var before = files();
+    solve(recorded("stopped", 1));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertTrue(statusText().contains("bridge stopped, so no solve is offered."), statusText());
+    solve(recorded("failed", 1));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertTrue(statusText().contains("cut failed, so no solve is offered."), statusText());
+    assertEquals(before, files());
+  }
+
+  // Plants: a set that ignores design edits stays acceptable, and Accept writes proposals solved
+  // from a design that no longer exists; a notice shown for every kind of block repeats the
+  // banner and asks for a close that would not help.
+  @Test
+  void aDesignEditMakesTheSetOutOfDate() throws Exception {
+    var before = files();
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    assertNull(reason("proposal.accept"));
+    var file = Path.of("design.ae");
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+    until(
+        "open the design",
+        () ->
+            ui(() ->
+                file.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy()));
+    SwingUtilities.invokeAndWait(() -> {
+      var text = view.editorPanel().selectedEditor().area();
+      text.insert("# moved\n", 0);
+    });
+    until(
+        "say the set is out of date",
+        () -> ProposalController.SET_CHANGED.equals(reason("proposal.accept")));
+    // Review says so at once, with Solve to make a new set in its place.
+    var banner = bannerText();
+    assertTrue(banner.contains(ProposalController.SET_CHANGED), banner);
+    // The banner says it once. design.ae is open too, but closing it would not make this set
+    // acceptable, so the notice that asks for that stays hidden.
+    assertFalse(
+        ui(() -> named(view.proposals().pane(), "reviewSetAcceptBlocked").isVisible()),
+        "only the banner speaks for an out of date set");
+    // Reject still closes it, and nothing was written.
+    runWhenAvailable("proposal.reject");
+    until("close the review", () -> !ui(() -> view.proposals().isOpen()));
+    var after = files();
+    after.remove("design.ae");
+    before.remove("design.ae");
+    assertEquals(before, after);
+  }
+
+  // Plant: a guard that only asks the engine's version of the file misses a tab the engine has
+  // not checked, and Accept stays available; a reason only in the tooltip leaves the pane silent.
+  @Test
+  void anOpenDesignFileIsNamedInReviewAndBlocksAccept() throws Exception {
+    solve(StaleSolveEvents.parse(set.stdout(), 0));
+    assertNull(reason("proposal.accept"));
+    assertEquals("", blockedText());
+    var file = Path.of("design.ae");
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
+    until("open the design", () -> ui(() -> file.equals(view.editorPanel().currentFile())));
+    String closeFirst = "Close design.ae to accept. These solves were made from the saved file.";
+    until("block Accept", () -> closeFirst.equals(reason("proposal.accept")));
+    until("say why in Review", () -> closeFirst.equals(blockedText()));
+    SwingUtilities.invokeAndWait(() -> view.run("file.close-tab"));
+    until("allow Accept again", () -> reason("proposal.accept") == null);
+    until("clear the reason", () -> blockedText().isEmpty());
+  }
+
+  private String blockedText() throws Exception {
+    return ui(() -> {
+      var shown = named(view.proposals().pane(), "reviewSetAcceptBlocked");
+      return shown == null || !shown.isVisible()
+          ? ""
+          : ((javax.swing.text.JTextComponent) shown).getText();
+    });
+  }
+
+  // ---- helpers ----
+
+  private interface Condition {
+    boolean holds() throws Exception;
+  }
+
+  private void until(String stage, Condition condition) throws Exception {
+    long deadline = System.nanoTime() + 20_000_000_000L;
+    while (!condition.holds()) {
+      SwingUtilities.invokeAndWait(() -> {});
+      if (System.nanoTime() > deadline)
+        throw new AssertionError(
+            "Timed out waiting to "
+                + stage
+                + ". Status: "
+                + statusText()
+                + ". Solve: "
+                + reason(SOLVE)
+                + ". Accept: "
+                + reason("proposal.accept"));
+      Thread.sleep(5);
+    }
+  }
+
+  private <T> T ui(java.util.function.Supplier<T> read) throws Exception {
+    var out = new AtomicReference<T>();
+    SwingUtilities.invokeAndWait(() -> out.set(read.get()));
+    return out.get();
+  }
+
+  private String reason(String id) throws Exception {
+    return ui(() -> view.unavailableReason(id));
+  }
+
+  private void runWhenAvailable(String id) throws Exception {
+    until(
+        "run " + id,
+        () ->
+            ui(() -> {
+              if (view.unavailableReason(id) != null) return false;
+              view.run(id);
+              return true;
+            }));
+  }
+
+  private String statusText() throws Exception {
+    return ui(() -> {
+      var text = new StringBuilder();
+      collect(view.statusBar(), text);
+      return text.toString();
+    });
+  }
+
+  private static void collect(Component root, StringBuilder text) {
+    if (root instanceof JLabel label && label.getText() != null && !label.getText().isEmpty())
+      text.append(label.getText()).append(" | ");
+    if (root instanceof javax.swing.text.JTextComponent area && !area.getText().isEmpty())
+      text.append(area.getText()).append(" | ");
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) collect(child, text);
+  }
+
+  private String bannerText() throws Exception {
+    return ui(() -> {
+      var text = new StringBuilder();
+      var banner = named(view.proposals().pane(), "reviewSolveOutOfDate");
+      if (banner != null && banner.isVisible()) collect(banner, text);
+      return text.toString();
+    });
+  }
+
+  private static Component named(Component root, String name) {
+    if (name.equals(root.getName())) return root;
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = named(child, name);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private List<String> paneLabels(String name) throws Exception {
+    return paneLabels(name, null);
+  }
+
+  private List<String> paneLabels(String name, String only) throws Exception {
+    return ui(() -> {
+      var found = new ArrayList<String>();
+      find(view.proposals().pane(), name, found);
+      return only == null ? found : found.stream().filter(only::equals).distinct().toList();
+    });
+  }
+
+  private static void find(Component root, String name, List<String> found) {
+    if (name.equals(root.getName()) && root instanceof JLabel label) found.add(label.getText());
+    if (name.equals(root.getName()) && root instanceof javax.swing.text.JTextComponent text)
+      found.add(text.getText());
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) find(child, name, found);
+  }
+}

@@ -1,0 +1,246 @@
+package org.assemblyengine.studio.forms;
+
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.event.ActionEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.util.List;
+import java.util.Locale;
+import java.util.function.Consumer;
+import javax.swing.AbstractAction;
+import javax.swing.BorderFactory;
+import javax.swing.DefaultListModel;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JScrollPane;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.ListSelectionModel;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.serve.Member;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Html;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+
+final class SettingPicker extends StudioPanel {
+  private static final String OVERRIDE = "Override site value";
+  final JTextField search = new JTextField(18);
+  private final DefaultListModel<Member> model = new DefaultListModel<>();
+  private final JList<Member> list =
+      new JList<>(model) {
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+          return true;
+        }
+      };
+  private final JScrollPane scroll = new JScrollPane(list);
+  private final PickerRow row = new PickerRow();
+  private int measuredWidth;
+
+  SettingPicker(
+      List<Member> unset,
+      MemberPresentation.Provider presentation,
+      Consumer<Member> choose,
+      Runnable close) {
+    super(new BorderLayout(0, StudioTheme.px("space-4")));
+    setOpaque(false);
+    search.setName("settingSearch");
+    search.getAccessibleContext().setAccessibleName("Find a setting");
+    search.putClientProperty("JTextField.placeholderText", "Find a setting");
+    var dismiss = Buttons.quiet(Icons.get("close"), "Close settings list", Buttons.Height.COMPACT);
+    dismiss.setFocusable(true);
+    dismiss.addActionListener(e -> close.run());
+    add(Ui.row(StudioTheme.px("space-4"), search, dismiss), BorderLayout.NORTH);
+    list.setName("unsetSettings");
+    list.getAccessibleContext().setAccessibleName("Settings to add");
+    list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+    list.setCellRenderer((items, member, index, selected, focus) -> {
+      var p = presentation.member(member);
+      return row.show(
+          p.label(), description(member, p), overridesSite(p), selected, focus, measuredWidth);
+    });
+    scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    scroll.setBorder(BorderFactory.createEmptyBorder());
+    measure();
+    var noMatch = Ui.small("No settings match.", "text-secondary");
+    noMatch.setVisible(false);
+    add(scroll, BorderLayout.CENTER);
+    add(noMatch, BorderLayout.SOUTH);
+    Runnable filter =
+        () -> {
+          var q = search.getText().strip().toLowerCase(Locale.ROOT);
+          model.clear();
+          for (var m : unset) {
+            var p = presentation.member(m);
+            var searchable =
+                p.label() + " " + description(m, p) + (overridesSite(p) ? " " + OVERRIDE : "");
+            if (searchable.toLowerCase(Locale.ROOT).contains(q)) model.addElement(m);
+          }
+          if (!model.isEmpty()) list.setSelectedIndex(0);
+          list.setVisibleRowCount(Math.min(3, model.size()));
+          scroll.setVisible(!model.isEmpty());
+          noMatch.setVisible(model.isEmpty());
+        };
+    filter.run();
+    search
+        .getDocument()
+        .addDocumentListener(
+            new DocumentListener() {
+              public void insertUpdate(DocumentEvent e) {
+                filter.run();
+              }
+
+              public void removeUpdate(DocumentEvent e) {
+                filter.run();
+              }
+
+              public void changedUpdate(DocumentEvent e) {
+                filter.run();
+              }
+            });
+    Runnable accept =
+        () -> {
+          if (list.getSelectedValue() != null) choose.accept(list.getSelectedValue());
+        };
+    for (var component : List.<JComponent>of(search, list)) {
+      bind(component, "ENTER", accept);
+      bind(component, "ESCAPE", close);
+    }
+    bind(search, "DOWN", () -> move(1));
+    bind(search, "UP", () -> move(-1));
+    bind(dismiss, "ESCAPE", close);
+    list.addMouseListener(
+        new MouseAdapter() {
+          @Override
+          public void mouseClicked(MouseEvent e) {
+            int i = list.locationToIndex(e.getPoint());
+            if (javax.swing.SwingUtilities.isLeftMouseButton(e)
+                && i >= 0
+                && list.getCellBounds(i, i).contains(e.getPoint())) choose.accept(model.get(i));
+          }
+        });
+  }
+
+  private int listWidth() {
+    int width = getWidth();
+    if (width == 0) width = StudioTheme.px("editor-soft-wrap-width");
+    int gutter =
+        model.size() > list.getVisibleRowCount()
+            ? scroll.getVerticalScrollBar().getPreferredSize().width
+            : 0;
+    return Math.max(1, width - gutter);
+  }
+
+  @Override
+  public void doLayout() {
+    measure();
+    super.doLayout();
+  }
+
+  private void measure() {
+    int width = listWidth();
+    if (width == measuredWidth) return;
+    measuredWidth = width;
+    list.setFixedCellWidth(width);
+  }
+
+  private static final class PickerRow extends StudioPanel {
+    private final JLabel title = Ui.label("", "text-primary");
+    private final JLabel edit = Ui.small(OVERRIDE, "accent-text");
+    private final Prose detail = Prose.small("", "text-secondary");
+    private boolean selected;
+    private boolean focused;
+
+    PickerRow() {
+      super(new BorderLayout());
+      setOpaque(false);
+      int vertical = StudioTheme.px("space-4");
+      setBorder(Ui.pad(vertical, StudioTheme.px("space-8"), vertical, StudioTheme.px("space-2")));
+      detail.setFocusable(false);
+      detail.setName("settingDescription");
+      var heading = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
+      heading.setOpaque(false);
+      edit.setName("settingOverride");
+      heading.add(title, BorderLayout.CENTER);
+      heading.add(edit, BorderLayout.EAST);
+      add(heading, BorderLayout.NORTH);
+      add(detail, BorderLayout.CENTER);
+    }
+
+    Component show(
+        String label, String text, boolean override, boolean selected, boolean focused, int width) {
+      this.selected = selected;
+      this.focused = focused;
+      title.setText(Html.literal(label));
+      edit.setVisible(override);
+      detail.setText(text);
+      var insets = getInsets();
+      detail.setWidthHint(Math.max(1, width - insets.left - insets.right));
+      getAccessibleContext()
+          .setAccessibleName(label + (override ? ", " + OVERRIDE : "") + ": " + text);
+      return this;
+    }
+
+    @Override
+    protected void paintComponent(Graphics g) {
+      if (selected) ListRows.paintSelection(g, getWidth(), getHeight(), focused);
+    }
+  }
+
+  private static boolean overridesSite(MemberPresentation presentation) {
+    return presentation.inherits().isPresent() && presentation.inheritedValue().isPresent();
+  }
+
+  private static String description(Member member, MemberPresentation p) {
+    if (!p.help().isEmpty()) return p.help();
+    return switch (member.type()) {
+      case NUMBER -> "A number or fraction.";
+      case INTEGER -> "A whole number.";
+      case BOX -> "A box in the view.";
+      case POSITIONS -> "A list of points in the view.";
+      case ELEMENT -> "An element in the design.";
+      case ELEMENTS -> "A list of elements.";
+      case RECORDS -> "A list of rows.";
+      case INTEGERS -> "A list of whole numbers.";
+      case SLOT -> "A slot name.";
+      case RESOURCE_ID -> "A resource identifier.";
+      case DATA_FILE -> "A data file.";
+      case CHOICE -> "Choose from " + member.words().size() + " options.";
+    };
+  }
+
+  private void move(int delta) {
+    if (model.isEmpty()) return;
+    int index = Math.clamp(list.getSelectedIndex() + delta, 0, model.size() - 1);
+    list.setSelectedIndex(index);
+    list.ensureIndexIsVisible(index);
+  }
+
+  private static void bind(JComponent c, String key, Runnable run) {
+    c.getInputMap().put(KeyStroke.getKeyStroke(key), key);
+    c.getActionMap()
+        .put(
+            key,
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(ActionEvent e) {
+                run.run();
+              }
+            });
+  }
+
+  @Override
+  public Dimension getMaximumSize() {
+    return new Dimension(StudioTheme.px("dialog-width-compact"), getPreferredSize().height);
+  }
+}

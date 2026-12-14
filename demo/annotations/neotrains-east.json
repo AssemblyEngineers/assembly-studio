@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "annotations": [
+    {
+      "id": "a1",
+      "at": [115, 64, -33],
+      "note": "The platform edge needs a continuous railing beside the track.",
+      "snapshot": "sha256:fd1ccbebc1d0",
+      "status": "open"
+    },
+    {
+      "id": "a2",
+      "at": [136, 63, -35],
+      "note": "Check the clearance under the yard approach before making the next plan.",
+      "status": "open"
+    },
+    {
+      "id": "a3",
+      "note": "Review the platform and yard findings together. This note has no world position.",
+      "status": "open"
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+# Fixture files are exact bytes: a checkout never converts their line endings.
+* -text

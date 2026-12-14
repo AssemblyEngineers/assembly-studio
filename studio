@@ -1,0 +1,20 @@
+#!/bin/sh
+# Builds Studio and starts it from this shell. `./gradlew run` would start it from the Gradle
+# daemon instead, and a daemon started outside a desktop session (by an agent, over SSH) cannot
+# open windows, so the app fails as headless. The app runs on the Java 25 toolchain Gradle
+# builds it with, not whatever Java is on PATH.
+set -e
+cd "$(dirname "$0")"
+# Installs the Engine revision Studio is pinned to, so "Use default engine" finds one. It returns
+# at once when installed. A failure (no Engine checkout, offline, a failed build) must not keep
+# Studio from starting: the user can still choose an engine there.
+status=0
+./gradlew -q :app:installEngine || status=$?
+# 128 and above is a signal, such as Ctrl-C (130): the user stopped it, so Studio does not start.
+if [ "$status" -ge 128 ]; then
+  exit "$status"
+fi
+if [ "$status" -ne 0 ]; then
+  echo "studio: Starting without the default engine. Use Choose engine… in Studio to pick one." >&2
+fi
+exec ./launch "$@"

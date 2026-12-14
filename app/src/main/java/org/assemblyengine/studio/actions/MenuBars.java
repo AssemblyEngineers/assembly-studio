@@ -1,0 +1,1271 @@
+package org.assemblyengine.studio.actions;
+
+import java.awt.Component;
+import java.awt.Desktop;
+import java.awt.Frame;
+import java.awt.KeyboardFocusManager;
+import java.awt.Toolkit;
+import java.awt.Window;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.WindowEvent;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import javax.swing.AbstractAction;
+import javax.swing.ButtonGroup;
+import javax.swing.JCheckBoxMenuItem;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JFrame;
+import javax.swing.JMenu;
+import javax.swing.JMenuBar;
+import javax.swing.JMenuItem;
+import javax.swing.JPasswordField;
+import javax.swing.JPopupMenu;
+import javax.swing.JRadioButtonMenuItem;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import javax.swing.event.MenuEvent;
+import javax.swing.event.MenuListener;
+import javax.swing.text.JTextComponent;
+import javax.swing.undo.UndoManager;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+
+/// Builds a window's menu bar.
+///
+/// Plan holds what never talks to a server, Server holds what does. macOS keeps Settings, About and
+/// Quit in the app menu; Windows and Linux put Settings and Exit in File and About in Help.
+public final class MenuBars {
+  /// In a list of action ids, stands for a separator line.
+  private static final String SEPARATOR = "-";
+
+  /// The menus a [SiteActions] action may ask for. Window and Demo come and go with the platform
+  /// and the site, so an action placed there could have no menu to appear in.
+  static final Set<String> PLACEABLE_MENUS =
+      Set.of("File", "Edit", "View", "Go", "Plan", "Server", "Agent", "Help");
+
+  /// Marks the items and separator that a menu took from the window's [SiteActions], so the menu
+  /// can replace them when the layer changes.
+  private static final String LAYER_ITEM = "studio.layerItem";
+
+  private static final String ACTION_CONTEXT = "studio.actionContext";
+  private static final String EDIT_MENU_FOCUS = "studio.editMenuFocus";
+  private static final String WINDOW_LIST_ITEM = "studio.windowListItem";
+  private static final String FULL_SCREEN = "studio.fullScreen";
+  private static final String CLOSE_TAB = "file.close-tab";
+  private static final String CLOSE_WINDOW = "window.close";
+  private static final String WELCOME_WINDOW = "window.welcome";
+  private static final String TOGGLE_FULL_SCREEN = "window.full-screen";
+  private static final KeyStroke PRIMARY_CLOSE_KEY = Actions.get(CLOSE_TAB).keyStroke();
+  private static final String PRIMARY_CLOSE_HINT = Actions.get(CLOSE_TAB).keyText();
+  private static final String WINDOW_CLOSE_HINT = Actions.get(CLOSE_WINDOW).keyText();
+  private static final Set<String> FOCUSED_TEXT_ACTIONS =
+      Set.of(
+          "edit.cut",
+          "edit.copy",
+          "edit.paste",
+          "edit.delete",
+          "edit.select-all",
+          "edit.undo",
+          "edit.redo");
+  private static final Map<KeyStroke, String> TEXT_ACCELERATORS =
+      FOCUSED_TEXT_ACTIONS.stream()
+          .filter(id -> Actions.get(id).keyStroke() != null)
+          .collect(Collectors.toUnmodifiableMap(id -> Actions.get(id).keyStroke(), id -> id));
+  private static final Object TEXT_UNDO = new Object();
+
+  private static final class NativeFullScreen {
+    private static final String PACKAGE = "com.apple.eawt";
+    private static final boolean EXPORTED =
+        Desktop.class.getModule().isExported(PACKAGE, MenuBars.class.getModule());
+    private static final NativeFullScreen ACCESS = load();
+    private final Object application;
+    private final Method toggle;
+    private final Class<?> listenerType;
+    private final Method addListener;
+
+    private NativeFullScreen(
+        Object application, Method toggle, Class<?> listenerType, Method addListener) {
+      this.application = application;
+      this.toggle = toggle;
+      this.listenerType = listenerType;
+      this.addListener = addListener;
+    }
+
+    private static NativeFullScreen load() {
+      if (!StudioAction.MAC || !EXPORTED || !Desktop.isDesktopSupported()) return null;
+      try {
+        var applicationType = Class.forName(PACKAGE + ".Application");
+        var listenerType = Class.forName(PACKAGE + ".FullScreenListener");
+        var utilities = Class.forName(PACKAGE + ".FullScreenUtilities");
+        return new NativeFullScreen(
+            applicationType.getMethod("getApplication").invoke(null),
+            applicationType.getMethod("requestToggleFullScreen", Window.class),
+            listenerType,
+            utilities.getMethod("addFullScreenListenerTo", Window.class, listenerType));
+      } catch (ReflectiveOperationException | LinkageError unavailable) {
+        return null;
+      }
+    }
+
+    private void track(JFrame frame, Runnable refresh) {
+      var root = frame.getRootPane();
+      if (root.getClientProperty(FULL_SCREEN) != null) return;
+      var listener =
+          Proxy.newProxyInstance(
+              MenuBars.class.getClassLoader(),
+              new Class<?>[] {listenerType},
+              (self, method, args) -> {
+                switch (method.getName()) {
+                  case "windowEnteredFullScreen", "windowExitedFullScreen" -> {
+                    boolean entered = method.getName().equals("windowEnteredFullScreen");
+                    SwingUtilities.invokeLater(() -> {
+                      root.putClientProperty(FULL_SCREEN, entered);
+                      refresh.run();
+                    });
+                  }
+                  case "hashCode" -> {
+                    return System.identityHashCode(self);
+                  }
+                  case "equals" -> {
+                    return self == args[0];
+                  }
+                  case "toString" -> {
+                    return "Studio full screen listener";
+                  }
+                  default -> {}
+                }
+                return null;
+              });
+      try {
+        addListener.invoke(null, frame, listener);
+        root.putClientProperty(FULL_SCREEN, false);
+      } catch (ReflectiveOperationException unavailable) {
+        System.err.println("Studio could not track full screen: " + unavailable);
+      }
+    }
+
+    private void toggle(JFrame frame, ActionContext context) {
+      try {
+        toggle.invoke(application, frame);
+      } catch (ReflectiveOperationException unavailable) {
+        context.status("This window could not switch full screen.");
+      }
+    }
+  }
+
+  private MenuBars() {}
+
+  /// Builds the menu bar for a window.
+  ///
+  /// Every item runs its action through the context, and shows the action's command line in the
+  /// status bar while highlighted.
+  public static JMenuBar build(ActionContext context) {
+    return build(context, MenuBars::focusedComponent, usesScreenMenuBar());
+  }
+
+  static JMenuBar build(ActionContext context, Supplier<Component> focusOwner) {
+    return build(context, focusOwner, false);
+  }
+
+  /// Whether the menu bar lives in the macOS screen menu bar, which is where a stale disabled item
+  /// can swallow its key.
+  static boolean usesScreenMenuBar() {
+    return StudioAction.MAC && Boolean.getBoolean("apple.laf.useScreenMenuBar");
+  }
+
+  /// What a menu needs to build its items: where focus is, and whether disabled items must release
+  /// their native key equivalents.
+  private record Surface(
+      Supplier<Component> focusOwner, boolean screenMenu, boolean windowBar, boolean pathsOnly) {
+    private Surface(Supplier<Component> focusOwner, boolean screenMenu, boolean windowBar) {
+      this(focusOwner, screenMenu, windowBar, false);
+    }
+  }
+
+  static JMenuBar build(ActionContext context, Supplier<Component> focusOwner, boolean screenMenu) {
+    return build(context, new Surface(focusOwner, screenMenu, true));
+  }
+
+  private static JMenuBar build(ActionContext context, Surface surface) {
+    var bar =
+        new JMenuBar() {
+          private Runnable unsubscribe = () -> {};
+          private final java.beans.PropertyChangeListener focusChanged = event -> refresh();
+
+          @Override
+          public void addNotify() {
+            super.addNotify();
+            unsubscribe.run();
+            unsubscribe = context.onAvailabilityChanged(this::refresh);
+            var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+            keys.addPropertyChangeListener("focusedWindow", focusChanged);
+            keys.addPropertyChangeListener("focusOwner", focusChanged);
+            keys.addPropertyChangeListener("permanentFocusOwner", focusChanged);
+            if (NativeFullScreen.ACCESS != null
+                && SwingUtilities.getWindowAncestor(this) instanceof JFrame frame) {
+              NativeFullScreen.ACCESS.track(frame, this::refresh);
+            }
+            refresh();
+          }
+
+          private void refresh() {
+            for (int index = 0; index < getMenuCount(); index++) {
+              var menu = getMenu(index);
+              if (menu != null) refreshAvailability(menu, context, surface);
+            }
+          }
+
+          @Override
+          public void removeNotify() {
+            var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+            keys.removePropertyChangeListener("focusedWindow", focusChanged);
+            keys.removePropertyChangeListener("focusOwner", focusChanged);
+            keys.removePropertyChangeListener("permanentFocusOwner", focusChanged);
+            unsubscribe.run();
+            unsubscribe = () -> {};
+            super.removeNotify();
+          }
+        };
+    bar.putClientProperty(ACTION_CONTEXT, context);
+    bar.add(fileMenu(context, surface));
+    bar.add(editMenu(context, surface));
+    bar.add(viewMenu(context, surface));
+    bar.add(goMenu(context, surface));
+    var plan = planMenu(context, surface);
+    if (plan.getItemCount() > 0) bar.add(plan);
+    bar.add(serverMenu(context, surface));
+    var agent =
+        menu(
+            "Agent",
+            'A',
+            context,
+            surface,
+            "agent.start",
+            "agent.configure",
+            "agent.stop",
+            SEPARATOR,
+            "checkpoint.save",
+            "checkpoint.recover",
+            "solve.out-of-date",
+            "job.preview-result",
+            "proposal.review",
+            "proposal.open-conflicting-file",
+            "proposal.refresh",
+            SEPARATOR,
+            "review.reveal-change",
+            "review.accept-change",
+            "review.reject-change",
+            "review.return-to-chat",
+            SEPARATOR,
+            "proposal.accept",
+            "proposal.cancel-accept",
+            "proposal.reject");
+    if (agent.getItemCount() > 0) bar.add(agent);
+    // Before Help, which macOS keeps last. Only demo windows offer commands for recorded data.
+    if (context.demo() || surface.pathsOnly()) {
+      bar.add(
+          menu(
+              "Demo",
+              'D',
+              context,
+              surface,
+              "demo.ready",
+              "demo.paused",
+              "demo.reloading",
+              "demo.stopped"));
+    }
+    bar.add(windowMenu(context, surface));
+    bar.add(helpMenu(context, surface));
+
+    return bar;
+  }
+
+  /// Uses the actual menu tree so nested menus and extension placements stay in sync.
+  static Map<String, String> actionPaths(ActionContext context) {
+    var paths = new java.util.LinkedHashMap<String, String>();
+    var bar = build(context, new Surface(() -> null, false, true, true));
+    for (int i = 0; i < bar.getMenuCount(); i++) {
+      var menu = bar.getMenu(i);
+      collectActionPaths(menu, menu.getText(), paths);
+    }
+    if (StudioAction.MAC) {
+      for (var id : List.of("app.settings", "help.about", "app.quit")) {
+        paths.put(id, "Assembly Studio");
+      }
+    }
+    return paths;
+  }
+
+  private static void collectActionPaths(JMenu menu, String path, Map<String, String> paths) {
+    for (var part : menu.getMenuComponents()) {
+      if (part instanceof JMenu submenu) {
+        collectActionPaths(submenu, path + " › " + submenu.getText(), paths);
+      } else if (part instanceof JMenuItem item
+          && item.getClientProperty("studio.actionId") instanceof String id) {
+        paths.putIfAbsent(id, path);
+      }
+    }
+  }
+
+  private static JMenu fileMenu(ActionContext context, Surface surface) {
+    var file =
+        menu(
+            "File",
+            'F',
+            context,
+            surface,
+            "file.new-design",
+            "file.add-example-design",
+            SEPARATOR,
+            "file.open-site",
+            "file.open-plan",
+            "file.start-from-server",
+            "file.refresh-site",
+            SEPARATOR,
+            "file.save",
+            "file.save-all",
+            "file.reload",
+            CLOSE_TAB,
+            CLOSE_WINDOW);
+    if (!StudioAction.MAC) {
+      file.addSeparator();
+      file.add(item("app.settings", context, surface));
+      var exit = item("app.quit", context, surface);
+      exit.setText("Exit");
+      file.add(exit);
+    }
+    return file;
+  }
+
+  private static JMenu editMenu(ActionContext context, Surface surface) {
+    var edit =
+        menu(
+            "Edit",
+            'E',
+            context,
+            surface,
+            "edit.undo",
+            "edit.redo",
+            SEPARATOR,
+            "edit.cut",
+            "edit.copy",
+            "edit.paste",
+            "edit.delete",
+            "edit.select-all",
+            SEPARATOR,
+            "edit.find",
+            "edit.replace",
+            "edit.rename-element",
+            SEPARATOR,
+            "inspector.addShape",
+            "inspector.addSiteSetting",
+            "inspector.removeSiteSetting",
+            "inspector.saveRequiredSiteSettings",
+            "inspector.cancelRequiredSiteSettings",
+            SEPARATOR,
+            "edit.complete",
+            "edit.format-document",
+            "edit.format",
+            "edit.check-format",
+            "edit.toggle-comment");
+    if (surface.pathsOnly()) return edit;
+    edit.addMenuListener(
+        new MenuListener() {
+          @Override
+          public void menuSelected(MenuEvent event) {
+            edit.putClientProperty(EDIT_MENU_FOCUS, surface.focusOwner().get());
+            refreshAvailability(edit, context, surface);
+          }
+
+          @Override
+          public void menuDeselected(MenuEvent event) {
+            // Swing clears the menu selection before delivering the chosen item's action.
+            var origin = edit.getClientProperty(EDIT_MENU_FOCUS);
+            SwingUtilities.invokeLater(() -> {
+              if (!edit.isSelected() && edit.getClientProperty(EDIT_MENU_FOCUS) == origin)
+                edit.putClientProperty(EDIT_MENU_FOCUS, null);
+            });
+          }
+
+          @Override
+          public void menuCanceled(MenuEvent event) {
+            edit.putClientProperty(EDIT_MENU_FOCUS, null);
+          }
+        });
+    return edit;
+  }
+
+  private static JMenu viewMenu(ActionContext context, Surface surface) {
+    // The panes come from the window's registry; the rest are views that are not panes.
+    var ids = new ArrayList<String>();
+    ids.addAll(
+        context.viewPaneActions().stream()
+            .filter(id -> !context.siteActions().has(id))
+            .sorted(java.util.Comparator.comparingInt(MenuBars::paneOrder))
+            .toList());
+    if (!ids.contains("view.findings")) ids.add("view.findings");
+    ids.add("view.material");
+    ids.add("view.pin-inspector");
+    ids.addAll(List.of(SEPARATOR, "run.cancel", "run.clear-finished"));
+    ids.addAll(List.of(SEPARATOR, "view.zoom-in", "view.zoom-out", "view.zoom-reset", SEPARATOR));
+    ids.add("view.soft-wrap-source");
+    ids.add("view.nearest-design-layer");
+    ids.add("view.nearest-changed-layer");
+    ids.add("view.show-selection");
+    ids.add("view.reveal-selection");
+    ids.add("view.restore-reveal");
+    ids.add("view.show-new-elements");
+    ids.add("view.dismiss-new-elements");
+    ids.add("view.copy-position");
+    ids.addAll(
+        List.of(
+            "scene.choose-assets",
+            "scene.show-finding",
+            "scene.select-at-target",
+            "scene.next-shape",
+            "scene.previous-shape",
+            SEPARATOR,
+            "scene.mode-3d",
+            "scene.mode-plan",
+            "scene.mode-elevation",
+            "scene.mode-render",
+            "scene.mode-profile",
+            "scene.toggle-see-through",
+            SEPARATOR));
+    var view = menu("View", 'V', context, surface, ids.toArray(String[]::new));
+    groupRadios(view);
+    view.add(
+        menu(
+            "Show",
+            'S',
+            context,
+            surface,
+            "scene.toggle-world",
+            "scene.toggle-design",
+            "scene.toggle-plan",
+            "scene.toggle-findings",
+            "scene.toggle-outlines"));
+    view.add(
+        menu(
+            "3D camera",
+            'C',
+            context,
+            surface,
+            "camera.orbit-left",
+            "camera.orbit-right",
+            "camera.orbit-up",
+            "camera.orbit-down",
+            SEPARATOR,
+            "camera.pan-left",
+            "camera.pan-right",
+            "camera.pan-up",
+            "camera.pan-down",
+            SEPARATOR,
+            "camera.zoom-in",
+            "camera.zoom-out",
+            SEPARATOR,
+            "camera.fly-forward",
+            "camera.fly-back",
+            "camera.fly-left",
+            "camera.fly-right",
+            "camera.fly-up",
+            "camera.fly-down",
+            SEPARATOR,
+            "camera.go-to",
+            "camera.reset",
+            SEPARATOR,
+            "camera.cut-above",
+            "camera.cut-raise",
+            "camera.cut-lower",
+            "camera.cut-clear"));
+    var themes =
+        menu(
+            "Theme", 'T', context, surface, "view.theme-dark", "view.theme-light", "view.theme-hc");
+    groupRadios(themes);
+    view.add(themes);
+    view.addSeparator();
+    view.add(item(TOGGLE_FULL_SCREEN, context, surface));
+    return view;
+  }
+
+  private static int paneOrder(String id) {
+    var key = Actions.get(id).keyStroke();
+    return key != null && key.getKeyCode() >= KeyEvent.VK_1 && key.getKeyCode() <= KeyEvent.VK_7
+        ? key.getKeyCode()
+        : Integer.MAX_VALUE;
+  }
+
+  private static void groupRadios(JMenu menu) {
+    var group = new ButtonGroup();
+    for (var part : menu.getMenuComponents()) {
+      if (part instanceof JRadioButtonMenuItem radio) group.add(radio);
+    }
+  }
+
+  private static JMenu goMenu(ActionContext context, Surface surface) {
+    return menu(
+        "Go",
+        'G',
+        context,
+        surface,
+        "go.file",
+        "go.source-change",
+        "go.element",
+        "go.line",
+        "go.newest-plan",
+        "go.newest-receipt",
+        SEPARATOR,
+        "go.definition",
+        "go.references",
+        "go.hover",
+        "go.select-element-in-preview",
+        SEPARATOR,
+        "finding.open-element",
+        "finding.open-line",
+        "go.next-finding",
+        "go.prev-finding",
+        SEPARATOR,
+        "diff.next-change",
+        "diff.prev-change",
+        SEPARATOR,
+        "go.back",
+        "go.forward");
+  }
+
+  private static JMenu planMenu(ActionContext context, Surface surface) {
+    return menu(
+        "Plan",
+        'P',
+        context,
+        surface,
+        "plan.again",
+        "plan.repeat",
+        "plan.render",
+        SEPARATOR,
+        "plan.note",
+        SEPARATOR,
+        "plan.compare");
+  }
+
+  private static JMenu serverMenu(ActionContext context, Surface surface) {
+    return menu(
+        "Server",
+        'S',
+        context,
+        surface,
+        "server.fetch-world",
+        SEPARATOR,
+        "server.apply-dry-run",
+        "server.apply",
+        "server.rollback",
+        SEPARATOR,
+        "server.check",
+        "operation.verify",
+        "server.servers",
+        // The engine is what every server command runs, and where builders look first to restart
+        // it, so its commands sit here rather than among the views.
+        SEPARATOR,
+        "engine.settings",
+        "language.restart",
+        "language.disconnect",
+        "engine.output",
+        "engine.connection",
+        "language.trust",
+        "language.forget-trust");
+  }
+
+  private static JMenu helpMenu(ActionContext context, Surface surface) {
+    var help =
+        menu(
+            "Help",
+            'H',
+            context,
+            surface,
+            "app.palette",
+            SEPARATOR,
+            "help.keymap",
+            "help.view-controls",
+            "help.findings",
+            "help.engine");
+    if (!StudioAction.MAC) {
+      help.addSeparator();
+      help.add(item("help.about", context, surface));
+    }
+    return help;
+  }
+
+  private static JMenu windowMenu(ActionContext context, Surface surface) {
+    var window =
+        menu(
+            "Window",
+            'W',
+            context,
+            surface,
+            "window.minimize",
+            "window.zoom",
+            "window.bring-all-to-front",
+            "window.next",
+            SEPARATOR,
+            "window.welcome",
+            "window.resize-panes",
+            "window.reset-layout");
+    window.addMenuListener(
+        new MenuListener() {
+          @Override
+          public void menuSelected(MenuEvent event) {
+            for (int i = window.getMenuComponentCount() - 1; i >= 0; i--) {
+              if (window.getMenuComponent(i) instanceof JComponent part
+                  && part.getClientProperty(WINDOW_LIST_ITEM) != null) window.remove(i);
+            }
+            var current = studioFrame(actionWindow(context));
+            var separator = new JPopupMenu.Separator();
+            separator.putClientProperty(WINDOW_LIST_ITEM, true);
+            for (var frame : Frame.getFrames()) {
+              if (!(frame instanceof JFrame target) || !isOpenStudioFrame(target)) continue;
+              if (separator.getParent() == null) window.add(separator);
+              var item = new JCheckBoxMenuItem(target.getTitle(), target == current);
+              item.putClientProperty(WINDOW_LIST_ITEM, true);
+              item.putClientProperty("studio.actionId", "window.next");
+              item.addActionListener(choice -> activate(target));
+              window.add(item);
+            }
+          }
+
+          @Override
+          public void menuDeselected(MenuEvent event) {}
+
+          @Override
+          public void menuCanceled(MenuEvent event) {}
+        });
+    return window;
+  }
+
+  /// Installs application-wide text undo and the macOS application menu handlers once.
+  public static void installNativeAppMenu() {
+    var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    keys.addPropertyChangeListener(
+        "focusOwner",
+        event -> {
+          if (event.getNewValue() instanceof JTextComponent text) installFieldUndo(text);
+        });
+    if (usesScreenMenuBar()) keys.addKeyEventDispatcher(MenuBars::dispatchDialogEditAccelerator);
+    if (!StudioAction.MAC || !Desktop.isDesktopSupported()) return;
+    var desktop = Desktop.getDesktop();
+    if (desktop.isSupported(Desktop.Action.APP_PREFERENCES)) {
+      desktop.setPreferencesHandler(event -> dispatchAppMenu("app.settings"));
+    }
+    if (desktop.isSupported(Desktop.Action.APP_ABOUT)) {
+      desktop.setAboutHandler(event -> dispatchAppMenu("help.about"));
+    }
+  }
+
+  private static void dispatchAppMenu(String id) {
+    var frame = studioFrame(activeWindow());
+    if (frame != null) dispatch(frameContext(frame), id);
+  }
+
+  private static Window activeWindow() {
+    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    var focused = focus.getFocusedWindow();
+    return focused == null ? focus.getActiveWindow() : focused;
+  }
+
+  static Component focusedComponent() {
+    var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    var focusedWindow = keyboardWindow(keys);
+    if (focusedWindow == null)
+      return java.awt.GraphicsEnvironment.isHeadless() ? keys.getFocusOwner() : null;
+    return focusedComponent(
+        keys.getFocusOwner(),
+        keys.getPermanentFocusOwner(),
+        candidate ->
+            candidate.isShowing() && SwingUtilities.getWindowAncestor(candidate) == focusedWindow);
+  }
+
+  static Component focusedComponent(
+      Component current, Component permanent, Predicate<Component> inFocusedWindow) {
+    // AppKit can invoke a frame's menu while an owned dialog has focus. Its former focus owner
+    // must not receive the native command, even during the handoff between the two windows.
+    if (current != null
+        && !(current instanceof javax.swing.JRootPane)
+        && !(current instanceof JMenuItem)
+        && inFocusedWindow.test(current)) return current;
+    return permanent != null && inFocusedWindow.test(permanent) ? permanent : null;
+  }
+
+  private static boolean dispatchDialogEditAccelerator(KeyEvent event) {
+    if (event.isConsumed() || event.getID() != KeyEvent.KEY_PRESSED || !event.isMetaDown())
+      return false;
+    var keys = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    if (!(keyboardWindow(keys) instanceof JDialog dialog)
+        || !(focusedComponent() instanceof JTextComponent text)) return false;
+    var id = TEXT_ACCELERATORS.get(KeyStroke.getKeyStrokeForEvent(event));
+    if (id == null) return false;
+    // The frame's Swing accelerators are registered on its own window. Route the same registry
+    // shortcut here when the system sends the keystroke to an owned dialog.
+    var frame = studioFrame(dialog);
+    var context = frame == null ? null : frameContext(frame);
+    if (focusedTextUnavailableReason(id, context, text) == null) editText(id, text);
+    event.consume();
+    return true;
+  }
+
+  private static Window keyboardWindow(KeyboardFocusManager keys) {
+    var focused = keys.getFocusedWindow();
+    return focused == null && keys.getActiveWindow() instanceof JDialog dialog ? dialog : focused;
+  }
+
+  private static boolean dialogOwnsKeyboard() {
+    return keyboardWindow(KeyboardFocusManager.getCurrentKeyboardFocusManager()) instanceof JDialog;
+  }
+
+  private static ActionContext frameContext(JFrame frame) {
+    var bar = frame.getJMenuBar();
+    return bar == null ? null : (ActionContext) bar.getClientProperty(ACTION_CONTEXT);
+  }
+
+  private static boolean isOpenStudioFrame(JFrame frame) {
+    return frame.isDisplayable() && frame.isVisible() && frameContext(frame) != null;
+  }
+
+  private static JFrame studioFrame(Window window) {
+    for (Window owner = window; owner != null; owner = owner.getOwner()) {
+      if (owner instanceof JFrame frame && isOpenStudioFrame(frame)) return frame;
+    }
+    return null;
+  }
+
+  private static Window actionWindow(ActionContext context) {
+    var active = activeWindow();
+    var frame = studioFrame(active);
+    return frame != null && frameContext(frame) == context ? active : context.actionWindow();
+  }
+
+  private static void activate(JFrame frame) {
+    if (!isOpenStudioFrame(frame)) return;
+    int state = frame.getExtendedState();
+    if ((state & Frame.ICONIFIED) != 0) frame.setExtendedState(state & ~Frame.ICONIFIED);
+    frame.toFront();
+  }
+
+  /// Frame actions are available in both welcome and site windows; detached panes have the same
+  /// context as their site but keep their own window controls.
+  public static String windowActionUnavailableReason(String id, ActionContext context) {
+    var window = actionWindow(context);
+    if (window == null || !window.isDisplayable()) return "There is no open window.";
+    if (id.equals(CLOSE_WINDOW)) return null;
+    if (id.equals(WELCOME_WINDOW)) return AppWindows.welcomeUnavailableReason();
+    var frame = studioFrame(window);
+    if (frame == null) return "There is no open Studio window.";
+    return switch (id) {
+      case "window.minimize" ->
+          Toolkit.getDefaultToolkit().isFrameStateSupported(Frame.ICONIFIED)
+              ? null
+              : "This system does not support minimizing windows.";
+      case "window.zoom" ->
+          frame.isResizable()
+                  && Toolkit.getDefaultToolkit().isFrameStateSupported(Frame.MAXIMIZED_BOTH)
+              ? null
+              : "This window cannot be zoomed.";
+      case TOGGLE_FULL_SCREEN -> fullScreenUnavailableReason(frame);
+      case "window.next" ->
+          nextStudioFrame(frame) == null ? "There is no other open Studio window." : null;
+      case "window.bring-all-to-front" -> null;
+      default -> throw new IllegalArgumentException(id);
+    };
+  }
+
+  private static String fullScreenUnavailableReason(JFrame frame) {
+    if (!StudioAction.MAC) return "Native full screen is only available on macOS.";
+    if (!NativeFullScreen.EXPORTED) {
+      return "Full screen is turned off for this launch of Studio.";
+    }
+    if (NativeFullScreen.ACCESS == null) return "Native full screen is not available.";
+    return frame.isResizable() ? null : "This window cannot enter full screen.";
+  }
+
+  public static void runWindowAction(String id, ActionContext context) {
+    var window = actionWindow(context);
+    if (id.equals(CLOSE_WINDOW)) {
+      if (window != null && window.isDisplayable()) {
+        window.dispatchEvent(new WindowEvent(window, WindowEvent.WINDOW_CLOSING));
+      }
+      return;
+    }
+    if (id.equals(WELCOME_WINDOW)) {
+      AppWindows.showWelcome();
+      return;
+    }
+    var frame = studioFrame(window);
+    if (frame == null) return;
+    switch (id) {
+      case "window.minimize" -> frame.setExtendedState(frame.getExtendedState() | Frame.ICONIFIED);
+      case "window.zoom" -> zoom(frame);
+      case TOGGLE_FULL_SCREEN -> {
+        if (NativeFullScreen.ACCESS != null) NativeFullScreen.ACCESS.toggle(frame, context);
+      }
+      case "window.next" -> {
+        var next = nextStudioFrame(frame);
+        if (next != null) activate(next);
+      }
+      case "window.bring-all-to-front" -> {
+        for (var candidate : Frame.getFrames()) {
+          if (candidate instanceof JFrame other
+              && other != frame
+              && isOpenStudioFrame(other)
+              && (other.getExtendedState() & Frame.ICONIFIED) == 0) {
+            other.toFront();
+          }
+        }
+        activate(frame);
+      }
+      default -> throw new IllegalArgumentException(id);
+    }
+  }
+
+  private static void zoom(JFrame frame) {
+    var state = frame.getExtendedState();
+    var mask = Frame.MAXIMIZED_BOTH;
+    frame.setExtendedState((state & mask) == mask ? state & ~mask : state | mask);
+  }
+
+  private static JFrame nextStudioFrame(JFrame current) {
+    var frames = Frame.getFrames();
+    for (int i = 0; i < frames.length; i++) {
+      if (frames[i] != current) continue;
+      for (int offset = 1; offset < frames.length; offset++) {
+        if (frames[(i + offset) % frames.length] instanceof JFrame next
+            && isOpenStudioFrame(next)) {
+          return next;
+        }
+      }
+      break;
+    }
+    return null;
+  }
+
+  /// A menu of the given actions, with the id `-` standing for a separator line.
+  ///
+  /// The mnemonic applies only off macOS, where menus are not driven by mnemonics.
+  private static JMenu menu(
+      String name, char mnemonic, ActionContext context, Surface surface, String... ids) {
+    var menu = new JMenu(name);
+    if (!StudioAction.MAC) {
+      menu.setMnemonic(mnemonic);
+    }
+
+    boolean separator = false;
+    for (var id : ids) {
+      if (id.equals(SEPARATOR)) {
+        separator = menu.getMenuComponentCount() > 0;
+      } else if (surface.pathsOnly() || Actions.visible(id, context.demo())) {
+        if (separator) menu.addSeparator();
+        separator = false;
+        menu.add(item(id, context, surface));
+      }
+    }
+    syncLayerItems(menu, name, context, surface);
+    if (surface.pathsOnly()) return menu;
+    menu.addMenuListener(
+        new MenuListener() {
+          @Override
+          public void menuSelected(MenuEvent event) {
+            refreshAvailability(menu, context, surface);
+          }
+
+          @Override
+          public void menuDeselected(MenuEvent event) {}
+
+          @Override
+          public void menuCanceled(MenuEvent event) {}
+        });
+    return menu;
+  }
+
+  /// Makes the end of a menu show the window's layer actions that asked for it. Read when the menu
+  /// opens, so an action registered after the bar was built still appears and one removed
+  /// disappears, without the bar holding a listener on the layer.
+  private static void syncLayerItems(
+      JMenu menu, String title, ActionContext context, Surface surface) {
+    var placed = context.siteActions().inMenu(title);
+    var shown = new ArrayList<String>();
+    for (var part : menu.getMenuComponents()) {
+      if (part instanceof JMenuItem item && item.getClientProperty(LAYER_ITEM) != null) {
+        shown.add((String) item.getClientProperty("studio.actionId"));
+      }
+    }
+    // Availability refreshes arrive on every selection change. Rebuilding native menu items each
+    // time is slow enough on macOS to hold the event thread, so the items stay when their set does.
+    if (shown.equals(placed.stream().map(StudioAction::id).toList())) {
+      return;
+    }
+    for (int index = menu.getMenuComponentCount() - 1; index >= 0; index--) {
+      if (menu.getMenuComponent(index) instanceof JComponent part
+          && part.getClientProperty(LAYER_ITEM) != null) {
+        menu.remove(index);
+      }
+    }
+    if (placed.isEmpty()) {
+      return;
+    }
+    if (menu.getMenuComponentCount() > 0) {
+      var separator = new JPopupMenu.Separator();
+      separator.putClientProperty(LAYER_ITEM, true);
+      menu.add(separator);
+    }
+    for (var action : placed) {
+      var item = item(action, context, surface);
+      item.putClientProperty(LAYER_ITEM, true);
+      menu.add(item);
+    }
+  }
+
+  /// An editor context menu has a fixed text target and keeps shortcut labels on disabled rows.
+  public static JMenuItem contextItem(String id, ActionContext context, JComponent target) {
+    var item = item(id, context, new Surface(() -> target, false, false));
+    if (item.getToolTipText() != null)
+      item.getAccessibleContext().setAccessibleDescription(item.getToolTipText());
+    return item;
+  }
+
+  private static JMenuItem item(String id, ActionContext context, Surface surface) {
+    return item(Actions.get(id), context, surface);
+  }
+
+  /// One menu item. A disabled native item must release its key equivalent, or macOS swallows the
+  /// key before [KeyBindings] can check whether the action has become available since the last
+  /// refresh. Enabled items use real accelerators so the native title stays just the action's name.
+  private static JMenuItem item(StudioAction action, ActionContext context, Surface surface) {
+    var id = action.id();
+    if (surface.pathsOnly()) {
+      var placement = new JMenuItem();
+      placement.putClientProperty("studio.actionId", id);
+      return placement;
+    }
+    boolean layerAction = context.siteActions().has(id);
+    var item = selectableItem(action);
+    item.getAccessibleContext().setAccessibleName(item.getText());
+    item.getAccessibleContext()
+        .setAccessibleDescription(
+            String.join(
+                " / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList()));
+    item.putClientProperty("studio.actionId", id);
+    item.putClientProperty(StudioAction.class, action);
+    item.putClientProperty(KeyStroke.class, action.keyStroke());
+    updateAvailability(item, context, surface, surface.focusOwner().get());
+    item.addActionListener(e -> {
+      if (layerAction && !context.siteActions().has(id)) {
+        item.setEnabled(false);
+        context.status("This action is no longer available.");
+      } else {
+        var focus = surface.focusOwner().get();
+        if ((id.equals("edit.undo") || id.equals("edit.redo"))
+            && item.getParent() instanceof JPopupMenu popup
+            && popup.getInvoker() instanceof JMenu menu
+            && menu.getClientProperty(EDIT_MENU_FOCUS) instanceof Component origin) {
+          menu.putClientProperty(EDIT_MENU_FOCUS, null);
+          // The native menu can move focus to the first control in the window on close.
+          // Use its opening context, and hand focus back before rebuilt forms take over.
+          if (origin.isShowing() && focus != origin) origin.requestFocusInWindow();
+          focus = origin;
+        }
+        if (surface.windowBar()) dispatchMenu(context, id, focus);
+        else dispatch(context, id);
+        if (item instanceof JRadioButtonMenuItem
+            && item.getParent() instanceof JPopupMenu popup
+            && popup.getInvoker() instanceof JMenu owner) {
+          refreshAvailability(owner, context, surface);
+        } else {
+          updateAvailability(item, context, surface, focus);
+        }
+      }
+    });
+    return item;
+  }
+
+  private static JMenuItem selectableItem(StudioAction action) {
+    return switch (action.id()) {
+      case "view.theme-dark",
+          "view.theme-light",
+          "view.theme-hc",
+          "scene.mode-3d",
+          "scene.mode-plan",
+          "scene.mode-elevation",
+          "scene.mode-render",
+          "scene.mode-profile" ->
+          new JRadioButtonMenuItem(action.name());
+      case "scene.toggle-world" -> new JCheckBoxMenuItem("World");
+      case "scene.toggle-design" -> new JCheckBoxMenuItem("Design");
+      case "scene.toggle-plan" -> new JCheckBoxMenuItem("Plan changes");
+      case "scene.toggle-findings" -> new JCheckBoxMenuItem("Finding markers");
+      case "scene.toggle-outlines" -> new JCheckBoxMenuItem("Outlines");
+      case "view.soft-wrap-source", "view.pin-inspector" -> new JCheckBoxMenuItem(action.name());
+      default -> new JMenuItem(action.name());
+    };
+  }
+
+  private static boolean selected(String id, ActionContext context) {
+    return switch (id) {
+      case "view.theme-dark" -> StudioTheme.current() == Theme.DARK;
+      case "view.theme-light" -> StudioTheme.current() == Theme.LIGHT;
+      case "view.theme-hc" -> StudioTheme.current() == Theme.HIGH_CONTRAST;
+      default -> context.isActionSelected(id);
+    };
+  }
+
+  private static void refreshAvailability(JMenu menu, ActionContext context, Surface surface) {
+    syncLayerItems(menu, menu.getText(), context, surface);
+    var focus =
+        menu.getClientProperty(EDIT_MENU_FOCUS) instanceof Component origin
+            ? origin
+            : surface.focusOwner().get();
+    for (int index = 0; index < menu.getItemCount(); index++) {
+      var item = menu.getItem(index);
+      if (item instanceof JMenu submenu) {
+        refreshAvailability(submenu, context, surface);
+      } else if (item != null) {
+        updateAvailability(item, context, surface, focus);
+      }
+    }
+  }
+
+  private static void updateAvailability(
+      JMenuItem item, ActionContext context, Surface surface, Component focusOwner) {
+    if (!(item.getClientProperty(StudioAction.class) instanceof StudioAction action)) return;
+    var id = action.id();
+    if (!Actions.has(id) && !context.siteActions().has(id)) {
+      item.setEnabled(false);
+      item.setToolTipText("This action is no longer available.");
+      if (surface.screenMenu()) item.setAccelerator(null);
+      return;
+    }
+    boolean focusedEdit = surface.windowBar() && isFocusedTextAction(id);
+    var reason = actionReasonAtFocus(context, id, focusOwner, focusedEdit);
+    if (id.equals("edit.undo") || id.equals("edit.redo")) {
+      String title = context.historyActionName(id.equals("edit.redo"), focusOwner);
+      item.setText(title);
+      item.getAccessibleContext().setAccessibleName(title);
+    } else if (id.equals("file.reload")
+        || id.equals("scene.toggle-see-through")
+        || id.equals("inspector.addShape")
+        // Journey 13: the menu said Show the new elements while the notice named one.
+        || id.equals("view.show-new-elements")) {
+      String title = context.actionName(action);
+      item.setText(title);
+      item.getAccessibleContext().setAccessibleName(title);
+    }
+    item.setEnabled(reason == null);
+    item.setToolTipText(reason);
+    if (item instanceof JCheckBoxMenuItem || item instanceof JRadioButtonMenuItem) {
+      item.setSelected(selected(id, context));
+    }
+    if (id.equals(TOGGLE_FULL_SCREEN)) {
+      var frame = studioFrame(actionWindow(context));
+      var title =
+          frame != null && Boolean.TRUE.equals(frame.getRootPane().getClientProperty(FULL_SCREEN))
+              ? "Exit full screen"
+              : action.name();
+      item.setText(title);
+      item.getAccessibleContext().setAccessibleName(title);
+    }
+
+    var accelerator = (KeyStroke) item.getClientProperty(KeyStroke.class);
+    if (surface.windowBar()) {
+      if (id.equals(CLOSE_WINDOW)) {
+        boolean tabOpen = context.hasOpenTab();
+        item.getAccessibleContext()
+            .setAccessibleDescription(tabOpen ? WINDOW_CLOSE_HINT : PRIMARY_CLOSE_HINT);
+        if (!tabOpen) accelerator = PRIMARY_CLOSE_KEY;
+      } else if (id.equals(CLOSE_TAB) && !context.hasOpenTab()) {
+        accelerator = null;
+      }
+    }
+    if (surface.screenMenu() && reason != null) accelerator = null;
+    // The native menu is still the frame's menu when a dialog has focus. Leave those keys to
+    // Java's dialog dispatcher rather than letting AppKit consume them for the frame.
+    if (surface.screenMenu() && focusedEdit && dialogOwnsKeyboard()) accelerator = null;
+    if (!java.util.Objects.equals(item.getAccelerator(), accelerator)) {
+      item.setAccelerator(accelerator);
+    }
+  }
+
+  static String actionReasonAtFocus(
+      ActionContext context, String id, Component focus, boolean focusedEdit) {
+    if (focusedEdit) {
+      var designEdit = contextualDesignEdit(id, context, focus);
+      return designEdit == null
+          ? focusedTextUnavailableReason(id, context, focus)
+          : context.unavailableReason(designEdit);
+    }
+    var reason = KeyBindings.textFocusUnavailableReason(id, focus);
+    return reason == null ? context.unavailableReason(id) : reason;
+  }
+
+  static void dispatchMenu(ActionContext context, String id, Component focusOwner) {
+    var designEdit = contextualDesignEdit(id, context, focusOwner);
+    if (designEdit != null) {
+      dispatch(context, designEdit);
+      return;
+    }
+    if (isFocusedTextAction(id)) {
+      var reason = focusedTextUnavailableReason(id, context, focusOwner);
+      if (reason == null) editText(id, (JTextComponent) focusOwner);
+      else context.status(reason);
+      return;
+    }
+    var reason = KeyBindings.textFocusUnavailableReason(id, focusOwner);
+    if (reason != null) {
+      context.status(reason);
+      return;
+    }
+    dispatch(context, id);
+  }
+
+  private static String contextualDesignEdit(String id, ActionContext context, Component focus) {
+    if (!(id.equals("edit.undo") || id.equals("edit.redo")) || !context.designUndoAt(focus))
+      return null;
+    return id.equals("edit.undo") ? "edit.undo-workspace-edit" : "edit.redo-workspace-edit";
+  }
+
+  static boolean isFocusedTextAction(String id) {
+    return FOCUSED_TEXT_ACTIONS.contains(id);
+  }
+
+  static void dispatchCloseShortcut(ActionContext context) {
+    dispatch(context, context.hasOpenTab() ? CLOSE_TAB : CLOSE_WINDOW);
+  }
+
+  private static String focusedTextUnavailableReason(
+      String id, ActionContext context, Component focusOwner) {
+    if (!(focusOwner instanceof JTextComponent text) || !text.isEnabled()) {
+      return "Focus a text field or editor first.";
+    }
+    if ((id.equals("edit.cut") || id.equals("edit.copy"))
+        && text instanceof JPasswordField
+        && text.getClientProperty("JPasswordField.cutCopyAllowed") != Boolean.TRUE)
+      return "Protected text cannot be copied to the clipboard.";
+    if ((id.equals("edit.cut")
+            || id.equals("edit.paste")
+            || id.equals("edit.delete")
+            || id.equals("edit.undo")
+            || id.equals("edit.redo"))
+        && (!text.isEditable() || (context != null && context.isTextEditLocked(text))))
+      return "This text cannot be edited.";
+    if ((id.equals("edit.cut") || id.equals("edit.copy") || id.equals("edit.delete"))
+        && text.getSelectionStart() == text.getSelectionEnd()) return "Select text first.";
+    if (id.equals("edit.undo") || id.equals("edit.redo")) return undoUnavailable(id, text);
+    return null;
+  }
+
+  private static void editText(String id, JTextComponent text) {
+    switch (id) {
+      case "edit.cut" -> text.cut();
+      case "edit.copy" -> text.copy();
+      case "edit.paste" -> text.paste();
+      case "edit.delete" -> text.replaceSelection("");
+      case "edit.select-all" -> text.selectAll();
+      case "edit.undo", "edit.redo" -> undoText(id, text);
+      default -> throw new IllegalArgumentException(id);
+    }
+  }
+
+  private static String undoUnavailable(String id, JTextComponent text) {
+    boolean redo = id.equals("edit.redo");
+    boolean available;
+    if (text instanceof RSyntaxTextArea area) available = redo ? area.canRedo() : area.canUndo();
+    else {
+      var history = fieldUndo(text);
+      available = history != null && (redo ? history.canRedo() : history.canUndo());
+    }
+    return available ? null : redo ? "Nothing to redo." : "Nothing to undo.";
+  }
+
+  private static void undoText(String id, JTextComponent text) {
+    boolean redo = id.equals("edit.redo");
+    if (text instanceof RSyntaxTextArea area) {
+      if (redo) area.redoLastAction();
+      else area.undoLastAction();
+    } else {
+      var history = fieldUndo(text);
+      if (redo) history.redo();
+      else history.undo();
+    }
+  }
+
+  private static UndoManager fieldUndo(JTextComponent text) {
+    return text.getDocument().getProperty(TEXT_UNDO) instanceof UndoManager manager
+        ? manager
+        : null;
+  }
+
+  static void installFieldUndo(JTextComponent text) {
+    if (!text.isEditable() || text instanceof RSyntaxTextArea || text instanceof JPasswordField)
+      return;
+    if (fieldUndo(text) == null) {
+      var manager = new UndoManager();
+      text.getDocument().putProperty(TEXT_UNDO, manager);
+      text.getDocument().addUndoableEditListener(manager);
+    }
+    for (var id : List.of("edit.undo", "edit.redo")) {
+      var key = Actions.get(id).keyStroke();
+      if (key == null) continue;
+      var bindings = text.getInputMap(JComponent.WHEN_FOCUSED);
+      if (id.equals(bindings.get(key))) continue;
+      bindings.put(key, id);
+      text.getActionMap()
+          .put(
+              id,
+              new AbstractAction() {
+                @Override
+                public void actionPerformed(ActionEvent event) {
+                  if (text.isEditable() && undoUnavailable(id, text) == null) undoText(id, text);
+                }
+              });
+    }
+  }
+
+  public static void dispatch(ActionContext context, String id) {
+    var reason =
+        !Actions.has(id) && !context.siteActions().has(id)
+            ? "This action is no longer available."
+            : !Actions.visible(id, context.demo())
+                ? "This command is not available in this site."
+                : context.unavailableReason(id);
+    if (reason == null) {
+      context.run(id);
+    } else {
+      reportRefusal(context, id, reason);
+    }
+  }
+
+  static void reportRefusal(ActionContext context, String id, String reason) {
+    context.status(reason);
+    var problem = context.siteActions().availabilityFailure(id);
+    if (problem == null) return;
+    var owner = actionWindow(context);
+    if (owner != null && owner.isDisplayable())
+      actionFailureDetails(reason, problem).showModal(owner, "Extension action");
+  }
+
+  static org.assemblyengine.studio.ui.DialogScaffold actionFailureDetails(
+      String reason, Throwable problem) {
+    var raw = problem.getMessage() == null ? problem.toString() : problem.getMessage();
+    var details =
+        org.assemblyengine.studio.ui.ProblemDetails.disclosure("extensionActionDetails", raw);
+    return new org.assemblyengine.studio.ui.DialogScaffold(
+            org.assemblyengine.studio.ui.DialogScaffold.Width.COMPACT,
+            org.assemblyengine.studio.ui.DialogScaffold.Risk.ORDINARY)
+        .heading(reason)
+        .body(details);
+  }
+}

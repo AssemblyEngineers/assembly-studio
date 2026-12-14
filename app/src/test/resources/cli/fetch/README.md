@@ -1,0 +1,1 @@
+Event streams copied unchanged from Assembly Engine revision a62c79b1d2c5e3c8c0aabbd34cc3180d5832badc, engine/conformance/fixtures/fetch/{registry-json,refused-fault-json}/stdout.txt. Fault test data is synthetic. These fixture checks do not establish runtime interoperability.

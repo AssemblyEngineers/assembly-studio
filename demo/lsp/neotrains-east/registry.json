@@ -1,0 +1,19 @@
+{
+  "comment": "What the demo's ae lsp knows about the site's kinds: the kernel's and those of the locked components. Member types are Member.Type in the engine's extension API. Docs stand in for the descriptions a component would declare.",
+  "components": [
+    { "id": "kernel", "version": "", "kind": "kernel",
+      "kinds": [
+        { "name": "cells", "doc": "Sets one block in every cell of a box, or adopts what is there.", "members": [
+          { "name": "box", "type": "box", "required": true, "doc": "The cells this element sets: a min and a max corner, each [x, y, z]." },
+          { "name": "block", "type": "resource_id", "required": false, "doc": "The block every cell of the box holds." },
+          { "name": "adopt", "type": "choice", "required": false, "doc": "The word in_place keeps the cells as they are in the world and owns them." } ] } ] },
+    { "id": "neotrains.roads", "version": "0.4.1", "kind": "extension",
+      "kinds": [
+        { "name": "road", "doc": "A road surface with edges, cut and supports, lowered by the roads extension.", "members": [
+          { "name": "joins", "type": "element", "required": true, "doc": "The name of an element of this site. Completion offers the elements the road kind can read." },
+          { "name": "width", "type": "integer", "required": true, "doc": "The width of the surface in blocks, edges included." },
+          { "name": "surface", "type": "resource_id", "required": true, "doc": "The block of the surface between the edges." },
+          { "name": "bounds", "type": "box", "required": true, "doc": "The box the road may set cells in, cut and supports included." } ] } ] },
+    { "id": "create.blocks", "version": "6.0", "kind": "block_pack", "kinds": [] }
+  ]
+}

@@ -1,0 +1,345 @@
+package org.assemblyengine.studio.extensions;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Graphics;
+import java.awt.GridLayout;
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.imageio.ImageIO;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.SwingUtilities;
+import javax.tools.ToolProvider;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Disclosure;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+
+@Timeout(20)
+class ExtensionFailuresTest {
+  @TempDir Path temporary;
+
+  @Test
+  void throwingActionIsContainedAndReportsTheExtensionAndCause() throws Exception {
+    var reports = new ArrayList<ExtensionCalls.Notice>();
+    SwingUtilities.invokeAndWait(() -> {
+      try (var ignored = ExtensionCalls.listen("Broken roads", reports::add)) {
+        assertNotNull(ignored);
+        assertDoesNotThrow(() ->
+            ExtensionCalls.run(
+                "Broken roads",
+                "Action pave",
+                () -> {
+                  throw new NoSuchMethodError("fixture.Road.rightOfWay()");
+                }));
+      } catch (Exception failure) {
+        throw new AssertionError(failure);
+      }
+    });
+    assertEquals(1, reports.size());
+    assertFalse(reports.getFirst().message().contains("NoSuchMethodError"));
+    assertEquals(
+        "Action pave\njava.lang.NoSuchMethodError: fixture.Road.rightOfWay()",
+        reports.getFirst().details());
+  }
+
+  @Test
+  void brokenPaneCreationAndPaintBecomeInPlaceErrorsInEveryTheme() throws Exception {
+    Path screenshots = Path.of(System.getProperty("studio.root"), "app/build/screenshots");
+    Files.createDirectories(screenshots);
+    for (Theme theme : Theme.values()) {
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        var create =
+            ExtensionCalls.pane(
+                "Broken roads",
+                "Pane creation",
+                () -> {
+                  throw new IllegalArgumentException("No road selected");
+                });
+        var paint =
+            ExtensionCalls.pane(
+                "Broken bridges",
+                "Pane",
+                () ->
+                    new JPanel() {
+                      @Override
+                      public void paint(Graphics graphics) {
+                        throw new AssertionError("Bridge paint failed");
+                      }
+                    });
+        var panel = new JPanel(new GridLayout(2, 1));
+        panel.add(create);
+        panel.add(paint);
+        panel.setSize(640, 360);
+        layout(panel);
+        var image = new BufferedImage(640, 360, BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        try {
+          assertDoesNotThrow(() -> panel.paint(graphics));
+          layout(panel);
+          panel.paint(graphics);
+          assertTrue(text(create).contains("Broken roads"));
+          assertFalse(text(create).contains("No road selected"));
+          assertTrue(text(paint).contains("Broken bridges"));
+          assertFalse(text(paint).contains("Bridge paint failed"));
+          assertEquals("extension-error", create.getName());
+          assertEquals("extension-error", paint.getName());
+          ImageIO.write(
+              image, "png", screenshots.resolve("extension-error-" + theme.id() + ".png").toFile());
+          var details = disclosure(create);
+          assertFalse(details.toggle().isSelected());
+          assertEquals(
+              "Pane creation\njava.lang.IllegalArgumentException: No road selected",
+              detailText(details));
+          details.setExpanded(true);
+          layout(panel);
+          panel.paint(graphics);
+          ImageIO.write(
+              image,
+              "png",
+              screenshots.resolve("extension-error-details-" + theme.id() + ".png").toFile());
+        } catch (java.io.IOException failure) {
+          throw new AssertionError(failure);
+        } finally {
+          graphics.dispose();
+        }
+      });
+    }
+  }
+
+  @Test
+  void recoveryPromptRetainsTheCopyLocationInEveryTheme() throws Exception {
+    Path screenshots = Path.of(System.getProperty("studio.root"), "app/build/screenshots");
+    Files.createDirectories(screenshots);
+    String recovery = "1 recovery copy\n" + temporary.resolve("extension-recovery");
+    for (Theme theme : Theme.values())
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        var prompt =
+            ExtensionRecovery.recoveryPrompt(
+                "Broken roads",
+                "Studio saved recovery copies without overwriting the original files.",
+                recovery);
+        var details = disclosure(prompt);
+        assertFalse(details.toggle().isSelected());
+        assertFalse(prompt.introText().getText().contains(temporary.toString()));
+        assertEquals(recovery, detailText(details));
+        details.setExpanded(true);
+        prompt.setSize(480, prompt.getPreferredSize().height);
+        layout(prompt);
+        var image =
+            new BufferedImage(prompt.getWidth(), prompt.getHeight(), BufferedImage.TYPE_INT_RGB);
+        var graphics = image.createGraphics();
+        try {
+          prompt.printAll(graphics);
+          ImageIO.write(
+              image,
+              "png",
+              screenshots.resolve("extension-recovery-details-" + theme.id() + ".png").toFile());
+        } catch (java.io.IOException failure) {
+          throw new AssertionError(failure);
+        } finally {
+          graphics.dispose();
+        }
+      });
+  }
+
+  @Test
+  void watchdogAttributesRealStalledEdtStackAndSavesCopiesBeforeRestartAdvice() throws Exception {
+    Path source = temporary.resolve("Blocked.java");
+    Files.writeString(
+        source,
+        """
+        package failurefixture;
+        public class Blocked implements Runnable {
+          public static void block(java.util.concurrent.CountDownLatch entered,
+              java.util.concurrent.CountDownLatch release) throws Exception {
+            entered.countDown();
+            release.await();
+          }
+          public static void explode() { throw new IllegalStateException("Button listener failed"); }
+          public void run() { explode(); }
+        }
+        """);
+    assertEquals(
+        0,
+        ToolProvider.getSystemJavaCompiler()
+            .run(null, null, null, "-d", temporary.toString(), source.toString()));
+    var entries =
+        Map.of(
+            "failurefixture/Blocked.class",
+            Files.readAllBytes(temporary.resolve("failurefixture/Blocked.class")));
+    try (var loader = new ModuleClassLoader(entries)) {
+      var block =
+          loader
+              .loadClass("failurefixture.Blocked")
+              .getMethod("block", CountDownLatch.class, CountDownLatch.class);
+      var eventThread = new AtomicReference<Thread>();
+      SwingUtilities.invokeAndWait(() -> eventThread.set(Thread.currentThread()));
+      var entered = new CountDownLatch(1);
+      var release = new CountDownLatch(1);
+      var clock = new AtomicLong();
+      var report = new AtomicReference<ExtensionRecovery.Report>();
+      var identified = new AtomicReference<ExtensionWatchdog.Stall>();
+      Path original = temporary.resolve("road.ae");
+      Files.writeString(original, "saved");
+      var recovery =
+          new ExtensionRecovery(
+              temporary.resolve("config"),
+              () -> List.of(new ExtensionRecovery.Copy(original, "unsaved road")));
+      try (var watchdog =
+          new ExtensionWatchdog(
+              eventThread.get(),
+              Duration.ofSeconds(3),
+              clock::get,
+              SwingUtilities::invokeLater,
+              stall -> {
+                identified.set(stall);
+                try {
+                  var saved = recovery.prepare(stall);
+                  assertEquals("unsaved road", Files.readString(saved.copies().getFirst()));
+                  report.set(saved);
+                } catch (java.io.IOException failure) {
+                  throw new AssertionError(failure);
+                }
+              })) {
+        watchdog.add(
+            new ExtensionWatchdog.Identity(
+                "Broken roads",
+                "sha256:" + "a".repeat(64),
+                loader.getName(),
+                Set.of("failurefixture.Blocked")));
+        SwingUtilities.invokeLater(() -> {
+          try {
+            block.invoke(null, entered, release);
+          } catch (ReflectiveOperationException failure) {
+            throw new AssertionError(failure);
+          }
+        });
+        try {
+          assertTrue(entered.await(5, TimeUnit.SECONDS));
+          watchdog.tick();
+          clock.set(Duration.ofMillis(2999).toNanos());
+          watchdog.tick();
+          assertNull(identified.get());
+          clock.set(Duration.ofSeconds(3).toNanos());
+          watchdog.tick();
+          assertEquals("Broken roads", identified.get().extension().name());
+          assertTrue(
+              identified.get().stack().stream()
+                  .anyMatch(frame -> loader.getName().equals(frame.getClassLoaderName())));
+          assertEquals("saved", Files.readString(original));
+          assertEquals(1, report.get().copies().size());
+        } finally {
+          release.countDown();
+        }
+      }
+      SwingUtilities.invokeAndWait(() -> {});
+      var identity =
+          new ExtensionWatchdog.Identity(
+              "Broken roads",
+              "sha256:" + "a".repeat(64),
+              loader.getName(),
+              Set.of("failurefixture.Blocked"));
+      var reported = new CountDownLatch(1);
+      var eventFailure = new AtomicReference<ExtensionCalls.Notice>();
+      try (var listener =
+          ExtensionCalls.listen(
+              "Broken roads",
+              message -> {
+                eventFailure.set(message);
+                reported.countDown();
+              })) {
+        assertNotNull(listener);
+        SwingUtilities.invokeAndWait(() -> ExtensionCalls.loaded(identity));
+        try {
+          SwingUtilities.invokeLater(
+              (Runnable) loader.loadClass("failurefixture.Blocked").getConstructor().newInstance());
+          assertTrue(reported.await(5, TimeUnit.SECONDS));
+          assertTrue(eventFailure.get().message().contains("Broken roads"));
+          assertFalse(eventFailure.get().message().contains("Button listener failed"));
+          assertTrue(eventFailure.get().details().contains("Button listener failed"));
+        } finally {
+          SwingUtilities.invokeAndWait(() -> ExtensionCalls.unloaded(identity));
+        }
+      }
+    }
+    SwingUtilities.invokeAndWait(() -> {});
+  }
+
+  @Test
+  void disabledChoiceReplacesPriorConsentAndSurvivesStoreInstances() throws Exception {
+    Path state = temporary.resolve("config");
+    String fingerprint = "sha256:" + "a".repeat(64);
+    var store = new ExtensionConsent(state.resolve("extension-consent"));
+    assertTrue(
+        store
+            .request("Broken roads", fingerprint, (name, digest) -> true)
+            .get(5, TimeUnit.SECONDS));
+    ExtensionRecovery.disable(state, fingerprint);
+    assertFalse(
+        store
+            .request("Broken roads", fingerprint, (name, digest) -> fail("Must not ask again"))
+            .get(5, TimeUnit.SECONDS));
+    assertFalse(
+        new ExtensionConsent(state.resolve("extension-consent"))
+            .request(
+                "Broken roads", fingerprint, (name, digest) -> fail("Disable choice must persist"))
+            .get(5, TimeUnit.SECONDS));
+  }
+
+  private static void layout(Container container) {
+    container.doLayout();
+    for (Component child : container.getComponents())
+      if (child instanceof Container nested) layout(nested);
+  }
+
+  private static String text(Component component) {
+    if (component instanceof JLabel label) return label.getText();
+    if (component instanceof Container container) {
+      var text = new StringBuilder();
+      for (Component child : container.getComponents()) text.append(text(child)).append('\n');
+      return text.toString();
+    }
+    return "";
+  }
+
+  private static Disclosure disclosure(Component component) {
+    if (component instanceof Disclosure details) return details;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var details = disclosure(child);
+        if (details != null) return details;
+      }
+    return null;
+  }
+
+  private static String detailText(Disclosure details) {
+    var content = details.content();
+    var scroll = assertInstanceOf(javax.swing.JScrollPane.class, content.getComponent(0));
+    return assertInstanceOf(javax.swing.JTextArea.class, scroll.getViewport().getView()).getText();
+  }
+}

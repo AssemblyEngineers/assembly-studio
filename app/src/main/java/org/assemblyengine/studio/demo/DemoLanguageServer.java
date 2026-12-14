@@ -1,0 +1,545 @@
+package org.assemblyengine.studio.demo;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.regex.Pattern;
+import org.assemblyengine.studio.contracts.FindingCells;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.LanguageServer;
+
+/// A stand-in for the live language service, `ae serve`, that answers from recorded replies.
+///
+/// A site's replies live under `demo/lsp/<site>/`: `registry.json` for the kinds and components,
+/// `elements.json` for `ae/elements`, `cells/<element>.json` for `ae/elementCells`, and one file
+/// per [State] under `states/`. The finding catalog is shared by every site at
+/// `demo/lsp/catalog.json`. The demo menu switches between the state files with [#setState].
+///
+/// Completion is the one answer that is computed instead of recorded. It reads the text around the
+/// caret, which the real server does with its tolerant parse. That reading lives here, in the
+/// stand-in, and nowhere in Studio's own code.
+///
+/// Until [#setState] is called the server is ready. A state's reply may leave out what the state
+/// does not change (a stopped server sends no new findings, for example), and the ready reply then
+/// answers instead, which is how the demo shows "last known" results.
+public final class DemoLanguageServer implements LanguageServer {
+  private static final Pattern HEADER = Pattern.compile("^([a-z][a-z0-9_]*)\\s+([a-z][a-z0-9_]*)");
+  private static final Pattern MEMBER = Pattern.compile("^\\s+([a-z][a-z0-9_]*)\\s*=");
+
+  /// The state word of a [Reload] whose new version has not finished loading.
+  private static final String LOADING = "loading";
+
+  private static final Completions NO_COMPLETIONS = new Completions(List.of(), null);
+
+  private static final String LOCK_PREFIX = "sha256:";
+  private static final int LOCK_SHOWN_LENGTH = 8;
+
+  private final Path dir;
+  private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+  private final Map<String, Object> registry;
+  private final Map<String, Object> catalog;
+  private final Map<String, Object> elementsReply;
+  private final Map<String, Object> ready;
+  private State state = State.READY;
+  private Map<String, Object> reply;
+
+  /// Opens the recorded replies of one site.
+  ///
+  /// @param dir the site's directory under `demo/lsp`; the shared catalog is read from its parent
+  public DemoLanguageServer(Path dir) {
+    this.dir = dir;
+    registry = load("registry.json");
+    catalog =
+        Json.object(
+            Json.object(Json.read(dir.getParent().resolve("catalog.json"))).get("findings"));
+    elementsReply = load("elements.json");
+    ready = load("states/ready.json");
+    reply = ready;
+  }
+
+  /// Switches the stand-in to another recorded state, as the demo menu does, and tells the
+  /// listeners.
+  public void setState(State next) {
+    state = next;
+    reply = load("states/" + next.name().toLowerCase(Locale.ROOT) + ".json");
+    listeners.forEach(Runnable::run);
+  }
+
+  @Override
+  public State state() {
+    return state;
+  }
+
+  @Override
+  public Runnable onChange(Runnable listener) {
+    listeners.add(listener);
+    return () -> listeners.remove(listener);
+  }
+
+  @Override
+  public List<Diagnostic> diagnostics() {
+    return reported().stream().filter(diagnostic -> !diagnostic.outcome()).toList();
+  }
+
+  @Override
+  public List<Diagnostic> outcomes() {
+    return reported().stream().filter(Diagnostic::outcome).toList();
+  }
+
+  private List<Diagnostic> reported() {
+    var diagnostics = new ArrayList<Diagnostic>();
+
+    for (var fileJson : Json.array(replyWith("files").get("files"))) {
+      var file = Json.object(fileJson);
+      var uri = (String) file.get("uri");
+      for (var diagnosticJson : Json.array(file.get("diagnostics"))) {
+        diagnostics.add(diagnostic(uri, Json.object(diagnosticJson)));
+      }
+    }
+    return diagnostics;
+  }
+
+  @Override
+  public List<PlanFinding> planFindings() {
+    var findings = new ArrayList<PlanFinding>();
+
+    for (var findingJson : Json.array(latestPlan().get("findings"))) {
+      var finding = Json.object(findingJson);
+      findings.add(
+          new PlanFinding(
+              (String) finding.get("code"),
+              (String) finding.get("name"),
+              (String) finding.get("cause"),
+              (String) finding.get("severity"),
+              (String) finding.get("message"),
+              (String) finding.get("place"),
+              FindingCells.parse(finding.get("cells"), finding.get("cells_omitted"))));
+    }
+    return findings;
+  }
+
+  @Override
+  public boolean planStale() {
+    return Boolean.TRUE.equals(latestPlan().get("stale"));
+  }
+
+  @Override
+  public Optional<String> buffer(Path file) {
+    if (!reply.containsKey("buffers")) {
+      return Optional.empty();
+    }
+    return Optional.ofNullable((String) Json.object(reply.get("buffers")).get(file.toString()));
+  }
+
+  @Override
+  public List<Element> elements() {
+    var elements = new ArrayList<Element>();
+
+    for (var elementJson : Json.array(elementsReply.get("elements"))) {
+      var element = Json.object(elementJson);
+      var range = Json.object(element.get("range"));
+      elements.add(
+          new Element(
+              (String) element.get("name"),
+              (String) element.get("kind"),
+              (String) element.get("component"),
+              (String) element.get("path"),
+              num(Json.object(range.get("start")).get("line")),
+              num(Json.object(range.get("end")).get("line")),
+              box(element.get("box"))));
+    }
+    return elements;
+  }
+
+  @Override
+  public Optional<ElementCells> elementCells(String element) {
+    var file = dir.resolve("cells").resolve(element + ".json");
+    if (state == State.STOPPED || !Files.isRegularFile(file)) {
+      return Optional.empty();
+    }
+
+    var cells = Json.object(Json.read(file));
+    var runs = new ArrayList<Run>();
+    for (var runJson : Json.array(cells.get("runs"))) {
+      var run = Json.object(runJson);
+      runs.add(
+          new Run(
+              num(run.get("y")),
+              num(run.get("z")),
+              num(run.get("x")),
+              num(run.get("length")),
+              (String) run.get("role"),
+              (String) run.get("block")));
+    }
+    return Optional.of(
+        new ElementCells(element, versions(cells.get("versions")), List.copyOf(runs)));
+  }
+
+  @Override
+  public boolean elementsStale() {
+    return Boolean.TRUE.equals(reply.get("elementsStale"));
+  }
+
+  @Override
+  public Map<String, Integer> elementVersions() {
+    return versions(elementsReply.get("versions"));
+  }
+
+  /// The element versions, overlaid with the version of each file the active state's reply lists.
+  @Override
+  public Map<String, Integer> fileVersions() {
+    var versions = new LinkedHashMap<>(elementVersions());
+
+    for (var fileJson : Json.array(replyWith("files").get("files"))) {
+      var file = Json.object(fileJson);
+      versions.put((String) file.get("uri"), num(file.get("version")));
+    }
+    return versions;
+  }
+
+  /// Every component but the kernel, which the registry lists first.
+  @Override
+  public List<Component> components() {
+    var components = new ArrayList<Component>();
+
+    for (var componentJson : Json.array(registry.get("components"))) {
+      var component = Json.object(componentJson);
+      if (!"kernel".equals(component.get("kind"))) {
+        components.add(
+            new Component(
+                (String) component.get("id"),
+                (String) component.get("version"),
+                (String) component.get("kind")));
+      }
+    }
+    return components;
+  }
+
+  @Override
+  public List<Kind> kinds() {
+    var kinds = new ArrayList<Kind>();
+
+    for (var componentJson : Json.array(registry.get("components"))) {
+      var component = Json.object(componentJson);
+      for (var kindJson : Json.array(component.get("kinds"))) {
+        kinds.add(kind((String) component.get("id"), Json.object(kindJson)));
+      }
+    }
+    return kinds;
+  }
+
+  @Override
+  public Optional<CatalogEntry> catalog(String code) {
+    if (!catalog.containsKey(code)) {
+      return Optional.empty();
+    }
+
+    var entry = Json.object(catalog.get(code));
+    return Optional.of(
+        new CatalogEntry(
+            code,
+            (String) entry.get("name"),
+            (String) entry.get("severity"),
+            (String) entry.get("remedy"),
+            (String) entry.get("explanation"),
+            (String) entry.get("owner"),
+            (String) entry.get("concern"),
+            Boolean.TRUE.equals(entry.get("downgradable"))));
+  }
+
+  @Override
+  public List<Reload> reloads() {
+    if (!reply.containsKey("components")) {
+      return List.of();
+    }
+
+    var reloads = new ArrayList<Reload>();
+    for (var reloadJson : Json.array(reply.get("components"))) {
+      var reload = Json.object(reloadJson);
+      reloads.add(
+          new Reload(
+              (String) reload.get("id"),
+              (String) reload.get("from"),
+              (String) reload.get("to"),
+              (String) reload.get("state")));
+    }
+    return reloads;
+  }
+
+  /// The lock fingerprint of the reload in progress, cut short for the status bar, or an empty
+  /// string when the active state's reply has none.
+  public String lock() {
+    var lock = (String) reply.get("lock");
+    if (lock == null) {
+      return "";
+    }
+    return lock.substring(LOCK_PREFIX.length(), LOCK_PREFIX.length() + LOCK_SHOWN_LENGTH);
+  }
+
+  @Override
+  public Optional<Exit> exit() {
+    if (!reply.containsKey("process")) {
+      return Optional.empty();
+    }
+
+    var process = Json.object(reply.get("process"));
+    var stderr = Json.array(process.get("stderr")).stream().map(line -> (String) line).toList();
+    return Optional.of(
+        new Exit(
+            (String) process.get("command"),
+            (String) process.get("cwd"),
+            num(process.get("exit")),
+            stderr));
+  }
+
+  /// Completes from the text before the caret. The `file` is not used, because the demo has one
+  /// grammar for every file.
+  ///
+  /// What it offers depends on the caret's line. With no space on the line it offers the block
+  /// kinds. Inside a block of a known kind it offers the members not yet set, or after an `=` the
+  /// site's elements when the member names one. It offers nothing outside a block of a known kind,
+  /// and a note instead of items while the kind's component is loading or the server is stopped.
+  @Override
+  public Completions complete(Path file, String text, int offset) {
+    if (state == State.STOPPED) {
+      return new Completions(
+          List.of(), "The recorded engine is stopped, so completion is unavailable.");
+    }
+
+    var linesToCaret = text.substring(0, offset).split("\n", -1);
+    int caretLineIndex = linesToCaret.length - 1;
+    var caretLine = linesToCaret[caretLineIndex];
+    if (!caretLine.contains(" ")) {
+      return kindCompletions();
+    }
+
+    var header = enclosingHeader(linesToCaret);
+    if (header.isEmpty()) {
+      return NO_COMPLETIONS;
+    }
+    var kind = kinds().stream().filter(k -> k.name().equals(header.get().kind())).findFirst();
+    if (kind.isEmpty()) {
+      return NO_COMPLETIONS;
+    }
+
+    var reloadNote = reloadNote(kind.get());
+    if (reloadNote.isPresent()) {
+      return new Completions(List.of(), reloadNote.get());
+    }
+
+    int equals = caretLine.indexOf('=');
+    if (equals >= 0) {
+      var member = caretLine.substring(0, equals).trim();
+      return elementCompletions(kind.get(), member, header.get());
+    }
+    return memberCompletions(kind.get(), header.get(), text, caretLineIndex);
+  }
+
+  @Override
+  public void restart() {
+    setState(State.READY);
+  }
+
+  /// A block's opening line: its kind and the name it gives the element.
+  private record BlockHeader(int line, String kind, String name) {}
+
+  private Completions kindCompletions() {
+    var items = new ArrayList<Completion>();
+    for (var kind : kinds()) {
+      items.add(new Completion(kind.name(), "kind", kind.doc(), source(kind.component())));
+    }
+    return new Completions(items, null);
+  }
+
+  /// Finds the nearest block header at or above the caret's line, which is the last of
+  /// `linesToCaret`.
+  private static Optional<BlockHeader> enclosingHeader(String[] linesToCaret) {
+    for (int i = linesToCaret.length - 1; i >= 0; i--) {
+      var header = HEADER.matcher(linesToCaret[i]);
+      if (header.find()) {
+        return Optional.of(new BlockHeader(i, header.group(1), header.group(2)));
+      }
+    }
+    return Optional.empty();
+  }
+
+  /// Explains why a kind has no members to offer yet, when its component is mid-reload.
+  private Optional<String> reloadNote(Kind kind) {
+    if (state != State.RELOADING) {
+      return Optional.empty();
+    }
+
+    return reloads().stream()
+        .filter(reload -> reload.id().equals(kind.component()) && reload.state().equals(LOADING))
+        .findFirst()
+        .map(reload -> {
+          String replaced =
+              reload.from().equals(reload.to()) ? "" : " (replacing " + reload.from() + ")";
+          return "The "
+              + kind.name()
+              + " kind's members appear when "
+              + reload.id()
+              + " "
+              + reload.to()
+              + " has loaded"
+              + replaced
+              + ".";
+        });
+  }
+
+  /// Offers the site's other elements when `member` of `kind` names an element, and nothing
+  /// otherwise. An element never offers itself.
+  private Completions elementCompletions(Kind kind, String member, BlockHeader header) {
+    boolean namesElement =
+        kind.members().stream()
+            .anyMatch(m -> m.name().equals(member) && m.type().equals("element"));
+    if (!namesElement) {
+      return NO_COMPLETIONS;
+    }
+
+    var items = new ArrayList<Completion>();
+    for (var element : elements()) {
+      if (!element.name().equals(header.name())) {
+        items.add(
+            new Completion(
+                element.name(),
+                element.kind(),
+                "An element of this site, in " + element.path() + ".",
+                source(element.component())));
+      }
+    }
+    return new Completions(items, null);
+  }
+
+  private Completions memberCompletions(
+      Kind kind, BlockHeader header, String text, int caretLineIndex) {
+    var alreadySet = membersSet(text.split("\n", -1), header.line(), caretLineIndex);
+
+    var items = new ArrayList<Completion>();
+    for (var member : kind.members()) {
+      if (!alreadySet.contains(member.name())) {
+        items.add(
+            new Completion(
+                member.name(),
+                member.type().replace('_', ' '),
+                member.doc() + (member.required() ? "\n\nRequired." : ""),
+                source(kind.component())));
+      }
+    }
+    return new Completions(items, null);
+  }
+
+  /// The members set in the block that opens at `headerLine`, not counting the caret's line, whose
+  /// member is the one being typed.
+  ///
+  /// The block ends at the first line that is neither blank nor indented, which is its closing
+  /// brace.
+  private static Set<String> membersSet(String[] lines, int headerLine, int caretLineIndex) {
+    var members = new HashSet<String>();
+
+    for (int i = headerLine + 1;
+        i < lines.length && (lines[i].isEmpty() || lines[i].startsWith(" "));
+        i++) {
+      var member = MEMBER.matcher(lines[i]);
+      if (i != caretLineIndex && member.find()) {
+        members.add(member.group(1));
+      }
+    }
+    return members;
+  }
+
+  /// The reply that answers a question about `key`: the active state's when it has one, and the
+  /// ready reply's otherwise.
+  private Map<String, Object> replyWith(String key) {
+    return reply.containsKey(key) ? reply : ready;
+  }
+
+  private Map<String, Object> latestPlan() {
+    return Json.object(replyWith("plan").get("plan"));
+  }
+
+  /// Names where a completion comes from; the component id is the only name in this recording.
+  private String source(String component) {
+    if (component.equals("kernel")) {
+      return "Engine";
+    }
+    return component;
+  }
+
+  private Map<String, Object> load(String name) {
+    return Json.object(Json.read(dir.resolve(name)));
+  }
+
+  private static Diagnostic diagnostic(String uri, Map<String, Object> json) {
+    var range = Json.object(json.get("range"));
+    var start = Json.object(range.get("start"));
+    var end = Json.object(range.get("end"));
+    var data = Json.object(json.get("data"));
+
+    return new Diagnostic(
+        uri,
+        num(start.get("line")),
+        num(start.get("character")),
+        num(end.get("character")),
+        num(json.get("severity")),
+        (String) json.get("code"),
+        (String) data.get("name"),
+        (String) data.get("cause"),
+        (String) json.get("message"),
+        FindingCells.parse(data.get("cells"), data.get("cellsOmitted")),
+        "",
+        "",
+        (String) data.get("name"),
+        !data.containsKey("line") || data.get("line") != null);
+  }
+
+  private static Kind kind(String component, Map<String, Object> json) {
+    var members = new ArrayList<Member>();
+    for (var memberJson : Json.array(json.get("members"))) {
+      var member = Json.object(memberJson);
+      members.add(
+          new Member(
+              (String) member.get("name"),
+              (String) member.get("type"),
+              Boolean.TRUE.equals(member.get("required")),
+              (String) member.get("doc")));
+    }
+    return new Kind((String) json.get("name"), component, (String) json.get("doc"), members);
+  }
+
+  /// Reads a box given as `min` and `max` corners of `[x, y, z]`, or null when absent.
+  private static Box box(Object json) {
+    if (json == null) {
+      return null;
+    }
+
+    var box = Json.object(json);
+    var min = Json.array(box.get("min"));
+    var max = Json.array(box.get("max"));
+    return new Box(
+        num(min.get(0)),
+        num(min.get(1)),
+        num(min.get(2)),
+        num(max.get(0)),
+        num(max.get(1)),
+        num(max.get(2)));
+  }
+
+  private static Map<String, Integer> versions(Object json) {
+    var versions = new LinkedHashMap<String, Integer>();
+    Json.object(json).forEach((path, version) -> versions.put(path, num(version)));
+    return versions;
+  }
+
+  private static int num(Object json) {
+    return ((Long) json).intValue();
+  }
+}

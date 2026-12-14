@@ -1,0 +1,5 @@
+These exact-byte fixtures come from Assembly Engine revision f0f2a0bc0.
+The format 3 cases cover water, lava, water next to stone or lava, plain
+blocks, waterlogged blocks and a missing asset archive. The format-2-stored
+case contains both an older tile and its format 3 replacement. LiquidTilesTest
+checks that Studio rejects the older tile and accepts the replacement.

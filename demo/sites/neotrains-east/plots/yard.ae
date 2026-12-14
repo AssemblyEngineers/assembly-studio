@@ -1,0 +1,10 @@
+# Yard: the shed kept as found and the fence along the rail
+cells old_shed {
+  box = { min = [120, 64, -30] max = [125, 67, -28] }
+  adopt = in_place
+}
+
+cells fence_rent_line {
+  box = { min = [92, 65, -42] max = [147, 65, -42] }
+  block = "minecraft:spruce_fence"
+}

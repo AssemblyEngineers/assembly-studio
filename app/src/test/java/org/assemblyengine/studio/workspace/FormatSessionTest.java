@@ -1,0 +1,459 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.SiteCommandOwnership;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class FormatSessionTest {
+  @TempDir Path root;
+
+  @Test
+  void aliasesReconcileOnlyMatchingTabsAndRetainLeaseUntilReadback() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    var other = Files.createDirectory(root.resolve("other"));
+    Files.writeString(site.resolve("site.ae"), "original");
+    Files.writeString(other.resolve("site.ae"), "other original");
+    var alias = Files.createSymbolicLink(root.resolve("alias"), site);
+    var ownership = new SiteCommandOwnership();
+    var operations = new SessionOperations();
+    var session = new FormatSession(ownership, operations);
+    var one = open(session, operations, site);
+    var two = open(session, operations, alias);
+    var unrelated = open(session, operations, other);
+    var admission = reserve(session, alias);
+    assertNotNull(admission.reservation());
+    var reservation = admission.reservation();
+    assertEquals(site.toRealPath(), reservation.canonicalRoot());
+    assertTrue(ownership.blocked(site.toRealPath()));
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(operations.formatLocked());
+      assertFalse(area(one).isEditable());
+      assertThrows(IllegalStateException.class, operations::begin);
+    });
+    Files.writeString(site.resolve("site.ae"), "formatted");
+    Files.writeString(other.resolve("site.ae"), "other external");
+    var done = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(
+        () -> reservation.reconcileAfterTermination(result -> done.countDown()));
+    assertTrue(done.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("formatted", area(one).getText());
+      assertEquals("formatted", area(two).getText());
+      assertEquals("other original", area(unrelated).getText());
+      assertFalse(operations.formatLocked());
+      assertTrue(area(one).isEditable());
+      one.dispose();
+      two.dispose();
+      unrelated.dispose();
+    });
+    assertFalse(ownership.blocked(site.toRealPath()));
+  }
+
+  @Test
+  void staleAndUnreadableTabsPreserveBuffersAndBaselines() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "original");
+    var ownership = new SiteCommandOwnership();
+    var operations = new SessionOperations();
+    var session = new FormatSession(ownership, operations);
+    var editor = open(session, operations, site);
+    var reservation = reserve(session, site).reservation();
+    assertNotNull(reservation);
+    SwingUtilities.invokeAndWait(() -> {
+      area(editor).setText("temporary");
+      area(editor).setText("original");
+    });
+    Files.writeString(site.resolve("site.ae"), "formatted");
+    var result = new AtomicReference<FormatSession.Reconciliation>();
+    var done = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        reservation.reconcileAfterTermination(value -> {
+          result.set(value);
+          done.countDown();
+        }));
+    assertTrue(done.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("original", area(editor).getText());
+    });
+    var second = reserve(session, site).reservation();
+    assertNotNull(second);
+    Files.write(site.resolve("site.ae"), new byte[] {(byte) 0xff});
+    var error = new AtomicReference<FormatSession.Reconciliation>();
+    var doneAgain = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        second.reconcileAfterTermination(value -> {
+          error.set(value);
+          doneAgain.countDown();
+        }));
+    assertTrue(doneAgain.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("original", area(editor).getText());
+      assertTrue(error.get().documents().getFirst().contains("Could not read"));
+      editor.dispose();
+    });
+  }
+
+  @Test
+  void pendingAndDirtyWorkRefuseAndResolverFailureUnlocks() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "original");
+    var ownership =
+        new SiteCommandOwnership(path -> {
+          throw new java.io.IOException("offline");
+        });
+    var operations = new SessionOperations();
+    var session = new FormatSession(ownership, operations);
+    var editor = open(session, operations, site);
+    var token = new SessionOperations.Token[1];
+    SwingUtilities.invokeAndWait(() -> token[0] = operations.begin());
+    assertNull(reserve(session, site).reservation());
+    SwingUtilities.invokeAndWait(() -> {
+      token[0].workerExited();
+      token[0].published();
+      area(editor).setText("dirty");
+    });
+    assertTrue(reserve(session, site).refusal().contains("Save or discard"));
+    SwingUtilities.invokeAndWait(() -> area(editor).setText("original"));
+    var unavailable = reserve(session, site);
+    assertFalse(unavailable.refusal().contains("offline"));
+    assertTrue(unavailable.details().contains("offline"));
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(operations.formatLocked());
+      assertTrue(area(editor).isEditable());
+      editor.dispose();
+    });
+    assertTrue(ownership.prepareQuit());
+  }
+
+  @Test
+  void reservationSurvivesDisposalAndReentrantUnlockUntilReadsSettle() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "original");
+    var ownership = new SiteCommandOwnership();
+    var operations = new SessionOperations();
+    var reading = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var session =
+        new FormatSession(
+            ownership,
+            operations,
+            tab -> {
+              reading.countDown();
+              try {
+                release.await();
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+              }
+              return EditorPanel.formatRead(tab);
+            });
+    var editor = open(session, operations, site);
+    var admission = reserve(session, site);
+    var reservation = admission.reservation();
+    assertNotNull(reservation);
+    var done = new CountDownLatch(1);
+    var result = new AtomicReference<FormatSession.Reconciliation>();
+    SwingUtilities.invokeAndWait(() -> {
+      editor.dispose();
+      reservation.reconcileAfterTermination(value -> {
+        result.set(value);
+        done.countDown();
+      });
+    });
+    assertTrue(reading.await(5, TimeUnit.SECONDS));
+    assertTrue(ownership.blocked(site.toRealPath()));
+    SwingUtilities.invokeAndWait(() -> assertTrue(operations.formatLocked()));
+    release.countDown();
+    assertTrue(done.await(5, TimeUnit.SECONDS));
+    assertFalse(ownership.blocked(site.toRealPath()));
+  }
+
+  @Test
+  void unlockDoesNotPermitReentrantReservation() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "original");
+    var ownership = new SiteCommandOwnership();
+    var operations = new SessionOperations();
+    var session = new FormatSession(ownership, operations);
+    var editor = open(session, operations, site);
+    var reservation = reserve(session, site).reservation();
+    var reentrant = new AtomicReference<FormatSession.Admission>();
+    var done = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() -> {
+      area(editor)
+          .addPropertyChangeListener(
+              "editable",
+              e -> {
+                if (Boolean.TRUE.equals(e.getNewValue())) session.reserve(site, reentrant::set);
+              });
+      reservation.reconcileAfterTermination(ignored -> done.countDown());
+    });
+    assertTrue(done.await(5, TimeUnit.SECONDS));
+    assertNotNull(reentrant.get());
+    assertNull(reentrant.get().reservation());
+    SwingUtilities.invokeAndWait(editor::dispose);
+  }
+
+  @Test
+  void reconciliationPreservesSelectionAndSkipsUnchangedBufferUpdates() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "original text");
+    var ownership = new SiteCommandOwnership();
+    var operations = new SessionOperations();
+    var session = new FormatSession(ownership, operations);
+    var editor = open(session, operations, site);
+    var events = new java.util.concurrent.atomic.AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      area(editor).select(2, 6);
+      area(editor)
+          .getDocument()
+          .addDocumentListener(
+              new javax.swing.event.DocumentListener() {
+                public void insertUpdate(javax.swing.event.DocumentEvent e) {
+                  events.incrementAndGet();
+                }
+
+                public void removeUpdate(javax.swing.event.DocumentEvent e) {
+                  events.incrementAndGet();
+                }
+
+                public void changedUpdate(javax.swing.event.DocumentEvent e) {
+                  events.incrementAndGet();
+                }
+              });
+    });
+    var first = reserve(session, site).reservation();
+    var unchanged = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(
+        () -> first.reconcileAfterTermination(result -> unchanged.countDown()));
+    assertTrue(unchanged.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(0, events.get());
+      assertEquals(2, area(editor).getSelectionStart());
+      assertEquals(6, area(editor).getSelectionEnd());
+    });
+    var second = reserve(session, site).reservation();
+    Files.writeString(site.resolve("site.ae"), "rewritten text");
+    var rewritten = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(
+        () -> second.reconcileAfterTermination(result -> rewritten.countDown()));
+    assertTrue(rewritten.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("rewritten text", area(editor).getText());
+      assertEquals(2, area(editor).getSelectionStart());
+      assertEquals(6, area(editor).getSelectionEnd());
+      editor.dispose();
+    });
+  }
+
+  @Test
+  void observerFailureDuringUnlockDoesNotStrandOwnership() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "original");
+    var ownership = new SiteCommandOwnership();
+    var operations = new SessionOperations();
+    var session = new FormatSession(ownership, operations);
+    var editor = open(session, operations, site);
+    var first = reserve(session, site).reservation();
+    var done = new CountDownLatch(1);
+    var result = new AtomicReference<FormatSession.Reconciliation>();
+    SwingUtilities.invokeAndWait(() -> {
+      editor.onStateChanged(() -> {
+        throw new IllegalStateException("observer failure");
+      });
+      first.reconcileAfterTermination(value -> {
+        result.set(value);
+        done.countDown();
+      });
+    });
+    assertTrue(done.await(5, TimeUnit.SECONDS));
+    assertTrue(result.get().complete());
+    assertFalse(ownership.blocked(site.toRealPath()));
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(operations.formatLocked());
+      assertTrue(area(editor).isEditable());
+      editor.onStateChanged(() -> {});
+    });
+    var second = reserve(session, site).reservation();
+    assertNotNull(second);
+    var finished = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(
+        () -> second.reconcileAfterTermination(value -> finished.countDown()));
+    assertTrue(finished.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(editor::dispose);
+  }
+
+  @Test
+  void unexpectedReconciliationFailureReportsAndRetainsOwnership() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "original");
+    var ownership = new SiteCommandOwnership();
+    var operations = new SessionOperations();
+    var session =
+        new FormatSession(
+            ownership,
+            operations,
+            tab -> {
+              throw new IllegalStateException("broken reader");
+            });
+    var editor = open(session, operations, site);
+    var reservation = reserve(session, site).reservation();
+    var result = new AtomicReference<FormatSession.Reconciliation>();
+    var done = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        reservation.reconcileAfterTermination(value -> {
+          result.set(value);
+          done.countDown();
+        }));
+    assertTrue(done.await(5, TimeUnit.SECONDS));
+    assertFalse(result.get().complete());
+    assertTrue(result.get().documents().getFirst().contains("broken reader"));
+    assertTrue(ownership.blocked(site.toRealPath()));
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(operations.formatLocked());
+      editor.dispose();
+    });
+  }
+
+  @Test
+  void commandHandoffKeepsClaimThroughActualEditorReadback() throws Exception {
+    var site = Files.createDirectory(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "original");
+    var ownership = new SiteCommandOwnership();
+    var operations = new SessionOperations();
+    var reading = new CountDownLatch(1);
+    var releaseRead = new CountDownLatch(1);
+    var session =
+        new FormatSession(
+            ownership,
+            operations,
+            tab -> {
+              reading.countDown();
+              try {
+                if (!releaseRead.await(5, TimeUnit.SECONDS))
+                  throw new AssertionError("readback not released");
+              } catch (InterruptedException e) {
+                throw new AssertionError(e);
+              }
+              return EditorPanel.formatRead(tab);
+            });
+    var editor = open(session, operations, site);
+    var reservation = reserve(session, site).reservation();
+    var owner = new LocalCommandRuns(ownership);
+    var invocation =
+        new org.assemblyengine.studio.cli.Invocation(
+            Path.of("/unused-fixture"), site, java.util.List.of("--json", "fmt"));
+    var run =
+        owner.submitReserved(
+            "rewrite",
+            invocation,
+            new LocalCommandPanel.Run() {
+              public org.assemblyengine.studio.cli.CommandReport run(
+                  org.assemblyengine.studio.cli.Invocation checked) {
+                assertEquals(invocation, checked);
+                try {
+                  Files.writeString(site.resolve("site.ae"), "formatted");
+                } catch (java.io.IOException e) {
+                  throw new AssertionError(e);
+                }
+                return new org.assemblyengine.studio.cli.CommandReport(
+                    "fixture finished", "raw", "");
+              }
+
+              public void cancel() {}
+            },
+            10000,
+            reservation.canonicalRoot(),
+            reservation.lease(),
+            reservation::reconcile);
+    assertTrue(reading.await(5, TimeUnit.SECONDS));
+    assertTrue(run.running());
+    assertNull(ownership.acquire(site.toRealPath()));
+    assertFalse(owner.prepareQuit());
+    SwingUtilities.invokeAndWait(() -> assertTrue(operations.formatLocked()));
+    releaseRead.countDown();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (run.running() && System.nanoTime() < deadline) Thread.sleep(5);
+    assertFalse(run.running());
+    assertFalse(run.releaseBlocked());
+    assertEquals("raw", run.report().stdout());
+    assertFalse(ownership.blocked(site.toRealPath()));
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals("formatted", area(editor).getText());
+      assertFalse(operations.formatLocked());
+      editor.dispose();
+    });
+  }
+
+  private EditorPanel open(FormatSession session, SessionOperations operations, Path root)
+      throws Exception {
+    var site = DemoSite.openLocal(root);
+    var panel = new EditorPanel[1];
+    var opened = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      panel[0] = new EditorPanel(site, ignored -> {}, ignored -> null, operations);
+      session.register(panel[0]);
+      panel[0].onStateChanged(() -> {
+        if (!panel[0].isBusy() && panel[0].currentFile() != null) opened.countDown();
+      });
+      panel[0].open(Path.of("site.ae"));
+    });
+    assertTrue(opened.await(5, TimeUnit.SECONDS));
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    var pending = new boolean[1];
+    do {
+      SwingUtilities.invokeAndWait(() -> pending[0] = operations.pending());
+      if (pending[0]) Thread.yield();
+    } while (pending[0] && System.nanoTime() < deadline);
+    assertFalse(pending[0]);
+    return panel[0];
+  }
+
+  private static FormatSession.Admission reserve(FormatSession session, Path root)
+      throws Exception {
+    var result = new AtomicReference<FormatSession.Admission>();
+    var done = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() ->
+        session.reserve(
+            root,
+            value -> {
+              result.set(value);
+              done.countDown();
+            }));
+    assertTrue(done.await(5, TimeUnit.SECONDS));
+    return result.get();
+  }
+
+  private static RSyntaxTextArea area(EditorPanel editor) {
+    return find(editor, RSyntaxTextArea.class);
+  }
+
+  private static <T extends Component> T find(Component component, Class<T> type) {
+    if (type.isInstance(component)) return type.cast(component);
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = find(child, type);
+        if (found != null) return found;
+      }
+    return null;
+  }
+}

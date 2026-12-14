@@ -1,0 +1,66 @@
+package org.assemblyengine.studio.cli;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
+
+/// An executable, its working directory and its arguments.
+///
+/// @param engine the engine the executable belongs to, whose clean environment the process gets, or
+///   null to run with Studio's own environment
+/// @param readTarget the engine and server configuration to recheck before a reviewed fetch, or
+///   null
+public record Invocation(
+    Path executable,
+    Path directory,
+    List<String> arguments,
+    Engine engine,
+    MutationReview.ReadTarget readTarget) {
+  public Invocation(Path executable, Path directory, List<String> arguments, Engine engine) {
+    this(executable, directory, arguments, engine, null);
+  }
+
+  public Invocation(Path executable, Path directory, List<String> arguments) {
+    this(executable, directory, arguments, null);
+  }
+
+  public Invocation {
+    Objects.requireNonNull(executable);
+    Objects.requireNonNull(directory);
+    if (!executable.isAbsolute() || !directory.isAbsolute()) {
+      throw new IllegalArgumentException("executable and directory must be absolute");
+    }
+    executable = executable.normalize();
+    directory = directory.normalize();
+    if (engine != null && !executable.equals(engine.executable())) {
+      throw new IllegalArgumentException("executable must be the engine's executable");
+    }
+    arguments = List.copyOf(arguments);
+    if (arguments.stream().anyMatch(argument -> argument.indexOf(0) >= 0)) {
+      throw new IllegalArgumentException("arguments cannot contain NUL");
+    }
+  }
+
+  /// The same command run by `engine`, with its executable and environment.
+  public Invocation with(Engine engine) {
+    Objects.requireNonNull(engine);
+    return new Invocation(engine.executable(), directory, arguments, engine, readTarget);
+  }
+
+  /// Carries the review through the queue without changing the command shown or run.
+  public Invocation withReadTarget(MutationReview.ReadTarget target) {
+    return new Invocation(executable, directory, arguments, engine, Objects.requireNonNull(target));
+  }
+
+  /** Displays each argv item as data, never as a shell command. */
+  public String preview() {
+    var text = new StringBuilder();
+    text.append("Executable: ").append(CommandSupport.quoted(executable.toString()));
+    text.append("\nWorking directory: ").append(CommandSupport.quoted(directory.toString()));
+    text.append("\nArguments:");
+    for (String argument : arguments) text.append("\n").append(CommandSupport.quoted(argument));
+    if (engine != null)
+      text.append("\nEnvironment: ").append(new java.util.TreeMap<>(engine.environment()));
+    return text.toString();
+  }
+}

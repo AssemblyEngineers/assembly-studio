@@ -1,0 +1,6 @@
+site test_site {
+  language = 1
+  uses = ["fixture.test"]
+  dimension = "minecraft:overworld"
+  bounds = { min = [0, 0, 0] max = [63, 15, 63] }
+}

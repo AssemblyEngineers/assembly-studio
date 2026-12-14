@@ -1,0 +1,892 @@
+package org.assemblyengine.studio.settings;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Properties;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.function.UnaryOperator;
+import java.util.regex.Pattern;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.contracts.ServerConfiguration;
+
+/// Stores local Studio preferences without coupling callers to a platform-specific location.
+public final class StudioPreferences {
+  private static final String FORMAT_VERSION = "1";
+  private static final int MAX_RECENT_SITES = 1000;
+  private static final int MAX_SITE_SETTINGS = 1000;
+  private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
+  private static final java.util.Set<CompletableFuture<Void>> PENDING_WRITES =
+      ConcurrentHashMap.newKeySet();
+  private final Path file;
+  private final Object updates = new Object();
+  private final Executor writer;
+  private final CompletableFuture<Void> loaded = new CompletableFuture<>();
+  private final List<UnaryOperator<StoredPreferences>> duringLoad = new ArrayList<>();
+  private final List<Runnable> recentSiteListeners = new CopyOnWriteArrayList<>();
+  private final List<Runnable> sidebarListeners = new CopyOnWriteArrayList<>();
+  private boolean loading = true;
+  private volatile StoredPreferences state = StoredPreferences.empty();
+
+  /// Creates preferences backed by the given file. Missing or malformed files use defaults.
+  public StudioPreferences(Path file) {
+    this(
+        file,
+        Executors.newSingleThreadExecutor(
+            Thread.ofVirtual().name("studio-preferences-disk-", 0).factory()),
+        false);
+  }
+
+  /// Allows the first window to show while optional preferences are read.
+  public static StudioPreferences deferred(Path file) {
+    return new StudioPreferences(
+        file,
+        Executors.newSingleThreadExecutor(
+            Thread.ofVirtual().name("studio-preferences-disk-", 0).factory()),
+        true);
+  }
+
+  StudioPreferences(Path file, Executor writer, boolean defer) {
+    this.file = file.toAbsolutePath().normalize();
+    this.writer = writer;
+    if (defer) writer.execute(this::load);
+    else load();
+  }
+
+  private void load() {
+    StoredPreferences initial;
+    try {
+      initial = read(file);
+    } catch (RuntimeException inaccessible) {
+      initial = StoredPreferences.empty();
+    }
+    synchronized (updates) {
+      var merged = initial;
+      for (var edit : duringLoad) merged = edit.apply(merged);
+      duringLoad.clear();
+      loading = false;
+      publish(merged);
+    }
+    loaded.complete(null);
+  }
+
+  public CompletableFuture<Void> loaded() {
+    return loaded.copy();
+  }
+
+  public CompletableFuture<Void> flushWrites() {
+    return CompletableFuture.runAsync(() -> {}, writer);
+  }
+
+  /// Captures accepted writes from every preferences file, including independently opened sites.
+  public static CompletableFuture<Void> flushPendingWrites() {
+    var accepted =
+        PENDING_WRITES.stream()
+            .map(write -> write.handle((ignored, failed) -> null))
+            .toArray(CompletableFuture<?>[]::new);
+    return CompletableFuture.allOf(accepted);
+  }
+
+  /// The folder that holds the preferences file, which is also where Studio keeps its other
+  /// per-user files, such as saved pane layouts.
+  public Path directory() {
+    return file.getParent();
+  }
+
+  /// The folder beside the preferences where an installed engine is looked for, one folder each.
+  public Path runtimesDirectory() {
+    return directory().resolve("runtimes");
+  }
+
+  /// The folder beside the preferences where each site's checkpoints are kept. They are not a cache
+  /// that can be thrown away: a restore reads them, so they live with the user's own files.
+  public Path checkpointsDirectory() {
+    return directory().resolve("checkpoints");
+  }
+
+  /// The folder beside the preferences where each site's remembered state is kept: its server,
+  /// region, camera, layers and tabs. See [SiteStateStore].
+  public Path siteStatesDirectory() {
+    return directory().resolve("sites");
+  }
+
+  /// Returns recent sites in most-recent order, including ones that are no longer available.
+  public List<RecentSite> recentSites() {
+    return state.recentSites();
+  }
+
+  /// Listens for changes to the in-memory recents on the event thread. The result unsubscribes.
+  public Runnable onRecentSitesChanged(Runnable listener) {
+    recentSiteListeners.add(listener);
+    return () -> recentSiteListeners.remove(listener);
+  }
+
+  /// Records a successfully opened local site.
+  public void recordSuccessfulOpen(Path site) throws IOException {
+    recordSuccessfulOpen(site, Instant.now(), false, null);
+  }
+
+  /// Records the time the site opened, and replaces its old recent entry after a successful Locate.
+  public void recordSuccessfulOpen(Path site, Instant openedAt, boolean demo, Path previousLocation)
+      throws IOException {
+    var normalized = normalize(site);
+    var replaced = previousLocation == null ? null : normalize(previousLocation);
+    var opened = new RecentSite(normalized, java.util.Objects.requireNonNull(openedAt), demo);
+    change(stored -> {
+      var updated = new ArrayList<RecentSite>();
+      updated.add(opened);
+      for (var recent : stored.recentSites()) {
+        if (updated.size() == MAX_RECENT_SITES) break;
+        if (!recent.path().equals(normalized) && !recent.path().equals(replaced))
+          updated.add(recent);
+      }
+      return stored.withRecentSites(List.copyOf(updated));
+    });
+  }
+
+  /// Forgets recent sites, for the ones that are no longer where they were. The folders stay.
+  public void forgetRecentSites(java.util.Collection<Path> sites) throws IOException {
+    var gone = new java.util.HashSet<Path>();
+    for (var site : sites) gone.add(normalize(site));
+    change(stored ->
+        stored.withRecentSites(
+            stored.recentSites().stream()
+                .filter(recent -> !gone.contains(recent.path()))
+                .toList()));
+  }
+
+  public record SidebarLabels(boolean workspace, boolean preview) {}
+
+  public SidebarLabels sidebarLabels() {
+    return state.labels();
+  }
+
+  public Runnable onSidebarLabelsChanged(Runnable listener) {
+    sidebarListeners.add(listener);
+    return () -> sidebarListeners.remove(listener);
+  }
+
+  public CompletableFuture<Void> setSidebarLabels(SidebarLabels labels) {
+    return queueChange(stored -> stored.withLabels(labels), false, false);
+  }
+
+  /// Returns the saved theme identifier, if one has been selected.
+  public Optional<String> selectedTheme() {
+    return Optional.ofNullable(state.selectedTheme());
+  }
+
+  /// Saves the selected theme identifier; null clears the preference.
+  public void setSelectedTheme(String theme) throws IOException {
+    if (theme != null && theme.isBlank()) {
+      throw new IllegalArgumentException("theme must not be blank");
+    }
+    change(stored -> stored.withSelectedTheme(theme));
+  }
+
+  /// Whether long source lines in this site wrap instead of scrolling horizontally.
+  public boolean sourceSoftWrap(Path site) {
+    var settings = state.sites().get(normalize(site));
+    return settings != null && settings.sourceSoftWrap();
+  }
+
+  public void setSourceSoftWrap(Path site, boolean enabled) throws IOException {
+    change(
+        siteEdit(site, current -> new SiteSettings(current.trust(), current.context(), enabled)));
+  }
+
+  public boolean reopenSitesAtStartup() {
+    return state.startup().reopen();
+  }
+
+  public void setReopenSitesAtStartup(boolean reopen) throws IOException {
+    change(stored -> stored.withStartup(new Startup(reopen, stored.startup().sites())));
+  }
+
+  /// The windows to reopen, in their previous order. Recent sites do not affect this list.
+  public List<RecentSite> startupSites() {
+    var startup = state.startup();
+    return startup.reopen() ? startup.sites() : List.of();
+  }
+
+  /// Saves the open windows as part of an approved quit without waiting on the event thread.
+  public void rememberOpenSites(List<RecentSite> sites) {
+    var snapshot = List.copyOf(sites);
+    queueChange(
+        stored -> stored.withStartup(new Startup(stored.startup().reopen(), snapshot)),
+        false,
+        false);
+  }
+
+  /// Whether the builder has orbited or zoomed a 3D view, on any site. Until then the view shows
+  /// how, since neither move is found by trying; after it the hint would only be in the way.
+  public boolean viewControlsUsed() {
+    return state.viewControlsUsed();
+  }
+
+  /// Remembers that the 3D view's hint has done its work. The view is not kept waiting for the
+  /// file: a hint that comes back once after a failed write costs nothing.
+  public void markViewControlsUsed() {
+    if (state.viewControlsUsed()) return;
+    queueChange(StoredPreferences::withViewControlsUsed, false, false)
+        .exceptionallyAsync(failure -> {
+          System.getLogger(StudioPreferences.class.getName())
+              .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+          return null;
+        });
+  }
+
+  /// An ACP command line, with quoted arguments but without shell expansion.
+  public Optional<String> agentCommand() {
+    return Optional.ofNullable(state.agentCommand());
+  }
+
+  /// Saves a command line for any ACP agent; null clears it and restores discovery.
+  public void setAgentCommand(String command) throws IOException {
+    if (command != null && command.isBlank())
+      throw new IllegalArgumentException("agent command must not be blank");
+    change(stored -> stored.withAgentCommand(command));
+  }
+
+  /// Returns the selected engine server, if one has been selected.
+  public Optional<ServerSelection> serverSelection() {
+    return Optional.ofNullable(state.serverSelection());
+  }
+
+  /// Saves the configuration file path and engine server name for the selected server.
+  public void setServerSelection(Path configuration, String serverName) throws IOException {
+    if (configuration == null) {
+      throw new IllegalArgumentException("configuration must not be null");
+    }
+    if (!ServerConfiguration.validName(serverName)) {
+      throw new IllegalArgumentException("serverName must be a valid engine server name");
+    }
+    var selection = new ServerSelection(configuration.toAbsolutePath().normalize(), serverName);
+    change(stored -> stored.withServerSelection(selection));
+  }
+
+  /// Clears the selected engine server.
+  public void clearServerSelection() throws IOException {
+    change(stored -> stored.withServerSelection(null));
+  }
+
+  /// The chosen `ae` executable. An older preference can name its folder until it first resolves.
+  public Optional<Path> enginePath() {
+    return Optional.ofNullable(state.enginePath());
+  }
+
+  /// Remembers the engine; null forgets it.
+  public void setEnginePath(Path engine) throws IOException {
+    var normalized = engine == null ? null : normalize(engine);
+    change(stored -> stored.withEnginePath(normalized));
+  }
+
+  /// Remembers the engine immediately and reports when the disk write finishes.
+  public CompletableFuture<Void> setEnginePathObserved(Path engine) {
+    var normalized = engine == null ? null : normalize(engine);
+    return queueChange(stored -> stored.withEnginePath(normalized), false, false);
+  }
+
+  /// What the user has said about running the Engine for a site, which may load its locked
+  /// components.
+  public enum SiteTrust {
+    /// Nobody has been asked.
+    UNASKED,
+    /// The user chose to run the Engine for this site.
+    TRUSTED,
+    /// The user was asked and chose not to.
+    DECLINED
+  }
+
+  /// The stored files Studio last set the language service to use for a site. Either may be null.
+  ///
+  /// @param snapshot the digest of the snapshot or manifest
+  /// @param registry the digest of the registry dump
+  public record SiteContext(String snapshot, String registry) {
+    private boolean empty() {
+      return snapshot == null && registry == null;
+    }
+  }
+
+  /// What is known about a site, keyed by its real path.
+  private record SiteSettings(SiteTrust trust, SiteContext context, boolean sourceSoftWrap) {
+    private boolean empty() {
+      return trust == SiteTrust.UNASKED && context.empty() && !sourceSoftWrap;
+    }
+  }
+
+  /// Whether the user has trusted a site, declined to, or not been asked.
+  public SiteTrust siteTrust(Path site) {
+    var settings = state.sites().get(normalize(site));
+    return settings == null ? SiteTrust.UNASKED : settings.trust();
+  }
+
+  /// Records the answer to the question of running the Engine for a site.
+  public void setSiteTrust(Path site, boolean trusted) throws IOException {
+    change(siteTrustEdit(site, trusted ? SiteTrust.TRUSTED : SiteTrust.DECLINED));
+  }
+
+  /// Records the trust choice immediately and reports when the disk write finishes.
+  public CompletableFuture<Void> setSiteTrustObserved(Path site, boolean trusted) {
+    return queueChange(
+        siteTrustEdit(site, trusted ? SiteTrust.TRUSTED : SiteTrust.DECLINED), false, false);
+  }
+
+  /// Forgets the answer, so the site is asked about again the next time it opens.
+  public void forgetSiteTrust(Path site) throws IOException {
+    change(siteTrustEdit(site, SiteTrust.UNASKED));
+  }
+
+  /// Forgets the trust choice immediately and reports when the disk write finishes.
+  public CompletableFuture<Void> forgetSiteTrustObserved(Path site) {
+    return queueChange(siteTrustEdit(site, SiteTrust.UNASKED), false, false);
+  }
+
+  private static UnaryOperator<StoredPreferences> siteTrustEdit(Path site, SiteTrust trust) {
+    return siteEdit(
+        site, current -> new SiteSettings(trust, current.context(), current.sourceSoftWrap()));
+  }
+
+  /// The stored files last chosen for a site, if any were.
+  public Optional<SiteContext> siteContext(Path site) {
+    var settings = state.sites().get(normalize(site));
+    return settings == null || settings.context().empty()
+        ? Optional.empty()
+        : Optional.of(settings.context());
+  }
+
+  /// Remembers the stored files chosen for a site. A null digest forgets that input.
+  ///
+  /// @throws IllegalArgumentException if a digest is not 64 lower-case hexadecimal digits
+  public void setSiteContext(Path site, String snapshot, String registry) throws IOException {
+    change(siteContextEdit(site, snapshot, registry));
+  }
+
+  /// Remembers the selection immediately and reports when the disk write finishes.
+  public CompletableFuture<Void> setSiteContextObserved(
+      Path site, String snapshot, String registry) {
+    return queueChange(siteContextEdit(site, snapshot, registry), false, false);
+  }
+
+  private static UnaryOperator<StoredPreferences> siteContextEdit(
+      Path site, String snapshot, String registry) {
+    if ((snapshot != null && !DIGEST.matcher(snapshot).matches())
+        || (registry != null && !DIGEST.matcher(registry).matches())) {
+      throw new IllegalArgumentException("A stored file is named by its 64-digit digest.");
+    }
+    var selection = new SiteContext(snapshot, registry);
+    return siteEdit(
+        site, current -> new SiteSettings(current.trust(), selection, current.sourceSoftWrap()));
+  }
+
+  private static UnaryOperator<StoredPreferences> siteEdit(
+      Path site, UnaryOperator<SiteSettings> edit) {
+    var key = normalize(site);
+    return stored -> {
+      var current = stored.sites().get(key);
+      if (current == null)
+        current = new SiteSettings(SiteTrust.UNASKED, new SiteContext(null, null), false);
+      var updated = edit.apply(current);
+      if (updated.equals(current)) return stored;
+      // Keep the most recently changed entries.
+      var sites = new LinkedHashMap<>(stored.sites());
+      sites.remove(key);
+      if (!updated.empty()) sites.put(key, updated);
+      while (sites.size() > MAX_SITE_SETTINGS) sites.remove(sites.keySet().iterator().next());
+      return stored.withSites(sites);
+    };
+  }
+
+  /// Retries saving the latest preferences, without replaying an older selection.
+  public CompletableFuture<Void> retryPersist() {
+    return queueChange(UnaryOperator.identity(), false, true);
+  }
+
+  private void publish(StoredPreferences next) {
+    var previous = state;
+    state = next;
+    if (!sidebarListeners.isEmpty() && !previous.labels().equals(next.labels()))
+      SwingUtilities.invokeLater(() -> sidebarListeners.forEach(Runnable::run));
+    if (!recentSiteListeners.isEmpty() && !previous.recentSites().equals(next.recentSites())) {
+      SwingUtilities.invokeLater(() -> recentSiteListeners.forEach(Runnable::run));
+    }
+  }
+
+  private CompletableFuture<Void> queueChange(
+      UnaryOperator<StoredPreferences> edit, boolean revertOnFailure, boolean force) {
+    synchronized (updates) {
+      var previous = state;
+      var updated = edit.apply(previous);
+      if (updated == previous && !loading && !force) {
+        return CompletableFuture.completedFuture(null);
+      }
+      publish(updated);
+      if (loading && !force) duringLoad.add(edit);
+      var written = new CompletableFuture<Void>();
+      PENDING_WRITES.add(written);
+      try {
+        writer.execute(() -> {
+          try {
+            writeLatest(
+                written,
+                () -> {
+                  if (!revertOnFailure) return;
+                  synchronized (updates) {
+                    if (state == updated) publish(previous);
+                  }
+                });
+          } finally {
+            PENDING_WRITES.remove(written);
+          }
+        });
+      } catch (RuntimeException rejected) {
+        PENDING_WRITES.remove(written);
+        throw rejected;
+      }
+      return written;
+    }
+  }
+
+  private void change(UnaryOperator<StoredPreferences> edit) throws IOException {
+    boolean onEdt = SwingUtilities.isEventDispatchThread();
+    var written = queueChange(edit, !onEdt, false);
+    if (onEdt) {
+      written.exceptionallyAsync(failure -> {
+        System.getLogger(StudioPreferences.class.getName())
+            .log(System.Logger.Level.WARNING, "Could not save Studio preferences", failure);
+        return null;
+      });
+    } else {
+      try {
+        written.get();
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        throw new IOException("Studio preferences write interrupted", interrupted);
+      } catch (ExecutionException failure) {
+        if (failure.getCause() instanceof IOException io) throw io;
+        throw new IOException("Could not save Studio preferences", failure.getCause());
+      }
+    }
+  }
+
+  private void writeLatest(CompletableFuture<Void> written, Runnable revert) {
+    var snapshot = state;
+    try {
+      persist(snapshot);
+      written.complete(null);
+    } catch (IOException | RuntimeException failure) {
+      revert.run();
+      written.completeExceptionally(failure);
+    }
+  }
+
+  private void persist(StoredPreferences stored) throws IOException {
+    var sites = stored.recentSites();
+    if (sites.size() > MAX_RECENT_SITES) {
+      throw new IllegalArgumentException("recent sites must not exceed " + MAX_RECENT_SITES);
+    }
+    var properties = new Properties();
+    properties.setProperty("version", FORMAT_VERSION);
+    properties.setProperty("recent.count", Integer.toString(sites.size()));
+    for (int index = 0; index < sites.size(); index++) {
+      var recent = sites.get(index);
+      var key = "recent." + index;
+      properties.setProperty(key, recent.path().toString());
+      if (recent.lastOpened() != null) {
+        properties.setProperty(key + ".opened", recent.lastOpened().toString());
+      }
+      if (recent.demo()) properties.setProperty(key + ".demo", "true");
+    }
+    if (stored.selectedTheme() != null) {
+      properties.setProperty("theme", stored.selectedTheme());
+    }
+    var selection = stored.serverSelection();
+    if (selection != null) {
+      properties.setProperty("server.configuration", selection.configuration().toString());
+      properties.setProperty("server.name", selection.serverName());
+    }
+    if (stored.enginePath() != null) {
+      properties.setProperty("engine.path", stored.enginePath().toString());
+    }
+    if (stored.agentCommand() != null)
+      properties.setProperty("agent.command", stored.agentCommand());
+    if (stored.viewControlsUsed()) properties.setProperty("hint.view-controls-used", "true");
+    if (!stored.labels().workspace()) properties.setProperty("labels.workspace", "false");
+    if (!stored.labels().preview()) properties.setProperty("labels.preview", "false");
+    var startup = stored.startup();
+    if (!startup.reopen()) properties.setProperty("startup.reopen-sites", "false");
+    properties.setProperty("startup.count", Integer.toString(startup.sites().size()));
+    for (int i = 0; i < startup.sites().size(); i++) {
+      var site = startup.sites().get(i);
+      var prefix = "startup." + i;
+      properties.setProperty(prefix, site.path().toString());
+      if (site.demo()) properties.setProperty(prefix + ".demo", "true");
+    }
+    properties.setProperty("site.count", Integer.toString(stored.sites().size()));
+    int index = 0;
+    for (var entry : stored.sites().entrySet()) {
+      var prefix = "site." + index++ + ".";
+      var settings = entry.getValue();
+      properties.setProperty(prefix + "path", entry.getKey().toString());
+      if (settings.trust() != SiteTrust.UNASKED) {
+        properties.setProperty(
+            prefix + "trust", settings.trust() == SiteTrust.TRUSTED ? "trusted" : "declined");
+      }
+      if (settings.context().snapshot() != null) {
+        properties.setProperty(prefix + "snapshot", settings.context().snapshot());
+      }
+      if (settings.context().registry() != null) {
+        properties.setProperty(prefix + "registry", settings.context().registry());
+      }
+      if (settings.sourceSoftWrap()) properties.setProperty(prefix + "soft-wrap", "true");
+    }
+
+    var parent = file.getParent();
+    if (parent == null) {
+      throw new IOException("Preferences file has no parent directory: " + file);
+    }
+    Files.createDirectories(parent);
+    var temporary = Files.createTempFile(parent, file.getFileName().toString(), ".tmp");
+    try {
+      try (OutputStream output = Files.newOutputStream(temporary)) {
+        properties.store(output, "Assembly Studio preferences");
+      }
+      try {
+        Files.move(
+            temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } catch (AtomicMoveNotSupportedException exception) {
+        throw new IOException(
+            "Atomic preference replacement is not supported for " + file, exception);
+      }
+    } finally {
+      Files.deleteIfExists(temporary);
+    }
+  }
+
+  private static StoredPreferences read(Path file) {
+    if (!Files.isRegularFile(file)) {
+      return StoredPreferences.empty();
+    }
+    var properties = new Properties();
+    try (InputStream input = Files.newInputStream(file)) {
+      properties.load(input);
+      if (!FORMAT_VERSION.equals(properties.getProperty("version"))) {
+        return StoredPreferences.empty();
+      }
+      int count = Integer.parseInt(properties.getProperty("recent.count"));
+      if (count < 0 || count > MAX_RECENT_SITES) {
+        return StoredPreferences.empty();
+      }
+      var sites = new LinkedHashMap<Path, RecentSite>();
+      for (int index = 0; index < count; index++) {
+        var key = "recent." + index;
+        var value = properties.getProperty(key);
+        if (value == null || value.isBlank()) {
+          return StoredPreferences.empty();
+        }
+        var path = Path.of(value);
+        if (!path.isAbsolute()) {
+          return StoredPreferences.empty();
+        }
+        path = path.normalize();
+        sites.putIfAbsent(
+            path,
+            new RecentSite(
+                path,
+                openedAt(properties.getProperty(key + ".opened")),
+                "true".equals(properties.getProperty(key + ".demo"))));
+      }
+      var theme = properties.getProperty("theme");
+      var configuration = properties.getProperty("server.configuration");
+      var serverName = properties.getProperty("server.name");
+      ServerSelection selection = null;
+      if (configuration != null
+          && ServerConfiguration.validName(serverName)
+          && !configuration.isBlank()) {
+        try {
+          var path = Path.of(configuration);
+          if (path.isAbsolute()) {
+            selection = new ServerSelection(path.normalize(), serverName);
+          }
+        } catch (IllegalArgumentException ignored) {
+          // An invalid server path does not invalidate unrelated preferences.
+        }
+      }
+      return new StoredPreferences(
+          List.copyOf(sites.values()),
+          theme == null || theme.isBlank() ? null : theme,
+          selection,
+          enginePath(properties),
+          readSites(properties),
+          properties.getProperty("agent.command"),
+          readStartup(properties),
+          "true".equals(properties.getProperty("hint.view-controls-used")),
+          new SidebarLabels(
+              !"false".equals(properties.getProperty("labels.workspace")),
+              !"false".equals(properties.getProperty("labels.preview"))));
+    } catch (IOException | IllegalArgumentException exception) {
+      return StoredPreferences.empty();
+    }
+  }
+
+  private static Startup readStartup(Properties properties) {
+    boolean reopen = !"false".equals(properties.getProperty("startup.reopen-sites"));
+    int count;
+    try {
+      count = Integer.parseInt(properties.getProperty("startup.count", "0"));
+    } catch (NumberFormatException malformed) {
+      return new Startup(reopen, List.of());
+    }
+    var sites = new ArrayList<RecentSite>();
+    for (int i = 0; i < Math.min(count, MAX_RECENT_SITES); i++) {
+      var key = "startup." + i;
+      var path = absolute(properties.getProperty(key));
+      if (path != null)
+        sites.add(new RecentSite(path, null, "true".equals(properties.getProperty(key + ".demo"))));
+    }
+    return new Startup(reopen, List.copyOf(sites));
+  }
+
+  private static Instant openedAt(String value) {
+    if (value == null) return null;
+    try {
+      return Instant.parse(value);
+    } catch (DateTimeParseException malformed) {
+      return null;
+    }
+  }
+
+  /// Reads the per-site entries, leaving out any that is malformed rather than all of them.
+  private static Map<Path, SiteSettings> readSites(Properties properties) {
+    var sites = new LinkedHashMap<Path, SiteSettings>();
+    int count;
+    try {
+      count = Integer.parseInt(properties.getProperty("site.count", "0"));
+    } catch (NumberFormatException malformed) {
+      return Map.of();
+    }
+    for (int index = 0; index < Math.min(count, MAX_SITE_SETTINGS); index++) {
+      var prefix = "site." + index + ".";
+      var path = absolute(properties.getProperty(prefix + "path"));
+      if (path == null) {
+        continue;
+      }
+      var trust =
+          switch (String.valueOf(properties.getProperty(prefix + "trust"))) {
+            case "trusted" -> SiteTrust.TRUSTED;
+            case "declined" -> SiteTrust.DECLINED;
+            default -> SiteTrust.UNASKED;
+          };
+      var settings =
+          new SiteSettings(
+              trust,
+              new SiteContext(
+                  digest(properties.getProperty(prefix + "snapshot")),
+                  digest(properties.getProperty(prefix + "registry"))),
+              "true".equals(properties.getProperty(prefix + "soft-wrap")));
+      if (!settings.empty()) {
+        sites.put(path, settings);
+      }
+    }
+    return sites;
+  }
+
+  /// Older installations remembered the folder holding `ae`. Read it only when the new key is
+  /// absent, so a cleared or invalid new choice does not resurrect an old engine.
+  private static Path enginePath(Properties properties) {
+    return absolute(properties.getProperty("engine.path", properties.getProperty("runtime.last")));
+  }
+
+  private static String digest(String value) {
+    return value != null && DIGEST.matcher(value).matches() ? value : null;
+  }
+
+  private static Path absolute(String value) {
+    if (value == null || value.isBlank()) {
+      return null;
+    }
+    try {
+      var path = Path.of(value);
+      return path.isAbsolute() ? path.normalize() : null;
+    } catch (IllegalArgumentException invalid) {
+      return null;
+    }
+  }
+
+  private static Path normalize(Path site) {
+    if (site == null) {
+      throw new IllegalArgumentException("site must not be null");
+    }
+    return site.toAbsolutePath().normalize();
+  }
+
+  /// A persisted server choice containing no server credentials or configuration contents.
+  public record ServerSelection(Path configuration, String serverName) {}
+
+  /// The mode and moment of a successful open. Dates are unknown in older preferences.
+  public record RecentSite(Path path, Instant lastOpened, boolean demo) {}
+
+  private record Startup(boolean reopen, List<RecentSite> sites) {}
+
+  private record StoredPreferences(
+      List<RecentSite> recentSites,
+      String selectedTheme,
+      ServerSelection serverSelection,
+      Path enginePath,
+      Map<Path, SiteSettings> sites,
+      String agentCommand,
+      Startup startup,
+      boolean viewControlsUsed,
+      SidebarLabels labels) {
+    private StoredPreferences {
+      sites = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(sites));
+    }
+
+    private static StoredPreferences empty() {
+      return new StoredPreferences(
+          List.of(),
+          null,
+          null,
+          null,
+          Map.of(),
+          null,
+          new Startup(true, List.of()),
+          false,
+          new SidebarLabels(true, true));
+    }
+
+    private StoredPreferences withLabels(SidebarLabels updated) {
+      return new StoredPreferences(
+          recentSites,
+          selectedTheme,
+          serverSelection,
+          enginePath,
+          sites,
+          agentCommand,
+          startup,
+          viewControlsUsed,
+          updated);
+    }
+
+    private StoredPreferences withRecentSites(List<RecentSite> updated) {
+      return new StoredPreferences(
+          updated,
+          selectedTheme,
+          serverSelection,
+          enginePath,
+          sites,
+          agentCommand,
+          startup,
+          viewControlsUsed,
+          labels);
+    }
+
+    private StoredPreferences withSelectedTheme(String updated) {
+      return new StoredPreferences(
+          recentSites,
+          updated,
+          serverSelection,
+          enginePath,
+          sites,
+          agentCommand,
+          startup,
+          viewControlsUsed,
+          labels);
+    }
+
+    private StoredPreferences withServerSelection(ServerSelection updated) {
+      return new StoredPreferences(
+          recentSites,
+          selectedTheme,
+          updated,
+          enginePath,
+          sites,
+          agentCommand,
+          startup,
+          viewControlsUsed,
+          labels);
+    }
+
+    private StoredPreferences withEnginePath(Path updated) {
+      return new StoredPreferences(
+          recentSites,
+          selectedTheme,
+          serverSelection,
+          updated,
+          sites,
+          agentCommand,
+          startup,
+          viewControlsUsed,
+          labels);
+    }
+
+    private StoredPreferences withSites(Map<Path, SiteSettings> updated) {
+      return new StoredPreferences(
+          recentSites,
+          selectedTheme,
+          serverSelection,
+          enginePath,
+          updated,
+          agentCommand,
+          startup,
+          viewControlsUsed,
+          labels);
+    }
+
+    private StoredPreferences withAgentCommand(String updated) {
+      return new StoredPreferences(
+          recentSites,
+          selectedTheme,
+          serverSelection,
+          enginePath,
+          sites,
+          updated,
+          startup,
+          viewControlsUsed,
+          labels);
+    }
+
+    private StoredPreferences withStartup(Startup updated) {
+      return new StoredPreferences(
+          recentSites,
+          selectedTheme,
+          serverSelection,
+          enginePath,
+          sites,
+          agentCommand,
+          updated,
+          viewControlsUsed,
+          labels);
+    }
+
+    private StoredPreferences withViewControlsUsed() {
+      return viewControlsUsed
+          ? this
+          : new StoredPreferences(
+              recentSites,
+              selectedTheme,
+              serverSelection,
+              enginePath,
+              sites,
+              agentCommand,
+              startup,
+              true,
+              labels);
+    }
+  }
+}

@@ -1,0 +1,587 @@
+package org.assemblyengine.studio.cli;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.workspace.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.LocalCommandTestBridge;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class MutationRunsTest {
+  @TempDir Path temp;
+
+  private MutationReview review() throws Exception {
+    Path root = temp.toRealPath();
+    Path site = Files.createDirectories(root.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    Path fixture = Path.of("src/test/resources/ownership-index/merged-claim");
+    try (var paths = Files.walk(fixture)) {
+      for (Path path : paths.toList()) {
+        Path target = site.resolve(fixture.relativize(path).toString());
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target);
+      }
+    }
+    Path exe = root.resolve("executable");
+    Files.writeString(exe, "fake");
+    assertTrue(exe.toFile().setExecutable(true));
+    Path config = root.resolve("config");
+    Files.writeString(
+        config,
+        "{\"sandbox\":{\"key\":\"synthetic\",\"port\":1,\"sandbox\":true,\"sites\":[\"/site\"]}}");
+    return MutationReview.capture(
+        MutationReview.Mode.ROLLBACK, exe, site, config, "sandbox", "r-000000000001");
+  }
+
+  @Test
+  void mutationEvidenceBlocksLocalAliasAndReleaseNotifiesLocalOwner() throws Exception {
+    var review = review();
+    var owner = new SiteCommandOwnership();
+    var local = new LocalCommandRuns(owner);
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var notified = new AtomicInteger();
+    LocalCommandTestBridge.subscribe(local, notified::incrementAndGet);
+    var runs =
+        new MutationRuns(
+            owner,
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    return new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofSeconds(20),
+            (prepared, outcome) -> {
+              entered.countDown();
+              try {
+                assertTrue(release.await(5, TimeUnit.SECONDS));
+              } catch (InterruptedException e) {
+                throw new AssertionError(e);
+              }
+              return MutationEvidence.unavailable();
+            });
+    var run = runs.submit(review);
+    try {
+      assertTrue(entered.await(5, TimeUnit.SECONDS));
+      Path alias = Files.createSymbolicLink(temp.resolve("site-alias"), review.site());
+      assertEquals(java.util.List.of(run), runs.historyForCanonical(owner.resolve(alias)));
+      var invoked = new AtomicBoolean();
+      var report =
+          LocalCommandTestBridge.submit(local, alias, () -> invoked.set(true))
+              .get(5, TimeUnit.SECONDS);
+      assertFalse(invoked.get());
+      assertTrue(report.summary().contains("Another command is using this site"));
+      int beforeRelease = notified.get();
+      release.countDown();
+      run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+      assertTrue(notified.get() > beforeRelease);
+      LocalCommandTestBridge.submit(local, alias, () -> invoked.set(true)).get(5, TimeUnit.SECONDS);
+      assertTrue(invoked.get());
+    } finally {
+      release.countDown();
+    }
+  }
+
+  @Test
+  void localOwnershipBlocksMutationAndUnknownMutationBlocksLocal() throws Exception {
+    var review = review();
+    var owner = new SiteCommandOwnership();
+    var local = new LocalCommandRuns(owner);
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var localRun =
+        LocalCommandTestBridge.submit(
+            local,
+            review.site(),
+            () -> {
+              entered.countDown();
+              try {
+                assertTrue(release.await(5, TimeUnit.SECONDS));
+              } catch (InterruptedException e) {
+                throw new AssertionError(e);
+              }
+            });
+    var inspections = new AtomicInteger();
+    var runs =
+        new MutationRuns(
+            owner,
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    throw new IllegalStateException("unknown");
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofSeconds(20),
+            (prepared, outcome) -> {
+              inspections.incrementAndGet();
+              return MutationEvidence.unavailable();
+            });
+    try {
+      assertTrue(entered.await(5, TimeUnit.SECONDS));
+      var refused = runs.submit(review).completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+      assertEquals(MutationReview.Failure.UNAVAILABLE, refused.reviewFailure());
+      assertEquals(0, inspections.get());
+      release.countDown();
+      localRun.get(5, TimeUnit.SECONDS);
+      var unknown = runs.submit(review).completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+      assertTrue(unknown.unexpectedFailure());
+      var invoked = new AtomicBoolean();
+      var report =
+          LocalCommandTestBridge.submit(local, review.site(), () -> invoked.set(true))
+              .get(5, TimeUnit.SECONDS);
+      assertFalse(invoked.get());
+      assertTrue(report.summary().contains("Another command is using this site"));
+      assertFalse(owner.prepareQuit());
+    } finally {
+      release.countDown();
+    }
+  }
+
+  @Test
+  void resolutionFailureDoesNotInspectWithoutOwnership() throws Exception {
+    var review = review();
+    var inspections = new AtomicInteger();
+    var owner =
+        new SiteCommandOwnership(path -> {
+          throw new java.io.IOException("unavailable");
+        });
+    var runs =
+        new MutationRuns(
+            owner,
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    throw new AssertionError("launched");
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofSeconds(20),
+            (prepared, outcome) -> {
+              inspections.incrementAndGet();
+              return MutationEvidence.unavailable();
+            });
+    var observation =
+        runs.submit(review).completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertEquals(MutationReview.Failure.UNAVAILABLE, observation.reviewFailure());
+    assertEquals(0, inspections.get());
+    assertFalse(runs.active());
+  }
+
+  @Test
+  void retainsEventualObservationAndPreventsConcurrentSiteRuns() throws Exception {
+    var review = review();
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var captured = new AtomicReference<Invocation>();
+    var onEdt = new AtomicBoolean(true);
+    var runs =
+        new MutationRuns(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    captured.set(invocation);
+                    onEdt.set(SwingUtilities.isEventDispatchThread());
+                    entered.countDown();
+                    try {
+                      assertTrue(release.await(5, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                      throw new AssertionError(e);
+                    }
+                    return new ProcessRunner.Nonzero(
+                        1, "partial evidence", "stderr", ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {
+                    fail("Detaching a view must not cancel a run.");
+                  }
+                },
+            Duration.ofSeconds(20));
+    var ref = new AtomicReference<MutationRuns.Run>();
+    SwingUtilities.invokeAndWait(() -> ref.set(runs.submit(review)));
+    var run = ref.get();
+    try {
+      assertTrue(entered.await(5, TimeUnit.SECONDS));
+      assertFalse(onEdt.get());
+      assertTrue(runs.active(review.site()));
+      assertThrows(IllegalStateException.class, () -> runs.submit(review));
+      assertTrue(run.observation().isEmpty());
+      assertEquals(review.arguments(), captured.get().arguments());
+    } finally {
+      release.countDown();
+    }
+    var result = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertInstanceOf(ProcessRunner.Nonzero.class, result.process());
+    assertEquals("partial evidence", ((ProcessRunner.Nonzero) result.process()).stdout());
+    assertFalse(result.cancellationRequested());
+    assertFalse(runs.active());
+    assertEquals(java.util.List.of(run), runs.history(review.site()));
+    assertEquals(result, run.observation().orElseThrow());
+    assertThrows(UnsupportedOperationException.class, () -> runs.history(review.site()).clear());
+  }
+
+  @Test
+  void unconfirmedTerminationBlocksRetryAndDoesNotInspectChangingEvidence() throws Exception {
+    var review = review();
+    var inspected = new AtomicBoolean();
+    var runs =
+        new MutationRuns(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation ignored) {
+                    return new ProcessRunner.Completed(
+                        "untrusted terminal", "", ProcessLifecycleFixtures.unknown());
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofSeconds(5),
+            (ignored, outcome) -> {
+              inspected.set(true);
+              return MutationEvidence.unavailable();
+            });
+    var run = runs.submit(review);
+    var observation = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertFalse(inspected.get());
+    assertFalse(run.running());
+    assertTrue(run.ownershipUnresolved());
+    assertTrue(runs.active(review.site()));
+    assertThrows(IllegalStateException.class, () -> runs.submit(review));
+    assertEquals(
+        MutationOutcome.Status.TERMINATION_UNCONFIRMED,
+        MutationOutcome.interpret(
+                observation, review.mode(), review.artifact(), review.server().name())
+            .status());
+  }
+
+  @Test
+  void changedReviewRetainsNotLaunchedFailure() throws Exception {
+    var review = review();
+    Files.writeString(review.config(), "changed");
+    var created = new AtomicInteger();
+    var runs =
+        new MutationRuns(
+            () -> {
+              created.incrementAndGet();
+              throw new AssertionError();
+            },
+            Duration.ofSeconds(5));
+    var run = runs.submit(review);
+    var result = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertEquals(MutationReview.Failure.CHANGED, result.reviewFailure());
+    assertNull(result.process());
+    assertEquals(0, created.get());
+    assertTrue(run.evidence().isPresent());
+    assertFalse(runs.active());
+    assertEquals(java.util.List.of(run), runs.history(review.site()));
+  }
+
+  @Test
+  void cancellationRemainsARequestAndStillObservesCompletion() throws Exception {
+    var review = review();
+    var entered = new CountDownLatch(1);
+    var cancelled = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var cancelOnEdt = new AtomicBoolean(true);
+    var calls = new AtomicInteger();
+    var runs =
+        new MutationRuns(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    entered.countDown();
+                    try {
+                      assertTrue(release.await(5, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                      throw new AssertionError(e);
+                    }
+                    return new ProcessRunner.Completed(
+                        "terminal raced cancellation", "", ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {
+                    calls.incrementAndGet();
+                    cancelOnEdt.set(SwingUtilities.isEventDispatchThread());
+                    cancelled.countDown();
+                  }
+                },
+            Duration.ofSeconds(20));
+    var run = runs.submit(review);
+    try {
+      assertTrue(entered.await(5, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        run.cancel();
+        run.cancel();
+      });
+      assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+      assertTrue(run.running());
+      assertTrue(runs.active());
+      assertFalse(cancelOnEdt.get());
+    } finally {
+      release.countDown();
+    }
+    var result = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertTrue(result.cancellationRequested());
+    assertInstanceOf(ProcessRunner.Completed.class, result.process());
+    assertEquals(1, calls.get());
+  }
+
+  @Test
+  void cancellationBeforeLaunchBoundaryDoesNotRunCommand() throws Exception {
+    var review = review();
+    var creating = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var launched = new AtomicInteger();
+    var runs =
+        new MutationRuns(
+            () -> {
+              creating.countDown();
+              try {
+                assertTrue(release.await(5, TimeUnit.SECONDS));
+              } catch (InterruptedException e) {
+                throw new AssertionError(e);
+              }
+              return new MutationRuns.Command() {
+                public ProcessRunner.Result run(Invocation invocation) {
+                  launched.incrementAndGet();
+                  return new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.exited());
+                }
+
+                public void cancel() {}
+              };
+            },
+            Duration.ofSeconds(20));
+    var run = runs.submit(review);
+    assertTrue(creating.await(5, TimeUnit.SECONDS));
+    run.cancel();
+    release.countDown();
+    var observation = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertTrue(observation.cancellationRequested());
+    assertEquals(0, launched.get());
+    assertNull(observation.process());
+    assertFalse(runs.active());
+    // It reached no server, so it does not count as a run that was let through.
+    assertTrue(run.validated().toCompletableFuture().isCompletedExceptionally());
+  }
+
+  @Test
+  void deadlineRequestsCancellationAndExecutorFailureRetainsUnknownObservation() throws Exception {
+    var review = review();
+    var cancelled = new CountDownLatch(1);
+    var runs =
+        new MutationRuns(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    try {
+                      assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                      throw new AssertionError(e);
+                    }
+                    throw new IllegalStateException("executor detail is not a product diagnostic");
+                  }
+
+                  public void cancel() {
+                    cancelled.countDown();
+                  }
+                },
+            Duration.ofMillis(20));
+    var run = runs.submit(review);
+    var result = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertTrue(result.deadlineReached());
+    assertTrue(result.cancellationRequested());
+    assertTrue(result.unexpectedFailure());
+    assertNull(result.process());
+    assertTrue(runs.active());
+    assertTrue(run.ownershipUnresolved());
+    assertThrows(IllegalStateException.class, () -> runs.submit(review));
+  }
+
+  @Test
+  void executorErrorRetainsSiteUntilTerminationCanBeEstablished() throws Exception {
+    var review = review();
+    var runs =
+        new MutationRuns(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    throw new AssertionError("Executor failed after a possible launch");
+                  }
+
+                  public void cancel() {}
+                },
+            Duration.ofSeconds(20));
+    var run = runs.submit(review);
+    var observation = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertTrue(observation.unexpectedFailure());
+    assertNull(observation.process());
+    assertTrue(run.ownershipUnresolved());
+    assertTrue(runs.active());
+    assertThrows(IllegalStateException.class, () -> runs.submit(review));
+  }
+
+  @Test
+  void workspaceCloseVetoesWhileAppOwnerRetainsRunningCommand() throws Exception {
+    var review = review();
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var runs =
+        new MutationRuns(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    entered.countDown();
+                    try {
+                      assertTrue(release.await(5, TimeUnit.SECONDS));
+                    } catch (InterruptedException e) {
+                      throw new AssertionError(e);
+                    }
+                    return new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {
+                    fail("Closing must not silently cancel a world command.");
+                  }
+                },
+            Duration.ofSeconds(20));
+    var site = org.assemblyengine.studio.demo.DemoSite.openLocal(review.site());
+    var ref = new AtomicReference<org.assemblyengine.studio.workspace.WorkspaceView>();
+    SwingUtilities.invokeAndWait(() -> {
+      org.assemblyengine.studio.theme.StudioTheme.install(
+          org.assemblyengine.studio.theme.Theme.DARK);
+      ref.set(
+          new org.assemblyengine.studio.workspace.WorkspaceView(
+              site, path -> {}, theme -> {}, null, null, runs));
+    });
+    var view = ref.get();
+    var closed = new AtomicInteger();
+    var vetoed = new AtomicInteger();
+    var run = runs.submit(review);
+    try {
+      assertTrue(entered.await(5, TimeUnit.SECONDS));
+      org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(
+          () -> view.requestClose(closed::incrementAndGet, vetoed::incrementAndGet));
+      assertEquals(0, closed.get());
+      assertEquals(1, vetoed.get());
+      assertTrue(run.running());
+      SwingUtilities.invokeAndWait(view::dispose);
+      assertTrue(runs.active());
+    } finally {
+      release.countDown();
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+    run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertFalse(runs.active());
+    assertEquals(1, runs.history(review.site()).size());
+  }
+
+  @Test
+  void keepsSiteActiveAndRetainsEvidenceAfterProcessExitAndCancellation() throws Exception {
+    var review = review();
+    var inspecting = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var cancelled = new AtomicInteger();
+    var runs =
+        new MutationRuns(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    return new ProcessRunner.Completed("", "", ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {
+                    cancelled.incrementAndGet();
+                  }
+                },
+            Duration.ofSeconds(20),
+            (prepared, outcome) -> {
+              assertFalse(SwingUtilities.isEventDispatchThread());
+              inspecting.countDown();
+              try {
+                assertTrue(release.await(5, TimeUnit.SECONDS));
+              } catch (InterruptedException e) {
+                throw new AssertionError(e);
+              }
+              return MutationEvidence.unavailable();
+            });
+    var run = runs.submit(review);
+    try {
+      assertTrue(inspecting.await(5, TimeUnit.SECONDS));
+      assertTrue(run.running());
+      assertTrue(run.collectingEvidence());
+      assertTrue(runs.active(review.site()));
+      assertTrue(run.observation().isEmpty());
+      assertFalse(run.completion().toCompletableFuture().isDone());
+      assertThrows(IllegalStateException.class, () -> runs.submit(review));
+      run.cancel();
+      assertTrue(run.cancellationRequested());
+      assertEquals(0, cancelled.get());
+      assertTrue(runs.active(review.site()));
+    } finally {
+      release.countDown();
+    }
+    var observation = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertInstanceOf(ProcessRunner.Completed.class, observation.process());
+    assertTrue(observation.cancellationRequested());
+    assertFalse(run.collectingEvidence());
+    assertFalse(run.running());
+    assertFalse(runs.active());
+    var evidence = run.evidence().orElseThrow();
+    assertEquals(MutationEvidence.Status.UNKNOWN, evidence.status());
+    Files.writeString(review.site().resolve("later"), "changed after observation");
+    assertSame(evidence, run.evidence().orElseThrow());
+  }
+
+  @Test
+  void inspectionFailureReleasesSiteAndPreservesProcessObservation() throws Exception {
+    var review = review();
+    var inspected = new AtomicInteger();
+    var runs =
+        new MutationRuns(
+            () ->
+                new MutationRuns.Command() {
+                  public ProcessRunner.Result run(Invocation invocation) {
+                    return new ProcessRunner.Nonzero(
+                        1, "retained", "private detail", ProcessLifecycleFixtures.exited());
+                  }
+
+                  public void cancel() {
+                    fail("Finished process should not be cancelled");
+                  }
+                },
+            Duration.ofSeconds(20),
+            (prepared, outcome) -> {
+              inspected.incrementAndGet();
+              throw new IllegalStateException("private collector detail");
+            });
+    var run = runs.submit(review);
+    var observation = run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    assertEquals(1, inspected.get());
+    assertEquals("retained", ((ProcessRunner.Nonzero) observation.process()).stdout());
+    assertFalse(runs.active());
+    assertEquals(MutationEvidence.Status.UNKNOWN, run.evidence().orElseThrow().status());
+    assertFalse(run.evidence().orElseThrow().reason().contains("private"));
+  }
+}

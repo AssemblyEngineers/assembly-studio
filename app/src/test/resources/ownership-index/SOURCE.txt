@@ -1,0 +1,3 @@
+The ownership indexes and receipts come from Assembly Engine revision
+f1e890e0a9240cbc5777486511db87539c461bdf, with receipt bases expanded. The
+cases exercise immutable .own chunk files and their links to receipt records.

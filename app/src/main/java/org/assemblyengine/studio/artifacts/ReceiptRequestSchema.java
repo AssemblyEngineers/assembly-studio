@@ -1,0 +1,148 @@
+package org.assemblyengine.studio.artifacts;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** Validation against the pinned engine receipt-request schema. */
+final class ReceiptRequestSchema {
+  static final class Unsupported extends IllegalArgumentException {
+    Unsupported() {
+      super("Unknown receipt request property");
+    }
+  }
+
+  private ReceiptRequestSchema() {}
+
+  static void validate(Map<?, ?> request) {
+    require(request != null);
+    object(
+        request,
+        Set.of("dimension", "key", "masks", "not_after_tick", "units"),
+        Set.of("dimension", "key", "masks", "not_after_tick", "units", "purpose"));
+    resource(request.get("dimension"));
+    match(request.get("key"), "[A-Za-z0-9._:-]{1,128}");
+    require(request.get("not_after_tick") instanceof Long tick && tick >= 0);
+    if (request.containsKey("purpose")) require("fidelity".equals(request.get("purpose")));
+    for (var entry : map(request.get("masks")).entrySet()) {
+      resource(entry.getKey());
+      mask(map(entry.getValue()));
+    }
+    List<?> units = list(request.get("units"));
+    require(!units.isEmpty());
+    for (Object unit : units) {
+      List<?> cells = list(unit);
+      require(!cells.isEmpty() && cells.size() <= 4096);
+      for (Object cell : cells) cell(map(cell));
+    }
+  }
+
+  private static void cell(Map<?, ?> cell) {
+    object(cell, Set.of("at", "expect", "write"), Set.of("at", "expect", "write"));
+    List<?> position = list(cell.get("at"));
+    require(position.size() == 3);
+    for (Object coordinate : position) require(coordinate instanceof Long);
+    content(map(cell.get("expect")));
+    content(map(cell.get("write")));
+  }
+
+  private static void content(Map<?, ?> content) {
+    object(content, Set.of("block", "properties"), Set.of("block", "properties", "payload"));
+    resource(content.get("block"));
+    for (var entry : map(content.get("properties")).entrySet()) {
+      name(entry.getKey());
+      name(entry.getValue());
+    }
+    if (content.containsKey("payload")) {
+      String payload = string(content.get("payload"));
+      require(base64Shape(payload));
+    }
+  }
+
+  // A repeated regex group can exhaust the thread stack on bounded but large payloads.
+  private static boolean base64Shape(String value) {
+    int size = value.length();
+    if (size < 4 || size % 4 != 0) return false;
+    int end = size;
+    if (value.charAt(end - 1) == '=') {
+      end--;
+      if (value.charAt(end - 1) == '=') end--;
+    }
+    for (int i = 0; i < end; i++) {
+      char c = value.charAt(i);
+      if (!(c >= 'A' && c <= 'Z')
+          && !(c >= 'a' && c <= 'z')
+          && !(c >= '0' && c <= '9')
+          && c != '+'
+          && c != '/') return false;
+    }
+    return true;
+  }
+
+  private static void mask(Map<?, ?> mask) {
+    object(
+        mask,
+        Set.of("fields", "properties", "transition"),
+        Set.of("fields", "properties", "transition"));
+    List<?> properties = unique(mask.get("properties"));
+    for (Object property : properties) name(property);
+    List<?> transitions = unique(mask.get("transition"));
+    for (Object transition : transitions) resource(transition);
+    List<?> fields = unique(mask.get("fields"));
+    for (Object field : fields) {
+      List<?> path = list(field);
+      require(!path.isEmpty());
+      for (Object part : path) require(!string(part).isEmpty());
+      require(!Set.of("id", "x", "y", "z").contains(path.get(0)));
+    }
+  }
+
+  private static List<?> unique(Object value) {
+    List<?> list = list(value);
+    require(new HashSet<>(list).size() == list.size());
+    return list;
+  }
+
+  private static void resource(Object value) {
+    String s = string(value);
+    require(s.length() <= 256 && s.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"));
+  }
+
+  private static void name(Object value) {
+    String s = string(value);
+    require(s.length() <= 64 && s.matches("[a-z0-9_]+"));
+  }
+
+  private static void match(Object value, String regex) {
+    require(string(value).matches(regex));
+  }
+
+  private static void object(Map<?, ?> value, Set<String> required, Set<String> allowed) {
+    require(value.keySet().containsAll(required));
+    if (!allowed.containsAll(value.keySet())) throw new Unsupported();
+  }
+
+  private static String string(Object value) {
+    if (value instanceof String s) return s;
+    throw invalid();
+  }
+
+  private static Map<?, ?> map(Object value) {
+    if (value instanceof Map<?, ?> m) return m;
+    throw invalid();
+  }
+
+  private static List<?> list(Object value) {
+    if (value instanceof List<?> l) return l;
+    throw invalid();
+  }
+
+  private static void require(boolean condition) {
+    if (!condition) throw invalid();
+  }
+
+  private static IllegalArgumentException invalid() {
+    return new IllegalArgumentException("Invalid receipt request");
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "comment": "An unsaved edit to yard.ae does not parse, so the compile stops at the syntax stage and no file is bound (#385 D5). Buffers holds the unsaved text the client sent with didChange.",
+  "buffers": { "plots/yard.ae": "# Yard: the shed kept as found and the fence along the rail\ncells old_shed {\n  box = { min = [120; 64, -30] max = [125, 67, -28] }\n  adopt = in_place\n}\n\ncells fence_rent_line {\n  box = { min = [92, 65, -42] max = [147, 65, -42] }\n  block = \"minecraft:spruce_fence\"\n}\n" },
+  "files": [
+    { "uri": "plots/east.ae", "version": 17, "diagnostics": [] },
+    { "uri": "plots/yard.ae", "version": 5, "diagnostics": [
+      { "range": { "start": { "line": 2, "character": 20 }, "end": { "line": 2, "character": 21 } },
+        "severity": 1, "code": "AE1001", "source": "ae",
+        "message": "The file cannot be read as the .ae language: unexpected_character.",
+        "data": { "name": "syntax.invalid", "cause": "unexpected_character", "line": 3, "column": 21 } } ] }
+  ],
+  "stage": "syntax",
+  "elementsStale": true,
+  "plan": { "id": "p-6078b9ce6df0ac89", "stale": true, "findings": [] }
+}

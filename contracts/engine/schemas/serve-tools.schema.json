@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae serve tools result",
+  "description": "The result of ae/tool/list: the tools the authoring modules of the used components register, each named by its component and its name, with the kinds it works on and the axes and snap of each handle.",
+  "type": "object",
+  "required": ["tools"],
+  "additionalProperties": false,
+  "properties": {
+    "tools": {"type": "array", "items": {"$ref": "#/$defs/tool"}}
+  },
+  "$defs": {
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "handle": {
+      "type": "object",
+      "required": ["name", "axes", "snap"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "axes": {"enum": [["x"], ["y"], ["z"], ["x", "y"], ["x", "z"], ["y", "z"], ["x", "y", "z"]]},
+        "snap": {"type": "integer", "minimum": 1}
+      }
+    },
+    "pick": {
+      "type": "object",
+      "required": ["name", "kinds", "min", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "kinds": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/name"}},
+        "min": {"type": "integer", "minimum": 0, "maximum": 64},
+        "max": {"type": "integer", "minimum": 0, "maximum": 64}
+      }
+    },
+    "range": {
+      "type": "object",
+      "required": ["name"],
+      "additionalProperties": false,
+      "properties": {"name": {"$ref": "#/$defs/name"}}
+    },
+    "gesture": {
+      "oneOf": [
+        {
+          "type": "object", "required": ["type"], "additionalProperties": false,
+          "properties": {"type": {"const": "box"}}
+        },
+        {
+          "type": "object", "required": ["type", "min", "max", "closed"], "additionalProperties": false,
+          "properties": {
+            "type": {"const": "sequence"},
+            "min": {"type": "integer", "minimum": 1, "maximum": 4096},
+            "max": {"type": "integer", "minimum": 1, "maximum": 4096},
+            "closed": {"type": "boolean"}
+          },
+          "if": {"properties": {"closed": {"const": true}}},
+          "then": {"properties": {"min": {"minimum": 3}}}
+        }
+      ]
+    },
+    "tool": {
+      "type": "object",
+      "required": ["component", "name", "kinds", "handles", "picks", "ranges"],
+      "additionalProperties": false,
+      "properties": {
+        "component": {"type": "string", "minLength": 1},
+        "name": {"$ref": "#/$defs/name"},
+        "kinds": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/name"}},
+        "handles": {"type": "array", "items": {"$ref": "#/$defs/handle"}},
+        "picks": {"type": "array", "items": {"$ref": "#/$defs/pick"}},
+        "ranges": {"type": "array", "items": {"$ref": "#/$defs/range"}},
+        "gesture": {"$ref": "#/$defs/gesture"}
+      }
+    }
+  }
+}

@@ -1,0 +1,1321 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.function.Supplier;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.RecordedServe;
+import org.assemblyengine.studio.extensions.ExtensionCalls;
+import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.ServeRefusal;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class ExtensionJobsTest {
+  private static final String COMPONENT = "fixture.gate";
+  private static final String JOB =
+      "3f5a0b8c2d9e41766b0c8a1d5e7f92a4c1b3d6e8f0a2c4e6b8d0f1a3c5e7b9d2";
+  private static final Jobs.Request REQUEST =
+      new Jobs.Request("profile", Map.of("path", "decks.ae", "line", "0", "character", "0"));
+  private final Channel channel = new Channel();
+  private final BlockingQueue<Jobs.Update> updates = new LinkedBlockingQueue<>();
+  private final BlockingQueue<Boolean> changes = new LinkedBlockingQueue<>();
+  private final List<String> notices = new ArrayList<>();
+  private Notice currentProblem;
+  private final AtomicLong generation = new AtomicLong();
+  private final RunLog runs = new RunLog();
+  private final JobPreviews previews = new JobPreviews(Path.of("/site"));
+  private final List<String> completed = new ArrayList<>();
+  private final List<Boolean> callbackThreads = new ArrayList<>();
+  private ExtensionJobs jobs;
+  private EditorPanel editor;
+  @TempDir Path directory;
+  private Jobs.OwnedJob handle;
+
+  @BeforeEach
+  void openEditor() throws Exception {
+    Files.writeString(directory.resolve("site.ae"), "original\n");
+    var site = DemoSite.openLocal(directory);
+    editor =
+        ui(() -> {
+          StudioTheme.install(Theme.DARK);
+          return new EditorPanel(site, ignored -> {}, ignored -> null);
+        });
+  }
+
+  @AfterEach
+  void close() throws Exception {
+    ui(() -> {
+      if (jobs != null) jobs.close();
+      editor.disposeNow();
+      return null;
+    });
+  }
+
+  private void open(JobClient client) throws Exception {
+    ui(() -> {
+      jobs =
+          new ExtensionJobs(
+              COMPONENT,
+              client,
+              editor,
+              runs,
+              previews,
+              text -> {
+                callbackThreads.add(SwingUtilities.isEventDispatchThread());
+                notices.add(text);
+              },
+              this::problem,
+              id -> {
+                callbackThreads.add(SwingUtilities.isEventDispatchThread());
+                completed.add(id);
+              },
+              () -> {
+                callbackThreads.add(SwingUtilities.isEventDispatchThread());
+                changes.add(jobs.busy());
+              });
+      return null;
+    });
+  }
+
+  private void problem(Notice problem) {
+    assertTrue(SwingUtilities.isEventDispatchThread());
+    currentProblem = problem;
+  }
+
+  private void start(Jobs.Request request) throws Exception {
+    ui(() -> {
+      handle = jobs.start(request);
+      assertEquals("pending", handle.current().state());
+      handle.follow(update -> {
+        callbackThreads.add(SwingUtilities.isEventDispatchThread());
+        updates.add(update);
+      });
+      return null;
+    });
+  }
+
+  private Call listed() throws Exception {
+    answerSolverList(channel.next("ae/job/list"));
+    return channel.next("ae/job/start");
+  }
+
+  private void answerSolverList(Call list) {
+    assertNull(list.params());
+    list.answer(
+        Map.of(
+            "jobs",
+            List.of(Map.of("component", COMPONENT, "name", "profile", "kinds", List.of("deck")))));
+  }
+
+  private Call running() throws Exception {
+    var start = listed();
+    start.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    var result = channel.next("ae/job/result");
+    assertEquals(Map.of("job", JOB), result.params());
+    await(update -> update.state().equals("running"));
+    return result;
+  }
+
+  private Jobs.Update await(Predicate<Jobs.Update> expected) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (true) {
+      var update = updates.poll(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+      assertNotNull(update, "The expected job observation was not delivered.");
+      if (expected.test(update)) return update;
+    }
+  }
+
+  private void awaitIdle() throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (true) {
+      var busy = changes.poll(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
+      assertNotNull(busy, "The owned job did not release the site.");
+      if (!busy) return;
+    }
+  }
+
+  private static <T> T ui(Supplier<T> task) throws Exception {
+    var value = new AtomicReference<T>();
+    SwingUtilities.invokeAndWait(() -> value.set(task.get()));
+    return value.get();
+  }
+
+  private static Map<String, Object> result(String outcome, Object edit) {
+    var reply = new HashMap<String, Object>();
+    reply.put("job", JOB);
+    reply.put("outcome", outcome);
+    reply.put("files", List.of());
+    reply.put("report", Map.of("summary", "Solver report.", "stops", List.of()));
+    reply.put("edit", edit);
+    return reply;
+  }
+
+  private static Object edit() {
+    var service = new RecordedServe(Path.of(System.getProperty("studio.root", "."), "demo/serve"));
+    return org.assemblyengine.studio.json.Json.object(
+            service.request("ae/job/result", Map.of("job", JOB)).join())
+        .get("edit");
+  }
+
+  @Test
+  void recordedResultOffersReviewWithoutApplyingAndAllCallbacksUseEdt() throws Exception {
+    open(
+        new JobClient(
+            new RecordedServe(Path.of(System.getProperty("studio.root", "."), "demo/serve"))));
+    start(REQUEST);
+    var done = await(update -> update.state().equals("done"));
+    ui(() -> {
+      assertFalse(jobs.busy());
+      assertEquals(List.of(JOB), completed);
+      assertEquals("Solved 2 of 2 spans.", done.report().orElseThrow().summary());
+      assertEquals(RunLog.State.FINISHED, runs.selected().state());
+      assertFalse(done.message().contains(done.report().orElseThrow().summary()));
+      assertTrue(notices.contains(done.message()));
+      var data = handle.proposedData().orElseThrow();
+      assertTrue(data.pending());
+      assertThrows(IllegalStateException.class, () -> data.read(256));
+      assertTrue(callbackThreads.stream().allMatch(Boolean::booleanValue));
+      jobs.cancelRunning();
+      assertEquals(done, handle.current());
+      return null;
+    });
+  }
+
+  @Test
+  void nameTargetPinsRetainedCoordinatesAndNeverFallsBackIfTheBindingChanges() throws Exception {
+    String snapshot = "de".repeat(32);
+    var target = new LanguageServer.ElementKey("design.ae", 12, 7, snapshot);
+    var binding = new AtomicReference<>(target);
+    var service =
+        (LanguageServer)
+            java.lang.reflect.Proxy.newProxyInstance(
+                LanguageServer.class.getClassLoader(),
+                new Class<?>[] {LanguageServer.class},
+                (owner, method, args) ->
+                    switch (method.getName()) {
+                      case "state" -> LanguageServer.State.READY;
+                      case "connectionGeneration", "designSourceRevision" -> 0L;
+                      case "checkingDesign" -> false;
+                      case "retainedTarget" -> {
+                        assertEquals("terrace", args[0]);
+                        yield java.util.Optional.ofNullable(binding.get());
+                      }
+                      case "request", "subscribe" -> protocolCall(owner, method, args);
+                      default -> throw new AssertionError(method);
+                    });
+    ui(() -> {
+      jobs =
+          new ExtensionJobs(
+              COMPONENT,
+              service,
+              editor,
+              runs,
+              previews,
+              notices::add,
+              this::problem,
+              completed::add,
+              () -> {});
+      return null;
+    });
+    var request = Jobs.Request.forElement("profile", "terrace");
+    start(request);
+    var list = channel.next("ae/job/list");
+    binding.set(null);
+    answerSolverList(list);
+    assertTrue(await(u -> u.state().equals("failed")).report().isEmpty());
+    ui(() -> {
+      assertThrows(IllegalStateException.class, () -> jobs.start(request));
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+    binding.set(target);
+    start(request);
+    var call = listed();
+    assertEquals(
+        Map.of(
+            "path",
+            "design.ae",
+            "start",
+            Map.of("line", 12L, "character", 7L),
+            "snapshot",
+            snapshot),
+        call.params().get("target"));
+    call.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/result").answer(result("done", edit()));
+    await(u -> u.report().isPresent());
+  }
+
+  @Test
+  void designFindingsDoNotRefuseLocallySoTheEngineDecidesAndItsRefusalReadsPlainly()
+      throws Exception {
+    String snapshot = "de".repeat(32);
+    var target = new LanguageServer.ElementKey("pad.ae", 3, 0, snapshot);
+    ui(() -> {
+      jobs =
+          new ExtensionJobs(
+              COMPONENT,
+              language(LanguageServer.State.PAUSED, target, false),
+              editor,
+              runs,
+              previews,
+              notices::add,
+              this::problem,
+              completed::add,
+              () -> {});
+      return null;
+    });
+    start(Jobs.Request.forElement("profile", "pad"));
+    var call = listed();
+    assertEquals(
+        Map.of(
+            "path", "pad.ae", "start", Map.of("line", 3L, "character", 0L), "snapshot", snapshot),
+        call.params().get("target"));
+    call.future()
+        .completeExceptionally(
+            new org.assemblyengine.studio.lsp.ServeRefusal(-32801, "Content modified", Map.of()));
+    assertEquals(
+        "The design changed before the solve could start.",
+        await(update -> update.state().equals("failed")).message());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"legacy directory", "legacy file", "orphan owner"})
+  void storeAdmissionRefusalIsTerminalAndAppearsAtTheCallingSolve(String kind) throws Exception {
+    boolean orphan = kind.equals("orphan owner");
+    String path =
+        orphan ? "data/stores/fixture.infrastructure/renamed" : ".ae/stores/fixture.infrastructure";
+    Path entry = directory.resolve(path);
+    Files.createDirectories(entry.getParent());
+    if (kind.equals("legacy file")) Files.writeString(entry, "keep");
+    else Files.createDirectory(entry);
+    String message =
+        orphan
+            ? "Orphan solver store "
+                + path
+                + "/: rename the element back or deliberately delete the directory."
+            : "Move .ae/stores/fixture.infrastructure/ to data/stores/fixture.infrastructure/ by hand.";
+    var refusal = new ServeRefusal(-32803, message, Map.of("code", orphan ? "AE8028" : "AE8027"));
+    open(new JobClient(channel));
+    start(REQUEST);
+    listed().future().completeExceptionally(refusal);
+    var failed = await(update -> update.state().equals(orphan ? "failed" : "legacy-store"));
+    assertFalse(failed.message().contains(path));
+    ui(() -> {
+      assertEquals(refusal.details(), currentProblem.details());
+      assertFalse(jobs.busy());
+      assertTrue(completed.isEmpty());
+      assertTrue(handle.proposedData().isEmpty());
+      assertTrue(channel.listeners.isEmpty());
+      assertTrue(channel.calls.isEmpty(), "No job/result or cleanup request without a job id");
+      return null;
+    });
+    if (kind.equals("legacy file")) assertEquals("keep", Files.readString(entry));
+    else assertTrue(Files.isDirectory(entry));
+  }
+
+  @Test
+  void onlyAnEngineThatCannotReceiveTheStartOrAnUnknownElementRefusesLocally() throws Exception {
+    var target = new LanguageServer.ElementKey("pad.ae", 3, 0, "de".repeat(32));
+    var refusals = new ArrayList<String>();
+    for (var language :
+        List.of(
+            language(LanguageServer.State.RELOADING, target, false),
+            language(LanguageServer.State.STOPPED, target, false),
+            language(LanguageServer.State.UNAVAILABLE, target, false),
+            language(LanguageServer.State.PAUSED, null, false))) {
+      ui(() -> {
+        var owned =
+            new ExtensionJobs(
+                COMPONENT,
+                language,
+                editor,
+                runs,
+                previews,
+                notices::add,
+                this::problem,
+                completed::add,
+                () -> {});
+        var refusal =
+            assertThrows(
+                ExtensionCalls.Refusal.class,
+                () -> owned.start(Jobs.Request.forElement("profile", "pad")));
+        assertEquals(refusal.getMessage(), currentProblem.message(), "the solve says why");
+        // Thrown out of the module's action, the refusal is its sentence only: no failure.
+        var reports = new ArrayList<Notice>();
+        var reporter = ExtensionCalls.listen(COMPONENT, reports::add);
+        try {
+          ExtensionCalls.run(
+              COMPONENT,
+              "action solve",
+              () -> {
+                throw refusal;
+              });
+        } finally {
+          reporter.close();
+        }
+        assertEquals(List.of(), reports);
+        refusals.add(refusal.getMessage());
+        owned.close();
+        return null;
+      });
+    }
+    assertEquals(
+        List.of(
+            EngineReadiness.STARTING,
+            EngineReadiness.NOT_RUNNING,
+            EngineReadiness.NOT_RUNNING,
+            "Studio couldn’t find a unique element named pad."),
+        refusals);
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  private LanguageServer language(
+      LanguageServer.State state, LanguageServer.ElementKey target, boolean checking) {
+    return (LanguageServer)
+        java.lang.reflect.Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (owner, method, args) ->
+                switch (method.getName()) {
+                  case "state" -> state;
+                  case "connectionGeneration" -> generation.get();
+                  case "designSourceRevision" -> 0L;
+                  case "checkingDesign" -> checking;
+                  case "retainedTarget" -> java.util.Optional.ofNullable(target);
+                  case "request", "subscribe" -> protocolCall(owner, method, args);
+                  default -> throw new AssertionError(method);
+                });
+  }
+
+  private Object protocolCall(Object owner, java.lang.reflect.Method method, Object[] args)
+      throws Throwable {
+    if (method.getName().equals("request") && args.length == 3)
+      return java.lang.reflect.InvocationHandler.invokeDefault(owner, method, args);
+    return ServeChannel.class
+        .getMethod(method.getName(), method.getParameterTypes())
+        .invoke(channel, args);
+  }
+
+  @Test
+  void argumentsTranslateOnlyToFixedComponentSolverAndTarget() throws Exception {
+    open(new JobClient(channel));
+    var snapshot = "ab".repeat(32);
+    start(
+        new Jobs.Request(
+            "profile",
+            Map.of(
+                "path", "design/decks.ae", "line", "12", "character", "7", "snapshot", snapshot)));
+    var call = listed();
+    assertEquals(
+        Map.of(
+            "component",
+            COMPONENT,
+            "solver",
+            "profile",
+            "target",
+            Map.of(
+                "path",
+                "design/decks.ae",
+                "start",
+                Map.of("line", 12L, "character", 7L),
+                "snapshot",
+                snapshot)),
+        call.params());
+    ui(() -> {
+      jobs.close();
+      return null;
+    });
+    call.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/cancel").answer(null);
+  }
+
+  @Test
+  void malformedAndUnexpectedArgumentsAreExplainedBeforeAnyRequest() throws Exception {
+    open(new JobClient(channel));
+    var bad = new ArrayList<Map<String, String>>();
+    bad.add(Map.of());
+    for (var entry :
+        Map.of(
+                "path",
+                "../outside.ae",
+                "line",
+                "-1",
+                "character",
+                "1.0",
+                "snapshot",
+                "bad",
+                "command",
+                "apply")
+            .entrySet()) {
+      var args = new HashMap<>(REQUEST.arguments());
+      args.put(entry.getKey(), entry.getValue());
+      bad.add(args);
+    }
+    for (var path :
+        List.of("/outside.ae", "a//b.ae", "a/./b.ae", "C:/a.ae", "a\\b.ae", "a\nb.ae")) {
+      var args = new HashMap<>(REQUEST.arguments());
+      args.put("path", path);
+      bad.add(args);
+    }
+    for (var line : List.of("", "+1", "2147483648", " 1")) {
+      var args = new HashMap<>(REQUEST.arguments());
+      args.put("line", line);
+      bad.add(args);
+    }
+    ui(() -> {
+      for (var args : bad) {
+        var failure =
+            assertThrows(
+                IllegalArgumentException.class,
+                () -> jobs.start(new Jobs.Request("profile", args)));
+        assertFalse(failure.getMessage().isBlank());
+      }
+      assertThrows(
+          IllegalArgumentException.class,
+          () -> jobs.start(new Jobs.Request(JOB, REQUEST.arguments())));
+      assertFalse(jobs.busy());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  @Test
+  void unavailableLanguageServiceAndClosedAdapterRejectStart() throws Exception {
+    ui(() -> {
+      jobs =
+          new ExtensionJobs(
+              COMPONENT,
+              (LanguageServer) null,
+              editor,
+              runs,
+              previews,
+              notices::add,
+              this::problem,
+              completed::add,
+              () -> {});
+      assertTrue(
+          assertThrows(IllegalStateException.class, () -> jobs.start(REQUEST))
+              .getMessage()
+              .contains("engine"));
+      jobs.close();
+      assertTrue(
+          assertThrows(IllegalStateException.class, () -> jobs.start(REQUEST))
+              .getMessage()
+              .contains("closed"));
+      return null;
+    });
+  }
+
+  @Test
+  void savesAllModifiedDesignsAndWaitsForTheCheckBeforeStartingTheNamedSolver() throws Exception {
+    var second = Files.writeString(directory.resolve("second.ae"), "second original\n");
+    var notes = Files.writeString(directory.resolve("notes.txt"), "original notes\n");
+    editDesign("site.ae", "saved before solving\n");
+    editDesign("second.ae", "also saved before solving\n");
+    editDesign("notes.txt", "unsaved notes\n");
+    var saveDeliveries = new LinkedBlockingQueue<Runnable>();
+    var waiting = new AtomicBoolean(true);
+    var checkListener = new AtomicReference<Runnable>();
+    var checked =
+        new AtomicReference<>(new LanguageServer.ElementKey("site.ae", 0, 0, "aa".repeat(32)));
+    var service =
+        (LanguageServer)
+            java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {LanguageServer.class},
+                (owner, method, args) ->
+                    switch (method.getName()) {
+                      case "state" -> LanguageServer.State.READY;
+                      case "fileVersions" -> Map.of("site.ae", 2, "second.ae", 2);
+                      case "connectionGeneration", "designSourceRevision" -> 0L;
+                      case "checkingDesign" -> waiting.get();
+                      case "onChange" -> {
+                        checkListener.set((Runnable) args[0]);
+                        yield (Runnable) () -> checkListener.set(null);
+                      }
+                      case "retainedTarget" ->
+                          waiting.get()
+                              ? java.util.Optional.empty()
+                              : java.util.Optional.of(checked.get());
+                      case "request", "subscribe" -> protocolCall(owner, method, args);
+                      default -> throw new AssertionError(method);
+                    });
+    ui(() -> {
+      editor.saveDeliveryForTest(saveDeliveries::add);
+      jobs =
+          new ExtensionJobs(
+              COMPONENT,
+              service,
+              editor,
+              runs,
+              previews,
+              notices::add,
+              this::problem,
+              completed::add,
+              () -> {});
+      return null;
+    });
+    start(Jobs.Request.forElement("profile", "pad"));
+    answerSolverList(channel.next("ae/job/list"));
+    for (int i = 0; i < 2; i++) {
+      Runnable deliver = saveDeliveries.poll(5, TimeUnit.SECONDS);
+      assertNotNull(deliver);
+      SwingUtilities.invokeAndWait(deliver);
+    }
+    assertEquals("saved before solving\n", Files.readString(directory.resolve("site.ae")));
+    assertEquals("also saved before solving\n", Files.readString(second));
+    assertEquals("original notes\n", Files.readString(notes));
+    assertTrue(ui(editor::dirty), "the non-design tab was not saved");
+    assertFalse(ui(editor::hasUnsavedDesignFiles));
+    assertTrue(channel.calls.isEmpty(), "no start until the post-save check finishes");
+    String snapshot = "bb".repeat(32);
+    checked.set(new LanguageServer.ElementKey("site.ae", 0, 0, snapshot));
+    waiting.set(false);
+    checkListener.get().run();
+    var call = channel.next("ae/job/start");
+    assertEquals(
+        Map.of(
+            "path", "site.ae", "start", Map.of("line", 0L, "character", 0L), "snapshot", snapshot),
+        call.params().get("target"));
+    call.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/result").answer(result("done", edit()));
+    await(update -> update.report().isPresent());
+  }
+
+  /// A check in flight with every design file saved, as after Studio's own save or a change on
+  /// disk, holds no binding to name the element in, whether it began before Solve was pressed or
+  /// just after. Solve waits for it and then starts, rather than refusing or calling the element
+  /// changed.
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aCheckInFlightWithNothingUnsavedDelaysTheStartUntilItSettles(boolean beforeThePress)
+      throws Exception {
+    var waiting = new AtomicBoolean(beforeThePress);
+    var checkListener = new AtomicReference<Runnable>();
+    var snapshot = new AtomicReference<>("ab".repeat(32));
+    var service =
+        (LanguageServer)
+            java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {LanguageServer.class},
+                (owner, method, args) ->
+                    switch (method.getName()) {
+                      case "state" -> LanguageServer.State.READY;
+                      case "fileVersions" -> Map.of("pad.ae", 1);
+                      case "connectionGeneration", "designSourceRevision" -> 0L;
+                      case "checkingDesign" -> waiting.get();
+                      case "onChange" -> {
+                        checkListener.set((Runnable) args[0]);
+                        yield (Runnable) () -> checkListener.set(null);
+                      }
+                      case "retainedTarget" ->
+                          waiting.get()
+                              ? java.util.Optional.empty()
+                              : java.util.Optional.of(
+                                  new LanguageServer.ElementKey("pad.ae", 3, 0, snapshot.get()));
+                      case "request", "subscribe" -> protocolCall(owner, method, args);
+                      default -> throw new AssertionError(method);
+                    });
+    ui(() -> {
+      jobs =
+          new ExtensionJobs(
+              COMPONENT,
+              service,
+              editor,
+              runs,
+              previews,
+              notices::add,
+              this::problem,
+              completed::add,
+              () -> {});
+      assertFalse(editor.hasUnsavedDesignFiles());
+      return null;
+    });
+    start(Jobs.Request.forElement("profile", "pad"));
+    waiting.set(true);
+    answerSolverList(channel.next("ae/job/list"));
+    SwingUtilities.invokeAndWait(() -> {});
+    assertTrue(channel.calls.isEmpty(), "no start until the check settles");
+    assertTrue(ui(jobs::busy), "the solve is held, not refused");
+    snapshot.set("cd".repeat(32));
+    waiting.set(false);
+    SwingUtilities.invokeAndWait(() -> checkListener.get().run());
+    var call = channel.next("ae/job/start");
+    assertEquals(
+        Map.of(
+            "path",
+            "pad.ae",
+            "start",
+            Map.of("line", 3L, "character", 0L),
+            "snapshot",
+            snapshot.get()),
+        call.params().get("target"));
+    call.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/result").answer(result("done", edit()));
+    await(update -> update.report().isPresent());
+  }
+
+  @Test
+  void aSaveConflictReportsTheFileAndPreventsTheSolverFromStarting() throws Exception {
+    editDesign("site.ae", "unsaved editor text\n");
+    Files.writeString(directory.resolve("site.ae"), "different disk text\n");
+    open(new JobClient(channel));
+    start(REQUEST);
+    answerSolverList(channel.next("ae/job/list"));
+    var failed = await(update -> update.state().equals("failed"));
+    assertTrue(failed.message().contains("site.ae") && failed.message().contains("disk"));
+    ui(() -> {
+      assertEquals(failed.message(), currentProblem.message());
+      assertFalse(jobs.busy());
+      assertTrue(editor.dirty());
+      assertEquals("unsaved editor text\n", editor.currentText());
+      return null;
+    });
+    assertEquals("different disk text\n", Files.readString(directory.resolve("site.ae")));
+    assertTrue(channel.calls.isEmpty(), "no solver request follows a save failure");
+  }
+
+  private void editDesign(String filename, String text) throws Exception {
+    var file = Path.of(filename);
+    var opened = new CountDownLatch(1);
+    SwingUtilities.invokeAndWait(() -> {
+      editor.onStateChanged(() -> {
+        if (file.equals(editor.currentFile())) opened.countDown();
+      });
+      editor.open(file);
+    });
+    assertTrue(opened.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> ExtensionUiFixture.currentEditor(editor).setText(text));
+  }
+
+  @Test
+  void onlyPublishedSolversOfThisModuleCanStartAndPendingJobsExcludeOthers() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    ui(() -> {
+      assertTrue(jobs.busy());
+      assertThrows(IllegalStateException.class, () -> jobs.start(REQUEST));
+      return null;
+    });
+    channel
+        .next("ae/job/list")
+        .answer(
+            Map.of(
+                "jobs",
+                List.of(
+                    Map.of(
+                        "component",
+                        "someone.else",
+                        "name",
+                        "profile",
+                        "kinds",
+                        List.of("deck")))));
+    var failed = await(update -> update.state().equals("failed"));
+    assertFalse(failed.message().contains(COMPONENT));
+    ui(() -> {
+      assertFalse(jobs.busy());
+      assertTrue(completed.isEmpty());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  @Test
+  void progressRoutesOnlyOwnedIdsAndFollowRegistrationsUnsubscribeIndependently() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var result = running();
+    var observed = new ArrayList<Jobs.Update>();
+    var registrations = new Registration[2];
+    ui(() -> {
+      Consumer<Jobs.Update> listener = observed::add;
+      registrations[0] = handle.follow(listener);
+      registrations[1] = handle.follow(listener);
+      registrations[0].close();
+      registrations[0].close();
+      return null;
+    });
+    channel.progress("0".repeat(64), 2, 10L);
+    channel.progress(JOB, 4, 10L);
+    var progress = await(update -> update.progress() == 0.4);
+    assertEquals(0.4, progress.progress());
+    ui(() -> {
+      assertEquals(List.of(progress), observed);
+      registrations[1].close();
+      return null;
+    });
+    channel.progress(JOB, 10, null);
+    assertEquals(-1, await(update -> update.message().contains("10 complete")).progress());
+    result.answer(result("done", edit()));
+    await(update -> update.state().equals("done"));
+    ui(() -> {
+      assertEquals(List.of(progress), observed);
+      return null;
+    });
+    assertTrue(channel.listeners.isEmpty());
+  }
+
+  @Test
+  void cancelBeforePublishedListReturnsNeverStartsWorker() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var list = channel.next("ae/job/list");
+    ui(() -> {
+      jobs.cancelRunning();
+      assertTrue(jobs.busy());
+      return null;
+    });
+    list.answer(Map.of("jobs", List.of()));
+    await(update -> update.state().equals("cancelled"));
+    ui(() -> {
+      assertFalse(jobs.busy());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  @Test
+  void cancellationWhileStartIsPendingCancelsLateStartedIdAndWaitsForAcknowledgement()
+      throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var start = listed();
+    ui(() -> {
+      handle.cancel();
+      handle.cancel();
+      return null;
+    });
+    start.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    var cancel = channel.next("ae/job/cancel");
+    assertEquals(Map.of("job", JOB), cancel.params());
+    ui(() -> {
+      assertTrue(jobs.busy());
+      return null;
+    });
+    cancel.answer(null);
+    channel.next("ae/job/result").answer(result("cancelled", null));
+    var terminal = await(update -> update.state().equals("cancelled"));
+    assertEquals("Solver report.", terminal.report().orElseThrow().summary());
+    ui(() -> {
+      assertFalse(jobs.busy());
+      assertTrue(completed.isEmpty());
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  @Test
+  void cancellationDoesNotOpenALateEditOrHideItsActualEngineReport() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var result = running();
+    channel.progress("0".repeat(64), 1, 2L);
+    ui(() -> {
+      jobs.cancelRunning();
+      return null;
+    });
+    var cancel = channel.next("ae/job/cancel");
+    assertEquals(Map.of("job", JOB), cancel.params());
+    cancel.answer(null);
+    result.answer(result("done", edit()));
+    var terminal = await(update -> update.report().isPresent());
+    ui(() -> {
+      assertFalse(jobs.busy());
+      assertEquals("done", terminal.state());
+      assertEquals(terminal, handle.current());
+      assertTrue(completed.isEmpty());
+      return null;
+    });
+    assertTrue(channel.listeners.isEmpty());
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  @Test
+  void closingDuringStartCancelsLateReplyAndDropsEveryCallback() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var start = listed();
+    int[] callbackCount = new int[1];
+    ui(() -> {
+      jobs.close();
+      jobs.close();
+      callbackCount[0] = callbackThreads.size();
+      assertFalse(jobs.busy());
+      assertThrows(IllegalStateException.class, () -> handle.follow(update -> {}));
+      return null;
+    });
+    start.answer(Map.of("job", JOB, "directory", ".ae/jobs/" + JOB + "/"));
+    channel.next("ae/job/cancel").answer(null);
+    ui(() -> {
+      assertEquals(callbackCount[0], callbackThreads.size());
+      assertTrue(completed.isEmpty());
+      assertTrue(notices.isEmpty());
+      return null;
+    });
+    assertTrue(channel.listeners.isEmpty());
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  @Test
+  void handleCloseDropsQueuedProgressAndListenersButStillCancelsItsWorker() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var result = running();
+    ui(() -> {
+      channel.progress(JOB, 1, 2L);
+      handle.close();
+      handle.close();
+      return null;
+    });
+    channel.next("ae/job/cancel").answer(null);
+    awaitIdle();
+    result.answer(result("done", edit()));
+    ui(() -> {
+      assertTrue(updates.isEmpty());
+      assertTrue(completed.isEmpty());
+      assertTrue(notices.isEmpty());
+      return null;
+    });
+    assertTrue(channel.listeners.isEmpty());
+  }
+
+  @Test
+  void failedAndRefusedResultsKeepSolverReportsReasonsAndStops() throws Exception {
+    open(new JobClient(channel));
+    for (var outcome : List.of("failed", "stopped", "cancelled", "done")) {
+      start(REQUEST);
+      var result = running();
+      var reply = result(outcome, null);
+      reply.put(
+          "report",
+          Map.of(
+              "summary",
+              "Could not fit the span.",
+              "stops",
+              List.of(
+                  Map.of(
+                      "reason",
+                      "No room",
+                      "box",
+                      Map.of("min", List.of(0, 0, 0), "max", List.of(1, 1, 1))))));
+      if (outcome.equals("done")) reply.put("refused", Map.of("reason", "content_modified"));
+      result.answer(reply);
+      var terminal = await(update -> update.state().equals(outcome));
+      var box = new Jobs.Box(new Jobs.Cell(0, 0, 0), new Jobs.Cell(1, 1, 1));
+      assertEquals(
+          new Jobs.Report("Could not fit the span.", List.of(new Jobs.Stop("No room", box))),
+          terminal.report().orElseThrow());
+      assertFalse(terminal.message().contains("Could not fit the span."));
+      assertFalse(terminal.message().contains("No room"));
+      ui(() -> {
+        assertFalse(jobs.busy());
+        assertEquals(terminal, handle.current());
+        var run = runs.selected();
+        assertFalse(run.recorded());
+        assertEquals("Could not fit the span.", run.lines().getFirst().text());
+        assertEquals("No room (cells 0, 0, 0 to 1, 1, 1)", run.lines().get(1).text());
+        assertEquals(
+            switch (outcome) {
+              case "done" -> RunLog.State.FINISHED;
+              case "cancelled" -> RunLog.State.CANCELLED;
+              default -> RunLog.State.FAILED;
+            },
+            run.state());
+        assertTrue(completed.isEmpty());
+        return null;
+      });
+    }
+  }
+
+  /// Keep the engine detail in the structured result, not in the status bar.
+  @Test
+  void aFailedStoreReadKeepsTheEnginesFindingInTheReport() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var result = running();
+    var finding = "java.lang.IllegalArgumentException: invalid solver store";
+    var reply = result("failed", null);
+    reply.put("report", Map.of("summary", finding, "stops", List.of()));
+    result.answer(reply);
+
+    var failed = await(update -> update.state().equals("failed"));
+
+    assertFalse(failed.message().contains(finding));
+    assertEquals(finding, failed.report().orElseThrow().summary());
+    assertEquals("view.runs", ui(() -> currentProblem.actionId()));
+    assertTrue(ui(() -> currentProblem.details()).contains(finding));
+  }
+
+  /// A solver may repeat its only stop's reason in the summary. Runs should show the reason once,
+  /// with the affected cells, and keep it out of the short status.
+  @Test
+  void aStopRepeatedAsTheSummaryIsSaidOnce() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var result = running();
+    var reason = "STRUCTURE: built or unknown block minecraft:bedrock";
+    var reply = result("stopped", null);
+    reply.put(
+        "report",
+        Map.of(
+            "summary",
+            reason,
+            "stops",
+            List.of(
+                Map.of(
+                    "reason",
+                    reason,
+                    "box",
+                    Map.of("min", List.of(11, -64, 11), "max", List.of(11, -64, 11))))));
+    result.answer(reply);
+    var terminal = await(update -> update.state().equals("stopped"));
+    assertFalse(terminal.message().contains(reason));
+    ui(() -> {
+      var lines = runs.selected().lines().stream().map(RunLog.Line::text).toList();
+      assertEquals(2, lines.size(), lines.toString());
+      assertEquals(reason + " (cells 11, -64, 11 to 11, -64, 11)", lines.getFirst());
+      assertFalse(lines.getLast().contains(reason), lines.toString());
+      return null;
+    });
+  }
+
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.EnumSource(Theme.class)
+  void transportAndMalformedRepliesAreExplainedWithoutFalselyReleasingRunningWork(Theme theme)
+      throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    channel
+        .next("ae/job/list")
+        .future()
+        .completeExceptionally(new IOException("Service disconnected"));
+    assertFalse(
+        await(update -> update.state().equals("failed"))
+            .message()
+            .contains("Service disconnected"));
+    assertEquals("java.io.IOException: Service disconnected", ui(() -> currentProblem.details()));
+    start(REQUEST);
+    var start = listed();
+    start.answer(Map.of("job", JOB, "directory", ".ae/jobs/wrong/"));
+    await(update -> update.message().contains("may still be running"));
+    ui(() -> {
+      assertTrue(jobs.busy());
+      assertEquals("language.disconnect", currentProblem.actionId());
+      assertThrows(IllegalStateException.class, () -> jobs.start(REQUEST));
+      jobs.close();
+      return null;
+    });
+    open(new JobClient(channel));
+    start(REQUEST);
+    var result = running();
+    String exact = "fixture.Worker.readReport()";
+    result.future().completeExceptionally(new NoSuchMethodError(exact));
+    var lost = await(update -> update.message().contains("may still be running"));
+    assertFalse(lost.message().contains(exact));
+    assertTrue(lost.message().contains("Check and stop it before trying again"));
+    assertTrue(lost.message().contains("does not show what changed in the world"));
+    var row =
+        ui(() -> {
+          StudioTheme.install(theme);
+          assertTrue(jobs.busy());
+          assertEquals("java.lang.NoSuchMethodError: " + exact, currentProblem.details());
+          assertEquals("tools.cancel-job", currentProblem.actionId());
+          var notice =
+              ExtensionWorkspace.noticeRow(
+                  "extensionSolveNotice", currentProblem, currentProblem.action());
+          StudioTheme.bg(notice, "warning-bg");
+          return notice;
+        });
+    ReviewScreenshotTest.shoot("solve-lost-contact", theme, row, new java.awt.Dimension(580, 128));
+    ui(() -> {
+      var details =
+          assertInstanceOf(
+              javax.swing.JToggleButton.class,
+              ExtensionUiFixture.named(row, "extensionSolveNoticeDetails"));
+      assertFalse(details.isSelected());
+      details.doClick();
+      var output =
+          assertInstanceOf(
+              javax.swing.JTextArea.class,
+              ExtensionUiFixture.named(row, "extensionSolveNoticeDetailsOutput"));
+      assertEquals("java.lang.NoSuchMethodError: " + exact, output.getText());
+      return null;
+    });
+    ReviewScreenshotTest.shoot(
+        "solve-lost-contact-details", theme, row, new java.awt.Dimension(580, 220));
+    ui(() -> {
+      var stop =
+          assertInstanceOf(
+              javax.swing.JButton.class,
+              ExtensionUiFixture.named(row, "extensionSolveNoticeAction"));
+      assertEquals("tools.cancel-job", stop.getActionCommand());
+      stop.doClick();
+      return null;
+    });
+    channel
+        .next("ae/job/cancel")
+        .future()
+        .completeExceptionally(new IOException("Cancel disconnected"));
+    await(update -> update.message().contains("couldn’t stop"));
+    ui(() -> {
+      assertTrue(jobs.busy());
+      assertEquals(
+          "java.lang.NoSuchMethodError: " + exact + "\n\njava.io.IOException: Cancel disconnected",
+          currentProblem.details());
+      currentProblem.action().run();
+      return null;
+    });
+    channel.next("ae/job/cancel").answer(null);
+    await(update -> update.state().equals("cancelled"));
+  }
+
+  @Test
+  void foreignResultCannotProduceReviewOrReleaseOwnedWorker() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var result = running();
+    var reply = result("done", edit());
+    reply.put("job", "0".repeat(64));
+    result.answer(reply);
+    await(update -> update.message().contains("different solve"));
+    ui(() -> {
+      assertTrue(jobs.busy());
+      assertTrue(completed.isEmpty());
+      handle.cancel();
+      return null;
+    });
+    channel.next("ae/job/cancel").answer(null);
+    await(update -> update.state().equals("cancelled"));
+  }
+
+  @Test
+  void stopFromAnEarlierConnectionCannotCancelTheCurrentSolve() throws Exception {
+    var target = new LanguageServer.ElementKey("pad.ae", 3, 0, "de".repeat(32));
+    ui(() -> {
+      jobs =
+          new ExtensionJobs(
+              COMPONENT,
+              language(LanguageServer.State.READY, target, false),
+              editor,
+              runs,
+              previews,
+              notices::add,
+              this::problem,
+              completed::add,
+              () -> {});
+      return null;
+    });
+    var request = Jobs.Request.forElement("profile", "pad");
+    start(request);
+    running().future().completeExceptionally(new IOException("Original worker disconnected"));
+    await(update -> update.message().contains("may still be running"));
+    var oldStop = ui(() -> currentProblem.action());
+    ui(() -> {
+      generation.incrementAndGet();
+      jobs.connectionChanged();
+      assertFalse(jobs.busy());
+      assertNull(currentProblem.action());
+      assertTrue(currentProblem.details().contains("Original worker disconnected"));
+      return null;
+    });
+    start(request);
+    var result = running();
+    ui(() -> {
+      oldStop.run();
+      assertTrue(jobs.busy());
+      return null;
+    });
+    result.answer(result("done", edit()));
+    await(update -> update.state().equals("done"));
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  @Test
+  void completedResultWaitsForOutstandingCancellationBeforeReleasingOwnership() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var result = running();
+    ui(() -> {
+      handle.cancel();
+      return null;
+    });
+    var cancel = channel.next("ae/job/cancel");
+    result.answer(result("done", edit()));
+    await(update -> update.message().contains("has ended"));
+    ui(() -> {
+      assertTrue(jobs.busy());
+      assertTrue(completed.isEmpty());
+      return null;
+    });
+    cancel.answer(null);
+    var done = await(update -> update.state().equals("done"));
+    ui(() -> {
+      assertFalse(jobs.busy());
+      assertTrue(completed.isEmpty());
+      assertTrue(done.message().contains("didn’t open the solve result"));
+      return null;
+    });
+    assertTrue(channel.calls.isEmpty());
+  }
+
+  @Test
+  void closingRunningAdapterCancelsOnlyItsJobAndDropsQueuedCallbacks() throws Exception {
+    open(new JobClient(channel));
+    start(REQUEST);
+    var result = running();
+    ui(() -> {
+      channel.progress(JOB, 4, 10L);
+      jobs.close();
+      return null;
+    });
+    var cancel = channel.next("ae/job/cancel");
+    assertEquals(Map.of("job", JOB), cancel.params());
+    cancel.answer(null);
+    result.answer(result("done", edit()));
+    ui(() -> {
+      assertFalse(jobs.busy());
+      assertTrue(updates.isEmpty());
+      assertTrue(completed.isEmpty());
+      assertTrue(notices.isEmpty());
+      return null;
+    });
+    assertTrue(channel.listeners.isEmpty());
+  }
+
+  @Test
+  void oneBrokenFollowerDoesNotPreventOtherObservationsOrReview() throws Exception {
+    open(new JobClient(channel));
+    var reports = new ArrayList<Notice>();
+    var reporter = ui(() -> ExtensionCalls.listen(COMPONENT, reports::add));
+    try {
+      start(REQUEST);
+      ui(() -> {
+        handle.follow(update -> {
+          throw new NoSuchMethodError("Broken listener");
+        });
+        return null;
+      });
+      var result = running();
+      result.answer(result("done", edit()));
+      await(update -> update.state().equals("done"));
+      ui(() -> {
+        assertFalse(jobs.busy());
+        assertEquals(List.of(JOB), completed);
+        assertTrue(jobs.presentationFailed());
+        assertTrue(
+            reports.stream().anyMatch(problem -> problem.details().contains("Broken listener")));
+        assertTrue(
+            reports.stream().noneMatch(problem -> problem.message().contains("Broken listener")));
+        assertFalse(notices.stream().anyMatch(text -> text.contains("Broken listener")));
+        return null;
+      });
+    } finally {
+      reporter.close();
+    }
+  }
+
+  private record Call(String method, Map<String, Object> params, CompletableFuture<Object> future) {
+    void answer(Object result) {
+      // Controlled replies must have the same number types as decoded Engine JSON.
+      future.complete(Json.parse(Json.encode(result)));
+    }
+  }
+
+  private static final class Channel implements ServeChannel {
+    private final BlockingQueue<Call> calls = new LinkedBlockingQueue<>();
+    private final List<Consumer<Map<String, Object>>> listeners = new CopyOnWriteArrayList<>();
+
+    @Override
+    public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+      assertFalse(
+          SwingUtilities.isEventDispatchThread(), "Engine requests must not run on the EDT.");
+      if (method.equals("ae/workspace/members")) {
+        return CompletableFuture.completedFuture(
+            Map.of(
+                "compile",
+                1L,
+                "snapshot",
+                params.getOrDefault("snapshot", "a".repeat(64)),
+                "versions",
+                Map.of(),
+                "stale",
+                false,
+                "element",
+                Map.of("kind", "deck", "component", COMPONENT, "name", "crossing"),
+                "members",
+                List.of(),
+                "solved",
+                Map.of("solution", "absent")));
+      }
+      var future = new CompletableFuture<Object>();
+      calls.add(new Call(method, params, future));
+      return future;
+    }
+
+    @Override
+    public boolean notify(String method, Map<String, Object> params, Object coalesceKey) {
+      throw new AssertionError("Job adapters do not expose notifications.");
+    }
+
+    @Override
+    public Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+      assertEquals("ae/job/progress", method);
+      listeners.add(listener);
+      return () -> listeners.remove(listener);
+    }
+
+    Call next(String method) throws Exception {
+      var call = calls.poll(5, TimeUnit.SECONDS);
+      assertNotNull(call, "No request for " + method);
+      assertEquals(method, call.method());
+      return call;
+    }
+
+    void progress(String job, long done, Long total) {
+      var params = new HashMap<String, Object>();
+      params.put("job", job);
+      params.put("done", done);
+      params.put("total", total);
+      var decoded = Json.object(Json.parse(Json.encode(params)));
+      for (var listener : listeners) listener.accept(decoded);
+    }
+  }
+}

@@ -1,0 +1,7 @@
+Copied unchanged from the Engine checkout at revision 80ea93ed8 (tiles of format 3, which the
+vendored tile schema requires), engine/conformance/fixtures/scene-tiles/:
+  assets.zip                  from inputs/assets.zip
+  <case>/.ae/scene/tiles/*    from <case>/expected/.ae/scene/tiles/
+  <case>/result.json          from <case>/expected/result.json
+for the cases cube-faces, fallbacks, grid-negative and no-archive, the ones whose expected
+directory keeps the tile files. The other cases keep only the digest of a tile.

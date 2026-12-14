@@ -1,0 +1,232 @@
+package org.assemblyengine.studio.actions;
+
+import java.awt.Component;
+import java.awt.KeyboardFocusManager;
+import java.awt.Window;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import javax.swing.JDialog;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.QuickPicker;
+
+/// A searchable view of the action registry for commands without a menu or dedicated shortcut.
+///
+/// It is a [QuickPicker], the popup Go to file shares: no title bar, the best match first (recent
+/// actions, then the quality of the match), with shortcuts at right and context on the second line.
+public final class CommandPalette {
+  /// How many recently run actions the palette ranks first.
+  private static final int RECENT_ACTIONS = 5;
+
+  private static final QuickPicker.Recents RECENTS = new QuickPicker.Recents(RECENT_ACTIONS);
+  private static final Map<Window, JDialog> dialogs = new HashMap<>();
+
+  private CommandPalette() {}
+
+  /// Shows the action palette and restores focus to the component that had it when the palette
+  /// closes.
+  public static void show(Component parent, ActionContext context) {
+    parent = overFocusedDialog(parent);
+    Window owner =
+        parent instanceof Window window ? window : SwingUtilities.getWindowAncestor(parent);
+    var existing = dialogs.get(owner);
+    if (existing != null && existing.isDisplayable()) {
+      existing.toFront();
+      return;
+    }
+    if (existing != null) dialogs.remove(owner, existing);
+
+    var picker = createPicker(context);
+    var dialog = picker.show(parent);
+    dialogs.put(owner, dialog);
+    dialog.addWindowListener(
+        new WindowAdapter() {
+          @Override
+          public void windowClosed(WindowEvent event) {
+            dialog.removeWindowListener(this);
+            dialogs.remove(owner, dialog);
+          }
+        });
+  }
+
+  /// A palette opened from a dialog of the window, such as Draw a box, opens over that dialog, so
+  /// it is not hidden behind it and closing it returns focus there instead of to the window.
+  private static Component overFocusedDialog(Component parent) {
+    var focused = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    Window window =
+        parent instanceof Window self
+            ? self
+            : parent == null ? null : SwingUtilities.getWindowAncestor(parent);
+    if (focused != null
+        && window != null
+        && SwingUtilities.getWindowAncestor(focused) instanceof JDialog dialog
+        && dialog.getOwner() == window
+        && dialog.getContentPane() instanceof DialogScaffold) return focused;
+    return parent;
+  }
+
+  /// The picker over the actions of a window, not yet in a window of its own.
+  static QuickPicker<StudioAction> createPicker(ActionContext context) {
+    return createPicker(context, RECENTS);
+  }
+
+  /// The same picker ranking against a given set of recent actions.
+  static QuickPicker<StudioAction> createPicker(
+      ActionContext context, QuickPicker.Recents recents) {
+    var origin = MenuBars.focusedComponent();
+    var paths = new HashMap<>(MenuBars.actionPaths(context));
+    var picker =
+        new QuickPicker<>(
+            "commandPalette",
+            "Find action",
+            () -> actions(context),
+            action -> actionTitle(context, action, origin),
+            action ->
+                action.name()
+                    + " "
+                    + action.searchAlias()
+                    + " "
+                    + paths.getOrDefault(action.id(), ""),
+            StudioAction::id,
+            action -> cell(context, action, paths.get(action.id()), origin),
+            recents,
+            blank -> "No actions match your search.",
+            action -> run(context, action, origin));
+    picker.groupRecentMatches();
+    picker.unavailableLast(action -> unavailableReason(context, action.id(), origin) != null);
+    picker.results().setName("commandPaletteActions");
+    picker.whileShowing(() -> {
+      var registry =
+          refreshOnSiteActionChanges(
+              context,
+              () -> {
+                paths.clear();
+                paths.putAll(MenuBars.actionPaths(context));
+                picker.refresh();
+              });
+      var availability = context.onAvailabilityChanged(picker::refresh);
+      return () -> {
+        availability.run();
+        registry.run();
+      };
+    });
+    return picker;
+  }
+
+  /// The ids of the actions run lately, newest first.
+  static List<String> recent() {
+    return RECENTS.keys();
+  }
+
+  private static List<StudioAction> actions(ActionContext context) {
+    // Layer actions are always listed: the palette is their guaranteed keyboard path.
+    // One row per action: an id a site also registers is listed once.
+    var registered = new java.util.LinkedHashMap<String, StudioAction>();
+    for (var action : Actions.all()) registered.put(action.id(), action);
+    for (var action : context.siteActions().actions()) registered.putIfAbsent(action.id(), action);
+    return new ArrayList<>(registered.values());
+  }
+
+  private static String actionTitle(ActionContext context, StudioAction action, Component origin) {
+    if (isPermissionChoice(action.id())) {
+      return action.id().equals("agent.allow")
+          ? "Go to permission request to allow a command"
+          : "Go to permission request to reject a command";
+    }
+    if (action.id().equals("solve.show-in-view")) return action.name() + ": solve stop";
+    return origin != null && (action.id().equals("edit.undo") || action.id().equals("edit.redo"))
+        ? context.historyActionName(action.id().equals("edit.redo"), origin)
+        : context.paletteActionName(action);
+  }
+
+  private static ListRows.Cell cell(
+      ActionContext context, StudioAction action, String path, Component origin) {
+    var reason = unavailableReason(context, action.id(), origin);
+    var shortcut =
+        String.join(" / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList());
+    String explanation =
+        reason != null
+            ? reason
+            : isPermissionChoice(action.id()) ? "Choose what the agent can run." : null;
+    // An action with no menu item has nothing to say about where it lives: its shortcut is shown
+    // at the right, and a reason, if any, is all the second line holds.
+    String supporting =
+        path == null ? explanation : explanation == null ? path : path + " · " + explanation;
+    return new ListRows.Cell(
+        actionTitle(context, action, origin),
+        shortcut,
+        null,
+        reason != null,
+        supporting,
+        supporting);
+  }
+
+  private static String unavailableReason(ActionContext context, String id, Component origin) {
+    return !Actions.has(id) && !context.siteActions().has(id)
+        ? "This action is no longer available."
+        : !Actions.visible(id, context.demo())
+            ? "This command is not available in this site."
+            : MenuBars.actionReasonAtFocus(
+                context, id, origin, origin != null && MenuBars.isFocusedTextAction(id));
+  }
+
+  private static boolean isPermissionChoice(String id) {
+    return id.equals("agent.allow") || id.equals("agent.reject");
+  }
+
+  /// Runs the chosen action, or says why it cannot run and leaves the palette open.
+  private static boolean run(ActionContext context, StudioAction action, Component origin) {
+    var reason = unavailableReason(context, action.id(), origin);
+    if (reason != null) {
+      MenuBars.reportRefusal(context, action.id(), reason);
+      return false;
+    }
+    if (isPermissionChoice(action.id())) {
+      // Run after the popup closes so the card, not the search field, can take focus.
+      SwingUtilities.invokeLater(() -> context.run("view.agent"));
+      return true;
+    }
+    // The context owns execution and review. Server and world-changing commands reach it here so
+    // it can open its command preview before any external operation begins.
+    if (origin != null && MenuBars.isFocusedTextAction(action.id()))
+      MenuBars.dispatchMenu(context, action.id(), origin);
+    else context.run(action.id());
+    return true;
+  }
+
+  private static Runnable refreshOnSiteActionChanges(ActionContext context, Runnable refresh) {
+    var subscribing = new boolean[] {true};
+    var active = new boolean[] {true};
+    var remove =
+        context
+            .siteActions()
+            .subscribe(
+                new SiteActions.Listener() {
+                  public void added(StudioAction action) {
+                    changed();
+                  }
+
+                  public void removed(StudioAction action) {
+                    changed();
+                  }
+
+                  private void changed() {
+                    if (subscribing[0]) return;
+                    SwingUtilities.invokeLater(() -> {
+                      // A change queued before the palette closed is dropped.
+                      if (active[0]) refresh.run();
+                    });
+                  }
+                });
+    subscribing[0] = false;
+    return () -> {
+      active[0] = false;
+      remove.run();
+    };
+  }
+}

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDisplayName</key>
+	<string>Assembly Studio</string>
+	<key>CFBundleExecutable</key>
+	<string>AssemblyStudio</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.assemblyengine.studio.local</string>
+	<key>CFBundleName</key>
+	<string>Assembly Studio</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>

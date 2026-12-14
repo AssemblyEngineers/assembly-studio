@@ -1,0 +1,16 @@
+{
+  "id": "fixture.test",
+  "api": "0.5.17",
+  "requires": [],
+  "exports": [],
+  "entry": "fixture.test.Entry",
+  "authoring": {
+    "api": "0.2.1",
+    "entry": "fixture.test.authoring.Tools",
+    "exports": []
+  },
+  "studio": {
+    "api": "1.6.0",
+    "entry": "fixture.test.studio.Studio"
+  }
+}

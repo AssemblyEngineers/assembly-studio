@@ -1,0 +1,422 @@
+package org.assemblyengine.studio.checkpoint;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeSet;
+import java.util.regex.Pattern;
+import org.assemblyengine.studio.contracts.SitePath;
+
+/// Which files of a site a checkpoint covers, and how they are found.
+///
+/// Design files have names ending in `.ae`, `site.ae` included, except anything under a folder
+/// whose name starts with a dot and anything under `data/` at the root. A link is never followed
+/// and never copied. A component may separately declare a store directory under `.ae/` to be copied
+/// as data. All files under `data/solved/` and `data/stores/` are covered independently of
+/// declarations or design text.
+///
+/// Which data files a design file names depends on the members its kinds declare as data files, and
+/// the kinds come from extensions that Studio does not load. So the data files are found by what
+/// the language guarantees: top-level block members name data files with path strings. Each path
+/// segment is a `Name` with an optional dot and extension. Any string value of a top-level member
+/// with that shape that names a regular file under `data/` counts. A string that only looks like
+/// such a path and names a real file is kept as well, which costs a copy and nothing else.
+public final class SiteFiles {
+  private static final String DATA = "data";
+  private static final String STORES = ".ae/";
+  private static final Pattern STORE_DIRECTORY = Pattern.compile("[a-zA-Z0-9_.-]*[a-zA-Z0-9_-]");
+
+  private static final Pattern DATA_PATH =
+      Pattern.compile("[a-z][a-z0-9_]*(\\.[a-z0-9_]+)?(/[a-z][a-z0-9_]*(\\.[a-z0-9_]+)?)*");
+
+  /// A design file over this size is not scanned for data file names, so a huge file cannot fill
+  /// the heap; the Engine refuses far smaller ones.
+  private static final long MAX_SCAN_BYTES = 64L * 1024 * 1024;
+
+  private SiteFiles() {}
+
+  /// Refuses prospective edits outside the exact files a checkpoint can restore. Existing data must
+  /// already be named before the edit; newly created data must be named by the resulting design, so
+  /// reject can identify and delete it. Null values denote removed documents. Paths have already
+  /// been confined by the caller. This method performs blocking disk reads.
+  public static void requireCheckpointCoverage(Path site, Map<String, String> replacements)
+      throws IOException {
+    boolean touchesData = false;
+    for (var path : replacements.keySet()) {
+      inside(site, path);
+      if (designPath(path)) continue;
+      if (solveData(path))
+        throw new IOException(path + " belongs to a solve. Review the solver result instead.");
+      if (!path.startsWith(DATA + "/"))
+        throw new IOException(
+            path
+                + " is outside checkpoint coverage. Proposed edits support "
+                + ".ae design files and only the data files they name.");
+      touchesData = true;
+    }
+    if (!touchesData) return;
+    var design = designFiles(site);
+    var data = dataFiles(site);
+    var before = new TreeSet<>(namedData(site, design, data));
+    var prospective = new LinkedHashMap<String, String>();
+    for (var path : design) {
+      if (replacements.containsKey(path)) prospective.put(path, replacements.get(path));
+      else {
+        var text = scanText(site, path);
+        if (text != null) prospective.put(path, text);
+      }
+    }
+    for (var entry : replacements.entrySet())
+      if (designPath(entry.getKey())) prospective.put(entry.getKey(), entry.getValue());
+    var namedAfter = new TreeSet<String>();
+    for (var text : prospective.values()) {
+      if (text == null) continue;
+      long bytes = 0;
+      for (int i = 0; i < text.length(); i++) {
+        char c = text.charAt(i);
+        if (c < 0x80) bytes++;
+        else if (c < 0x800) bytes += 2;
+        else if (Character.isHighSurrogate(c)
+            && i + 1 < text.length()
+            && Character.isLowSurrogate(text.charAt(i + 1))) {
+          bytes += 4;
+          i++;
+        } else bytes += 3;
+      }
+      if (bytes > MAX_SCAN_BYTES) continue;
+      for (var value : topLevelStrings(text))
+        if (DATA_PATH.matcher(value).matches()) namedAfter.add(DATA + "/" + value);
+    }
+    for (var entry : replacements.entrySet()) {
+      var path = entry.getKey();
+      if (designPath(path)) continue;
+      var relative = Path.of(path);
+      SitePath.requireWritable(site, relative);
+      boolean existing = SitePath.observe(site, relative) != null;
+      if (!path.startsWith(DATA + "/")
+          || (existing
+              ? !before.contains(path)
+              : entry.getValue() != null && !namedAfter.contains(path)))
+        throw new IOException(
+            path
+                + " is outside checkpoint coverage. Proposed edits support "
+                + ".ae design files and only the data files they name.");
+    }
+  }
+
+  static boolean designPath(String path) {
+    var file = Path.of(path);
+    if (!path.endsWith(".ae") || file.getName(0).toString().equalsIgnoreCase(DATA)) return false;
+    for (int i = 0; i < file.getNameCount() - 1; i++)
+      if (file.getName(i).toString().startsWith(".")) return false;
+    return true;
+  }
+
+  /// Returns a canonical, site-relative store directory. Declare `.ae/name` or `.ae/name/nested`
+  /// using `/`, without a trailing slash, or the conventional `data/stores/<component id>`. Names
+  /// use ASCII letters, digits, `_`, `-` and `.`, and cannot end in a dot. The Engine's
+  /// `.ae/components` directory is never a store.
+  ///
+  /// @throws IllegalArgumentException if the directory is not a supported store path
+  public static String checkpointStorePath(String directory) {
+    if (directory != null
+        && directory.matches("data/stores/[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*"))
+      return directory;
+    if (directory == null || !directory.startsWith(STORES))
+      throw new IllegalArgumentException(
+          "A checkpoint store must be a .ae/ directory or a component under data/stores/: "
+              + directory);
+    var parts = directory.substring(STORES.length()).split("/", -1);
+    if (parts[0].equalsIgnoreCase("components"))
+      throw new IllegalArgumentException(
+          "The component directory cannot be checkpointed: " + directory);
+    for (var part : parts)
+      if (!STORE_DIRECTORY.matcher(part).matches())
+        throw new IllegalArgumentException("Not a canonical checkpoint store path: " + directory);
+    return directory;
+  }
+
+  private static final Pattern SOLVE_DIRECTORY =
+      Pattern.compile(
+          "data/(?:solved|stores(?:/[a-z][a-z0-9_]*(?:\\.[a-z][a-z0-9_]*)*(?:/[a-z][a-z0-9_]*)?)?)");
+
+  static boolean solveDirectory(String path) {
+    return SOLVE_DIRECTORY.matcher(path).matches();
+  }
+
+  static boolean directoryExists(Path site, String path) throws IOException {
+    var attributes = plainAttributes(site, inside(site, path));
+    if (attributes == null) return false;
+    if (!attributes.isDirectory()) throw new IOException("Not a folder: " + path);
+    return true;
+  }
+
+  static List<String> solveDirectories(Path site) throws IOException {
+    var result = new TreeSet<String>();
+    if (directoryExists(site, "data/solved")) result.add("data/solved");
+    if (directoryExists(site, "data/stores")) {
+      Files.walkFileTree(
+          site.resolve("data/stores"),
+          new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+              var relative = relative(site, dir);
+              if (!solveDirectory(relative)) return FileVisitResult.SKIP_SUBTREE;
+              result.add(relative);
+              return FileVisitResult.CONTINUE;
+            }
+          });
+    }
+    return List.copyOf(result);
+  }
+
+  static boolean solveData(String path) {
+    return path.startsWith("data/solved/") || path.startsWith("data/stores/");
+  }
+
+  static boolean namedDataPath(String path) {
+    return solveData(path)
+        || path.startsWith(DATA + "/")
+            && DATA_PATH.matcher(path.substring(DATA.length() + 1)).matches();
+  }
+
+  static boolean dataLike(String path) {
+    return path.startsWith(DATA + "/") || path.startsWith(STORES);
+  }
+
+  static List<String> storePaths(List<String> directories) {
+    var sorted = new TreeSet<String>();
+    for (var directory : directories) sorted.add(checkpointStorePath(directory));
+    return List.copyOf(sorted);
+  }
+
+  /// The closest declaration covering a file, never one of the declared directories itself.
+  static String coveringStore(List<String> directories, String path) {
+    return directories.contains(path) ? null : enclosingStore(directories, path);
+  }
+
+  private static String enclosingStore(List<String> directories, String path) {
+    for (int i = directories.size() - 1; i >= 0; i--) {
+      var directory = directories.get(i);
+      if (path.startsWith(directory)
+          && path.length() > directory.length()
+          && path.charAt(directory.length()) == '/') return directory;
+    }
+    return null;
+  }
+
+  /// Every regular file under a declared store, sorted. Missing store directories are empty; links
+  /// anywhere in a declared subtree are an error, not missing files.
+  static List<String> storeFiles(Path site, List<String> directories) throws IOException {
+    var found = new TreeSet<String>();
+    for (var directory : directories) {
+      var root = inside(site, directory);
+      var attributes = plainAttributes(site, root);
+      if (attributes == null) continue;
+      if (!attributes.isDirectory())
+        throw new IOException("Not a checkpoint store directory: " + directory);
+      if (enclosingStore(directories, directory) != null) continue;
+      Files.walkFileTree(
+          root,
+          new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes)
+                throws IOException {
+              var path = relative(site, file);
+              if (attributes.isSymbolicLink())
+                throw new IOException("Symbolic link in checkpoint store: " + path);
+              if (attributes.isRegularFile()) {
+                inside(site, path);
+                found.add(path);
+              }
+              return FileVisitResult.CONTINUE;
+            }
+          });
+    }
+    return List.copyOf(found);
+  }
+
+  /// Rejects links in any component of a path, even if they point back into the site.
+  private static BasicFileAttributes plainAttributes(Path root, Path target) throws IOException {
+    var entry = SitePath.observe(root, root.relativize(target));
+    return entry == null ? null : entry.attributes();
+  }
+
+  /// True for a regular file and false for a missing one. Restores must not replace or delete
+  /// directories, special files, or aliases.
+  static boolean regularFile(Path root, Path target) throws IOException {
+    var attributes = plainAttributes(root, target);
+    if (attributes == null) return false;
+    if (!attributes.isRegularFile())
+      throw new IOException("Not a regular checkpoint file: " + root.relativize(target));
+    return true;
+  }
+
+  /// The design files under `site`, sorted.
+  static List<String> designFiles(Path site) throws IOException {
+    var found = new TreeSet<String>();
+    Files.walkFileTree(
+        site,
+        new SimpleFileVisitor<>() {
+          @Override
+          public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attributes) {
+            if (dir.equals(site)) return FileVisitResult.CONTINUE;
+            var name = dir.getFileName().toString();
+            if (name.startsWith(".")) return FileVisitResult.SKIP_SUBTREE;
+            if (name.equalsIgnoreCase(DATA) && site.equals(dir.getParent()))
+              return FileVisitResult.SKIP_SUBTREE;
+            return FileVisitResult.CONTINUE;
+          }
+
+          @Override
+          public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+            if (attributes.isRegularFile() && file.getFileName().toString().endsWith(".ae"))
+              found.add(relative(site, file));
+            return FileVisitResult.CONTINUE;
+          }
+        });
+    return List.copyOf(found);
+  }
+
+  /// Every regular file under `site/data`, as `data/...`, sorted.
+  static List<String> dataFiles(Path site) throws IOException {
+    var found = new TreeSet<String>();
+    collectData(site, Path.of(DATA), found);
+    return List.copyOf(found);
+  }
+
+  private static void collectData(Path site, Path relative, TreeSet<String> found)
+      throws IOException {
+    var directory = SitePath.observe(site, relative);
+    if (directory == null) return;
+    try (var children = Files.newDirectoryStream(site.resolve(relative))) {
+      for (var child : children) {
+        var below = site.relativize(child);
+        if (SitePath.caseVariant(below)) continue;
+        var path = relative(site, child);
+        var attrs =
+            Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (attrs.isSymbolicLink() && (solveData(path) || solveDirectory(path)))
+          throw new IOException("Symbolic link in checkpoint path: " + path);
+        if (attrs.isDirectory()) collectData(site, below, found);
+        else if (attrs.isRegularFile()) found.add(path);
+      }
+    }
+    directory.verify();
+  }
+
+  /// Files under the conventional solve directories and files of `present` named by a top-level
+  /// member of one of `designFiles`, sorted. Only files that exist are listed, since a name with no
+  /// file is a finding of the Engine and there is nothing to copy.
+  static List<String> namedData(Path site, List<String> designFiles, List<String> present)
+      throws IOException {
+    var existing = new TreeSet<>(present);
+    var named = new TreeSet<String>();
+    for (var path : present) if (solveData(path)) named.add(path);
+    for (var design : designFiles) {
+      var text = scanText(site, design);
+      if (text == null) continue;
+      for (var path : topLevelStrings(text)) {
+        if (DATA_PATH.matcher(path).matches() && existing.contains(DATA + "/" + path))
+          named.add(DATA + "/" + path);
+      }
+    }
+    return List.copyOf(named);
+  }
+
+  private static String scanText(Path site, String path) throws IOException {
+    var file = required(site, Path.of(path));
+    // A path is ASCII. A checkpoint can still be taken when the Engine rejects the UTF-8.
+    return file.attributes().size() > MAX_SCAN_BYTES
+        ? null
+        : new String(file.readBytes(MAX_SCAN_BYTES), StandardCharsets.ISO_8859_1);
+  }
+
+  /// The string values written directly in a block's record, which is where a data file path is
+  /// declared. A string inside a list or a nested record cannot name a data file. A path holds no
+  /// `"` or `\`, so a string with an escape is skipped without being decoded.
+  static List<String> topLevelStrings(String text) {
+    var found = new ArrayList<String>();
+    int depth = 0;
+    int i = 0;
+    while (i < text.length()) {
+      char c = text.charAt(i);
+      if (c == '#') {
+        while (i < text.length() && text.charAt(i) != '\n') i++;
+      } else if (c == '"') {
+        int start = ++i;
+        boolean escaped = false;
+        while (i < text.length() && text.charAt(i) != '"') {
+          if (text.charAt(i) == '\\') {
+            escaped = true;
+            i++;
+          }
+          i++;
+        }
+        if (depth == 1 && !escaped && i < text.length()) found.add(text.substring(start, i));
+        i++;
+      } else {
+        if (c == '{' || c == '[') depth++;
+        else if (c == '}' || c == ']') depth--;
+        i++;
+      }
+    }
+    return found;
+  }
+
+  /// The SHA-256 of a file as lowercase hex.
+  static String digest(Path root, Path relative) throws IOException {
+    return required(root, relative).read(SiteFiles::digest);
+  }
+
+  static SitePath.Observation required(Path root, Path relative) throws IOException {
+    var file = SitePath.observe(root, relative);
+    if (file == null || !file.attributes().isRegularFile())
+      throw new IOException("Not a regular checkpoint file: " + relative);
+    return file;
+  }
+
+  private static String digest(InputStream in) throws IOException {
+    try {
+      var sha = MessageDigest.getInstance("SHA-256");
+      var buffer = new byte[64 * 1024];
+      for (int read; (read = in.read(buffer)) >= 0; ) sha.update(buffer, 0, read);
+      return HexFormat.of().formatHex(sha.digest());
+    } catch (NoSuchAlgorithmException e) {
+      throw new IllegalStateException("SHA-256 is part of every Java runtime", e);
+    }
+  }
+
+  /// `file` relative to `site`, joined with `/`.
+  static String relative(Path site, Path file) {
+    var parts = new ArrayList<String>();
+    for (var part : site.relativize(file)) parts.add(part.toString());
+    return String.join("/", parts);
+  }
+
+  /// The file at `path` in `root`, which must be a plain relative path with no empty, `.` or `..`
+  /// segment, so it cannot leave `root`.
+  ///
+  /// @throws IOException if the path is not one
+  static Path inside(Path root, String path) throws IOException {
+    if (path.isEmpty() || path.startsWith("/") || path.indexOf('\\') >= 0 || path.indexOf(0) >= 0)
+      throw new IOException("Not a relative path: " + path);
+    for (var part : path.split("/", -1))
+      if (part.isEmpty() || part.equals(".") || part.equals(".."))
+        throw new IOException("Not a plain relative path: " + path);
+    return root.resolve(path);
+  }
+}

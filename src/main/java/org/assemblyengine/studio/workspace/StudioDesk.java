@@ -1,0 +1,1259 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.assemblyengine.studio.theme.StudioTheme.px;
+import static org.assemblyengine.studio.workspace.StudioKit.Command;
+import static org.assemblyengine.studio.workspace.StudioKit.bar;
+import static org.assemblyengine.studio.workspace.StudioKit.command;
+import static org.assemblyengine.studio.workspace.StudioKit.copy;
+import static org.assemblyengine.studio.workspace.StudioKit.sidebar;
+import static org.assemblyengine.studio.workspace.StudioKit.surface;
+
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.EventQueue;
+import java.awt.GraphicsEnvironment;
+import java.awt.KeyboardFocusManager;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.TreeMap;
+import javax.swing.AbstractAction;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.JSplitPane;
+import javax.swing.KeyStroke;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.actions.SiteActions.SiteAction;
+import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.settings.StudioPreferences.SidebarLabels;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.Html;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.Splitter;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.view3d.ViewMode;
+
+public final class StudioDesk extends StudioPanel implements DockHost, PaneRegistry.Listener {
+  /// Select the desktop workspace before the first site is opened.
+  public static void install() {
+    WorkspaceView.hostFactory = StudioDesk::new;
+  }
+
+  private final WorkspaceView owner;
+  private SidebarLabels labels;
+  private final Runnable stopLabels;
+  private final PaneRegistry registry;
+  private final Explore explore;
+  private final JPanel rail = surface(null, "surface-base");
+  private final Map<String, Command> nav = new LinkedHashMap<>();
+  private final Map<String, JComponent> pages = new HashMap<>();
+  private final List<Command> contextual = new ArrayList<>();
+  private final JPanel left = deck(), right = deck(), drawer = deck(), source = deck();
+  private final JPanel preview = surface(new BorderLayout(), "surface-panel");
+  private final JPanel sceneDeck = deck();
+  private final Splitter pair = new Splitter(JSplitPane.HORIZONTAL_SPLIT, source, sceneDeck, 0.4);
+  private final Splitter work = new Splitter(JSplitPane.VERTICAL_SPLIT, pair, drawer, 1);
+  private final Splitter tools = new Splitter(JSplitPane.HORIZONTAL_SPLIT, work, right, 1);
+  private final Splitter body = new Splitter(JSplitPane.HORIZONTAL_SPLIT, left, tools, 0);
+  private final Runnable stopPanes, stopActions, stopAvailability, stopSelection;
+  private final NoteHandoff handoff;
+  private final JLabel cut = Ui.small("", "warning-text");
+  private final JPanel warning;
+  private final Prose reason = copy("");
+  private final JPanel planHome = surface(new BorderLayout(), "surface-panel");
+  private final JPanel planBook = deck();
+  private final Command history;
+  private final Command nextStep;
+  private final CellEditor cells;
+  private boolean historic, expanded, placing, disposed;
+  private String active = "site", pinned, output, document = "editor";
+  private final Map<String, PaneRegion> moved = new HashMap<>();
+  private final Map<String, JDialog> floating = new LinkedHashMap<>();
+  private final Deque<String> closed = new ArrayDeque<>();
+  private final DeskLayouts layouts;
+  private final OperationStrip operations;
+  private final WorkspaceTextures textures;
+  private final Command restore;
+  private final Command layoutButton;
+  private final JPanel restoreBar;
+  private final JPanel surfaces;
+  private final Command editHere, previewHere;
+  private String maximized, lastFocus, lastSurface = "editor";
+  private boolean automatic = true, previewOpen = true, previewOnly, fullDrawer;
+  private Runnable arranged = () -> {};
+  private Map<String, Object> beforeInspect;
+  private long revision;
+  private PaneLayout.Sizes saved = PaneLayout.Sizes.defaults();
+
+  StudioDesk(PaneRegistry registry, WorkspaceView owner) {
+    super(new BorderLayout());
+    this.owner = owner;
+    this.registry = registry;
+    layouts = new DeskLayouts(this, owner);
+    operations = new OperationStrip(owner);
+    textures = new WorkspaceTextures(owner);
+    var prefs = owner.workspacePreferences();
+    labels = prefs == null ? new SidebarLabels(true, true) : prefs.sidebarLabels();
+    stopLabels =
+        prefs == null
+            ? () -> {}
+            : prefs.onSidebarLabelsChanged(() -> applyLabels(prefs.sidebarLabels()));
+    var notes = (AnnotationsPanel) registry.find("annotations").component();
+    cells = new CellEditor(owner);
+    owner.elementInspector().cellControls = cells;
+    explore = new Explore(owner);
+    var actions = owner.siteActions();
+    actions.register(
+        SiteAction.of("studio.layouts", "Choose workspace layout", this::chooseLayout)
+            .inMenu("View"));
+    actions.register(
+        SiteAction.of(
+                "studio.source",
+                "Focus on source",
+                () -> {
+                  if (previewOnly) restoreWork();
+                  focusPane("editor");
+                  maximizePane("editor");
+                })
+            .inMenu("View"));
+    layoutButton = command(owner, "studio.layouts", "Layout", "chevron-down");
+    layoutButton.setHorizontalTextPosition(SwingConstants.LEFT);
+    for (boolean saving : new boolean[] {true, false}) {
+      actions.register(
+          SiteAction.of(
+                  saving ? "studio.save-arrangement" : "studio.open-arrangement",
+                  saving ? "Save named layout…" : "Open named layout…",
+                  () -> layouts.choose(saving))
+              .inMenu("View")
+              .availableWhen(
+                  () -> prefs == null ? "This window has no preferences folder." : null));
+    }
+    actions.register(
+        SiteAction.of("studio.inspect", "Inspect beside preview", () -> inspect("inspector"))
+            .inMenu("View"));
+    actions.register(
+        SiteAction.of("studio.review-plan", "Review plan beside preview", () -> inspect("plan"))
+            .inMenu("View"));
+    actions.register(
+        SiteAction.of("studio.restore-work", "Restore work", this::restoreWork)
+            .inMenu("View")
+            .availableWhen(() ->
+                maximized == null && !expanded && !previewOnly && !fullDrawer
+                    ? "The work area is already visible."
+                    : null));
+    restore = command(owner, "studio.restore-work", "Restore work", "go-to");
+    restoreBar = bar(restore);
+    var top = surface(new BorderLayout(), "surface-panel");
+    top.add(restoreBar, BorderLayout.NORTH);
+    editHere = command(owner, "view.editor", "Source", "design-file");
+    previewHere = command(owner, DockActions.focusId("view3d"), "Preview", "axes");
+    surfaces = bar(editHere, previewHere);
+    surfaces.setVisible(false);
+    top.add(surfaces);
+    top.add(operations, BorderLayout.SOUTH);
+    add(top, BorderLayout.NORTH);
+    actions.register(
+        SiteAction.of(
+                "studio.expand-drawer",
+                "Expand output drawer",
+                () -> {
+                  toggleBottom();
+                  arranged.run();
+                })
+            .inMenu("View")
+            .availableWhen(() -> output == null ? "Open Run or Findings first." : null));
+    getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+        .put(KeyStroke.getKeyStroke("ESCAPE"), "studio.restore-work");
+    getActionMap()
+        .put(
+            "studio.restore-work",
+            new AbstractAction() {
+              @Override
+              public boolean isEnabled() {
+                return restoreBar.isVisible();
+              }
+
+              @Override
+              public void actionPerformed(java.awt.event.ActionEvent event) {
+                restoreWork();
+              }
+            });
+    actions.register(
+        SiteAction.of(
+                "view.workspace-labels",
+                "Toggle workspace icon labels",
+                () -> saveLabels(new SidebarLabels(!labels.workspace(), labels.preview())))
+            .inMenu("View"));
+    actions.register(
+        SiteAction.of(
+                "view.preview-labels",
+                "Toggle preview tool labels",
+                () -> saveLabels(new SidebarLabels(labels.workspace(), !labels.preview())))
+            .inMenu("View"));
+    actions.register(
+        SiteAction.of(
+                "studio.close-drawer",
+                "Close output drawer",
+                () -> {
+                  hideDrawer();
+                  focusPane("editor");
+                })
+            .inMenu("View")
+            .availableWhen(() -> output == null ? "The drawer is closed." : null));
+    actions.register(
+        SiteAction.of("studio.explore", "Explore tools and extensions", () -> togglePane("explore"))
+            .inMenu("View"));
+    actions.register(
+        SiteAction.of(
+                "studio.plan-history",
+                "Show plan history",
+                () -> {
+                  showPane("plan");
+                  historic = true;
+                  updatePlans();
+                  DockHost.focusIn(planBook);
+                })
+            .inMenu("View"));
+    actions.register(
+        SiteAction.of(
+            "studio.plan-current",
+            "Show current design",
+            () -> {
+              showPane("plan");
+              historic = false;
+              updatePlans();
+            }));
+    handoff = new NoteHandoff(owner, notes, () -> focusPane("agent"));
+    stopSelection = notes.onNoteSelection(this::scheduleRefresh);
+    registry.register(
+        new PaneSpec(
+            "explore",
+            "Explore",
+            "extension",
+            PaneRegion.LEFT,
+            6,
+            true,
+            false,
+            "studio.explore",
+            explore));
+    history = command(owner, "studio.plan-history", "View history", "receipt");
+    nextStep = command(owner, CommandFlow.PLAN, "Create plan…", "plan-again");
+    int inset = px("space-16");
+    planHome.setBorder(Ui.pad(inset, inset, inset, inset));
+    planHome.add(
+        Ui.stack(
+            px("space-12"),
+            Ui.title("Current design"),
+            reason,
+            Ui.row(0, nextStep),
+            copy("Open history to compare saved plans or check receipts from earlier changes."),
+            Ui.row(0, history)),
+        BorderLayout.NORTH);
+    planBook.add(planHome, "home");
+    var clear = command(owner, "camera.cut-clear", "Show all heights", "close");
+    warning = bar(cut, Box.createHorizontalGlue(), clear);
+    StudioTheme.bg(warning, "warning-bg");
+    var notices = surface(new BorderLayout(), "surface-panel");
+    notices.add(warning, BorderLayout.NORTH);
+    if (owner.demo()) {
+      var coverage =
+          copy("Recorded terrain starts at Z -32. The demo has no world blocks farther north.");
+      coverage.setBorder(Ui.pad(px("space-4"), px("space-8"), px("space-4"), px("space-8")));
+      notices.add(coverage);
+    }
+    preview.add(notices, BorderLayout.NORTH);
+    preview.add(
+        bar(
+            link("view.show-selection", "Frame", "go-to"),
+            link("view.zoom-reset", "Fit", "axes"),
+            Box.createHorizontalGlue(),
+            link("annotations.add-by-click", "Pin note", "annotation")),
+        BorderLayout.SOUTH);
+    owner.view3dPane().onOptionChange(this::updateCut);
+    owner.view3dPane().onModeChange(this::updateCut);
+    updateCut();
+    rail.setLayout(new BoxLayout(rail, BoxLayout.Y_AXIS));
+    int gutter = px("space-4");
+    rail.setBorder(Ui.pad(gutter, gutter, gutter, gutter));
+    add(sidebar(rail), BorderLayout.WEST);
+    add(body);
+    for (var pane : registry.panes()) mount(pane);
+    stopPanes = registry.subscribe(this);
+    stopActions =
+        actions.subscribe(
+            new SiteActions.Listener() {
+              public void added(StudioAction action) {
+                if (action.id().startsWith("extension.")) scheduleRefresh();
+              }
+
+              public void removed(StudioAction action) {
+                if (action.id().startsWith("extension.")) scheduleRefresh();
+              }
+            });
+    stopAvailability = owner.onAvailabilityChanged(this::scheduleRefresh);
+    for (var split : List.of(body, tools, work, pair)) {
+      split.addPropertyChangeListener(
+          JSplitPane.DIVIDER_LOCATION_PROPERTY,
+          event -> {
+            // Swing also moves a divider when it validates a window or installs a new UI.
+            // Only a builder's drag should replace the fitted or restored proportions.
+            if (!placing
+                && split.isShowing()
+                && split.getDividerSize() > 0
+                && EventQueue.getCurrentEvent() instanceof java.awt.event.MouseEvent mouse
+                && mouse.getSource() instanceof javax.swing.plaf.basic.BasicSplitPaneDivider divider
+                && divider.getParent() == split) remember(split);
+          });
+      split.putClientProperty(
+          Splitter.DEFAULT_LOCATION,
+          (Runnable)
+              () -> {
+                var fresh = PaneLayout.Sizes.defaults();
+                saved =
+                    new PaneLayout.Sizes(
+                        split == body ? fresh.left() : saved.left(),
+                        split == tools ? fresh.right() : saved.right(),
+                        split == pair ? fresh.editor() : saved.editor(),
+                        split == work ? fresh.bottom() : saved.bottom());
+                revision++;
+                revalidate();
+              });
+      split.putClientProperty(PaneResize.SAVE, (Runnable) () -> remember(split));
+    }
+    rebuildRail();
+    sync();
+    layouts.reopen();
+    scheduleRefresh();
+  }
+
+  private Command link(String id, String name, String icon) {
+    var button = command(owner, id, name, icon);
+    contextual.add(button);
+    return button;
+  }
+
+  private static JPanel deck() {
+    return surface(new CardLayout(), "surface-panel");
+  }
+
+  private static void select(JPanel deck, String id) {
+    deck.setVisible(id != null);
+    if (id != null) ((CardLayout) deck.getLayout()).show(deck, id);
+  }
+
+  private JPanel deck(PaneSpec pane) {
+    return switch (region(pane)) {
+      case LEFT -> left;
+      case RIGHT -> right;
+      case CENTER -> source;
+      case BOTTOM -> drawer;
+    };
+  }
+
+  private void mount(PaneSpec pane) {
+    var content = pane.component();
+    if (pane.id().equals("view3d")) {
+      preview.add(content);
+      pages.put(pane.id(), preview);
+      sceneDeck.add(preview, pane.id());
+      return;
+    }
+    if (content instanceof ToolWindow window) window.hideTitle();
+    var page = surface(new BorderLayout(), "surface-panel");
+    pages.put(pane.id(), page);
+    if (pane.region() != PaneRegion.CENTER) {
+      var title = Ui.title(Html.literal(pane.title()));
+      title.setIcon(Icons.get(pane.tabIcon()));
+      var head = bar(title, Box.createHorizontalGlue());
+      page.add(head, BorderLayout.NORTH);
+      var actions = (JPanel) head.getComponent(0);
+      switch (pane.id()) {
+        case "run", "findings" -> {
+          var other = registry.find(pane.id().equals("run") ? "findings" : "run");
+          if (other != null)
+            actions.add(command(owner, other.viewAction(), other.title(), other.icon()));
+          if (content instanceof RunPane run) {
+            var controls =
+                ((BorderLayout) run.body().getLayout()).getLayoutComponent(BorderLayout.NORTH);
+            if (controls != null) actions.add(controls);
+          }
+          actions.add(command(owner, "studio.expand-drawer", "Expand", "axes"));
+          actions.add(command(owner, "studio.close-drawer", "Close", "close"));
+        }
+        case "site" -> actions.add(link("file.new-design", "New file", "design-file"));
+        case "inspector" ->
+            actions.add(
+                link(
+                    "view.pin-inspector",
+                    pane.region() == PaneRegion.RIGHT ? "Unpin" : "Pin",
+                    "snap"));
+        case "annotations" ->
+            actions.add(link("annotations.add-by-click", "Pin note", "annotation"));
+        case "agent" -> actions.add(link("view.review", "Review", "proposal"));
+        case "review" -> actions.add(link("view.agent", "Agent", "agent"));
+        case "explore" -> actions.add(link("extensions.manage", "Manage", "settings"));
+        default -> {}
+      }
+    }
+    if (pane.id().equals("plan")) {
+      var savedPlans = surface(new BorderLayout(), "surface-panel");
+      savedPlans.add(
+          bar(
+              command(owner, "studio.plan-current", "Current design", "design-file"),
+              command(owner, "plan.compare", "Compare", "proposal")),
+          BorderLayout.NORTH);
+      savedPlans.add(content);
+      planBook.add(savedPlans, "history");
+      page.add(planBook);
+    } else page.add(content);
+    if (pane.id().equals("annotations")) {
+      page.add(bar(link("studio.discuss-note", "Discuss with agent", "agent")), BorderLayout.SOUTH);
+    }
+    if (pane.id().equals("agent")) page.add(handoff, BorderLayout.SOUTH);
+    if (pane.region() == PaneRegion.RIGHT && pinned == null) pinned = pane.id();
+    deck(pane).add(page, pane.id());
+  }
+
+  private void rebuildRail() {
+    rail.removeAll();
+    nav.clear();
+    for (var id :
+        List.of("site", "inspector", "agent", "annotations", "review", "plan", "explore")) {
+      var pane = registry.find(id);
+      if (pane != null) navItem(pane);
+    }
+    for (var pane : registry.panes()) {
+      if (pane.region() != PaneRegion.BOTTOM
+          && pane.viewAction() != null
+          && !nav.containsKey(pane.id())
+          && !pane.id().equals("editor")
+          && !pane.id().equals("view3d")) navItem(pane);
+    }
+    rail.add(Box.createVerticalGlue());
+    for (var pane : registry.drawerEntries()) navItem(pane);
+    rail.revalidate();
+    rail.repaint();
+  }
+
+  private void navItem(PaneSpec pane) {
+    String title =
+        switch (pane.id()) {
+          case "annotations" -> "Notes";
+          case "plan" -> "Plans";
+          default -> pane.title();
+        };
+    if (pane.viewAction() == null) return;
+    var item = new Command(owner, pane.viewAction(), title, pane.tabIcon(), true);
+    if (!labels.workspace()) item.setText("");
+    item.setToolTipText(pane.tabTooltip());
+    item.beforeDispatch(() -> {
+      if (isFloating(pane.id())) {
+        focusPane(pane.id());
+        return true;
+      }
+      if (pane.id().equals(selectedTaskPane()) || pane.id().equals(selectedDrawerPane())) {
+        closePane(pane.id());
+        focusPane("editor");
+        return true;
+      }
+      return false;
+    });
+    nav.put(pane.id(), item);
+    rail.add(item);
+  }
+
+  @Override
+  public void added(PaneSpec pane) {
+    mount(pane);
+    rebuildRail();
+    sync();
+  }
+
+  @Override
+  public void removed(PaneSpec pane) {
+    unfloat(pane.id());
+    moved.remove(pane.id());
+    closed.remove(pane.id());
+    if (pane.id().equals(maximized)) maximized = null;
+    var page = pages.remove(pane.id());
+    if (page != null) {
+      contextual.removeIf(button -> SwingUtilities.isDescendingFrom(button, page));
+      if (page.getParent() != null) page.getParent().remove(page);
+    }
+    if (pane.id().equals(active)) active = "site";
+    if (pane.id().equals(pinned))
+      pinned =
+          registry.inRegion(PaneRegion.RIGHT).stream().map(PaneSpec::id).findFirst().orElse(null);
+    if (pane.id().equals(output)) {
+      output = null;
+      expanded = false;
+    }
+    if (pane.id().equals(document)) document = "editor";
+    rebuildRail();
+    sync();
+  }
+
+  private void updateCut() {
+    var scene = owner.view3dPane();
+    var level = scene.cutLevel();
+    warning.setVisible(level != null && scene.mode() == ViewMode.SCENE);
+    if (level != null) cut.setText("Hidden above Y " + level);
+  }
+
+  private boolean refreshQueued;
+
+  private void scheduleRefresh() {
+    if (refreshQueued || disposed) return;
+    refreshQueued = true;
+    SwingUtilities.invokeLater(() -> {
+      refreshQueued = false;
+      if (disposed) return;
+      for (var button : contextual) if (button.isShowing()) button.refresh();
+      if (isOpen("explore")) explore.refresh();
+      if (isOpen("agent")) handoff.refresh();
+      if (isOpen("plan")) updatePlans();
+    });
+  }
+
+  private void updatePlans() {
+    String id = owner.newestPlanId();
+    String late = id == null ? "" : owner.planOutOfDateSentence(id);
+    select(planBook, historic ? "history" : "home");
+    if (!historic) {
+      var current = owner.toolbarCommands();
+      String message =
+          !late.isBlank()
+              ? late
+              : owner.demo()
+                  ? "Open a saved plan or receipt from this recorded site."
+                  : current.contains(CommandFlow.NEW_DESIGN)
+                      ? "Add a design before creating a plan."
+                      : current.contains(CommandFlow.FETCH)
+                          ? "Fetch the world to compare it with your design."
+                          : !owner.hasPlanInputs()
+                              ? "Check the design and select a world snapshot and block list before planning."
+                              : current.contains(CommandFlow.APPLY)
+                                      || current.contains(CommandFlow.RENDER)
+                                  ? "A saved plan is available. Review its changes and destination before applying."
+                                  : "Create a plan to compare the design with the saved world before applying changes.";
+      if (!message.equals(reason.getText())) reason.setText(message);
+      history.setText(
+          owner.hasPlanInputs()
+                  && (current.contains(CommandFlow.APPLY) || current.contains(CommandFlow.RENDER))
+              ? "Review saved plans"
+              : "View history");
+      nextStep.setVisible(current.contains(CommandFlow.PLAN));
+      nextStep.refresh();
+    }
+  }
+
+  private PaneRegion region(PaneSpec spec) {
+    return moved.getOrDefault(spec.id(), spec.region());
+  }
+
+  private boolean visibleTask() {
+    return active != null && (!automatic || getWidth() <= 0 || getWidth() >= WorkspaceFit.ROOMY);
+  }
+
+  private void sync() {
+    visibility();
+    revalidate();
+    repaint();
+    scheduleRefresh();
+  }
+
+  private boolean allowed(String id) {
+    return id != null && (maximized == null || id.equals(maximized));
+  }
+
+  private void visibility() {
+    boolean focused = maximized != null;
+    boolean bottom = allowed(output);
+    boolean zoom = bottom && (expanded || fullDrawer || focused);
+    boolean doc = allowed(document) && !zoom && (!previewOnly || focused || !previewOpen);
+    boolean scene = previewOpen && allowed("view3d") && !zoom && preview.getParent() == sceneDeck;
+    boolean single =
+        scene
+            && doc
+            && pair.getWidth() > 0
+            && pair.getWidth()
+                < px("dock-editor-min-width")
+                    + px("layout-preview-compact-min-width")
+                    + px("pane-gap");
+    surfaces.setVisible(single);
+    if (single) {
+      editHere.setSelected(!"view3d".equals(lastSurface));
+      previewHere.setSelected("view3d".equals(lastSurface));
+      if ("view3d".equals(lastSurface)) doc = false;
+      else scene = false;
+    }
+    select(left, visibleTask() && allowed(active) ? active : null);
+    select(right, allowed(pinned) ? pinned : null);
+    select(drawer, bottom ? output : null);
+    select(source, doc ? document : null);
+    select(sceneDeck, scene ? "view3d" : null);
+    pair.setVisible(doc || scene);
+    work.setVisible(pair.isVisible() || bottom);
+    tools.setVisible(work.isVisible() || right.isVisible());
+    for (var entry : nav.entrySet()) entry.getValue().setSelected(isOpen(entry.getKey()));
+    restoreBar.setVisible(focused || previewOnly || zoom);
+    String title = focused ? "Restore pane" : previewOnly ? "Return to editing" : "Restore work";
+    if (!title.equals(restore.getText())) {
+      restore.setText(title);
+      restore.getAccessibleContext().setAccessibleName(title);
+      restore.setToolTipText(title);
+    }
+  }
+
+  @Override
+  public void showPane(String id) {
+    var pane = registry.find(id);
+    if (pane == null) return;
+    revision++;
+    closed.remove(id);
+    var window = floating.get(id);
+    if (window != null) {
+      window.toFront();
+      return;
+    }
+    if (!id.equals(maximized)) maximized = null;
+    switch (region(pane)) {
+      case LEFT -> {
+        automatic = false;
+        active = id;
+      }
+      case RIGHT -> pinned = id;
+      case BOTTOM -> output = id;
+      case CENTER -> {
+        expanded = false;
+        lastSurface = id;
+        if (id.equals("view3d")) previewOpen = true;
+        else {
+          document = id;
+          previewOnly = false;
+        }
+      }
+    }
+    if (id.equals("plan")) {
+      historic = true;
+      updatePlans();
+    }
+    if (id.equals("explore")) explore.refresh();
+    sync();
+  }
+
+  @Override
+  public void togglePane(String id) {
+    if (isFloating(id) || id.equals(pinned)) {
+      focusPane(id);
+      return;
+    }
+    if (id.equals(selectedTaskPane())
+        || id.equals(selectedDrawerPane())
+        || id.equals("view3d") && id.equals(focusedPane())) {
+      closePane(id);
+      focusPane("editor");
+    } else if (id.equals("plan")) {
+      showPane(id);
+      historic = false;
+      updatePlans();
+      DockHost.focusIn(planHome);
+    } else focusPane(id);
+  }
+
+  private void clearSlot(String id) {
+    if (id.equals(maximized)) maximized = null;
+    if (id.equals(active)) {
+      active = null;
+      automatic = false;
+    }
+    if (id.equals(output)) {
+      output = null;
+      expanded = false;
+    }
+    if (id.equals(pinned)) pinned = null;
+    if (id.equals(document)) document = "editor";
+    if (id.equals("view3d")) {
+      previewOpen = false;
+      previewOnly = false;
+    }
+  }
+
+  @Override
+  public void closePane(String id) {
+    var spec = registry.find(id);
+    if (spec == null || !spec.closable()) return;
+    revision++;
+    clearSlot(id);
+    unfloat(id);
+    closed.remove(id);
+    closed.addFirst(id);
+    sync();
+  }
+
+  @Override
+  public void focusPane(String id) {
+    var pane = registry.find(id);
+    if (pane == null) return;
+    showPane(id);
+    if (id.equals("editor")
+        && (owner.editorPanel().selectedEditor() != null || owner.editorPanel().comparing()))
+      owner.editorPanel().focusText();
+    else if (id.equals("explore")) explore.focusSearch();
+    else DockHost.focusIn(pane.component());
+  }
+
+  @Override
+  public String focusedPane() {
+    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getPermanentFocusOwner();
+    if (focus != null) {
+      var window = SwingUtilities.getWindowAncestor(focus);
+      for (var entry : floating.entrySet())
+        if (window == entry.getValue()) return lastFocus = entry.getKey();
+      for (var pane : registry.panes()) {
+        if (SwingUtilities.isDescendingFrom(focus, pages.getOrDefault(pane.id(), pane.component())))
+          return lastFocus = pane.id();
+      }
+    }
+    return lastFocus != null && isOpen(lastFocus) ? lastFocus : null;
+  }
+
+  @Override
+  public boolean isOpen(String id) {
+    if (isFloating(id)) return true;
+    if (!allowed(id)) return false;
+    return id.equals(active) && left.isVisible()
+        || id.equals(pinned) && right.isVisible()
+        || id.equals(output) && drawer.isVisible()
+        || id.equals(document) && source.isVisible()
+        || id.equals("view3d") && sceneDeck.isVisible();
+  }
+
+  @Override
+  public String selectedTaskPane() {
+    return left.isVisible() ? active : null;
+  }
+
+  @Override
+  public String selectedDrawerPane() {
+    return drawer.isVisible() ? output : null;
+  }
+
+  @Override
+  public void hideTaskSlot() {
+    if (active != null) closePane(active);
+  }
+
+  @Override
+  public void hideDrawer() {
+    if (output != null) closePane(output);
+  }
+
+  @Override
+  public String arrangeUnavailable() {
+    return null;
+  }
+
+  @Override
+  public boolean isFloating(String id) {
+    return floating.containsKey(id);
+  }
+
+  @Override
+  public List<String> closedPanes() {
+    return List.copyOf(closed);
+  }
+
+  @Override
+  public String maximizedPane() {
+    return maximized;
+  }
+
+  @Override
+  public void onArrangementChanged(Runnable callback) {
+    arranged = callback;
+  }
+
+  @Override
+  public void maximizePane(String id) {
+    if (!isOpen(id) || isFloating(id)) return;
+    revision++;
+    maximized = id;
+    sync();
+  }
+
+  @Override
+  public void restorePane(String id) {
+    if (id.equals(maximized)) {
+      revision++;
+      maximized = null;
+      sync();
+    }
+  }
+
+  private void restoreWork() {
+    if (maximized != null) restorePane(maximized);
+    else if (previewOnly) {
+      previewOnly = false;
+      if (beforeInspect != null) {
+        var snapshot = beforeInspect;
+        beforeInspect = null;
+        applySnapshot(snapshot, false);
+      }
+    } else if (output != null) {
+      expanded = false;
+      if (fullDrawer) hideDrawer();
+    }
+    sync();
+    arranged.run();
+  }
+
+  private void inspect(String id) {
+    if (!previewOnly) beforeInspect = snapshot(false);
+    if (isFloating(id) || region(registry.find(id)) == PaneRegion.CENTER) dockPane(id);
+    if (isFloating("view3d") || region(registry.find("view3d")) != PaneRegion.CENTER)
+      dockPane("view3d");
+    showPane(id);
+    if (id.equals("inspector") && id.equals(pinned)) {
+      active = null;
+      automatic = false;
+    } else if (!id.equals(pinned)) pinned = null;
+    output = null;
+    expanded = false;
+    showPane("view3d");
+    previewOnly = true;
+    sync();
+    DockHost.focusIn(registry.find(id).component());
+  }
+
+  private JPanel home(PaneSpec spec) {
+    if (spec.id().equals("view3d") && region(spec) == PaneRegion.CENTER) return sceneDeck;
+    return deck(spec);
+  }
+
+  private void placePage(PaneSpec spec, PaneRegion region) {
+    var id = spec.id();
+    if (spec.region() == region) moved.remove(id);
+    else moved.put(id, region);
+    var page = pages.get(id);
+    if (page.getParent() != home(spec)) home(spec).add(page, id);
+  }
+
+  @Override
+  public void movePane(String id, PaneRegion target) {
+    var pane = registry.find(id);
+    if (pane == null || !pane.closable()) return;
+    clearSlot(id);
+    unfloat(id);
+    placePage(pane, target);
+    focusPane(id);
+  }
+
+  private void unfloat(String id) {
+    var dialog = floating.remove(id);
+    if (dialog == null) return;
+    var spec = registry.find(id);
+    if (spec != null) home(spec).add(pages.get(id), id);
+    dialog.dispose();
+  }
+
+  @Override
+  public void floatPane(String id) {
+    var pane = registry.find(id);
+    if (pane == null || !pane.floatable() || isFloating(id) || GraphicsEnvironment.isHeadless())
+      return;
+    revision++;
+    var dialog =
+        DialogScaffold.floatingPane(
+            this,
+            pane.title(),
+            () -> {
+              dockPane(id);
+              arranged.run();
+            });
+    var page = pages.get(id);
+    var size = page.getSize();
+    clearSlot(id);
+    closed.remove(id);
+    floating.put(id, dialog);
+    dialog.add(page);
+    dialog.add(bar(command(owner, DockActions.DOCK, "Dock pane", "snap")), BorderLayout.SOUTH);
+    dialog.setSize(
+        Math.max(px("dock-properties-width"), size.width),
+        Math.max(px("layout-preview-min-height"), size.height));
+    dialog.setLocationRelativeTo(this);
+    sync();
+    dialog.setVisible(true);
+    DockHost.focusIn(pane.component());
+  }
+
+  @Override
+  public void dockPane(String id) {
+    var spec = registry.find(id);
+    if (spec != null) movePane(id, spec.region());
+  }
+
+  @Override
+  public LayoutStore arrangementStore(LayoutStore store) {
+    return layouts.file("saved");
+  }
+
+  @Override
+  public LayoutStore.Layout captureLayout() {
+    return DeskLayouts.encode(snapshot(false));
+  }
+
+  @Override
+  public void applyLayout(LayoutStore.Layout layout) throws java.io.IOException {
+    applySnapshot(DeskLayouts.decode(layout), false);
+  }
+
+  long revision() {
+    return revision;
+  }
+
+  Map<String, Object> snapshot(boolean includeView) {
+    var fields = new LinkedHashMap<String, Object>();
+    fields.put("active", active);
+    fields.put("automatic", automatic);
+    fields.put("output", output);
+    fields.put("pinned", pinned);
+    fields.put("source", document);
+    fields.put("preview", previewOpen);
+    fields.put("last", lastSurface);
+    fields.put("history", historic);
+    fields.put("left", saved.left());
+    fields.put("right", saved.right());
+    if (!Double.isNaN(saved.editor())) fields.put("editor", saved.editor());
+    fields.put("drawer", saved.bottom());
+    var locations = new TreeMap<String, String>();
+    moved.forEach((id, target) -> locations.put(id, target.name()));
+    fields.put("locations", locations);
+    fields.put("floating", List.copyOf(floating.keySet()));
+    if (includeView) fields.put("scene", owner.layoutView());
+    return fields;
+  }
+
+  private String available(Object value, PaneRegion target, String fallback) {
+    if (value instanceof String id) {
+      var spec = registry.find(id);
+      if (spec != null && region(spec) == target && !id.equals("view3d")) return id;
+      if (id.equals("view3d")
+          && target != PaneRegion.CENTER
+          && spec != null
+          && region(spec) == target) return id;
+      return fallback;
+    }
+    return null;
+  }
+
+  private static int size(Object value, int fallback) {
+    return value instanceof Number n && n.longValue() > 0 && n.longValue() <= 10000
+        ? n.intValue()
+        : fallback;
+  }
+
+  private static double fraction(Object value, double fallback) {
+    return value instanceof Number n && n.doubleValue() > 0 && n.doubleValue() < 1
+        ? n.doubleValue()
+        : fallback;
+  }
+
+  void applySnapshot(Map<String, Object> fields, boolean reopening) {
+    revision++;
+    resetLayout();
+    if (fields.get("locations") instanceof Map<?, ?> locations)
+      for (var pane : registry.panes())
+        if (pane.closable() && locations.get(pane.id()) instanceof String name) {
+          try {
+            placePage(pane, PaneRegion.valueOf(name));
+          } catch (IllegalArgumentException ignored) {
+            /* A removed region leaves this pane in its default position. */
+          }
+        }
+    automatic = Boolean.TRUE.equals(fields.get("automatic"));
+    active = available(fields.get("active"), PaneRegion.LEFT, "site");
+    pinned = available(fields.get("pinned"), PaneRegion.RIGHT, pinned);
+    output = available(fields.get("output"), PaneRegion.BOTTOM, null);
+    document =
+        Objects.requireNonNullElse(
+            available(fields.get("source"), PaneRegion.CENTER, "editor"), "editor");
+    previewOpen = !Boolean.FALSE.equals(fields.get("preview"));
+    lastSurface = "view3d".equals(fields.get("last")) ? "view3d" : "editor";
+    historic = Boolean.TRUE.equals(fields.get("history"));
+    saved =
+        new PaneLayout.Sizes(
+            size(fields.get("left"), saved.left()),
+            size(fields.get("right"), saved.right()),
+            fraction(fields.get("editor"), Double.NaN),
+            fraction(fields.get("drawer"), saved.bottom()));
+    if (fields.get("scene") instanceof Map<?, ?> scene)
+      owner.applyLayoutView(org.assemblyengine.studio.json.Json.object(scene));
+    if (fields.get("floating") instanceof List<?> detached)
+      for (var value : detached)
+        if (value instanceof String id && registry.find(id) != null) {
+          if (!reopening && isShowing()) floatPane(id);
+          else showPane(id);
+        }
+    sync();
+    arranged.run();
+  }
+
+  @Override
+  public void operationChanged(OperationFollowThrough.State state) {
+    operations.update(state);
+  }
+
+  private void chooseLayout() {
+    var menu = new JPopupMenu();
+    var commands = new LinkedHashMap<String, String>();
+    commands.put("studio.source", "Source");
+    commands.put("studio.inspect", "Inspect");
+    commands.put("studio.review-plan", "Review plan");
+    commands.put("studio.restore-work", "Return to work");
+    commands.put("studio.save-arrangement", "Save named layout…");
+    commands.put("studio.open-arrangement", "Open named layout…");
+    commands.put("window.reset-layout", "Reset layout");
+    for (var entry : commands.entrySet()) {
+      if (entry.getKey().equals("studio.save-arrangement")) menu.addSeparator();
+      var item = new JMenuItem(entry.getValue());
+      String id = entry.getKey();
+      String reason = owner.unavailableReason(id);
+      item.setEnabled(reason == null);
+      item.setToolTipText(reason);
+      item.addActionListener(
+          event -> org.assemblyengine.studio.actions.MenuBars.dispatch(owner, id));
+      menu.add(item);
+    }
+    if (layoutButton.isShowing()) menu.show(layoutButton, 0, layoutButton.getHeight());
+  }
+
+  @Override
+  public void configureToolbar(WorkspaceToolbar toolbar) {
+    toolbar.add(layoutButton, toolbar.getComponentCount() - 2);
+    toolbar.previewLabels(labels.preview());
+    toolbar.focusCurrentDesign(id ->
+        !id.equals(CommandFlow.APPLY) && !id.equals(CommandFlow.RENDER) || owner.hasPlanInputs());
+  }
+
+  @Override
+  public JComponent previewTools(WorkspaceToolbar toolbar) {
+    return sidebar(toolbar.previewTools());
+  }
+
+  @Override
+  public boolean sidebarSelected(String id) {
+    return id.equals("view.workspace-labels") ? labels.workspace() : labels.preview();
+  }
+
+  private void saveLabels(SidebarLabels next) {
+    applyLabels(next);
+    var prefs = owner.workspacePreferences();
+    if (prefs != null)
+      prefs
+          .setSidebarLabels(next)
+          .whenCompleteAsync(
+              (ignored, error) -> {
+                if (!disposed && error != null)
+                  owner.status("Studio could not save the sidebar labels.");
+              },
+              SwingUtilities::invokeLater);
+  }
+
+  private void applyLabels(SidebarLabels next) {
+    if (disposed || next.equals(labels)) return;
+    labels = next;
+    for (var button : nav.values())
+      button.setText(
+          next.workspace() ? Html.literal(button.getAccessibleContext().getAccessibleName()) : "");
+    rail.invalidate();
+    rail.revalidate();
+    owner.workspaceToolbar().previewLabels(next.preview());
+    revalidate();
+    repaint();
+  }
+
+  @Override
+  public void toggleLeft() {
+    if (selectedTaskPane() == null) showPane("site");
+    else hideTaskSlot();
+    sync();
+  }
+
+  @Override
+  public boolean toggleBottom() {
+    if (output == null) showPane("run");
+    if (fullDrawer) {
+      hideDrawer();
+      return false;
+    }
+    expanded = !expanded;
+    sync();
+    return expanded || fullDrawer;
+  }
+
+  @Override
+  public boolean bottomExpanded() {
+    return expanded || fullDrawer;
+  }
+
+  @Override
+  public void revealPreview() {
+    showPane("view3d");
+  }
+
+  @Override
+  public void resetLayout() {
+    saved = PaneLayout.Sizes.defaults();
+    active = "site";
+    output = null;
+    expanded = false;
+    document = "editor";
+    revision++;
+    automatic = true;
+    maximized = null;
+    lastSurface = "editor";
+    previewOnly = false;
+    beforeInspect = null;
+    closed.clear();
+    for (var id : List.copyOf(floating.keySet())) unfloat(id);
+    for (var pane : registry.panes()) placePage(pane, pane.region());
+    pinned = registry.find("inspector").region() == PaneRegion.RIGHT ? "inspector" : null;
+    previewOpen = true;
+    sync();
+  }
+
+  @Override
+  public JComponent component() {
+    return this;
+  }
+
+  @Override
+  public void dispose() {
+    if (disposed) return;
+    disposed = true;
+    layouts.close();
+    for (var dialog : floating.values()) dialog.dispose();
+    floating.clear();
+    stopPanes.run();
+    stopActions.run();
+    stopAvailability.run();
+    stopSelection.run();
+    stopLabels.run();
+    textures.dispose();
+    cells.dispose();
+  }
+
+  @Override
+  public PaneLayout.Sizes sizes() {
+    return saved;
+  }
+
+  @Override
+  public void sizes(PaneLayout.Sizes sizes) {
+    saved = sizes;
+    revalidate();
+  }
+
+  private void remember(Splitter split) {
+    int extent =
+        (split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
+                ? split.getWidth()
+                : split.getHeight())
+            - split.getDividerSize();
+    int value = split.getDividerLocation();
+    if (value <= 0 || value >= extent) return;
+    revision++;
+    double share = (double) value / extent;
+    saved =
+        new PaneLayout.Sizes(
+            split == body ? value : saved.left(),
+            split == tools ? extent - value : saved.right(),
+            split == pair ? share : saved.editor(),
+            split == work ? 1 - share : saved.bottom());
+  }
+
+  private void place(Splitter split, int distance) {
+    var first = split.getLeftComponent();
+    var second = split.getRightComponent();
+    boolean both = first.isVisible() && second.isVisible();
+    int gap = both ? px("pane-gap") : 0;
+    if (split.getDividerSize() != gap) split.setDividerSize(gap);
+    if (both && split.getDividerLocation() != distance) split.setDividerLocation(distance);
+    split.doLayout();
+  }
+
+  @Override
+  public void doLayout() {
+    placing = true;
+    try {
+      super.doLayout();
+      int gap = px("pane-gap");
+      int window = getWidth();
+      int clientHeight = owner.getHeight();
+      int requested = saved.left();
+      if (requested == PaneLayout.Sizes.defaults().left()) {
+        requested =
+            "plan".equals(active)
+                ? px("layout-plan-width")
+                : "site".equals(active)
+                    ? PaneLayout.defaultNavigationWidth(window)
+                    : px("layout-task-width");
+      }
+      int task =
+          Math.min(
+              body.getWidth() / 2,
+              Math.max(active == null ? 0 : PaneLayout.taskMinimum(active), requested));
+      int room = body.getWidth() - (visibleTask() && allowed(active) ? task + gap : 0);
+      int rightWidth = Math.min(room / 2, Math.max(px("dock-properties-min-width"), saved.right()));
+
+      int height = body.getHeight();
+      int minDrawer = px("drawer-min-height");
+      int maxDrawer = WorkspaceFit.drawerCap(height);
+      fullDrawer = output != null && maxDrawer < minDrawer && height > 0;
+      int desired =
+          saved.bottom() == PaneLayout.BOTTOM_SHARE
+              ? WorkspaceFit.drawer(clientHeight)
+              : (int) Math.round((height - gap) * saved.bottom());
+      int drawerHeight = Math.clamp(desired, minDrawer, Math.max(minDrawer, maxDrawer));
+      visibility();
+      place(body, task);
+      place(tools, tools.getWidth() - rightWidth - gap);
+      place(work, height - gap - drawerHeight);
+      visibility();
+      int extent = pair.getWidth() - gap;
+      double fraction =
+          Double.isNaN(saved.editor())
+              ? (owner.editorPanel().comparing()
+                  ? 0.53
+                  : PaneLayout.freshEditorShare(extent, window))
+              : saved.editor();
+      int editor = (int) Math.round(extent * fraction);
+      place(
+          pair,
+          Math.clamp(
+              editor,
+              px("dock-editor-min-width"),
+              Math.max(
+                  px("dock-editor-min-width"), extent - px("layout-preview-compact-min-width"))));
+    } finally {
+      placing = false;
+    }
+  }
+}

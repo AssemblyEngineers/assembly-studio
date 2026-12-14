@@ -1,0 +1,1034 @@
+package org.assemblyengine.studio;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.Window;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.Timer;
+import java.util.TimerTask;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import javax.swing.JComponent;
+import javax.swing.JFrame;
+import javax.swing.LayoutFocusTraversalPolicy;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.AppWindows;
+import org.assemblyengine.studio.actions.CommandPalette;
+import org.assemblyengine.studio.actions.HelpDialogs;
+import org.assemblyengine.studio.actions.KeyBindings;
+import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.SettingsDialog;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lifecycle.QuitCoordinator;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.settings.StudioPreferences.RecentSite;
+import org.assemblyengine.studio.shell.WelcomePanel;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.AppIcon;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.FilePickers;
+import org.assemblyengine.studio.ui.Messages;
+import org.assemblyengine.studio.ui.ProblemDetails;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.workspace.LocalCommandRuns;
+import org.assemblyengine.studio.workspace.PlanBrowser;
+import org.assemblyengine.studio.workspace.SessionOperations;
+import org.assemblyengine.studio.workspace.SiteMemory;
+import org.assemblyengine.studio.workspace.StartFromServer;
+import org.assemblyengine.studio.workspace.WorkspaceEngine;
+import org.assemblyengine.studio.workspace.WorkspaceFrame;
+import org.assemblyengine.studio.workspace.WorkspaceView;
+
+/// Builds the welcome and workspace screens.
+///
+/// Each screen is a panel first, so the screenshot tests can paint it without a window, and the app
+/// puts it in a frame with its menu bar.
+public final class Screens {
+  private static final long EXIT_TIMEOUT_MILLIS = 2_000;
+  private static final int WELCOME_WIDTH = 1440;
+  private static final int WELCOME_HEIGHT = 900;
+  private static final Object WORKSPACE_SITE = new Object();
+  private static final int WELCOME_MINIMUM_WIDTH = 960;
+  private static final int WELCOME_MINIMUM_HEIGHT = 640;
+
+  private final Path root;
+  private final StudioPreferences preferences;
+  private final QuitCoordinator quit;
+  private final org.assemblyengine.studio.cli.SiteCommandOwnership ownership =
+      new org.assemblyengine.studio.cli.SiteCommandOwnership();
+  private final MutationRuns mutationRuns = new MutationRuns(ownership);
+  private final LocalCommandRuns localCommandRuns = new LocalCommandRuns(ownership);
+  private final SessionOperations operations = new SessionOperations();
+  private final Runnable exit;
+  private final Runnable hardExit;
+  private final java.util.Set<Runnable> opening = new java.util.LinkedHashSet<>();
+  private final java.util.Map<WorkspaceFrame, RecentSite> openSites =
+      new java.util.LinkedHashMap<>();
+  private final ReopenAfterQuit reopenAfterQuit;
+  private boolean starting;
+  private StartupActivation startupActivation;
+  private JFrame welcomeFrame;
+  private final WelcomeReturn welcomeReturn;
+  private final ExecutorService preferenceWrites;
+  private PreferenceWrite latestRecentWrite;
+  private PreferenceWrite latestThemeWrite;
+
+  /// @param root the repository root, which holds the `demo` folder the screens read
+  public Screens(Path root) {
+    this(root, null);
+  }
+
+  public Screens(Path root, StudioPreferences preferences) {
+    this(root, preferences, () -> System.exit(0), Screens::haltProcess);
+  }
+
+  /// @param exit ends the process once a quit requested from inside Studio has closed everything
+  Screens(Path root, StudioPreferences preferences, Runnable exit) {
+    this(root, preferences, exit, null);
+  }
+
+  private Screens(Path root, StudioPreferences preferences, Runnable exit, Runnable hardExit) {
+    this(
+        root,
+        preferences,
+        exit,
+        new QuitCoordinator(),
+        Executors.newSingleThreadExecutor(
+            Thread.ofVirtual().name("studio-preferences-", 0).factory()),
+        hardExit);
+  }
+
+  Screens(
+      Path root,
+      StudioPreferences preferences,
+      Runnable exit,
+      QuitCoordinator quit,
+      ExecutorService preferenceWrites) {
+    this(root, preferences, exit, quit, preferenceWrites, null);
+  }
+
+  Screens(
+      Path root,
+      StudioPreferences preferences,
+      Runnable exit,
+      QuitCoordinator quit,
+      ExecutorService preferenceWrites,
+      Runnable hardExit) {
+    this(root, preferences, exit, quit, preferenceWrites, hardExit, ReopenAfterQuit.forDesktop());
+  }
+
+  Screens(
+      Path root,
+      StudioPreferences preferences,
+      Runnable exit,
+      QuitCoordinator quit,
+      ExecutorService preferenceWrites,
+      Runnable hardExit,
+      ReopenAfterQuit reopenAfterQuit) {
+    this.root = root;
+    this.preferences = preferences;
+    this.exit = exit;
+    this.hardExit = hardExit;
+    this.quit = quit;
+    this.preferenceWrites = preferenceWrites;
+    this.reopenAfterQuit = reopenAfterQuit;
+    welcomeReturn =
+        new WelcomeReturn(
+            () -> java.util.Arrays.stream(Window.getWindows()).anyMatch(Window::isShowing),
+            () -> starting,
+            reopenAfterQuit,
+            this::showWelcome);
+    registerOperationQuitGuard(quit, operations);
+  }
+
+  static void registerOperationQuitGuard(QuitCoordinator quit, SessionOperations operations) {
+    quit.register(done ->
+        done.accept(new QuitCoordinator.PreparedClose(() -> !operations.pending(), () -> {})));
+  }
+
+  /// Makes the Window menu's welcome item and a click on the Dock icon bring the welcome window
+  /// back, and shows it again whenever the last window closes.
+  public void installWelcomeReturn() {
+    AppWindows.onWelcome(this::showWelcome);
+    welcomeReturn.installDockClick();
+  }
+
+  void showStartupSites() {
+    starting = true;
+    startupActivation =
+        new StartupActivation(
+            () ->
+                java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow()
+                    != null,
+            () ->
+                !reopenAfterQuit.quitting()
+                    && openSites.keySet().stream().anyMatch(Window::isShowing),
+            Screens::requestForeground);
+    launchSavedSites(
+            preferences,
+            this::showWelcome,
+            site -> openWorkspace(new SiteSelection(site.path(), site.demo(), null), null))
+        .whenComplete((ignored, failure) ->
+            SwingUtilities.invokeLater(() -> {
+              starting = false;
+              startupActivation.launched();
+            }));
+  }
+
+  private static void requestForeground() {
+    if (!java.awt.Desktop.isDesktopSupported()) return;
+    var desktop = java.awt.Desktop.getDesktop();
+    if (desktop.isSupported(java.awt.Desktop.Action.APP_REQUEST_FOREGROUND))
+      desktop.requestForeground(false);
+  }
+
+  static final class StartupActivation {
+    private final BooleanSupplier focused;
+    private final BooleanSupplier showing;
+    private final Runnable foreground;
+    private int pending;
+    private boolean launched;
+    private boolean opened;
+    private boolean settled;
+
+    StartupActivation(BooleanSupplier focused, BooleanSupplier showing, Runnable foreground) {
+      this.focused = focused;
+      this.showing = showing;
+      this.foreground = foreground;
+    }
+
+    void starting() {
+      pending++;
+    }
+
+    void opened() {
+      opened = true;
+    }
+
+    void finished() {
+      pending--;
+      settle();
+    }
+
+    void launched() {
+      launched = true;
+      settle();
+    }
+
+    private void settle() {
+      if (settled || !launched || pending != 0) return;
+      settled = true;
+      if (opened && showing.getAsBoolean() && !focused.getAsBoolean()) foreground.run();
+    }
+  }
+
+  static CompletableFuture<Void> launchSavedSites(
+      StudioPreferences preferences, Runnable welcome, Consumer<RecentSite> open) {
+    return preferences
+        .loaded()
+        .thenCompose(ignored -> {
+          var sites = preferences.startupSites();
+          return CompletableFuture.supplyAsync(
+                  () -> sites.stream().anyMatch(site -> java.nio.file.Files.notExists(site.path())))
+              .completeOnTimeout(true, 2, java.util.concurrent.TimeUnit.SECONDS)
+              .exceptionally(failure -> true)
+              .thenApply(missing -> missing ? List.<RecentSite>of() : sites);
+        })
+        .thenAcceptAsync(
+            sites -> {
+              if (sites.isEmpty()) welcome.run();
+              else sites.forEach(open);
+              StudioDiagnostics.stage("first-window-shown");
+            },
+            SwingUtilities::invokeLater);
+  }
+
+  /// The welcome window: the one that is open, brought forward, or a new one.
+  void showWelcome() {
+    if (reopenAfterQuit.quitting()) return;
+    if (welcomeFrame != null && welcomeFrame.isDisplayable()) {
+      raise(welcomeFrame);
+      return;
+    }
+    welcome().setVisible(true);
+  }
+
+  private static void raise(JFrame frame) {
+    int state = frame.getExtendedState();
+    if ((state & java.awt.Frame.ICONIFIED) != 0)
+      frame.setExtendedState(state & ~java.awt.Frame.ICONIFIED);
+    frame.toFront();
+    frame.requestFocus();
+  }
+
+  public void installNativeQuitHandler() {
+    QuitCoordinator.installNativeHandler(this::requestQuit);
+  }
+
+  /// The quit from Studio's own menu and keys. The system's quit ends the process itself once the
+  /// handler agrees, so this one must too: leaving it to the runtime to notice that the last window
+  /// has closed lets any stray Swing timer keep Studio running with no window.
+  void requestQuit() {
+    requestQuit(exit, () -> {});
+  }
+
+  private void requestQuit(Runnable completed, Runnable cancelled) {
+    if (reopenAfterQuit.quitting()) {
+      cancelled.run();
+      return;
+    }
+    List.copyOf(opening).forEach(Runnable::run);
+    if (operations.pending()) {
+      Messages.problem(
+          null,
+          "Quit Studio",
+          "Site and file operations are still running.\nWait for them to finish before quitting.");
+      cancelled.run();
+      return;
+    }
+    if (!localCommandRuns.prepareQuit()) {
+      showCommandQuitProblem();
+      cancelled.run();
+      return;
+    }
+    reopenAfterQuit.beginQuit();
+    var sitesAtQuit =
+        openSites.entrySet().stream()
+            .filter(entry -> entry.getKey().isDisplayable())
+            .map(java.util.Map.Entry::getValue)
+            .distinct()
+            .toList();
+    quit.requestQuit(
+        () -> finishQuit(completed),
+        () -> {
+          localCommandRuns.resumeAfterQuit();
+          boolean reopen = reopenAfterQuit.cancelQuit();
+          cancelled.run();
+          if (reopen) welcomeReturn.showIfNoWindow();
+        },
+        () -> {
+          if (preferences != null) preferences.rememberOpenSites(sitesAtQuit);
+          // Settings and native choosers do not participate in unsaved-work approval.
+          for (var window : Window.getWindows()) {
+            if (window.isDisplayable()) window.dispose();
+          }
+        },
+        done -> {
+          var preferencesSaved = pendingPreferences();
+          preferenceWrites.shutdown();
+          WorkspaceFrame.closeWrites(preferencesSaved).finishQuit(done);
+        },
+        hardExit == null ? null : this::forceQuit);
+  }
+
+  private void finishQuit(Runnable completed) {
+    reopenAfterQuit.exiting();
+    if (hardExit == null) completed.run();
+    else exitProcess(completed, this::forceQuit);
+  }
+
+  private void forceQuit() {
+    reopenAfterQuit.exiting();
+    hardExit.run();
+  }
+
+  private void showCommandQuitProblem() {
+    var owner =
+        java.util.Arrays.stream(java.awt.Window.getWindows())
+            .filter(WorkspaceFrame.class::isInstance)
+            .map(WorkspaceFrame.class::cast)
+            .filter(frame ->
+                frame.isShowing()
+                    && frame.getRootPane().getClientProperty(WORKSPACE_SITE) instanceof Path site
+                    && ownership.blocked(site))
+            .findFirst()
+            .orElse(null);
+    var problem =
+        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
+            .heading("A command is preparing or may still be running.")
+            .intro(
+                "Check the command and stop it if it is running before quitting. If Studio cannot stop it, stop the process and its children. The output does not prove what changed in the world.");
+    if (owner != null && owner.getContentPane() instanceof WorkspaceView view) {
+      var run = problem.primary("Open run");
+      run.putClientProperty("studio.actionId", "view.runs");
+      run.setName("quitOpenRun");
+      run.addActionListener(event -> {
+        problem.dismiss();
+        owner.toFront();
+        MenuBars.dispatch(view, "view.runs");
+      });
+    }
+    problem.showModal(owner, "Quit Studio");
+  }
+
+  private CompletableFuture<Void> pendingPreferences() {
+    var screenWrites = CompletableFuture.runAsync(() -> {}, preferenceWrites);
+    return preferences == null
+        ? screenWrites
+        : screenWrites.thenCompose(ignored -> preferences.flushWrites());
+  }
+
+  static void exitProcess() {
+    exitProcess(() -> System.exit(0), Screens::haltProcess);
+  }
+
+  static void exitProcess(Runnable completed, Runnable hardExit) {
+    // Native performQuit can call System.exit too. Keep the EDT available for a late reopen.
+    Thread.ofPlatform()
+        .name("studio-process-exit")
+        .start(() -> completeProcessExit(completed, hardExit));
+  }
+
+  private static void completeProcessExit(Runnable completed, Runnable hardExit) {
+    // A foreign JVM shutdown hook can block even after Studio has disposed its own windows.
+    var timer = new Timer("studio-final-exit", true);
+    timer.schedule(
+        new TimerTask() {
+          @Override
+          public void run() {
+            Thread.ofVirtual()
+                .start(() ->
+                    System.err.println(
+                        "WARNING: Confirmed process exit exceeded its deadline; halting Studio"));
+            hardExit.run();
+          }
+        },
+        EXIT_TIMEOUT_MILLIS);
+    try {
+      // AppKit posts reopen callbacks to the EDT. In particular, one can be queued behind
+      // window disposal while cleanup finishes and schedules this exit.
+      SwingUtilities.invokeAndWait(() -> {});
+      SwingUtilities.invokeAndWait(() -> {});
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      StudioDiagnostics.record("quit event queue drain interrupted");
+    } catch (java.lang.reflect.InvocationTargetException failure) {
+      StudioDiagnostics.record("quit event queue drain failed: " + failure);
+    }
+    // The regular diagnostics writer is asynchronous and may not run before JVM shutdown.
+    System.err.println(
+        Instant.now()
+            + " Studio quit initiating process exit pid="
+            + ProcessHandle.current().pid());
+    try {
+      completed.run();
+    } finally {
+      timer.cancel();
+    }
+  }
+
+  private static void haltProcess() {
+    Runtime.getRuntime().halt(0);
+  }
+
+  public void openDemo(Path site) {
+    openWorkspace(new SiteSelection(site, true, null), null);
+  }
+
+  /// The welcome screen's content.
+  ///
+  /// @param openSite called with the folder of the site the user chooses
+  public WelcomePanel welcomePanel(Consumer<Path> openSite) {
+    return new WelcomeActions(null, selection -> openSite.accept(selection.path())).createPanel();
+  }
+
+  private List<RecentSite> welcomeRecents() {
+    if (preferences != null) return preferences.recentSites();
+    var home = Json.object(Json.read(root.resolve("demo/studio-home.json")));
+    return Json.array(home.get("recent")).stream()
+        .map(path ->
+            new RecentSite(root.resolve((String) path).toAbsolutePath().normalize(), null, true))
+        .toList();
+  }
+
+  /// The workspace's content for a demo site, on a stand-in language server.
+  public WorkspaceView workspaceView(Path site) {
+    return new WorkspaceView(DemoSite.open(site));
+  }
+
+  /// The welcome window. Choosing a recent site replaces it with that site's workspace.
+  public JFrame welcome() {
+    var frame = new JFrame(MacWelcomeAccessibility.WELCOME_TITLE);
+    welcomeFrame = frame;
+    AppIcon.applyTo(frame);
+    frame.setDefaultCloseOperation(JFrame.DISPOSE_ON_CLOSE);
+    var unregister =
+        quit.register(done -> {
+          done.accept(
+              new QuitCoordinator.PreparedClose(() -> frame.isDisplayable(), frame::dispose));
+        });
+    frame.addWindowListener(
+        new WindowAdapter() {
+          @Override
+          public void windowClosed(WindowEvent event) {
+            unregister.run();
+          }
+        });
+    var actions = new WelcomeActions(frame, selection -> openWorkspace(selection, frame));
+    var panel = actions.createPanel();
+    frame.setJMenuBar(MenuBars.build(actions));
+    KeyBindings.install(
+        frame.getRootPane(), JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, actions);
+    frame.setContentPane(panel);
+    frame.setFocusTraversalPolicy(
+        new LayoutFocusTraversalPolicy() {
+          @Override
+          public Component getDefaultComponent(Container container) {
+            return panel.initialFocus();
+          }
+        });
+    frame.addWindowFocusListener(
+        new WindowAdapter() {
+          @Override
+          public void windowGainedFocus(WindowEvent event) {
+            if (!reopenAfterQuit.quitting() && frame.isShowing()) panel.recheckUnreachable();
+          }
+        });
+    frame.addWindowListener(
+        new WindowAdapter() {
+          @Override
+          public void windowOpened(WindowEvent event) {
+            StudioDiagnostics.windowPipeline(frame.getGraphicsConfiguration());
+            MacWelcomeAccessibility.nameButtons();
+          }
+
+          @Override
+          public void windowClosed(WindowEvent event) {
+            if (!reopenAfterQuit.quitting())
+              WorkspaceFrame.closeWrites(pendingPreferences()).keepAliveForWindowClose();
+            actions.engine.cancelDiscovery();
+          }
+        });
+    frame.setSize(WELCOME_WIDTH, WELCOME_HEIGHT);
+    frame.setMinimumSize(new Dimension(WELCOME_MINIMUM_WIDTH, WELCOME_MINIMUM_HEIGHT));
+    frame.setLocationRelativeTo(null);
+    return frame;
+  }
+
+  /// Opens a real site without blocking the UI thread. Closing the loading window abandons the
+  /// result.
+  public void openWorkspace(Path site, JFrame previous) {
+    openWorkspace(new SiteSelection(site, false, null), previous);
+  }
+
+  record SiteSelection(Path path, boolean demo, Path previousLocation) {}
+
+  private record OpenedSite(DemoSite site, SiteMemory.Prepared memory) {}
+
+  private void openWorkspace(SiteSelection selection, JFrame previous) {
+    if (reopenAfterQuit.quitting()) return;
+    if (raiseOpenSite(selection.path().toAbsolutePath().normalize(), selection, previous)) return;
+    if (operations.formatLocked()) {
+      Messages.inform(
+          previous,
+          "Open site",
+          "Studio is formatting and reloading design files.\nWait for it to finish before opening a site.");
+      return;
+    }
+    var operation = operations.beginRead();
+    try {
+      openWorkspace(selection, previous, operation);
+    } catch (RuntimeException | Error failure) {
+      operation.workerExited();
+      operation.published();
+      throw failure;
+    }
+  }
+
+  private boolean raiseOpenSite(Path root, SiteSelection selection, JFrame previous) {
+    for (var entry : openSites.entrySet()) {
+      var frame = entry.getKey();
+      var open = entry.getValue();
+      if (!frame.isDisplayable() || !open.path().equals(root)) continue;
+      if (previous != null && previous == welcomeFrame) previous.dispose();
+      raise(frame);
+      rememberSite(open.path(), open.demo(), selection.previousLocation(), frame);
+      return true;
+    }
+    return false;
+  }
+
+  private void openWorkspace(
+      SiteSelection selection, JFrame previous, SessionOperations.Token operation) {
+    var site = selection.path();
+    var startup = starting && previous == null ? startupActivation : null;
+    var loading = openingPanel(site);
+    BooleanSupplier waiting = () -> loading.dialog() != null && loading.dialog().isDisplayable();
+    var unregister =
+        quit.register(done -> {
+          done.accept(new QuitCoordinator.PreparedClose(waiting, loading::dismiss));
+        });
+    Runnable abandon = loading::dismiss;
+    var worker =
+        new SiteOpenTask<>(
+            operation,
+            () -> {
+              var opened = selection.demo() ? DemoSite.open(site) : DemoSite.openLocal(site);
+              var memory =
+                  preferences == null || opened.isDemo()
+                      ? null
+                      : SiteMemory.prepare(preferences.siteStatesDirectory(), opened.root());
+              return new OpenedSite(opened, memory);
+            },
+            waiting,
+            (opened, finish) -> {
+              // An alias or another open underway can miss the initial check.
+              if (raiseOpenSite(opened.site().root(), selection, previous)) {
+                loading.dismiss();
+                finish.run();
+                return;
+              }
+              Runnable showOpened =
+                  () -> {
+                    try {
+                      if (raiseOpenSite(opened.site().root(), selection, previous)) return;
+                      var frame =
+                          new WorkspaceFrame(
+                              opened.site(),
+                              Screens.this::openAnother,
+                              Screens.this::saveTheme,
+                              quit,
+                              Screens.this::requestQuit,
+                              preferences,
+                              mutationRuns,
+                              localCommandRuns,
+                              operations,
+                              opened.memory(),
+                              this::pendingPreferences);
+                      frame.getRootPane().putClientProperty(WORKSPACE_SITE, opened.site().root());
+                      openSites.put(
+                          frame,
+                          new RecentSite(opened.site().root(), null, opened.site().isDemo()));
+                      frame.addWindowListener(
+                          new WindowAdapter() {
+                            @Override
+                            public void windowClosed(WindowEvent event) {
+                              openSites.remove(frame);
+                              if (welcomeFrame != null && welcomeFrame.isDisplayable())
+                                ((WelcomePanel) welcomeFrame.getContentPane())
+                                    .recheckClosedSite(opened.site().root());
+                              welcomeReturn.windowClosed();
+                            }
+                          });
+                      frame.place(previous);
+                      frame.setVisible(true);
+                      if (startup != null) startup.opened();
+                      raise(frame);
+                      SwingUtilities.invokeLater(() -> {
+                        if (!frame.isFocused()
+                            || java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager()
+                                    .getFocusOwner()
+                                != null) return;
+                        var initial = frame.getFocusTraversalPolicy().getDefaultComponent(frame);
+                        if (initial != null) initial.requestFocusInWindow();
+                      });
+                      StudioDiagnostics.windowPipeline(frame.getGraphicsConfiguration());
+                      rememberSite(
+                          opened.site().root(),
+                          opened.site().isDemo(),
+                          selection.previousLocation(),
+                          frame);
+                    } finally {
+                      finish.run();
+                    }
+                  };
+              if (previous instanceof WorkspaceFrame workspace) {
+                loading.dismiss();
+                workspace.requestClose(showOpened, finish);
+              } else {
+                if (previous != null) previous.dispose();
+                // Publish after the loading dialog's modal event loop has unwound.
+                SwingUtilities.invokeLater(showOpened);
+                loading.dismiss();
+              }
+            },
+            failure -> {
+              StudioDiagnostics.record(
+                  "site open failed type=" + failure.getClass().getSimpleName());
+              loading.dismiss();
+              boolean timedOut = failure instanceof java.util.concurrent.TimeoutException;
+              ProblemDetails.show(
+                  previous,
+                  "Open site",
+                  (timedOut ? "Studio couldn't finish reading " : "Studio couldn't open ")
+                      + site
+                      + ".",
+                  timedOut
+                      ? "Check that the folder is responding."
+                      : selection.demo()
+                          ? "Check that the recorded demo files are available."
+                          : "Check that you can read the folder and its site.ae file.",
+                  failure.toString(),
+                  "file.open-site",
+                  () -> openWorkspace(selection, previous));
+              SwingUtilities.invokeLater(() -> showWelcomeIfNoWindows(previous));
+            });
+    // The welcome screen waits until the window is gone, so it sees the windows that remain.
+    loading.onDismiss(() -> {
+      if (startup != null) SwingUtilities.invokeLater(startup::finished);
+      worker.cancel();
+      opening.remove(abandon);
+      unregister.run();
+      SwingUtilities.invokeLater(() -> showWelcomeIfNoWindows(previous));
+    });
+    opening.add(abandon);
+    if (startup != null) startup.starting();
+    var dialog = loading.show(previous, "Open site");
+    StudioDiagnostics.windowPipeline(dialog.getGraphicsConfiguration());
+    dialog.addWindowListener(
+        new WindowAdapter() {
+          @Override
+          public void windowClosed(WindowEvent event) {
+            abandon.run();
+          }
+        });
+    worker.execute();
+  }
+
+  /// The window shown while Studio reads a site. Cancel abandons the scan without waiting.
+  static DialogScaffold openingPanel(Path site) {
+    var scaffold =
+        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
+            .heading("Studio is opening this site.")
+            .intro(site.toAbsolutePath().normalize().toString())
+            .body(
+                Prose.small(
+                    "Cancel to close this window without opening the site.", "text-secondary"))
+            .closeLabel("Cancel");
+    scaffold.closeButton().setToolTipText("Cancel opening this site.");
+    return scaffold;
+  }
+
+  private void showWelcomeIfNoWindows(JFrame previous) {
+    if (previous == null) welcomeReturn.showIfNoWindow();
+  }
+
+  private void openAnother(Path site) {
+    openWorkspace(site, null);
+  }
+
+  private void rememberSite(Path path, boolean demo, Path previousLocation, JFrame owner) {
+    if (preferences == null) return;
+    var openedAt = Instant.now();
+    PreferenceWrite write =
+        () -> preferences.recordSuccessfulOpen(path, openedAt, demo, previousLocation);
+    latestRecentWrite = write;
+    persist(owner, write, () -> write == latestRecentWrite);
+  }
+
+  private void saveTheme(Theme theme) {
+    StudioTheme.switchTo(theme);
+    if (preferences != null) {
+      PreferenceWrite write = () -> preferences.setSelectedTheme(theme.id());
+      latestThemeWrite = write;
+      persist(null, write, () -> write == latestThemeWrite);
+    }
+  }
+
+  @FunctionalInterface
+  private interface PreferenceWrite {
+    void run() throws java.io.IOException;
+  }
+
+  private void persist(JFrame owner, PreferenceWrite write, BooleanSupplier current) {
+    if (reopenAfterQuit.quitting() || !current.getAsBoolean()) return;
+    preferenceWrites.execute(() -> {
+      try {
+        write.run();
+      } catch (java.io.IOException failure) {
+        SwingUtilities.invokeLater(() -> {
+          if (reopenAfterQuit.quitting() || !current.getAsBoolean()) return;
+          var cause = failure.getCause();
+          ProblemDetails.show(
+              owner,
+              "Save Studio preferences",
+              "Studio couldn't save your preferences.",
+              "Check that you can write to Studio's settings folder.",
+              cause == null ? failure.toString() : failure + "\n" + cause,
+              "status.retry",
+              () -> persist(owner, write, current));
+        });
+      }
+    });
+  }
+
+  /// Welcomes without starting any process; discovery only inspects engine files.
+  final class WelcomeActions implements ActionContext {
+    private final JFrame frame;
+    private final Consumer<SiteSelection> open;
+    private final WorkspaceEngine engine;
+    private final Function<Path, Optional<Path>> browseSite;
+    private WelcomePanel panel;
+
+    private WelcomeActions(JFrame frame, Consumer<SiteSelection> open) {
+      this(frame, open, moved -> chooseSiteFolder(frame, moved));
+    }
+
+    WelcomeActions(
+        JFrame frame, Consumer<SiteSelection> open, Function<Path, Optional<Path>> browseSite) {
+      this.frame = frame;
+      this.open = open;
+      this.browseSite = browseSite;
+      engine = WorkspaceEngine.forWindow(preferences, frame, this::status);
+      engine.bindSettings(() -> run("engine.settings"));
+    }
+
+    WelcomePanel createPanel() {
+      var loaded = preferences == null ? null : preferences.loaded();
+      boolean loading = loaded != null && !loaded.isDone();
+      panel = new WelcomePanel(loading ? null : welcomeRecents(), this);
+      Runnable refreshRecents =
+          () -> {
+            if (frame == null || frame.isDisplayable()) panel.updateRecents(welcomeRecents());
+          };
+      if (preferences != null) {
+        var unsubscribe = preferences.onRecentSitesChanged(refreshRecents);
+        if (frame != null)
+          frame.addWindowListener(
+              new WindowAdapter() {
+                @Override
+                public void windowClosed(WindowEvent event) {
+                  unsubscribe.run();
+                }
+              });
+      }
+      if (loading) loaded.thenRunAsync(refreshRecents, SwingUtilities::invokeLater);
+      else if (preferences != null) panel.updateRecents(welcomeRecents());
+      engine.onChange(() ->
+          panel.refreshActions(
+              preferences != null && !engine.searching() && engine.current().isEmpty()));
+      engine.locate();
+      return panel;
+    }
+
+    @Override
+    public Runnable onAvailabilityChanged(Runnable listener) {
+      return engine.onChange(listener);
+    }
+
+    @Override
+    public java.awt.Window actionWindow() {
+      return frame;
+    }
+
+    @Override
+    public boolean isActionSelected(String id) {
+      return id.equals("app.reopen-sites")
+          && (preferences == null || preferences.reopenSitesAtStartup());
+    }
+
+    @Override
+    public void run(String id) {
+      if (unavailableReason(id) != null) return;
+      status(null);
+      switch (id) {
+        case "window.close",
+            "window.minimize",
+            "window.zoom",
+            "window.full-screen",
+            "window.bring-all-to-front",
+            "window.welcome",
+            "window.next" ->
+            MenuBars.runWindowAction(id, this);
+        case "app.palette" -> CommandPalette.show(frame, this);
+        case "app.settings" -> showSettings(null);
+        case "app.reopen-sites" -> {
+          try {
+            preferences.setReopenSitesAtStartup(!preferences.reopenSitesAtStartup());
+          } catch (java.io.IOException failure) {
+            status("Studio couldn’t save your startup setting.");
+          }
+        }
+        case "help.keymap" -> HelpDialogs.showShortcuts(frame, this);
+        case "help.view-controls" -> HelpDialogs.showViewControls(frame, this);
+        case "help.findings" -> HelpDialogs.showFindingDocumentation(frame);
+        case "help.engine" -> HelpDialogs.showEngineDocumentation(frame);
+        case "help.about" -> HelpDialogs.showAbout(frame);
+        case "file.open-plan" -> PlanBrowser.chooseDirectory(frame, this);
+        case "file.start-from-server" ->
+            StartFromServer.show(
+                frame, preferences, site -> open.accept(new SiteSelection(site, false, null)));
+        case "file.open-site" -> chooseSite(null);
+        case "file.open-recent-site" -> {
+          var site = panel.selectedRecent().site();
+          open.accept(new SiteSelection(site.path(), site.demo(), null));
+        }
+        case "file.locate-recent-site" -> chooseSite(panel.selectedRecent().site());
+        case "file.retry-recent-site" -> panel.retrySelectedRecent();
+        case "file.toggle-missing-sites" -> panel.toggleMissingSites();
+        case "file.remove-missing-site" ->
+            removeMissingSites(List.of(panel.selectedRecent().site().path()));
+        case "file.remove-missing-sites" -> removeMissingSites(panel.missingSites());
+        case "engine.settings", "language.choose-engine" ->
+            showSettings(SettingsDialog.Page.ENGINE);
+        case "language.use-default-engine" -> engine.useDefault();
+        case "view.theme-dark" -> saveTheme(Theme.DARK);
+        case "view.theme-light" -> saveTheme(Theme.LIGHT);
+        case "view.theme-hc" -> saveTheme(Theme.HIGH_CONTRAST);
+        case "app.quit" -> requestQuit();
+        default -> throw new IllegalArgumentException("No welcome action " + id);
+      }
+    }
+
+    // Null opens the real window; a test replaces it to see which page a command asks for.
+    private Consumer<SettingsDialog.Page> settingsOpener;
+
+    private void showSettings(SettingsDialog.Page page) {
+      if (settingsOpener != null) {
+        settingsOpener.accept(page);
+        return;
+      }
+      SettingsDialog.show(
+          frame,
+          this,
+          engine,
+          () -> preferences == null ? null : preferences.agentCommand().orElse(null),
+          page);
+    }
+
+    /// Replaces what opens the Settings window, so a test can see which page a command asks for.
+    void configureSettings(Consumer<SettingsDialog.Page> opener) {
+      settingsOpener = opener;
+    }
+
+    private void chooseSite(RecentSite moved) {
+      var oldPath = moved == null ? null : moved.path();
+      browseSite
+          .apply(oldPath)
+          .ifPresent(site -> open.accept(new SiteSelection(site, false, oldPath)));
+    }
+
+    private static Optional<Path> chooseSiteFolder(Component parent, Path moved) {
+      if (moved == null) return FilePickers.folder(parent, "Open site", "Open site", null);
+      var name = moved.getFileName();
+      return FilePickers.folder(
+          parent, "Locate " + (name == null ? moved : name), "Locate site", moved.getParent());
+    }
+
+    @Override
+    public String unavailableReason(String id) {
+      Actions.get(id);
+      return switch (id) {
+        case "window.close",
+            "window.minimize",
+            "window.zoom",
+            "window.full-screen",
+            "window.bring-all-to-front",
+            "window.welcome",
+            "window.next" ->
+            MenuBars.windowActionUnavailableReason(id, this);
+        case "file.start-from-server" -> serverUnavailableReason();
+        case "app.reopen-sites" ->
+            preferences == null
+                ? "Studio can't save preferences without its settings folder."
+                : null;
+        case "language.choose-engine" ->
+            preferences == null
+                ? "Studio can't save an engine choice without its settings folder."
+                : null;
+        case "language.use-default-engine" -> engine.defaultEngineUnavailable();
+        case "file.open-recent-site", "file.locate-recent-site", "file.retry-recent-site" ->
+            recentUnavailableReason(id);
+        case "file.toggle-missing-sites" ->
+            panel != null && panel.hasMissingGroup() ? null : "No group of missing sites is shown.";
+        case "file.remove-missing-site" ->
+            preferences == null
+                ? "Studio can't save the list of sites without its settings folder."
+                : panel == null
+                        || panel.selectedRecent() == null
+                        || !panel.selectedRecent().missing()
+                    ? "Select a missing site."
+                    : null;
+        case "file.remove-missing-sites" ->
+            preferences == null
+                ? "Studio can't save the list of sites without its settings folder."
+                : panel == null || panel.missingSites().isEmpty()
+                    ? "No missing site matches the current list."
+                    : null;
+        case "app.palette",
+            "app.settings",
+            "engine.settings",
+            "help.keymap",
+            "help.view-controls",
+            "help.findings",
+            "help.engine",
+            "help.about",
+            "file.open-site",
+            "file.open-plan",
+            "app.quit",
+            "view.theme-dark",
+            "view.theme-light",
+            "view.theme-hc" ->
+            null;
+        default -> "Open a site to use this command.";
+      };
+    }
+
+    private void removeMissingSites(List<Path> gone) {
+      try {
+        preferences.forgetRecentSites(gone);
+      } catch (java.io.IOException failure) {
+        status("Studio couldn’t save the list of sites.");
+      }
+    }
+
+    private String recentUnavailableReason(String id) {
+      var recent = panel == null ? null : panel.selectedRecent();
+      if (recent == null) return "Select a recent site.";
+      return switch (id) {
+        case "file.open-recent-site" ->
+            recent.available()
+                ? null
+                : recent.unreachable()
+                    ? "Can't reach this folder: " + recent.site().path()
+                    : recent.checking()
+                        ? "Checking this site folder."
+                        : "Choose the folder that contains site.ae.";
+        case "file.retry-recent-site" ->
+            recent.unreachable()
+                ? null
+                : recent.checking()
+                    ? "Checking this site folder."
+                    : "Retry is available only when Studio can't reach the folder.";
+        default -> recent.available() ? "The site folder is available." : null;
+      };
+    }
+
+    private String serverUnavailableReason() {
+      if (preferences == null)
+        return "Studio needs its settings folder to start a site from a server.";
+      if (engine.current().isPresent()) return null;
+      return engine.searching()
+          ? "Looking for the engine…"
+          : "Choose an engine before fetching a region from a server.";
+    }
+
+    @Override
+    public String commandLine(String id) {
+      return null;
+    }
+
+    @Override
+    public void status(String text) {
+      if (panel != null && (text == null || !text.equals(serverUnavailableReason()))) {
+        panel.showFeedback(text);
+      }
+    }
+  }
+}

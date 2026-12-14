@@ -1,0 +1,831 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BooleanSupplier;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JPanel;
+import javax.swing.JTextArea;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.proposal.Annotation;
+import org.assemblyengine.studio.proposal.Annotations;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.PaneContent;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class AnnotationsPanelTest {
+  @TempDir Path root;
+  private WorkspaceView view;
+  private AnnotationsPanel panel;
+
+  private void open() throws Exception {
+    open(Theme.DARK);
+  }
+
+  private void open(Theme theme) throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site = {}\n");
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      view = new WorkspaceView(DemoSite.openLocal(root));
+      panel = find(view, AnnotationsPanel.class);
+      assertNotNull(panel);
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+  }
+
+  @AfterEach
+  void close() throws Exception {
+    if (view != null) SwingUtilities.invokeAndWait(view::dispose);
+  }
+
+  @Test
+  void addressedBoxesDefaultToTheirTopCentre() {
+    var area = shape("areas", 0, "box", 4, -64, 2, 11, -56, 13);
+    var padBox = shape("pads", 0, "box", -9, -64, -7, -2, -56, 2);
+    var pad =
+        new org.assemblyengine.studio.shapes.ElementShapes.Shape(
+            padBox.id(),
+            padBox.kind(),
+            padBox.name(),
+            padBox.role(),
+            padBox.value(),
+            false,
+            true,
+            -60,
+            true);
+    var box = shape("bounds", -1, null, 100, 2, 200, 104, 9, 206);
+    assertEquals(
+        new Annotation.Position(7, -56, 7), AnnotationsPanel.shapePosition(area).orElseThrow());
+    assertEquals(
+        new Annotation.Position(-6, -60, -3), AnnotationsPanel.shapePosition(pad).orElseThrow());
+    assertEquals(
+        new Annotation.Position(102, 9, 203), AnnotationsPanel.shapePosition(box).orElseThrow());
+  }
+
+  @Test
+  void relinkComparesElementAndFileAndKeepsAnExistingMemberAddress() {
+    var part = new Annotation.MemberAddress(new ShapeId("areas", 0, "box"), "Area 1");
+    var note =
+        new Annotation(
+            "a1",
+            Optional.empty(),
+            Optional.empty(),
+            Optional.of(new Annotation.Position(1, 2, 3)),
+            Optional.empty(),
+            Annotation.Status.OPEN,
+            Optional.of("awning"),
+            Optional.of("first/piers.ae"),
+            Optional.empty(),
+            Optional.of(part),
+            "Check");
+    assertTrue(
+        AnnotationsPanel.sameTarget(
+            note,
+            new Annotations.Target("awning", Optional.of("first/piers.ae"), Optional.empty())));
+    assertFalse(
+        AnnotationsPanel.sameTarget(
+            note,
+            new Annotations.Target("awning", Optional.of("second/piers.ae"), Optional.of(part))));
+    assertFalse(
+        AnnotationsPanel.sameTarget(
+            note,
+            new Annotations.Target("shelter", Optional.of("first/piers.ae"), Optional.of(part))));
+  }
+
+  @Test
+  void relinkUsesTheSelectedFileAndPreservesTheNoteAndPoint() throws Exception {
+    open();
+    SwingUtilities.invokeAndWait(() -> panel.elementKnown(name -> true));
+    Files.createDirectories(Annotations.file(root).getParent());
+    Files.writeString(
+        Annotations.file(root),
+        """
+        {"version":1,"annotations":[
+          {"id":"a1","at":[15,88,100],"element":"awning","file":"old/piers.ae",
+           "address":{"member":"areas","row":0,"field":"box","label":"Area 1"},
+           "note":"Check the edge","status":"open"}
+        ]}
+        """);
+    panel.refresh().get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      panel.select("a1");
+      panel.selection(() ->
+          Optional.of(
+              new Annotations.Target("awning", Optional.of("old/piers.ae"), Optional.empty())));
+      assertNotNull(panel.unavailableReason("annotations.relink"));
+      panel.selection(() ->
+          Optional.of(
+              new Annotations.Target("awning", Optional.of("new/piers.ae"), Optional.empty())));
+      assertNull(panel.unavailableReason("annotations.relink"));
+      panel.run("annotations.relink");
+    });
+    awaitAnnotation(() ->
+        edtUnchecked(() ->
+            !panel.saving()
+                && panel.notes().getFirst().file().equals(Optional.of("new/piers.ae"))));
+    var saved = Annotations.read(root).getFirst();
+    assertEquals(Optional.of(new Annotation.Position(15, 88, 100)), saved.at());
+    assertEquals("Check the edge", saved.note());
+    assertEquals(Optional.empty(), saved.memberAddress());
+  }
+
+  @Test
+  void observedRemovalStaysLostWhenTheNameReturnsUntilExplicitRelink() throws Exception {
+    open();
+    var present = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var target = new Annotations.Target("awning", Optional.of("a.ae"), Optional.empty());
+    SwingUtilities.invokeAndWait(() -> {
+      panel.elementKnown(name -> present.get());
+      panel.selection(() -> Optional.of(target));
+    });
+    var note =
+        edt(() -> panel.addAt(new Annotation.Position(15, 88, 100), "Check the edge"))
+            .get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      panel.select(note.id());
+      present.set(false);
+      panel.elementsChanged();
+      assertTrue(panel.lost(panel.selectedNote()));
+    });
+    awaitAnnotation(() -> edtUnchecked(() -> panel.notes().getFirst().lostAssociation()));
+    assertTrue(Annotations.read(root).getFirst().lostAssociation());
+    SwingUtilities.invokeAndWait(() -> {
+      present.set(true);
+      panel.elementsChanged();
+      assertTrue(panel.lost(panel.selectedNote()));
+    });
+    awaitAnnotation(
+        () -> edtUnchecked(() -> panel.unavailableReason("annotations.relink") == null));
+    SwingUtilities.invokeAndWait(() -> panel.run("annotations.relink"));
+    awaitAnnotation(
+        () -> edtUnchecked(() -> !panel.saving() && !panel.lost(panel.notes().getFirst())));
+    assertFalse(Annotations.read(root).getFirst().lostAssociation());
+  }
+
+  private static org.assemblyengine.studio.shapes.ElementShapes.Shape shape(
+      String member, int row, String field, long x1, long y1, long z1, long x2, long y2, long z2) {
+    var box =
+        new org.assemblyengine.studio.serve.MemberValue.BoxValue(
+            new org.assemblyengine.studio.serve.Span(
+                new org.assemblyengine.studio.serve.Point(x1, y1, z1),
+                new org.assemblyengine.studio.serve.Point(x2, y2, z2)));
+    return new org.assemblyengine.studio.shapes.ElementShapes.Shape(
+        new ShapeId(member, row, field),
+        org.assemblyengine.studio.shapes.ElementShapes.ShapeKind.BOX,
+        member,
+        1,
+        box,
+        false,
+        false,
+        0,
+        false);
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void emptyAnnotationsExplainTheirPurposeAndAddButtonOpensTheExistingPrompt(Theme theme)
+      throws Exception {
+    open(theme);
+    ReviewScreenshotTest.shoot("annotations-empty", theme, panel, new java.awt.Dimension(240, 340));
+    var prompted = new java.util.concurrent.atomic.AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(findNamed(panel, "annotations.add-at").isVisible());
+      assertTrue(findNamed(panel, "annotations.add-by-click").isVisible());
+      var message = emptyMessage(panel);
+      assertTrue(message.getText().contains("Add a note"));
+      assertTrue(
+          message.getFontMetrics(message.getFont()).stringWidth(message.getText())
+              <= message.getWidth(),
+          "the empty hint fits at a narrow dock size");
+      panel.addPromptForTest(at -> prompted.incrementAndGet());
+      var add = findNamed(panel, "annotationsEmptyAction");
+      assertEquals("Add annotation…", add.getText());
+      assertTrue(add.isEnabled());
+      add.doClick();
+      assertEquals(1, prompted.get());
+    });
+  }
+
+  @Test
+  void unreadableAnnotationsOfferAWorkingRetryAndRecoverTheEmptyMessage() throws Exception {
+    Files.createDirectories(Annotations.file(root).getParent());
+    Files.writeString(Annotations.file(root), "not json");
+    open();
+    var refreshed = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(emptyMessage(panel).getText().contains("Check the annotations file"));
+      panel.onChanged(() -> {
+        if (emptyMessage(panel).getText().contains("Add a note")) refreshed.complete(null);
+      });
+    });
+    Files.writeString(Annotations.file(root), "{\"version\":1,\"annotations\":[]}");
+    SwingUtilities.invokeAndWait(() -> {
+      var retry = findNamed(panel, "annotationsEmptyAction");
+      assertTrue(retry.isVisible());
+      assertTrue(retry.isEnabled());
+      retry.doClick();
+    });
+    refreshed.get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(
+        () -> assertTrue(emptyMessage(panel).getText().contains("Add a note")));
+  }
+
+  private static javax.swing.JButton findNamed(Container root, String name) {
+    for (var child : root.getComponents()) {
+      if (name.equals(child.getName())) return (javax.swing.JButton) child;
+      if (child instanceof Container nested) {
+        var found = findNamed(nested, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  private static JLabel emptyMessage(Container root) {
+    for (var child : root.getComponents()) {
+      if (child instanceof JLabel label && "annotations-empty".equals(label.getName()))
+        return label;
+      if (child instanceof Container nested) {
+        var found = emptyMessage(nested);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  @Test
+  void addAtCoordinatesWritesAnOpenNoteAndRefreshesTheList() throws Exception {
+    open();
+    var save = new AtomicReference<CompletableFuture<Annotation>>();
+    SwingUtilities.invokeAndWait(() ->
+        save.set(panel.addAt(new Annotation.Position(72, 68, 33), "This ramp stops in midair.")));
+    var added = save.get().get(5, TimeUnit.SECONDS);
+    var stored = Annotations.read(root);
+    assertEquals(List.of(added), stored);
+    assertEquals(new Annotation.Position(72, 68, 33), added.at().orElseThrow());
+    assertEquals(Annotation.Status.OPEN, added.status());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(stored, panel.notes());
+      assertEquals(1, find(panel, JList.class).getModel().getSize());
+      assertEquals(1, view.sceneLayers().annotations().count());
+    });
+  }
+
+  @Test
+  void listIncludesNonspatialNotesSelectsCoordinatesAndMarksDoneThroughTheFile() throws Exception {
+    Files.createDirectories(Annotations.file(root).getParent());
+    Files.writeString(
+        Annotations.file(root),
+        """
+        {"version":1,"annotations":[
+          {"id":"a1","at":[72,68,33],"note":"Ramp","status":"open"},
+          {"id":"a2","note":"Review all findings","status":"open"}
+        ]}
+        """);
+    open();
+    var marked = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(2, find(panel, JList.class).getModel().getSize());
+      var camera = view.view3dPane().camera();
+      view.view3dPane()
+          .moveTo(
+              new org.assemblyengine.studio.view3d.Camera(
+                  camera.x(), camera.y(), camera.z(), camera.yaw(), -0.2, 2));
+      panel.select("a1");
+      assertEquals(72, view.view3dPane().camera().x());
+      assertEquals(68, view.view3dPane().camera().y());
+      assertEquals(33, view.view3dPane().camera().z());
+      assertEquals(24, view.view3dPane().camera().distance());
+      assertTrue(
+          view.view3dPane().camera().eye()[1] >= 80 - 1e-9,
+          "selecting a note backs out and raises the eye above its cell");
+      assertNull(view.unavailableReason("annotations.copy"));
+      panel.onChanged(() -> {
+        if (panel.notes().getFirst().status() == Annotation.Status.DONE) marked.complete(null);
+      });
+      view.run("annotations.mark-done");
+    });
+    marked.get(5, TimeUnit.SECONDS);
+    var notes = Annotations.read(root);
+    assertEquals(Annotation.Status.DONE, notes.getFirst().status());
+    assertEquals(Annotation.Status.OPEN, notes.getLast().status());
+    SwingUtilities.invokeAndWait(
+        () -> assertEquals(2, panel.notes().size(), "done notes stay visible"));
+  }
+
+  @Test
+  void externalAtomicReplacementRefreshesTheListAndLayerWithoutAnExplicitReload() throws Exception {
+    open();
+    var changed = new CompletableFuture<List<Annotation>>();
+    SwingUtilities.invokeAndWait(() ->
+        panel.onChanged(() -> {
+          if (panel.notes().size() == 2) changed.complete(panel.notes());
+        }));
+    Files.createDirectories(Annotations.file(root).getParent());
+    var replacement = Files.createTempFile(Annotations.file(root).getParent(), "agent-", ".json");
+    Files.writeString(
+        replacement,
+        """
+        {"version":1,"annotations":[
+          {"id":"agent-1","at":[1,2,3],"note":"Agent note","status":"open"},
+          {"id":"agent-2","note":"No coordinates","status":"open"}
+        ]}
+        """);
+    Files.move(
+        replacement,
+        Annotations.file(root),
+        StandardCopyOption.ATOMIC_MOVE,
+        StandardCopyOption.REPLACE_EXISTING);
+    assertEquals("Agent note", changed.get(5, TimeUnit.SECONDS).getFirst().note());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(2, find(panel, JList.class).getModel().getSize());
+      assertEquals(1, view.sceneLayers().annotations().count());
+      view.run("annotations.toggle-through-terrain");
+      assertFalse(view.sceneLayers().annotationsThroughTerrain());
+      view.run("scene.toggle-annotations");
+      assertFalse(view.sceneLayers().annotations().isVisible());
+    });
+  }
+
+  @Test
+  void copiesCoordinatesAndTextWithoutInventingCoordinatesForGeneralNotes() throws Exception {
+    var notes =
+        Annotations.parse(
+            """
+            {"version":1,"annotations":[
+              {"id":"a1","at":[72,68,33],"note":"This ramp stops in midair...","status":"open"},
+              {"id":"a2","note":"Review all findings","status":"open"}
+            ]}
+            """);
+    assertEquals(
+        "72 68 33: This ramp stops in midair...", AnnotationsPanel.copyText(notes.getFirst()));
+    assertEquals("Review all findings", AnnotationsPanel.copyText(notes.getLast()));
+    for (var id :
+        List.of(
+            "view.annotations",
+            "scene.toggle-annotations",
+            "annotations.toggle-through-terrain",
+            "annotations.add-at",
+            "annotations.add-by-click",
+            "annotations.copy",
+            "annotations.edit",
+            "annotations.remove",
+            "annotations.mark-done",
+            "annotations.reopen")) {
+      assertEquals(StudioAction.WorldEffect.NONE, Actions.get(id).worldEffect());
+      assertNull(Actions.get(id).command());
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void actionsFitOneCompactRowAndKeepKeyboardNames(Theme theme) throws Exception {
+    Files.createDirectories(Annotations.file(root).getParent());
+    Files.writeString(
+        Annotations.file(root),
+        """
+        {"version":1,"annotations":[{"id":"a1","note":"Review the ramp","status":"open"}]}
+        """);
+    open(theme);
+    SwingUtilities.invokeAndWait(() -> {
+      var add = findNamed(panel, "annotations.add-at");
+      var pick = findNamed(panel, "annotations.add-by-click");
+      var copy = findNamed(panel, "annotations.copy");
+      var noteActions = findNamed(panel, "annotations.note-actions");
+      var row = add.getParent();
+      panel.setSize(StudioTheme.px("dock-navigation-min-width"), 320);
+      var toolbar = row.getParent();
+      var body = toolbar.getParent();
+      panel.doLayout();
+      body.getParent().doLayout();
+      body.doLayout();
+      toolbar.doLayout();
+      row.doLayout();
+      var start = SwingUtilities.convertPoint(row, 0, 0, panel);
+      assertEquals(PaneContent.inset(), start.x);
+      assertEquals(PaneContent.inset(), start.y);
+      assertEquals("Add annotation…", add.getText());
+      assertEquals(Buttons.Role.SECONDARY, Buttons.role(add));
+      assertEquals(add.getPreferredSize(), add.getSize());
+      int right = add.getX() + add.getWidth();
+      for (var button : List.of(pick, copy, noteActions)) {
+        assertSame(row, button.getParent());
+        assertEquals(add.getY() + add.getHeight() / 2, button.getY() + button.getHeight() / 2);
+        assertTrue(button.getX() >= right);
+        assertEquals(Buttons.Role.QUIET, Buttons.role(button));
+        assertTrue(button.isFocusable());
+        assertNotNull(button.getIcon());
+        assertEquals(StudioTheme.px("control-height-compact"), button.getHeight());
+        assertEquals(button.getHeight(), button.getWidth());
+        assertTrue(
+            button.getToolTipText().startsWith(button.getAccessibleContext().getAccessibleName()));
+        right = button.getX() + button.getWidth();
+      }
+      assertTrue(right <= row.getWidth(), "all four controls fit without clipping");
+      assertEquals("Copy", copy.getAccessibleContext().getAccessibleName());
+      assertEquals("Annotation actions", noteActions.getAccessibleContext().getAccessibleName());
+      assertEquals("Pick location for annotation…", pick.getToolTipText());
+      pick.doClick();
+      assertTrue(pick.isSelected());
+      assertEquals("Cancel picking a location", pick.getToolTipText());
+      pick.doClick();
+      assertFalse(pick.isSelected());
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void rowsShowCompactMetadataAndAVisibleSelectedState(Theme theme) throws Exception {
+    var recording =
+        """
+        {"version":1,"annotations":[
+          {"id":"a1","at":[72,68,33],"proposal":7,"note":"This ramp stops in midair. It should meet the upper road.","status":"open"},
+          {"id":"a2","note":"Review all findings","status":"done"}
+        ]}
+        """;
+    Files.createDirectories(Annotations.file(root).getParent());
+    Files.writeString(Annotations.file(root), recording);
+    var notes = Annotations.parse(recording);
+    open(theme);
+    SwingUtilities.invokeAndWait(() -> {
+      @SuppressWarnings("unchecked")
+      var list = (JList<Annotation>) find(panel, JList.class);
+      int narrow = 8 * StudioTheme.px("space-32");
+      int wide = 16 * StudioTheme.px("space-32");
+      list.setSize(narrow, wide);
+      int narrowHeight = list.getCellBounds(0, 0).height;
+      list.setSize(wide, wide);
+      assertTrue(
+          list.getCellBounds(0, 0).height < narrowHeight,
+          "widening the list remeasures wrapped rows instead of leaving empty gaps");
+      var renderer = list.getCellRenderer();
+      var row =
+          (JPanel) renderer.getListCellRendererComponent(list, notes.getFirst(), 0, false, false);
+      var normalBackground = StudioTheme.color("surface-panel");
+      row.setSize(row.getPreferredSize());
+      var image = new BufferedImage(row.getWidth(), row.getHeight(), BufferedImage.TYPE_INT_RGB);
+      var graphics = image.createGraphics();
+      graphics.setColor(normalBackground);
+      graphics.fillRect(0, 0, image.getWidth(), image.getHeight());
+      row.printAll(graphics);
+      graphics.dispose();
+      var text = find(row, JTextArea.class);
+      var coordinates = find(row, JLabel.class);
+      var metadata = coordinates.getParent();
+      var context = (JLabel) metadata.getComponent(2);
+      var at = SwingUtilities.convertRectangle(metadata, coordinates.getBounds(), row);
+      assertEquals(notes.getFirst().note(), text.getText());
+      assertEquals("X 72  Y 68  Z 33", coordinates.getText());
+      assertEquals("Open · Review comment", context.getText());
+      assertEquals(text.getX(), at.x);
+      assertTrue(
+          row.getHeight() <= 4 * StudioTheme.px("row-height"),
+          "a note and its metadata form a compact row");
+      assertTrue(at.y >= text.getY() + text.getHeight());
+      assertTrue(at.y + at.height <= row.getHeight(), "metadata is visible inside the row");
+      assertTrue(
+          text.getHeight() <= 3 * text.getFontMetrics(text.getFont()).getHeight(),
+          "the note does not retain an oversized recycled renderer height");
+      int metadataPixels = 0;
+      for (int y = at.y; y < at.y + at.height; y++)
+        for (int x = at.x; x < at.x + at.width; x++)
+          if (image.getRGB(x, y) != normalBackground.getRGB()) metadataPixels++;
+      assertTrue(
+          metadataPixels > coordinates.getText().length(),
+          "the metadata actually paints, not just its row background");
+      row = (JPanel) renderer.getListCellRendererComponent(list, notes.getFirst(), 0, true, false);
+      var selected = new BufferedImage(row.getWidth(), row.getHeight(), BufferedImage.TYPE_INT_RGB);
+      var selectionGraphics = selected.createGraphics();
+      selectionGraphics.setColor(normalBackground);
+      selectionGraphics.fillRect(0, 0, selected.getWidth(), selected.getHeight());
+      row.printAll(selectionGraphics);
+      selectionGraphics.dispose();
+      assertEquals(
+          ListRows.selectionColor(false).getRGB(),
+          selected.getRGB(selected.getWidth() / 2, selected.getHeight() - 1));
+      assertEquals(normalBackground.getRGB(), selected.getRGB(0, selected.getHeight() / 2));
+      assertEquals(StudioTheme.color("text-primary"), text.getForeground());
+      assertEquals(StudioTheme.color("text-secondary"), context.getForeground());
+      renderer.getListCellRendererComponent(list, notes.getLast(), 1, false, false);
+      assertEquals("Done", context.getText());
+      assertEquals(StudioTheme.color("text-secondary"), context.getForeground());
+    });
+  }
+
+  @Test
+  void annotationMenuChecksAvailabilityAndActsOnClickedRowEvenIfSelectionChanges()
+      throws Exception {
+    Files.createDirectories(Annotations.file(root).getParent());
+    Files.writeString(
+        Annotations.file(root),
+        """
+        {"version":1,"annotations":[
+          {"id":"a1","note":"Other open note","status":"open"},
+          {"id":"a2","note":"Click this note","status":"open"},
+          {"id":"a3","note":"Completed","status":"done"}
+        ]}
+        """);
+    open();
+    var changed = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> {
+      var list = find(panel, JList.class);
+      list.setSize(320, 420);
+      panel.select("a3");
+      assertNotNull(view.unavailableReason("annotations.mark-done"));
+      var clicked = list.getCellBounds(1, 1);
+      var menu = panel.contextMenuAt(new java.awt.Point(5, clicked.y + clicked.height / 2));
+      assertNotNull(menu);
+      assertEquals("Edit annotation…", menuItem(menu, "annotations.edit").getText());
+      assertTrue(menuItem(menu, "annotations.remove").isEnabled());
+      var markDone = menuItem(menu, "annotations.mark-done");
+      assertTrue(markDone.isEnabled());
+      var done = list.getCellBounds(2, 2);
+      var doneMenu = panel.contextMenuAt(new java.awt.Point(5, done.y + done.height / 2));
+      assertTrue(menuItem(doneMenu, "annotations.reopen").isEnabled());
+      assertNull(panel.contextMenuAt(new java.awt.Point(5, done.y + done.height + 5)));
+      panel.select("a1");
+      panel.onChanged(() -> {
+        if (panel.notes().get(1).status() == Annotation.Status.DONE) changed.complete(null);
+      });
+      markDone.doClick();
+      assertEquals("a1", panel.selectedNote().id());
+    });
+    changed.get(5, TimeUnit.SECONDS);
+    var saved = Annotations.read(root);
+    assertEquals(Annotation.Status.OPEN, saved.getFirst().status());
+    assertEquals(Annotation.Status.DONE, saved.get(1).status());
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void invalidAnnotationMarksItsFieldsWithoutClosingTheForm(Theme theme) throws Exception {
+    open(theme);
+    var ready = new AtomicReference<org.assemblyengine.studio.ui.DialogScaffold>();
+    SwingUtilities.invokeAndWait(() -> {
+      var x = new javax.swing.JTextField("invalid");
+      var y = new javax.swing.JTextField("68");
+      var z = new javax.swing.JTextField("32");
+      var note = new JTextArea(4, 24);
+      var dialog = panel.annotationForm(List.of(x, y, z), note, Optional.empty(), null, true);
+      dialog.primaryButton().doClick();
+      assertFalse(dialog.dismissed());
+      assertEquals("error", x.getClientProperty("JComponent.outline"));
+      assertEquals(
+          "Enter a whole number for X from -2147483648 to 2147483647.",
+          x.getAccessibleContext().getAccessibleDescription());
+      assertNull(y.getClientProperty("JComponent.outline"));
+      assertEquals("Enter a note.", note.getAccessibleContext().getAccessibleDescription());
+      ready.set(dialog);
+    });
+    ReviewScreenshotTest.shoot(
+        "annotation-inline-errors", theme, ready.get(), ready.get().getPreferredSize());
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void realWorkspaceRecordsTheSelectedShapeAndSharesUndoForTheWholeLifecycle(Theme theme)
+      throws Exception {
+    Path site = openEarthworks(theme);
+    String design = Files.readString(site.resolve("grade.ae"));
+    var position = new Annotation.Position(6, -60, 7);
+    var annotation =
+        edt(() -> panel.addAt(position, "Check grade level.")).get(10, TimeUnit.SECONDS);
+    assertEquals(Optional.of("grade"), annotation.element());
+    assertEquals(Optional.of("grade.ae"), annotation.file());
+    assertEquals(Optional.of(position), annotation.at());
+    assertEquals("grade › Area 1", annotation.addressLabel());
+    var part = annotation.memberAddress().orElseThrow().part();
+    assertEquals("areas", part.member());
+    assertEquals(0, part.row());
+    assertEquals(List.of(annotation), Annotations.read(site));
+
+    var list =
+        edt(() -> {
+          view.run("view.annotations");
+          panel.select(annotation.id());
+          return find(panel, JList.class);
+        });
+    ReviewScreenshotTest.shoot(
+        "annotations-addressed", theme, panel, new java.awt.Dimension(340, 320));
+    var form =
+        edt(() -> {
+          var row = list.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
+          assertEquals("Check grade level.", row.getAccessibleName());
+          assertTrue(row.getAccessibleDescription().contains("grade › Area 1"));
+          assertTrue(row.getAccessibleDescription().contains("X 6  Y -60  Z 7"));
+          assertEquals("annotations.edit", list.getInputMap().get(KeyStroke.getKeyStroke("ENTER")));
+          return panel.editForm(annotation, new JTextArea("Check the revised grade level.", 4, 24));
+        });
+    ReviewScreenshotTest.shoot("annotations-edit", theme, form, edt(form::getPreferredSize));
+    SwingUtilities.invokeAndWait(form.primaryButton()::doClick);
+    awaitAnnotation(() ->
+        edtUnchecked(() ->
+            !panel.saving()
+                && "Check the revised grade level.".equals(panel.notes().getFirst().note())));
+    assertEquals("Check the revised grade level.", Annotations.read(site).getFirst().note());
+    undoWithKeys(list, "Undo Edit annotation");
+    awaitAnnotation(() ->
+        edtUnchecked(
+            () -> !panel.saving() && "Check grade level.".equals(panel.notes().getFirst().note())));
+
+    SwingUtilities.invokeAndWait(() -> view.run("annotations.mark-done"));
+    awaitStatus(Annotation.Status.DONE);
+    undoWithKeys(list, "Undo Mark annotation done");
+    awaitStatus(Annotation.Status.OPEN);
+    assertEquals(Optional.empty(), DesignEditUndoTest.replay(view, true));
+    awaitStatus(Annotation.Status.DONE);
+    SwingUtilities.invokeAndWait(() -> view.run("annotations.reopen"));
+    awaitStatus(Annotation.Status.OPEN);
+    undoWithKeys(list, "Undo Reopen annotation");
+    awaitStatus(Annotation.Status.DONE);
+
+    SwingUtilities.invokeAndWait(() -> {
+      var id = list.getInputMap().get(KeyStroke.getKeyStroke("DELETE"));
+      assertEquals("annotations.remove", id);
+      list.getActionMap()
+          .get(id)
+          .actionPerformed(
+              new java.awt.event.ActionEvent(
+                  list, java.awt.event.ActionEvent.ACTION_PERFORMED, id.toString()));
+    });
+    awaitAnnotation(() -> edtUnchecked(() -> !panel.saving() && panel.notes().isEmpty()));
+    assertTrue(Annotations.read(site).isEmpty());
+    undoWithKeys(findNamed(panel, "annotationsEmptyAction"), "Undo Remove annotation");
+    awaitStatus(Annotation.Status.DONE);
+    assertEquals("grade › Area 1", Annotations.read(site).getFirst().addressLabel());
+    assertEquals(design, Files.readString(site.resolve("grade.ae")));
+
+    SwingUtilities.invokeAndWait(view::dispose);
+    view = null;
+    var reopened =
+        edt(() -> {
+          view = new WorkspaceView(DemoSite.openLocal(site));
+          panel = find(view, AnnotationsPanel.class);
+          return view;
+        });
+    WorkspaceTestSupport.awaitLoaded(reopened);
+    assertEquals(Annotation.Status.DONE, edt(() -> panel.notes().getFirst().status()));
+  }
+
+  private void undoWithKeys(Component target, String label) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(label, view.historyActionName(false, target));
+      try (var focus = new DesignEditUndoTest.Focus()) {
+        focus.press(target, "edit.undo");
+      }
+    });
+  }
+
+  private void awaitStatus(Annotation.Status status) throws Exception {
+    awaitAnnotation(() ->
+        edtUnchecked(() ->
+            !panel.saving()
+                && !panel.notes().isEmpty()
+                && panel.notes().getFirst().status() == status));
+  }
+
+  private static boolean edtUnchecked(java.util.concurrent.Callable<Boolean> condition) {
+    try {
+      return edt(condition);
+    } catch (Exception failure) {
+      throw new AssertionError(failure);
+    }
+  }
+
+  private static void awaitAnnotation(BooleanSupplier ready) throws Exception {
+    var until = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    while (!ready.getAsBoolean()) {
+      assertTrue(System.nanoTime() < until, "the annotation workspace did not settle");
+      Thread.sleep(25);
+    }
+  }
+
+  private Path openEarthworks(Theme theme) throws Exception {
+    var project = Path.of(System.getProperty("studio.root"));
+    var ae = TestEngine.earthworksRuntime().resolve("ae").toAbsolutePath().normalize();
+    var fixture =
+        Path.of(
+            System.getenv()
+                .getOrDefault(
+                    "AE_EARTHWORKS_FIXTURE",
+                    project.resolve("../assembly-earthworks/build/fixture").toString()));
+    assumeTrue(Files.isExecutable(ae), "Install the pinned Engine runtime at " + ae);
+    assumeTrue(
+        Files.isRegularFile(fixture.resolve("ae.lock")),
+        "Build the Earthworks fixture: " + fixture);
+    Path site = Files.createDirectory(root.resolve("site"));
+    try (var paths = Files.walk(fixture)) {
+      for (var source : paths.toList()) {
+        var relative = fixture.relativize(source);
+        if (relative.startsWith(".ae/jobs")
+            || relative.startsWith(".ae/plans")
+            || relative.startsWith(".ae/studio")) continue;
+        var destination = site.resolve(relative);
+        if (Files.isDirectory(source)) Files.createDirectories(destination);
+        else Files.copy(source, destination);
+      }
+    }
+    var state = Files.createDirectory(root.resolve("state"));
+    var consent = Files.createDirectory(state.resolve("extension-consent"));
+    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
+    String fingerprint = (String) pins.get("earthworks");
+    Files.writeString(consent.resolve(fingerprint.substring(7) + ".decision"), "allowed\n");
+    var model = DemoSite.openLocal(site);
+    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
+    preferences.setSiteTrust(model.root(), true);
+    preferences.setEnginePath(ae);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(theme);
+      view = new WorkspaceView(model, path -> {}, t -> {}, null, preferences);
+      panel = find(view, AnnotationsPanel.class);
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+    edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
+    awaitAnnotation(() -> model.lsp().elements().stream().anyMatch(e -> e.name().equals("grade")));
+    SwingUtilities.invokeAndWait(() -> view.selectElementForTest("grade"));
+    awaitAnnotation(() ->
+        edtUnchecked(() -> {
+          ShapeId address = view.elementInspector().currentAddress();
+          return address != null && address.member().equals("areas") && address.row() == 0;
+        }));
+    return site;
+  }
+
+  private static javax.swing.JMenuItem menuItem(javax.swing.JPopupMenu menu, String id) {
+    for (var component : menu.getComponents())
+      if (component instanceof javax.swing.JMenuItem item && id.equals(item.getActionCommand()))
+        return item;
+    throw new AssertionError("Missing menu action " + id);
+  }
+
+  @Test
+  void zoomAwayMenuAndKeyboardRoutesCanLeaveTheMinimumDistance() throws Exception {
+    open();
+    SwingUtilities.invokeAndWait(() -> {
+      var base = view.view3dPane().camera();
+      view.view3dPane()
+          .moveTo(
+              new org.assemblyengine.studio.view3d.Camera(
+                  800, 70, 800, base.yaw(), base.pitch(), 2));
+      for (int step = 0; step < 8; step++) {
+        assertNull(view.unavailableReason("camera.zoom-out"));
+        org.assemblyengine.studio.actions.MenuBars.dispatch(view, "camera.zoom-out");
+      }
+      assertEquals(2 * Math.pow(1.25, 8), view.view3dPane().camera().distance(), 1e-9);
+      var key = Actions.get("camera.zoom-out").keyStroke();
+      var id = view.getInputMap(javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW).get(key);
+      assertEquals("camera.zoom-out", id);
+      view.getActionMap()
+          .get(id)
+          .actionPerformed(
+              new java.awt.event.ActionEvent(
+                  view, java.awt.event.ActionEvent.ACTION_PERFORMED, id.toString()));
+      assertEquals(2 * Math.pow(1.25, 9), view.view3dPane().camera().distance(), 1e-9);
+    });
+  }
+
+  private static <T> T find(Component component, Class<T> type) {
+    if (type.isInstance(component)) return type.cast(component);
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = find(child, type);
+        if (found != null) return found;
+      }
+    return null;
+  }
+}

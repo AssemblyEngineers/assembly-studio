@@ -1,0 +1,1045 @@
+package org.assemblyengine.studio.view3d;
+
+import java.awt.BasicStroke;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
+import java.awt.geom.AffineTransform;
+import java.awt.geom.Ellipse2D;
+import java.awt.geom.Line2D;
+import java.awt.geom.Path2D;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.shapes.ElementShapes;
+import org.assemblyengine.studio.shapes.ElementShapes.Shape;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.theme.ShapeStroke;
+import org.assemblyengine.studio.theme.StudioTheme;
+
+/// Declared geometry is a screen overlay, not a guess at the cells an element will make.
+final class OutlineLayer {
+  record Declaration(Path file, String name, List<Shape> values) {
+    Declaration {
+      values = List.copyOf(values);
+    }
+  }
+
+  static Declaration fromMembers(Path file, WorkspaceClient.Members members) {
+    var shapes = new ElementShapes();
+    shapes.rebuild(members);
+    return new Declaration(file, members.element().name(), shapes.shapes());
+  }
+
+  private List<Declaration> declarations = List.of();
+  private List<Declaration> reported = List.of();
+  private ElementShapes shapes;
+  private Span siteBounds;
+
+  void siteBounds(Span bounds) {
+    siteBounds = bounds;
+    rebuild();
+  }
+
+  private final List<Hit> hits = new ArrayList<>();
+
+  private static final class Hit {
+    final Shape shape;
+    final List<Line2D.Double> lines = new ArrayList<>();
+    java.awt.Rectangle label;
+
+    Hit(Shape shape) {
+      this.shape = shape;
+    }
+  }
+
+  private boolean pressOwned;
+  java.util.function.BooleanSupplier redrawing = () -> false;
+  java.util.function.Supplier<List<java.awt.Rectangle>> gripBounds = List::of;
+  Runnable focusCanvas = () -> {};
+  private final java.awt.Rectangle paintedBounds = new java.awt.Rectangle();
+
+  void bind(ElementShapes model) {
+    shapes = model;
+  }
+
+  void rebuild() {
+    hits.clear();
+    declarations = reported;
+    paintedBounds.setBounds(0, 0, 0, 0);
+    if (selected != null && shapes != null && !shapes.shapes().isEmpty()) {
+      var all = new ArrayList<Declaration>(reported.size() + 1);
+      for (var declaration : reported)
+        if (!selected.equals(declaration.name())) all.add(declaration);
+      all.add(new Declaration(null, selected, shapes.shapes()));
+      declarations = all;
+    }
+    extent = bounds(null, 0);
+  }
+
+  private SliceSource.Extent extent;
+  private boolean shown = true;
+  private String selected;
+  private String hoveredElement;
+
+  void use(List<Declaration> declarations) {
+    reported = declarations;
+    rebuild();
+  }
+
+  boolean shown() {
+    return shown;
+  }
+
+  void toggle() {
+    shown = !shown;
+    if (!shown) hits.clear();
+  }
+
+  void select(String element) {
+    selected = element;
+    rebuild();
+  }
+
+  void hoverElement(String element) {
+    hoveredElement = element;
+  }
+
+  boolean visible() {
+    return shown && available();
+  }
+
+  boolean available() {
+    return extent != null;
+  }
+
+  int nearest(SliceSource.Plane plane, int midpoint) {
+    int best = midpoint;
+    long distance = Long.MAX_VALUE;
+    if (!visible()) return best;
+    for (var declaration : declarations)
+      for (var shape : declaration.values()) {
+        var value = shape.value();
+        long low, high;
+        if (value instanceof MemberValue.BoxValue box) {
+          if (shape.footprint() && plane == SliceSource.Plane.LAYER) return midpoint;
+          low = axis(box.span().min(), plane);
+          high = axis(box.span().max(), plane);
+        } else {
+          low = Long.MAX_VALUE;
+          high = Long.MIN_VALUE;
+          for (var point : ((MemberValue.PositionsValue) value).points()) {
+            long coordinate = axis(point, plane);
+            low = Math.min(low, coordinate);
+            high = Math.max(high, coordinate);
+          }
+          if (high < low) continue;
+        }
+        int candidate = Bounds.clamp(Math.max(low, Math.min(high, midpoint)));
+        long delta = Math.abs((long) candidate - midpoint);
+        if (delta < distance || (delta == distance && candidate < best)) {
+          best = candidate;
+          distance = delta;
+        }
+      }
+    return best;
+  }
+
+  SliceSource.Extent extent() {
+    return shown ? extent : null;
+  }
+
+  /// The box the first 3D view fits. Boxes set its height, a volume as written and a footprint at
+  /// its level. Outlines and lines widen it sideways, and set its height only when no box does: a
+  /// point's height may be one its kind ignores, as a landform reads only x and z, so a file that
+  /// writes 0 over ground at -61 would otherwise frame sixty blocks of sky.
+  ///
+  /// It is null until the engine has reported the design's outlines. Journey 12: a selection put
+  /// back on opening read its own shapes before the design's came, and the first view framed that
+  /// one element and left the rest of the design out of view.
+  SliceSource.Extent framingExtent() {
+    if (reported.isEmpty()) return null;
+    var boxes = new Bounds();
+    var outlines = new Bounds();
+    for (var declaration : declarations)
+      for (var shape : declaration.values())
+        if (shape.value() instanceof MemberValue.BoxValue box) {
+          var span = box.span();
+          if (shape.footprint()) {
+            long y = (long) Math.floor(shape.footprintY());
+            boxes.include(span.min().x(), y, span.min().z());
+            boxes.include(span.max().x(), y, span.max().z());
+          } else {
+            boxes.include(span.min());
+            boxes.include(span.max());
+          }
+        } else
+          for (var point : ((MemberValue.PositionsValue) shape.value()).points())
+            outlines.include(point);
+    var work = boxes.extent();
+    var around = outlines.extent();
+    if (work == null || around == null) return work != null ? work : around;
+    return new SliceSource.Extent(
+        Math.min(work.minX(), around.minX()),
+        work.minY(),
+        Math.min(work.minZ(), around.minZ()),
+        Math.max(work.maxX(), around.maxX()),
+        work.maxY(),
+        Math.max(work.maxZ(), around.maxZ()));
+  }
+
+  SliceSource.Extent sliceExtent(SliceSource.Plane plane, int at) {
+    return visible() ? bounds(plane, at) : null;
+  }
+
+  private SliceSource.Extent bounds(SliceSource.Plane plane, int at) {
+    var bounds = new Bounds();
+    for (var declaration : declarations)
+      for (var shape : declaration.values())
+        if (shape.value() instanceof MemberValue.BoxValue box) {
+          var span = box.span();
+          if (shape.footprint()) {
+            var min = span.min();
+            var max = span.max();
+            if (plane == SliceSource.Plane.SECTION && !intersects(min.z(), max.z(), at)) continue;
+            long y = (long) Math.floor(shape.footprintY());
+            long low = plane == null && siteBounds != null ? siteBounds.min().y() : y;
+            long high = plane == null && siteBounds != null ? siteBounds.max().y() : y;
+            if (plane == SliceSource.Plane.LAYER) low = high = at;
+            bounds.include(min.x(), low, min.z());
+            bounds.include(max.x(), high, max.z());
+          } else if (plane == null
+              || intersects(axis(span.min(), plane), axis(span.max(), plane), at)) {
+            bounds.include(span.min());
+            bounds.include(span.max());
+          }
+        } else {
+          var points = ((MemberValue.PositionsValue) shape.value()).points();
+          Point before = shape.closed() && points.size() > 2 ? points.getLast() : null;
+          for (var point : points) {
+            if (plane == null || axis(point, plane) == at) bounds.include(point);
+            if (plane != null && before != null) {
+              long a = axis(before, plane), b = axis(point, plane);
+              if (a != b && intersects(Math.min(a, b), Math.max(a, b), at)) {
+                bounds.include(before, point, crossing(a, b, a < b ? at : at + 1.0));
+                bounds.include(before, point, crossing(a, b, a < b ? at + 1.0 : at));
+              }
+            }
+            before = point;
+          }
+        }
+    return bounds.extent();
+  }
+
+  SliceSource.Extent selectedExtent() {
+    var bounds = new Bounds();
+    var current = currentShapeId();
+    for (var declaration : declarations) {
+      if (!declaration.name().equals(selected)) continue;
+      for (var shape : declaration.values()) {
+        if (current != null && !shape.id().equals(current)) continue;
+        if (shape.value() instanceof MemberValue.BoxValue box) {
+          var min = box.span().min();
+          var max = box.span().max();
+          if (shape.footprint()) {
+            long y = (long) Math.floor(shape.footprintY());
+            bounds.include(min.x(), y, min.z());
+            bounds.include(max.x(), y, max.z());
+          } else {
+            bounds.include(min);
+            bounds.include(max);
+          }
+        } else
+          for (var point : ((MemberValue.PositionsValue) shape.value()).points())
+            bounds.include(point);
+      }
+    }
+    return bounds.extent();
+  }
+
+  /// Keep the smallest enclosing box in frame when it gives the current shape context.
+  SliceSource.Extent enclosingExtent(SliceSource.Extent focused) {
+    var current = currentShapeId();
+    if (current == null) return null;
+    Span enclosing = null;
+    double enclosingSize = Double.POSITIVE_INFINITY;
+    for (var declaration : declarations) {
+      if (!declaration.name().equals(selected)) continue;
+      for (var shape : declaration.values()) {
+        if (shape.id().equals(current) || !(shape.value() instanceof MemberValue.BoxValue box))
+          continue;
+        var span = box.span();
+        var min = span.min();
+        var max = span.max();
+        if (min.x() > focused.minX()
+            || max.x() < focused.maxX()
+            || min.y() > focused.minY()
+            || max.y() < focused.maxY()
+            || min.z() > focused.minZ()
+            || max.z() < focused.maxZ()) continue;
+        double size =
+            (max.x() - (double) min.x() + 1)
+                * (max.y() - (double) min.y() + 1)
+                * (max.z() - (double) min.z() + 1);
+        if (size < enclosingSize) {
+          enclosing = span;
+          enclosingSize = size;
+        }
+      }
+    }
+    if (enclosing == null) return null;
+    var bounds = new Bounds();
+    bounds.include(enclosing.min());
+    bounds.include(enclosing.max());
+    return bounds.extent();
+  }
+
+  /// The painted current shape, not the overall extent or neighbouring declarations.
+  void includeCurrentBounds(java.awt.Rectangle bounds) {
+    if (!visible() || shapes == null) return;
+    var current = currentShapeId();
+    if (current == null) return;
+    for (var hit : hits) {
+      if (!current.equals(hit.shape.id())) continue;
+      for (var line : hit.lines) {
+        includePaintedPoint(bounds, line.x1, line.y1);
+        includePaintedPoint(bounds, line.x2, line.y2);
+      }
+      if (hit.label != null) bounds.add(hit.label);
+      return;
+    }
+  }
+
+  private void includePaintedPoint(java.awt.Rectangle bounds, double x, double y) {
+    int px = (int) Math.clamp(x, paintedBounds.getMinX(), paintedBounds.getMaxX());
+    int py = (int) Math.clamp(y, paintedBounds.getMinY(), paintedBounds.getMaxY());
+    bounds.add(px, py);
+  }
+
+  private ShapeId currentShapeId() {
+    return shapes == null ? null : shapes.currentShape().map(Shape::id).orElse(null);
+  }
+
+  boolean mouse(java.awt.event.MouseEvent event) {
+    if (shapes == null || !visible()) return false;
+    int type = event.getID();
+    if (type == java.awt.event.MouseEvent.MOUSE_RELEASED && pressOwned) {
+      pressOwned = false;
+      return true;
+    }
+    if (type == java.awt.event.MouseEvent.MOUSE_EXITED) {
+      shapes.hover(null, this);
+      return false;
+    }
+    if (type != java.awt.event.MouseEvent.MOUSE_MOVED
+        && type != java.awt.event.MouseEvent.MOUSE_PRESSED) return false;
+    if (type == java.awt.event.MouseEvent.MOUSE_PRESSED
+        && (!javax.swing.SwingUtilities.isLeftMouseButton(event) || event.isAltDown()))
+      return false;
+    int x = event.getX(), y = event.getY();
+    var id = hit(x, y, StudioTheme.px("space-2"));
+    shapes.hover(id, this);
+    if (id == null || type != java.awt.event.MouseEvent.MOUSE_PRESSED) return false;
+    shapes.selectInCanvas(id);
+    focusCanvas.run();
+    pressOwned = true;
+    return true;
+  }
+
+  private ShapeId hit(int x, int y, int reach) {
+    if (!paintedBounds.contains(x, y)) return null;
+    for (var hit : hits.reversed())
+      if (hit.label != null && hit.label.contains(x, y)) return hit.shape.id();
+    double nearest = reach;
+    ShapeId result = null;
+    for (var hit : hits)
+      for (var line : hit.lines) {
+        double distance = line.ptSegDist(x, y);
+        if (distance <= nearest) {
+          nearest = distance;
+          result = hit.shape.id();
+        }
+      }
+    return result;
+  }
+
+  boolean protectsSlice(int x, int y, Point point) {
+    if (point == null || !visible() || selected == null) return false;
+    if (hit(x, y, StudioTheme.px("space-6")) != null) return true;
+    for (var hit : hits)
+      if (hit.shape.value() instanceof MemberValue.BoxValue box) {
+        var min = box.span().min();
+        var max = box.span().max();
+        if (intersects(min.x(), max.x(), point.x())
+            && (hit.shape.footprint() || intersects(min.y(), max.y(), point.y()))
+            && intersects(min.z(), max.z(), point.z())) return true;
+      }
+    return false;
+  }
+
+  boolean protectsScene(int x, int y, Ray ray) {
+    if (!visible() || selected == null || !paintedBounds.contains(x, y)) return false;
+    if (hit(x, y, StudioTheme.px("space-6")) != null) return true;
+    for (var hit : hits)
+      if (hit.shape.value() instanceof MemberValue.BoxValue box) {
+        var min = box.span().min();
+        var max = box.span().max();
+        if (hit.shape.footprint()) {
+          double distance = (hit.shape.footprintY() - ray.origin()[1]) / ray.direction()[1];
+          if (distance >= 0) {
+            double px = ray.origin()[0] + distance * ray.direction()[0];
+            double pz = ray.origin()[2] + distance * ray.direction()[2];
+            if (px >= min.x() && px <= max.x() + 1.0 && pz >= min.z() && pz <= max.z() + 1.0)
+              return true;
+          }
+          continue;
+        }
+        if (ray.crossing(
+                new double[] {min.x(), min.y(), min.z()},
+                new double[] {max.x() + 1.0, max.y() + 1.0, max.z() + 1.0})
+            != null) return true;
+      }
+    return false;
+  }
+
+  void paintScene(
+      Graphics2D graphics, Camera camera, int width, int height, java.awt.Rectangle canvas) {
+    if (!visible() || width < 1 || height < 1) return;
+    paint(
+        graphics,
+        new SceneProjection(
+            graphics, camera.viewProjection((double) width / height), width, height),
+        canvas);
+  }
+
+  /// Marks the accepted design cell under the pointer without changing the selected element.
+  void paintHoverCell(
+      Graphics2D graphics, DesignLayer.Picked cell, Camera camera, int width, int height) {
+    if (cell == null || width < 1 || height < 1) return;
+    graphics.setColor(StudioTheme.color("cad-hover"));
+    graphics.setStroke(new BasicStroke(StudioTheme.px("stroke-selection")));
+    var projection =
+        new SceneProjection(
+            graphics, camera.viewProjection((double) width / height), width, height);
+    var point = new Point(cell.x(), cell.y(), cell.z());
+    projection.box(new Span(point, point));
+  }
+
+  void paintSlice(
+      Graphics2D g,
+      AffineTransform affine,
+      SliceSource.Plane plane,
+      int at,
+      java.awt.Rectangle canvas) {
+    if (!visible()) return;
+    paint(g, new SliceProjection(g, affine, plane, at), canvas);
+  }
+
+  void paintStop(Graphics2D g, Span stop, Camera camera, int width, int height) {
+    if (width < 1 || height < 1) return;
+    var projection =
+        new SceneProjection(g, camera.viewProjection((double) width / height), width, height);
+    drawStop(g, stop, projection);
+  }
+
+  void paintStop(Graphics2D g, Span stop, AffineTransform affine, SliceSource.Plane plane, int at) {
+    drawStop(g, stop, new SliceProjection(g, affine, plane, at));
+  }
+
+  /// Uses the same caption as the normal viewport, over this side's own outline.
+  static void reviewOutlines(
+      Graphics2D g,
+      List<Span> spans,
+      Span selected,
+      String address,
+      Camera camera,
+      int width,
+      int height,
+      java.awt.Rectangle clip) {
+    var projection =
+        new SceneProjection(g, camera.viewProjection((double) width / height), width, height);
+    List<Line2D.Double> edges = selected == null ? List.of() : new ArrayList<>(12);
+    for (var span : spans) {
+      projection.trace = span.equals(selected) && edges.isEmpty() ? edges : null;
+      projection.box(span);
+    }
+    if (!edges.isEmpty()) {
+      g.setFont(StudioTheme.font("ui-caption"));
+      label(g, address, edges, clip, g.getColor(), true, List.of());
+    }
+  }
+
+  private static void drawStop(Graphics2D g, Span stop, Projection projection) {
+    g.setColor(StudioTheme.color("cad-conflict"));
+    g.setStroke(new BasicStroke(StudioTheme.px("stroke-selection")));
+    projection.box(stop);
+  }
+
+  private void paint(Graphics2D g, Projection projection, java.awt.Rectangle clip) {
+    hits.clear();
+    paintedBounds.setBounds(clip);
+    g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+    var hairline = new BasicStroke(StudioTheme.px("stroke-hairline"));
+    for (var declaration : declarations) {
+      if (Objects.equals(declaration.name(), selected)) continue;
+      boolean hovered = Objects.equals(declaration.name(), hoveredElement);
+      g.setColor(StudioTheme.color(hovered ? "cad-hover" : "cad-dimension"));
+      for (var shape : declaration.values()) {
+        g.setStroke(
+            hovered
+                ? sideFootprint(shape, projection)
+                    ? footprintStroke(true)
+                    : ShapeStroke.forRole(shape.role(), true)
+                : sideFootprint(shape, projection) ? footprintStroke(false) : hairline);
+        paint(shape, projection);
+      }
+    }
+    if (selected == null) return;
+    // An extension can trace the very same limit with a heavier selection stroke. An underlay
+    // keeps the editable wire legible over that stroke, including between its dashes.
+    var underlay = (Graphics2D) g.create();
+    try {
+      underlay.setColor(StudioTheme.color("surface-canvas"));
+      underlay.setStroke(
+          new BasicStroke(
+              StudioTheme.px("stroke-selection") + 2 * StudioTheme.px("stroke-hairline")));
+      projection.underlay = underlay;
+      paintSelected(g, projection, clip);
+    } finally {
+      underlay.dispose();
+    }
+  }
+
+  private void paintSelected(Graphics2D g, Projection projection, java.awt.Rectangle clip) {
+    g.setFont(StudioTheme.font("ui-caption"));
+    for (var declaration : declarations) {
+      if (!selected.equals(declaration.name())) continue;
+      for (var shape : declaration.values()) {
+        boolean current = shape.id().equals(currentShapeId());
+        if (current && redrawing.getAsBoolean()) continue;
+        boolean hover = shapes != null && shapes.hovered().filter(shape.id()::equals).isPresent();
+        boolean pickHover = Objects.equals(hoveredElement, declaration.name());
+        var ink = StudioTheme.color("cad-role-" + shape.role());
+        g.setColor(pickHover ? StudioTheme.color("cad-hover") : hover ? ink.brighter() : ink);
+        g.setStroke(
+            sideFootprint(shape, projection)
+                ? footprintStroke(current || hover || pickHover)
+                : ShapeStroke.forRole(shape.role(), current || hover || pickHover));
+        var hit = new Hit(shape);
+        projection.trace = hit.lines;
+        paint(shape, projection);
+        projection.finishWire();
+        projection.trace = null;
+        if (!hit.lines.isEmpty()) hits.add(hit);
+      }
+    }
+    // Complete every wire before placing captions, so a crossing edge cannot obscure a name.
+    var occupied = new ArrayList<>(gripBounds.get());
+    for (var hit : hits) {
+      var shape = hit.shape;
+      boolean current = shape.id().equals(currentShapeId());
+      boolean hover = shapes != null && shapes.hovered().filter(shape.id()::equals).isPresent();
+      boolean pickHover = Objects.equals(hoveredElement, selected);
+      hit.label =
+          label(
+              g,
+              shape.name(),
+              measurement(shape),
+              hit.lines,
+              clip,
+              StudioTheme.color(pickHover ? "cad-hover" : "cad-role-" + shape.role()),
+              current && !pickHover,
+              hover || pickHover,
+              occupied);
+      if (hit.label != null) occupied.add(hit.label);
+    }
+  }
+
+  static java.awt.Rectangle label(
+      Graphics2D g,
+      String name,
+      List<Line2D.Double> lines,
+      java.awt.Rectangle clip,
+      java.awt.Color ink,
+      boolean current,
+      List<java.awt.Rectangle> occupied) {
+    return label(g, name, "", lines, clip, ink, current, false, occupied);
+  }
+
+  private static java.awt.Rectangle label(
+      Graphics2D g,
+      String name,
+      String measurement,
+      List<Line2D.Double> lines,
+      java.awt.Rectangle clip,
+      java.awt.Color ink,
+      boolean current,
+      boolean hover,
+      List<java.awt.Rectangle> occupied) {
+    g.setFont(StudioTheme.font("ui-caption"));
+    var nameMetrics = g.getFontMetrics();
+    g.setFont(StudioTheme.font("numeric"));
+    var valueMetrics = g.getFontMetrics();
+    int gap = measurement.isEmpty() ? 0 : StudioTheme.px("space-4");
+    int pad = StudioTheme.px("space-4");
+    int w = nameMetrics.stringWidth(name) + gap + valueMetrics.stringWidth(measurement) + 2 * pad;
+    int line = Math.max(nameMetrics.getHeight(), valueMetrics.getHeight());
+    int h = line + 2 * pad;
+    if (w > clip.width || h > clip.height) return null;
+    double ax = 0, ay = Double.POSITIVE_INFINITY;
+    for (var lineSegment : lines) {
+      if (!clip.intersectsLine(lineSegment) && !clip.contains(lineSegment.x1, lineSegment.y1))
+        continue;
+      if (lineSegment.y1 < ay || (lineSegment.y1 == ay && lineSegment.x1 < ax)) {
+        ax = lineSegment.x1;
+        ay = lineSegment.y1;
+      }
+      if (lineSegment.y2 < ay || (lineSegment.y2 == ay && lineSegment.x2 < ax)) {
+        ax = lineSegment.x2;
+        ay = lineSegment.y2;
+      }
+    }
+    if (!Double.isFinite(ay)) return null;
+    int left =
+        Math.clamp(Math.round(ax + StudioTheme.px("space-6")), clip.x, clip.x + clip.width - w);
+    int top =
+        Math.clamp(
+            Math.round(ay - h - StudioTheme.px("space-6")), clip.y, clip.y + clip.height - h);
+    var box = new java.awt.Rectangle(left, top, w, h);
+    int bestX = 0, bestY = 0;
+    double nearest = Double.POSITIVE_INFINITY;
+    for (int column = 0; column <= 2 * clip.width / (w + pad) + 2; column++) {
+      box.x =
+          Math.clamp(
+              left + (column % 2 == 0 ? column / 2 : -(column + 1) / 2) * (w + pad),
+              clip.x,
+              clip.x + clip.width - w);
+      double dx = box.x - left;
+      if (dx * dx >= nearest) continue;
+      for (int step = 0; step <= 2 * clip.height / (h + pad) + 2; step++) {
+        box.y = top + (step % 2 == 0 ? -step / 2 : (step + 1) / 2) * (h + pad);
+        if (!clip.contains(box) || overlapsLabel(box, occupied)) continue;
+        double dy = box.y - top;
+        double distance = dx * dx + dy * dy;
+        if (distance < nearest) {
+          nearest = distance;
+          bestX = box.x;
+          bestY = box.y;
+          if (distance == 0) break;
+        }
+      }
+    }
+    if (Double.isFinite(nearest)) {
+      var best = new java.awt.Rectangle(bestX, bestY, w, h);
+      if (best.x != left || best.y != top) {
+        g.setColor(StudioTheme.color("border-subtle"));
+        g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
+        g.draw(
+            new Line2D.Double(
+                ax, ay, Math.clamp(ax, best.x, best.x + w), Math.clamp(ay, best.y, best.y + h)));
+      }
+      int radius = StudioTheme.px("radius-sm");
+      g.setColor(StudioTheme.color("surface-raised"));
+      g.fillRoundRect(best.x, best.y, w, h, radius, radius);
+      g.setColor(
+          StudioTheme.color(current ? "cad-selection" : hover ? "cad-hover" : "border-subtle"));
+      g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
+      g.drawRoundRect(best.x, best.y, w, h, radius, radius);
+      int baseline = best.y + pad + Math.max(nameMetrics.getAscent(), valueMetrics.getAscent());
+      g.setFont(StudioTheme.font("ui-caption"));
+      g.setColor(StudioTheme.color("text-primary"));
+      g.drawString(name, best.x + pad, baseline);
+      if (!measurement.isEmpty()) {
+        g.setFont(StudioTheme.font("numeric"));
+        g.setColor(StudioTheme.color("text-secondary"));
+        g.drawString(measurement, best.x + pad + nameMetrics.stringWidth(name) + gap, baseline);
+      }
+      return best;
+    }
+    return null;
+  }
+
+  private static String measurement(Shape shape) {
+    if (shape.value() instanceof MemberValue.BoxValue box) {
+      var span = box.span();
+      long width = span.max().x() - span.min().x() + 1;
+      long depth = span.max().z() - span.min().z() + 1;
+      if (shape.footprint()) return width + " × " + depth + " blocks";
+      long height = span.max().y() - span.min().y() + 1;
+      return width + " × " + height + " × " + depth + " blocks";
+    }
+    int count = ((MemberValue.PositionsValue) shape.value()).points().size();
+    return count + (count == 1 ? " point" : " points");
+  }
+
+  private static boolean overlapsLabel(java.awt.Rectangle box, List<java.awt.Rectangle> occupied) {
+    for (var other : occupied) if (box.intersects(other)) return true;
+    return false;
+  }
+
+  private void paint(Shape shape, Projection projection) {
+    if (shape.value() instanceof MemberValue.BoxValue box) {
+      if (shape.footprint())
+        projection.footprint(box.span(), shape.footprintY(), shape.hasFootprintLevel(), siteBounds);
+      else projection.box(box.span());
+    } else {
+      var points = ((MemberValue.PositionsValue) shape.value()).points();
+      Point before = shape.closed() && points.size() > 2 ? points.getLast() : null;
+      for (var point : points) {
+        if (before != null) projection.segment(before, point);
+        projection.point(point);
+        before = point;
+      }
+    }
+  }
+
+  private static boolean sideFootprint(Shape shape, Projection projection) {
+    return shape.footprint()
+        && projection instanceof SliceProjection slice
+        && slice.plane == SliceSource.Plane.SECTION;
+  }
+
+  private static BasicStroke footprintStroke(boolean current) {
+    int dash = StudioTheme.px("space-4");
+    return new BasicStroke(
+        StudioTheme.px(current ? "stroke-selection" : "stroke-hairline"),
+        BasicStroke.CAP_BUTT,
+        BasicStroke.JOIN_MITER,
+        10f,
+        new float[] {dash, dash},
+        0f);
+  }
+
+  private static long axis(Point point, SliceSource.Plane plane) {
+    return plane == SliceSource.Plane.LAYER ? point.y() : point.z();
+  }
+
+  private static boolean intersects(long min, long max, long at) {
+    return min <= at && at <= max;
+  }
+
+  // Positions sit at the centers of cells, while the two faces of the slice are a block apart.
+  private static double crossing(long from, long to, double face) {
+    return Math.clamp((face - (from + 0.5)) / (to - (double) from), 0.0, 1.0);
+  }
+
+  private static double along(long from, long to, double fraction) {
+    return from + 0.5 + fraction * (to - (double) from);
+  }
+
+  private abstract static class Projection {
+    final Graphics2D g;
+    final Line2D.Double line = new Line2D.Double();
+    private final Ellipse2D.Double marker = new Ellipse2D.Double();
+    private final int radius = StudioTheme.px("space-2");
+    List<Line2D.Double> trace;
+    Graphics2D underlay;
+    private Path2D.Double wire;
+    private Path2D.Double points;
+
+    Projection(Graphics2D g) {
+      this.g = g;
+    }
+
+    abstract void box(Span span);
+
+    abstract void footprint(Span span, double height, boolean level, Span siteBounds);
+
+    abstract void segment(Point from, Point to);
+
+    abstract void point(Point point);
+
+    final void line(double x1, double y1, double x2, double y2) {
+      line.setLine(x1, y1, x2, y2);
+      if (trace != null) trace.add(new Line2D.Double(x1, y1, x2, y2));
+      if (trace == null || underlay == null) {
+        g.draw(line);
+      } else {
+        underlay.draw(line);
+        if (wire == null) wire = new Path2D.Double();
+        wire.moveTo(x1, y1);
+        wire.lineTo(x2, y2);
+      }
+    }
+
+    final void marker(double x, double y) {
+      marker.setFrame(x - radius, y - radius, radius * 2, radius * 2);
+      if (trace == null) {
+        g.fill(marker);
+      } else {
+        trace.add(new Line2D.Double(x, y, x, y));
+        underlay.draw(marker);
+        if (points == null) points = new Path2D.Double();
+        points.append(marker, false);
+      }
+    }
+
+    // Stroke after all the backing edges: a box corner must not erase the edge it joins.
+    void finishWire() {
+      if (wire != null) {
+        g.draw(wire);
+        wire.reset();
+      }
+      if (points != null) {
+        g.fill(points);
+        points.reset();
+      }
+    }
+  }
+
+  private static final class SceneProjection extends Projection {
+    private final float[] matrix;
+    private final double halfWidth;
+    private final double halfHeight;
+
+    SceneProjection(Graphics2D g, float[] matrix, int width, int height) {
+      super(g);
+      this.matrix = matrix;
+      halfWidth = width / 2.0;
+      halfHeight = height / 2.0;
+    }
+
+    @Override
+    void box(Span span) {
+      var min = span.min();
+      var max = span.max();
+      double x = max.x() + 1.0, y = max.y() + 1.0, z = max.z() + 1.0;
+      for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++) {
+          double yy = a == 0 ? min.y() : y;
+          double zz = b == 0 ? min.z() : z;
+          double xx = a == 0 ? min.x() : x;
+          edge(min.x(), yy, zz, x, yy, zz);
+          edge(xx, min.y(), zz, xx, y, zz);
+          yy = b == 0 ? min.y() : y;
+          edge(xx, yy, min.z(), xx, yy, z);
+        }
+    }
+
+    @Override
+    void footprint(Span span, double height, boolean level, Span siteBounds) {
+      var min = span.min();
+      var max = span.max();
+      double x1 = max.x() + 1.0, z1 = max.z() + 1.0;
+      double depth = Math.max(x1 - min.x(), z1 - min.z());
+      double bottom = siteBounds == null ? height - depth : siteBounds.min().y();
+      double top = siteBounds == null ? height + depth : siteBounds.max().y() + 1.0;
+      var color = g.getColor();
+      var ink =
+          new java.awt.Color(
+              color.getRed(),
+              color.getGreen(),
+              color.getBlue(),
+              StudioTheme.color("dock-overlay").getAlpha());
+      var faded =
+          new java.awt.Color(
+              color.getRed(),
+              color.getGreen(),
+              color.getBlue(),
+              StudioTheme.color("transparent").getAlpha());
+      for (int corner = 0; corner < 4; corner++) {
+        double x = (corner & 1) == 0 ? min.x() : x1;
+        double z = (corner & 2) == 0 ? min.z() : z1;
+        fade(x, height, z, bottom, ink, faded);
+        fade(x, height, z, top, ink, faded);
+      }
+      g.setColor(color);
+      edge(min.x(), height, min.z(), x1, height, min.z());
+      edge(x1, height, min.z(), x1, height, z1);
+      edge(x1, height, z1, min.x(), height, z1);
+      edge(min.x(), height, z1, min.x(), height, min.z());
+    }
+
+    private void fade(
+        double x, double y, double z, double end, java.awt.Color ink, java.awt.Color faded) {
+      double near = component(3, x, y, z) + component(2, x, y, z);
+      if (near <= 0 || end == y) return;
+      double endNear = component(3, x, end, z) + component(2, x, end, z);
+      if (endNear < 0) end = y + (end - y) * near / (near - endNear);
+      double w0 = component(3, x, y, z), w1 = component(3, x, end, z);
+      if (w0 <= 0 || w1 <= 0) return;
+      float x0 = (float) pixelX(x, y, z, w0), y0 = (float) pixelY(x, y, z, w0);
+      float x1 = (float) pixelX(x, end, z, w1), y1 = (float) pixelY(x, end, z, w1);
+      if (x0 == x1 && y0 == y1 || !Float.isFinite(x1) || !Float.isFinite(y1)) return;
+      g.setPaint(new java.awt.GradientPaint(x0, y0, ink, x1, y1, faded));
+      line.setLine(x0, y0, x1, y1);
+      g.draw(line);
+    }
+
+    @Override
+    void segment(Point from, Point to) {
+      edge(from.x(), from.y(), from.z(), to.x(), to.y(), to.z());
+    }
+
+    @Override
+    void point(Point point) {
+      double x = point.x(), y = point.y(), z = point.z();
+      double w = component(3, x, y, z), depth = component(2, x, y, z);
+      if (w > 0 && depth >= -w && depth <= w) marker(pixelX(x, y, z, w), pixelY(x, y, z, w));
+    }
+
+    private void edge(double ax, double ay, double az, double bx, double by, double bz) {
+      double nearA = component(3, ax, ay, az) + component(2, ax, ay, az);
+      double nearB = component(3, bx, by, bz) + component(2, bx, by, bz);
+      if (nearA < 0 && nearB < 0) return;
+      // A box can surround the camera. Clip edges at the near plane instead of dropping them.
+      if (nearA < 0) {
+        double t = nearA / (nearA - nearB);
+        ax += t * (bx - ax);
+        ay += t * (by - ay);
+        az += t * (bz - az);
+      } else if (nearB < 0) {
+        double t = nearB / (nearB - nearA);
+        bx += t * (ax - bx);
+        by += t * (ay - by);
+        bz += t * (az - bz);
+      }
+      double wa = component(3, ax, ay, az), wb = component(3, bx, by, bz);
+      if (wa <= 0 || wb <= 0) return;
+      if (component(2, ax, ay, az) > wa && component(2, bx, by, bz) > wb) return;
+      line(
+          pixelX(ax, ay, az, wa),
+          pixelY(ax, ay, az, wa),
+          pixelX(bx, by, bz, wb),
+          pixelY(bx, by, bz, wb));
+    }
+
+    private double component(int row, double x, double y, double z) {
+      return matrix[row] * x + matrix[4 + row] * y + matrix[8 + row] * z + matrix[12 + row];
+    }
+
+    private double pixelX(double x, double y, double z, double w) {
+      return (1 + component(0, x, y, z) / w) * halfWidth;
+    }
+
+    private double pixelY(double x, double y, double z, double w) {
+      return (1 - component(1, x, y, z) / w) * halfHeight;
+    }
+  }
+
+  private static final class SliceProjection extends Projection {
+    private final AffineTransform affine;
+    private final SliceSource.Plane plane;
+    private final int at;
+
+    SliceProjection(Graphics2D g, AffineTransform affine, SliceSource.Plane plane, int at) {
+      super(g);
+      this.affine = affine;
+      this.plane = plane;
+      this.at = at;
+    }
+
+    @Override
+    void box(Span span) {
+      var min = span.min();
+      var max = span.max();
+      if (!intersects(axis(min, plane), axis(max, plane), at)) return;
+      double x1 = x(min.x()), x2 = x(max.x() + 1.0);
+      double y1 = y(vertical(min)), y2 = y(vertical(max) + 1.0);
+      line(x1, y1, x2, y1);
+      line(x2, y1, x2, y2);
+      line(x2, y2, x1, y2);
+      line(x1, y2, x1, y1);
+    }
+
+    @Override
+    void footprint(Span span, double height, boolean level, Span siteBounds) {
+      var min = span.min();
+      var max = span.max();
+      double x1 = x(min.x()), x2 = x(max.x() + 1.0);
+      if (plane == SliceSource.Plane.LAYER) {
+        double z1 = y(min.z()), z2 = y(max.z() + 1.0);
+        line(x1, z1, x2, z1);
+        line(x2, z1, x2, z2);
+        line(x2, z2, x1, z2);
+        line(x1, z2, x1, z1);
+      } else if (intersects(min.z(), max.z(), at)) {
+        var clip = g.getClipBounds();
+        double bottom = siteBounds == null ? clip.getMaxY() : y(siteBounds.min().y());
+        double top = siteBounds == null ? clip.getMinY() : y(siteBounds.max().y() + 1.0);
+        line(x1, bottom, x1, top);
+        line(x2, bottom, x2, top);
+        if (level) {
+          var color = g.getColor();
+          var dashed = g.getStroke();
+          g.setColor(StudioTheme.color("cad-axis-y"));
+          g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
+          g.draw(new Line2D.Double(x1, y(height), x2, y(height)));
+          g.setStroke(dashed);
+          g.setColor(color);
+        }
+      }
+    }
+
+    @Override
+    void segment(Point from, Point to) {
+      long a = axis(from, plane), b = axis(to, plane);
+      if (!intersects(Math.min(a, b), Math.max(a, b), at)) return;
+      double start = a == b ? 0 : crossing(a, b, a < b ? at : at + 1.0);
+      double end = a == b ? 1 : crossing(a, b, a < b ? at + 1.0 : at);
+      long v1 = vertical(from), v2 = vertical(to);
+      line(
+          x(along(from.x(), to.x(), start)),
+          y(along(v1, v2, start)),
+          x(along(from.x(), to.x(), end)),
+          y(along(v1, v2, end)));
+    }
+
+    @Override
+    void point(Point point) {
+      if (axis(point, plane) == at) marker(x(point.x() + 0.5), y(vertical(point) + 0.5));
+    }
+
+    private long vertical(Point point) {
+      return plane == SliceSource.Plane.LAYER ? point.z() : point.y();
+    }
+
+    private double x(double x) {
+      return affine.getTranslateX() + x * affine.getScaleX();
+    }
+
+    private double y(double y) {
+      return affine.getTranslateY() + y * affine.getScaleY();
+    }
+  }
+
+  private static final class Bounds {
+    private long minX = Long.MAX_VALUE, minY = Long.MAX_VALUE, minZ = Long.MAX_VALUE;
+    private long maxX = Long.MIN_VALUE, maxY = Long.MIN_VALUE, maxZ = Long.MIN_VALUE;
+
+    void include(Point point) {
+      include(point.x(), point.y(), point.z());
+    }
+
+    void include(Point from, Point to, double fraction) {
+      include(
+          (long) Math.floor(along(from.x(), to.x(), fraction)),
+          (long) Math.floor(along(from.y(), to.y(), fraction)),
+          (long) Math.floor(along(from.z(), to.z(), fraction)));
+    }
+
+    private void include(long x, long y, long z) {
+      minX = Math.min(minX, x);
+      minY = Math.min(minY, y);
+      minZ = Math.min(minZ, z);
+      maxX = Math.max(maxX, x);
+      maxY = Math.max(maxY, y);
+      maxZ = Math.max(maxZ, z);
+    }
+
+    SliceSource.Extent extent() {
+      return minX > maxX
+          ? null
+          : new SliceSource.Extent(
+              clamp(minX), clamp(minY), clamp(minZ), clamp(maxX), clamp(maxY), clamp(maxZ));
+    }
+
+    private static int clamp(long coordinate) {
+      return Math.clamp(coordinate, Integer.MIN_VALUE, Integer.MAX_VALUE);
+    }
+  }
+}

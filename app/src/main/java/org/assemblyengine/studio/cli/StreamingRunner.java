@@ -1,0 +1,182 @@
+package org.assemblyengine.studio.cli;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.json.Json;
+
+/// Runs one invocation like [ProcessRunner] and hands each line of standard output to a listener as
+/// it arrives, so a long command shows its progress before it exits.
+///
+/// The process, its limits, its cancellation and its registration with the child process registry
+/// are all [ProcessRunner]'s, and the result is the one it would return for the same output. The
+/// per-command parsers therefore still read the whole stream at the end, and nothing here replaces
+/// them. A line that is not a JSON object is delivered as raw text, never dropped.
+///
+/// Run on a background thread. Listener calls are made on the event thread, in order, and a burst
+/// of lines is delivered in batches so a chatty command cannot flood the event queue.
+public final class StreamingRunner {
+  /// One line of standard output.
+  ///
+  /// @param line the line as text, without its line feed
+  /// @param fields the members of the line when it is a JSON object, or null when it is not, in
+  ///   which case the line is all there is to show
+  public record Event(String line, Map<String, Object> fields) {
+    public Event {
+      java.util.Objects.requireNonNull(line);
+      if (fields != null) fields = Collections.unmodifiableMap(new LinkedHashMap<>(fields));
+    }
+
+    /// Whether the line is not a JSON object.
+    public boolean malformed() {
+      return fields == null;
+    }
+
+    /// The line's `event` member, or null when it has none.
+    public String name() {
+      return fields != null && fields.get("event") instanceof String name ? name : null;
+    }
+  }
+
+  /// Receives a run's lines and then its result, both on the event thread.
+  public interface Listener {
+    void event(Event event);
+
+    /// Called once, after the last line, with the result [StreamingRunner#run] returns.
+    default void finished(ProcessRunner.Result result) {}
+  }
+
+  /// The most lines delivered in one event-thread task, so painting and input stay ahead of output.
+  private static final int BATCH = 200;
+
+  private final ProcessRunner runner;
+  private final Executor eventThread;
+
+  public StreamingRunner(int limit) {
+    this(new ProcessRunner(limit), SwingUtilities::invokeLater);
+  }
+
+  StreamingRunner(ProcessRunner runner, Executor eventThread) {
+    this.runner = java.util.Objects.requireNonNull(runner);
+    this.eventThread = java.util.Objects.requireNonNull(eventThread);
+  }
+
+  /// Ends the process and its descendants. May come from any thread; the end is reported by the
+  /// result of [#run].
+  public void cancel() {
+    runner.cancel();
+  }
+
+  /// Runs once. Does not wait for the event thread, so the listener may still be receiving the last
+  /// lines and the result when this returns.
+  ///
+  /// @param listener who is told, or null to run exactly as [ProcessRunner] does
+  public ProcessRunner.Result run(Invocation invocation, Listener listener) {
+    if (listener == null) return runner.run(invocation);
+    var dispatch = new Dispatch(listener);
+    var lines = new Lines(dispatch::event);
+    ProcessRunner.Result result = null;
+    try {
+      result = runner.run(invocation, lines::accept);
+      return result;
+    } catch (RuntimeException e) {
+      // The listener must hear that the run is over, whatever the reason.
+      result =
+          new ProcessRunner.StartupFailure(
+              new IOException(CommandSupport.message(e), e), ProcessRunner.Lifecycle.notLaunched());
+      throw e;
+    } finally {
+      lines.finish();
+      dispatch.finished(result);
+    }
+  }
+
+  /// Reads one line as an event, keeping it as raw text when it is not a JSON object.
+  public static Event parse(String line) {
+    try {
+      return new Event(line, EventFields.object(Json.parse(line)));
+    } catch (RuntimeException e) {
+      return new Event(line, null);
+    }
+  }
+
+  /// Splits the byte stream into lines. Bytes are kept until the line feed, so a multibyte
+  /// character split across two reads is decoded whole.
+  private static final class Lines {
+    private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
+    private final Consumer<Event> out;
+
+    Lines(Consumer<Event> out) {
+      this.out = out;
+    }
+
+    synchronized void accept(byte[] chunk) {
+      for (byte b : chunk) {
+        if (b == '\n') emit();
+        else pending.write(b);
+      }
+    }
+
+    /// A last line with no line feed is still a line.
+    synchronized void finish() {
+      if (pending.size() > 0) emit();
+    }
+
+    private void emit() {
+      String line = pending.toString(StandardCharsets.UTF_8);
+      pending.reset();
+      if (line.endsWith("\r")) line = line.substring(0, line.length() - 1);
+      out.accept(parse(line));
+    }
+  }
+
+  /// Carries lines from the drain thread to the event thread in order.
+  private final class Dispatch {
+    private final Listener listener;
+    private final Queue<Runnable> pending = new ConcurrentLinkedQueue<>();
+    private final AtomicBoolean scheduled = new AtomicBoolean();
+
+    Dispatch(Listener listener) {
+      this.listener = listener;
+    }
+
+    void event(Event event) {
+      post(() -> listener.event(event));
+    }
+
+    void finished(ProcessRunner.Result result) {
+      if (result != null) post(() -> listener.finished(result));
+    }
+
+    private void post(Runnable task) {
+      pending.add(task);
+      schedule();
+    }
+
+    private void schedule() {
+      if (scheduled.compareAndSet(false, true)) eventThread.execute(this::drain);
+    }
+
+    private void drain() {
+      try {
+        for (int i = 0; i < BATCH; i++) {
+          var task = pending.poll();
+          if (task == null) break;
+          task.run();
+        }
+      } finally {
+        scheduled.set(false);
+        if (!pending.isEmpty()) schedule();
+      }
+    }
+  }
+}

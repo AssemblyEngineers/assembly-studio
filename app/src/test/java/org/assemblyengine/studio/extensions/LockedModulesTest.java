@@ -1,0 +1,187 @@
+package org.assemblyengine.studio.extensions;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import org.assemblyengine.studio.api.StudioModule;
+import org.assemblyengine.studio.json.Json;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class LockedModulesTest {
+  @TempDir Path temporary;
+
+  @Test
+  void realFixtureExtractsByVerifiedNestedDigestAndRepairsCorruptCache() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    Path cache = temporary.resolve("cache");
+    var snapshot = LockedModules.read(site, cache);
+    assertTrue(snapshot.notices().isEmpty(), snapshot.notices()::toString);
+    var module = snapshot.modules().getFirst();
+    assertEquals("fixture.test", module.name());
+    assertEquals(module.nestedDigest() + ".jar", module.cachedJar().getFileName().toString());
+    byte[] nested = ExtensionFixtures.component(site).get("META-INF/assembly/studio.jar");
+    assertArrayEquals(nested, Files.readAllBytes(module.cachedJar()));
+    assertEquals(
+        module.nestedDigest(), LockedModules.digest(Files.readAllBytes(module.cachedJar())));
+    Files.writeString(module.cachedJar(), "corrupt cached bytes");
+    var repaired = LockedModules.read(site, cache);
+    assertTrue(repaired.notices().isEmpty());
+    assertArrayEquals(nested, Files.readAllBytes(repaired.modules().getFirst().cachedJar()));
+  }
+
+  @Test
+  void fingerprintMismatchRefusesBeforeReadingMetadataOrExtractingAnything() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    var lock = Json.object(Json.read(site.resolve("ae.lock")));
+    String fingerprint = (String) Json.object(lock.get("components")).get("fixture.test");
+    Path jar = site.resolve(".ae/components/" + fingerprint.substring(7) + ".jar");
+    Files.writeString(jar, "not the locked jar");
+    Path cache = temporary.resolve("cache");
+    var result = LockedModules.read(site, cache);
+    assertTrue(result.modules().isEmpty());
+    var details = result.notices().getFirst().details();
+    assertTrue(details.contains("Expected fingerprint: " + fingerprint));
+    assertTrue(
+        details.contains(
+            "File fingerprint: sha256:" + LockedModules.digest(Files.readAllBytes(jar))));
+    assertFalse(Files.exists(cache));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"1.0.0", "1.1.0", "1.5.0", "1.8.0", "2.0.0"})
+  void mismatchedApiHasNoExtractionAndReportsWhy(String version) throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    Map<String, byte[]> entries = ExtensionFixtures.component(site);
+    var descriptor =
+        Json.object(Json.parse(new String(entries.get("component.json"), StandardCharsets.UTF_8)));
+    Json.object(descriptor.get("studio")).put("api", version);
+    entries.put("component.json", Json.encode(descriptor).getBytes(StandardCharsets.UTF_8));
+    ExtensionFixtures.pin(site, entries);
+    var result = LockedModules.read(site, temporary.resolve("cache"));
+    assertTrue(result.modules().isEmpty());
+    var problem = result.notices().getFirst();
+    assertFalse(problem.message().contains(version));
+    assertTrue(problem.details().contains("Extension Studio API: " + version));
+    assertTrue(problem.details().contains("Studio supports: 1.6.0, " + StudioModule.API_VERSION));
+    assertFalse(Files.exists(temporary.resolve("cache")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"1.6.0", StudioModule.API_VERSION})
+  void aModuleBuiltAgainstAnAdditiveEarlierVersionStillLoads(String version) throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    Map<String, byte[]> entries = ExtensionFixtures.component(site);
+    var descriptor =
+        Json.object(Json.parse(new String(entries.get("component.json"), StandardCharsets.UTF_8)));
+    Json.object(descriptor.get("studio")).put("api", version);
+    entries.put("component.json", Json.encode(descriptor).getBytes(StandardCharsets.UTF_8));
+    ExtensionFixtures.pin(site, entries);
+    var result = LockedModules.read(site, temporary.resolve("cache"));
+    assertTrue(result.notices().isEmpty(), () -> result.notices().toString());
+    assertEquals(1, result.modules().size());
+  }
+
+  @Test
+  void classLoaderSeesOnlyNestedStudioClassesApiAndJdk() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    var module = LockedModules.read(site, temporary.resolve("cache")).modules().getFirst();
+    try (var loader = new ModuleClassLoader(module.entries())) {
+      assertSame(StudioModule.class, loader.loadClass(StudioModule.class.getName()));
+      assertSame(javax.swing.JPanel.class, loader.loadClass("javax.swing.JPanel"));
+      assertTrue(StudioModule.class.isAssignableFrom(loader.loadClass(module.entry())));
+      assertThrows(
+          ClassNotFoundException.class,
+          () -> loader.loadClass("org.assemblyengine.studio.Screens"));
+      assertThrows(
+          ClassNotFoundException.class,
+          () -> loader.loadClass("org.assemblyengine.extension.api.Component"));
+      assertThrows(ClassNotFoundException.class, () -> loader.loadClass("fixture.test.Entry"));
+      assertThrows(
+          ClassNotFoundException.class, () -> loader.loadClass("fixture.test.authoring.Tools"));
+      assertNull(loader.getResource("org/assemblyengine/studio/Screens.class"));
+      assertNull(loader.getResource("fixture/test/Entry.class"));
+      assertNotNull(loader.getResource("fixture/test/studio/Studio.class"));
+    }
+  }
+
+  @Test
+  void missingPartAndManifestClasspathRefuseWithoutRunningCode() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    var entries = ExtensionFixtures.component(site);
+    byte[] nested = entries.remove("META-INF/assembly/studio.jar");
+    ExtensionFixtures.pin(site, entries);
+    assertTrue(
+        LockedModules.read(site, temporary.resolve("cache"))
+            .notices()
+            .getFirst()
+            .details()
+            .contains("missing"));
+    var studio = ExtensionFixtures.entries(nested);
+    studio.put(
+        "META-INF/MANIFEST.MF",
+        "Manifest-Version: 1.0\r\nClass-Path: ../../app.jar\r\n\r\n"
+            .getBytes(StandardCharsets.UTF_8));
+    entries.put("META-INF/assembly/studio.jar", ExtensionFixtures.archive(studio));
+    ExtensionFixtures.pin(site, entries);
+    var result = LockedModules.read(site, temporary.resolve("cache"));
+    assertTrue(result.modules().isEmpty());
+    assertTrue(result.notices().getFirst().details().contains("Class-Path"));
+  }
+
+  @Test
+  void cacheSymlinkAndMalformedLockAreRefused() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    Path cache = temporary.resolve("cache");
+    var module = LockedModules.read(site, cache).modules().getFirst();
+    Files.delete(module.cachedJar());
+    Path external = temporary.resolve("external.jar");
+    Files.writeString(external, "untrusted");
+    Files.createSymbolicLink(module.cachedJar(), external);
+    var result = LockedModules.read(site, cache);
+    assertTrue(result.modules().isEmpty());
+    assertEquals("untrusted", Files.readString(external));
+    Files.writeString(
+        site.resolve("ae.lock"), "{\"components\":{},\"components\":{},\"libraries\":{}}");
+    assertThrows(IllegalArgumentException.class, () -> LockedModules.read(site, cache));
+  }
+
+  @Test
+  void truncatedAndSplitViewNestedJarsAreRefused() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    var entries = ExtensionFixtures.component(site);
+    byte[] nested = entries.get("META-INF/assembly/studio.jar");
+    entries.put(
+        "META-INF/assembly/studio.jar", java.util.Arrays.copyOf(nested, nested.length - 22));
+    ExtensionFixtures.pin(site, entries);
+    var truncated = LockedModules.read(site, temporary.resolve("cache"));
+    assertTrue(truncated.modules().isEmpty());
+    assertTrue(truncated.notices().getFirst().details().contains("directory"));
+
+    byte[] split = nested.clone();
+    var bytes = java.nio.ByteBuffer.wrap(split).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+    for (int position = 0; position < split.length - 46; position++) {
+      if (bytes.getInt(position) == 0x02014b50) {
+        split[position + 46] = 'x';
+        break;
+      }
+    }
+    entries.put("META-INF/assembly/studio.jar", split);
+    ExtensionFixtures.pin(site, entries);
+    var disagreement = LockedModules.read(site, temporary.resolve("cache"));
+    assertTrue(disagreement.modules().isEmpty());
+    assertTrue(disagreement.notices().getFirst().details().contains("disagree"));
+  }
+}

@@ -1,0 +1,313 @@
+package org.assemblyengine.studio.artifacts;
+
+import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.Consumer;
+
+/// Inspects selected plan bytes without verifying cell semantics or freshness.
+public final class PlanInspection {
+  private static final int MAX_FILES = 10_000;
+  private static final int MAX_PLAN_ENTRIES = 10_000;
+  private static final String READ_FAILURE = "Cannot read plan: ";
+
+  public enum Status {
+    ABSENT,
+    UNREADABLE,
+    MALFORMED,
+    UNSUPPORTED,
+    REFUSED,
+    PARTIAL,
+    UNVERIFIED
+  }
+
+  public enum DiscoveryStatus {
+    ABSENT,
+    UNREADABLE,
+    REFUSED,
+    TOO_LARGE,
+    AVAILABLE
+  }
+
+  /// Candidate IDs are sorted lexically, which does not establish chronology.
+  public record Discovery(DiscoveryStatus status, String reason, List<String> planIds) {
+    public Discovery {
+      Objects.requireNonNull(status);
+      Objects.requireNonNull(reason);
+      planIds = List.copyOf(planIds);
+      if (status != DiscoveryStatus.AVAILABLE && !planIds.isEmpty()) {
+        throw new IllegalArgumentException("Only available discovery carries IDs");
+      }
+    }
+  }
+
+  /// These fingerprints are recorded values, not verified evidence.
+  ///
+  /// @param registry the fingerprint of the plan's `registry.json`, which holds the bytes of the
+  ///   stored block list the compile read, or null when the manifest lists none
+  public record Provenance(String model, String snapshot, String engineBuild, String registry) {
+    public Provenance(String model, String snapshot, String engineBuild) {
+      this(model, snapshot, engineBuild, null);
+    }
+  }
+
+  /// View names come from the inspected bytes plus Engine built-ins; they do not prove freshness.
+  ///
+  /// @param releases whether the plan releases elements the site no longer has, which its Apply
+  ///   records even when it writes no cell
+  public record Manifest(
+      String planId,
+      boolean blocking,
+      int elementCount,
+      Provenance provenance,
+      List<String> views,
+      boolean releases) {
+    public Manifest {
+      views = List.copyOf(views);
+    }
+
+    public Manifest(
+        String planId,
+        boolean blocking,
+        int elementCount,
+        Provenance provenance,
+        List<String> views) {
+      this(planId, blocking, elementCount, provenance, views, false);
+    }
+  }
+
+  public record Result(Status status, String reason, Manifest manifest, PlanCells.Result cells) {
+    public Result(Status status, String reason, Manifest manifest) {
+      this(
+          status,
+          reason,
+          manifest,
+          status == Status.UNVERIFIED
+              ? PlanCells.unavailable()
+              : new PlanCells.Result(PlanCells.Status.UNAVAILABLE, reason, List.of()));
+    }
+
+    public Result {
+      Objects.requireNonNull(status);
+      Objects.requireNonNull(reason);
+      Objects.requireNonNull(cells);
+      if (status != Status.UNVERIFIED && cells.status() != PlanCells.Status.UNAVAILABLE)
+        throw new IllegalArgumentException("Only an inspected plan can expose cells");
+      if ((status == Status.UNVERIFIED) != (manifest != null)) {
+        throw new IllegalArgumentException("Only a readable result carries a manifest");
+      }
+    }
+
+    /// A filesystem read failed, rather than a file having a known invalid type or layout.
+    public boolean readFailed() {
+      return status == Status.UNREADABLE && reason.startsWith(READ_FAILURE);
+    }
+
+    public boolean usesOlderFormat() {
+      return status == Status.MALFORMED && PlanManifestSchema.isRetiredLayout(reason);
+    }
+  }
+
+  private PlanInspection() {}
+
+  public static Discovery discover(Path site) {
+    Path current = site.toAbsolutePath().normalize();
+    try {
+      for (String part : List.of(".ae", "plans")) {
+        current = current.resolve(part);
+        if (Files.isSymbolicLink(current))
+          return discovery(DiscoveryStatus.REFUSED, "Symbolic link in plans path");
+        if (Files.notExists(current, LinkOption.NOFOLLOW_LINKS))
+          return discovery(DiscoveryStatus.ABSENT, "Plans directory is absent");
+        if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS))
+          return discovery(DiscoveryStatus.UNREADABLE, "Plans path is not a directory");
+      }
+      var ids = new ArrayList<String>();
+      try (var entries = Files.newDirectoryStream(current)) {
+        for (Path entry : entries) {
+          if (ids.size() >= MAX_PLAN_ENTRIES)
+            return discovery(DiscoveryStatus.TOO_LARGE, "Plans directory exceeds entry limit");
+          if (Files.isSymbolicLink(entry))
+            return discovery(DiscoveryStatus.REFUSED, "Symbolic link in plans directory");
+          String id = entry.getFileName().toString();
+          if (!id.matches("p-[0-9a-f]{16}") || !Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS))
+            return discovery(DiscoveryStatus.REFUSED, "Invalid entry in plans directory: " + id);
+          ids.add(id);
+        }
+      }
+      ids.sort(String::compareTo);
+      return new Discovery(
+          DiscoveryStatus.AVAILABLE, "Candidate plan IDs; order does not imply recency", ids);
+    } catch (IOException | SecurityException | java.nio.file.DirectoryIteratorException e) {
+      return discovery(DiscoveryStatus.UNREADABLE, "Cannot enumerate plans: " + e);
+    }
+  }
+
+  private static Discovery discovery(DiscoveryStatus status, String reason) {
+    return new Discovery(status, reason, List.of());
+  }
+
+  /// Uses validated plan cells, not the size-limited preview representation.
+  static Optional<Set<List<?>>> changedPositions(Path site, String planId, String element) {
+    var positions = new HashSet<List<?>>();
+    var result =
+        inspect(
+            site,
+            planId,
+            cell -> {
+              var owner = cell.get("owner");
+              if ((owner instanceof Map<?, ?> named && element.equals(named.get("element")))
+                  || (cell.get("co_owners") instanceof List<?> coOwners
+                      && coOwners.contains(element))) positions.add((List<?>) cell.get("at"));
+            });
+    return result.manifest() == null ? Optional.empty() : Optional.of(positions);
+  }
+
+  /// Whether a plan releases an element the site no longer has, read from its manifest alone, or
+  /// null when the manifest can't be read. Cheaper than [#inspect], which reads the whole plan.
+  public static Boolean releases(Path site, String planId) {
+    if (planId == null || !planId.matches("p-[0-9a-f]{16}")) return null;
+    Path current = site.toAbsolutePath().normalize();
+    try {
+      for (String part : List.of(".ae", "plans", planId, "manifest.json")) {
+        current = current.resolve(part);
+        if (Files.isSymbolicLink(current) || Files.notExists(current, LinkOption.NOFOLLOW_LINKS))
+          return null;
+      }
+      return ArtifactJson.parse(ArtifactJson.read(current)) instanceof Map<?, ?> map
+          ? map.containsKey("releases")
+          : null;
+    } catch (IOException | RuntimeException unreadable) {
+      return null;
+    }
+  }
+
+  public static Result inspect(Path site, String planId) {
+    return inspect(site, planId, null);
+  }
+
+  private static Result inspect(Path site, String planId, Consumer<Map<?, ?>> changes) {
+    if (planId == null || !planId.matches("p-[0-9a-f]{16}")) {
+      return result(Status.REFUSED, "Invalid plan ID");
+    }
+    Path root = site.toAbsolutePath().normalize();
+    Path current = root;
+    try {
+      for (String part : List.of(".ae", "plans", planId, "manifest.json")) {
+        current = current.resolve(part);
+        if (Files.isSymbolicLink(current))
+          return result(Status.REFUSED, "Symbolic link in plan path");
+        if (Files.notExists(current, LinkOption.NOFOLLOW_LINKS))
+          return result(Status.ABSENT, "Plan or manifest is absent");
+      }
+      return inspectManifest(current, planId, changes);
+    } catch (ArtifactJson.LimitException e) {
+      return result(Status.REFUSED, e.getMessage());
+    } catch (CharacterCodingException e) {
+      return result(Status.MALFORMED, "Plan JSON is not UTF-8");
+    } catch (IOException | SecurityException | java.nio.file.DirectoryIteratorException e) {
+      return result(Status.UNREADABLE, READ_FAILURE + e);
+    }
+  }
+
+  /// Inspects a plan directory outside a site's conventional artifact location.
+  public static Result inspectDirectory(Path directory) {
+    if (directory == null) return result(Status.REFUSED, "Invalid plan directory");
+    Path selected = directory.toAbsolutePath().normalize();
+    Path name = selected.getFileName();
+    if (name == null || !name.toString().matches("p-[0-9a-f]{16}"))
+      return result(Status.REFUSED, "Invalid plan directory name");
+    try {
+      if (Files.isSymbolicLink(selected))
+        return result(Status.REFUSED, "Symbolic link in plan path");
+      // The user selects the parent location, which may include system aliases such as /var.
+      if (Files.exists(selected.getParent()))
+        selected = selected.getParent().toRealPath().resolve(name);
+      if (Files.notExists(selected, LinkOption.NOFOLLOW_LINKS))
+        return result(Status.ABSENT, "Plan directory is absent");
+      if (!Files.isDirectory(selected, LinkOption.NOFOLLOW_LINKS))
+        return result(Status.UNREADABLE, "Plan path is not a directory");
+      Path manifest = selected.resolve("manifest.json");
+      if (Files.isSymbolicLink(manifest))
+        return result(Status.REFUSED, "Symbolic link in plan path");
+      if (Files.notExists(manifest, LinkOption.NOFOLLOW_LINKS))
+        return result(Status.ABSENT, "Plan or manifest is absent");
+      return inspectManifest(manifest, name.toString(), null);
+    } catch (ArtifactJson.LimitException e) {
+      return result(Status.REFUSED, e.getMessage());
+    } catch (CharacterCodingException e) {
+      return result(Status.MALFORMED, "Plan JSON is not UTF-8");
+    } catch (IOException | SecurityException | java.nio.file.DirectoryIteratorException e) {
+      return result(Status.UNREADABLE, READ_FAILURE + e);
+    }
+  }
+
+  private static Result inspectManifest(Path manifest, String planId, Consumer<Map<?, ?>> changes)
+      throws IOException {
+    if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS))
+      return result(Status.UNREADABLE, "Manifest is not a regular file");
+    return parse(ArtifactJson.read(manifest), planId, manifest.getParent(), changes);
+  }
+
+  private static Result parse(
+      String text, String planId, Path directory, Consumer<Map<?, ?>> changes) throws IOException {
+    try {
+      Object value = ArtifactJson.parse(text);
+      if (!(value instanceof Map<?, ?> map))
+        return result(Status.MALFORMED, "Manifest must be an object");
+      if (ArtifactJson.hasNull(value)) return result(Status.MALFORMED, "Null manifest value");
+      PlanManifestSchema.validate(map);
+      String id = (String) map.get("plan_id");
+      if (!id.equals(planId)) return result(Status.MALFORMED, "Plan ID does not match directory");
+      Map<?, ?> files = (Map<?, ?>) map.get("files");
+      if (files.size() > MAX_FILES)
+        return result(Status.REFUSED, "Manifest exceeds file count limit");
+      var contents = PlanDirectoryInspection.inspectContents(directory, map, changes);
+      if (contents instanceof PlanDirectoryInspection.Failure refusal)
+        return result(refusal.status(), refusal.reason());
+      boolean blocking = (Boolean) map.get("blocking");
+      List<?> elements = (List<?>) map.get("elements");
+      Map<?, ?> info = (Map<?, ?>) map.get("info");
+      Map<?, ?> engine = (Map<?, ?>) info.get("engine");
+      var provenance =
+          new Provenance(
+              (String) map.get("model"),
+              (String) info.get("snapshot"),
+              (String) engine.get("build"),
+              files.get("registry.json") instanceof String registry ? registry : null);
+      return new Result(
+          Status.UNVERIFIED,
+          "This saved plan may not match your current design or what's in the world now.",
+          new Manifest(
+              id,
+              blocking,
+              elements.size(),
+              provenance,
+              ((PlanDirectoryInspection.Accepted) contents).views(),
+              map.containsKey("releases")),
+          ((PlanDirectoryInspection.Accepted) contents).cells());
+    } catch (PlanManifestSchema.Unsupported
+        | PlanCellsSchema.Unsupported
+        | PlanCompanionSchema.Unsupported
+        | RegistrySchema.Unsupported e) {
+      return result(Status.UNSUPPORTED, e.getMessage());
+    } catch (PlanManifestSchema.RetiredLayout e) {
+      return result(Status.MALFORMED, e.getMessage());
+    } catch (IllegalArgumentException e) {
+      return result(Status.MALFORMED, "Invalid plan: " + e.getMessage());
+    }
+  }
+
+  private static Result result(Status status, String reason) {
+    return new Result(status, reason, null);
+  }
+}

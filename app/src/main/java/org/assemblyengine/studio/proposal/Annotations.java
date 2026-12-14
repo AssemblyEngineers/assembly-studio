@@ -1,0 +1,615 @@
+package org.assemblyengine.studio.proposal;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.function.Predicate;
+import java.util.regex.Pattern;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+
+/// Shared working notes in `.ae/studio/annotations.json`.
+///
+/// Read and merge edits off the event dispatch thread so concurrent saves can be retried. The file
+/// format is defined in `contracts/annotations.schema.json`.
+public final class Annotations {
+  private static final int ATTEMPTS = 5;
+  private static final Pattern SNAPSHOT = Pattern.compile("sha256:[0-9a-f]{6,64}");
+
+  private Annotations() {}
+
+  private static final BeforeMove NO_INTERLEAVING = () -> {};
+
+  /// Where the annotations of `site` are kept, which need not exist yet.
+  public static Path file(Path site) {
+    return site.resolve(".ae").resolve("studio").resolve("annotations.json");
+  }
+
+  /// Reads validated notes, or none if the annotations file does not exist.
+  public static List<Annotation> read(Path site) throws IOException {
+    var disk = disk(file(site));
+    return disk.bytes() == null ? List.of() : parse(decode(disk.bytes()));
+  }
+
+  /// The same contract reader used for disk input and published examples.
+  public static List<Annotation> parse(String text) throws IOException {
+    return data(text).annotations();
+  }
+
+  private record Data(
+      Map<String, Object> root,
+      LinkedHashMap<String, Map<String, Object>> entries,
+      List<Annotation> annotations) {}
+
+  private static Data data(String text) throws IOException {
+    try {
+      var root = Json.object(Json.parse(text));
+      require(root != null && longInteger(root.get("version")) == 1);
+      require(!root.containsKey("format"));
+      var entries = new LinkedHashMap<String, Map<String, Object>>();
+      var notes = new ArrayList<Annotation>();
+      for (var value : Json.array(root.get("annotations"))) {
+        var entry = Json.object(value);
+        var annotation = annotation(entry);
+        require(entries.putIfAbsent(annotation.id(), entry) == null);
+        notes.add(annotation);
+      }
+      return new Data(root, entries, List.copyOf(notes));
+    } catch (RuntimeException malformed) {
+      throw new IOException("Invalid annotations file", malformed);
+    }
+  }
+
+  private static Annotation annotation(Map<String, Object> entry) throws IOException {
+    try {
+      var id = string(entry.get("id"));
+      var note = string(entry.get("note"));
+      var status =
+          switch (string(entry.get("status"))) {
+            case "open" -> Annotation.Status.OPEN;
+            case "done" -> Annotation.Status.DONE;
+            default -> throw new IllegalArgumentException("Unknown annotation status");
+          };
+      Optional<Annotation.Position> at = Optional.empty();
+      if (entry.containsKey("at")) {
+        var xyz = Json.array(entry.get("at"));
+        require(xyz.size() == 3);
+        at =
+            Optional.of(
+                new Annotation.Position(
+                    integer(xyz.get(0)), integer(xyz.get(1)), integer(xyz.get(2))));
+      }
+      var snapshot = optionalString(entry, "snapshot");
+      require(snapshot.isEmpty() || SNAPSHOT.matcher(snapshot.get()).matches());
+      var created = optionalString(entry, "created").map(Instant::parse);
+      Optional<Long> proposal = Optional.empty();
+      if (entry.containsKey("proposal")) {
+        long idValue = longInteger(entry.get("proposal"));
+        require(idValue > 0);
+        proposal = Optional.of(idValue);
+      }
+      var element = optionalString(entry, "element");
+      var file = optionalString(entry, "file");
+      Optional<Integer> line = Optional.empty();
+      if (entry.containsKey("line")) {
+        int number = integer(entry.get("line"));
+        require(number > 0 && file.isPresent());
+        line = Optional.of(number);
+      }
+      Optional<Annotation.MemberAddress> memberAddress = Optional.empty();
+      if (entry.containsKey("address")) {
+        var address = Json.object(entry.get("address"));
+        var member = string(address.get("member"));
+        var row = address.containsKey("row") ? integer(address.get("row")) : -1;
+        var field = optionalString(address, "field");
+        require(element.isPresent() && (!address.containsKey("row") || row >= 0));
+        memberAddress =
+            Optional.of(
+                new Annotation.MemberAddress(
+                    new ShapeId(member, row, field.orElse(null)), string(address.get("label"))));
+      }
+      return new Annotation(
+          id,
+          created,
+          proposal,
+          at,
+          snapshot,
+          status,
+          element,
+          file,
+          line,
+          memberAddress,
+          note,
+          Boolean.TRUE.equals(entry.get("studioAssociationLost")));
+    } catch (RuntimeException malformed) {
+      throw new IOException("Invalid annotation", malformed);
+    }
+  }
+
+  private static String string(Object value) {
+    var text = (String) value;
+    require(text != null && !text.isEmpty());
+    return text;
+  }
+
+  private static Optional<String> optionalString(Map<String, Object> entry, String key) {
+    return entry.containsKey(key) ? Optional.of(string(entry.get(key))) : Optional.empty();
+  }
+
+  private static int integer(Object value) {
+    return Math.toIntExact(longInteger(value));
+  }
+
+  private static long longInteger(Object value) {
+    return value instanceof BigDecimal decimal ? decimal.longValueExact() : (Long) value;
+  }
+
+  private static void require(boolean valid) {
+    if (!valid) throw new IllegalArgumentException("Annotation contract violation");
+  }
+
+  /// Appends a review comment. Its id is chosen again on each retry against the latest file.
+  public static Annotation append(
+      Path site,
+      long checkpoint,
+      Optional<String> element,
+      Optional<String> file,
+      Optional<Integer> line,
+      String note)
+      throws IOException {
+    return append(site, checkpoint, element, file, line, note, NO_INTERLEAVING);
+  }
+
+  @FunctionalInterface
+  interface BeforeMove {
+    void run() throws IOException;
+  }
+
+  static Annotation append(
+      Path site,
+      long checkpoint,
+      Optional<String> element,
+      Optional<String> file,
+      Optional<Integer> line,
+      String note,
+      BeforeMove beforeMove)
+      throws IOException {
+    var context = new LinkedHashMap<String, Object>();
+    context.put("proposal", checkpoint);
+    element.ifPresent(value -> context.put("element", value));
+    file.ifPresent(value -> context.put("file", value));
+    line.ifPresent(value -> context.put("line", value.longValue()));
+    return append(site, note, context, beforeMove).note();
+  }
+
+  public record Target(
+      String element, Optional<String> file, Optional<Annotation.MemberAddress> part) {
+    public String label() {
+      return part.map(address -> address.inElement(element)).orElse(element);
+    }
+  }
+
+  private static Map<String, Object> address(Annotation.MemberAddress part) {
+    var address = new LinkedHashMap<String, Object>();
+    var shape = part.part();
+    address.put("member", shape.member());
+    if (shape.row() >= 0) address.put("row", (long) shape.row());
+    if (shape.field() != null) address.put("field", shape.field());
+    address.put("label", part.label());
+    return address;
+  }
+
+  /// Appends an open spatial note and returns its undo step.
+  public static NoteChange appendAt(
+      Path site, Annotation.Position at, String note, Optional<Target> target) throws IOException {
+    return appendAt(site, at, note, target, NO_INTERLEAVING);
+  }
+
+  static NoteChange appendAt(
+      Path site,
+      Annotation.Position at,
+      String note,
+      Optional<Target> target,
+      BeforeMove beforeMove)
+      throws IOException {
+    var context = new LinkedHashMap<String, Object>();
+    context.put("at", coordinates(at));
+    target.ifPresent(place -> {
+      context.put("element", place.element());
+      place.file().ifPresent(file -> context.put("file", file));
+      place
+          .part()
+          .ifPresent(part -> {
+            context.put("address", address(part));
+          });
+    });
+    return append(site, note, context, beforeMove);
+  }
+
+  private static List<Long> coordinates(Annotation.Position at) {
+    return List.of((long) at.x(), (long) at.y(), (long) at.z());
+  }
+
+  private static NoteChange append(
+      Path site, String note, Map<String, Object> context, BeforeMove beforeMove)
+      throws IOException {
+    var created = Instant.now().toString();
+    return update(
+        site,
+        current -> {
+          long next = 1;
+          while (current.entries().containsKey("a" + next)) next++;
+          var entry = new LinkedHashMap<String, Object>();
+          entry.put("id", "a" + next);
+          entry.put("created", created);
+          entry.putAll(context);
+          entry.put("note", note);
+          entry.put("status", "open");
+          var checked = annotation(entry);
+          int index = current.entries().size();
+          current.entries().put(checked.id(), entry);
+          return new Change<>(new NoteChange(checked, index, null, entry, List.of()), true);
+        },
+        beforeMove);
+  }
+
+  /// Updates only the note fields the builder edited, keeping changes to other fields.
+  public static NoteChange edit(
+      Path site, Annotation original, Optional<Annotation.Position> at, String text)
+      throws IOException {
+    return update(
+        site,
+        current -> {
+          var entry = requireEntry(current, original.id());
+          var latest = annotation(entry);
+          checkIdentity(original, latest);
+          var fields = new ArrayList<String>();
+          var next = new LinkedHashMap<>(entry);
+          if (!text.equals(original.note())) {
+            if (!original.note().equals(latest.note())) throw changedNote(original.id());
+            next.put("note", text);
+            fields.add("note");
+          }
+          if (!at.equals(original.at())) {
+            if (!original.at().equals(latest.at())) throw changedNote(original.id());
+            if (at.isPresent()) next.put("at", coordinates(at.get()));
+            else next.remove("at");
+            fields.add("at");
+          }
+          return changeEntry(current, entry, next, fields);
+        },
+        NO_INTERLEAVING);
+  }
+
+  /// Updates the latest status without replacing the text, coordinates or agent fields.
+  public static NoteChange setStatus(Path site, Annotation original, Annotation.Status status)
+      throws IOException {
+    return setStatus(site, original, status, NO_INTERLEAVING);
+  }
+
+  static NoteChange setStatus(
+      Path site, Annotation original, Annotation.Status status, BeforeMove beforeMove)
+      throws IOException {
+    return update(
+        site,
+        current -> {
+          var entry = requireEntry(current, original.id());
+          checkIdentity(original, annotation(entry));
+          var next = new LinkedHashMap<>(entry);
+          next.put("status", status == Annotation.Status.DONE ? "done" : "open");
+          return changeEntry(current, entry, next, List.of("status"));
+        },
+        beforeMove);
+  }
+
+  public static NoteChange remove(Path site, Annotation original) throws IOException {
+    return update(
+        site,
+        current -> {
+          var entry = requireEntry(current, original.id());
+          if (!original.equals(annotation(entry))) throw changedNote(original.id());
+          int index = 0;
+          for (var id : current.entries().keySet()) {
+            if (id.equals(original.id())) break;
+            index++;
+          }
+          current.entries().remove(original.id());
+          return new Change<>(new NoteChange(original, index, entry, null, List.of()), true);
+        },
+        NO_INTERLEAVING);
+  }
+
+  private static void checkIdentity(Annotation original, Annotation latest) throws IOException {
+    if (!latest.created().equals(original.created())
+        || !latest.proposal().equals(original.proposal())) throw changedNote(original.id());
+  }
+
+  private static Map<String, Object> requireEntry(Data current, String id) throws IOException {
+    var entry = current.entries().get(id);
+    if (entry == null) throw new IOException("The annotation no longer exists: " + id);
+    return entry;
+  }
+
+  private static Conflict changedNote(String id) {
+    return new Conflict("Annotation " + id + " changed. Studio kept the saved version.");
+  }
+
+  public static final class Conflict extends IOException {
+    private Conflict(String message) {
+      super(message);
+    }
+  }
+
+  private static Change<NoteChange> changeEntry(
+      Data current, Map<String, Object> before, Map<String, Object> after, List<String> fields)
+      throws IOException {
+    var note = annotation(after);
+    current.entries().put(note.id(), after);
+    var edit = new NoteChange(note, -1, before, after, fields);
+    return new Change<>(edit, edit.changed());
+  }
+
+  /// Replays a single affected entry against the latest file, never a whole-file snapshot.
+  public static final class NoteChange {
+    private final Annotation note;
+    private final int index;
+    private final Map<String, Object> before;
+    private final Map<String, Object> after;
+    private final List<String> fields;
+
+    private NoteChange(
+        Annotation note,
+        int index,
+        Map<String, Object> before,
+        Map<String, Object> after,
+        List<String> fields) {
+      this.note = note;
+      this.index = index;
+      this.before = before;
+      this.after = after;
+      this.fields = fields;
+    }
+
+    public Annotation note() {
+      return note;
+    }
+
+    public boolean changed() {
+      return !Objects.equals(before, after);
+    }
+
+    public void replay(Path site, boolean redo) throws IOException {
+      var expected = redo ? before : after;
+      var restored = redo ? after : before;
+      update(
+          site,
+          current -> {
+            var id = note.id();
+            var entries = current.entries();
+            var latest = entries.get(id);
+            if (expected == null) {
+              if (latest != null) throw changedNote(id);
+              insert(entries, restored);
+            } else if (restored == null) {
+              if (!expected.equals(latest)) throw changedNote(id);
+              entries.remove(id);
+            } else {
+              if (latest == null
+                  || !sameValue(expected, latest, "created")
+                  || !sameValue(expected, latest, "proposal")) throw changedNote(id);
+              for (var field : fields)
+                if (!sameValue(expected, latest, field)) throw changedNote(id);
+              for (var field : fields) {
+                if (restored.containsKey(field)) latest.put(field, restored.get(field));
+                else latest.remove(field);
+              }
+            }
+            return new Change<Void>(null, true);
+          },
+          NO_INTERLEAVING);
+    }
+
+    private void insert(
+        LinkedHashMap<String, Map<String, Object>> entries, Map<String, Object> restored) {
+      var ordered = new LinkedHashMap<String, Map<String, Object>>();
+      int current = 0;
+      for (var entry : entries.entrySet()) {
+        if (current++ == index) ordered.put(note.id(), restored);
+        ordered.put(entry.getKey(), entry.getValue());
+      }
+      ordered.putIfAbsent(note.id(), restored);
+      entries.clear();
+      entries.putAll(ordered);
+    }
+
+    private static boolean sameValue(
+        Map<String, Object> expected, Map<String, Object> latest, String field) {
+      return Objects.equals(expected.get(field), latest.get(field));
+    }
+  }
+
+  /// Links a note whose element is gone to the one the builder chose, replacing the element, its
+  /// file and member address together and keeping the text, point and status.
+  public static NoteChange relink(Path site, Annotation original, Target target)
+      throws IOException {
+    return update(
+        site,
+        current -> {
+          var entry = requireEntry(current, original.id());
+          if (!original.equals(annotation(entry))) throw changedNote(original.id());
+          var next = new LinkedHashMap<>(entry);
+          next.put("element", target.element());
+          if (target.file().isPresent()) next.put("file", target.file().get());
+          else next.remove("file");
+          if (target.part().isPresent()) next.put("address", address(target.part().get()));
+          else next.remove("address");
+          next.remove("line");
+          next.remove("studioAssociationLost");
+          return changeEntry(
+              current,
+              entry,
+              next,
+              List.of("element", "file", "line", "address", "studioAssociationLost"));
+        },
+        NO_INTERLEAVING);
+  }
+
+  /// Records missing links only while their original association is still unchanged.
+  public static void markLost(Path site, List<Annotation> missing) throws IOException {
+    if (missing.isEmpty()) return;
+    update(
+        site,
+        current -> {
+          boolean changed = false;
+          for (var original : missing) {
+            var entry = current.entries().get(original.id());
+            if (entry == null) continue;
+            var latest = annotation(entry);
+            if (latest.lostAssociation()
+                || original.element().isEmpty()
+                || !original.created().equals(latest.created())
+                || !original.proposal().equals(latest.proposal())
+                || !original.element().equals(latest.element())
+                || !original.file().equals(latest.file())
+                || !original.memberAddress().equals(latest.memberAddress())) continue;
+            entry.put("studioAssociationLost", true);
+            changed = true;
+          }
+          return new Change<Void>(null, changed);
+        },
+        NO_INTERLEAVING);
+  }
+
+  /// Moves notes from element `from` to `to`, as an explicit rename of that element does, keeping
+  /// every other field. With `only` given, just those notes move: undoing a rename takes back the
+  /// notes the rename moved, never a note that merely carries the same name.
+  ///
+  /// @return the ids of the notes that moved, in file order
+  public static List<String> renameElement(
+      Path site, String from, String to, java.util.Collection<String> only) throws IOException {
+    return update(
+        site,
+        current -> {
+          var moved = new ArrayList<String>();
+          for (var entry : current.entries().entrySet()) {
+            if (only != null && !only.contains(entry.getKey())) continue;
+            if (!from.equals(entry.getValue().get("element"))) continue;
+            if (Boolean.TRUE.equals(entry.getValue().get("studioAssociationLost"))) continue;
+            entry.getValue().put("element", to);
+            moved.add(entry.getKey());
+          }
+          return new Change<>(List.copyOf(moved), !moved.isEmpty());
+        },
+        NO_INTERLEAVING);
+  }
+
+  /// A review's comments end with it; general notes and comments for other proposals survive.
+  public static void removeProposal(Path site, long checkpoint) throws IOException {
+    remove(site, note -> note.proposal().equals(Optional.of(checkpoint)));
+  }
+
+  private static void remove(Path site, Predicate<Annotation> predicate) throws IOException {
+    update(
+        site,
+        current -> {
+          boolean changed = false;
+          for (var note : current.annotations())
+            if (predicate.test(note)) {
+              current.entries().remove(note.id());
+              changed = true;
+            }
+          return new Change<Void>(null, changed);
+        },
+        () -> {});
+  }
+
+  private record Change<T>(T result, boolean changed) {}
+
+  @FunctionalInterface
+  private interface Edit<T> {
+    Change<T> apply(Data current) throws IOException;
+  }
+
+  private static <T> T update(Path site, Edit<T> edit, BeforeMove beforeMove) throws IOException {
+    var file = file(site);
+    for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+      var baseline = disk(file);
+      var current =
+          data(
+              baseline.bytes() == null
+                  ? "{\"version\":1,\"annotations\":[]}"
+                  : decode(baseline.bytes()));
+      var change = edit.apply(current);
+      if (!change.changed()) return change.result();
+      var output = encode(current);
+      var folder = file.getParent();
+      Files.createDirectories(folder);
+      try {
+        Files.writeString(folder.resolve(".gitignore"), "*\n", StandardOpenOption.CREATE_NEW);
+      } catch (FileAlreadyExistsException exists) {
+        // An existing ignore file belongs to its writer.
+      }
+      var temporary = Files.createTempFile(folder, ".annotations-", ".tmp");
+      try {
+        Files.writeString(temporary, output, StandardCharsets.UTF_8);
+        beforeMove.run();
+        var latest = disk(file);
+        if (!baseline.same(latest)) continue;
+        // Like StudioDocument, the final read and atomic move are not a filesystem CAS.
+        Files.move(
+            temporary, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        return change.result();
+      } finally {
+        Files.deleteIfExists(temporary);
+      }
+    }
+    throw new IOException("Annotations kept changing; try saving again.");
+  }
+
+  private static String encode(Data current) {
+    var root = new LinkedHashMap<>(current.root());
+    root.put("annotations", new ArrayList<>(current.entries().values()));
+    return Json.encode(root) + "\n";
+  }
+
+  private record Disk(byte[] bytes, FileTime modified) {
+    boolean same(Disk other) {
+      return java.util.Objects.equals(modified, other.modified)
+          && Arrays.equals(bytes, other.bytes);
+    }
+  }
+
+  private static Disk disk(Path file) throws IOException {
+    for (int attempt = 0; attempt < ATTEMPTS; attempt++) {
+      try {
+        var before = Files.getLastModifiedTime(file);
+        var bytes = Files.readAllBytes(file);
+        var after = Files.getLastModifiedTime(file);
+        if (before.equals(after)) return new Disk(bytes, after);
+      } catch (NoSuchFileException missing) {
+        if (!Files.exists(file)) return new Disk(null, null);
+      }
+    }
+    throw new IOException("Annotations kept changing while reading.");
+  }
+
+  private static String decode(byte[] bytes) throws IOException {
+    return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+  }
+}

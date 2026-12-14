@@ -1,0 +1,147 @@
+package org.assemblyengine.studio.cli;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.OptionalInt;
+import javax.swing.SwingUtilities;
+
+/** Runs a bounded receipt note command through the process adapter. */
+public final class ReceiptNote {
+  private static final String UNCERTAIN =
+      "The local inspection record may have been partially changed. Inspect it before retrying.";
+  private final ProcessRunner runner = new ProcessRunner(1024 * 1024);
+
+  public static Invocation invocation(
+      Path executable, Path site, String plan, String by, List<String> renders) {
+    return invocation(executable, site, plan, by, renders, false);
+  }
+
+  public static Invocation invocation(
+      Path executable, Path site, String plan, String by, List<String> renders, boolean rollback) {
+    validate(plan, by, renders, rollback);
+    var args = new ArrayList<>(List.of("--json", "receipt", "note", plan));
+    if (rollback) args.add("--rollback");
+    args.addAll(List.of("--by", by));
+    for (String render : renders) {
+      args.add("--render");
+      args.add(render);
+    }
+    return new Invocation(executable, site, args);
+  }
+
+  public void cancel() {
+    runner.cancel();
+  }
+
+  public CommandReport run(Invocation invocation) {
+    if (SwingUtilities.isEventDispatchThread())
+      return invalid("run must not execute on the event dispatch thread.");
+    if (invocation == null) return invalid("Choose a command before running.");
+    List<String> args = invocation.arguments();
+    boolean rollback = args.size() > 4 && args.get(4).equals("--rollback");
+    int byOption = rollback ? 5 : 4;
+    if (args.size() < byOption + 4
+        || (args.size() - byOption) % 2 != 0
+        || !args.get(0).equals("--json")
+        || !args.get(1).equals("receipt")
+        || !args.get(2).equals("note")
+        || !args.get(byOption).equals("--by"))
+      return invalid("arguments must match the fixed receipt note command.");
+    var renders = new ArrayList<String>();
+    for (int i = byOption + 2; i < args.size(); i += 2) {
+      if (!args.get(i).equals("--render"))
+        return invalid("arguments must match the fixed receipt note command.");
+      renders.add(args.get(i + 1));
+    }
+    try {
+      validate(args.get(3), args.get(byOption + 1), renders, rollback);
+    } catch (IllegalArgumentException e) {
+      return invalid(e.getMessage());
+    }
+    String invalid = CommandSupport.validatePaths(invocation);
+    if (invalid != null) return invalid(invalid);
+    var result = runner.run(invocation);
+    return report(result, args.get(3), rollback);
+  }
+
+  static CommandReport report(ProcessRunner.Result result, String plan) {
+    return report(result, plan, false);
+  }
+
+  static CommandReport report(ProcessRunner.Result result, String plan, boolean rollback) {
+    var report =
+        CommandSupport.report(result, (stdout, exit) -> fromEvents(stdout, exit, plan, rollback));
+    return !result.lifecycle().releaseBlocked()
+            && (result instanceof ProcessRunner.Completed
+                || result instanceof ProcessRunner.Nonzero)
+        ? report
+        : CommandSupport.uncertainWrites(report, UNCERTAIN);
+  }
+
+  private static CommandReport fromEvents(String stdout, int exit, String plan, boolean rollback) {
+    var parsed = ReceiptNoteEvents.parse(stdout, exit, plan, rollback);
+    String summary;
+    if (parsed instanceof ReceiptNoteEvents.Finished finished)
+      summary =
+          "Inspection saved: "
+              + finished.path()
+              + ". This records your review only; it does not prove what is in the world now.";
+    else if (parsed instanceof ReceiptNoteEvents.Refused refused) {
+      var text =
+          new StringBuilder("Receipt note refused: ")
+              .append(refused.findings().size())
+              .append(" findings.");
+      CommandSupport.appendFindings(text, refused.findings());
+      summary = text.toString();
+    } else if (parsed instanceof ReceiptNoteEvents.EngineFailure failure)
+      summary = "Engine error (" + failure.invariant() + "): " + failure.message();
+    else if (parsed instanceof ReceiptNoteEvents.IoFailure failure)
+      summary = "File error at " + failure.path() + ": " + failure.message();
+    else if (parsed instanceof ReceiptNoteEvents.Invalid invalid)
+      summary = "The engine returned an unreadable result: " + invalid.reason();
+    else summary = "Invalid: unsupported receipt note event result.";
+    var report =
+        new CommandReport(
+            summary + CommandSupport.exitSuffix(OptionalInt.of(exit)),
+            stdout,
+            "",
+            ProcessRunner.Lifecycle.notLaunched(),
+            null,
+            switch (parsed) {
+              case ReceiptNoteEvents.Finished ignored -> "Inspection record saved.";
+              case ReceiptNoteEvents.Invalid ignored ->
+                  "Studio could not read the result. The inspection record may have changed.";
+              default -> "The inspection record could not be saved.";
+            });
+    return parsed instanceof ReceiptNoteEvents.Finished
+        ? report
+        : CommandSupport.uncertainWrites(report, UNCERTAIN);
+  }
+
+  private static CommandReport invalid(String message) {
+    return new CommandReport("Invalid: " + message, "", "");
+  }
+
+  private static void validate(String plan, String by, List<String> renders, boolean rollback) {
+    if (plan == null || !plan.matches("p-[0-9a-f]{16}"))
+      throw new IllegalArgumentException("invalid plan ID.");
+    if (by == null || !by.matches("[a-z][a-z0-9_-]{0,63}"))
+      throw new IllegalArgumentException("invalid inspector name.");
+    if (renders == null || renders.isEmpty())
+      throw new IllegalArgumentException("at least one render is required.");
+    var seen = new HashSet<String>();
+    for (String render : renders) {
+      if (render == null
+          || !render.matches(
+              "\\.ae/plans/"
+                  + plan
+                  + "/renders/[a-z][a-z0-9_]*\\."
+                  + (rollback ? "before" : "(after|before|change)")
+                  + "\\.png")
+          || !seen.add(render))
+        throw new IllegalArgumentException("renders must be distinct eligible paths for the plan.");
+    }
+  }
+}

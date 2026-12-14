@@ -1,0 +1,479 @@
+package org.assemblyengine.studio;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
+
+import java.awt.Container;
+import java.awt.GraphicsEnvironment;
+import java.awt.Window;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JFrame;
+import javax.swing.JPanel;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.KeyBindings;
+import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.shell.WelcomePanel;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.WorkspaceFrame;
+import org.assemblyengine.studio.workspace.WorkspaceView;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+final class WelcomeActionsTest {
+  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+  private static final String SERVER = "file.start-from-server";
+  private static final String OPEN = "file.open-site";
+  private static final String OPEN_RECENT = "file.open-recent-site";
+  private static final String LOCATE = "file.locate-recent-site";
+  @TempDir Path temp;
+
+  @Test
+  void personalFirstRunDoesNotInheritTheRecordedDemoFixture() throws Exception {
+    var personal = new AtomicReference<WelcomePanel>();
+    var recorded = new AtomicReference<WelcomePanel>();
+    var opened = new ArrayList<Path>();
+    var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      personal.set(new Screens(ROOT, preferences).welcomePanel(opened::add));
+      recorded.set(new Screens(ROOT).welcomePanel(opened::add));
+    });
+    recorded.get().recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(personal.get().selectedRecent());
+      assertTrue(recorded.get().selectedRecent().site().demo());
+      button(recorded.get(), "openRecentSite").doClick();
+      assertEquals(
+          List.of(ROOT.resolve("demo/sites/neotrains-east").toAbsolutePath().normalize()), opened);
+    });
+  }
+
+  @Test
+  void startupReopensOnlyTheLastQuitWindowsAndCanBeTurnedOff() throws Exception {
+    var file = temp.resolve("preferences.properties");
+    var preferences = new StudioPreferences(file);
+    assertTrue(preferences.reopenSitesAtStartup());
+    var first = new StudioPreferences.RecentSite(temp.resolve("site-1"), null, false);
+    var second = new StudioPreferences.RecentSite(temp.resolve("site-2"), null, true);
+    Files.createDirectories(first.path());
+    Files.createDirectories(second.path());
+    preferences.recordSuccessfulOpen(temp.resolve("closed"), Instant.now(), false, null);
+    preferences.rememberOpenSites(List.of(first, second));
+    preferences.flushWrites().get(5, TimeUnit.SECONDS);
+    var restarted = StudioPreferences.deferred(file);
+    restarted.loaded().get(5, TimeUnit.SECONDS);
+    assertEquals(List.of(first, second), launch(restarted));
+    restarted.setReopenSitesAtStartup(false);
+    assertEquals(List.of("Welcome"), launch(new StudioPreferences(file)));
+    restarted.setReopenSitesAtStartup(true);
+    var exited = new CompletableFuture<Void>();
+    var screens = new Screens(ROOT, restarted, () -> exited.complete(null));
+    SwingUtilities.invokeAndWait(screens::requestQuit);
+    exited.get(5, TimeUnit.SECONDS);
+    assertEquals(List.of("Welcome"), launch(new StudioPreferences(file)));
+  }
+
+  @Test
+  void missingStartupSiteShowsWelcomeWithoutOpeningAnyWorkspace() throws Exception {
+    var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
+    var present =
+        new StudioPreferences.RecentSite(
+            Files.createDirectory(temp.resolve("present")), null, false);
+    var missing = new StudioPreferences.RecentSite(temp.resolve("moved"), null, false);
+    preferences.recordSuccessfulOpen(missing.path(), Instant.now(), false, null);
+    preferences.rememberOpenSites(List.of(present, missing));
+    preferences.flushWrites().get(5, TimeUnit.SECONDS);
+
+    assertEquals(List.of("Welcome"), launch(preferences));
+    assertTrue(
+        preferences.recentSites().stream().anyMatch(site -> site.path().equals(missing.path())));
+  }
+
+  @Test
+  void startupActivationWaitsForEveryRestoredWindowAndOnlyRequestsFocusOnce() {
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var focused = new java.util.concurrent.atomic.AtomicBoolean();
+    var showing = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var activation =
+        new Screens.StartupActivation(focused::get, showing::get, calls::incrementAndGet);
+
+    activation.starting();
+    activation.starting();
+    activation.launched();
+    activation.opened();
+    activation.finished();
+    assertEquals(0, calls.get(), "another startup window is still opening");
+    activation.finished();
+    assertEquals(1, calls.get(), "an unfocused restored workspace needs native activation");
+    activation.launched();
+    assertEquals(1, calls.get(), "later events cannot reactivate the app");
+
+    var alreadyFocused =
+        new Screens.StartupActivation(() -> true, () -> true, calls::incrementAndGet);
+    alreadyFocused.starting();
+    alreadyFocused.opened();
+    alreadyFocused.finished();
+    alreadyFocused.launched();
+    assertEquals(1, calls.get(), "do not steal focus from an existing Studio window");
+
+    var welcome = new Screens.StartupActivation(() -> false, () -> false, calls::incrementAndGet);
+    welcome.launched();
+    assertEquals(1, calls.get(), "Welcome or a missing site does not activate a workspace");
+
+    var closed = new Screens.StartupActivation(() -> false, () -> false, calls::incrementAndGet);
+    closed.starting();
+    closed.opened();
+    closed.launched();
+    closed.finished();
+    assertEquals(1, calls.get(), "a workspace closed during startup is not activated");
+  }
+
+  private static List<Object> launch(StudioPreferences preferences) throws Exception {
+    var opened = new ArrayList<Object>();
+    var completed = new AtomicReference<CompletableFuture<Void>>();
+    SwingUtilities.invokeAndWait(() ->
+        completed.set(
+            Screens.launchSavedSites(preferences, () -> opened.add("Welcome"), opened::add)));
+    completed.get().get(5, TimeUnit.SECONDS);
+    return opened;
+  }
+
+  @Test
+  void theServerShortcutIsBlockedWithoutAnEngineButTheLocalShortcutStillWorks() throws Exception {
+    var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
+    var selected = temp.resolve("local-site");
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var opened = new ArrayList<Screens.SiteSelection>();
+      var actions =
+          new Screens(ROOT, preferences)
+          .new WelcomeActions(null, opened::add, ignored -> Optional.of(selected));
+      var target = new JPanel();
+      KeyBindings.install(target, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, actions);
+      assertEquals(
+          "Choose an engine before fetching a region from a server.",
+          actions.unavailableReason(SERVER));
+      assertNull(actions.unavailableReason(OPEN));
+      assertNull(actions.unavailableReason("file.open-plan"));
+      assertNull(actions.unavailableReason("language.choose-engine"));
+      invokeShortcut(target, SERVER);
+      assertTrue(opened.isEmpty());
+      invokeShortcut(target, OPEN);
+      assertEquals(List.of(new Screens.SiteSelection(selected, false, null)), opened);
+    });
+  }
+
+  @Test
+  void settingsAndEngineCommandsOpenTheSettingsWindowOnTheirPage() throws Exception {
+    var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var actions =
+          new Screens(ROOT, preferences)
+          .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
+      var opened = new ArrayList<org.assemblyengine.studio.actions.SettingsDialog.Page>();
+      actions.configureSettings(opened::add);
+
+      // Settings itself always opens, so a missing preferences folder is explained on the
+      // Engine page rather than by a command that does nothing.
+      assertNull(actions.unavailableReason("engine.settings"));
+      actions.run("app.settings");
+      actions.run("engine.settings");
+      actions.run("language.choose-engine");
+
+      assertEquals(
+          java.util.Arrays.asList(
+              null,
+              org.assemblyengine.studio.actions.SettingsDialog.Page.ENGINE,
+              org.assemblyengine.studio.actions.SettingsDialog.Page.ENGINE),
+          opened);
+    });
+  }
+
+  @Test
+  void withoutAPreferencesFolderSettingsStillOpensAndChoosingIsExplained() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var actions =
+          new Screens(ROOT).new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
+      assertNull(actions.unavailableReason("engine.settings"));
+      assertEquals(
+          "Studio can't save an engine choice without its settings folder.",
+          actions.unavailableReason("language.choose-engine"));
+    });
+  }
+
+  @Test
+  void discoveryFindsARememberedEngineFolderAndEnablesTheServerRoute() throws Exception {
+    var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
+    var folder = Files.createDirectory(temp.resolve("installation"));
+    var executable = Files.writeString(folder.resolve("ae"), "#!/bin/sh\nexit 1\n");
+    assertTrue(executable.toFile().setExecutable(true));
+    preferences.setEnginePath(folder);
+    var found = new CompletableFuture<Void>();
+    var panel = new AtomicReference<WelcomePanel>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var actions =
+          new Screens(ROOT, preferences)
+          .new WelcomeActions(null, ignored -> {}, ignored -> Optional.empty());
+      panel.set(actions.createPanel());
+      assertFalse(button(panel.get(), "startFromServer").isEnabled());
+      assertEquals("Looking for the engine…", actions.unavailableReason(SERVER));
+      actions.onAvailabilityChanged(() -> {
+        if (actions.unavailableReason(SERVER) == null) found.complete(null);
+      });
+    });
+    found.get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(
+        () -> assertTrue(button(panel.get(), "startFromServer").isEnabled()));
+    // The engine is remembered in memory the moment it is found and written to disk after, so the
+    // file is only read once the write queue has drained.
+    preferences.flushWrites().get(5, TimeUnit.SECONDS);
+    assertEquals(
+        executable.toRealPath(),
+        new StudioPreferences(temp.resolve("preferences.properties")).enginePath().orElseThrow());
+  }
+
+  @Test
+  void locatePassesTheOldPathOnlyWhenAReplacementIsChosenAndOpenKeepsDemoMode() throws Exception {
+    var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
+    var missing = temp.resolve("missing");
+    var replacement = temp.resolve("replacement");
+    var demo = ROOT.resolve("demo/sites/neotrains-east").toAbsolutePath().normalize();
+    var moment = Instant.parse("2026-11-18T12:00:00Z");
+    preferences.recordSuccessfulOpen(demo, moment.minusSeconds(60), true, null);
+    preferences.recordSuccessfulOpen(missing, moment, false, null);
+    var selections = new ArrayList<Screens.SiteSelection>();
+    var picked = new AtomicReference<Path>();
+    var actions = new AtomicReference<Screens.WelcomeActions>();
+    var panel = new AtomicReference<WelcomePanel>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      actions.set(
+          new Screens(ROOT, preferences)
+          .new WelcomeActions(
+              null,
+              selections::add,
+              original -> {
+                assertEquals(missing, original);
+                return Optional.ofNullable(picked.get());
+              }));
+      panel.set(actions.get().createPanel());
+    });
+    panel.get().recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(actions.get().unavailableReason(LOCATE));
+      assertNotNull(actions.get().unavailableReason(OPEN_RECENT));
+      MenuBars.dispatch(actions.get(), LOCATE);
+      assertTrue(selections.isEmpty(), "cancelling does not change history");
+      picked.set(replacement);
+      MenuBars.dispatch(actions.get(), LOCATE);
+      button(panel.get(), "openRecentSite").doClick();
+      assertEquals(
+          List.of(
+              new Screens.SiteSelection(replacement, false, missing),
+              new Screens.SiteSelection(demo, true, null)),
+          selections);
+      assertNull(actions.get().unavailableReason(OPEN_RECENT));
+      assertEquals("The site folder is available.", actions.get().unavailableReason(LOCATE));
+    });
+    assertEquals(
+        missing,
+        preferences.recentSites().getFirst().path(),
+        "only a successfully opened replacement changes history");
+  }
+
+  @Test
+  void removeOneAndRemoveAllOnlyForgetTheMissingSitesShownByTheFilter() throws Exception {
+    var settings = temp.resolve("preferences.properties");
+    var preferences = new StudioPreferences(settings);
+    var paths =
+        List.of(
+            Files.createDirectory(temp.resolve("north-one")),
+            temp.resolve("north-two"),
+            temp.resolve("north-three"),
+            temp.resolve("south"));
+    var marker = Files.writeString(paths.getFirst().resolve("notes.txt"), "Keep this file");
+    var openedAt = Instant.parse("2026-11-23T10:00:00Z");
+    for (int i = paths.size() - 1; i >= 0; i--)
+      preferences.recordSuccessfulOpen(paths.get(i), openedAt.minusSeconds(i), false, null);
+    var panel = new AtomicReference<WelcomePanel>();
+    var filter = new AtomicReference<JTextField>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      panel.set(new Screens(ROOT, preferences).welcomePanel(ignored -> {}));
+    });
+    panel.get().recentsReady().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      var current = panel.get();
+      filter.set(WorkspaceTestSupport.component(current, JTextField.class));
+      filter.get().setText("north");
+      button(current, "toggleMissingSites").doClick();
+      button(current, "removeMissingSite").doClick();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var current = panel.get();
+      assertEquals(paths.subList(1, paths.size()), recentPaths(preferences));
+      assertEquals(paths.subList(1, 3), current.missingSites());
+      button(current, "removeMissingSites").doClick();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var current = panel.get();
+      assertEquals(List.of(paths.getLast()), recentPaths(preferences));
+      assertTrue(current.missingSites().isEmpty());
+    });
+    // Welcome refreshes from memory before the preferences writer replaces the file.
+    preferences.flushWrites().get(5, TimeUnit.SECONDS);
+    assertEquals(List.of(paths.getLast()), recentPaths(new StudioPreferences(settings)));
+    SwingUtilities.invokeAndWait(() -> {
+      var current = panel.get();
+      filter.get().setText("");
+      button(current, "removeMissingSite").doClick();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var current = panel.get();
+      assertNotNull(button(current, "openSiteFolder"));
+      assertNull(filter.get().getParent(), "the first-run screen has no recent-site filter");
+      assertNull(button(current, "removeMissingSite"));
+      assertNull(button(current, "toggleMissingSites"));
+    });
+    preferences.flushWrites().get(5, TimeUnit.SECONDS);
+    assertEquals(List.of(), recentPaths(new StudioPreferences(settings)));
+    assertEquals("Keep this file", Files.readString(marker));
+  }
+
+  @Test
+  void reopeningAnOpenEarthworksSiteRaisesItsOriginalWindow() throws Exception {
+    assumeFalse(GraphicsEnvironment.isHeadless(), "needs a display");
+    var fixture =
+        Path.of(
+            System.getenv()
+                .getOrDefault(
+                    "AE_EARTHWORKS_FIXTURE",
+                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
+    var runtime = TestEngine.earthworksRuntime();
+    assertTrue(Files.isRegularFile(fixture.resolve("ae.lock")), "Build the Earthworks fixture");
+    assertTrue(Files.isExecutable(runtime.resolve("ae")), "Build the pinned Earthworks runtime");
+    var site = copySite(fixture);
+    var alias = Files.createSymbolicLink(temp.resolve("same-site"), site);
+    var preferences = new StudioPreferences(temp.resolve("preferences.properties"));
+    preferences.setEnginePath(runtime.resolve("ae"));
+    preferences.setSiteTrust(site, true);
+    var exited = new CompletableFuture<Void>();
+    var screens = new Screens(ROOT, preferences, () -> exited.complete(null));
+    var welcome = new AtomicReference<JFrame>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        welcome.set(screens.welcome());
+        welcome.get().setVisible(true);
+        assertNull(button(welcome.get(), "openRecentSite"));
+        screens.openWorkspace(site, null);
+      });
+      awaitOnEdt(() -> openWorkspace() != null);
+      var frame = openWorkspace();
+      WorkspaceTestSupport.awaitLoaded((WorkspaceView) frame.getContentPane());
+      awaitOnEdt(() -> button(welcome.get(), "openRecentSite") != null);
+      SwingUtilities.invokeAndWait(() -> {
+        button(welcome.get(), "openRecentSite").doClick();
+        assertFalse(welcome.get().isDisplayable());
+        assertEquals(frame, openWorkspace());
+        welcome.set(screens.welcome());
+        welcome.get().setVisible(true);
+        screens.openWorkspace(alias, welcome.get());
+      });
+      awaitOnEdt(() -> !welcome.get().isDisplayable());
+      SwingUtilities.invokeAndWait(() -> assertEquals(frame, openWorkspace()));
+      SwingUtilities.invokeAndWait(() -> {
+        welcome.set(screens.welcome());
+        welcome.get().setVisible(true);
+      });
+      awaitOnEdt(() -> button(welcome.get(), "openRecentSite") != null);
+      Files.delete(site.resolve("site.ae"));
+      SwingUtilities.invokeAndWait(frame::dispose);
+      awaitOnEdt(() -> button(welcome.get(), "removeMissingSite") != null);
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(welcome.get().isDisplayable());
+        assertEquals(List.of(site), recentPaths(preferences), "closing does not forget a site");
+        assertNull(button(welcome.get(), "openRecentSite"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(screens::requestQuit);
+      exited.get(10, TimeUnit.SECONDS);
+    }
+  }
+
+  private static List<Path> recentPaths(StudioPreferences preferences) {
+    return preferences.recentSites().stream().map(StudioPreferences.RecentSite::path).toList();
+  }
+
+  private Path copySite(Path source) throws Exception {
+    var site = temp.toRealPath().resolve("earthworks");
+    try (var tree = Files.walk(source)) {
+      for (var file : tree.toList()) {
+        var target = site.resolve(source.relativize(file));
+        if (Files.isDirectory(file)) Files.createDirectories(target);
+        else Files.copy(file, target);
+      }
+    }
+    return site;
+  }
+
+  private static WorkspaceFrame openWorkspace() {
+    var windows =
+        Arrays.stream(Window.getWindows())
+            .filter(WorkspaceFrame.class::isInstance)
+            .filter(Window::isDisplayable)
+            .toList();
+    assertTrue(windows.size() <= 1, "only one window should own the site's editor");
+    return windows.isEmpty() ? null : (WorkspaceFrame) windows.getFirst();
+  }
+
+  private static void awaitOnEdt(java.util.function.BooleanSupplier condition) throws Exception {
+    var done = new AtomicReference<>(false);
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+    while (!done.get() && System.nanoTime() < deadline) {
+      SwingUtilities.invokeAndWait(() -> done.set(condition.getAsBoolean()));
+      if (!done.get()) Thread.sleep(20);
+    }
+    assertTrue(done.get(), "site open did not finish");
+  }
+
+  private static void invokeShortcut(JComponent target, String id) {
+    var key = Actions.get(id).keyStroke();
+    var binding = target.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(key);
+    assertEquals(id, binding);
+    target.getActionMap().get(binding).actionPerformed(null);
+  }
+
+  private static JButton button(Container root, String name) {
+    for (var child : root.getComponents()) {
+      if (child instanceof JButton button && name.equals(button.getName())) return button;
+      if (child instanceof Container container) {
+        var found = button(container, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+}

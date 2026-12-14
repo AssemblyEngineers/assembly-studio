@@ -1,0 +1,1048 @@
+package org.assemblyengine.studio.checkpoint;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
+import org.assemblyengine.studio.contracts.SitePath;
+import org.assemblyengine.studio.serve.MalformedReply;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class CheckpointStoreTest {
+  private static final String CELLS_PATH = ".ae/scene/cells/" + "ab".repeat(32) + ".json";
+  private static final String CELLS =
+      """
+      {"region":{"max":[15,15,15],"min":[0,0,0]},"runs":[\
+      {"block":"minecraft:stone","held":false,"in_place":false,"length":4,"owner":"floor",\
+      "properties":{},"role":"write","x":0,"y":0,"z":0},\
+      {"elements":["floor","wall"],"length":2,"role":"conflict","x":4,"y":0,"z":0}]}
+      """;
+
+  @TempDir Path temp;
+  private Path home;
+  private Path cache;
+  private Path site;
+
+  @BeforeEach
+  void layOutASite() throws IOException {
+    home = temp.resolve("home");
+    cache = temp.resolve("cache");
+    site = temp.resolve("harbor");
+    write(home.resolve(".config/assembly-studio/preferences.properties"), "format=1\n");
+    write(site.resolve("site.ae"), "site harbor {\n  language = 1\n}\n");
+    write(site.resolve("floor.ae"), "block floor {\n  box = [0, 0, 0]\n}\n");
+    write(
+        site.resolve("plots/east.ae"),
+        """
+        # a comment naming "data/ignored.txt"
+        road curve {
+          source = "roads/curve.txt"
+          tags = ["roads/other.txt"]
+        }
+        """);
+    write(site.resolve("data/roads/curve.txt"), "curve v1\n");
+    write(site.resolve("data/roads/other.txt"), "in a list, so not named\n");
+    write(site.resolve("data/loose.txt"), "named by nothing\n");
+    write(site.resolve(".hidden/skipped.ae"), "skipped\n");
+    write(site.resolve(".ae/snapshots/one.json"), "{}\n");
+    write(site.resolve("ae.lock"), "{}\n");
+    write(site.resolve("data/not_design.ae"), "under data, so a data file\n");
+    write(site.resolve(CELLS_PATH), CELLS);
+  }
+
+  private CheckpointStore open() throws IOException {
+    return CheckpointStore.open(cache, site);
+  }
+
+  private static void write(Path file, String text) throws IOException {
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, text, StandardCharsets.UTF_8);
+  }
+
+  private String read(String path) throws IOException {
+    return Files.readString(site.resolve(path), StandardCharsets.UTF_8);
+  }
+
+  /// Every regular file under `root` with its text, for comparing a tree before and after.
+  private static TreeMap<String, String> tree(Path root) throws IOException {
+    var all = new TreeMap<String, String>();
+    if (!Files.exists(root)) return all;
+    try (Stream<Path> walk = Files.walk(root)) {
+      for (var file : walk.filter(Files::isRegularFile).toList())
+        all.put(
+            root.relativize(file).toString(), Files.readString(file, StandardCharsets.ISO_8859_1));
+    }
+    return all;
+  }
+
+  @Test
+  void aCheckpointHoldsDesignFilesAndTheDataTheyNameAndNothingTheEngineOwns() throws Exception {
+    var store = open();
+
+    var checkpoint = store.create(Optional.empty());
+
+    assertEquals(List.of("floor.ae", "plots/east.ae", "site.ae"), checkpoint.designFiles());
+    assertEquals(List.of("data/roads/curve.txt"), checkpoint.dataFiles());
+    assertEquals(
+        List.of(
+            "data/loose.txt", "data/not_design.ae", "data/roads/curve.txt", "data/roads/other.txt"),
+        checkpoint.knownData());
+    assertEquals("curve v1\n", checkpoint.text("data/roads/curve.txt"));
+    assertEquals(read("plots/east.ae"), checkpoint.text("plots/east.ae"));
+    assertFalse(checkpoint.contains(".hidden/skipped.ae"));
+    assertFalse(checkpoint.contains("ae.lock"));
+    assertThrows(IllegalArgumentException.class, () -> checkpoint.stored("data/loose.txt"));
+    assertTrue(checkpoint.designCells().isEmpty());
+    assertEquals(Optional.of(checkpoint), store.current());
+    assertEquals(Optional.empty(), store.previous());
+  }
+
+  @Test
+  void aCheckpointCopiesAndRestoresOnlyItsDeclaredStoreSubtreesAsData() throws Exception {
+    var store = open();
+    var roots = List.of(".ae/earthworks", ".ae/earthworks/intact", ".ae/new-store");
+    store.setStorePaths(List.of(roots.get(2), roots.get(1), roots.get(0), roots.get(0)));
+    var changed = ".ae/earthworks/intact/changed.ae";
+    var deleted = ".ae/earthworks/intact/removed.bin";
+    var added = ".ae/earthworks/fresh/created.bin";
+    var newRootFile = ".ae/new-store/later.bin";
+    var siblings =
+        List.of(
+            ".ae/earthworks-copy/state.bin",
+            ".ae/components/locked.jar",
+            ".ae/other/state.bin",
+            ".ae/snapshots/one.json");
+    write(site.resolve(changed), "original");
+    write(site.resolve(deleted), "restore me");
+
+    var checkpoint = store.create(Optional.empty());
+
+    assertEquals(roots, checkpoint.storePaths());
+    assertEquals(List.of(changed, deleted), checkpoint.storeFiles());
+    assertEquals("original", checkpoint.text(changed));
+    assertFalse(checkpoint.designFiles().contains(changed));
+    assertFalse(checkpoint.dataFiles().contains(changed));
+    for (var sibling : siblings) assertFalse(checkpoint.contains(sibling));
+
+    store.setStorePaths(List.of(".ae/other"));
+    write(site.resolve(changed), "edited");
+    Files.delete(site.resolve(deleted));
+    write(site.resolve(added), "new file");
+    write(site.resolve(newRootFile), "new file under a previously missing root");
+    for (var sibling : siblings) write(site.resolve(sibling), "leave alone");
+
+    assertEquals(
+        List.of(
+            new FileChange(added, FileChange.Kind.ADDED, true),
+            new FileChange(changed, FileChange.Kind.CHANGED, true),
+            new FileChange(deleted, FileChange.Kind.DELETED, true),
+            new FileChange(newRootFile, FileChange.Kind.ADDED, true)),
+        store.changes());
+    assertEquals(
+        new CheckpointStore.Restoration(List.of(changed, deleted), List.of(added, newRootFile)),
+        store.restore());
+    assertEquals("original", read(changed));
+    assertEquals("restore me", read(deleted));
+    assertFalse(Files.exists(site.resolve(".ae/earthworks/fresh")));
+    assertFalse(Files.exists(site.resolve(newRootFile)));
+    assertTrue(Files.isDirectory(site.resolve(".ae/new-store")));
+    for (var sibling : siblings) assertEquals("leave alone", read(sibling));
+    assertEquals(List.of(), store.changes());
+  }
+
+  @Test
+  void newSnapshotsUseActiveDeclarationsAndLegacyManifestsHaveNoDeclaredStores() throws Exception {
+    var store = open();
+    var checkpoint = store.create(Optional.empty());
+    var manifest = checkpoint.directory().resolve("manifest.json");
+    var legacy =
+        Files.readString(manifest)
+            .replace("\"format\":2", "\"format\":1")
+            .replace(",\"store_paths\":[],\"store\":[]", "");
+    write(manifest, legacy);
+    var path = ".ae/earthworks/state.json";
+    write(site.resolve(path), "after the legacy checkpoint");
+    write(site.resolve("floor.ae"), "changed");
+
+    var reopened = open();
+    reopened.setStorePaths(List.of(".ae/earthworks"));
+
+    assertEquals(List.of(), reopened.current().orElseThrow().storePaths());
+    assertEquals(List.of("floor.ae"), reopened.restore().written());
+    assertEquals("after the legacy checkpoint", read(path));
+    var accepted = reopened.accept(Optional.empty());
+    assertEquals(List.of(path), accepted.storeFiles());
+    assertEquals("after the legacy checkpoint", accepted.text(path));
+    assertEquals(List.of(), reopened.undoAccept().storePaths());
+  }
+
+  @Test
+  void theDesignCellsAreKeptAndCheckedAgainstTheSchema() throws Exception {
+    var store = open();
+
+    var checkpoint = store.create(Optional.of(CELLS_PATH));
+
+    assertTrue(checkpoint.hasDesignCells());
+    var cells = checkpoint.designCells().orElseThrow();
+    assertEquals(2, cells.runs().size());
+    assertEquals("floor", cells.runs().get(0).owner());
+    // A later change to the Engine's file does not change the copy.
+    write(site.resolve(CELLS_PATH), "{}");
+    assertEquals(2, checkpoint.designCells().orElseThrow().runs().size());
+  }
+
+  @Test
+  void cellsThatAreNotADesignCellsFileKeepNoCheckpoint() throws Exception {
+    var store = open();
+    write(site.resolve(CELLS_PATH), "{\"region\":{},\"runs\":[]}");
+
+    assertThrows(MalformedReply.class, () -> store.create(Optional.of(CELLS_PATH)));
+    assertThrows(IOException.class, () -> store.create(Optional.of("site.ae")));
+    assertThrows(IOException.class, () -> store.create(Optional.of("../" + CELLS_PATH)));
+
+    assertEquals(Optional.empty(), store.current());
+    assertEquals(Optional.empty(), open().current());
+    assertFalse(Files.exists(store.directory().resolve("checkpoints/1")));
+  }
+
+  @Test
+  void restoreWritesBackChangedAndDeletedFilesAndDeletesWhatWasCreated() throws Exception {
+    var store = open();
+    var before = tree(site);
+    store.create(Optional.empty());
+
+    write(site.resolve("floor.ae"), "block floor {\n  box = [9, 9, 9]\n}\n");
+    Files.delete(site.resolve("plots/east.ae"));
+    Files.delete(site.resolve("data/roads/curve.txt"));
+    write(site.resolve("added.ae"), "new\n");
+    write(site.resolve("rooms/a/b.ae"), "new in new folders\n");
+    write(site.resolve("rooms/a/c.ae"), "new in new folders\n");
+    // A new design file names a data file that is also new, and one that was there before.
+    write(site.resolve("plots/west.ae"), "road bend {\n  source = \"made/new.txt\"\n}\n");
+    write(site.resolve("data/made/new.txt"), "created later\n");
+    write(site.resolve("data/unreferenced_new.txt"), "named by nothing\n");
+    // The file that was there before is now named by a design file, but was there before.
+    write(site.resolve("plots/north.ae"), "road bend {\n  source = \"loose.txt\"\n}\n");
+
+    var done = store.restore();
+
+    assertEquals(
+        List.of("data/roads/curve.txt", "floor.ae", "plots/east.ae"),
+        done.written().stream().sorted().toList());
+    assertEquals(
+        List.of(
+            "added.ae",
+            "data/made/new.txt",
+            "plots/north.ae",
+            "plots/west.ae",
+            "rooms/a/b.ae",
+            "rooms/a/c.ae"),
+        done.deleted().stream().sorted().toList());
+    assertFalse(
+        Files.exists(site.resolve("rooms")), "folders the new files left empty are removed");
+    assertFalse(Files.exists(site.resolve("data/made")));
+    // What nothing names is not a design file or a named data file, so it is left alone.
+    assertEquals("named by nothing\n", read("data/unreferenced_new.txt"));
+    Files.delete(site.resolve("data/unreferenced_new.txt"));
+    assertEquals(before, tree(site));
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void aRestoreWithNothingToDoDoesNothingAndCanBeRepeated() throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "changed\n");
+
+    assertEquals(1, store.restore().written().size());
+    var again = store.restore();
+
+    assertEquals(List.of(), again.written());
+    assertEquals(List.of(), again.deleted());
+  }
+
+  @Test
+  void restoreTouchesNoFileOfTheEngine() throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve(".ae/snapshots/two.json"), "{\"after\":1}");
+    write(site.resolve("ae.lock"), "{\"after\":1}");
+    write(site.resolve(".hidden/skipped.ae"), "after\n");
+    write(site.resolve("floor.ae"), "changed\n");
+
+    store.restore();
+
+    assertEquals("{\"after\":1}", read(".ae/snapshots/two.json"));
+    assertEquals("{\"after\":1}", read("ae.lock"));
+    assertEquals("after\n", read(".hidden/skipped.ae"));
+    assertEquals("{}\n", read(".ae/snapshots/one.json"));
+  }
+
+  @Test
+  void aCrashPartwayThroughARestoreIsFinishedOnTheNextOpen() throws Exception {
+    var store = CheckpointStore.open(cache, site, failingAfter(1, Integer.MAX_VALUE));
+    var before = tree(site);
+    store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "changed\n");
+    write(site.resolve("plots/east.ae"), "changed\n");
+    write(site.resolve("site.ae"), "changed\n");
+    write(site.resolve("added.ae"), "new\n");
+    // What a killed process leaves: a temporary file of an atomic write.
+    write(site.resolve("plots/.studio-restore-123.tmp"), "half");
+
+    assertThrows(IOException.class, store::restore);
+
+    var record = store.directory().resolve("restore.json");
+    assertTrue(Files.exists(record), "the record stays until the restore is finished");
+    var partial = tree(site);
+    assertNotEquals(before, partial);
+    assertEquals("changed\n", read("site.ae"));
+    assertTrue(Files.exists(site.resolve("added.ae")));
+
+    var reopened = open();
+
+    var recovered = reopened.recovered().orElseThrow();
+    assertEquals(3, recovered.written().size());
+    assertEquals(List.of("added.ae"), recovered.deleted());
+    assertFalse(Files.exists(record));
+    assertEquals(before, tree(site));
+    assertEquals(Optional.empty(), open().recovered());
+  }
+
+  @Test
+  void aRestoreACrashCutShortIsNotFinishedOnFilesItDidNotBeginOn() throws Exception {
+    var store = CheckpointStore.open(cache, site, failingAfter(0, Integer.MAX_VALUE));
+    store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "the agent's text\n");
+    assertThrows(IOException.class, store::restore);
+    assertTrue(Files.exists(store.directory().resolve("restore.json")));
+
+    // The folder is replaced, at the same path, by files that match neither side of the restore.
+    write(site.resolve("floor.ae"), "a fresh copy\n");
+    var before = tree(site);
+
+    var reopened = open();
+
+    assertTrue(reopened.staleRestore());
+    assertEquals(Optional.empty(), reopened.recovered());
+    assertEquals(before, tree(site), "nothing remembered was written into the site");
+    assertFalse(Files.exists(reopened.directory().resolve("restore.json")));
+    assertFalse(open().staleRestore(), "it is dropped once");
+  }
+
+  @Test
+  void aCrashDuringTheDeletesIsFinishedToo() throws Exception {
+    var store = CheckpointStore.open(cache, site, failingAfter(Integer.MAX_VALUE, 1));
+    var before = tree(site);
+    store.create(Optional.empty());
+    write(site.resolve("a.ae"), "new\n");
+    write(site.resolve("b.ae"), "new\n");
+    write(site.resolve("floor.ae"), "changed\n");
+
+    assertThrows(IOException.class, store::restore);
+    assertEquals("block floor {\n  box = [0, 0, 0]\n}\n", read("floor.ae"));
+
+    var reopened = open();
+
+    assertEquals(List.of("a.ae", "b.ae"), reopened.recovered().orElseThrow().deleted());
+    assertEquals(before, tree(site));
+  }
+
+  @Test
+  void interruptedStoreRestoresRecoverWithPersistedRootsBeforeAnyDeclarations() throws Exception {
+    var store = CheckpointStore.open(cache, site, failingAfter(1, Integer.MAX_VALUE));
+    var changed = ".ae/earthworks/intact/old.bin";
+    var missing = ".ae/earthworks/intact/removed.bin";
+    var added = ".ae/earthworks/created.bin";
+    var temporary = ".ae/earthworks/intact/.studio-restore-interrupted.tmp";
+    var savedTemporary = ".ae/earthworks/intact/.studio-restore-saved.tmp";
+    var siblingTemporary = ".ae/other/.studio-restore-interrupted.tmp";
+    store.setStorePaths(List.of(".ae/earthworks"));
+    write(site.resolve(changed), "before the turn");
+    write(site.resolve(missing), "restore me");
+    write(site.resolve(savedTemporary), "a store file that was already present");
+    store.create(Optional.empty());
+    write(site.resolve(changed), "changed");
+    Files.delete(site.resolve(missing));
+    write(site.resolve(added), "created during the turn");
+
+    assertThrows(IOException.class, store::restore);
+    assertFalse(Files.exists(site.resolve(missing)));
+    write(site.resolve(temporary), "left by the interrupted restore");
+    write(site.resolve(siblingTemporary), "a different store");
+
+    var reopened = open();
+
+    assertEquals(
+        new CheckpointStore.Restoration(List.of(changed, missing), List.of(added)),
+        reopened.recovered().orElseThrow());
+    assertEquals(List.of(".ae/earthworks"), reopened.current().orElseThrow().storePaths());
+    assertEquals("before the turn", read(changed));
+    assertEquals("restore me", read(missing));
+    assertFalse(Files.exists(site.resolve(added)));
+    assertFalse(Files.exists(site.resolve(temporary)));
+    assertEquals("a store file that was already present", read(savedTemporary));
+    assertEquals("a different store", read(siblingTemporary));
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void recoveryRejectsDeletesOutsideTheRecordedCheckpointCoverageBeforeWriting() throws Exception {
+    var store = open();
+    var covered = ".ae/earthworks/covered.bin";
+    store.setStorePaths(List.of(".ae/earthworks"));
+    write(site.resolve(covered), "saved");
+    store.create(Optional.empty());
+    write(site.resolve(covered), "changed");
+    var record = store.directory().resolve("restore.json");
+    for (var rejected :
+        List.of(
+            ".ae/components/locked.jar",
+            ".ae/Components/locked.jar",
+            ".ae/earthworks-sibling/unregistered.bin",
+            ".ae/earthworks/../components/locked.jar",
+            ".ae/earthworks",
+            ".ae/earthworks/covered.bin",
+            "data/loose.txt",
+            "ae.lock")) {
+      write(
+          record,
+          """
+          {"checkpoint":1,"write":[".ae/earthworks/covered.bin"],"delete":["%s"]}
+          """
+              .formatted(rejected));
+      assertThrows(IOException.class, this::open, rejected);
+      assertEquals("changed", read(covered), rejected);
+      assertTrue(Files.exists(record), rejected);
+    }
+  }
+
+  @Test
+  void recoveryWillNotReadAComponentFileFromAnyForgedManifestCategory() throws Exception {
+    var store = open();
+    var reserved = ".ae/components/locked.ae";
+    var root = ".ae/earthworks";
+    var covered = root + "/covered.bin";
+    store.setStorePaths(List.of(root));
+    write(site.resolve(covered), "saved");
+    write(site.resolve(reserved), "installed");
+    var checkpoint = store.create(Optional.empty());
+    write(checkpoint.directory().resolve("files").resolve(reserved), "forged copy");
+    var manifest = checkpoint.directory().resolve("manifest.json");
+    var original = Files.readString(manifest);
+    var record = store.directory().resolve("restore.json");
+    write(
+        record,
+        """
+        {"checkpoint":1,"write":[".ae/components/locked.ae"],"delete":[]}
+        """);
+
+    assertThrows(IOException.class, this::open, "the journal cannot add to the write scope");
+    for (var forged :
+        List.of(
+            original.replace("\"floor.ae\"", "\"" + reserved + "\""),
+            original.replace("\"data/roads/curve.txt\"", "\"" + reserved + "\""),
+            original.replace("\"" + covered + "\"", "\"" + reserved + "\""),
+            original.replace("\"" + root + "\"", "\".ae/components\""))) {
+      write(manifest, forged);
+      assertThrows(IOException.class, this::open);
+      assertTrue(Files.exists(record));
+      assertEquals("installed", read(reserved));
+    }
+  }
+
+  @Test
+  void aStoreThatCannotFinishItsRestoreKeepsTheRecordAndSaysSo() throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "changed\n");
+    var record = store.directory().resolve("restore.json");
+    write(record, "{\"checkpoint\":1,\"write\":[\"../outside.ae\"],\"delete\":[]}");
+
+    assertThrows(IOException.class, this::open);
+
+    assertTrue(Files.exists(record));
+    assertFalse(Files.exists(temp.resolve("outside.ae")));
+    assertEquals("changed\n", read("floor.ae"));
+  }
+
+  @Test
+  void aLinkInTheSiteCannotSendARestoreOutside() throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    var outside = Files.createDirectories(temp.resolve("outside"));
+    var data = site.resolve("data");
+    try (Stream<Path> walk = Files.walk(data)) {
+      for (var path : walk.sorted(java.util.Comparator.reverseOrder()).toList()) Files.delete(path);
+    }
+    Files.createSymbolicLink(data, outside);
+
+    assertThrows(IOException.class, store::restore);
+
+    try (Stream<Path> listing = Files.list(outside)) {
+      assertEquals(0, listing.count());
+    }
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void snapshotRejectsSymlinksAtTheStoreRootAndInsideItsSubtree() throws Exception {
+    var store = open();
+    var root = site.resolve(".ae/earthworks");
+    var components = site.resolve(".ae/components");
+    write(components.resolve("locked.jar"), "installed");
+    store.setStorePaths(List.of(".ae/earthworks"));
+    Files.createSymbolicLink(root, components);
+
+    assertThrows(IOException.class, () -> store.create(Optional.empty()));
+    Files.delete(root);
+    Files.createDirectory(root);
+    Files.createSymbolicLink(root.resolve("locked.jar"), components.resolve("locked.jar"));
+
+    assertThrows(IOException.class, () -> store.create(Optional.empty()));
+    assertTrue(store.current().isEmpty());
+    assertEquals("installed", read(".ae/components/locked.jar"));
+  }
+
+  @Test
+  void previewAndRecoveryRejectAnInternalSymlinkIntroducedAfterTheSnapshot() throws Exception {
+    var store = open();
+    var directory = site.resolve(".ae/earthworks");
+    var components = site.resolve(".ae/components");
+    var covered = ".ae/earthworks/tracked.bin";
+    var locked = ".ae/components/tracked.bin";
+    store.setStorePaths(List.of(".ae/earthworks"));
+    write(site.resolve(covered), "saved");
+    write(site.resolve(locked), "installed");
+    store.create(Optional.empty());
+    Files.delete(site.resolve(covered));
+    Files.delete(directory);
+    Files.createSymbolicLink(directory, components);
+
+    assertThrows(IOException.class, store::pending);
+    assertThrows(IOException.class, store::restore);
+    var record = store.directory().resolve("restore.json");
+    assertFalse(Files.exists(record));
+    write(
+        record,
+        """
+        {"checkpoint":1,"write":[".ae/earthworks/tracked.bin"],"delete":[]}
+        """);
+
+    assertThrows(IOException.class, this::open);
+    assertTrue(Files.exists(record));
+    assertEquals("installed", read(locked));
+  }
+
+  @Test
+  void acceptMovesTheCheckpointForwardAndKeepsTheOldOneForUndo() throws Exception {
+    var store = open();
+    var first = store.create(Optional.of(CELLS_PATH));
+    write(site.resolve("floor.ae"), "accepted\n");
+    write(site.resolve("data/roads/curve.txt"), "curve v2\n");
+    var afterAccepting = tree(site);
+
+    var second = store.accept(Optional.empty());
+
+    assertEquals(afterAccepting, tree(site), "accept changes no site file");
+    assertNotEquals(first.id(), second.id());
+    assertEquals(Optional.of(second), store.current());
+    assertEquals(Optional.of(first), store.previous());
+    assertEquals("accepted\n", second.text("floor.ae"));
+    assertEquals("curve v2\n", second.text("data/roads/curve.txt"));
+    assertEquals("curve v1\n", first.text("data/roads/curve.txt"));
+    assertEquals(Optional.empty(), second.designCells());
+    assertTrue(first.designCells().isPresent());
+
+    // The store remembers across a reopen.
+    var reopened = open();
+    assertEquals(second.id(), reopened.current().orElseThrow().id());
+    assertEquals(first.id(), reopened.previous().orElseThrow().id());
+
+    write(site.resolve("floor.ae"), "after the accept\n");
+    reopened.restore();
+    assertEquals("accepted\n", read("floor.ae"));
+
+    var back = reopened.undoAccept();
+
+    assertEquals(first.id(), back.id());
+    assertEquals(Optional.of(back), reopened.current());
+    assertEquals(Optional.empty(), reopened.previous());
+    assertFalse(Files.exists(second.directory()), "the undone checkpoint is forgotten");
+    assertEquals("accepted\n", read("floor.ae"), "undo changes no site file");
+    reopened.restore();
+    assertEquals("block floor {\n  box = [0, 0, 0]\n}\n", read("floor.ae"));
+    assertEquals("curve v1\n", read("data/roads/curve.txt"));
+    assertThrows(IllegalStateException.class, reopened::undoAccept);
+  }
+
+  @Test
+  void discardingATurnDeletesItsCopyAndPreservesAcceptHistoryAcrossReopen() throws Exception {
+    var store = open();
+    var beforeAccept = store.create(Optional.of(CELLS_PATH));
+    write(site.resolve("floor.ae"), "accepted\n");
+    var accepted = store.accept(Optional.empty());
+    var turn = store.createTentative(Optional.empty());
+    var siteBefore = tree(site);
+    var reopened = open();
+
+    reopened.discardTentative();
+
+    assertEquals(siteBefore, tree(site));
+    assertFalse(Files.exists(turn.directory()));
+    assertEquals(accepted.id(), reopened.current().orElseThrow().id());
+    assertEquals(beforeAccept.id(), reopened.previous().orElseThrow().id());
+    var again = open();
+    assertFalse(again.isTentative());
+    assertEquals(beforeAccept.id(), again.undoAccept().id());
+    assertEquals("accepted\n", read("floor.ae"));
+  }
+
+  @Test
+  void discardingTheFirstTurnLeavesNoCheckpointAndNeverRestoresSiteFiles() throws Exception {
+    var store = open();
+    var turn = store.createTentative(Optional.empty());
+    write(site.resolve("floor.ae"), "written outside Studio\n");
+    var before = tree(site);
+
+    store.discardTentative();
+
+    assertEquals(before, tree(site), "discard is not a restore, even when files differ");
+    assertFalse(Files.exists(turn.directory()));
+    assertTrue(open().current().isEmpty());
+    assertTrue(open().previous().isEmpty());
+  }
+
+  @Test
+  void aFailedDiscardStateWriteDoesNotDeleteTheNamedCheckpoint() throws Exception {
+    var store = open();
+    var turn = store.createTentative(Optional.empty());
+    var state = store.directory().resolve("state.json");
+    var recorded = Files.readString(state);
+    Files.delete(state);
+    Files.createDirectory(state);
+    write(state.resolve("blocked"), "prevent replacement");
+
+    assertThrows(IOException.class, store::discardTentative);
+
+    assertEquals(turn.id(), store.current().orElseThrow().id());
+    assertTrue(Files.exists(turn.directory()));
+    Files.delete(state.resolve("blocked"));
+    Files.delete(state);
+    Files.writeString(state, recorded);
+    assertEquals(turn.id(), open().current().orElseThrow().id());
+  }
+
+  @Test
+  void discardingCannotRemoveTheCheckpointAnUnfinishedRestoreNeeds() throws Exception {
+    var store =
+        CheckpointStore.open(
+            cache,
+            site,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                throw new IOException("restore interrupted");
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                throw new IOException("restore interrupted");
+              }
+            });
+    var turn = store.createTentative(Optional.empty());
+    write(site.resolve("floor.ae"), "changed\n");
+    assertThrows(IOException.class, store::restore);
+
+    assertThrows(IOException.class, store::discardTentative);
+
+    assertTrue(Files.exists(turn.directory()));
+    assertEquals(turn.id(), store.current().orElseThrow().id());
+    assertTrue(open().recovered().isPresent());
+    assertEquals("block floor {\n  box = [0, 0, 0]\n}\n", read("floor.ae"));
+  }
+
+  @Test
+  void acceptingAgainForgetsTheCheckpointBeforeThePreviousOne() throws Exception {
+    var store = open();
+    var first = store.create(Optional.empty());
+    var second = store.accept(Optional.empty());
+    var third = store.accept(Optional.empty());
+
+    assertEquals(Optional.of(third), store.current());
+    assertEquals(Optional.of(second), store.previous());
+    assertFalse(Files.exists(first.directory()));
+    try (Stream<Path> kept = Files.list(store.directory().resolve("checkpoints"))) {
+      assertEquals(2, kept.count());
+    }
+  }
+
+  @Test
+  void createStartsOverAndAnEmptyStoreHasNothingToAcceptOrRestore() throws Exception {
+    var store = open();
+
+    assertThrows(IllegalStateException.class, () -> store.accept(Optional.empty()));
+    assertThrows(IllegalStateException.class, store::restore);
+    assertThrows(IllegalStateException.class, store::undoAccept);
+    assertFalse(Files.exists(cache), "opening and failing to act writes nothing");
+
+    store.create(Optional.empty());
+    store.accept(Optional.empty());
+    var fresh = store.create(Optional.empty());
+
+    assertEquals(Optional.of(fresh), store.current());
+    assertEquals(Optional.empty(), store.previous());
+  }
+
+  @Test
+  void aFolderNothingNamesIsRemovedOnOpen() throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    var orphan = store.directory().resolve("checkpoints/77");
+    write(orphan.resolve("files/floor.ae"), "left by a crash before the state was written");
+    write(store.directory().resolve("state.json.123.tmp"), "half");
+
+    var reopened = open();
+
+    assertFalse(Files.exists(orphan));
+    assertFalse(Files.exists(store.directory().resolve("state.json.123.tmp")));
+    assertTrue(reopened.current().isPresent());
+  }
+
+  @Test
+  void aSiteIsKeyedByItsRealPathAndNotItsName() throws Exception {
+    var link = temp.resolve("link-to-harbor");
+    Files.createSymbolicLink(link, site);
+    var viaSite = open();
+    viaSite.create(Optional.empty());
+    var viaLink = CheckpointStore.open(cache, link);
+
+    assertEquals(viaSite.directory(), viaLink.directory());
+    assertTrue(viaLink.current().isPresent());
+    assertEquals(site.toRealPath(), viaLink.site());
+
+    var other = temp.resolve("elsewhere/harbor");
+    write(other.resolve("site.ae"), "site harbor {\n}\n");
+    var otherStore = CheckpointStore.open(cache, other);
+    assertNotEquals(viaSite.directory(), otherStore.directory());
+    assertEquals(Optional.empty(), otherStore.current());
+    assertEquals(cache, viaSite.directory().getParent());
+  }
+
+  @Test
+  void nothingOutsideTheSiteAndTheStoreIsWritten() throws Exception {
+    var outsideBefore = tree(home);
+    var tempBefore = tree(temp);
+    var engineBefore = new TreeMap<String, String>();
+    for (var file : List.of(".ae/snapshots/one.json", "ae.lock", CELLS_PATH, ".hidden/skipped.ae"))
+      engineBefore.put(file, read(file));
+
+    var store = open();
+    store.create(Optional.of(CELLS_PATH));
+    write(site.resolve("floor.ae"), "changed\n");
+    write(site.resolve("new.ae"), "new\n");
+    store.accept(Optional.empty());
+    write(site.resolve("floor.ae"), "changed again\n");
+    store.restore();
+    store.undoAccept();
+    store.restore();
+
+    assertEquals(outsideBefore, tree(home));
+    var changed = new ArrayList<String>();
+    var after = tree(temp);
+    for (var entry : after.entrySet())
+      if (!entry.getValue().equals(tempBefore.get(entry.getKey()))) changed.add(entry.getKey());
+    for (var path : changed)
+      assertTrue(
+          path.startsWith("harbor" + java.io.File.separator)
+              || path.startsWith("cache" + java.io.File.separator),
+          "wrote outside the site and the store: " + path);
+    for (var entry : engineBefore.entrySet()) assertEquals(entry.getValue(), read(entry.getKey()));
+    // No temporary file is left in the site or the store.
+    for (var path : after.keySet()) assertFalse(path.endsWith(".tmp"), path);
+  }
+
+  @Test
+  void dataFileNamesAreTheTopLevelStringsOfABlock() {
+    var text =
+        """
+        # "data/in_a_comment.txt"
+        kind one {
+          a = "top/level.txt"  # "trailing.txt"
+          b = ["in_list.txt"]
+          c = { d = "nested.txt" }
+          e = "with \\" escape.txt"
+          f = "after_escape.txt"
+        }
+        kind two {
+          g = "second_block.txt"
+        }
+        """;
+
+    assertEquals(
+        List.of("top/level.txt", "after_escape.txt", "second_block.txt"),
+        SiteFiles.topLevelStrings(text));
+  }
+
+  @Test
+  void changesTellWhatHappenedToEachFileAndPendingIsWhatARestoreWouldDo() throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    assertEquals(List.of(), store.changes());
+    assertEquals(new CheckpointStore.Restoration(List.of(), List.of()), store.pending());
+    write(site.resolve("floor.ae"), "block floor {\n  box = [9, 9, 9]\n}\n");
+    Files.delete(site.resolve("plots/east.ae"));
+    write(site.resolve("plots/new.ae"), "block fresh {\n}\n");
+    write(site.resolve("data/roads/curve.txt"), "curve v2\n");
+    var before = tree(site);
+
+    var changes = store.changes();
+    var pending = store.pending();
+
+    assertEquals(
+        List.of(
+            new FileChange("data/roads/curve.txt", FileChange.Kind.CHANGED, true),
+            new FileChange("floor.ae", FileChange.Kind.CHANGED, false),
+            new FileChange("plots/east.ae", FileChange.Kind.DELETED, false),
+            new FileChange("plots/new.ae", FileChange.Kind.ADDED, false)),
+        changes);
+    assertEquals(List.of("floor.ae", "plots/east.ae", "data/roads/curve.txt"), pending.written());
+    assertEquals(List.of("plots/new.ae"), pending.deleted());
+    assertEquals(before, tree(site), "neither call changes a file");
+    assertEquals(pending, store.restore());
+  }
+
+  @Test
+  void changesNeedACheckpoint() throws Exception {
+    var store = open();
+
+    assertThrows(IllegalStateException.class, store::changes);
+    assertThrows(IllegalStateException.class, store::pending);
+  }
+
+  @Test
+  void aCheckpointRefusesALinkUnderSolvedAndChangesNothing() throws Exception {
+    var store = open();
+    write(site.resolve("data/solved/earth.solved"), "v1");
+    Files.createSymbolicLink(site.resolve("data/solved/other.solved"), Path.of("earth.solved"));
+    var before = org.assemblyengine.studio.TreeSnapshot.of(site);
+
+    assertThrows(IOException.class, () -> store.create(Optional.empty()));
+
+    assertEquals(before, org.assemblyengine.studio.TreeSnapshot.of(site));
+    assertTrue(store.current().isEmpty());
+  }
+
+  @Test
+  void aCheckpointRefusesAnOwnerFolderThatIsALinkAndChangesNothing() throws Exception {
+    var store = open();
+    write(site.resolve("kept/ground.bin"), "kept");
+    Files.createDirectories(site.resolve("data/stores"));
+    Files.createSymbolicLink(site.resolve("data/stores/earth"), Path.of("../../kept"));
+    var before = org.assemblyengine.studio.TreeSnapshot.of(site);
+
+    assertThrows(IOException.class, () -> store.create(Optional.empty()));
+
+    assertEquals(before, org.assemblyengine.studio.TreeSnapshot.of(site));
+    assertTrue(store.current().isEmpty());
+  }
+
+  @Test
+  void aRestoreRefusesALinkUnderSolvedAndChangesNothing() throws Exception {
+    var store = open();
+    var file = site.resolve("data/solved/earth.solved");
+    write(file, "v1");
+    store.create(Optional.empty());
+    Files.delete(file);
+    Files.createSymbolicLink(file, Path.of("../loose.txt"));
+    var before = org.assemblyengine.studio.TreeSnapshot.of(site);
+
+    assertThrows(IOException.class, store::restore);
+    assertThrows(IOException.class, store::pending);
+
+    assertEquals(before, org.assemblyengine.studio.TreeSnapshot.of(site));
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void aRestoreRefusesAnOwnerFolderThatIsALinkAndChangesNothing() throws Exception {
+    var store = open();
+    var owner = site.resolve("data/stores/earth");
+    write(owner.resolve("ground.bin"), "v1");
+    store.create(Optional.empty());
+    Files.createDirectories(site.resolve("kept"));
+    Files.move(owner, site.resolve("kept/earth"));
+    Files.createSymbolicLink(owner, Path.of("../../kept/earth"));
+    var before = org.assemblyengine.studio.TreeSnapshot.of(site);
+
+    assertThrows(IOException.class, store::restore);
+
+    assertEquals(before, org.assemblyengine.studio.TreeSnapshot.of(site));
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void undoingAnAcceptedSolveRefusesALinkAndChangesNothing() throws Exception {
+    var store = open();
+    var file = site.resolve("data/solved/earth.solved");
+    store.create(Optional.empty());
+    write(file, "accepted");
+    store.accept(Optional.empty());
+    Files.delete(file);
+    Files.createSymbolicLink(file, Path.of("../loose.txt"));
+    var before = org.assemblyengine.studio.TreeSnapshot.of(site);
+
+    assertThrows(
+        IOException.class, () -> store.restorePreviousSolve(List.of("data/solved/earth.solved")));
+
+    assertEquals(before, org.assemblyengine.studio.TreeSnapshot.of(site));
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void aSolveRedoRefusesChangedGroundAndRecoversAnInterruptionBetweenFiles() throws Exception {
+    String solved = "data/solved/earth.solved";
+    String ground = "data/stores/earth/grade/ground.bin";
+    var writes = new AtomicInteger();
+    var failAt = new AtomicInteger(Integer.MAX_VALUE);
+    var store =
+        CheckpointStore.open(
+            cache,
+            site,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                if (writes.incrementAndGet() == failAt.get())
+                  throw new IOException("interrupted replay");
+                FileWrites.ATOMIC.put(source, target);
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                FileWrites.ATOMIC.delete(target);
+              }
+            });
+    write(site.resolve(solved), "before solve");
+    write(site.resolve(ground), "before ground");
+    var before = store.create(Optional.empty());
+    write(site.resolve(solved), "after solve");
+    write(site.resolve(ground), "after ground");
+    var after = store.accept(Optional.empty());
+    var replay = store.retainAcceptance(List.of(solved, ground));
+    store.replayDecision(replay, false);
+    assertEquals(before.id(), store.current().orElseThrow().id());
+
+    write(site.resolve(ground), "later file");
+    assertTrue(
+        assertThrows(IOException.class, () -> store.replayDecision(replay, true))
+            .getMessage()
+            .contains("changed since this decision"));
+    assertEquals("before solve", read(solved));
+    assertEquals("later file", read(ground));
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+
+    write(site.resolve(ground), "before ground");
+    failAt.set(writes.get() + 2);
+    assertThrows(IOException.class, () -> store.replayDecision(replay, true));
+    assertTrue(Files.exists(store.directory().resolve("restore.json")));
+    var reopened = open();
+    assertTrue(reopened.recoveredHistory());
+    assertEquals(after.id(), reopened.current().orElseThrow().id());
+    assertEquals(before.id(), reopened.previous().orElseThrow().id());
+    assertEquals("after solve", read(solved));
+    assertEquals("after ground", read(ground));
+    assertFalse(Files.exists(reopened.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void discardDoesNotWriteTheFirstFileWhenTheSecondFileChangedAfterPreflight() throws Exception {
+    var store = CheckpointStore.open(cache, site, failingAfter(0, 0));
+    String first = "floor.ae";
+    String second = "plots/east.ae";
+    store.create(Optional.empty());
+    write(site.resolve(first), "# accepted first\n");
+    write(site.resolve(second), "# accepted second\n");
+    var accepted = store.accept(Optional.empty());
+    var replay = store.retainAcceptance(List.of(first, second));
+    String typed = "# later text\n";
+    write(site.resolve(first), typed);
+    var discard = new CheckpointStore.Discard(first, typed, List.of(first, second));
+    store.checkDiscard(replay, discard);
+
+    write(site.resolve(second), "# changed after the confirmation opened\n");
+    assertTrue(
+        assertThrows(IOException.class, () -> store.replayDecision(replay, false, discard))
+            .getMessage()
+            .contains(second + " changed since this decision"));
+    assertEquals(accepted.id(), store.current().orElseThrow().id());
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+    assertEquals(typed, read(first));
+    assertEquals("# changed after the confirmation opened\n", read(second));
+  }
+
+  private static FileWrites failingAfter(int puts, int deletes) {
+    var putCount = new AtomicInteger();
+    var deleteCount = new AtomicInteger();
+    return new FileWrites() {
+      @Override
+      public void put(SitePath.Observation source, Path target) throws IOException {
+        if (putCount.incrementAndGet() > puts) throw new IOException("crash");
+        FileWrites.ATOMIC.put(source, target);
+      }
+
+      @Override
+      public void delete(Path target) throws IOException {
+        if (deleteCount.incrementAndGet() > deletes) throw new IOException("crash");
+        FileWrites.ATOMIC.delete(target);
+      }
+    };
+  }
+
+  @Test
+  void aCopySavedBeforeARestoreIsRecoveredAfterReopeningAndTheRecoveryIsItselfKept()
+      throws Exception {
+    var store = open();
+    store.create(Optional.empty());
+    write(site.resolve("floor.ae"), "block floor {\n  material = \"gold\"\n}\n");
+    write(site.resolve("plots/new.ae"), "block added {}\n");
+    long gold = store.saveProposed(store.pending());
+    store.restore();
+    assertEquals("block floor {\n  box = [0, 0, 0]\n}\n", read("floor.ae"));
+    assertFalse(Files.exists(site.resolve("plots/new.ae")));
+
+    // A new window on the site finds the copy by its number.
+    var reopened = open();
+    assertEquals(List.of(gold), reopened.savedCheckpoints().stream().map(s -> s.id()).toList());
+    var plan = reopened.pendingRecovery(gold);
+    assertEquals(
+        List.of("floor.ae", "plots/new.ae"), plan.plan().written().stream().sorted().toList());
+    assertEquals(List.of(), plan.plan().deleted());
+
+    write(site.resolve("floor.ae"), "block floor {\n  material = \"glass\"\n}\n");
+    var stale = assertThrows(IOException.class, () -> reopened.recover(plan));
+    assertTrue(stale.getMessage().contains("changed since you looked"), stale.getMessage());
+    assertEquals("block floor {\n  material = \"glass\"\n}\n", read("floor.ae"));
+
+    long before = reopened.recover(reopened.pendingRecovery(gold));
+    assertEquals("block floor {\n  material = \"gold\"\n}\n", read("floor.ae"));
+    assertEquals("block added {}\n", read("plots/new.ae"));
+    assertTrue(before > gold);
+    reopened.recover(reopened.pendingRecovery(before));
+    assertEquals("block floor {\n  material = \"glass\"\n}\n", read("floor.ae"));
+    assertFalse(Files.exists(site.resolve("plots/new.ae")), "a file the copy lacked is removed");
+  }
+}

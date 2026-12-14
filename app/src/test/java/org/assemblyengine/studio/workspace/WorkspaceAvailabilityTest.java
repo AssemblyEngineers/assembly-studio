@@ -1,0 +1,629 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class WorkspaceAvailabilityTest {
+  @TempDir Path root;
+
+  @Test
+  void inspectedPlanDataAndMaterialsClearIndependentlyOfPreviewZoom() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site\n");
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var view = new WorkspaceView(DemoSite.openLocal(root));
+      var id = "p-0000000000000001";
+      var result =
+          new org.assemblyengine.studio.artifacts.PlanInspection.Result(
+              org.assemblyengine.studio.artifacts.PlanInspection.Status.UNVERIFIED,
+              "Observed",
+              new org.assemblyengine.studio.artifacts.PlanInspection.Manifest(
+                  id,
+                  false,
+                  0,
+                  new org.assemblyengine.studio.artifacts.PlanInspection.Provenance("m", "s", "e"),
+                  List.of()),
+              new org.assemblyengine.studio.artifacts.PlanCells.Result(
+                  org.assemblyengine.studio.artifacts.PlanCells.Status.AVAILABLE,
+                  "Observed",
+                  List.of()));
+      assertNull(view.unavailableReason("view.zoom-in"));
+      assertNotNull(view.unavailableReason("view.material"));
+      view.showInspectedPlan(id, result);
+      assertNull(view.unavailableReason("view.material"));
+      assertTrue(view.previewData().isPlanShowing());
+      assertTrue(view.previewData().isPlanAvailable());
+      view.run("scene.mode-plan");
+      assertNull(view.unavailableReason("view.zoom-in"));
+      view.run("scene.mode-3d");
+      assertNull(view.unavailableReason("view.zoom-in"));
+      view.run("scene.mode-plan");
+      view.clearInspectedPlan();
+      assertNotNull(view.unavailableReason("view.material"));
+      assertFalse(view.previewData().isPlanShowing());
+      assertFalse(view.previewData().isPlanAvailable());
+      assertNull(view.unavailableReason("view.zoom-in"));
+      view.dispose();
+      view.showInspectedPlan(id, result);
+      assertNotNull(view.unavailableReason("view.zoom-in"));
+    });
+  }
+
+  @Test
+  void paletteCanChangeAndResetSliceFiltersWithoutOpeningShow() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site\n");
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var view = new WorkspaceView(DemoSite.openLocal(root));
+      try {
+        view.run("scene.mode-3d");
+        assertNull(view.unavailableReason("slice.toggle-below"));
+        view.run("slice.toggle-below");
+        var slice = view.previewSlice();
+        assertEquals(org.assemblyengine.studio.schematic.SchematicView.Mode.PLAN, slice.mode());
+        assertFalse(slice.layerBelow());
+        view.run("slice.reset-filters");
+        assertTrue(slice.layerBelow());
+      } finally {
+        view.dispose();
+      }
+    });
+  }
+
+  @Test
+  void mutationActionsOpenFreshReviewWithoutSubmitting() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site\n");
+    var modes = new java.util.ArrayList<org.assemblyengine.studio.cli.MutationReview.Mode>();
+    var closes = new java.util.concurrent.atomic.AtomicInteger();
+    var owner = new org.assemblyengine.studio.cli.MutationRuns();
+    var prefs =
+        new org.assemblyengine.studio.settings.StudioPreferences(root.resolve("preferences.json"));
+    var site = DemoSite.openLocal(root);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var engines = WorkspaceEngine.none();
+      var view =
+          new WorkspaceView(
+              site,
+              path -> {},
+              theme -> {},
+              null,
+              prefs,
+              owner,
+              new LocalCommandRuns(owner.ownership()),
+              new SessionOperations(),
+              LanguageStartup::forWorkspace,
+              engines);
+      view.configureMutationReview((openedSite, openedPrefs, openedOwner, mode, plan) -> {
+        fail("A missing engine must not open review");
+        return () -> {};
+      });
+      assertNotNull(view.unavailableReason("server.apply"));
+      assertTrue(view.unavailableReason("server.apply").contains("Choose an engine"));
+      assertNotNull(view.unavailableReason("server.rollback"));
+      view.run("server.apply");
+      view.run("server.rollback");
+      assertFalse(owner.active());
+      engines.use(new org.assemblyengine.studio.cli.Engine(root.resolve("ae")));
+      assertNull(view.unavailableReason("server.apply"));
+      assertNull(view.unavailableReason("server.rollback"));
+      view.configureMutationReview((openedSite, openedPrefs, openedOwner, mode, plan) -> {
+        assertEquals(site.root(), openedSite);
+        assertSame(prefs, openedPrefs);
+        assertSame(owner, openedOwner);
+        assertFalse(owner.active());
+        modes.add(mode);
+        return closes::incrementAndGet;
+      });
+      view.run("server.apply");
+      view.run("server.rollback");
+      assertEquals(
+          List.of(
+              org.assemblyengine.studio.cli.MutationReview.Mode.APPLY,
+              org.assemblyengine.studio.cli.MutationReview.Mode.ROLLBACK),
+          modes);
+      assertEquals(1, closes.get());
+      assertFalse(owner.active());
+      view.dispose();
+      assertEquals(2, closes.get());
+      assertFalse(owner.active());
+    });
+  }
+
+  private static final Set<String> LOCAL_ENABLED =
+      ids(
+          """
+          app.settings app.palette app.quit
+          engine.settings engine.connection engine.details language.choose-engine
+          file.open-site file.open-plan file.refresh-site file.save file.save-all file.reload file.close-tab
+          file.new-design file.add-example-design file.open-design file.copy-relative-path file.choose-recent-site
+          edit.find edit.replace edit.toggle-comment edit.check-format edit.format
+          go.file go.line
+          edit.select-all
+          view.site view.plan view.findings view.runs view.inspector view.3d view.agent
+          tools.select
+          view.editor view.review view.soft-wrap-source
+          view.zoom-in view.zoom-out view.zoom-reset
+          camera.orbit-left camera.orbit-right camera.orbit-up camera.orbit-down camera.pan-left camera.pan-right camera.pan-up camera.pan-down
+          camera.zoom-in camera.zoom-out camera.fly-forward camera.fly-back camera.fly-left camera.fly-right camera.fly-up camera.fly-down
+          camera.go-to camera.reset camera.cut-above camera.cut-raise camera.cut-lower camera.cut-clear
+          scene.retry-preview scene.choose-assets scene.clear-assets scene.toggle-outlines scene.toggle-plan scene.toggle-findings scene.show-finding
+          slice.toggle-world slice.toggle-write slice.toggle-clear slice.toggle-adopt slice.toggle-held slice.toggle-conflict slice.toggle-below slice.reset-filters
+          view.annotations scene.toggle-annotations annotations.toggle-through-terrain annotations.add-at annotations.add-by-click annotations.refresh
+          scene.mode-3d scene.mode-plan scene.mode-elevation scene.mode-render scene.toggle-see-through
+          view.theme-dark view.theme-light view.theme-hc
+          plan.again plan.render plan.note
+          server.fetch-world server.apply-dry-run server.check server.recovery server.servers
+          servers.add-server servers.edit-server servers.add-site
+          window.reset-layout window.resize-panes help.keymap help.view-controls help.findings help.engine help.about
+          plan.repeat view.pin-inspector
+          """);
+
+  private static final Set<String> LOCAL_DISABLED =
+      ids(
+          """
+          file.next-tab file.start-from-server file.locate-recent-site file.reload-from-disk file.keep-my-version
+          file.open-recent-site file.retry-recent-site file.remove-missing-sites
+          file.toggle-missing-sites file.remove-missing-site
+          app.reopen-sites go.source-change
+          site.snapshots site.snapshot-details plan.compare
+          extensions.disable extensions.manage
+          language.use-default-engine language.restart language.disconnect engine.keep-waiting language.trust language.forget-trust edit.format-document go.hover
+          engine.change-snapshot engine.change-block-list engine.output view.tasks
+          edit.undo edit.redo edit.complete
+          edit.rename-element
+          edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.removeSetting inspector.removeRow
+          inspector.addRow inspector.redraw inspector.changeHeight inspector.pickLevel inspector.editWithKeys inspector.addPoint inspector.removeField
+          inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick
+          finding.go-to-setting solve.show-in-view solve.options design.message-details
+          scene.cancel-loading scene.retry-loading scene.loading-details
+          inspector.addSiteSetting inspector.removeSiteSetting inspector.resetToSite
+          inspector.saveRequiredSiteSettings inspector.cancelRequiredSiteSettings
+          inspector.addShape scene.next-shape scene.previous-shape view.nearest-design-layer view.nearest-changed-layer view.show-selection view.show-new-elements view.dismiss-new-elements view.copy-position proposal.togglePreview
+          go.element go.definition go.references go.next-finding go.prev-finding go.back go.forward go.newest-plan go.newest-receipt
+          window.close window.minimize window.zoom window.full-screen window.next window.welcome window.bring-all-to-front edit.delete
+          edit.cut edit.copy edit.paste finding.open-line go.select-element-in-preview
+          finding.fix finding.close finding.open-element
+          diff.next-change diff.prev-change
+          view.material
+          run.cancel run.clear-finished
+          scene.toggle-world scene.toggle-design scene.select-at-target
+          scene.dismiss-asset-hint
+          scene.mode-profile
+          handles.next handles.previous handles.left handles.right handles.forward handles.back handles.up handles.down handles.cancel
+          tools.scratch tools.coordinates tools.insert tools.remove tools.box tools.commit tools.cancel tools.cancel-job
+          tools.pick tools.pick-selected tools.pick-remove tools.range
+          tools.draw tools.draw-add tools.draw-height tools.draw-remove
+          tools.raise-box-top tools.lower-box-top tools.raise-box-bottom tools.lower-box-bottom
+          annotations.copy annotations.edit annotations.relink annotations.remove annotations.mark-done annotations.reopen
+          server.apply server.rollback
+          agent.start agent.configure agent.stop agent.send agent.cancel agent.allow agent.reject
+          agent.attach-annotation agent.remove-annotation checkpoint.save proposal.accept-file proposal.reject-file proposal.open-conflicting-file
+          job.preview-result proposal.review proposal.review-files proposal.refresh proposal.accept proposal.send-back proposal.reject proposal.undo-accept
+          proposal.cancel-accept solve.cancel solve.last-element solve.for-plan solve.out-of-date
+          demo.ready demo.paused demo.reloading demo.stopped
+          file.cancel-refresh status.details status.retry status.dismiss agent.check-receipts finding.go-to-source
+          handles.open-design-file inspector.cancelSettingDraft inspector.open-blocking-finding inspector.open-settings-file
+          inspector.recover-setting inspector.retry-edit inspector.retry-settings scene.render-details scene.retry-overlay scene.retry-renders
+          scene.retry-edit
+          scene.finding-source scene.plan-cell-details scene.open-blocking-finding scene.go-to-solving-element
+          design.cancel-save
+          language.refresh-saved-files language.retry-design-checks language.retry-preferences language.retry-saved-files language.retry-selection language.start
+          language.problem-details
+          plan.retry-renders plan.stop-render
+          plan.retry-read receipt.retry-read plan.cancel-materials plan.retry-materials
+          review.reveal-change review.accept-change review.reject-change review.return-to-chat
+          checkpoint.recover operation.verify view.reveal-selection view.restore-reveal
+          """);
+
+  private static final Set<String> DEMO_ENABLED =
+      ids(
+          """
+          app.settings app.palette app.quit engine.settings engine.details
+          file.open-site file.open-plan file.refresh-site file.save file.save-all file.reload file.close-tab file.next-tab
+          file.open-design file.copy-relative-path file.choose-recent-site
+          edit.find edit.replace edit.toggle-comment
+          go.file go.line go.element go.next-finding go.prev-finding
+          go.select-element-in-preview edit.select-all
+          finding.open-element finding.go-to-source design.message-details
+          view.site view.plan view.findings view.runs view.inspector view.3d view.agent
+          tools.select
+          go.newest-plan go.newest-receipt
+          view.editor view.review view.material view.soft-wrap-source
+          view.zoom-in view.zoom-out view.zoom-reset
+          camera.orbit-left camera.orbit-right camera.orbit-up camera.orbit-down camera.pan-left camera.pan-right camera.pan-up camera.pan-down
+          camera.zoom-in camera.zoom-out camera.fly-forward camera.fly-back camera.fly-left camera.fly-right camera.fly-up camera.fly-down
+          camera.go-to camera.reset camera.cut-above camera.cut-raise camera.cut-lower camera.cut-clear
+          scene.toggle-outlines scene.toggle-plan scene.toggle-findings scene.show-finding
+          slice.toggle-world slice.toggle-write slice.toggle-clear slice.toggle-adopt slice.toggle-held slice.toggle-conflict slice.toggle-below slice.reset-filters
+          tools.scratch
+          view.annotations scene.toggle-annotations annotations.toggle-through-terrain annotations.refresh
+          scene.mode-3d scene.mode-plan scene.mode-elevation scene.mode-profile scene.mode-render scene.toggle-see-through
+          view.theme-dark view.theme-light view.theme-hc
+          plan.compare
+          server.servers
+          run.clear-finished
+          demo.ready demo.paused demo.reloading demo.stopped
+          window.reset-layout window.resize-panes help.keymap help.view-controls help.findings help.engine help.about
+          view.pin-inspector
+          """);
+
+  private static final Set<String> DEMO_DISABLED =
+      ids(
+          """
+          edit.undo edit.redo edit.complete edit.format edit.check-format file.start-from-server
+          edit.rename-element file.new-design file.add-example-design
+          file.open-recent-site file.retry-recent-site file.remove-missing-sites file.reload-from-disk file.keep-my-version
+          file.toggle-missing-sites file.remove-missing-site
+          site.snapshots site.snapshot-details
+          app.reopen-sites go.source-change
+          file.locate-recent-site engine.change-snapshot engine.change-block-list engine.output view.tasks
+          extensions.disable extensions.manage
+          edit.undo-workspace-edit edit.redo-workspace-edit inspector.addSetting inspector.removeSetting inspector.removeRow
+          inspector.addRow inspector.redraw inspector.changeHeight inspector.pickLevel inspector.editWithKeys inspector.addPoint inspector.removeField
+          inspector.addReference inspector.removeReference inspector.pickReference inspector.cancelPick
+          solve.show-in-view solve.options
+          finding.go-to-setting
+          scene.cancel-loading scene.retry-loading scene.loading-details
+          inspector.addSiteSetting inspector.removeSiteSetting inspector.resetToSite
+          inspector.saveRequiredSiteSettings inspector.cancelRequiredSiteSettings
+          inspector.addShape scene.next-shape scene.previous-shape view.nearest-design-layer view.nearest-changed-layer view.show-selection view.show-new-elements view.dismiss-new-elements view.copy-position proposal.togglePreview
+          language.choose-engine engine.connection language.use-default-engine language.restart language.disconnect engine.keep-waiting language.trust language.forget-trust edit.format-document go.hover
+          go.definition go.references go.back go.forward
+          window.close window.minimize window.zoom window.full-screen window.next window.welcome window.bring-all-to-front edit.delete
+          edit.cut edit.copy edit.paste finding.open-line
+          finding.close finding.fix
+          diff.next-change diff.prev-change
+          run.cancel
+          scene.retry-preview scene.choose-assets scene.clear-assets scene.toggle-world scene.toggle-design scene.select-at-target
+          scene.dismiss-asset-hint
+          handles.next handles.previous handles.left handles.right handles.forward handles.back handles.up handles.down handles.cancel
+          tools.coordinates tools.insert tools.remove tools.box tools.commit tools.cancel tools.cancel-job
+          tools.pick tools.pick-selected tools.pick-remove tools.range
+          tools.draw tools.draw-add tools.draw-height tools.draw-remove
+          tools.raise-box-top tools.lower-box-top tools.raise-box-bottom tools.lower-box-bottom
+          annotations.add-at annotations.add-by-click annotations.copy annotations.edit annotations.relink annotations.remove annotations.mark-done annotations.reopen
+          plan.again plan.render plan.note
+          server.fetch-world server.apply-dry-run server.apply server.rollback server.check operation.verify view.reveal-selection view.restore-reveal server.recovery
+          servers.add-server servers.edit-server servers.add-site
+          agent.start agent.configure agent.stop agent.send agent.cancel agent.allow agent.reject
+          agent.attach-annotation agent.remove-annotation checkpoint.save proposal.accept-file proposal.reject-file proposal.open-conflicting-file
+          job.preview-result proposal.review proposal.review-files proposal.refresh proposal.accept proposal.send-back proposal.reject proposal.undo-accept
+          proposal.cancel-accept solve.cancel solve.last-element solve.for-plan solve.out-of-date
+          file.cancel-refresh status.details status.retry status.dismiss agent.check-receipts
+          handles.open-design-file inspector.cancelSettingDraft inspector.open-blocking-finding inspector.open-settings-file
+          inspector.recover-setting inspector.retry-edit inspector.retry-settings scene.render-details scene.retry-overlay scene.retry-renders
+          scene.retry-edit
+          scene.finding-source scene.plan-cell-details scene.open-blocking-finding scene.go-to-solving-element
+          design.cancel-save
+          language.refresh-saved-files language.retry-design-checks language.retry-preferences language.retry-saved-files language.retry-selection language.start
+          language.problem-details
+          plan.retry-renders plan.stop-render
+          plan.retry-read receipt.retry-read plan.cancel-materials plan.retry-materials
+          review.reveal-change review.accept-change review.reject-change review.return-to-chat plan.repeat
+          checkpoint.recover
+          """);
+
+  @Test
+  void localEditingDoesNotEnableRecordedOrUnconnectedEngineActions() throws Exception {
+    assertEquals("Format site…", Actions.get("edit.format").name());
+    assertEquals("ae --json fmt", Actions.get("edit.format").command());
+    var rename = Actions.get("edit.rename-element");
+    assertEquals("Rename element…", rename.name());
+    assertEquals("shift F6", rename.mac());
+    assertEquals("shift F6", rename.other());
+    assertNull(rename.command());
+    assertEquals(
+        "ae --json render {plan} --assets {assets} --view {view} --image {image}",
+        Actions.get("plan.render").command());
+    assertEquals(
+        "ae --json receipt note {plan} --by {who} --render {file}",
+        Actions.get("plan.note").command());
+    Files.writeString(root.resolve("site.ae"), "site = {}\n");
+    var site = DemoSite.openLocal(root);
+    var views = new WorkspaceView[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var runs = new org.assemblyengine.studio.cli.MutationRuns();
+      views[0] =
+          new WorkspaceView(
+              site,
+              path -> {},
+              theme -> {},
+              null,
+              null,
+              runs,
+              new LocalCommandRuns(runs.ownership()),
+              new SessionOperations(),
+              LanguageStartup::forWorkspace,
+              WorkspaceEngine.none());
+    });
+    var view = views[0];
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> {
+        var enabled = new java.util.HashSet<>(LOCAL_ENABLED);
+        var disabled = new java.util.HashSet<>(LOCAL_DISABLED);
+        if (view.unavailableReason("agent.start") == null) {
+          enabled.add("agent.start");
+          disabled.remove("agent.start");
+        }
+        if (view.unavailableReason("agent.configure") == null) {
+          enabled.add("agent.configure");
+          disabled.remove("agent.configure");
+        }
+        assertAvailabilityMatrix(view, enabled, disabled);
+        assertNull(view.unavailableReason("file.save"));
+        assertNull(view.unavailableReason("file.open-plan"));
+        assertEquals(
+            "Select an element in the design.", view.unavailableReason("edit.rename-element"));
+        assertNotNull(view.unavailableReason("go.newest-receipt"));
+        assertNull(view.unavailableReason("app.palette"));
+        assertNull(view.unavailableReason("app.settings"));
+        assertNull(view.unavailableReason("edit.check-format"));
+        assertNull(view.unavailableReason("server.check"));
+        assertNull(view.unavailableReason("server.fetch-world"));
+        assertNull(view.unavailableReason("server.apply-dry-run"));
+        assertEquals(
+            "Choose a plan and server to see the exact dry-run command.",
+            view.commandLine("server.apply-dry-run"));
+        assertEquals(
+            "Review the world snapshot and block list commands before fetching.",
+            view.commandLine("server.fetch-world"));
+        assertNull(view.unavailableReason("server.servers"));
+        assertEquals(
+            "Choose a receipt and world snapshot, then review the check command.",
+            view.commandLine("server.check"));
+        assertFalse(view.commandLine("edit.check-format").startsWith("ae "));
+        assertNull(view.unavailableReason("edit.format"));
+        assertFalse(view.commandLine("edit.format").startsWith("ae "));
+        assertNull(view.unavailableReason("help.keymap"));
+        assertNull(view.unavailableReason("help.about"));
+        assertNull(view.unavailableReason("help.engine"));
+        assertNull(view.unavailableReason("help.findings"));
+        assertNotNull(view.unavailableReason("go.element"));
+        assertNotNull(view.unavailableReason("go.back"));
+        assertNotNull(view.unavailableReason("go.forward"));
+        assertNull(view.unavailableReason("view.zoom-in"));
+        assertNull(view.unavailableReason("view.zoom-out"));
+        assertNull(view.unavailableReason("view.zoom-reset"));
+        var camera = view.view3dPane().camera();
+        var sliceZoom = view.previewSlice().zoom();
+        view.run("view.zoom-in");
+        assertNotEquals(camera, view.view3dPane().camera());
+        assertEquals(sliceZoom, view.previewSlice().zoom());
+        view.run("scene.mode-plan");
+        camera = view.view3dPane().camera();
+        sliceZoom = view.previewSlice().zoom();
+        view.run("view.zoom-in");
+        assertEquals(camera, view.view3dPane().camera());
+        assertTrue(view.previewSlice().zoom() > sliceZoom);
+        view.run("scene.mode-3d");
+        assertNull(view.unavailableReason("plan.again"));
+        assertTrue(view.commandLine("plan.again").contains("exact plan command"));
+        assertNull(view.unavailableReason("plan.render"));
+        assertNull(view.unavailableReason("plan.note"));
+        assertEquals(
+            "Choose the views and see the exact render commands.", view.commandLine("plan.render"));
+        assertEquals(
+            "Choose the receipt and the renders you checked, then verify the exact command.",
+            view.commandLine("plan.note"));
+        assertTrue(view.unavailableReason("server.apply").contains("Choose an engine"));
+        assertNotNull(view.unavailableReason("demo.ready"));
+        view.run("server.apply");
+        view.run("demo.ready");
+        assertEquals(
+            org.assemblyengine.studio.lsp.LanguageServer.State.UNAVAILABLE, site.lsp().state());
+      });
+      assertEquals("site = {}\n", Files.readString(root.resolve("site.ae")));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+    SwingUtilities.invokeAndWait(() -> {
+      assertNotNull(view.unavailableReason("file.save"));
+      assertNotNull(view.unavailableReason("file.open-plan"));
+      assertNotNull(view.unavailableReason("plan.again"));
+      assertNotNull(view.unavailableReason("server.check"));
+      assertNotNull(view.unavailableReason("server.fetch-world"));
+      assertNotNull(view.unavailableReason("server.apply-dry-run"));
+      assertNotNull(view.unavailableReason("server.servers"));
+    });
+  }
+
+  @Test
+  void previewActionsZoomTheActiveSliceAndRefuseAfterClose() throws Exception {
+    var studioRoot = Path.of(System.getProperty("studio.root", "."));
+    var site = DemoSite.open(studioRoot.resolve("demo/sites/neotrains-east"));
+    var views = new WorkspaceView[1];
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      views[0] = new WorkspaceView(site);
+    });
+    var view = views[0];
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      awaitPreviewLoads(view);
+      SwingUtilities.invokeAndWait(() -> {
+        assertAvailabilityMatrix(view, DEMO_ENABLED, DEMO_DISABLED);
+        view.reveal("old_shed");
+        assertNotNull(view.unavailableReason("finding.open-element"));
+        view.reveal("east_approach");
+        assertNull(view.unavailableReason("finding.open-element"));
+        assertNull(view.unavailableReason("go.element"));
+        assertNull(view.unavailableReason("help.engine"));
+        assertNull(view.unavailableReason("help.findings"));
+        assertNotNull(view.unavailableReason("plan.render"));
+        assertNotNull(view.unavailableReason("plan.note"));
+        assertTrue(view.unavailableReason("plan.render").contains("demo"));
+        assertTrue(view.unavailableReason("plan.note").contains("local site"));
+        assertEquals(
+            "Choose the views and see the exact render commands.", view.commandLine("plan.render"));
+        assertEquals(
+            "Choose the receipt and the renders you checked, then verify the exact command.",
+            view.commandLine("plan.note"));
+        assertNotNull(view.unavailableReason("edit.check-format"));
+        assertTrue(view.unavailableReason("server.check").contains("site folder"));
+        assertTrue(view.unavailableReason("server.fetch-world").contains("local site"));
+        assertTrue(view.unavailableReason("server.apply-dry-run").contains("local site"));
+        assertNull(view.unavailableReason("server.servers"));
+        assertTrue(view.unavailableReason("edit.format").contains("local site"));
+        assertNull(view.commandLine("edit.format"));
+        assertNotNull(view.unavailableReason("plan.again"));
+        assertTrue(view.commandLine("server.apply").contains("{plan}"));
+        view.run("scene.mode-plan");
+        view.previewSlice().setSize(600, 400);
+        assertNull(view.unavailableReason("view.zoom-in"));
+        view.run("view.zoom-in");
+        var enlarged = view.previewSlice().zoom();
+        assertTrue(enlarged > 1);
+        view.run("view.zoom-out");
+        assertTrue(view.previewSlice().zoom() < enlarged);
+        view.run("view.zoom-reset");
+        assertEquals(1.0, view.previewSlice().zoom());
+        view.dispose();
+        assertNotNull(view.unavailableReason("view.zoom-in"));
+        view.run("view.zoom-in");
+        assertEquals(1.0, view.previewSlice().zoom());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void awaitPreviewLoads(WorkspaceView view) throws Exception {
+    var settled = new CountDownLatch(1);
+    var timer =
+        new Timer(
+            20,
+            unused -> {
+              if (view.unavailableReason("scene.cancel-loading") != null
+                  && view.unavailableReason("plan.cancel-materials") != null) settled.countDown();
+            });
+    try {
+      SwingUtilities.invokeAndWait(timer::start);
+      assertTrue(settled.await(5, TimeUnit.SECONDS), "recorded preview did not settle");
+    } finally {
+      SwingUtilities.invokeAndWait(timer::stop);
+    }
+  }
+
+  private static void assertAvailabilityMatrix(
+      WorkspaceView view, Set<String> enabled, Set<String> disabled) {
+    var registryIds = Actions.all().stream().map(action -> action.id()).collect(Collectors.toSet());
+    var classifiedIds = new HashSet<>(enabled);
+    assertTrue(Collections.disjoint(enabled, disabled), "availability groups overlap");
+    classifiedIds.addAll(disabled);
+    assertEquals(registryIds, classifiedIds, "each registry action needs an availability decision");
+    for (var id : enabled) {
+      assertNull(view.unavailableReason(id), () -> id + " should be enabled in this fixture");
+    }
+    for (var id : disabled) {
+      var reason = view.unavailableReason(id);
+      assertNotNull(reason, () -> id + " should be disabled in this fixture");
+      assertFalse(reason.isBlank(), () -> id + " needs an actionable unavailable reason");
+    }
+    assertDockActions(view);
+  }
+
+  /// Without a display the split-pane host is in use: panes can be focused and cycled, and nothing
+  /// that moves, floats, closes or saves them is available, for a stated reason. The focus actions
+  /// are one per pane, so they are checked against the registry's panes instead of a fixed list.
+  private static final Set<String> DOCK_DISABLED_HEADLESS =
+      ids(
+          """
+          pane.move-left pane.move-center pane.move-bottom pane.move-right
+          pane.float pane.dock pane.close pane.reopen pane.maximize pane.restore
+          window.save-layout window.restore-layout
+          """);
+
+  private static void assertDockActions(WorkspaceView view) {
+    var layerIds =
+        view.siteActions().actions().stream()
+            .map(action -> action.id())
+            .collect(Collectors.toSet());
+    var focusIds =
+        layerIds.stream().filter(id -> id.startsWith("pane.focus.")).collect(Collectors.toSet());
+    for (var pane : List.of("site", "editor", "run", "view3d", "agent")) {
+      assertTrue(focusIds.contains("pane.focus." + pane), pane);
+    }
+    var classified = new HashSet<>(DOCK_DISABLED_HEADLESS);
+    classified.addAll(focusIds);
+    var declaredTools =
+        layerIds.stream()
+            .filter(id -> id.startsWith("tools.start.") || id.startsWith("tools.solve."))
+            .collect(Collectors.toSet());
+    classified.addAll(declaredTools);
+    for (String id : declaredTools)
+      assertNotNull(
+          view.unavailableReason(id),
+          "the default selection is not a kind supported by the recorded tool or solver");
+    classified.addAll(Set.of("pane.focus-next", "pane.focus-previous"));
+    var toolRecoveries =
+        Set.of(
+            "tools.dismiss-notice",
+            "tools.notice-details",
+            "tools.retry-list",
+            "tools.open-design-file",
+            "tools.retry-drawing");
+    classified.addAll(toolRecoveries);
+    var comparisonCommands =
+        Set.of(
+            PlanComparisonBrowser.APPLY, PlanComparisonBrowser.RENDER, PlanComparisonBrowser.SWAP);
+    classified.addAll(comparisonCommands);
+    for (String id : comparisonCommands) {
+      assertEquals("Open a comparison of two saved plans first.", view.unavailableReason(id), id);
+    }
+    for (String id : toolRecoveries)
+      assertNotNull(view.unavailableReason(id), "No current tool notice offers " + id);
+    assertEquals(layerIds, classified, "each layer action needs an availability decision");
+    if (!java.awt.GraphicsEnvironment.isHeadless()) return;
+    for (var id : focusIds) assertNull(view.unavailableReason(id), id);
+    assertNull(view.unavailableReason("pane.focus-next"));
+    assertNull(view.unavailableReason("pane.focus-previous"));
+    for (var id : DOCK_DISABLED_HEADLESS) {
+      var reason = view.unavailableReason(id);
+      assertNotNull(reason, id);
+      assertFalse(reason.isBlank(), id);
+    }
+  }
+
+  private static boolean hasText(java.awt.Component component, String text) {
+    if (component instanceof javax.swing.JLabel label
+        && label.getText() != null
+        && label.getText().contains(text)) return true;
+    if (component instanceof javax.swing.text.JTextComponent area && area.getText().contains(text))
+      return true;
+    if (component instanceof java.awt.Container container)
+      for (var child : container.getComponents()) if (hasText(child, text)) return true;
+    return false;
+  }
+
+  private static Set<String> ids(String values) {
+    return Set.of(values.strip().split("\\s+"));
+  }
+}

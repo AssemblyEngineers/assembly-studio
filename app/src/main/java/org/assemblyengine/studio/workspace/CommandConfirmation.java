@@ -1,0 +1,54 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.List;
+import java.util.stream.Collectors;
+import javax.swing.JTextArea;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.theme.StudioTheme;
+
+/// Shared presentation only. Command capture and admission stay with their owners.
+final class CommandConfirmation {
+  private CommandConfirmation() {}
+
+  static JTextArea text(String name, int rows, boolean mono) {
+    var text = new JTextArea(rows, 1);
+    text.setName(name);
+    text.getAccessibleContext()
+        .setAccessibleName(
+            name.replace("planGeneration", "Create plan ")
+                .replace("renderAll", "Render ")
+                .replace("fetchWorld", "Fetch world ")
+                .replace("applyDryRun", "Dry run apply ")
+                .replace("checkEvidence", "Check receipt ")
+                .replace("receiptNote", "Note inspected renders ")
+                .replace("formatCheck", "Check formatting ")
+                .replace("formatRewrite", "Format site ")
+                .replace("mutation", "")
+                .replace("Arguments", "Full arguments and environment")
+                .replace("Preview", "Command")
+                .replace("Result", "Raw result")
+                .replace("Summary", "Result")
+                .replace("Explanation", "What will happen"));
+    text.setEditable(false);
+    text.setLineWrap(true);
+    text.setWrapStyleWord(!mono);
+    text.setFont(StudioTheme.font(mono ? "code-small" : "ui-body"));
+    return text;
+  }
+
+  static String commands(List<Invocation> invocations) {
+    return invocations.stream()
+        .map(invocation ->
+            quote(invocation.executable().toString())
+                + " "
+                + invocation.arguments().stream()
+                    .map(CommandConfirmation::quote)
+                    .collect(Collectors.joining(" ")))
+        .collect(Collectors.joining("\n\n"));
+  }
+
+  private static String quote(String argument) {
+    if (argument.matches("[a-zA-Z0-9_./:=,+-]+")) return argument;
+    return "'" + argument.replace("'", "'\\''") + "'";
+  }
+}

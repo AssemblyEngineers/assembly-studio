@@ -1,0 +1,1023 @@
+package org.assemblyengine.studio.documents;
+
+import java.io.IOException;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemNotFoundException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.OptionalLong;
+import java.util.Set;
+import org.assemblyengine.studio.contracts.DesignFiles;
+import org.assemblyengine.studio.diff.TextPatch;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+
+/// Applies local document changes as one undo step. Solve results use a separate file transaction.
+///
+/// An open file's text changes in its editor buffer, which is left unsaved as any edit there is. A
+/// closed file is written through [StudioDocument]. Everything is checked before anything changes,
+/// and a step that fails partway puts back the steps already made.
+///
+/// An engine text edit targets an existing file outside any locked library. It carries the open
+/// buffer's version, or null for a closed file. Host-local [WorkspaceEdit.LocalFile] operations
+/// also create and delete complete documents; the Engine wire parser never admits those variants.
+/// Run this off the UI thread: open buffers answer on it, while disk work stays on the calling
+/// thread.
+public final class WorkspaceEditApplier {
+  /// The files open in editors, by site-relative path.
+  public interface OpenBuffers {
+    /// The buffer of an open file, or empty when the file is not open.
+    Optional<OpenBuffer> find(Path file);
+  }
+
+  /// An open editor buffer. Its methods may be called from any thread.
+  public interface OpenBuffer {
+    /// The buffer's text now, or null when the file has been closed since.
+    String text();
+
+    /// The version of the buffer the language service counts, which is the version a workspace edit
+    /// names when it is for this buffer.
+    OptionalLong version();
+
+    /// Whether the buffer can be edited now, which it cannot while it saves or reloads.
+    boolean editable();
+
+    /// Replaces the whole text as one undo step of the editor, only while the buffer still holds
+    /// `expected`, and says whether it did.
+    boolean replace(String expected, String text);
+
+    /// Uses disjoint changes so positions in the untouched text stay intact.
+    default boolean replace(String expected, String text, List<TextPatch.Change> patch) {
+      return replace(expected, text);
+    }
+
+    /// Compares the buffer with its file just before an edit is planned on it, so an edit never
+    /// lands on text the file no longer holds. A buffer without edits follows the file at once.
+    /// Disk work stays on the calling thread.
+    default DiskCheck checkDisk() {
+      return DiskCheck.SAME;
+    }
+  }
+
+  /// What an open buffer's file held just before an edit.
+  public enum DiskCheck {
+    /// The file holds what the buffer was loaded from or last saved, or the builder already chose
+    /// what to do about a change.
+    SAME,
+    /// The file changed and the buffer had no edits, so it now shows the file.
+    RELOADED,
+    /// The file changed under edits the buffer still holds.
+    CHANGED
+  }
+
+  /// An editor that can retain a removed document for restoration by the same transaction.
+  public interface RemovableBuffer extends OpenBuffer {
+    /// Removes the tab only if its text still matches; retains its unsaved text and undo history.
+    boolean detach(String expected);
+
+    /// Restores the retained tab if no other tab has taken its path.
+    boolean restore();
+
+    /// Whether the retained tab is still absent and may safely be restored.
+    boolean detached();
+  }
+
+  /// What applying an edit came to.
+  public sealed interface Outcome permits Applied, Refused {}
+
+  /// The edit was not applied and nothing is changed, or whatever it had changed is put back.
+  ///
+  /// @param message says what was wrong, and what could not be put back if anything
+  ///
+  /// @param command an `ae` command that gets past the refusal, which the interface shows and the
+  ///   builder runs, or null
+  public record Refused(String message, String details, String command) implements Outcome {
+    public Refused(String message, String details) {
+      this(message, details, null);
+    }
+
+    public Refused(String message) {
+      this(message, null, null);
+    }
+  }
+
+  /// The edit is applied.
+  public static final class Applied implements Outcome {
+    private final List<Path> files;
+    private final List<Step> steps;
+    private boolean undone;
+
+    private Applied(List<Path> files, List<Step> steps) {
+      this.files = List.copyOf(files);
+      this.steps = steps;
+    }
+
+    /// The site-relative paths the edit changed.
+    public List<Path> files() {
+      return files;
+    }
+
+    /// Joins edits already applied in order, including successive edits of the same buffer.
+    public Applied followedBy(Applied next) {
+      var joined = new ArrayList<>(steps);
+      joined.addAll(next.steps);
+      var paths = new java.util.LinkedHashSet<>(files);
+      paths.addAll(next.files);
+      if (textOnly() && next.textOnly()) {
+        var combined = new LinkedHashMap<Path, TextStep>();
+        for (Step step : joined) {
+          var text = (TextStep) step;
+          var first = combined.putIfAbsent(text.file, text);
+          if (first == null) continue;
+          if (!first.after.equals(text.before)) return new Applied(List.copyOf(paths), joined);
+          combined.put(text.file, first.joinedWith(text));
+        }
+        return new Applied(List.copyOf(paths), new ArrayList<>(combined.values()));
+      }
+      return new Applied(List.copyOf(paths), joined);
+    }
+
+    /// Reverts every document in the edit. Nothing is reverted when a file has changed since, and a
+    /// step that fails partway is put back, as when applying.
+    ///
+    /// @return empty when the edit is reverted, or why it was not
+    public synchronized Optional<String> undo() {
+      if (undone) return Optional.of("The edit has been undone already.");
+      var changedOnDisk = diskRefusal();
+      if (changedOnDisk.isPresent()) return changedOnDisk;
+      var checked = new HashSet<String>();
+      for (Step step : steps.reversed()) {
+        // Earlier edits of this path have intermediate postconditions. Each guarded revert
+        // checks those as it goes, with rollback if any intermediate state doesn't match.
+        if (!checked.add(step.name())) continue;
+        var blocker = step.revertBlocker();
+        if (blocker != null) return Optional.of(blocker + " The edit was not undone.");
+      }
+      var reversed = new ArrayList<>(steps);
+      Collections.reverse(reversed);
+      var failure = run(reversed, false);
+      if (failure.isEmpty()) undone = true;
+      return failure.map(Refused::message);
+    }
+
+    /// Reapplies an undone edit only while every file still matches what undo left behind.
+    public synchronized Optional<String> redo() {
+      if (!undone) return Optional.of("Undo the design edit before redoing it.");
+      var changedOnDisk = diskRefusal();
+      if (changedOnDisk.isPresent()) return changedOnDisk;
+      var blocker = redoBlocker();
+      if (blocker.isPresent()) return blocker;
+      var failure = run(steps, true);
+      if (failure.isEmpty()) undone = false;
+      return failure.map(Refused::message);
+    }
+
+    public synchronized Optional<String> redoBlocker() {
+      var checked = new HashSet<String>();
+      for (Step step : steps) {
+        if (!checked.add(step.name())) continue;
+        if (!step.matchesBefore())
+          return Optional.of(step.name() + " changed after undo. The edit was not redone.");
+      }
+      return Optional.empty();
+    }
+
+    /// Only edits of existing text can be replayed across later typing.
+    public boolean textOnly() {
+      return steps.size() == files.size() && steps.stream().allMatch(TextStep.class::isInstance);
+    }
+
+    /// Replays a text change across later edits of an open buffer. A closed file still has to match
+    /// what Studio last left there, and all files are checked before any is changed.
+    public synchronized Optional<String> replayText(boolean redo, String title) {
+      if (!textOnly()) throw new IllegalStateException("This edit is not a text edit.");
+      if (redo != undone)
+        return Optional.of(
+            redo ? "Undo the design edit before redoing it." : "The edit has been undone already.");
+      var changedOnDisk = diskRefusal();
+      if (changedOnDisk.isPresent()) return changedOnDisk;
+      var plan = new ArrayList<TextReplay>(steps.size());
+      for (var change : redo ? steps : steps.reversed()) {
+        var step = (TextStep) change;
+        try {
+          var replay = step.planReplay(redo);
+          if (replay.isEmpty()) return Optional.of(blockedMessage(redo, title, step.name()));
+          plan.add(replay.get());
+        } catch (IOException failure) {
+          return Optional.of(
+              step.name()
+                  + (redo
+                      ? " changed after undo. The edit was not redone."
+                      : " changed after the edit was applied. The edit was not undone."));
+        }
+      }
+      var result = run(plan, true);
+      if (result.isEmpty()) {
+        for (var replay : plan) replay.step().rememberReplay(redo, replay);
+        undone = !redo;
+      }
+      return result.map(Refused::message);
+    }
+
+    /// Undo and redo write the design files as the edit did, so each open file is checked against
+    /// its disk first in the same way.
+    private Optional<String> diskRefusal() {
+      var checked = new HashSet<String>();
+      for (Step step : steps) {
+        if (!checked.add(step.name())) continue;
+        var refusal = WorkspaceEditApplier.diskRefusal(step.name(), step.checkDisk());
+        if (refusal != null) return Optional.of(refusal);
+      }
+      return Optional.empty();
+    }
+  }
+
+  private final Path siteRoot;
+  private final OpenBuffers open;
+  private final Set<Path> created;
+
+  /// @param siteRoot the site's directory, which every file of an edit must be in
+  public WorkspaceEditApplier(Path siteRoot, OpenBuffers open) {
+    this(siteRoot, open, new HashSet<>());
+  }
+
+  /// @param created the settings files this site's edits have created, shared by every applier the
+  ///   site makes, so an edit that empties one of them can remove it again
+  public WorkspaceEditApplier(Path siteRoot, OpenBuffers open, Set<Path> created) {
+    this.siteRoot = siteRoot;
+    this.open = open;
+    this.created = created;
+  }
+
+  /// Checks the whole edit and then applies it. An edit refused by the checks changes nothing.
+  public synchronized Outcome apply(WorkspaceEdit edit) {
+    return apply(edit, false);
+  }
+
+  /// The print and tool contracts return a canonical block, not instructions to format the
+  /// builder's source. Project its changed values onto the original text before recording history.
+  public synchronized Outcome applyPrinted(WorkspaceEdit edit) {
+    return apply(edit, true);
+  }
+
+  private Outcome apply(WorkspaceEdit edit, boolean printed) {
+    try {
+      var plan = plan(edit, printed);
+      var failure = run(plan.steps(), true);
+      if (failure.isPresent()) return failure.orElseThrow();
+      created.addAll(plan.created());
+      created.removeAll(plan.removed());
+      return new Applied(plan.files(), plan.steps());
+    } catch (Refusal refusal) {
+      return new Refused(refusal.getMessage(), refusal.details);
+    }
+  }
+
+  /// "Area 1 was changed after the move; undo that first." The edit's title is a verb and then the
+  /// thing it was done to; a title that is not shaped that way names the file instead.
+  private static String blockedMessage(boolean redo, String title, String file) {
+    int space = title.indexOf(' ');
+    String subject = space < 0 ? "" : title.substring(space + 1).strip();
+    String done = redo ? " was undone" : "";
+    String tail = "; undo that first. Your changes are kept.";
+    if (!subject.isEmpty() && Character.isUpperCase(subject.charAt(0)))
+      return subject
+          + " was changed after the "
+          + title.substring(0, space).toLowerCase(java.util.Locale.ROOT)
+          + done
+          + tail;
+    return "Text in " + file + " was changed after \"" + title + "\"" + done + tail;
+  }
+
+  private static final java.util.regex.Pattern EMPTY_SETTINGS =
+      java.util.regex.Pattern.compile("(?s)\\s*(settings\\s+[^\\s{}]+\\s*\\{\\s*\\}\\s*)+");
+
+  /// Whether a document holds only empty settings blocks, which says nothing a missing file does
+  /// not, and keeps no comment of the builder's.
+  private static boolean emptySettings(String text) {
+    return EMPTY_SETTINGS.matcher(text).matches();
+  }
+
+  // The checks
+
+  private static final class Refusal extends Exception {
+    private final String details;
+
+    Refusal(String message) {
+      this(message, null);
+    }
+
+    Refusal(String message, String details) {
+      super(message);
+      this.details = details;
+    }
+  }
+
+  private record Plan(List<Step> steps, List<Path> files, List<Path> created, List<Path> removed) {}
+
+  /// One file's text across the edits that name it, taken from where it is open or from disk.
+  private static final class Working {
+    final Path file;
+    final OpenBuffer buffer;
+    final String before;
+    String text;
+    String uri;
+    Long version;
+
+    Working(Path file, OpenBuffer buffer, String before) {
+      this.file = file;
+      this.buffer = buffer;
+      this.before = before;
+      this.text = before;
+    }
+  }
+
+  private Plan plan(WorkspaceEdit edit, boolean printed) throws Refusal {
+    var made = new ArrayList<Path>();
+    Path root;
+    try {
+      root = siteRoot.toRealPath();
+    } catch (IOException e) {
+      throw new Refusal(
+          "Studio couldn't apply the edit because the site folder is unavailable.", e.toString());
+    }
+    var order = new ArrayList<Object>();
+    var texts = new LinkedHashMap<Path, Working>();
+    var local = new HashSet<Path>();
+    for (var change : edit.changes())
+      if (change instanceof WorkspaceEdit.LocalFile file) {
+        var path = relative(root, file.uri());
+        if (!local.add(path)) throw new Refusal(name(path) + " is named twice by the edit.");
+      }
+    for (var change : edit.changes()) {
+      switch (change) {
+        case WorkspaceEdit.SolvedFile ignored ->
+            throw new Refusal("The solve result must be reviewed before its files can be saved.");
+        case WorkspaceEdit.SolverStore ignored ->
+            throw new Refusal(
+                "The full solve result must be reviewed before its files can be saved.");
+        case WorkspaceEdit.LocalFile file -> {
+          var path = relative(root, file.uri());
+          boolean creating = file.expectedText() == null && file.text() != null;
+          // A settings file with nothing in it says no more than none does.
+          if (creating && emptySettings(file.text())) continue;
+          order.add(localStep(root, path, file));
+          if (creating) made.add(path);
+        }
+        case WorkspaceEdit.FileEdit fileEdit -> {
+          if (local.contains(relative(root, fileEdit.uri())))
+            throw new Refusal("A file has both local and Engine edits.");
+          var file = relative(root, fileEdit.uri());
+          var working = texts.get(file);
+          if (working == null) {
+            working = load(root, file);
+            texts.put(file, working);
+            order.add(working);
+          }
+          checkVersion(working, fileEdit.version());
+          working.uri = fileEdit.uri();
+          working.version = fileEdit.version();
+          working.text = edited(file, working.text, fileEdit.edits(), printed);
+        }
+      }
+    }
+
+    var steps = new ArrayList<Step>();
+    var files = new ArrayList<Path>();
+    var removed = new ArrayList<Path>();
+    for (Object item : order) {
+      if (item instanceof Step step) {
+        steps.add(step);
+        files.add(Path.of(step.name()));
+      } else if (item instanceof Working working && !working.text.equals(working.before)) {
+        Step replacement = null;
+        if (created.contains(working.file) && emptySettings(working.text)) {
+          // An edit that empties a settings file Studio made takes the file away again, as one
+          // step, so Undo brings it back with what it held. A file that cannot be removed safely
+          // is simply left empty.
+          try {
+            replacement =
+                localStep(
+                    root,
+                    working.file,
+                    new WorkspaceEdit.LocalFile(
+                        working.uri,
+                        working.version,
+                        working.before,
+                        diskText(root.resolve(working.file)),
+                        null));
+            removed.add(working.file);
+          } catch (IOException | Refusal keep) {
+            replacement = null;
+          }
+        }
+        steps.add(
+            replacement != null
+                ? replacement
+                : new TextStep(
+                    root,
+                    working.file,
+                    working.buffer != null,
+                    working.before,
+                    working.text,
+                    printed));
+        files.add(working.file);
+      }
+    }
+    return new Plan(steps, files, made, removed);
+  }
+
+  private Step localStep(Path root, Path file, WorkspaceEdit.LocalFile change) throws Refusal {
+    try {
+      confined(root, file);
+      var disk = diskText(root.resolve(file));
+      if (!Objects.equals(disk, change.diskText()))
+        throw new IOException("the saved file changed after the proposal was captured");
+      var buffer = open.find(file).orElse(null);
+      if (buffer == null) {
+        if (change.version() != null || !Objects.equals(disk, change.expectedText()))
+          throw new IOException("the original document changed or was closed");
+      } else {
+        var working = load(root, file);
+        checkVersion(working, change.version());
+        if (!Objects.equals(working.before, change.expectedText()))
+          throw new IOException("the open text changed after the proposal was captured");
+        if (change.text() == null && !(buffer instanceof RemovableBuffer))
+          throw new IOException("the open document cannot be removed by this editor");
+      }
+      if (change.expectedText() == null && (buffer != null || disk != null))
+        throw new IOException("the document to create already exists");
+      return new LocalStep(root, file, change, buffer != null);
+    } catch (IOException e) {
+      throw new Refusal("Studio couldn't prepare the change to " + name(file) + ".", e.toString());
+    }
+  }
+
+  private static String diskText(Path file) throws IOException {
+    if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return null;
+    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+      throw new IOException("the path is not a regular document");
+    return Files.readString(file, StandardCharsets.UTF_8);
+  }
+
+  private static void confined(Path root, Path file) throws IOException {
+    var at = root;
+    for (var part : file) {
+      at = at.resolve(part);
+      if (Files.isSymbolicLink(at))
+        throw new IOException("symbolic links are not editable documents");
+      if (Files.exists(at, LinkOption.NOFOLLOW_LINKS) && !at.toRealPath().startsWith(root))
+        throw new IOException("the document is outside the site");
+    }
+  }
+
+  /// The site-relative path of a `file:` URI, which must be a file inside the site.
+  private Path relative(Path root, String uri) throws Refusal {
+    Path absolute;
+    try {
+      var parsed = URI.create(uri);
+      if (!"file".equals(parsed.getScheme()))
+        throw new Refusal("The edit doesn't point to a design file.", uri);
+      absolute = Path.of(parsed).toAbsolutePath().normalize();
+    } catch (IllegalArgumentException | FileSystemNotFoundException e) {
+      throw new Refusal("The edit points to a file Studio couldn't reach.", uri + "\n" + e);
+    }
+    var lexical = siteRoot.toAbsolutePath().normalize();
+    var base = absolute.startsWith(root) ? root : absolute.startsWith(lexical) ? lexical : null;
+    if (base == null || absolute.equals(base))
+      throw new Refusal(absolute + " is not inside the site, so the edit was not applied.");
+    var relative = base.relativize(absolute);
+    requireNotInLibrary(root, relative);
+    return relative;
+  }
+
+  /// Refuses a file under `.ae/libraries/`: a locked library's files are fixed by its fingerprint,
+  /// so an edit to one would never plan.
+  private void requireNotInLibrary(Path root, Path file) throws Refusal {
+    if (file.getNameCount() < 2
+        || !file.getName(0).toString().equals(".ae")
+        || !file.getName(1).toString().equals("libraries")) return;
+    String library = null;
+    if (file.getNameCount() > 2) {
+      var digest = file.getName(2).toString();
+      try {
+        var lock = Json.object(Json.parse(Files.readString(root.resolve("ae.lock"))));
+        for (var entry : Json.object(lock.get("libraries")).entrySet())
+          if (("sha256:" + digest).equals(entry.getValue())) library = entry.getKey();
+      } catch (IOException | RuntimeException e) {
+        // A missing or unreadable lock names no library; the folder is still not Studio's to edit.
+      }
+    }
+    throw new Refusal(
+        name(file)
+            + (library != null
+                ? " is in the locked library " + library + ", which is never edited"
+                : " is under .ae/libraries, which holds the locked libraries and is never edited")
+            + ", so the edit was not applied.");
+  }
+
+  private Working load(Path root, Path file) throws Refusal {
+    var buffer = open.find(file);
+    if (buffer.isPresent()) {
+      if (!buffer.get().editable())
+        throw new Refusal(
+            "Studio can't edit " + name(file) + " while another file operation is in progress.");
+      var changedOnDisk = diskRefusal(name(file), buffer.get().checkDisk());
+      if (changedOnDisk != null) throw new Refusal(changedOnDisk);
+      var text = buffer.get().text();
+      if (text == null) throw new Refusal(name(file) + " was closed, so the edit was not applied.");
+      return new Working(file, buffer.get(), text);
+    }
+    try {
+      var document = StudioDocument.openInSite(root, file);
+      requireNotInLibrary(root, root.relativize(document.path()));
+      return new Working(file, null, document.text());
+    } catch (IOException e) {
+      throw new Refusal("Studio couldn't open " + name(file) + " to apply the edit.", e.toString());
+    }
+  }
+
+  /// The version a text edit names must be that of the buffer it was made for: a null version for a
+  /// file that is not open, and for an open one the version the language service counts, so an edit
+  /// made for other text never lands on this.
+  private static void checkVersion(Working working, Long version) throws Refusal {
+    var file = name(working.file);
+    if (working.buffer == null) {
+      if (version != null)
+        throw new Refusal(
+            file + " is no longer open, so the edit made for its open text was not applied.");
+      return;
+    }
+    if (version == null)
+      throw new Refusal(
+          file + " is open, but the edit was made for the text on disk. Ask for the edit again.");
+    var current = working.buffer.version();
+    if (current.isEmpty() || current.getAsLong() != version)
+      throw new Refusal(
+          file
+              + " changed after the edit was made, so it was not applied. Ask for the edit again.");
+    if (!working.before.equals(working.buffer.text()))
+      throw new Refusal(file + " changed while the edit was checked. Ask for the edit again.");
+  }
+
+  private record Span(int start, int end, String text) {}
+
+  /// Computes the text of an edit without changing the document.
+  public static String proposedText(Path file, String text, List<WorkspaceEdit.TextEdit> edits)
+      throws IOException {
+    try {
+      return edited(file, text, edits, false);
+    } catch (Refusal e) {
+      throw new IOException(e.getMessage(), e);
+    }
+  }
+
+  private static String edited(
+      Path file, String text, List<WorkspaceEdit.TextEdit> edits, boolean printed) throws Refusal {
+    var spans = new ArrayList<Span>();
+    for (var edit : edits) {
+      int start = offset(text, edit.range().start());
+      int end = offset(text, edit.range().end());
+      if (start < 0 || end < start)
+        throw new Refusal(
+            "A range of the edit does not fit " + name(file) + ", so the edit was not applied.");
+      var replacement = edit.newText();
+      if (printed && end > start)
+        replacement = DesignText.rewrite(text.substring(start, end), replacement);
+      spans.add(new Span(start, end, replacement));
+    }
+    spans.sort(Comparator.comparingInt(Span::start).thenComparingInt(Span::end));
+    var result = new StringBuilder();
+    int at = 0;
+    for (var span : spans) {
+      if (span.start() < at)
+        throw new Refusal("Two edits overlap in " + name(file) + ", so the edit was not applied.");
+      result.append(text, at, span.start()).append(span.text());
+      at = span.end();
+    }
+    return result.append(text, at, text.length()).toString();
+  }
+
+  /// The offset of a 0-based line and a character counted in UTF-16 units, or -1 when the line or
+  /// the character is not in the text or the position is inside a surrogate pair.
+  private static int offset(String text, WorkspaceEdit.Position position) {
+    if (position.line() < 0 || position.character() < 0 || position.character() > text.length())
+      return -1;
+    int start = 0;
+    for (long i = 0; i < position.line(); i++) {
+      int next = text.indexOf('\n', start);
+      if (next < 0) return -1;
+      start = next + 1;
+    }
+    int end = text.indexOf('\n', start);
+    if (end < 0) end = text.length();
+    if (end > start && text.charAt(end - 1) == '\r') end--;
+    if (position.character() > end - start) return -1;
+    int result = start + (int) position.character();
+    if (result > start
+        && result < end
+        && Character.isHighSurrogate(text.charAt(result - 1))
+        && Character.isLowSurrogate(text.charAt(result))) return -1;
+    return result;
+  }
+
+  private static String name(Path file) {
+    return file.toString().replace('\\', '/');
+  }
+
+  /// What an edit, an undo or a redo says when the open file it would write changed on disk, or
+  /// null when it did not.
+  private static String diskRefusal(String file, DiskCheck check) {
+    return switch (check) {
+      case SAME -> null;
+      case RELOADED -> file + " changed on disk, so Studio reloaded it. Try again.";
+      case CHANGED -> file + " changed on disk. Reload it, then try again.";
+    };
+  }
+
+  // The steps
+
+  /// One reversible change. Apply and revert leave nothing behind when they fail.
+  private interface Write {
+    void apply() throws IOException;
+
+    void revert() throws IOException;
+
+    /// The path the step changes, for what is said of it.
+    String name();
+  }
+
+  private interface Step extends Write {
+    /// Why the step cannot be reverted now because its file changed since, or null.
+    String revertBlocker();
+
+    /// Whether the first change to this file can be replayed.
+    boolean matchesBefore();
+
+    /// Compares the file's open buffer, if any, with the file on disk before history writes it.
+    DiskCheck checkDisk();
+  }
+
+  /// Runs the steps in order, and if one fails puts back those already made in the opposite order.
+  /// `forward` false runs [Step#revert] and puts back with [Step#apply].
+  private static Optional<Refused> run(List<? extends Write> order, boolean forward) {
+    var done = new ArrayList<Write>();
+    for (Write step : order) {
+      try {
+        if (forward) step.apply();
+        else step.revert();
+        done.add(step);
+      } catch (IOException | RuntimeException e) {
+        var stuck = new ArrayList<String>();
+        for (int i = done.size() - 1; i >= 0; i--) {
+          try {
+            if (forward) done.get(i).revert();
+            else done.get(i).apply();
+          } catch (IOException | RuntimeException again) {
+            stuck.add(done.get(i).name());
+          }
+        }
+        var message =
+            (forward ? "Studio couldn't apply the edit to " : "Studio couldn't undo the edit to ")
+                + step.name()
+                + ".";
+        if (!stuck.isEmpty())
+          message +=
+              " Studio couldn't restore "
+                  + String.join(", ", stuck)
+                  + ". Check those files before trying again.";
+        else
+          message +=
+              done.isEmpty()
+                  ? " Nothing was changed."
+                  : " Studio restored the files it had changed.";
+        return Optional.of(new Refused(message, e.toString()));
+      }
+    }
+    return Optional.empty();
+  }
+
+  private final class LocalStep implements Step {
+    private final Path root;
+    private final Path file;
+    private final WorkspaceEdit.LocalFile change;
+    private final boolean initiallyOpen;
+    private RemovableBuffer detached;
+    private final List<Path> made = new ArrayList<>();
+    private boolean appliedBefore;
+
+    LocalStep(Path root, Path file, WorkspaceEdit.LocalFile change, boolean initiallyOpen) {
+      this.root = root;
+      this.file = file;
+      this.change = change;
+      this.initiallyOpen = initiallyOpen;
+    }
+
+    @Override
+    public void apply() throws IOException {
+      var buffer = liveBuffer();
+      if (!appliedBefore) {
+        confined(root, file);
+        if ((buffer != null) != initiallyOpen
+            || !Objects.equals(diskText(root.resolve(file)), change.diskText()))
+          throw new IOException("the saved document or its open buffer changed");
+        if (buffer != null) {
+          var version = buffer.version();
+          if (change.version() == null
+              || version.isEmpty()
+              || version.getAsLong() != change.version())
+            throw new IOException("the open document version changed");
+        }
+      }
+      if (replacement()) replace(buffer, change.expectedText(), change.text());
+      else if (change.text() == null) remove(buffer, change.expectedText(), change.diskText());
+      else restore(buffer, change.text());
+      appliedBefore = true;
+    }
+
+    @Override
+    public void revert() throws IOException {
+      var buffer = liveBuffer();
+      if (replacement()) replace(buffer, change.text(), change.expectedText());
+      else if (change.text() == null) restore(buffer, change.diskText());
+      else remove(buffer, change.text(), change.text());
+      removeMade();
+    }
+
+    private OpenBuffer liveBuffer() {
+      var buffer = open.find(file).orElse(null);
+      return buffer instanceof RemovableBuffer retained && retained.detached() ? null : buffer;
+    }
+
+    private boolean replacement() {
+      return change.expectedText() != null && change.text() != null;
+    }
+
+    private void replace(OpenBuffer live, String expected, String next) throws IOException {
+      if (live == null) write(expected, next);
+      else if (!live.replace(expected, next)) throw new IOException("the open document changed");
+    }
+
+    private void remove(OpenBuffer live, String expected, String disk) throws IOException {
+      if (live != null && (!(live instanceof RemovableBuffer tab) || !tab.detach(expected)))
+        throw new IOException("the open document changed or cannot be removed");
+      var removed = (RemovableBuffer) live;
+      try {
+        write(disk, null);
+        detached = removed;
+      } catch (IOException | RuntimeException failure) {
+        if (removed != null && !removed.restore())
+          failure.addSuppressed(new IOException("the removed editor could not be restored"));
+        throw failure;
+      }
+    }
+
+    private void restore(OpenBuffer live, String text) throws IOException {
+      if (live != null) throw new IOException("the document is open");
+      write(null, text);
+      if (detached == null) return;
+      if (!detached.restore()) {
+        write(text, null);
+        throw new IOException("the removed editor could not be restored");
+      }
+      detached = null;
+    }
+
+    private void write(String expected, String text) throws IOException {
+      confined(root, file);
+      var target = root.resolve(file);
+      if (!Objects.equals(diskText(target), expected))
+        throw new IOException("the saved document changed");
+      if (text == null) {
+        Files.delete(target);
+        return;
+      }
+      if (expected != null) {
+        var document = StudioDocument.openInSite(root, file);
+        if (!document.text().equals(expected)) throw new IOException("the saved document changed");
+        document.setText(text);
+        if (document.save() == StudioDocument.SaveResult.CONFLICT)
+          throw new IOException("the saved document changed");
+        return;
+      }
+      var missing = new ArrayDeque<Path>();
+      for (var dir = target.getParent(); !Files.exists(dir); dir = dir.getParent())
+        missing.push(dir);
+      try {
+        for (var dir : missing) {
+          Files.createDirectory(dir);
+          made.add(dir);
+        }
+        var temporary = DesignFiles.temporaryBeside(target, ".studio-edit-");
+        try {
+          Files.writeString(temporary, text, StandardCharsets.UTF_8);
+          confined(root, file);
+          Files.move(temporary, target);
+        } finally {
+          Files.deleteIfExists(temporary);
+        }
+      } catch (IOException failed) {
+        removeMade();
+        throw failed;
+      }
+    }
+
+    private void removeMade() {
+      for (int i = made.size() - 1; i >= 0; i--) {
+        try {
+          Files.deleteIfExists(made.get(i));
+        } catch (IOException ignored) {
+          // A directory populated by another writer is not ours to remove.
+        }
+      }
+      made.clear();
+    }
+
+    @Override
+    public String revertBlocker() {
+      return matches(change.text(), false) ? null : name() + " changed after the edit.";
+    }
+
+    @Override
+    public boolean matchesBefore() {
+      return matches(change.expectedText(), true);
+    }
+
+    @Override
+    public DiskCheck checkDisk() {
+      var live = liveBuffer();
+      return live == null ? DiskCheck.SAME : live.checkDisk();
+    }
+
+    private boolean matches(String expected, boolean before) {
+      var live = liveBuffer();
+      if (live != null && !Objects.equals(expected, live.text())) return false;
+      if (replacement() && live != null) return true;
+      String saved = before && !replacement() ? change.diskText() : expected;
+      try {
+        confined(root, file);
+        return Objects.equals(saved, diskText(root.resolve(file)));
+      } catch (IOException ignored) {
+        return false;
+      }
+    }
+
+    @Override
+    public String name() {
+      return WorkspaceEditApplier.name(file);
+    }
+  }
+
+  /// Resolve an editor at replay time; a file may have been opened, saved or reopened since apply.
+  private final class TextStep implements Step {
+    private final Path root;
+    private final Path file;
+    private final boolean initiallyOpen;
+    private final String before;
+    private final String after;
+    private final boolean printed;
+    private String replayBefore;
+    private String replayAfter;
+    private boolean applied;
+
+    TextStep(
+        Path root, Path file, boolean initiallyOpen, String before, String after, boolean printed) {
+      this.root = root;
+      this.file = file;
+      this.initiallyOpen = initiallyOpen;
+      this.before = before;
+      this.after = after;
+      this.printed = printed;
+      replayBefore = before;
+      replayAfter = after;
+    }
+
+    TextStep joinedWith(TextStep next) {
+      var combined =
+          new TextStep(root, file, initiallyOpen, before, next.after, printed || next.printed);
+      combined.applied = true;
+      return combined;
+    }
+
+    Optional<TextReplay> planReplay(boolean redo) throws IOException {
+      String expected = redo ? replayBefore : replayAfter;
+      String target = redo ? replayAfter : replayBefore;
+      var buffer = open.find(file).orElse(null);
+      if (buffer == null) {
+        confined(root, file);
+        if (!expected.equals(diskText(root.resolve(file))))
+          throw new IOException("the file changed on disk");
+        return Optional.of(new TextReplay(this, expected, target, null));
+      }
+      var current = buffer.text();
+      if (current == null || !buffer.editable()) throw new IOException("the open document changed");
+      if (current.equals(expected))
+        return Optional.of(
+            new TextReplay(this, current, target, TextPatch.between(current, target)));
+      return TextPatch.rebase(redo ? before : after, redo ? after : before, current)
+          .map(patch -> new TextReplay(this, current, TextPatch.apply(current, patch), patch));
+    }
+
+    void rememberReplay(boolean redo, TextReplay replay) {
+      replayBefore = redo ? replay.before() : replay.after();
+      replayAfter = redo ? replay.after() : replay.before();
+    }
+
+    @Override
+    public void apply() throws IOException {
+      var patch = printed && initiallyOpen && !applied ? TextPatch.between(before, after) : null;
+      write(before, after, !applied, patch);
+      applied = true;
+    }
+
+    @Override
+    public void revert() throws IOException {
+      write(after, before, false);
+    }
+
+    private void write(String expected, String text, boolean initial) throws IOException {
+      write(expected, text, initial, null);
+    }
+
+    private void write(String expected, String text, boolean initial, List<TextPatch.Change> patch)
+        throws IOException {
+      if (expected.equals(text)) return;
+      var buffer = open.find(file);
+      if (initial && buffer.isPresent() != initiallyOpen)
+        throw new IOException("the file was opened or closed before the edit");
+      if (buffer.isPresent()) {
+        var live = buffer.orElseThrow();
+        if (!(patch == null ? live.replace(expected, text) : live.replace(expected, text, patch)))
+          throw new IOException("the open text changed");
+        return;
+      }
+      confined(root, file);
+      var document = StudioDocument.openInSite(root, file);
+      if (!document.text().equals(expected)) throw new IOException("the file changed on disk");
+      document.setText(text);
+      if (document.save() == StudioDocument.SaveResult.CONFLICT)
+        throw new IOException("the file changed on disk");
+    }
+
+    private boolean matches(String text) {
+      var buffer = open.find(file);
+      if (buffer.isPresent()) return text.equals(buffer.orElseThrow().text());
+      try {
+        confined(root, file);
+        return text.equals(diskText(root.resolve(file)));
+      } catch (IOException ignored) {
+        return false;
+      }
+    }
+
+    @Override
+    public String revertBlocker() {
+      return matches(after) ? null : name() + " changed after the edit was applied.";
+    }
+
+    @Override
+    public boolean matchesBefore() {
+      return matches(before);
+    }
+
+    @Override
+    public DiskCheck checkDisk() {
+      var buffer = open.find(file);
+      return buffer.isPresent() ? buffer.orElseThrow().checkDisk() : DiskCheck.SAME;
+    }
+
+    @Override
+    public String name() {
+      return WorkspaceEditApplier.name(file);
+    }
+  }
+
+  private record TextReplay(
+      TextStep step, String before, String after, List<TextPatch.Change> patch) implements Write {
+    @Override
+    public void apply() throws IOException {
+      step.write(before, after, false, patch);
+    }
+
+    @Override
+    public void revert() throws IOException {
+      step.write(after, before, false, patch == null ? null : TextPatch.between(after, before));
+    }
+
+    @Override
+    public String name() {
+      return step.name();
+    }
+  }
+}

@@ -1,0 +1,397 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import javax.swing.JButton;
+import javax.swing.JLabel;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.LayeredScene;
+import org.assemblyengine.studio.view3d.SwitchingScene;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/// The plan and finding layers on the demo site, whose built-in scene they draw over: the plan
+/// chosen in Plans, the markers of the findings the list shows, the keys that toggle them, and the
+/// round trip between a marker, the findings list and the camera.
+class SceneLayersTest {
+  private static final String PLAN = "p-6078b9ce6df0ac89";
+
+  private WorkspaceView view;
+  private DemoSite site;
+
+  @BeforeEach
+  void open() throws Exception {
+    site = DemoSite.open(Path.of("..", "demo", "sites", "neotrains-east"));
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      view = new WorkspaceView(site);
+      view.view3dPane().setSize(800, 520);
+    });
+  }
+
+  @AfterEach
+  void close() throws Exception {
+    SwingUtilities.invokeAndWait(view::dispose);
+  }
+
+  private void flush() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {});
+  }
+
+  private interface Condition {
+    boolean holds() throws Exception;
+  }
+
+  private void until(Condition condition) throws Exception {
+    long deadline = System.nanoTime() + 20_000_000_000L;
+    while (!condition.holds()) {
+      flush();
+      if (System.nanoTime() > deadline) throw new AssertionError("The condition never held.");
+      Thread.sleep(5);
+    }
+  }
+
+  private void choosePlan() throws Exception {
+    var result = PlanInspection.inspect(site.root(), PLAN);
+    SwingUtilities.invokeAndWait(() -> view.showInspectedPlan(PLAN, result));
+    until(() -> view.sceneLayers().plan().state() != null);
+    until(() -> !view.sceneLayers().plan().meshes().isEmpty());
+  }
+
+  private String text() throws Exception {
+    var texts = new ArrayList<String>();
+    SwingUtilities.invokeAndWait(() -> collect(view.view3dPane(), texts));
+    return String.join("   ", texts);
+  }
+
+  private static void collect(Component component, List<String> texts) {
+    if (component instanceof JLabel label && label.getText() != null) texts.add(label.getText());
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) collect(child, texts);
+  }
+
+  @Test
+  void theLayerIsEmptyUntilAPlanIsSelected() {
+    assertNull(view.sceneLayers().plan().state());
+    assertTrue(view.sceneLayers().plan().meshes().isEmpty());
+  }
+
+  @Test
+  void aSelectedPlansWrittenAndClearedCellsAreDrawnAndSaidOnTheReadout() throws Exception {
+    choosePlan();
+
+    var state = view.sceneLayers().plan().state();
+    assertEquals(453, state.written());
+    assertEquals(140, state.cleared());
+    assertFalse(state.truncated());
+    until(() -> text().contains("453 written, 140 cleared"));
+  }
+
+  @Test
+  void selectingAPlanFramesItsCellsWhileTheCameraIsUntouched() throws Exception {
+    choosePlan();
+    var extent = view.sceneLayers().plan().state().extent();
+
+    until(() -> {
+      var camera = view.view3dPane().camera();
+      return Math.abs(camera.x() - (extent.minX() + extent.maxX() + 1) / 2.0) < 0.01;
+    });
+    assertFalse(view.view3dPane().cameraMoved(), "framing is not a move by the user");
+  }
+
+  @Test
+  void clearingThePlanSelectionEmptiesTheLayer() throws Exception {
+    choosePlan();
+
+    SwingUtilities.invokeAndWait(view::clearInspectedPlan);
+
+    assertNull(view.sceneLayers().plan().state());
+    assertTrue(view.sceneLayers().plan().meshes().isEmpty());
+  }
+
+  @Test
+  void aPlanThatCannotBeInspectedDrawsNothing() throws Exception {
+    var refused = PlanInspection.inspect(site.root(), "p-ffffffffffffffff");
+
+    SwingUtilities.invokeAndWait(() -> view.showInspectedPlan("p-ffffffffffffffff", refused));
+
+    assertNull(view.sceneLayers().plan().state());
+  }
+
+  @Test
+  void recordedEmptyPlanShowsAResultAndMissingFilesStillFail(@TempDir Path root) throws Exception {
+    String id = "p-b378ba7fd977ab4c";
+    var directory = root.resolve(".ae/plans").resolve(id);
+    Files.createDirectories(directory);
+    Files.writeString(
+        directory.resolve("manifest.json"),
+        """
+        {"blocking":false,"data_files":["data/solved/grade.solved"],"dimension":"minecraft:overworld","elements":["berm","grade"],"files":{"order.json":"sha256:4e4d3e3621e5f53c45f827e3b7c53929b87963fc2e4971ec0d6c219c9429cfaf","registry.json":"sha256:20ced67f5287ecf35f03f5d281ac188daf997b3ad0d44ba37c5bc0a31aba90f8"},"info":{"engine":{"build":"sha256:2c901e7c9f69c5d2ed43aff87feffbc774e3dfa3fcb2b195cb5f93db971cb372"},"snapshot":"sha256:6eb8a0c9f7f49cb351c994728667e83eb0ec3fa7ae64f79f6b62aed43e21df27"},"model":"sha256:b8a7c9ee94b6f8cec6b94163ec833444ceb40907dfa5acb15c23afaf14a2b5f0","plan_id":"p-b378ba7fd977ab4c","roles":{}}
+        """
+            .strip());
+    Files.writeString(directory.resolve("order.json"), "{\"units\":[]}");
+    Files.writeString(
+        directory.resolve("registry.json"),
+        """
+        {"blocks":{"minecraft:air":{"mod":"minecraft","states":{"default":{},"properties":{}},"traits":{"block_entity":false}},"minecraft:dirt":{"mod":"minecraft","states":{"default":{},"properties":{}},"traits":{"block_entity":false,"sturdy":[{"faces":["down","up","north","south","west","east"],"when":{}}]}},"minecraft:stone":{"mod":"minecraft","states":{"default":{},"properties":{}},"traits":{"block_entity":false,"sturdy":[{"faces":["down","up","north","south","west","east"],"when":{}}]}}},"game":"1.20.1","mods":{"minecraft":"1.20.1"}}
+        """
+            .strip());
+    var pane = new View3dPane[1];
+    var source = new LayeredScene[1];
+    var marks = new SceneMarks[1];
+    SwingUtilities.invokeAndWait(() -> {
+      source[0] = new LayeredScene(new SwitchingScene(null));
+      pane[0] = new View3dPane(source[0], ignored -> {});
+      marks[0] = new SceneMarks(pane[0], source[0]);
+      marks[0].onShowPlan(() -> {});
+      marks[0].showPlan(root, id);
+    });
+    try {
+      until(() -> source[0].plan().state() != null);
+      until(() -> {
+        var labels = new ArrayList<String>();
+        SwingUtilities.invokeAndWait(() -> collect(pane[0], labels));
+        return String.join(" ", labels).contains("This plan changes no cells.");
+      });
+      assertNull(source[0].plan().state().failure());
+      Files.delete(directory.resolve("registry.json"));
+      SwingUtilities.invokeAndWait(() -> marks[0].showPlan(root, id));
+      until(() -> onUiThread(() -> button(pane[0], "view.plan") != null));
+      assertNotNull(source[0].plan().state().failure());
+      var labels = new ArrayList<String>();
+      SwingUtilities.invokeAndWait(() -> collect(pane[0], labels));
+      assertTrue(String.join(" ", labels).contains("Could not show cells for plan"));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        marks[0].close();
+        pane[0].close();
+        source[0].close();
+      });
+    }
+  }
+
+  @Test
+  void anUnavailablePlanOffersPlanSelectionAndDetailsInsteadOfRetry(@TempDir Path root)
+      throws Exception {
+    var pane = new View3dPane[1];
+    var source = new LayeredScene[1];
+    var marks = new SceneMarks[1];
+    var shown = new AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var scene = new LayeredScene(new SwitchingScene(null));
+      source[0] = scene;
+      pane[0] = new View3dPane(scene, ignored -> {});
+      marks[0] = new SceneMarks(pane[0], scene);
+      marks[0].onShowPlan(shown::incrementAndGet);
+      marks[0].showPlan(root, PLAN);
+    });
+    try {
+      until(() -> onUiThread(() -> button(pane[0], "view.plan") != null));
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotNull(pane[0].previewProgressUnavailable("scene.retry-loading"));
+        assertNull(pane[0].previewProgressUnavailable("scene.loading-details"));
+        button(pane[0], "view.plan").doClick();
+        assertEquals(1, shown.get());
+        marks[0].clearPlan();
+        assertNotNull(pane[0].previewProgressUnavailable("scene.loading-details"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        marks[0].close();
+        pane[0].close();
+        source[0].close();
+      });
+    }
+  }
+
+  private static JButton button(Component component, String id) {
+    if (component instanceof JButton button
+        && button.isVisible()
+        && id.equals(button.getClientProperty("studio.actionId"))) return button;
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var result = button(child, id);
+        if (result != null) return result;
+      }
+    return null;
+  }
+
+  @Test
+  void theTogglesAreAlwaysAvailableAndFlipTheirLayers() throws Exception {
+    choosePlan();
+    for (var id : List.of("scene.toggle-plan", "scene.toggle-findings", "scene.show-finding"))
+      assertNull(view.unavailableReason(id), id);
+
+    SwingUtilities.invokeAndWait(() -> view.run("scene.toggle-plan"));
+    assertFalse(view.sceneLayers().plan().isVisible());
+    assertTrue(view.sceneLayers().plan().meshes().isEmpty());
+    assertTrue(text().contains("Hiding the plan."));
+    SwingUtilities.invokeAndWait(() -> view.run("scene.toggle-plan"));
+    assertTrue(view.sceneLayers().plan().isVisible());
+
+    SwingUtilities.invokeAndWait(() -> view.run("scene.toggle-findings"));
+    assertFalse(view.sceneLayers().findings().isVisible());
+    SwingUtilities.invokeAndWait(() -> view.run("scene.toggle-findings"));
+    assertTrue(view.sceneLayers().findings().isVisible());
+  }
+
+  @Test
+  void theDemoFloatingFenceFindingIsMarkedAtItsCells() throws Exception {
+    until(() -> view.sceneLayers().findings().count() == 1);
+
+    // AE4090 on the fence line, whose cells the demo plan writes along z -42. The finding is the
+    // second of the list, after the conflict, which has no cells.
+    var cell = view.sceneLayers().findings().focus(1).orElseThrow();
+    assertEquals(92, cell.x());
+    assertEquals(65, cell.y());
+    assertEquals(-42, cell.z());
+    until(() -> !view.sceneLayers().findings().meshes().isEmpty());
+  }
+
+  @Test
+  void selectingAFindingMovesTheCameraToItAndAFindingWithNoCellsLeavesItAlone() throws Exception {
+    var withCells = new org.assemblyengine.studio.findings.Findings.Finding[1];
+    var without = new org.assemblyengine.studio.findings.Findings.Finding[1];
+    SwingUtilities.invokeAndWait(() -> {
+      for (var finding :
+          org.assemblyengine.studio.findings.Findings.of(
+              site, org.assemblyengine.studio.findings.Findings.Source.LIVE_AND_PLAN)) {
+        if (finding.cells().isEmpty()) without[0] = finding;
+        else withCells[0] = finding;
+      }
+    });
+    assertNotNull(withCells[0]);
+    assertNotNull(without[0]);
+
+    SwingUtilities.invokeAndWait(() -> assertTrue(view.allFindings().select(without[0])));
+    var before = view.view3dPane().camera();
+    assertFalse(view.view3dPane().cameraMoved());
+    SwingUtilities.invokeAndWait(() -> assertTrue(view.allFindings().select(withCells[0])));
+
+    var after = view.view3dPane().camera();
+    assertEquals(92.5, after.x(), 0.001);
+    assertEquals(65.5, after.y(), 0.001);
+    assertEquals(-41.5, after.z(), 0.001);
+    assertTrue(before.x() != after.x());
+  }
+
+  @Test
+  void theKeyboardActionMovesTheCameraToTheSelectedFindingOrSaysWhyNot() throws Exception {
+    var withCells = new org.assemblyengine.studio.findings.Findings.Finding[1];
+    SwingUtilities.invokeAndWait(() -> {
+      for (var finding :
+          org.assemblyengine.studio.findings.Findings.of(
+              site, org.assemblyengine.studio.findings.Findings.Source.LIVE_AND_PLAN))
+        if (!finding.cells().isEmpty()) withCells[0] = finding;
+      view.allFindings().select(withCells[0]);
+      view.view3dPane().resetCamera();
+    });
+
+    SwingUtilities.invokeAndWait(() -> view.run("scene.show-finding"));
+
+    var cells = withCells[0].cells().cells();
+    assertEquals(
+        (cells.stream().mapToInt(c -> c.x()).min().orElseThrow()
+                + cells.stream().mapToInt(c -> c.x()).max().orElseThrow()
+                + 1)
+            / 2.0,
+        view.view3dPane().camera().x(),
+        0.001);
+  }
+
+  @Test
+  void recordedAndUnknownFindingsKeepTheirMessageAndFrameAllCells() throws Exception {
+    for (var code : List.of("AE4090", "AE4999")) {
+      var engine =
+          org.assemblyengine.studio.contracts.EngineFinding.parse(
+              java.util.Map.of(
+                  "code",
+                  code,
+                  "cause",
+                  "newly_floating",
+                  "message",
+                  "The cells of ledge leave a component of blocks with no support.",
+                  "path",
+                  "ledge.ae",
+                  "line",
+                  1L,
+                  "column",
+                  1L,
+                  "cells",
+                  List.of(
+                      List.of(2L, 0L, 2L),
+                      List.of(3L, 0L, 2L),
+                      List.of(2L, 0L, 3L),
+                      List.of(3L, 0L, 3L))));
+      var finding =
+          org.assemblyengine.studio.findings.Findings.fromEngine(List.of(engine)).getFirst();
+      assertEquals(engine.message(), FindingCopy.title(finding));
+      SwingUtilities.invokeAndWait(() -> {
+        var marks = new SceneMarks(view.view3dPane(), view.sceneLayers());
+        marks.findingsShown(List.of(finding));
+        assertTrue(marks.showFinding(finding, ignored -> {}));
+      });
+      assertEquals(3.0, view.view3dPane().camera().x(), 0.001);
+      assertEquals(0.5, view.view3dPane().camera().y(), 0.001);
+      assertEquals(3.0, view.view3dPane().camera().z(), 0.001);
+    }
+  }
+
+  @Test
+  void clickingAMarkerSelectsItsFindingInTheListWithoutMovingTheCamera() throws Exception {
+    until(() -> view.sceneLayers().findings().count() == 1);
+    var withCells = new org.assemblyengine.studio.findings.Findings.Finding[1];
+    var without = new org.assemblyengine.studio.findings.Findings.Finding[1];
+    SwingUtilities.invokeAndWait(() -> {
+      for (var finding :
+          org.assemblyengine.studio.findings.Findings.of(
+              site, org.assemblyengine.studio.findings.Findings.Source.LIVE_AND_PLAN)) {
+        if (finding.cells().isEmpty()) without[0] = finding;
+        else withCells[0] = finding;
+      }
+      view.allFindings().select(without[0]);
+      // Looking straight at the marker's first cell, so the middle of the view is a click on
+      // it.
+      var base = view.view3dPane().camera();
+      view.view3dPane()
+          .moveTo(new Camera(92.5, 65.5, -41.5, base.yaw(), base.pitch(), base.distance()));
+    });
+    assertEquals(without[0], onUiThread(() -> view.allFindings().selectedFinding()));
+
+    SwingUtilities.invokeAndWait(() -> view.view3dPane().click(400, 260));
+
+    assertEquals(withCells[0], onUiThread(() -> view.allFindings().selectedFinding()));
+    var camera = view.view3dPane().camera();
+    assertEquals(92.5, camera.x(), 0.001, "a click on a marker does not recentre the view");
+    assertTrue(text().contains("Finding at X 92, Y 65, Z -42."), text());
+    assertFalse(text().contains("AE4090"), "the selection does not expose a code as its headline");
+  }
+
+  private static <T> T onUiThread(java.util.function.Supplier<T> read) throws Exception {
+    var out = new Object[1];
+    SwingUtilities.invokeAndWait(() -> out[0] = read.get());
+    @SuppressWarnings("unchecked")
+    var value = (T) out[0];
+    return value;
+  }
+}

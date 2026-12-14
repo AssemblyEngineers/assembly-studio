@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://assemblyengine.org/studio/contracts/annotations.schema.json",
+  "title": "Studio annotations version 1",
+  "description": "Version 1 of the Studio annotations file. Annotation ids must also be unique within a file.",
+  "type": "object",
+  "required": ["version", "annotations"],
+  "not": {"required": ["format"]},
+  "properties": {
+    "version": {"const": 1},
+    "annotations": {
+      "type": "array",
+      "items": {"$ref": "#/$defs/annotation"}
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "nonempty": {"type": "string", "minLength": 1},
+    "cell": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647},
+    "memberAddress": {
+      "type": "object",
+      "required": ["member", "label"],
+      "properties": {
+        "member": {"$ref": "#/$defs/nonempty"},
+        "row": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "field": {"$ref": "#/$defs/nonempty"},
+        "label": {"$ref": "#/$defs/nonempty"}
+      },
+      "additionalProperties": true
+    },
+    "annotation": {
+      "type": "object",
+      "required": ["id", "note", "status"],
+      "properties": {
+        "id": {"$ref": "#/$defs/nonempty"},
+        "note": {"$ref": "#/$defs/nonempty"},
+        "status": {"enum": ["open", "done"]},
+        "at": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/cell"}
+        },
+        "snapshot": {"type": "string", "pattern": "^sha256:[0-9a-f]{6,64}$"},
+        "proposal": {"type": "integer", "minimum": 1, "maximum": 9223372036854775807},
+        "created": {"type": "string", "format": "date-time"},
+        "element": {"$ref": "#/$defs/nonempty"},
+        "file": {"$ref": "#/$defs/nonempty"},
+        "line": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+        "address": {"$ref": "#/$defs/memberAddress"}
+      },
+      "dependentRequired": {"line": ["file"], "address": ["element"]},
+      "additionalProperties": true
+    }
+  },
+  "examples": [
+    {
+      "version": 1,
+      "annotations": [
+        {"id": "a1", "at": [72, 68, 33], "file": "ramp.ae", "element": "ramp", "address": {"member": "areas", "row": 0, "field": "box", "label": "Area 1"}, "note": "This ramp stops in midair.", "snapshot": "sha256:7d10e4", "status": "open"},
+        {"id": "agent-review", "proposal": 3, "file": "gate.ae", "line": 12, "element": "deck", "note": "Keep the rail lower.", "status": "done", "created": "2026-11-14T10:15:30Z", "agent": {"ticket": 42}}
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1127 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
+import javax.swing.Icon;
+import javax.swing.ImageIcon;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JDialog;
+import javax.swing.JFrame;
+import javax.swing.JLabel;
+import javax.swing.JMenu;
+import javax.swing.JRadioButtonMenuItem;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.RepaintManager;
+import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.artifacts.BlockCatalog;
+import org.assemblyengine.studio.cli.ServerInfo;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.forms.MemberForm;
+import org.assemblyengine.studio.forms.MemberPresentation;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.LanguageContext.Change;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.LiveLanguageServer;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.settings.SiteStateStore;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.QuickPicker;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class StudioDeskTest {
+  private static WorkspaceView open(Theme theme) {
+    StudioTheme.install(theme);
+    var previous = WorkspaceView.hostFactory;
+    StudioDesk.install();
+    try {
+      return new WorkspaceView(
+          DemoSite.open(Path.of("demo/sites/neotrains-east").toAbsolutePath()));
+    } finally {
+      WorkspaceView.hostFactory = previous;
+    }
+  }
+
+  private static void layout(Container parent) {
+    parent.doLayout();
+    for (var child : parent.getComponents())
+      if (child.isVisible() && child instanceof Container nested) layout(nested);
+  }
+
+  static <T extends Component> T find(Container root, Class<T> type, String name) {
+    if (type.isInstance(root) && (name == null || name.equals(root.getName())))
+      return type.cast(root);
+    for (var child : root.getComponents())
+      if (child.isVisible() && child instanceof Container nested) {
+        var found = find(nested, type, name);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  private static void paint(JComponent view, String name, int width, int height) {
+    view.setSize(width, height);
+    for (int pass = 0; pass < 3; pass++) layout(view);
+    var shot = new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB);
+    var graphics = shot.createGraphics();
+    graphics.setColor(StudioTheme.color("surface-panel"));
+    graphics.fillRect(0, 0, width, height);
+    view.printAll(graphics);
+    graphics.dispose();
+    try {
+      var out = Files.createDirectories(Path.of("app/build/screenshots/workspace"));
+      ImageIO.write(shot, "png", out.resolve("next-" + name + ".png").toFile());
+    } catch (IOException failure) {
+      throw new AssertionError(failure);
+    }
+  }
+
+  @Test
+  void operationStatusSeparatesTheWriteFromTheOutstandingRead() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = open(Theme.DARK);
+      try {
+        var desk = (StudioDesk) owner.dockHost();
+        var site = Path.of("/sites/rail-yard");
+        var engine = Path.of("/bin/ae");
+        var reads =
+            List.of(
+                new org.assemblyengine.studio.cli.Invocation(
+                    engine, site, List.of("--json", "fetch", "snapshot")),
+                new org.assemblyengine.studio.cli.Invocation(
+                    engine, site, List.of("--json", "fetch", "registry")));
+        var op =
+            new OperationFollowThrough.Operation(
+                true, "sandbox", reads, List.of("r-000000000001"), engine, site);
+        var log = new java.util.ArrayList<String>();
+        var runner =
+            new OperationFollowThrough.Runner() {
+              public void read(
+                  List<org.assemblyengine.studio.cli.Invocation> commands,
+                  String staged,
+                  java.util.function.Consumer<OperationFollowThrough.ReadResult> done) {
+                if (staged == null) log.add("snapshot");
+                log.add("registry");
+                done.accept(new OperationFollowThrough.ReadResult("ab".repeat(32), staged != null));
+              }
+
+              public void check(
+                  org.assemblyengine.studio.cli.Invocation command,
+                  java.util.function.Consumer<org.assemblyengine.studio.cli.CheckEvents.Result>
+                      done) {
+                log.add("check");
+                done.accept(
+                    new org.assemblyengine.studio.cli.CheckEvents.Landed("p-1", null, null));
+              }
+            };
+        var follow = new OperationFollowThrough(runner, desk::operationChanged);
+        follow.completed(op, true);
+        var strip = find(owner, OperationStrip.class, "operationProgress");
+        assertNotNull(strip);
+        var summary = find(strip, JTextArea.class, "operationSummary");
+        assertTrue(summary.getText().contains("Verification is pending"));
+        assertNotNull(find(strip, JButton.class, "operation.verify"));
+        paint(strip, "operation-pending", 960, strip.getPreferredSize().height);
+        // Without a saved server identity a new session must ask for a fresh review.
+        var reopened = new OperationFollowThrough(runner, ignored -> {});
+        reopened.restore(follow.state());
+        reopened.resume();
+        assertEquals(OperationFollowThrough.Phase.INCOMPLETE, reopened.state().phase());
+        assertEquals(List.of("snapshot", "registry"), log);
+        follow.resume();
+        assertEquals(List.of("snapshot", "registry", "registry", "check"), log);
+        assertEquals(OperationFollowThrough.Phase.MATCH, follow.state().phase());
+        assertNull(find(strip, JButton.class, "operation.verify"));
+        paint(strip, "operation-checked", 960, strip.getPreferredSize().height);
+      } finally {
+        owner.dispose();
+      }
+    });
+  }
+
+  @Test
+  void fitAndRestore() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = open(Theme.DARK);
+      try {
+        var desk = (StudioDesk) owner.dockHost();
+        var preview = owner.view3dPane();
+        owner.run("view.workspace-labels");
+        for (var size :
+            new int[][] {{960, 640}, {1024, 680}, {1280, 800}, {1440, 900}, {1920, 983}}) {
+          int width = size[0], height = size[1];
+          owner.setSize(width, height);
+          layout(owner);
+          for (var listener : desk.getComponentListeners())
+            listener.componentResized(
+                new java.awt.event.ComponentEvent(
+                    desk, java.awt.event.ComponentEvent.COMPONENT_RESIZED));
+          paint(owner, "fit-" + width, width, height);
+          var expected = WorkspaceFit.of(width, height);
+          assertEquals(expected.left() > 0 ? "site" : null, desk.selectedTaskPane());
+          assertEquals(expected.editor(), owner.editorPanel().getWidth(), "Editor at " + width);
+          assertEquals(expected.preview(), preview.getWidth(), "Preview at " + width);
+          assertEquals(expected.right() > 0, desk.isOpen("inspector"));
+        }
+        desk.showPane("explore");
+        desk.showPane("findings");
+        desk.sizes(new PaneLayout.Sizes(338, 357, .43, .35));
+        layout(owner);
+        var original = desk.sizes();
+        var data = desk.captureLayout();
+        desk.maximizePane("findings");
+        layout(owner);
+        assertFalse(desk.isOpen("editor"));
+        assertNull(desk.selectedTaskPane());
+        desk.restorePane("findings");
+        desk.closePane("findings");
+        assertEquals(List.of("findings"), desk.closedPanes());
+        desk.movePane("explore", PaneRegion.RIGHT);
+        assertTrue(desk.isOpen("explore"));
+        desk.resetLayout();
+        try {
+          desk.applyLayout(data);
+        } catch (IOException problem) {
+          throw new AssertionError(problem);
+        }
+        assertEquals("explore", desk.selectedTaskPane());
+        assertEquals("findings", desk.selectedDrawerPane());
+        assertEquals(original, desk.sizes());
+        owner.run("studio.inspect");
+        layout(owner);
+        assertFalse(desk.isOpen("editor"));
+        assertTrue(desk.isOpen("view3d"));
+        owner.run("studio.restore-work");
+        assertEquals("explore", desk.selectedTaskPane());
+        assertEquals("findings", desk.selectedDrawerPane());
+        preview.cutAbove(70);
+        var withView = DeskLayouts.encode(desk.snapshot(true));
+        preview.cutAbove(null);
+        try {
+          desk.applyLayout(withView);
+        } catch (IOException e) {
+          throw new AssertionError(e);
+        }
+        assertEquals(70, preview.cutLevel());
+        assertSame(preview, owner.view3dPane());
+        assertThrows(
+            IOException.class,
+            () ->
+                desk.applyLayout(
+                    new LayoutStore.Layout(
+                        "<app-layout/>".getBytes(java.nio.charset.StandardCharsets.UTF_8))));
+        assertEquals(original, desk.sizes());
+      } finally {
+        owner.dispose();
+      }
+    });
+  }
+
+  @Test
+  @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
+      named = "java.awt.headless",
+      matches = "false")
+  void workspaceDialogsOpenFromRegisteredCommands(@org.junit.jupiter.api.io.TempDir Path settings)
+      throws Exception {
+    var preferences = new StudioPreferences(settings.resolve("preferences.properties"));
+    var create =
+        new java.util.concurrent.FutureTask<>(() -> {
+          StudioTheme.install(Theme.LIGHT);
+          var previous = WorkspaceView.hostFactory;
+          StudioDesk.install();
+          try {
+            var owner =
+                new WorkspaceView(
+                    DemoSite.open(Path.of("demo/sites/neotrains-east").toAbsolutePath()),
+                    path -> {},
+                    StudioTheme::switchTo,
+                    () -> {},
+                    preferences);
+            var frame = new JFrame("Workspace dialogs");
+            frame.setContentPane(owner);
+            frame.setSize(1280, 800);
+            frame.setVisible(true);
+            return frame;
+          } finally {
+            WorkspaceView.hostFactory = previous;
+          }
+        });
+    SwingUtilities.invokeAndWait(create);
+    var frame = create.get();
+    var owner = (WorkspaceView) frame.getContentPane();
+    try {
+      await("workspace loaded", () -> !owner.loading());
+      SwingUtilities.invokeLater(() -> owner.run("studio.save-arrangement"));
+      var save = sheet(frame, "Save named layout");
+      SwingUtilities.invokeAndWait(() -> {
+        var combo = find(save, JComboBox.class, null);
+        combo.getEditor().setItem("Detail");
+        paint(save, "save-layout-light", save.getWidth(), save.getHeight());
+        save.primaryButton().doClick(0);
+      });
+      await(
+          "layout written",
+          () -> {
+            try (var files = Files.walk(settings)) {
+              return files.anyMatch(file ->
+                  file.getFileName().toString().contains(".desk-named-")
+                      && file.toString().endsWith(".xml"));
+            } catch (IOException e) {
+              throw new java.io.UncheckedIOException(e);
+            }
+          });
+      SwingUtilities.invokeLater(() -> owner.run("studio.save-arrangement"));
+      var again = sheet(frame, "Save named layout");
+      SwingUtilities.invokeAndWait(() -> {
+        find(again, JComboBox.class, null).getEditor().setItem("Detail");
+        again.primaryButton().doClick(0);
+      });
+      var replace = sheet(frame, "Replace saved layout");
+      SwingUtilities.invokeAndWait(() -> {
+        assertSame(replace.closeButton(), replace.defaultButton());
+        replace.closeButton().doClick(0);
+      });
+      SwingUtilities.invokeLater(() -> owner.run("studio.open-arrangement"));
+      var open = sheet(frame, "Open named layout");
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals("Detail", find(open, JComboBox.class, null).getSelectedItem());
+        open.closeButton().doClick(0);
+        var op =
+            new OperationFollowThrough.Operation(
+                true,
+                "example",
+                List.of(),
+                List.of("r-000000000001"),
+                Path.of("/bin/ae"),
+                settings);
+        owner
+            .dockHost()
+            .operationChanged(
+                new OperationFollowThrough.State(
+                    op,
+                    OperationFollowThrough.Phase.MATCH,
+                    "ab".repeat(32),
+                    List.of(),
+                    "Checked the receipt."));
+      });
+      SwingUtilities.invokeLater(() -> owner.run("studio.results"));
+      var results = sheet(frame, "World operation results");
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals("r-000000000001", find(results, JComboBox.class, null).getSelectedItem());
+        paint(results, "results-light", results.getWidth(), results.getHeight());
+        results.closeButton().doClick(0);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        frame.dispose();
+        owner.dispose();
+      });
+      preferences.flushWrites().get(5, TimeUnit.SECONDS);
+    }
+  }
+
+  private static DialogScaffold sheet(JFrame frame, String title) throws Exception {
+    var result = new AtomicReference<DialogScaffold>();
+    await(
+        title,
+        () -> {
+          for (var child : frame.getOwnedWindows()) {
+            if (child instanceof JDialog dialog
+                && dialog.isShowing()
+                && title.equals(dialog.getTitle())) {
+              result.set(DialogScaffold.contentOf(dialog));
+              return true;
+            }
+          }
+          return false;
+        });
+    return result.get();
+  }
+
+  @Test
+  @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
+      named = "java.awt.headless",
+      matches = "false")
+  void floatingPaneReturnsToItsOwner() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var owner = open(Theme.LIGHT);
+      var frame = new JFrame("Layout test");
+      try {
+        frame.setContentPane(owner);
+        frame.setSize(1440, 900);
+        frame.setVisible(true);
+        var desk = (StudioDesk) owner.dockHost();
+        frame.setSize(960, 640);
+        frame.validate();
+        frame.setSize(1440, 900);
+        frame.validate();
+        assertEquals(PaneLayout.Sizes.defaults(), desk.sizes());
+        desk.floatPane("site");
+        assertTrue(desk.isFloating("site"));
+        assertNull(desk.selectedTaskPane());
+        desk.dockPane("site");
+        assertFalse(desk.isFloating("site"));
+        assertEquals("site", desk.selectedTaskPane());
+        desk.floatPane("view3d");
+        assertTrue(desk.isFloating("view3d"));
+        desk.resetLayout();
+        assertFalse(desk.isFloating("view3d"));
+        assertTrue(SwingUtilities.isDescendingFrom(owner.view3dPane(), desk));
+      } finally {
+        frame.dispose();
+        owner.dispose();
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void workspace(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = open(theme);
+      try {
+        var desk = find(view, StudioDesk.class, null);
+        assertNotNull(desk);
+        assertNull(desk.selectedDrawerPane());
+        var preview = view.view3dPane();
+        var settings = org.assemblyengine.studio.actions.SettingsDialog.createPanel(view);
+        var names = find(settings, JCheckBox.class, "view.workspace-labels");
+        var toolsOption = find(settings, JCheckBox.class, "view.preview-labels");
+        assertTrue(names.isSelected());
+        assertTrue(toolsOption.isSelected());
+        var site = find(view, JButton.class, "view.site");
+        var select =
+            find(
+                view.workspaceToolbar().previewTools(),
+                AbstractButton.class,
+                "extension-action-tools.select");
+        assertEquals("Select", select.getText());
+        assertEquals(SwingConstants.BOTTOM, select.getVerticalTextPosition());
+        names.doClick(0);
+        assertEquals("", site.getText());
+        assertEquals("Site", site.getAccessibleContext().getAccessibleName());
+        assertEquals("Select", select.getText());
+        toolsOption.doClick(0);
+        assertEquals("", select.getText());
+        paint(settings, "preferences-" + theme.id(), 800, 590);
+        paint(view, "icons-" + theme.id(), 960, 640);
+        names.doClick(0);
+        toolsOption.doClick(0);
+        assertEquals("Site", site.getText());
+        view.run("studio.explore");
+        assertEquals("explore", desk.selectedTaskPane());
+        var tools = find(view, Explore.class, null);
+        assertNotNull(tools);
+        String id = "extension.fixture.action.inspect";
+        view.siteActions().register(SiteActions.SiteAction.of(id, "Inspect terrain", () -> {}));
+        tools.refresh();
+        assertNotNull(find(tools, JButton.class, id));
+        view.siteActions().remove(id);
+        tools.refresh();
+        assertNull(find(tools, JButton.class, id));
+        preview.cutAbove(60);
+        paint(view, "explore-" + theme.id(), 1440, 900);
+        assertTrue(find(view, JButton.class, "camera.cut-clear").getWidth() > 0);
+        preview.cutAbove(null);
+        view.run("view.annotations");
+        assertNotNull(find(view, JButton.class, "studio.discuss-note"));
+        assertNotNull(view.unavailableReason("studio.discuss-note"));
+        view.run("view.plan");
+        assertNotNull(find(view, JButton.class, "studio.plan-history"));
+        view.run("studio.plan-history");
+        assertNotNull(find(view, JButton.class, "studio.plan-current"));
+        view.run("studio.plan-current");
+        view.run("view.site");
+        view.setSize(960, 640);
+        layout(view);
+        view.run("view.runs");
+        assertEquals("run", desk.selectedDrawerPane());
+        paint(view, "compact-" + theme.id(), 960, 640);
+        assertTrue(site.getWidth() >= site.getPreferredSize().width);
+        assertTrue(site.getHeight() >= site.getPreferredSize().height);
+        assertTrue(preview.getHeight() > 200);
+        view.run("studio.close-drawer");
+        assertEquals("site", desk.selectedTaskPane());
+        assertNull(desk.selectedDrawerPane());
+        assertSame(preview, view.view3dPane());
+        var older = new StoredInputs.Stored("a".repeat(64), "manifest", Instant.EPOCH);
+        var selected = new StoredInputs.Stored("b".repeat(64), "manifest", Instant.now());
+        var menu =
+            view.workspaceToolbar()
+                .snapshotMenu(List.of(older, selected), selected.digest(), entry -> {});
+        assertTrue(((JRadioButtonMenuItem) menu.getComponent(0)).isSelected());
+        assertEquals(1, ((JMenu) menu.getComponent(menu.getComponentCount() - 1)).getItemCount());
+      } finally {
+        view.dispose();
+      }
+    });
+  }
+
+  @Test
+  @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
+      named = "java.awt.headless",
+      matches = "false")
+  void idleAgent() throws Exception {
+    var count = new java.util.concurrent.atomic.AtomicInteger();
+    var ready =
+        new java.util.concurrent.FutureTask<>(() -> {
+          var owner = open(Theme.DARK);
+          var original = RepaintManager.currentManager(owner);
+          RepaintManager.setCurrentManager(
+              new RepaintManager() {
+                @Override
+                public void addInvalidComponent(JComponent child) {
+                  if (child instanceof org.assemblyengine.studio.ui.MarkdownPane
+                      && child.isShowing()) count.incrementAndGet();
+                  super.addInvalidComponent(child);
+                }
+              });
+          var window = new JFrame("Assembly Studio layout check");
+          window.setContentPane(owner);
+          window.setSize(1440, 900);
+          window.setVisible(true);
+          owner.run("view.annotations");
+          var notes = (AnnotationsPanel) owner.extensionPanes().find("annotations").component();
+          var entries = notes.refresh();
+          entries.thenAccept(items ->
+              SwingUtilities.invokeLater(() -> {
+                notes.select(items.getFirst().id());
+                owner.run("studio.discuss-note");
+              }));
+          return (Runnable)
+              () -> {
+                try {
+                  assertEquals("agent", owner.dockHost().selectedTaskPane());
+                  assertNotNull(find(owner, org.assemblyengine.studio.ui.MarkdownPane.class, null));
+                } finally {
+                  window.dispose();
+                  owner.dispose();
+                  RepaintManager.setCurrentManager(original);
+                }
+              };
+        });
+    SwingUtilities.invokeAndWait(ready);
+    var close = ready.get();
+    try {
+      Thread.sleep(2500);
+      count.set(0);
+      Thread.sleep(1200);
+      assertTrue(count.get() < 20, "Idle reply layout requests " + count.get());
+    } finally {
+      SwingUtilities.invokeAndWait(close);
+    }
+  }
+
+  @Test
+  @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
+      named = "java.awt.headless",
+      matches = "false")
+  @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_FIXTURE", matches = ".+")
+  void editAndUndo(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
+    Path fixture = Path.of(System.getenv("STUDIO_NEXT_FIXTURE"));
+    Path site = directory.toRealPath();
+    var registry = StoredInputs.list(fixture).newestRegistry().orElseThrow().digest();
+    Files.createDirectories(site.resolve(".ae/registry"));
+    for (var file : List.of("site.ae", "platform_east.ae", ".ae/registry/" + registry + ".json"))
+      Files.copy(fixture.resolve(file), site.resolve(file));
+    var original = Files.readString(site.resolve("platform_east.ae"));
+    String element = "platform_east_leg_nw";
+    var model = DemoSite.openLocal(site);
+    var session = (LanguageServerSession) model.lsp();
+    var open =
+        new java.util.concurrent.FutureTask<>(() -> {
+          StudioTheme.install(Theme.DARK);
+          var previous = WorkspaceView.hostFactory;
+          StudioDesk.install();
+          try {
+            var frame = new JFrame("Assembly Studio block edit");
+            frame.setContentPane(new WorkspaceView(model));
+            frame.setSize(1440, 900);
+            frame.setVisible(true);
+            return frame;
+          } finally {
+            WorkspaceView.hostFactory = previous;
+          }
+        });
+    SwingUtilities.invokeAndWait(open);
+    var frame = open.get();
+    var owner = (WorkspaceView) frame.getContentPane();
+    try {
+      await("site loaded", () -> !owner.loading());
+      session.connect(
+          List.of(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae").toString(), "serve"), site);
+      await(
+          "engine knows the leg",
+          () -> session.elements().stream().anyMatch(item -> item.name().equals(element)));
+      session.setContext(Change.KEEP, Change.select(registry)).get(12, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> {
+        owner.reveal(element);
+        owner.dockHost().focusPane("inspector");
+      });
+      await(
+          "editable block",
+          () ->
+              owner.blockListFile() != null
+                  && owner.unavailableReason("studio.choose-block") == null);
+      captureInspector(owner, "before");
+      SwingUtilities.invokeAndWait(() -> {
+        find(owner.elementInspector(), JTextField.class, "field-block")
+            .setText("minecraft:gold_block");
+        owner.reveal("platform_east_leg_ne");
+      });
+      await(
+          "other support has its own block",
+          () ->
+              "platform_east_leg_ne".equals(owner.elementInspector().shownElement())
+                  && blockIs(owner, "minecraft:stone"));
+      SwingUtilities.invokeAndWait(() -> owner.reveal(element));
+      await("return to the uncommitted block", () -> blockIs(owner, "minecraft:gold_block"));
+      SwingUtilities.invokeAndWait(() -> {
+        var field = find(owner.elementInspector(), JTextField.class, "field-block");
+        var key = field.getInputMap().get(KeyStroke.getKeyStroke("ESCAPE"));
+        field
+            .getActionMap()
+            .get(key)
+            .actionPerformed(new java.awt.event.ActionEvent(field, 0, "revert"));
+        assertEquals("minecraft:stone", field.getText());
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(original, owner.editorPanel().currentText());
+        find(owner, JButton.class, "studio.choose-block").doClick(0);
+      });
+      await(
+          "picker",
+          () -> {
+            for (var window : frame.getOwnedWindows()) {
+              if (!window.isShowing()) continue;
+              QuickPicker<?> picker = find(window, QuickPicker.class, null);
+              if (picker == null) continue;
+              picker.search().setText("glass");
+              assertEquals("minecraft:glass", picker.rows().getFirst());
+              picker.chooseSelected();
+              return true;
+            }
+            return false;
+          });
+      int start = original.indexOf("minecraft:stone", original.indexOf(element));
+      String changed =
+          original.substring(0, start)
+              + original.substring(start).replaceFirst("minecraft:stone", "minecraft:glass");
+      await("glass in source", () -> changed.equals(owner.editorPanel().currentText()));
+      await("glass in inspector", () -> blockIs(owner, "minecraft:glass"));
+      captureInspector(owner, "glass");
+      await("undo available", () -> owner.unavailableReason("edit.undo-workspace-edit") == null);
+      SwingUtilities.invokeAndWait(() -> owner.run("edit.undo-workspace-edit"));
+      await(
+          "original source and inspector",
+          () ->
+              original.equals(owner.editorPanel().currentText())
+                  && blockIs(owner, "minecraft:stone"));
+      SwingUtilities.invokeAndWait(() -> {
+        var lower = find(owner.elementInspector(), JTextField.class, "Box Min Y");
+        assertEquals("66", lower.getText());
+        lower.setText("65");
+        lower.postActionEvent();
+      });
+      await(
+          "longer leg",
+          () ->
+              owner.editorPanel().currentText().contains("min = [34, 65, 99]")
+                  && dimension(owner.elementInspector(), "1×5×1"));
+      captureInspector(owner, "lower");
+      SwingUtilities.invokeAndWait(() -> {
+        var field = find(owner.elementInspector(), JTextField.class, "Box Min Y");
+        assertTrue(owner.designUndoAt(field), "A committed number should undo the design edit");
+        var key = org.assemblyengine.studio.actions.Actions.get("edit.undo").keyStroke();
+        var binding = field.getInputMap().get(key);
+        assertNotNull(binding);
+        var action = field.getActionMap().get(binding);
+        assertNotNull(action);
+        action.actionPerformed(
+            new java.awt.event.ActionEvent(
+                field, java.awt.event.ActionEvent.ACTION_PERFORMED, binding.toString()));
+      });
+      await(
+          "original leg",
+          () ->
+              original.equals(owner.editorPanel().currentText())
+                  && dimension(owner.elementInspector(), "1×4×1"));
+      SwingUtilities.invokeAndWait(
+          () -> find(owner.elementInspector(), JButton.class, "addSetting").doClick(0));
+      await(
+          "adoption in design",
+          () ->
+              owner.editorPanel().currentText().contains("adopt = in_place")
+                  && owner.unavailableReason("edit.undo-workspace-edit") == null);
+      SwingUtilities.invokeAndWait(() -> owner.run("edit.undo-workspace-edit"));
+      await(
+          "adoption undone",
+          () ->
+              original.equals(owner.editorPanel().currentText())
+                  && find(owner.elementInspector(), JButton.class, "addSetting") != null
+                  && blockIs(owner, "minecraft:stone"));
+      captureInspector(owner, "restored");
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        frame.dispose();
+        owner.dispose();
+      });
+    }
+  }
+
+  private static boolean blockIs(WorkspaceView owner, String id) {
+    var field = find(owner.elementInspector(), JTextField.class, "field-block");
+    return field != null && field.isShowing() && field.isEnabled() && field.getText().equals(id);
+  }
+
+  private static boolean dimension(Container parent, String size) {
+    if (parent instanceof JLabel label && label.getText() != null && label.getText().contains(size))
+      return true;
+    for (var child : parent.getComponents())
+      if (child.isVisible() && child instanceof Container nested && dimension(nested, size))
+        return true;
+    return false;
+  }
+
+  private static void captureInspector(WorkspaceView owner, String step) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var panel = owner.elementInspector();
+      paint(panel, "live-" + step, panel.getWidth(), panel.getHeight());
+    });
+  }
+
+  private static void await(String state, java.util.function.BooleanSupplier condition)
+      throws Exception {
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+    do {
+      var check = new java.util.concurrent.FutureTask<>(condition::getAsBoolean);
+      SwingUtilities.invokeAndWait(check);
+      if (check.get()) return;
+      Thread.sleep(50);
+    } while (System.nanoTime() < end);
+    fail("Timed out waiting for " + state);
+  }
+
+  @Test
+  void testExtension(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
+    verifyTools(Path.of("fixtures/test-extension/site"), "fixture.test", directory);
+  }
+
+  @Test
+  @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
+  void terrainTools(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
+    verifyTools(Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS")), "earthworks", directory);
+  }
+
+  private static void verifyTools(Path fixture, String component, Path directory) throws Exception {
+    var site = directory.toRealPath().resolve("site");
+    try (var files = Files.walk(fixture)) {
+      for (var file : files.toList()) {
+        var target = site.resolve(fixture.relativize(file));
+        if (Files.isDirectory(file)) Files.createDirectories(target);
+        else Files.copy(file, target);
+      }
+    }
+    var settings = directory.resolve("state");
+    var preferences = new StudioPreferences(settings.resolve("preferences.properties"));
+    boolean live = component.equals("earthworks") && System.getenv("AE_TEST_RUNTIME") != null;
+    if (live)
+      preferences.setEnginePath(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae").toAbsolutePath());
+    preferences.setSiteTrust(site, live);
+    var components = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
+    var digest = (String) components.get(component);
+    assertTrue(digest.matches("sha256:[0-9a-f]{64}"));
+    Files.createDirectories(settings.resolve("extension-consent"));
+    Files.writeString(
+        settings.resolve("extension-consent/" + digest.substring(7) + ".decision"), "allowed\n");
+    var model = DemoSite.openLocal(site);
+    var create =
+        new java.util.concurrent.FutureTask<>(() -> {
+          StudioTheme.install(Theme.DARK);
+          var previous = WorkspaceView.hostFactory;
+          StudioDesk.install();
+          try {
+            return new WorkspaceView(
+                model, path -> {}, StudioTheme::switchTo, () -> {}, preferences);
+          } finally {
+            WorkspaceView.hostFactory = previous;
+          }
+        });
+    SwingUtilities.invokeAndWait(create);
+    var owner = create.get();
+    try {
+      var started =
+          new java.util.concurrent.FutureTask<>(() -> {
+            owner.run("studio.explore");
+            return owner.extensionSession().ready();
+          });
+      SwingUtilities.invokeAndWait(started);
+      started.get().get(10, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(1, owner.extensionSession().loadedModules().size());
+        var explore = find(owner, Explore.class, null);
+        assertNotNull(explore);
+        var filter = find(explore, JTextField.class, null);
+        filter.setText("textures");
+        assertNotNull(find(explore, JButton.class, WorkspaceTextures.BUILD));
+        assertNotNull(find(explore, JButton.class, "scene.choose-assets"));
+        filter.setText("");
+        var registered =
+            owner.siteActions().actions().stream()
+                .map(action -> action.id())
+                .filter(id -> id.startsWith("extension." + component + "."))
+                .toList();
+        assertFalse(registered.isEmpty());
+        for (var id : registered) assertNotNull(find(explore, JButton.class, id), id);
+        if (component.equals("earthworks")) {
+          var search = find(explore, JTextField.class, null);
+          search.setText("earthworks");
+          String solve =
+              registered.stream().filter(id -> id.endsWith(".solve")).findFirst().orElseThrow();
+          assertEquals(
+              owner.unavailableReason(solve),
+              find(explore, JTextArea.class, solve + ".reason").getText());
+          paint(explore, "terrain-dark", 320, 810);
+        }
+      });
+      if (live) {
+        var engine = Path.of(System.getenv("AE_TEST_RUNTIME"), "ae");
+        var session = (LanguageServerSession) model.lsp();
+        await("workspace loaded", () -> !owner.loading());
+        await(
+            "Earthworks design bound",
+            () -> {
+              assertFalse(
+                  session.diagnostics().toString().contains("unsupported_api"),
+                  () -> engine + " cannot load this fixture: " + session.diagnostics());
+              return session.elements().stream()
+                  .anyMatch(item -> item.name().equals("grade") && item.kind().equals("earthwork"));
+            });
+        SwingUtilities.invokeAndWait(() -> owner.reveal("grade"));
+        await(
+            "Earthworks tools ready",
+            () -> {
+              var explore = find(owner, Explore.class, null);
+              return find(explore, JButton.class, "extension.earthworks.action.solve").isEnabled()
+                  && find(explore, JButton.class, "extension.earthworks.action.pad").isEnabled();
+            });
+        exerciseTerrain(owner);
+        preferences.flushWrites().get(5, TimeUnit.SECONDS);
+        var saved = new StudioPreferences(settings.resolve("preferences.properties"));
+        assertTrue(saved.sidebarLabels().workspace());
+        assertFalse(saved.sidebarLabels().preview());
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        owner.dispose();
+        assertTrue(owner.extensionSession().loadedModules().isEmpty());
+        assertFalse(
+            owner.siteActions().actions().stream()
+                .anyMatch(action -> action.id().startsWith("extension." + component + ".")));
+      });
+      // Disposal schedules the last site-state write. Finish it before JUnit removes the site.
+      preferences.flushWrites().get(5, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
+  @EnabledIfEnvironmentVariable(named = "AE_TEST_RUNTIME", matches = ".+")
+  void firstView(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
+    var site = Files.createDirectory(directory.resolve("example")).toRealPath();
+    Files.writeString(
+        site.resolve("site.ae"),
+        """
+        site example {
+          language = 1
+          dimension = "minecraft:overworld"
+          bounds = { min = [-16, -64, -16] max = [-1, 319, -1] }
+        }
+        """);
+    var region = new SiteState.Region("minecraft:overworld", -1, -1, 1, 1);
+    var starter =
+        StarterExample.create(site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
+    var preferences = new StudioPreferences(directory.resolve("settings/preferences.properties"));
+    preferences.setEnginePath(Path.of(System.getenv("AE_TEST_RUNTIME"), "ae").toAbsolutePath());
+    preferences.setSiteTrust(site, true);
+    var state = starter.firstView(SiteState.empty().withRegion(region));
+    SiteStateStore.open(preferences.siteStatesDirectory(), site)
+        .queueSave(state)
+        .get(5, TimeUnit.SECONDS);
+    var model = DemoSite.openLocal(site);
+    var create =
+        new java.util.concurrent.FutureTask<>(() -> {
+          StudioTheme.install(Theme.LIGHT);
+          var previous = WorkspaceView.hostFactory;
+          StudioDesk.install();
+          try {
+            return new WorkspaceView(
+                model, path -> {}, StudioTheme::switchTo, () -> {}, preferences);
+          } finally {
+            WorkspaceView.hostFactory = previous;
+          }
+        });
+    SwingUtilities.invokeAndWait(create);
+    var owner = create.get();
+    try {
+      await(
+          "post source",
+          () ->
+              Path.of("plots/post.ae").equals(owner.editorPanel().currentFile())
+                  && owner.editorPanel().currentText().contains("cells post"));
+      await("post selected", () -> "post".equals(owner.elementInspector().shownElement()));
+      SwingUtilities.invokeAndWait(() -> {
+        var eye = owner.view3dPane().camera();
+        assertEquals(-1.5, eye.x());
+        assertEquals(79.5, eye.y());
+        assertEquals(-1.5, eye.z());
+        assertEquals(state.view().camera().distance(), eye.distance(), 0.0001);
+        assertEquals(2, owner.editorPanel().places().open().size());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(owner::dispose);
+      preferences.flushWrites().get(5, TimeUnit.SECONDS);
+    }
+  }
+
+  @Test
+  void preferenceDefaults(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
+    var prefs = new StudioPreferences(directory.resolve("preferences.properties"));
+    assertTrue(prefs.sidebarLabels().workspace());
+    assertTrue(prefs.sidebarLabels().preview());
+  }
+
+  private static void exerciseTerrain(WorkspaceView owner) throws Exception {
+    String area = "extension.earthworks.action.grade-area";
+    SwingUtilities.invokeAndWait(() -> {
+      owner.dockHost().focusPane("inspector");
+    });
+    await(
+        "Planting menu",
+        () -> find(owner.elementInspector(), JComboBox.class, "field-replant") != null);
+    SwingUtilities.invokeAndWait(() -> {
+      var inspector = owner.elementInspector();
+      for (var theme : Theme.values()) {
+        StudioTheme.switchTo(theme);
+        SwingUtilities.updateComponentTreeUI(owner);
+        paint(inspector, "planting-" + theme.id(), 300, 1150);
+        var combo = find(inspector, JComboBox.class, "field-replant");
+        var segments =
+            find(inspector, org.assemblyengine.studio.ui.kit.SegmentedChoice.class, null);
+        assertNotNull(segments);
+        assertTrue(
+            combo.getHeight() >= StudioTheme.px("control-height"),
+            "Combo height " + combo.getHeight());
+        assertTrue(
+            segments.focusTarget().getHeight() >= StudioTheme.px("control-height-compact"),
+            "Segment height " + segments.focusTarget().getHeight());
+      }
+      StudioTheme.switchTo(Theme.DARK);
+      SwingUtilities.updateComponentTreeUI(owner);
+      owner.dockHost().focusPane("explore");
+      paint(owner, "earthworks-tools", 1440, 900);
+      var explore = find(owner, Explore.class, null);
+      var description = find(explore, JTextArea.class, area + ".description");
+      description.dispatchEvent(
+          new java.awt.event.MouseEvent(
+              description,
+              java.awt.event.MouseEvent.MOUSE_CLICKED,
+              1,
+              0,
+              1,
+              1,
+              1,
+              false,
+              java.awt.event.MouseEvent.BUTTON1));
+    });
+    await(
+        "Explore drawing step",
+        () -> {
+          var guide = find(owner, JTextArea.class, "drawingGuide");
+          return guide != null && guide.getText().contains("First corner");
+        });
+    SwingUtilities.invokeAndWait(() -> {
+      var explore = find(owner, Explore.class, null);
+      assertTrue(find(explore, JButton.class, area).isSelected());
+      paint(owner, "earthworks-drawing", 1440, 900);
+      find(explore, JButton.class, "tools.cancel").doClick(0);
+    });
+    await("drawing cancelled", () -> find(owner, JTextArea.class, "drawingGuide") == null);
+    SwingUtilities.invokeAndWait(() -> owner.run("view.preview-labels"));
+  }
+
+  @Test
+  void catalogRejectsMissingOrUnverifiedInputs(@org.junit.jupiter.api.io.TempDir Path folder)
+      throws Exception {
+    var file = folder.resolve("0".repeat(64) + ".json");
+    assertThrows(IOException.class, () -> BlockCatalog.load(file));
+    Files.writeString(file, "{}");
+    assertThrows(IOException.class, () -> BlockCatalog.load(file));
+    assertEquals("Smooth stone", CellEditor.name("minecraft:smooth_stone"));
+  }
+
+  @Test
+  void noteFollowsTheChosenPositionAndCannotBeRetargeted() throws Exception {
+    var create = new java.util.concurrent.FutureTask<>(() -> open(Theme.DARK));
+    SwingUtilities.invokeAndWait(create);
+    var owner = create.get();
+    try {
+      var notes = (AnnotationsPanel) owner.extensionPanes().find("annotations").component();
+      var loaded = new java.util.concurrent.FutureTask<>(notes::refresh);
+      SwingUtilities.invokeAndWait(loaded);
+      var entries = loaded.get().get(5, TimeUnit.SECONDS);
+      assertTrue(entries.size() > 1);
+      SwingUtilities.invokeAndWait(() -> {
+        owner.run("view.annotations");
+        notes.select(entries.getFirst().id());
+        assertNull(owner.unavailableReason("studio.discuss-note"));
+        owner.run("studio.discuss-note");
+        assertEquals("agent", owner.dockHost().selectedTaskPane());
+        var handoff = find(owner, NoteHandoff.class, null);
+        assertNotNull(handoff);
+        paint(handoff, "note-dark", 300, 210);
+        assertEquals(
+            AnnotationsPanel.copyText(entries.getFirst()),
+            find(handoff, JTextArea.class, "noteSummary").getText());
+        assertNotNull(owner.unavailableReason("studio.attach-note"));
+        notes.select(entries.get(1).id());
+        assertTrue(owner.unavailableReason("studio.attach-note").contains("changed"));
+        owner.run("studio.dismiss-note");
+        assertFalse(handoff.isVisible());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(owner::dispose);
+    }
+  }
+
+  @Test
+  @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_FIXTURE", matches = ".+")
+  void realCellsAndRegistry() throws Exception {
+    Path site = Path.of(System.getenv("STUDIO_NEXT_FIXTURE"));
+    Path ae = Path.of(System.getenv("AE_TEST_RUNTIME"), "ae");
+    var selected = StoredInputs.list(site).newestRegistry().orElseThrow();
+    var blocks = BlockCatalog.load(site.resolve(".ae/registry/" + selected.digest() + ".json"));
+    assertTrue(blocks.containsAll(List.of("minecraft:stone", "minecraft:glass")));
+    var icons = new java.util.HashMap<String, Icon>();
+    String archive = System.getenv("STUDIO_NEXT_TEXTURES");
+    if (archive != null) {
+      try (var textures = new org.assemblyengine.studio.view3d.BlockSwatches(Path.of(archive))) {
+        for (var block : blocks)
+          if (block.contains("glass")) {
+            var image = textures.image(block, StudioTheme.px("icon-md"));
+            if (image != null) icons.put(block, new ImageIcon(image));
+          }
+      }
+      assertTrue(icons.containsKey("minecraft:glass"));
+    }
+    try (var server = new LiveLanguageServer(List.of(ae.toString(), "serve"), site)) {
+      server.openDocument(
+          Path.of("platform_east.ae"), Files.readString(site.resolve("platform_east.ae")));
+      long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(35);
+      while (!server
+          .status()
+          .map(status -> "passed".equals(status.checks().get("source")))
+          .orElse(false)) {
+        assertTrue(System.nanoTime() < end, () -> server.status().toString());
+        Thread.sleep(25);
+      }
+      var client = new WorkspaceClient(ServeChannel.over(server));
+      var reply =
+          client
+              .members("platform_east.ae", new WorkspaceEdit.Position(5, 0))
+              .get(15, TimeUnit.SECONDS);
+      for (var theme : Theme.values())
+        SwingUtilities.invokeAndWait(() -> testInspector(theme, reply, blocks, icons));
+    }
+  }
+
+  private static void testInspector(
+      Theme theme,
+      WorkspaceClient.Members reply,
+      List<String> blocks,
+      java.util.Map<String, Icon> icons) {
+    var view = open(theme);
+    var active = new AtomicReference<MemberForm>();
+    var edit = new AtomicReference<String>();
+    try {
+      var form =
+          MemberForm.elementSettings(
+              reply.members(),
+              List.of(),
+              null,
+              (member, value, valid, done) -> {
+                assertTrue(valid.getAsBoolean());
+                edit.set(member + "=" + value.orElseThrow().toJson());
+                done.accept(MemberForm.Submission.APPLIED);
+              },
+              id -> active.get().runAction(id),
+              MemberPresentation.from(reply),
+              null,
+              null,
+              control -> {},
+              fresh -> fresh.cellControls(view.elementInspector().cellControls),
+              null);
+      active.set(form);
+      paint(form, "cells-" + theme.id(), 300, 380);
+      var block = find(form, JTextField.class, "field-block");
+      assertNotNull(find(form, JButton.class, "studio.choose-block"));
+      assertEquals("minecraft:stone", block.getText());
+      var editor = (CellEditor) view.elementInspector().cellControls;
+      var stale = editor.picker(blocks, block, () -> false, icons);
+      stale.search().setText("Smooth stone");
+      stale.chooseSelected();
+      assertNull(edit.get());
+      var picker = editor.picker(blocks, block, () -> true, icons);
+      picker.search().setText("glass");
+      assertEquals("minecraft:glass", picker.rows().getFirst());
+      paint(
+          picker,
+          "picker-" + theme.id(),
+          picker.getPreferredSize().width,
+          picker.getPreferredSize().height);
+      picker.chooseSelected();
+      assertEquals("block=minecraft:glass", edit.get());
+      var adoption = find(form, JButton.class, "addSetting");
+      assertEquals("Adopt matching blocks", adoption.getText());
+      adoption.doClick(0);
+      assertEquals("adopt=in_place", edit.get());
+      paint(form, "adopted-" + theme.id(), 300, 380);
+    } finally {
+      if (active.get() != null) active.get().dispose();
+      view.dispose();
+    }
+  }
+}

@@ -1,0 +1,964 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Insets;
+import java.awt.RenderingHints;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.TreeSet;
+import java.util.function.Consumer;
+import javax.swing.AbstractButton;
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.ButtonGroup;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JMenuItem;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.SwingConstants;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.api.Contributions.SolveStatus;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Dates;
+import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+
+/// Site and snapshot choices stay on the left; only actionable next steps appear on the right.
+final class WorkspaceToolbar extends StudioPanel {
+  private static final String CANCEL_SOLVE = "solve.cancel";
+  // Selects and solves the element last selected, while none is.
+  private static final String LAST_SOLVE = "solve.last-element";
+  private static final javax.swing.KeyStroke ESCAPE =
+      javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0);
+  private final ToolRail extensionArea = new ToolRail();
+  private final javax.swing.AbstractButton select = Buttons.quietToggle("");
+  private final JButton solve = Buttons.quiet("", Buttons.Height.COMPACT);
+  private final JButton solveMenu = Buttons.quiet("", Buttons.Height.COMPACT);
+  private final javax.swing.JLabel solveStanding = new javax.swing.JLabel();
+  private final JPanel runWidget =
+      new StudioPanel(new java.awt.BorderLayout()) {
+        @Override
+        public Dimension getMaximumSize() {
+          return getPreferredSize();
+        }
+      };
+  private SolveStatus solveStatus;
+  private String solveBlocked;
+  private boolean solveWaiting;
+  private String solveTarget;
+  private final javax.swing.JLabel solveWait =
+      Ui.small(EditorPanel.SOLVE_ADMISSION_WAIT, "text-secondary");
+  private final java.util.Map<ExtensionCommand, ToolEntry> extensionButtons =
+      new java.util.LinkedHashMap<>();
+  private final ButtonGroup extensionTools = new ButtonGroup();
+  private Runnable drawingToolsChanged = () -> {};
+  private boolean drawingTools;
+  private ToolEntry selectEntry;
+  private final ActionContext context;
+  private final JButton siteButton;
+  private final JButton snapshot = Buttons.quiet("");
+  private String shownSelector;
+  private StoredInputs.Stored shownSnapshot;
+  private boolean shownLoading;
+  private final java.util.Map<String, JButton> steps = new java.util.LinkedHashMap<>();
+  private final Mode mode;
+  private List<ExtensionGroup> extensionGroups = List.of();
+
+  record ExtensionCommand(
+      String id,
+      String title,
+      String description,
+      String icon,
+      String shortcut,
+      java.util.function.BooleanSupplier active) {}
+
+  record ExtensionGroup(String componentId, String title, List<ExtensionCommand> commands) {
+    ExtensionGroup {
+      commands = List.copyOf(commands);
+    }
+  }
+
+  enum Mode {
+    RECORDED_DEMO,
+    LOCAL
+  }
+
+  /// @param siteName the name shown on the site button
+  /// @param mode identifies recorded demo data without implying real engine state
+  /// @param context supplies action availability and command previews
+  WorkspaceToolbar(String siteName, Mode mode, ActionContext context) {
+    this.context = context;
+    this.mode = mode;
+    var siteLabel =
+        siteName.codePointCount(0, siteName.length()) <= 24
+            ? siteName
+            : siteName.substring(0, siteName.offsetByCodePoints(0, 23)) + "…";
+    setLayout(new BoxLayout(this, BoxLayout.X_AXIS));
+    StudioTheme.bg(this, "surface-base");
+    setBorder(
+        Ui.pad(
+            StudioTheme.px("space-8"),
+            StudioTheme.px("space-12"),
+            StudioTheme.px("space-8"),
+            StudioTheme.px("space-12")));
+
+    siteButton = Buttons.quiet(siteLabel);
+    siteButton.setIcon(Icons.get("folder", StudioTheme.px("icon-sm"), "text-secondary"));
+    siteButton.setFocusable(true);
+    StudioTheme.fg(siteButton, "text-secondary");
+    siteButton.setName("workspaceSite");
+    siteButton.setToolTipText(siteName);
+    siteButton.getAccessibleContext().setAccessibleName("Sites: " + siteName);
+    bind(siteButton, "file.choose-recent-site");
+    add(siteButton);
+    snapshot.setName("workspaceSnapshot");
+    snapshot.setIcon(Icons.get("snapshot"));
+    bind(snapshot, "site.snapshots");
+    snapshot.setVisible(false);
+    add(snapshot);
+    add(Box.createHorizontalStrut(StudioTheme.px("space-4")));
+    extensionArea.getAccessibleContext().setAccessibleName("Preview tools");
+    extensionArea.setToolTipText("Preview tools");
+    selectEntry = toolEntry(select, "tools.select", "Select", "cursor", "Esc");
+    extensionTools.add(select);
+    select.setToolTipText("Select (Esc)");
+    select.setSelected(true);
+    extensionArea.add(selectEntry);
+    solve.setName("workspaceSolve");
+    solve.setIcon(Icons.get("solve"));
+    solve.setFocusable(true);
+    solve.setLayout(new java.awt.BorderLayout());
+    solve.setHorizontalAlignment(javax.swing.SwingConstants.LEADING);
+    solveStanding.setIcon(
+        new javax.swing.Icon() {
+          @Override
+          public int getIconWidth() {
+            return StudioTheme.px("space-8");
+          }
+
+          @Override
+          public int getIconHeight() {
+            return getIconWidth();
+          }
+
+          @Override
+          public void paintIcon(
+              java.awt.Component component, java.awt.Graphics graphics, int x, int y) {
+            if (solveStatus == null) return;
+            String token =
+                switch (solveStatus.state()) {
+                  case SOLVED -> "success-text";
+                  case NEEDS_SOLVE -> "warning-text";
+                  case SOLVING -> "accent-text";
+                  case STOPPED, FAILED -> "danger-text";
+                  case UNAVAILABLE -> "text-secondary";
+                };
+            graphics.setColor(StudioTheme.color(token));
+            graphics.fillOval(x, y, getIconWidth(), getIconHeight());
+          }
+        });
+    solveStanding.setVerticalAlignment(javax.swing.SwingConstants.CENTER);
+    solveStanding.setBorder(Ui.pad(0, StudioTheme.px("space-6"), 0, 0));
+    solve.add(solveStanding, java.awt.BorderLayout.LINE_END);
+    // The button runs what it shows: the element's solve, or Cancel solve while one waits.
+    solve.addActionListener(event -> {
+      if (solve.getClientProperty("studio.actionId") instanceof String id)
+        MenuBars.dispatch(context, id);
+    });
+    solveMenu.setFocusable(true);
+    solveMenu.setIcon(Icons.get("chevron-down"));
+    solveMenu.getAccessibleContext().setAccessibleName("Solve options");
+    bind(solveMenu, "solve.options");
+    runWidget.setOpaque(false);
+    int stroke = StudioTheme.px("stroke-hairline");
+    runWidget.setBorder(Ui.line(stroke, stroke, stroke, stroke));
+    var split = new StudioPanel(new java.awt.BorderLayout());
+    split.setOpaque(false);
+    split.setBorder(Ui.line(0, stroke, 0, 0));
+    split.add(solveMenu, java.awt.BorderLayout.CENTER);
+    solveWait.setName("workspaceSolveWait");
+    solveWait.setBorder(Ui.pad(0, StudioTheme.px("space-8"), 0, StudioTheme.px("space-8")));
+    solveWait.setVisible(false);
+    runWidget.add(solveWait, java.awt.BorderLayout.LINE_START);
+    runWidget.add(solve, java.awt.BorderLayout.CENTER);
+    runWidget.add(split, java.awt.BorderLayout.LINE_END);
+    runWidget
+        .getActionMap()
+        .put(
+            CANCEL_SOLVE,
+            new javax.swing.AbstractAction() {
+              @Override
+              public void actionPerformed(java.awt.event.ActionEvent event) {
+                MenuBars.dispatch(context, CANCEL_SOLVE);
+              }
+            });
+    runWidget.setVisible(false);
+    // Solve is disabled the moment a solve starts; a click on it never sends focus down the
+    // toolbar.
+    FocusReturn.install(runWidget);
+    add(runWidget);
+    add(Box.createHorizontalGlue());
+    step(CommandFlow.NEW_DESIGN, "workspaceNewDesign", true);
+    step(CommandFlow.FETCH, "workspaceFetchWorld", true);
+    step(CommandFlow.PLAN, "workspacePlanAgain", true);
+    step(CommandFlow.RENDER, "workspaceRender", false);
+    step(CommandFlow.APPLY, "workspaceApply", true);
+    add(Box.createHorizontalStrut(StudioTheme.px("space-8")));
+    icon("search", "app.palette");
+    icon("settings", "app.settings");
+    refreshAvailability();
+    context.onAvailabilityChanged(this::refreshAvailability);
+  }
+
+  private void bind(JButton button, String id) {
+    button.putClientProperty("studio.actionId", id);
+    button.addActionListener(e -> context.run(id));
+  }
+
+  private void icon(String icon, String id) {
+    var button = Buttons.quiet(Icons.get(icon), Actions.get(id).name());
+    button.setFocusable(true);
+    button.setToolTipText(tooltip(id));
+    bind(button, id);
+    add(button);
+  }
+
+  private static String tooltip(String id) {
+    var action = Actions.get(id);
+    return action.name() + (action.keyText().isBlank() ? "" : " (" + action.keyText() + ")");
+  }
+
+  private void step(String id, String name, boolean primary) {
+    String label = id.equals(CommandFlow.APPLY) ? "Apply…" : Actions.get(id).name();
+    var button = primary ? Buttons.primary(label) : Buttons.secondary(label);
+    if (id.equals(CommandFlow.FETCH) || id.equals(CommandFlow.PLAN))
+      button.setIcon(
+          Icons.get(
+              id.equals(CommandFlow.FETCH) ? "snapshot" : "plan",
+              StudioTheme.px("icon-sm"),
+              "on-accent"));
+    if (id.equals(CommandFlow.APPLY)) add(Box.createHorizontalStrut(StudioTheme.px("space-4")));
+    button.setName(name);
+    button.setToolTipText(tooltip(id));
+    button.putClientProperty("studio.actionId", id);
+    button.addActionListener(event -> context.runToolbarCommand(id));
+    steps.put(id, button);
+    add(button);
+  }
+
+  /// `loading` while the engine starts and no snapshot is known yet, which is not the same as none
+  /// being selected.
+  void snapshot(String selector, StoredInputs.Stored file, boolean hasSaved, boolean loading) {
+    boolean visible = selector != null || hasSaved;
+    if (visible == snapshot.isVisible()
+        && Objects.equals(selector, shownSelector)
+        && Objects.equals(file, shownSnapshot)
+        && loading == shownLoading) return;
+    shownSelector = selector;
+    shownSnapshot = file;
+    shownLoading = loading;
+    snapshot.setVisible(visible);
+    if (!visible) return;
+    if (selector == null && loading) {
+      snapshot.setText("World snapshot · Loading… ▾");
+      snapshot.setToolTipText(
+          "Studio is finding out which world snapshot the engine uses. It shows here when the engine has it.");
+    } else if (selector == null) {
+      snapshot.setText("No world snapshot selected ▾");
+      snapshot.setToolTipText("Choose a saved world snapshot");
+    } else if (file == null) {
+      snapshot.setText("World snapshot · " + CommandDefaults.shortId(selector) + " ▾");
+      snapshot.setToolTipText("The saved file for world snapshot " + selector + " is unavailable.");
+    } else {
+      String date =
+          file.modified() == null || java.time.Instant.EPOCH.equals(file.modified())
+              ? "file date unavailable"
+              // Every fetch of a day had the same label with the day alone.
+              : "file modified " + Dates.dayAndTime(file.modified());
+      snapshot.setText("World snapshot · " + date + " ▾");
+      snapshot.setToolTipText(ArtifactDate.fileTime(file.modified()) + " · " + selector);
+    }
+    snapshot.getAccessibleContext().setAccessibleDescription(snapshot.getToolTipText());
+  }
+
+  JPopupMenu siteMenu(List<Path> recents, Path current, Consumer<Path> open) {
+    var menu = new JPopupMenu();
+    for (Path path : recents) {
+      var row =
+          new javax.swing.JRadioButtonMenuItem(
+              path.getFileName() == null ? path.toString() : path.getFileName().toString(),
+              path.equals(current));
+      row.setToolTipText(path.toString());
+      row.addActionListener(e -> open.accept(path));
+      menu.add(row);
+    }
+    if (!recents.isEmpty()) menu.addSeparator();
+    menuItem(menu, "file.open-site");
+    menuItem(menu, "file.start-from-server");
+    return menu;
+  }
+
+  void showSites(List<Path> recents, Path current, Consumer<Path> open) {
+    siteMenu(recents, current, open).show(siteButton, 0, siteButton.getHeight());
+  }
+
+  void showSnapshots(
+      List<StoredInputs.Stored> files, String selector, Consumer<StoredInputs.Stored> use) {
+    snapshotMenu(files, selector, use).show(snapshot, 0, snapshot.getHeight());
+  }
+
+  private boolean groupSnapshots;
+
+  private java.util.function.Predicate<String> promoted = id -> true;
+
+  void focusCurrentDesign(java.util.function.Predicate<String> promoted) {
+    this.promoted = promoted;
+    groupSnapshots = true;
+    refreshAvailability();
+  }
+
+  JPopupMenu snapshotMenu(
+      List<StoredInputs.Stored> files, String selector, Consumer<StoredInputs.Stored> use) {
+    var menu = new JPopupMenu();
+    var reason = context.unavailableReason("engine.change-snapshot");
+    var selected = CommandFlowFacts.acceptedSnapshot(files, selector);
+    var history =
+        groupSnapshots && selected != null ? new javax.swing.JMenu("Other saved snapshots") : null;
+    var ids = new TreeSet<String>();
+    for (var file : files) ids.add(file.digest());
+    var group = new ButtonGroup();
+    for (var file : files) {
+      var item =
+          new javax.swing.JRadioButtonMenuItem(
+              ArtifactDate.fileTime(file.modified())
+                  + " · "
+                  + (file.kind().equals("manifest") ? "Whole site" : "Tile")
+                  + " · "
+                  + snapshotId(file.digest(), ids),
+              file.equals(selected));
+      var description = reason == null ? file.digest() : file.digest() + ". " + reason;
+      item.setToolTipText(description);
+      item.getAccessibleContext().setAccessibleDescription(description);
+      item.putClientProperty("studio.actionId", "engine.change-snapshot");
+      item.setEnabled(reason == null);
+      item.addActionListener(e -> use.accept(file));
+      group.add(item);
+      if (history != null && !file.equals(selected)) history.add(item);
+      else menu.add(item);
+    }
+    if (!files.isEmpty()) menu.addSeparator();
+    menuItem(menu, CommandFlow.FETCH);
+    if (selector != null) menuItem(menu, "site.snapshot-details");
+    if (history != null && history.getItemCount() > 0) menu.add(history);
+    return menu;
+  }
+
+  private static String snapshotId(String digest, TreeSet<String> ids) {
+    int length =
+        Math.max(
+            12,
+            1
+                + Math.max(
+                    commonPrefix(digest, ids.lower(digest)),
+                    commonPrefix(digest, ids.higher(digest))));
+    return digest.substring(0, Math.min(digest.length(), length));
+  }
+
+  private static int commonPrefix(String digest, String other) {
+    if (other == null) return 0;
+    int end = Math.min(digest.length(), other.length());
+    int i = 0;
+    while (i < end && digest.charAt(i) == other.charAt(i)) i++;
+    return i;
+  }
+
+  private void menuItem(JPopupMenu menu, String id) {
+    var item = new JMenuItem(Actions.get(id).name());
+    var reason = context.unavailableReason(id);
+    item.setEnabled(reason == null);
+    item.setToolTipText(reason);
+    item.addActionListener(e -> MenuBars.dispatch(context, id));
+    menu.add(item);
+  }
+
+  @Override
+  public Dimension getPreferredSize() {
+    var size = super.getPreferredSize();
+    size.height = StudioTheme.px("toolbar-height");
+    return size;
+  }
+
+  JPanel previewTools() {
+    return extensionArea;
+  }
+
+  void previewLabels(boolean show) {
+    extensionArea.below = show;
+    extensionArea.labeled = show;
+    for (var entry : extensionArea.entries) entry.mode(show);
+    extensionArea.invalidate();
+    extensionArea.revalidate();
+    extensionArea.repaint();
+  }
+
+  private ToolEntry toolEntry(
+      AbstractButton button, String id, String label, String icon, String shortcut) {
+    toolButton(button, id, label, icon);
+    return new ToolEntry(button, label, icon, shortcut);
+  }
+
+  private void toolButton(AbstractButton button, String id, String label, String icon) {
+    int size = StudioTheme.px("toolbar-button");
+    var bounds = new Dimension(size, size);
+    button.setMinimumSize(bounds);
+    button.setPreferredSize(bounds);
+    button.setMaximumSize(bounds);
+    button.putClientProperty("studio.toolIcon", icon);
+    button.setFocusable(true);
+    button.getAccessibleContext().setAccessibleName(label);
+    button.putClientProperty("studio.actionId", id);
+    button.setName("extension-action-" + id);
+    button.addActionListener(event -> {
+      if (extensionArea.below != null || context.unavailableReason(id) == null)
+        MenuBars.dispatch(context, id);
+      refreshExtensionAvailability();
+    });
+  }
+
+  void solveStatus(SolveStatus current) {
+    solveStatus(current, null, false, null);
+  }
+
+  void solveStatus(SolveStatus current, String blocked) {
+    solveStatus(current, blocked, false, null);
+  }
+
+  /// @param current the selected element's solve standing, or null when no element is selected
+  /// @param blocked why Solve cannot run, or null when it can; with no standing, a reason keeps the
+  ///   widget in its place, disabled, and no reason hides it
+  /// @param waiting whether a solve is held until the design check settles: the widget says so and
+  ///   offers Cancel solve, as Review does for an Accept that waits for the same check
+  /// @param target the element Solve selects and solves while none is selected, or null
+  void solveStatus(SolveStatus current, String blocked, boolean waiting, String target) {
+    solveBlocked = blocked;
+    solveStatus = current;
+    solveTarget = current == null ? target : null;
+    if (solveWaiting != waiting) {
+      solveWaiting = waiting;
+      solveWait.setVisible(waiting);
+      var keys = runWidget.getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+      if (waiting) keys.put(ESCAPE, CANCEL_SOLVE);
+      else keys.remove(ESCAPE);
+    }
+    runWidget.setVisible(current != null || blocked != null || waiting || solveTarget != null);
+    refreshSolve();
+  }
+
+  private void refreshSolve() {
+    var current = solveStatus;
+    if (current == null && solveBlocked == null && !solveWaiting && solveTarget == null) return;
+    String label =
+        solveWaiting
+            ? Actions.get(CANCEL_SOLVE).name()
+            : current != null
+                ? "Solve " + current.element()
+                : solveTarget != null ? "Solve " + solveTarget : "Solve";
+    if (!label.equals(solve.getText())) {
+      solve.setText(label);
+      int inset = StudioTheme.px("space-8");
+      int width =
+          3 * inset
+              + StudioTheme.px("space-6")
+              + solve.getIcon().getIconWidth()
+              + solve.getIconTextGap()
+              + solve.getFontMetrics(solve.getFont()).stringWidth(label);
+      solve.setPreferredSize(new Dimension(width, solve.getPreferredSize().height));
+      runWidget.revalidate();
+      revalidate();
+    }
+    solveStanding.repaint();
+    solveMenu.setEnabled(current != null);
+    if (solveWaiting) {
+      String reason = context.unavailableReason(CANCEL_SOLVE);
+      solve.putClientProperty("studio.actionId", CANCEL_SOLVE);
+      solve.setEnabled(reason == null);
+      solve.setToolTipText(EditorPanel.SOLVE_ADMISSION_WAIT);
+      solve
+          .getAccessibleContext()
+          .setAccessibleName(label + ". " + EditorPanel.SOLVE_ADMISSION_WAIT);
+      return;
+    }
+    if (current == null && solveTarget != null) {
+      String reason = context.unavailableReason(LAST_SOLVE);
+      String hint = reason != null ? reason : "Selects " + solveTarget + " and solves it.";
+      solve.putClientProperty("studio.actionId", LAST_SOLVE);
+      solve.setEnabled(reason == null);
+      solve.setToolTipText(hint);
+      solve.getAccessibleContext().setAccessibleName(label + ". " + hint);
+      solveMenu.setToolTipText(context.unavailableReason("solve.options"));
+      return;
+    }
+    if (current == null) {
+      solve.putClientProperty("studio.actionId", null);
+      solve.setEnabled(false);
+      solve.setToolTipText(solveBlocked);
+      solve.getAccessibleContext().setAccessibleName(label + ". " + solveBlocked);
+      solveMenu.setToolTipText(solveBlocked);
+      return;
+    }
+    var id = current.solveAction().orElse(null);
+    String reason = id == null ? null : context.unavailableReason(id);
+    solve.putClientProperty("studio.actionId", id);
+    solve.setEnabled(id != null && reason == null);
+    if (id == null && solveBlocked != null) {
+      solve.setToolTipText(solveBlocked);
+      solve.getAccessibleContext().setAccessibleName(solveBlocked);
+    } else {
+      solve.setToolTipText(
+          reason == null ? current.state().label() : current.state().label() + ". " + reason);
+      solve.getAccessibleContext().setAccessibleName(label + ". " + current.state().label());
+    }
+    solveMenu.setToolTipText("Solve options for " + current.element());
+  }
+
+  void showSolveMenu() {
+    var current = solveStatus;
+    if (current == null || !solveMenu.isShowing()) return;
+    var menu = new JPopupMenu();
+    solveMenuItem(
+        menu, current.detailAction().orElse(null), "Solve details", "No solve details yet.");
+    var undo = Actions.get("edit.undo-workspace-edit");
+    solveMenuItem(menu, undo.id(), context.actionName(undo), "Nothing to undo.");
+    if (menu.getComponentCount() != 0) menu.show(solveMenu, 0, solveMenu.getHeight());
+  }
+
+  private void solveMenuItem(JPopupMenu menu, String id, String label, String missing) {
+    var item = new JMenuItem(label);
+    item.putClientProperty("studio.actionId", id);
+    var reason = id == null ? missing : context.unavailableReason(id);
+    item.setEnabled(reason == null);
+    item.setToolTipText(reason);
+    item.addActionListener(event -> MenuBars.dispatch(context, id));
+    menu.add(item);
+  }
+
+  boolean hasSolveOptions() {
+    return solveStatus != null;
+  }
+
+  void refreshAvailability() {
+    var visible = mode == Mode.LOCAL ? context.toolbarCommands() : List.of();
+    boolean local = mode == Mode.LOCAL;
+    steps.forEach((id, button) -> {
+      // A step that waits for the engine keeps its place, disabled, and says what it waits for.
+      String waiting = local ? context.toolbarWaitReason(id) : null;
+      button.setVisible(
+          promoted.test(id)
+              && (waiting != null
+                  || visible.contains(id) && context.unavailableReason(id) == null));
+      button.setEnabled(waiting == null);
+      button.setToolTipText(waiting == null ? tooltip(id) : waiting);
+      button.getAccessibleContext().setAccessibleDescription(waiting);
+    });
+    refreshExtensionAvailability();
+    refreshSolve();
+  }
+
+  /// Extension tools keep their registered order, separate from the Studio tools.
+  List<ExtensionGroup> extensionGroups() {
+    return extensionGroups;
+  }
+
+  void extensionGroups(List<ExtensionGroup> groups) {
+    if (extensionGroups.equals(groups)) return;
+    extensionGroups = List.copyOf(groups);
+    extensionArea.removeAll();
+    extensionButtons.values().forEach(entry -> extensionTools.remove(entry.button));
+    extensionButtons.clear();
+    extensionTools.add(select);
+    extensionArea.add(selectEntry);
+    ExtensionCommand section = null;
+    var commands = new ArrayList<ExtensionCommand>();
+    for (var group : groups) {
+      for (var command : group.commands()) {
+        if (command.id().endsWith(".section")) section = command;
+        else commands.add(command);
+      }
+    }
+    drawingTools = !commands.isEmpty();
+    if (drawingTools) {
+      extensionArea.addSeparator();
+      commands.forEach(this::addTool);
+    }
+    if (section != null) {
+      extensionArea.addSeparator();
+      addTool(section);
+    }
+    refreshExtensionAvailability();
+    extensionArea.revalidate();
+    extensionArea.repaint();
+    drawingToolsChanged.run();
+  }
+
+  /// Whether the rail beside the preview offers a tool to draw with. Select is Studio's own and a
+  /// section command draws nothing; every other tool is an extension's, so a site with no extension
+  /// has nothing to draw with.
+  boolean hasDrawingTools() {
+    return drawingTools;
+  }
+
+  /// Runs when tools join or leave the rail, so a sentence that names them can be said again.
+  void onDrawingToolsChanged(Runnable listener) {
+    drawingToolsChanged = listener;
+  }
+
+  private void addTool(ExtensionCommand command) {
+    AbstractButton button = command.active() == null ? Buttons.quiet("") : Buttons.quietToggle("");
+    var entry =
+        toolEntry(button, command.id(), command.title(), command.icon(), command.shortcut());
+    extensionTools.add(button);
+    extensionButtons.put(command, entry);
+    extensionArea.add(entry);
+  }
+
+  void refreshExtensionAvailability() {
+    boolean drawingToolActive = false;
+    for (var item : extensionButtons.entrySet()) {
+      var command = item.getKey();
+      boolean active = command.active() != null && command.active().getAsBoolean();
+      drawingToolActive |= active;
+      item.getValue().state(context.unavailableReason(command.id()), active, command.description());
+    }
+    selectEntry.state(context.unavailableReason("tools.select"), !drawingToolActive, "");
+  }
+
+  private final class ToolRail extends StudioPanel {
+    private final List<ToolEntry> entries = new ArrayList<>();
+    private final List<RailSeparator> separators = new ArrayList<>();
+    private boolean labeled;
+    private Boolean below;
+
+    ToolRail() {
+      setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+      StudioTheme.bg(this, "surface-panel");
+      int stroke = StudioTheme.px("stroke-hairline");
+      setBorder(
+          BorderFactory.createCompoundBorder(
+              Ui.line(0, stroke, 0, 0),
+              Ui.pad(StudioTheme.px("space-6"), 0, StudioTheme.px("space-6"), 0)));
+    }
+
+    void add(ToolEntry entry) {
+      addGap();
+      entries.add(entry);
+      entry.mode(labeled);
+      super.add(entry);
+    }
+
+    void addSeparator() {
+      addGap();
+      var separator = new RailSeparator();
+      separators.add(separator);
+      super.add(separator);
+    }
+
+    private void addGap() {
+      if (getComponentCount() > 0)
+        super.add(Box.createRigidArea(new Dimension(0, StudioTheme.px("space-4"))));
+    }
+
+    /// BoxLayout fits each child around its horizontal alignment, so a child that does not share
+    /// the others' alignment can be given less than the rail's width; every child lines up on the
+    /// leading edge and gets the whole of it.
+    @Override
+    protected void addImpl(java.awt.Component component, Object constraints, int index) {
+      if (component instanceof JComponent child)
+        child.setAlignmentX(java.awt.Component.LEFT_ALIGNMENT);
+      super.addImpl(component, constraints, index);
+    }
+
+    @Override
+    public void removeAll() {
+      entries.clear();
+      separators.clear();
+      super.removeAll();
+    }
+
+    /// The parent's layout asks for this size before it sets the rail's bounds, so the mode is
+    /// chosen here. Choosing it in doLayout, after the bounds are set, left labels in a rail sized
+    /// for icons: the revalidate it raised arrives during the parent's own layout and is dropped.
+    @Override
+    public Dimension getPreferredSize() {
+      synchronizeMode();
+      var size = super.getPreferredSize();
+      size.width = railWidth();
+      return size;
+    }
+
+    private void synchronizeMode() {
+      if (below != null) return;
+      boolean next =
+          getParent() != null
+              && getParent().getWidth()
+                  >= StudioTheme.px("dock-preview-min-width") + requiredLabeledWidth();
+      if (labeled == next) return;
+      labeled = next;
+      entries.forEach(entry -> entry.mode(next));
+      // The parent may already have asked for this rail's minimum size, and BoxLayout keeps the
+      // entry widths it read then until the rail itself is invalidated.
+      invalidate();
+    }
+
+    private int requiredLabeledWidth() {
+      int width = StudioTheme.px("toolbar-button");
+      for (var entry : entries) width = Math.max(width, entry.labeledWidth());
+      var insets = getInsets();
+      return width + insets.left + insets.right;
+    }
+
+    private int railWidth() {
+      if (Boolean.TRUE.equals(below)) {
+        int width = StudioTheme.px("stripe-width");
+        for (var entry : entries) {
+          var metrics = entry.button.getFontMetrics(entry.button.getFont());
+          width = Math.max(width, metrics.stringWidth(entry.title) + 2 * StudioTheme.px("space-8"));
+        }
+        return width + getInsets().left + getInsets().right;
+      }
+      return labeled ? requiredLabeledWidth() : StudioTheme.px("stripe-width");
+    }
+
+    private int contentWidth() {
+      return Math.max(1, railWidth() - getInsets().left - getInsets().right);
+    }
+
+    private final class RailSeparator extends JComponent {
+      RailSeparator() {
+        setOpaque(false);
+      }
+
+      @Override
+      public Dimension getPreferredSize() {
+        return new Dimension(
+            contentWidth(), 2 * StudioTheme.px("space-2") + StudioTheme.px("stroke-hairline"));
+      }
+
+      @Override
+      public Dimension getMaximumSize() {
+        return getPreferredSize();
+      }
+
+      @Override
+      protected void paintComponent(Graphics graphics) {
+        var g = (Graphics2D) graphics.create();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setColor(StudioTheme.color("border-subtle"));
+        int inset = StudioTheme.px("space-6");
+        int y = getHeight() / 2;
+        g.fillRect(
+            inset, y, Math.max(0, getWidth() - 2 * inset), StudioTheme.px("stroke-hairline"));
+        g.dispose();
+      }
+    }
+  }
+
+  private final class ToolEntry extends StudioPanel {
+    private final AbstractButton button;
+    private final String title;
+    private final String icon;
+    private final String shortcut;
+    private final javax.swing.JLabel key = new javax.swing.JLabel();
+    private String description = "";
+    private String reason;
+    private boolean active;
+    private int labeledWidth = -1;
+
+    ToolEntry(AbstractButton button, String title, String icon, String shortcut) {
+      this.button = button;
+      this.title = title;
+      this.icon = icon;
+      this.shortcut = shortcut == null ? "" : shortcut;
+      setLayout(null);
+      setOpaque(false);
+      add(button);
+      key.setFont(StudioTheme.font("ui-caption"));
+      StudioTheme.fg(key, "text-muted");
+      key.setHorizontalAlignment(SwingConstants.CENTER);
+      key.setBorder(
+          BorderFactory.createCompoundBorder(
+              Ui.line(
+                  StudioTheme.px("stroke-hairline"),
+                  StudioTheme.px("stroke-hairline"),
+                  StudioTheme.px("stroke-hairline"),
+                  StudioTheme.px("stroke-hairline")),
+              Ui.pad(
+                  StudioTheme.px("space-2"),
+                  StudioTheme.px("space-4"),
+                  StudioTheme.px("space-2"),
+                  StudioTheme.px("space-4"))));
+      key.setText(this.shortcut);
+      key.setVisible(false);
+      add(key);
+      button.setToolTipText(title + (this.shortcut.isBlank() ? "" : " (" + this.shortcut + ")"));
+    }
+
+    void state(String unavailable, boolean selected, String detail) {
+      reason = unavailable;
+      active = selected;
+      description = detail == null ? "" : detail;
+      if (!selected && extensionTools.getSelection() == button.getModel())
+        extensionTools.clearSelection();
+      button.setSelected(selected);
+      boolean pressed = selected && unavailable == null;
+      button.setOpaque(pressed);
+      if (pressed) button.setBackground(StudioTheme.color("surface-pressed"));
+      button.setEnabled(true);
+      button.setForeground(
+          StudioTheme.color(
+              unavailable != null
+                  ? "text-disabled"
+                  : selected ? "text-primary" : "text-secondary"));
+      StudioTheme.fg(key, unavailable != null ? "text-disabled" : "text-muted");
+      String explanation = description;
+      if (unavailable != null)
+        explanation = (description.isBlank() ? title + "." : description) + " " + unavailable;
+      button.setToolTipText(tooltip());
+      button.getAccessibleContext().setAccessibleDescription(explanation);
+      mode(extensionArea.labeled);
+      repaint();
+    }
+
+    private String tooltip() {
+      String label = title + (shortcut.isBlank() ? "" : " (" + shortcut + ")");
+      if (extensionArea.below == null) return reason == null ? label : label + "\n" + reason;
+      if (description.isBlank() && reason == null)
+        return org.assemblyengine.studio.ui.Html.literal(label);
+      return "<html>"
+          + org.assemblyengine.studio.ui.Html.escape(label)
+          + (description.isBlank()
+              ? ""
+              : "<br>" + org.assemblyengine.studio.ui.Html.escape(description))
+          + (reason == null ? "" : "<br>" + org.assemblyengine.studio.ui.Html.escape(reason))
+          + "</html>";
+    }
+
+    void mode(boolean labeled) {
+      button.setText(labeled ? title : "");
+      button.setMinimumSize(null);
+      button.setPreferredSize(null);
+      button.setMaximumSize(null);
+      button.setHorizontalAlignment(labeled ? SwingConstants.LEADING : SwingConstants.CENTER);
+      button.setHorizontalTextPosition(SwingConstants.TRAILING);
+      button.setIconTextGap(StudioTheme.px("space-8"));
+      button.setMargin(
+          labeled
+              ? new Insets(0, StudioTheme.px("space-4"), 0, StudioTheme.px("space-4"))
+              : new Insets(0, 0, 0, 0));
+      if (!labeled) {
+        int size = StudioTheme.px("toolbar-button");
+        var bounds = new Dimension(size, size);
+        button.setMinimumSize(bounds);
+        button.setPreferredSize(bounds);
+        button.setMaximumSize(bounds);
+      }
+      button.setIcon(
+          Icons.get(
+              icon,
+              StudioTheme.px("icon-md"),
+              reason != null ? "text-disabled" : active ? "text-primary" : "text-secondary"));
+      key.setVisible(labeled && !shortcut.isBlank() && button != select);
+      if (extensionArea.below != null) {
+        button.setFont(StudioTheme.font("ui-small"));
+        button.setHorizontalTextPosition(SwingConstants.CENTER);
+        button.setVerticalTextPosition(SwingConstants.BOTTOM);
+        button.setHorizontalAlignment(SwingConstants.CENTER);
+        button.setIconTextGap(StudioTheme.px("space-4"));
+        button.setBorder(Ui.pad(0, 0, 0, 0));
+        key.setVisible(false);
+      }
+      revalidate();
+    }
+
+    /// The width the entry needs to show its whole name, measured on a button styled as the labeled
+    /// one is. Adding up font metrics and insets by hand missed the look and feel's own padding, so
+    /// names were cut in a rail that believed they fit.
+    int labeledWidth() {
+      if (labeledWidth < 0) {
+        AbstractButton probe =
+            button instanceof javax.swing.JToggleButton
+                ? Buttons.quietToggle(title)
+                : Buttons.quiet(title);
+        probe.setFont(button.getFont());
+        probe.setIcon(button.getIcon());
+        probe.setIconTextGap(StudioTheme.px("space-8"));
+        probe.setMargin(new Insets(0, StudioTheme.px("space-4"), 0, StudioTheme.px("space-4")));
+        labeledWidth = probe.getPreferredSize().width;
+        if (!shortcut.isBlank() && button != select)
+          labeledWidth += key.getPreferredSize().width + StudioTheme.px("space-4");
+      }
+      return labeledWidth;
+    }
+
+    @Override
+    public void updateUI() {
+      super.updateUI();
+      // Fonts and padding change with the theme, so the measured width does too.
+      labeledWidth = -1;
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      int height = StudioTheme.px("toolbar-button");
+      if (Boolean.TRUE.equals(extensionArea.below))
+        height += button.getFontMetrics(button.getFont()).getHeight() + StudioTheme.px("space-4");
+      return new Dimension(extensionArea.contentWidth(), height);
+    }
+
+    @Override
+    public Dimension getMaximumSize() {
+      return getPreferredSize();
+    }
+
+    @Override
+    public void doLayout() {
+      int width = getWidth();
+      int height = getHeight();
+      if (extensionArea.labeled) {
+        int keyWidth =
+            key.isVisible() ? key.getPreferredSize().width + StudioTheme.px("space-4") : 0;
+        button.setBounds(0, 0, Math.max(1, width - keyWidth), height);
+        if (key.isVisible())
+          key.setBounds(
+              width - keyWidth + StudioTheme.px("space-4"),
+              0,
+              key.getPreferredSize().width,
+              height);
+      } else {
+        int side = StudioTheme.px("toolbar-button");
+        button.setBounds((width - side) / 2, 0, side, height);
+      }
+    }
+
+    @Override
+    protected void paintChildren(Graphics graphics) {
+      super.paintChildren(graphics);
+      if (!active) return;
+      var g = (Graphics2D) graphics.create();
+      g.setColor(StudioTheme.color("accent"));
+      int inset = StudioTheme.px("space-4");
+      g.fillRect(0, inset, StudioTheme.px("stroke-focus"), Math.max(0, getHeight() - 2 * inset));
+      g.dispose();
+    }
+  }
+}

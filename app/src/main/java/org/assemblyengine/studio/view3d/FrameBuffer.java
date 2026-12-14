@@ -1,0 +1,255 @@
+package org.assemblyengine.studio.view3d;
+
+import static org.lwjgl.opengl.GL11C.GL_PACK_ALIGNMENT;
+import static org.lwjgl.opengl.GL11C.GL_RGBA;
+import static org.lwjgl.opengl.GL11C.GL_RGBA8;
+import static org.lwjgl.opengl.GL11C.GL_TEXTURE_2D;
+import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_BYTE;
+import static org.lwjgl.opengl.GL12C.GL_BGRA;
+import static org.lwjgl.opengl.GL12C.GL_UNSIGNED_INT_8_8_8_8_REV;
+import static org.lwjgl.opengl.GL30C.GL_COLOR_ATTACHMENT0;
+import static org.lwjgl.opengl.GL30C.GL_DEPTH_ATTACHMENT;
+import static org.lwjgl.opengl.GL30C.GL_DEPTH_COMPONENT24;
+import static org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER;
+import static org.lwjgl.opengl.GL30C.GL_FRAMEBUFFER_COMPLETE;
+import static org.lwjgl.opengl.GL30C.GL_MAP_READ_BIT;
+import static org.lwjgl.opengl.GL30C.GL_PIXEL_PACK_BUFFER;
+import static org.lwjgl.opengl.GL30C.GL_READ_FRAMEBUFFER;
+import static org.lwjgl.opengl.GL30C.GL_RENDERBUFFER;
+import static org.lwjgl.opengl.GL30C.GL_STREAM_READ;
+import static org.lwjgl.opengl.GL30C.glBindBuffer;
+import static org.lwjgl.opengl.GL30C.glBindFramebuffer;
+import static org.lwjgl.opengl.GL30C.glBindRenderbuffer;
+import static org.lwjgl.opengl.GL30C.glBindTexture;
+import static org.lwjgl.opengl.GL30C.glBufferData;
+import static org.lwjgl.opengl.GL30C.glCheckFramebufferStatus;
+import static org.lwjgl.opengl.GL30C.glDeleteBuffers;
+import static org.lwjgl.opengl.GL30C.glDeleteFramebuffers;
+import static org.lwjgl.opengl.GL30C.glDeleteRenderbuffers;
+import static org.lwjgl.opengl.GL30C.glDeleteTextures;
+import static org.lwjgl.opengl.GL30C.glFlush;
+import static org.lwjgl.opengl.GL30C.glFramebufferRenderbuffer;
+import static org.lwjgl.opengl.GL30C.glFramebufferTexture2D;
+import static org.lwjgl.opengl.GL30C.glGenBuffers;
+import static org.lwjgl.opengl.GL30C.glGenFramebuffers;
+import static org.lwjgl.opengl.GL30C.glGenRenderbuffers;
+import static org.lwjgl.opengl.GL30C.glGenTextures;
+import static org.lwjgl.opengl.GL30C.glMapBufferRange;
+import static org.lwjgl.opengl.GL30C.glPixelStorei;
+import static org.lwjgl.opengl.GL30C.glReadPixels;
+import static org.lwjgl.opengl.GL30C.glRenderbufferStorage;
+import static org.lwjgl.opengl.GL30C.glTexImage2D;
+import static org.lwjgl.opengl.GL30C.glUnmapBuffer;
+import static org.lwjgl.opengl.GL30C.glViewport;
+
+import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
+import java.nio.ByteOrder;
+import java.util.ArrayDeque;
+import org.lwjgl.opengl.GL32C;
+
+/// The offscreen surface a frame is drawn into, and the readback that turns it into an image.
+///
+/// A color texture and a depth renderbuffer sit in one framebuffer object, sized to the pane.
+///
+/// A frame is read back without waiting for the GPU. [#issue] asks for the pixels into a pixel
+/// buffer object and puts a fence behind the request, and returns at once. [#newest] says whether
+/// the fence of a frame has passed, and only then does [#copy] map the buffer, which then waits for
+/// nothing. A frame the GPU has not finished is left until a later call, so the render thread never
+/// stands waiting for the GPU's work, and a frame is delivered about as soon as the GPU is done
+/// with it: the latency is the GPU's own, and the thread polls for it while it is idle.
+///
+/// Every method runs on the render thread, with the context current.
+final class FrameBuffer {
+  /// The frames that may be in flight at once. When all are, the oldest is given up for the new
+  /// one, which supersedes it.
+  private static final int RING = 3;
+
+  /// A frame asked for and not yet delivered.
+  static final class Readback {
+    private final int slot;
+    private final long fence;
+    private final int width;
+    private final int height;
+    private final boolean empty;
+    private final long started;
+
+    private Readback(int slot, long fence, int width, int height, boolean empty, long started) {
+      this.slot = slot;
+      this.fence = fence;
+      this.width = width;
+      this.height = height;
+      this.empty = empty;
+      this.started = started;
+    }
+
+    int width() {
+      return width;
+    }
+
+    int height() {
+      return height;
+    }
+
+    /// Whether the scene had nothing to draw.
+    boolean empty() {
+      return empty;
+    }
+
+    /// The time, from [System#nanoTime], at which the frame's turn began.
+    long started() {
+      return started;
+    }
+  }
+
+  private int framebuffer;
+  private int color;
+  private int depth;
+  private int width;
+  private int height;
+  private final int[] buffers = new int[RING];
+  private final boolean[] busy = new boolean[RING];
+  private final ArrayDeque<Readback> inFlight = new ArrayDeque<>();
+
+  /// Makes the surface this size, replacing the old one when the size differs.
+  void resize(int newWidth, int newHeight) {
+    if (framebuffer != 0 && newWidth == width && newHeight == height) return;
+    release();
+    framebuffer = glGenFramebuffers();
+    color = glGenTextures();
+    glBindTexture(GL_TEXTURE_2D, color);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, newWidth, newHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, 0L);
+    depth = glGenRenderbuffers();
+    glBindRenderbuffer(GL_RENDERBUFFER, depth);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT24, newWidth, newHeight);
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, color, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, depth);
+    int status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+      release();
+      throw new IllegalStateException(
+          "glCheckFramebufferStatus returned 0x"
+              + Integer.toHexString(status)
+              + " for a "
+              + newWidth
+              + " × "
+              + newHeight
+              + " framebuffer.");
+    }
+    width = newWidth;
+    height = newHeight;
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    long bytes = 4L * newWidth * newHeight;
+    for (int i = 0; i < RING; i++) {
+      buffers[i] = glGenBuffers();
+      glBindBuffer(GL_PIXEL_PACK_BUFFER, buffers[i]);
+      glBufferData(GL_PIXEL_PACK_BUFFER, bytes, GL_STREAM_READ);
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+  }
+
+  /// Binds the surface and sets the viewport to cover it.
+  void bind() {
+    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
+    glViewport(0, 0, width, height);
+  }
+
+  int width() {
+    return width;
+  }
+
+  int height() {
+    return height;
+  }
+
+  /// Asks for the drawn frame's pixels and returns at once.
+  ///
+  /// @param empty whether the scene had nothing to draw, which the frame carries to its delivery
+  /// @param started when the frame's turn began, which the frame carries to its delivery
+  void issue(boolean empty, long started) {
+    int slot = freeSlot();
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, buffers[slot]);
+    glPixelStorei(GL_PACK_ALIGNMENT, 1);
+    // Blue first, in the byte order of a little-endian int, is the layout of a TYPE_INT_RGB image.
+    glReadPixels(0, 0, width, height, GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, 0L);
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    long fence = GL32C.glFenceSync(GL32C.GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+    // The fence is only reached once the commands before it are on their way to the GPU.
+    glFlush();
+    busy[slot] = true;
+    inFlight.addLast(new Readback(slot, fence, width, height, empty, started));
+  }
+
+  /// A slot for a new frame: one that holds none, or the oldest frame's, which is given up.
+  private int freeSlot() {
+    for (int i = 0; i < RING; i++) if (!busy[i]) return i;
+    var oldest = inFlight.removeFirst();
+    GL32C.glDeleteSync(oldest.fence);
+    return oldest.slot;
+  }
+
+  /// Whether a frame has been asked for and not delivered, so the caller looks again soon.
+  boolean pending() {
+    return !inFlight.isEmpty();
+  }
+
+  /// The newest frame the GPU has finished, or null. The frames before it are given up, as it
+  /// supersedes them, and one the GPU has not finished stays for a later call.
+  Readback newest() {
+    Readback done = null;
+    for (var frame : inFlight) {
+      int status = GL32C.glClientWaitSync(frame.fence, 0, 0);
+      if (status != GL32C.GL_ALREADY_SIGNALED && status != GL32C.GL_CONDITION_SATISFIED) break;
+      done = frame;
+    }
+    if (done == null) return null;
+    while (inFlight.peekFirst() != done) {
+      var older = inFlight.removeFirst();
+      GL32C.glDeleteSync(older.fence);
+      busy[older.slot] = false;
+    }
+    return done;
+  }
+
+  /// Copies the frame [#newest] returned into the image, which must be its size, and frees its
+  /// slot. GL rows run from the bottom, so they are written bottom to top.
+  void copy(Readback frame, BufferedImage image) {
+    inFlight.removeFirst();
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, buffers[frame.slot]);
+    var mapped =
+        glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, 4L * frame.width * frame.height, GL_MAP_READ_BIT);
+    if (mapped != null) {
+      var pixels = mapped.order(ByteOrder.nativeOrder()).asIntBuffer();
+      int[] target = ((DataBufferInt) image.getRaster().getDataBuffer()).getData();
+      for (int row = 0; row < frame.height; row++) {
+        pixels.position((frame.height - 1 - row) * frame.width);
+        pixels.get(target, row * frame.width, frame.width);
+      }
+      glUnmapBuffer(GL_PIXEL_PACK_BUFFER);
+    }
+    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+    GL32C.glDeleteSync(frame.fence);
+    busy[frame.slot] = false;
+  }
+
+  /// Deletes the GL objects and frees the readback memory.
+  void release() {
+    // Frames still in flight are of a surface that is gone, and are not delivered.
+    for (var frame : inFlight) GL32C.glDeleteSync(frame.fence);
+    inFlight.clear();
+    if (framebuffer != 0) {
+      for (int i = 0; i < RING; i++) {
+        glDeleteBuffers(buffers[i]);
+        busy[i] = false;
+      }
+      glDeleteFramebuffers(framebuffer);
+      glDeleteTextures(color);
+      glDeleteRenderbuffers(depth);
+      framebuffer = 0;
+    }
+    width = 0;
+    height = 0;
+  }
+}

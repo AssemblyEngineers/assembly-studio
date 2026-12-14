@@ -1,0 +1,1176 @@
+package org.assemblyengine.studio.view3d;
+
+import static org.lwjgl.opengl.GL11C.GL_BLEND;
+import static org.lwjgl.opengl.GL11C.GL_CULL_FACE;
+import static org.lwjgl.opengl.GL11C.GL_DEPTH_TEST;
+import static org.lwjgl.opengl.GL11C.GL_GREATER;
+import static org.lwjgl.opengl.GL11C.GL_LEQUAL;
+import static org.lwjgl.opengl.GL11C.GL_LESS;
+import static org.lwjgl.opengl.GL11C.GL_NEAREST;
+import static org.lwjgl.opengl.GL11C.GL_ONE_MINUS_SRC_ALPHA;
+import static org.lwjgl.opengl.GL11C.GL_POLYGON_OFFSET_FILL;
+import static org.lwjgl.opengl.GL11C.GL_RGBA;
+import static org.lwjgl.opengl.GL11C.GL_RGBA8;
+import static org.lwjgl.opengl.GL11C.GL_SHORT;
+import static org.lwjgl.opengl.GL11C.GL_SRC_ALPHA;
+import static org.lwjgl.opengl.GL11C.GL_TEXTURE_2D;
+import static org.lwjgl.opengl.GL11C.GL_TEXTURE_MAG_FILTER;
+import static org.lwjgl.opengl.GL11C.GL_TEXTURE_MIN_FILTER;
+import static org.lwjgl.opengl.GL11C.GL_TEXTURE_WRAP_S;
+import static org.lwjgl.opengl.GL11C.GL_TEXTURE_WRAP_T;
+import static org.lwjgl.opengl.GL11C.GL_TRIANGLES;
+import static org.lwjgl.opengl.GL11C.GL_UNPACK_ALIGNMENT;
+import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_BYTE;
+import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_INT;
+import static org.lwjgl.opengl.GL11C.GL_UNSIGNED_SHORT;
+import static org.lwjgl.opengl.GL13C.GL_TEXTURE0;
+import static org.lwjgl.opengl.GL13C.glActiveTexture;
+import static org.lwjgl.opengl.GL15C.GL_ARRAY_BUFFER;
+import static org.lwjgl.opengl.GL15C.GL_CLAMP_TO_EDGE;
+import static org.lwjgl.opengl.GL15C.GL_DYNAMIC_DRAW;
+import static org.lwjgl.opengl.GL15C.GL_ELEMENT_ARRAY_BUFFER;
+import static org.lwjgl.opengl.GL15C.GL_QUERY_RESULT;
+import static org.lwjgl.opengl.GL15C.GL_QUERY_RESULT_AVAILABLE;
+import static org.lwjgl.opengl.GL15C.GL_STATIC_DRAW;
+import static org.lwjgl.opengl.GL20C.GL_COMPILE_STATUS;
+import static org.lwjgl.opengl.GL20C.GL_FRAGMENT_SHADER;
+import static org.lwjgl.opengl.GL20C.GL_LINK_STATUS;
+import static org.lwjgl.opengl.GL20C.GL_VERTEX_SHADER;
+import static org.lwjgl.opengl.GL30C.glAttachShader;
+import static org.lwjgl.opengl.GL30C.glBeginQuery;
+import static org.lwjgl.opengl.GL30C.glBindBuffer;
+import static org.lwjgl.opengl.GL30C.glBindTexture;
+import static org.lwjgl.opengl.GL30C.glBindVertexArray;
+import static org.lwjgl.opengl.GL30C.glBlendFunc;
+import static org.lwjgl.opengl.GL30C.glBufferData;
+import static org.lwjgl.opengl.GL30C.glBufferSubData;
+import static org.lwjgl.opengl.GL30C.glCompileShader;
+import static org.lwjgl.opengl.GL30C.glCreateProgram;
+import static org.lwjgl.opengl.GL30C.glCreateShader;
+import static org.lwjgl.opengl.GL30C.glDeleteBuffers;
+import static org.lwjgl.opengl.GL30C.glDeleteProgram;
+import static org.lwjgl.opengl.GL30C.glDeleteQueries;
+import static org.lwjgl.opengl.GL30C.glDeleteShader;
+import static org.lwjgl.opengl.GL30C.glDeleteTextures;
+import static org.lwjgl.opengl.GL30C.glDeleteVertexArrays;
+import static org.lwjgl.opengl.GL30C.glDepthFunc;
+import static org.lwjgl.opengl.GL30C.glDepthMask;
+import static org.lwjgl.opengl.GL30C.glDisable;
+import static org.lwjgl.opengl.GL30C.glDrawElements;
+import static org.lwjgl.opengl.GL30C.glEnable;
+import static org.lwjgl.opengl.GL30C.glEnableVertexAttribArray;
+import static org.lwjgl.opengl.GL30C.glEndQuery;
+import static org.lwjgl.opengl.GL30C.glGenBuffers;
+import static org.lwjgl.opengl.GL30C.glGenQueries;
+import static org.lwjgl.opengl.GL30C.glGenTextures;
+import static org.lwjgl.opengl.GL30C.glGenVertexArrays;
+import static org.lwjgl.opengl.GL30C.glGetProgramInfoLog;
+import static org.lwjgl.opengl.GL30C.glGetProgrami;
+import static org.lwjgl.opengl.GL30C.glGetQueryObjecti;
+import static org.lwjgl.opengl.GL30C.glGetShaderInfoLog;
+import static org.lwjgl.opengl.GL30C.glGetShaderi;
+import static org.lwjgl.opengl.GL30C.glGetUniformLocation;
+import static org.lwjgl.opengl.GL30C.glLinkProgram;
+import static org.lwjgl.opengl.GL30C.glPixelStorei;
+import static org.lwjgl.opengl.GL30C.glPolygonOffset;
+import static org.lwjgl.opengl.GL30C.glShaderSource;
+import static org.lwjgl.opengl.GL30C.glTexImage2D;
+import static org.lwjgl.opengl.GL30C.glTexParameteri;
+import static org.lwjgl.opengl.GL30C.glTexSubImage2D;
+import static org.lwjgl.opengl.GL30C.glUniform1f;
+import static org.lwjgl.opengl.GL30C.glUniform1i;
+import static org.lwjgl.opengl.GL30C.glUniform2f;
+import static org.lwjgl.opengl.GL30C.glUniform3f;
+import static org.lwjgl.opengl.GL30C.glUniform3fv;
+import static org.lwjgl.opengl.GL30C.glUniform4f;
+import static org.lwjgl.opengl.GL30C.glUniformMatrix4fv;
+import static org.lwjgl.opengl.GL30C.glUseProgram;
+import static org.lwjgl.opengl.GL30C.glVertexAttribIPointer;
+import static org.lwjgl.opengl.GL30C.glVertexAttribPointer;
+import static org.lwjgl.opengl.GL31C.GL_COPY_WRITE_BUFFER;
+import static org.lwjgl.opengl.GL33C.glGetQueryObjectui64;
+
+import java.lang.ref.WeakReference;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.IntBuffer;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.lwjgl.system.MemoryUtil;
+
+/// The GPU side of a scene: the shader, the atlas texture and one vertex buffer per tile.
+///
+/// It keeps the tiles it uploaded by key. [#sync] compares them with the source's meshes, frees the
+/// ones that are gone or replaced and uploads the new ones, so a changing scene costs only what
+/// changed. Every method runs on the render thread, with the context current.
+///
+/// Tiles are drawn in six passes: the opaque world, the design over it, the translucent quads of
+/// both (water), the plan's changed cells, the highlight and the finding markers. The design is
+/// pulled a little toward the camera so a cell that coincides with a world block is not fought
+/// over, and the last three are blended over what is there without writing depth. A finding marker
+/// is drawn twice, faintly where something in front hides it and fully where nothing does, so a
+/// marker inside a wall can still be found.
+///
+/// Translucent quads come last among the scene's own quads, since blending needs what lies behind
+/// them already drawn. They are drawn blended with the texture's own alpha, depth tested and not
+/// written, so water never hides what is behind it, nor the stone under it. They are drawn from far
+/// to near: the tiles by the distance of their centers, and within a tile the quads by the distance
+/// of their centers, which [Translucent] re-sorts when the camera has moved. Quads are sorted
+/// whole, not split, so two overlapping quads that cross each other, or a large quad that spans a
+/// small one, can still blend in the wrong order, and a tile with more than [#SORT_LIMIT]
+/// translucent quads keeps the order of its file. Across tiles the order is by center, so a quad at
+/// the near edge of a far tile can be drawn before a quad at the far edge of a near one.
+final class GlScene {
+  /// Which pass draws a tile.
+  private enum Pass {
+    WORLD,
+    DESIGN,
+    PLAN,
+    HIGHLIGHT,
+    FINDING,
+    ANNOTATION
+  }
+
+  /// What the GPU holds for one tile.
+  ///
+  /// The mesh is held weakly, only to tell a replaced mesh from the one uploaded: its vertices are
+  /// direct memory, and a strong reference here kept every uploaded mesh alive after the source had
+  /// dropped it, which is the memory the cache's budget is meant to bound.
+  ///
+  /// @param arena where the tile is when it is a skin in the shared buffers, or null
+  /// @param array the vertex array that draws the tile's opaque quads from the shared index buffer
+  /// @param translucent how the tile's translucent quads are drawn, or null when it has none
+  private record GpuTile(
+      WeakReference<TileMesh> mesh,
+      Bounds bounds,
+      int quadCount,
+      int translucentQuads,
+      int array,
+      int buffer,
+      Pass pass,
+      Translucent translucent,
+      SkinArena.Slot arena) {
+    TileMesh source() {
+      return mesh.get();
+    }
+
+    /// Whether the tile is a skin kept in the shared buffers of [SkinArena], and not in a buffer of
+    /// its own.
+    boolean inArena() {
+      return arena != null;
+    }
+  }
+
+  /// A tile's translucent quads, drawn through an index buffer of their own that is re-sorted from
+  /// the camera. Its vertex array shares the tile's vertex buffer, so nothing is uploaded twice.
+  private static final class Translucent {
+    final int array;
+    final int indices;
+    final int count;
+    // The center of each quad, as x, y, z in blocks with x and z from the tile origin.
+    final float[] centers;
+    // Where the camera was when the indices were last sorted, in blocks.
+    double sortedX = Double.NaN;
+    double sortedY;
+    double sortedZ;
+
+    Translucent(int array, int indices, float[] centers) {
+      this.array = array;
+      this.indices = indices;
+      this.count = centers.length / 3;
+      this.centers = centers;
+    }
+  }
+
+  /// The most translucent quads of a tile that are sorted each time the camera moves. A sea tile
+  /// has about four thousand, so this is a tile of a lake and more; a mesh past it costs more to
+  /// sort than the order is worth, and is drawn in the order of its file.
+  static final int SORT_LIMIT = 1 << 16;
+
+  /// The farthest a tile's middle may be from the eye, in blocks on the ground, for its water to be
+  /// sorted again as the camera moves.
+  private static final double SORT_RANGE = 4 * TilePlan.TILE_BLOCKS;
+
+  /// How far the camera must move, in blocks, before a tile's translucent quads are sorted again.
+  /// The order only changes where two quads are nearly as far from the camera as each other.
+  private static final double SORT_STEP = 1.5;
+
+  /// The most vertex bytes of the world and design tiles that [#sync] sends to the GPU in one call.
+  /// The copy is the driver's and the GPU's to finish, and a frame that sent several MiB waited for
+  /// the rest in its readback, so a camera that suddenly needs a hundred tiles gets them over a few
+  /// seconds of frames and not in one that stalls. The first piece of a call is always sent.
+  static final long UPLOAD_BYTES_PER_SYNC = 1536L * 1024;
+
+  /// The time, in nanoseconds, after which [#sync] sends no more in a frame, as the bytes above say
+  /// too much about a slow driver: a tile of 6 MiB took 12 ms to send where 1 MiB took one.
+  static final long UPLOAD_NANOS_PER_SYNC = 2_000_000;
+
+  /// The most of one tile sent in one piece. A larger tile is sent in pieces over several frames,
+  /// into a buffer made whole when the first piece goes, and is drawn when the last is in.
+  static final int UPLOAD_PIECE_BYTES = 256 * 1024;
+
+  /// The most tiles deleted in one frame, nearest to the front of the queue first. Deleting a
+  /// vertex buffer and its array took a quarter of a millisecond each on the machines measured, and
+  /// a camera that moves on drops a hundred at once.
+  static final int FREES_PER_SYNC = 6;
+
+  /// The most tiles whose translucent quads are sorted again in one frame. The rest keep the order
+  /// they have until a frame has room, which is a little wrong for a moment and never a stall.
+  static final int SORTS_PER_FRAME = 6;
+
+  /// The time, in nanoseconds, after which no more water is sorted in a frame. A tile of a lake has
+  /// tens of thousands of quads, and sorting two of them took 7 ms; the first sort of the frame is
+  /// always done.
+  static final long SORT_NANOS_PER_FRAME = 1_500_000;
+
+  /// The count of marks and swatches, which the shader has a color for each of: 1 to 5 are the
+  /// design's, [HighlightMesh#SELECTED] is the highlight, and the rest are the layers' swatches.
+  /// See [MarkStyle].
+  static final int MARKS = MarkStyle.TOKENS.size() + 1;
+
+  /// How much of a finding marker's opacity shows where something in front of it hides it.
+  private static final float HIDDEN_OPACITY = 0.35f;
+
+  private boolean annotationsThroughTerrain;
+
+  // Position is in sixty-fourths of a block, relative to the tile origin on x and z.
+  // Flags are read as an integer, since they are bit fields. Untextured quads take their color
+  // from the tint.
+  private static final String VERTEX_SHADER =
+      """
+      #version 410 core
+      layout(location = 0) in vec3 aPosition;
+      layout(location = 1) in vec2 aUv;
+      layout(location = 2) in uint aFlags;
+      layout(location = 3) in vec4 aTint;
+      uniform mat4 uViewProjection;
+      uniform vec3 uOrigin;
+      uniform bool uAnnotation;
+      uniform vec2 uAnnotationPixels;
+      out vec3 vWorld;
+      out vec2 vUv;
+      flat out uint vFlags;
+      out vec4 vTint;
+      void main() {
+        vec3 world = aPosition / 64.0 + uOrigin;
+        vWorld = world;
+        vUv = aUv;
+        vFlags = aFlags;
+        vTint = aTint;
+        gl_Position = uViewProjection * vec4(world, 1.0);
+        if (uAnnotation) {
+          vec2 pixels = aUv * 65535.0 - 32768.0;
+          gl_Position.xy += pixels * uAnnotationPixels * gl_Position.w;
+        }
+      }
+      """;
+
+  private static final String FRAGMENT_SHADER =
+      """
+      #version 410 core
+      in vec3 vWorld;
+      in vec2 vUv;
+      flat in uint vFlags;
+      in vec4 vTint;
+      uniform sampler2D uAtlas;
+      uniform float uCutY;
+      // The color of each mark, by mark. Mark 0 is not used.
+      uniform vec3 uMark[13];
+      // Scales a layer quad's opacity, to draw a finding marker faintly where it is hidden.
+      uniform float uGhost;
+      // The see-through sphere: its center and radius in blocks, and which part of the world a draw
+      // is of: 0 the whole of it, 1 what lies outside the sphere, 2 what lies inside.
+      uniform vec4 uSee;
+      uniform int uSeePass;
+      out vec4 color;
+
+      // How far a marked cell is pulled toward its mark's color, by mark: written, in place, held
+      // out, cleared, conflict.
+      const float STRENGTH[6] = float[6](0.0, 0.4, 0.45, 0.45, 0.6, 0.85);
+      // The share of the highlight's color over what lies under it.
+      const float SELECTED_ALPHA = 0.45;
+      // The opacity of the world at the middle of the see-through sphere, which rises to full at its
+      // edge so the sphere does not end in a hard rim.
+      const float SEE_ALPHA = 0.3;
+      // The opacity of water that has no texture, which is a flat color. It is the alpha of the
+      // game's water texture, 160 of 255.
+      const float FLAT_TRANSLUCENT_ALPHA = 0.63;
+
+      void main() {
+        if (vWorld.y > uCutY) discard;
+        float see = 1.0;
+        if (uSeePass != 0) {
+          float d = distance(vWorld, uSee.xyz);
+          if (uSeePass == 1 && d < uSee.w) discard;
+          // Pass 3 is the translucent quads, which are all drawn, fading inside the sphere.
+          if (uSeePass == 2 || uSeePass == 3) {
+            if (uSeePass == 2 && d >= uSee.w) discard;
+            see = mix(SEE_ALPHA, 1.0, smoothstep(0.6 * uSee.w, uSee.w, d));
+          }
+        }
+        uint mark = (vFlags >> 3) & 7u;
+        if (mark == 7u) {
+          // A plan or finding box. Its tint holds the swatch, the opacity and whether it is hatched.
+          int swatch = int(vTint.r * 255.0 + 0.5);
+          float alpha = vTint.g * uGhost;
+          if (vTint.b > 0.5 && fract((vWorld.x + vWorld.y + vWorld.z) * 2.0) >= 0.5) alpha *= 0.2;
+          color = vec4(uMark[swatch], alpha);
+          return;
+        }
+        if (mark == 6u) {
+          color = vec4(uMark[6], SELECTED_ALPHA);
+          return;
+        }
+        vec3 rgb;
+        // A translucent quad is blended with the texture's own alpha, where an opaque one is cut at
+        // half.
+        bool translucent = (vFlags & 64u) != 0u;
+        float opacity = 1.0;
+        if ((vFlags & 128u) != 0u) {
+          // The floor under a tile, seen through the mouth of a cave: the theme's dark.
+          rgb = uMark[12];
+        } else if ((vFlags & 4u) != 0u) {
+          // Missing-model magenta is neutral in Studio, using the text-muted token.
+          // Real flat material tints and textured colors keep the engine's values.
+          rgb = vTint.r == 1.0 && vTint.g == 0.0 && vTint.b == 1.0 ? uMark[10] : vTint.rgb;
+          if (translucent) opacity = FLAT_TRANSLUCENT_ALPHA;
+        } else {
+          vec4 texel = texture(uAtlas, vUv);
+          if (translucent) opacity = texel.a;
+          else if (texel.a < 0.5) discard;
+          rgb = texel.rgb;
+          if ((vFlags & 2u) != 0u) rgb *= vTint.rgb;
+        }
+        if (mark >= 1u && mark <= 5u) {
+          float strength = STRENGTH[mark];
+          // Cells held out and cleared are hatched, so they do not read as cells that are built.
+          float hatch = fract((vWorld.x + vWorld.y + vWorld.z) * 2.0);
+          if (mark == 3u) strength = hatch < 0.5 ? 0.8 : 0.3;
+          if (mark == 4u) strength = hatch < 0.5 ? 0.95 : 0.55;
+          rgb = mix(rgb, uMark[mark], strength);
+        }
+        if ((vFlags & 1u) != 0u) rgb *= float((vFlags >> 8) & 255u) / 255.0;
+        color = vec4(rgb, see * opacity);
+      }
+      """;
+
+  private final int program;
+  private final int viewProjection;
+  private final int origin;
+  private final int atlasSampler;
+  private final int cut;
+  private final int markColors;
+  private final int ghost;
+  private final int seeSphere;
+  private final int seePass;
+  private final int annotation;
+  private final int annotationPixels;
+
+  /// Where the time and the work of the last frame went, for the timing seam. The CPU times are of
+  /// this frame's calls. The GPU times are of a frame or two before, since a query's answer is not
+  /// asked for until the GPU is done with it.
+  static final class Stats {
+    long atlasNanos;
+    long uploadNanos;
+    long freeNanos;
+    long sortNanos;
+    long uploadBytes;
+    int uploads;
+    int frees;
+    int sorts;
+    int tilesDrawn;
+    long opaqueQuads;
+    long translucentQuads;
+    long gpuOpaqueNanos;
+    long gpuTranslucentNanos;
+    // The bytes of the buffers the skins share, as they stand and not of this frame alone.
+    long skinBufferBytes;
+
+    void reset() {
+      atlasNanos = 0;
+      uploadNanos = 0;
+      freeNanos = 0;
+      sortNanos = 0;
+      uploadBytes = 0;
+      uploads = 0;
+      frees = 0;
+      sorts = 0;
+      tilesDrawn = 0;
+      opaqueQuads = 0;
+      translucentQuads = 0;
+    }
+  }
+
+  final Stats stats = new Stats();
+
+  // GL_TIME_ELAPSED queries, for the opaque draws and the translucent ones, in two sets so that the
+  // answer of one is read while the other is being timed.
+  private static final int TIME_ELAPSED = 0x88BF;
+  private final int[] timers = new int[4];
+  private final boolean[] timed = new boolean[2];
+  private int timerSet;
+
+  private final Map<String, GpuTile> tiles = new HashMap<>();
+  private int atlasTexture;
+  private String atlasFingerprint;
+  // What the atlas texture holds, to send a grown atlas as the rows that changed.
+  private String atlasLineage;
+  private int atlasSettled;
+  private int atlasWidth;
+  private int atlasHeight;
+  // What the camera sees, set at the start of each draw, for leaving out tiles outside it.
+  private Frustum frustum;
+  private List<GpuTile> nearToFar = List.of();
+  private int sortsLeft;
+  private long sortUntil;
+  private int indexBuffer;
+  private int indexedQuads;
+
+  GlScene() {
+    program = link(VERTEX_SHADER, FRAGMENT_SHADER);
+    for (int i = 0; i < timers.length; i++) timers[i] = glGenQueries();
+    viewProjection = glGetUniformLocation(program, "uViewProjection");
+    origin = glGetUniformLocation(program, "uOrigin");
+    atlasSampler = glGetUniformLocation(program, "uAtlas");
+    cut = glGetUniformLocation(program, "uCutY");
+    markColors = glGetUniformLocation(program, "uMark");
+    ghost = glGetUniformLocation(program, "uGhost");
+    seeSphere = glGetUniformLocation(program, "uSee");
+    seePass = glGetUniformLocation(program, "uSeePass");
+    annotation = glGetUniformLocation(program, "uAnnotation");
+    annotationPixels = glGetUniformLocation(program, "uAnnotationPixels");
+    skins = new SkinArena(origin);
+  }
+
+  private static int link(String vertexSource, String fragmentSource) {
+    int vertex = compile(GL_VERTEX_SHADER, vertexSource);
+    int fragment = compile(GL_FRAGMENT_SHADER, fragmentSource);
+    int program = glCreateProgram();
+    glAttachShader(program, vertex);
+    glAttachShader(program, fragment);
+    glLinkProgram(program);
+    glDeleteShader(vertex);
+    glDeleteShader(fragment);
+    if (glGetProgrami(program, GL_LINK_STATUS) == 0) {
+      String log = glGetProgramInfoLog(program);
+      glDeleteProgram(program);
+      throw new IllegalStateException("OpenGL program link failed:\n" + log);
+    }
+    return program;
+  }
+
+  private static int compile(int type, String source) {
+    int shader = glCreateShader(type);
+    glShaderSource(shader, source);
+    glCompileShader(shader);
+    if (glGetShaderi(shader, GL_COMPILE_STATUS) == 0) {
+      String log = glGetShaderInfoLog(shader);
+      glDeleteShader(shader);
+      String stage = type == GL_VERTEX_SHADER ? "vertex" : "fragment";
+      throw new IllegalStateException("OpenGL " + stage + " shader compilation failed:\n" + log);
+    }
+    return shader;
+  }
+
+  /// Brings the GPU's copy in line with the source: the atlas when its fingerprint changed, and the
+  /// tiles by key. Tiles that are gone are freed at once. New and replaced tiles of the world and
+  /// design are sent nearest first, up to [#UPLOAD_BYTES_PER_SYNC] of them, and a replaced tile
+  /// stays as it was until its replacement is in, so nothing blinks out.
+  ///
+  /// @return whether tiles are still waiting to be sent, so the caller syncs again with the next
+  ///   frame
+  boolean sync(
+      TextureAtlas atlas,
+      List<TileMesh> world,
+      List<TileMesh> design,
+      List<TileMesh> plan,
+      List<TileMesh> highlight,
+      List<TileMesh> findings,
+      List<TileMesh> annotations,
+      boolean throughTerrain) {
+    annotationsThroughTerrain = throughTerrain;
+    if (atlas != null && !atlas.fingerprint().equals(atlasFingerprint)) {
+      long begun = System.nanoTime();
+      uploadAtlas(atlas);
+      stats.atlasNanos += System.nanoTime() - begun;
+    }
+
+    // A key is held per pass, so the same tile in two passes is two buffers.
+    Map<String, TileMesh> wanted = new LinkedHashMap<>();
+    Map<String, Pass> passes = new HashMap<>();
+    for (var pass : Pass.values()) {
+      var meshes =
+          switch (pass) {
+            case WORLD -> world;
+            case DESIGN -> design;
+            case PLAN -> plan;
+            case HIGHLIGHT -> highlight;
+            case FINDING -> findings;
+            case ANNOTATION -> annotations;
+          };
+      for (TileMesh mesh : meshes) {
+        wanted.put(pass + ":" + mesh.key(), mesh);
+        passes.put(pass + ":" + mesh.key(), pass);
+      }
+    }
+
+    var held = tiles.entrySet().iterator();
+    while (held.hasNext()) {
+      var entry = held.next();
+      if (!wanted.containsKey(entry.getKey())) {
+        toFree.add(entry.getValue());
+        held.remove();
+      }
+    }
+    // A tile that was being sent and is not wanted any more, or is wanted as another mesh, is let
+    // go.
+    if (partial != null && wanted.get(partial.key) != partial.mesh) {
+      freeBuffers(partial.array, partial.buffer);
+      partial = null;
+    }
+
+    long begun = System.nanoTime();
+    long deadline = begun + UPLOAD_NANOS_PER_SYNC;
+    boolean waiting = false;
+    boolean sent = false;
+    for (var mesh : wanted.entrySet()) {
+      var have = tiles.get(mesh.getKey());
+      // A replaced mesh is a different object under the same key.
+      if (have != null && have.source() == mesh.getValue()) continue;
+      Pass pass = passes.get(mesh.getKey());
+      // The marks are a few boxes, and they are sent whatever is waiting.
+      boolean heavy = pass == Pass.WORLD || pass == Pass.DESIGN;
+      if (heavy
+          && sent
+          && (System.nanoTime() >= deadline || stats.uploadBytes >= UPLOAD_BYTES_PER_SYNC)) {
+        waiting = true;
+        break;
+      }
+      if (pass == Pass.WORLD && mesh.getValue().detail() == TilePlan.SKIN) {
+        long sentBefore = skins.sentBytes();
+        var slot = skins.add(mesh.getValue());
+        // What the arena sent, which is more than the skin when a buffer grew to take it: the
+        // frame's allowance is of bytes sent, and a grown buffer is all sent again.
+        stats.uploadBytes += skins.sentBytes() - sentBefore;
+        if (slot != null) {
+          var skin = mesh.getValue();
+          tiles.put(
+              mesh.getKey(),
+              new GpuTile(
+                  new WeakReference<>(skin),
+                  skin.bounds(),
+                  skin.quadCount(),
+                  skin.translucentQuads(),
+                  0,
+                  0,
+                  Pass.WORLD,
+                  null,
+                  slot));
+          stats.uploads++;
+          if (have != null) toFree.add(have);
+          sent = true;
+          continue;
+        }
+      }
+      Partial work;
+      if (heavy) {
+        // One tile at a time is in pieces, and the others wait for it.
+        if (partial != null && !partial.key.equals(mesh.getKey())) {
+          waiting = true;
+          continue;
+        }
+        if (partial == null) partial = begin(mesh.getKey(), mesh.getValue(), pass);
+        work = partial;
+        sent = true;
+      } else {
+        work = begin(mesh.getKey(), mesh.getValue(), pass);
+      }
+      if (!send(work, heavy ? deadline : Long.MAX_VALUE, heavy)) {
+        waiting = true;
+        break;
+      }
+      tiles.put(mesh.getKey(), finish(work));
+      if (heavy) partial = null;
+      if (have != null) toFree.add(have);
+    }
+    stats.uploadNanos += System.nanoTime() - begun;
+    if (partial != null) waiting = true;
+    // Deletes after the sends, and only so many, so that none of them is the frame that stutters.
+    long freeBegun = System.nanoTime();
+    for (int i = 0; i < FREES_PER_SYNC && !toFree.isEmpty(); i++) {
+      free(toFree.poll());
+      stats.frees++;
+    }
+    stats.freeNanos += System.nanoTime() - freeBegun;
+    if (!toFree.isEmpty()) waiting = true;
+    return waiting;
+  }
+
+  /// A tile on its way to the GPU: its buffer is made, and `done` of its bytes are in it.
+  private static final class Partial {
+    final String key;
+    final TileMesh mesh;
+    final Pass pass;
+    final int array;
+    final int buffer;
+    final long total;
+    long done;
+
+    Partial(String key, TileMesh mesh, Pass pass, int array, int buffer) {
+      this.key = key;
+      this.mesh = mesh;
+      this.pass = pass;
+      this.array = array;
+      this.buffer = buffer;
+      this.total = (long) mesh.quadCount() * 4 * TileMesh.VERTEX_BYTES;
+    }
+  }
+
+  private final SkinArena skins;
+  private double[] eyeNow = new double[3];
+  private final java.util.ArrayDeque<GpuTile> toFree = new java.util.ArrayDeque<>();
+  private Partial partial;
+
+  /// Makes the array and the buffer of a tile, with the room for all of it.
+  private Partial begin(String key, TileMesh mesh, Pass pass) {
+    ensureIndices(mesh.quadCount());
+    int array = glGenVertexArrays();
+    int buffer = glGenBuffers();
+    glBindVertexArray(array);
+    glBindBuffer(GL_ARRAY_BUFFER, buffer);
+    glBufferData(
+        GL_ARRAY_BUFFER, (long) mesh.quadCount() * 4 * TileMesh.VERTEX_BYTES, GL_STATIC_DRAW);
+    bindAttributes();
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indexBuffer);
+    return new Partial(key, mesh, pass, array, buffer);
+  }
+
+  /// Sends pieces of the tile until it is all in, or until `deadline`, and says whether it is. At
+  /// least one piece goes, so a frame that starts late still makes progress.
+  private boolean send(Partial tile, long deadline, boolean capped) {
+    var vertices = tile.mesh.vertices();
+    glBindBuffer(GL_ARRAY_BUFFER, tile.buffer);
+    do {
+      int length = (int) Math.min(UPLOAD_PIECE_BYTES, tile.total - tile.done);
+      var piece = vertices.duplicate();
+      piece.position(vertices.position() + (int) tile.done).limit(piece.position() + length);
+      glBufferSubData(GL_ARRAY_BUFFER, tile.done, piece);
+      tile.done += length;
+      stats.uploadBytes += length;
+    } while (tile.done < tile.total
+        && System.nanoTime() < deadline
+        && (!capped || stats.uploadBytes < UPLOAD_BYTES_PER_SYNC));
+    return tile.done >= tile.total;
+  }
+
+  /// The tile as the GPU holds it, once the last piece is in.
+  private GpuTile finish(Partial tile) {
+    var mesh = tile.mesh;
+    Translucent translucent = null;
+    if (mesh.translucentQuads() > 0) {
+      // The same vertices through indices of their own, which [#sort] fills.
+      int sorted = glGenVertexArrays();
+      int indices = glGenBuffers();
+      glBindVertexArray(sorted);
+      glBindBuffer(GL_ARRAY_BUFFER, tile.buffer);
+      bindAttributes();
+      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, indices);
+      translucent = new Translucent(sorted, indices, centers(mesh));
+    }
+    stats.uploads++;
+    return new GpuTile(
+        new WeakReference<>(mesh),
+        mesh.bounds(),
+        mesh.quadCount(),
+        mesh.translucentQuads(),
+        tile.array,
+        tile.buffer,
+        tile.pass,
+        translucent,
+        null);
+  }
+
+  private static void freeBuffers(int array, int buffer) {
+    glDeleteVertexArrays(array);
+    glDeleteBuffers(buffer);
+  }
+
+  /// Sends the atlas. An atlas that is the one the texture holds with more textures in it sends
+  /// only the rows from the last settled one, which a tile that names a few new textures changes.
+  /// Any other atlas replaces the texture.
+  private void uploadAtlas(TextureAtlas atlas) {
+    if (atlasTexture == 0) atlasTexture = glGenTextures();
+    glBindTexture(GL_TEXTURE_2D, atlasTexture);
+    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+    boolean grown =
+        atlas.lineage().equals(atlasLineage)
+            && atlas.width() == atlasWidth
+            && atlas.height() == atlasHeight;
+    int from = grown ? atlasSettled : 0;
+    if (!grown) {
+      // Storage first, then the rows that hold textures: the rest is never sampled.
+      glTexImage2D(
+          GL_TEXTURE_2D,
+          0,
+          GL_RGBA8,
+          atlas.width(),
+          atlas.height(),
+          0,
+          GL_RGBA,
+          GL_UNSIGNED_BYTE,
+          0L);
+    }
+    if (atlas.filled() > from) {
+      var rows = atlas.rgba().duplicate();
+      rows.limit(atlas.filled() * atlas.width() * 4).position(from * atlas.width() * 4);
+      glTexSubImage2D(
+          GL_TEXTURE_2D,
+          0,
+          0,
+          from,
+          atlas.width(),
+          atlas.filled() - from,
+          GL_RGBA,
+          GL_UNSIGNED_BYTE,
+          rows);
+    }
+    atlasLineage = atlas.lineage();
+    atlasWidth = atlas.width();
+    atlasHeight = atlas.height();
+    atlasSettled = grown ? Math.max(atlasSettled, atlas.settled()) : atlas.settled();
+    // Nearest, since a block texture is meant to be seen as square pixels.
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    atlasFingerprint = atlas.fingerprint();
+  }
+
+  /// Describes a vertex to the vertex array that is bound, reading from the array buffer that is.
+  private static void bindAttributes() {
+    int stride = TileMesh.VERTEX_BYTES;
+    glVertexAttribPointer(0, 3, GL_SHORT, false, stride, 0);
+    glVertexAttribPointer(1, 2, GL_UNSIGNED_SHORT, true, stride, 6);
+    glVertexAttribIPointer(2, 1, GL_UNSIGNED_SHORT, stride, 10);
+    glVertexAttribPointer(3, 4, GL_UNSIGNED_BYTE, true, stride, 12);
+    for (int attribute = 0; attribute < 4; attribute++) glEnableVertexAttribArray(attribute);
+  }
+
+  /// The center of each translucent quad of the mesh, in blocks from the tile origin on x and z.
+  private static float[] centers(TileMesh mesh) {
+    int first = mesh.quadCount() - mesh.translucentQuads();
+    var data = mesh.vertices().duplicate().order(ByteOrder.LITTLE_ENDIAN);
+    int start = data.position();
+    var centers = new float[3 * mesh.translucentQuads()];
+    for (int quad = 0; quad < mesh.translucentQuads(); quad++) {
+      int at = start + (first + quad) * 4 * TileMesh.VERTEX_BYTES;
+      float x = 0;
+      float y = 0;
+      float z = 0;
+      for (int corner = 0; corner < 4; corner++) {
+        int vertex = at + corner * TileMesh.VERTEX_BYTES;
+        x += data.getShort(vertex);
+        y += data.getShort(vertex + 2);
+        z += data.getShort(vertex + 4);
+      }
+      centers[3 * quad] = x / (4f * VertexLayout.UNITS);
+      centers[3 * quad + 1] = y / (4f * VertexLayout.UNITS);
+      centers[3 * quad + 2] = z / (4f * VertexLayout.UNITS);
+    }
+    return centers;
+  }
+
+  // One index buffer serves every tile: quad n is vertices 4n to 4n+3, as triangles (0,1,2) and
+  // (0,2,3). It grows to the biggest tile seen. Growing keeps the buffer's name, which is what each
+  // tile's vertex array remembers, so no array needs rebinding.
+  private void ensureIndices(int quads) {
+    if (quads <= indexedQuads) return;
+    IntBuffer indices = MemoryUtil.memAllocInt(quads * 6);
+    try {
+      for (int quad = 0; quad < quads; quad++) {
+        int vertex = quad * 4;
+        indices
+            .put(vertex)
+            .put(vertex + 1)
+            .put(vertex + 2)
+            .put(vertex)
+            .put(vertex + 2)
+            .put(vertex + 3);
+      }
+      indices.flip();
+      if (indexBuffer == 0) indexBuffer = glGenBuffers();
+      glBindBuffer(GL_COPY_WRITE_BUFFER, indexBuffer);
+      glBufferData(GL_COPY_WRITE_BUFFER, indices, GL_STATIC_DRAW);
+    } finally {
+      MemoryUtil.memFree(indices);
+    }
+    indexedQuads = quads;
+  }
+
+  private void free(GpuTile tile) {
+    if (tile.inArena()) {
+      skins.remove(tile.arena());
+      return;
+    }
+    glDeleteVertexArrays(tile.array());
+    glDeleteBuffers(tile.buffer());
+    if (tile.translucent() != null) {
+      glDeleteVertexArrays(tile.translucent().array);
+      glDeleteBuffers(tile.translucent().indices);
+    }
+  }
+
+  /// Reads the answers of the set of queries the last frame but one used, if the GPU has them, and
+  /// turns to the other set.
+  private void readTimers() {
+    timerSet = 1 - timerSet;
+    if (!timed[timerSet]) return;
+    if (glGetQueryObjecti(timers[2 * timerSet + 1], GL_QUERY_RESULT_AVAILABLE) == 0) return;
+    stats.gpuOpaqueNanos = glGetQueryObjectui64(timers[2 * timerSet], GL_QUERY_RESULT);
+    stats.gpuTranslucentNanos = glGetQueryObjectui64(timers[2 * timerSet + 1], GL_QUERY_RESULT);
+    timed[timerSet] = false;
+  }
+
+  /// Draws a tile of every kind once, into the framebuffer that is bound, and lets them go. The
+  /// driver makes what it needs for each shader state and each kind of buffer the first time it is
+  /// drawn, which took 10 to 60 milliseconds, and a view should pay that while it opens and not
+  /// when its first tiles come in.
+  void warmUp() {
+    var vertices =
+        ByteBuffer.allocateDirect(2 * 4 * TileMesh.VERTEX_BYTES).order(ByteOrder.LITTLE_ENDIAN);
+    var bounds = new Bounds(0, 0, 0, 8);
+    var skin = new TileMesh("warm-skin", TilePlan.SKIN, vertices, 2, 1, bounds);
+    var whole = new TileMesh("warm", 0, vertices, 2, 1, bounds);
+    var marks = new TileMesh("warm-marks", 0, vertices, 2, 1, bounds);
+    var camera = Camera.initial();
+    var white = new float[3 * MARKS];
+    for (int i = 0; i < 8; i++)
+      if (!sync(
+          null,
+          List.of(whole, skin),
+          List.of(whole),
+          List.of(marks),
+          List.of(marks),
+          List.of(marks),
+          List.of(marks),
+          true)) break;
+    draw(camera.viewProjection(1.6), camera.eye(), 1e9f, white, SeeThrough.OFF, 2f / 800, 2f / 500);
+    draw(
+        camera.viewProjection(1.6),
+        camera.eye(),
+        1e9f,
+        white,
+        new SeeThrough(14, 3, 6, 10),
+        2f / 800,
+        2f / 500);
+    for (int i = 0; i < 40; i++)
+      if (!sync(null, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), true))
+        break;
+    skins.forgetOrigin();
+    stats.reset();
+  }
+
+  /// Whether the scene has anything to draw. A highlight, the plan's cells and the finding markers
+  /// are marks on a scene, not a scene.
+  boolean isEmpty() {
+    return tiles.values().stream()
+        .allMatch(tile ->
+            tile.pass() == Pass.HIGHLIGHT
+                || tile.pass() == Pass.PLAN
+                || tile.pass() == Pass.FINDING
+                || tile.pass() == Pass.ANNOTATION);
+  }
+
+  /// A sphere in which the world is drawn translucent so what lies inside it shows.
+  ///
+  /// @param x the sphere's center in blocks
+  /// @param y the center's height in blocks
+  /// @param z the center's depth in blocks
+  /// @param radius its radius in blocks, or zero for no sphere
+  record SeeThrough(float x, float y, float z, float radius) {
+    static final SeeThrough OFF = new SeeThrough(0, 0, 0, 0);
+  }
+
+  /// Draws every tile into the bound framebuffer.
+  ///
+  /// @param matrix the camera's column-major view and projection
+  /// @param cutLevel everything above this height is left out, in blocks
+  /// @param markRgb the color of each mark from 0 to [#MARKS], as red, green and blue from 0 to 1
+  /// @param see where the world is drawn translucent
+  /// @param eye the camera's position in blocks, which orders the translucent quads
+  void draw(
+      float[] matrix,
+      double[] eye,
+      float cutLevel,
+      float[] markRgb,
+      SeeThrough see,
+      float pixelX,
+      float pixelY) {
+    frustum = new Frustum(matrix);
+    // The nearest tiles first, so the depth test turns away what the far ones draw behind them.
+    var byDistance = new ArrayList<>(tiles.values());
+    byDistance.sort(Comparator.comparingDouble(tile -> distance(tile, eye)));
+    nearToFar = byDistance;
+    sortsLeft = SORTS_PER_FRAME;
+    sortUntil = System.nanoTime() + SORT_NANOS_PER_FRAME;
+    eyeNow = eye;
+    readTimers();
+    glEnable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glUseProgram(program);
+    glUniformMatrix4fv(viewProjection, false, matrix);
+    glUniform1i(atlasSampler, 0);
+    glUniform1f(cut, cutLevel);
+    glUniform3fv(markColors, markRgb);
+    glUniform1f(ghost, 1f);
+    glUniform1i(annotation, 0);
+    glUniform2f(annotationPixels, pixelX, pixelY);
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, atlasTexture);
+    glBeginQuery(TIME_ELAPSED, timers[2 * timerSet]);
+    drawWorld(cutLevel, see);
+
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(-1f, -1f);
+    drawPass(Pass.DESIGN, cutLevel);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glEndQuery(TIME_ELAPSED);
+
+    glBeginQuery(TIME_ELAPSED, timers[2 * timerSet + 1]);
+    drawTranslucent(eye, cutLevel, see);
+    glEndQuery(TIME_ELAPSED);
+    timed[timerSet] = true;
+
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(-2f, -2f);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(false);
+    glDepthFunc(GL_LEQUAL);
+    drawPass(Pass.PLAN, cutLevel);
+    drawPass(Pass.HIGHLIGHT, cutLevel);
+
+    glPolygonOffset(-3f, -3f);
+    glDepthFunc(GL_GREATER);
+    glUniform1f(ghost, HIDDEN_OPACITY);
+    drawPass(Pass.FINDING, cutLevel);
+    glDepthFunc(GL_LEQUAL);
+    glUniform1f(ghost, 1f);
+    drawPass(Pass.FINDING, cutLevel);
+    if (annotationsThroughTerrain) glDisable(GL_DEPTH_TEST);
+    glUniform1i(annotation, 1);
+    drawPass(Pass.ANNOTATION, cutLevel);
+    glUniform1i(annotation, 0);
+    glEnable(GL_DEPTH_TEST);
+    glDepthFunc(GL_LESS);
+    glDepthMask(true);
+    glDisable(GL_BLEND);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+  }
+
+  // The world is drawn whole, or in two draws when the see-through sphere is on. What lies outside
+  // the sphere is drawn opaque and writes depth. What lies inside is drawn over it, blended and
+  // without writing depth, so the design's cells and anything else drawn after it show through the
+  // terrain, and the opaque terrain beyond the sphere still hides what is behind it. Translucent
+  // terrain faces are not sorted, so where several overlap the order of blending is the order of
+  // the
+  // tiles, which is fine at a uniform low opacity.
+  private void drawWorld(float cutLevel, SeeThrough see) {
+    if (see.radius() <= 0) {
+      glUniform1i(seePass, 0);
+      drawPass(Pass.WORLD, cutLevel);
+      return;
+    }
+    glUniform4f(seeSphere, see.x(), see.y(), see.z(), see.radius());
+    glUniform1i(seePass, 1);
+    drawPass(Pass.WORLD, cutLevel);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(false);
+    glUniform1i(seePass, 2);
+    drawPass(Pass.WORLD, cutLevel);
+    glDepthMask(true);
+    glDisable(GL_BLEND);
+    glUniform1i(seePass, 0);
+  }
+
+  /// Whether a tile of the world or the design is wholly outside the view. The marks are few and
+  /// small, and always drawn.
+  private boolean culled(GpuTile tile, Pass pass) {
+    return (pass == Pass.WORLD || pass == Pass.DESIGN)
+        && frustum != null
+        && !frustum.sees(tile.bounds());
+  }
+
+  // The opaque quads of the pass's tiles, which are the first of each mesh.
+  private void drawPass(Pass pass, float cutLevel) {
+    for (GpuTile tile : nearToFar) {
+      if (tile.pass() != pass || tile.inArena()) continue;
+      Bounds bounds = tile.bounds();
+      // A tile that starts above the cut has nothing left to show.
+      if (bounds.minY() > cutLevel) continue;
+      if (culled(tile, pass)) continue;
+      int quads = tile.quadCount() - tile.translucentQuads();
+      if (quads == 0) continue;
+      glUniform3f(origin, bounds.ox(), pass == Pass.ANNOTATION ? bounds.minY() : 0, bounds.oz());
+      glBindVertexArray(tile.array());
+      glDrawElements(GL_TRIANGLES, quads * 6, GL_UNSIGNED_INT, 0L);
+      stats.tilesDrawn++;
+      stats.opaqueQuads += quads;
+    }
+    // The skins are the farthest tiles, and go last.
+    if (pass == Pass.WORLD) {
+      stats.opaqueQuads += skins.draw(false, frustum, eyeNow);
+      stats.skinBufferBytes = skins.bytes();
+    }
+  }
+
+  // The translucent quads of the world, then of the design, each from far to near. They are blended
+  // and do not write depth, so the opaque scene already drawn hides them where it is in front, and
+  // they hide nothing. The design's are pulled toward the camera as its opaque quads are. The depth
+  // mask, the blend and the offset are put back as they were found, since the passes after this one
+  // set their own and a draw after those must not inherit these.
+  private void drawTranslucent(double[] eye, float cutLevel, SeeThrough see) {
+    // Pass 3 fades what lies inside the sphere and draws what lies outside it whole.
+    glUniform1i(seePass, see.radius() > 0 ? 3 : 0);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    glDepthMask(false);
+    drawTranslucentPass(Pass.WORLD, eye, cutLevel);
+    glEnable(GL_POLYGON_OFFSET_FILL);
+    glPolygonOffset(-1f, -1f);
+    drawTranslucentPass(Pass.DESIGN, eye, cutLevel);
+    glDisable(GL_POLYGON_OFFSET_FILL);
+    glDepthMask(true);
+    glDisable(GL_BLEND);
+    glUniform1i(seePass, 0);
+  }
+
+  private void drawTranslucentPass(Pass pass, double[] eye, float cutLevel) {
+    // The skins are far, so their water is drawn first, the farthest block of it first.
+    if (pass == Pass.WORLD) stats.translucentQuads += skins.draw(true, frustum, eye);
+    var farToNear = new ArrayList<GpuTile>();
+    for (GpuTile tile : tiles.values()) {
+      if (tile.pass() == pass
+          && !tile.inArena()
+          && tile.translucent() != null
+          && tile.bounds().minY() <= cutLevel
+          && !culled(tile, pass)) farToNear.add(tile);
+    }
+    farToNear.sort(Comparator.comparingDouble((GpuTile tile) -> distance(tile, eye)).reversed());
+    // The nearest tiles are sorted first, since a wrong order is plainest close up.
+    var nearest = new ArrayList<>(farToNear);
+    java.util.Collections.reverse(nearest);
+    var drawn = new java.util.HashSet<GpuTile>();
+    for (GpuTile tile : nearest) if (sort(tile, eye)) drawn.add(tile);
+    for (GpuTile tile : farToNear) {
+      if (!drawn.contains(tile)) continue;
+      Bounds bounds = tile.bounds();
+      glUniform3f(origin, bounds.ox(), 0, bounds.oz());
+      glBindVertexArray(tile.translucent().array);
+      glDrawElements(GL_TRIANGLES, tile.translucent().count * 6, GL_UNSIGNED_INT, 0L);
+      stats.translucentQuads += tile.translucent().count;
+    }
+  }
+
+  /// The squared distance in the ground plane from the eye to the middle of the tile's columns.
+  private static double distance(GpuTile tile, double[] eye) {
+    Bounds bounds = tile.bounds();
+    double dx = bounds.ox() + 0.5 * TilePlan.TILE_BLOCKS - eye[0];
+    double dz = bounds.oz() + 0.5 * TilePlan.TILE_BLOCKS - eye[2];
+    return dx * dx + dz * dz;
+  }
+
+  /// Fills the tile's translucent index buffer with its quads from far to near, when the camera has
+  /// moved since it was last filled. A tile past [#SORT_LIMIT] is filled once, in file order.
+  ///
+  /// @return whether the tile has indices to draw: false for a tile never sorted, which waits for a
+  ///   frame that has room
+  private boolean sort(GpuTile tile, double[] eye) {
+    Translucent t = tile.translucent();
+    Bounds bounds = tile.bounds();
+    boolean first = Double.isNaN(t.sortedX);
+    boolean moved =
+        Math.abs(eye[0] - t.sortedX) >= SORT_STEP
+            || Math.abs(eye[1] - t.sortedY) >= SORT_STEP
+            || Math.abs(eye[2] - t.sortedZ) >= SORT_STEP;
+    // Water that is far from the eye keeps the order it had: it is a few pixels, and sorting it
+    // each time the camera moves is what a view of a sea of tiles cannot afford.
+    boolean far = distance(tile, eye) > SORT_RANGE * SORT_RANGE;
+    if (!first && (!moved || far || t.count > SORT_LIMIT)) return true;
+    if (sortsLeft <= 0 || (sortsLeft < SORTS_PER_FRAME && System.nanoTime() >= sortUntil))
+      return !first;
+    sortsLeft--;
+    long sortBegun = System.nanoTime();
+    int[] order = new int[t.count];
+    if (t.count <= SORT_LIMIT) {
+      // Distances are positive floats, whose bits order as the numbers do, so each quad sorts as
+      // one long of its distance above its number.
+      long[] keys = new long[t.count];
+      for (int quad = 0; quad < t.count; quad++) {
+        double dx = bounds.ox() + t.centers[3 * quad] - eye[0];
+        double dy = t.centers[3 * quad + 1] - eye[1];
+        double dz = bounds.oz() + t.centers[3 * quad + 2] - eye[2];
+        float distance = (float) (dx * dx + dy * dy + dz * dz);
+        keys[quad] = ((long) Float.floatToIntBits(distance) << 32) | quad;
+      }
+      Arrays.sort(keys);
+      // Farthest first.
+      for (int rank = 0; rank < t.count; rank++)
+        order[rank] = (int) (keys[t.count - 1 - rank] & 0xffffffffL);
+    } else {
+      for (int quad = 0; quad < t.count; quad++) order[quad] = quad;
+    }
+    int firstQuad = tile.quadCount() - tile.translucentQuads();
+    IntBuffer indices = MemoryUtil.memAllocInt(t.count * 6);
+    try {
+      for (int rank = 0; rank < t.count; rank++) {
+        int vertex = (firstQuad + order[rank]) * 4;
+        indices
+            .put(vertex)
+            .put(vertex + 1)
+            .put(vertex + 2)
+            .put(vertex)
+            .put(vertex + 2)
+            .put(vertex + 3);
+      }
+      indices.flip();
+      // The index buffer is a vertex array's state, which this binds the array to set.
+      glBindVertexArray(t.array);
+      glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, t.indices);
+      glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices, GL_DYNAMIC_DRAW);
+    } finally {
+      MemoryUtil.memFree(indices);
+    }
+    t.sortedX = eye[0];
+    t.sortedY = eye[1];
+    t.sortedZ = eye[2];
+    stats.sortNanos += System.nanoTime() - sortBegun;
+    stats.sorts++;
+    return true;
+  }
+
+  /// Deletes every GL object this scene made.
+  void release() {
+    for (int timer : timers) glDeleteQueries(timer);
+    skins.release();
+    for (GpuTile tile : tiles.values()) free(tile);
+    tiles.clear();
+    for (GpuTile tile : toFree) free(tile);
+    toFree.clear();
+    if (partial != null) freeBuffers(partial.array, partial.buffer);
+    partial = null;
+    if (atlasTexture != 0) glDeleteTextures(atlasTexture);
+    if (indexBuffer != 0) glDeleteBuffers(indexBuffer);
+    glDeleteProgram(program);
+    atlasTexture = 0;
+    indexBuffer = 0;
+    atlasFingerprint = null;
+    indexedQuads = 0;
+  }
+}

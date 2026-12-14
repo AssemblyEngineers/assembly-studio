@@ -1,0 +1,438 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.api.ProposedEdits.Create;
+import org.assemblyengine.studio.api.ProposedEdits.Delete;
+import org.assemblyengine.studio.api.ProposedEdits.Proposal;
+import org.assemblyengine.studio.api.ProposedEdits.Rename;
+import org.assemblyengine.studio.api.ProposedEdits.Replace;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ExtensionEditsTest {
+  @TempDir Path temp;
+  private Path site;
+  private WorkspaceView view;
+  private ExtensionEdits edits;
+  private final List<org.assemblyengine.studio.extensions.ExtensionCalls.Notice> notices =
+      new ArrayList<>();
+  private final AtomicBoolean ownsTool = new AtomicBoolean(true);
+  private final AtomicReference<BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>>>
+      host = new AtomicReference<>();
+
+  @BeforeEach
+  void open() throws Exception {
+    site = Files.createDirectories(temp.resolve("site")).toRealPath();
+    write("site.ae", "site example { language = 1 }\n");
+    write("first.ae", "before\n");
+    write("move.ae", "move me\n");
+    write("delete.ae", "delete me\n");
+    var preferences = new StudioPreferences(temp.resolve("config/preferences.properties"));
+    preferences.setSiteTrust(site, false);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var model = DemoSite.openLocal(site);
+      view = new WorkspaceView(model, path -> {}, theme -> {}, null, preferences);
+      view.proposals()
+          .cellsForTest(() -> {
+            throw new IOException("No cells in this fixture.");
+          });
+      view.proposals().confirmationForTest((plan, unsaved) -> true);
+      view.proposals().noticeForTest(message -> {});
+      host.set(view::applyDesignEdit);
+      edits =
+          new ExtensionEdits(
+              "example.component",
+              site,
+              model.lsp(),
+              view.editorPanel(),
+              view.proposals(),
+              (edit, done) -> {
+                assertTrue(SwingUtilities.isEventDispatchThread());
+                host.get().accept(edit, done);
+              },
+              tool -> ownsTool.get() && tool.equals("example.tool"),
+              message -> {
+                assertTrue(SwingUtilities.isEventDispatchThread());
+                notices.add(message);
+              });
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+    until(() -> ui(() -> view.proposals().proposal()) != null);
+  }
+
+  @AfterEach
+  void close() throws Exception {
+    if (edits != null) SwingUtilities.invokeAndWait(edits::close);
+    if (view != null) SwingUtilities.invokeAndWait(view::dispose);
+  }
+
+  private void write(String path, String text) throws IOException {
+    Files.createDirectories(site.resolve(path).getParent());
+    Files.writeString(site.resolve(path), text);
+  }
+
+  private String read(String path) throws IOException {
+    return Files.readString(site.resolve(path));
+  }
+
+  private Proposal completeProposal() {
+    return new Proposal(
+        "Extension proposal",
+        List.of(
+            new Replace("first.ae", "before\n", "after\n"),
+            new Create("new/added.ae", "created\n"),
+            new Rename("move.ae", "renamed.ae", false),
+            new Delete("delete.ae", "delete me\n")));
+  }
+
+  private void assertOriginalFiles() throws IOException {
+    assertEquals("before\n", read("first.ae"));
+    assertEquals("move me\n", read("move.ae"));
+    assertEquals("delete me\n", read("delete.ae"));
+    assertFalse(Files.exists(site.resolve("renamed.ae")));
+    assertFalse(Files.exists(site.resolve("new/added.ae")));
+  }
+
+  @Test
+  void reviewPreviewsAllOperationsAndRejectRestoresOriginalFiles() throws Exception {
+    SwingUtilities.invokeAndWait(() -> edits.review(completeProposal()));
+    until(() -> ui(() -> view.proposals().review()) != null);
+    assertTrue(ui(() -> view.proposals().isOpen()), "review must never silently accept");
+    assertEquals("after\n", read("first.ae"));
+    assertEquals("created\n", read("new/added.ae"));
+    assertEquals("move me\n", read("renamed.ae"));
+    assertFalse(Files.exists(site.resolve("move.ae")));
+    assertFalse(Files.exists(site.resolve("delete.ae")));
+    assertTrue(ui(() -> notices.isEmpty()));
+    step(ProposalController.REJECT);
+    assertOriginalFiles();
+  }
+
+  @Test
+  void acceptedModuleProposalCanBeReopenedAndRejectedByUndoAccept() throws Exception {
+    SwingUtilities.invokeAndWait(() -> edits.review(completeProposal()));
+    until(() -> ui(() -> view.proposals().review()) != null);
+    step(ProposalController.ACCEPT);
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertEquals("after\n", read("first.ae"));
+    step(ProposalController.UNDO_ACCEPT);
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    step(ProposalController.REJECT);
+    assertOriginalFiles();
+  }
+
+  @Test
+  void activeToolUsesTheHostsSingleUndoForTheCompleteEdit() throws Exception {
+    var applied = new CompletableFuture<Void>();
+    host.set((edit, done) ->
+        view.applyDesignEdit(
+            edit,
+            outcome -> {
+              done.accept(outcome);
+              assertInstanceOf(WorkspaceEditApplier.Applied.class, outcome);
+              applied.complete(null);
+            }));
+    SwingUtilities.invokeAndWait(() -> edits.oneUndoStep("example.tool", completeProposal()));
+    applied.get(20, TimeUnit.SECONDS);
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertEquals("after\n", read("first.ae"));
+    assertTrue(ui(view::undoDesignEdit).get(20, TimeUnit.SECONDS).isEmpty());
+    assertOriginalFiles();
+  }
+
+  @Test
+  void drawingAndItsFinishedListenersReplacementShareOneEditorUndo() throws Exception {
+    var path = Path.of("first.ae");
+    var model = DemoSite.openLocal(site);
+    var fallback = model.lsp();
+    var server =
+        (org.assemblyengine.studio.lsp.LanguageServer)
+            java.lang.reflect.Proxy.newProxyInstance(
+                getClass().getClassLoader(),
+                new Class<?>[] {org.assemblyengine.studio.lsp.LanguageServer.class},
+                (proxy, method, args) ->
+                    method.getName().equals("fileVersions")
+                        ? java.util.Map.of("first.ae", 1)
+                        : method.invoke(fallback, args));
+    var panel =
+        ui(() ->
+            new EditorPanel(
+                model, ignored -> {}, ignored -> null, new SessionOperations(), server));
+    var module =
+        ui(() ->
+            new ExtensionEdits(
+                "example.component",
+                site,
+                server,
+                panel,
+                view.proposals(),
+                (edit, done) -> fail("A finished listener must join its drawing"),
+                id -> ownsTool.get(),
+                notices::add));
+    try {
+      SwingUtilities.invokeAndWait(() -> panel.open(path));
+      until(() -> ui(() -> path.equals(panel.currentFile()) && !panel.isBusy()));
+      var edit =
+          new WorkspaceEdit(
+              List.of(
+                  new WorkspaceEdit.FileEdit(
+                      site.resolve(path).toUri().toString(),
+                      1L,
+                      List.of(
+                          new WorkspaceEdit.TextEdit(
+                              new WorkspaceEdit.Range(
+                                  new WorkspaceEdit.Position(0, 0),
+                                  new WorkspaceEdit.Position(0, 6)),
+                              "drawn")))));
+      SwingUtilities.invokeAndWait(() ->
+          panel.applyDrawing(
+              edit,
+              "Draw area",
+              outcome -> {
+                assertInstanceOf(WorkspaceEditApplier.Applied.class, outcome);
+                assertEquals("drawn\n", panel.currentText());
+                module.oneUndoStep(
+                    "example.tool",
+                    new Proposal(
+                        "Include the drawing",
+                        List.of(
+                            new Replace("first.ae", panel.currentText(), "drawn and linked\n"))));
+                ownsTool.set(false);
+              }));
+      until(() -> ui(() -> "Undo Draw area".equals(panel.historyName(false, false))));
+      assertTrue(notices.isEmpty(), notices.toString());
+      assertEquals("drawn and linked\n", ui(panel::currentText));
+      assertTrue(ui(panel::undoCurrent));
+      until(() -> "before\n".equals(ui(panel::currentText)));
+      assertEquals("before\n", read("first.ae"));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        module.close();
+        panel.disposeNow();
+      });
+    }
+  }
+
+  @Test
+  void wrongToolAndPathsAndOriginalContentAreRefusedWithoutChangingFiles() throws Exception {
+    SwingUtilities.invokeAndWait(() -> edits.oneUndoStep("another.tool", completeProposal()));
+    assertEquals(
+        "Extension: example.component\nTool: another.tool", ui(() -> notices.getLast()).details());
+    for (var path :
+        List.of(
+            "../outside.ae",
+            site.resolve("absolute.ae").toString(),
+            "folder/../outside.ae",
+            "folder//bad.ae",
+            ".ae/private.ae",
+            "notes.txt")) {
+      int before = ui(notices::size);
+      SwingUtilities.invokeAndWait(() ->
+          edits.oneUndoStep(
+              "example.tool", new Proposal("Bad path", List.of(new Create(path, "bad")))));
+      until(() -> ui(notices::size) > before);
+    }
+    int before = ui(notices::size);
+    SwingUtilities.invokeAndWait(() ->
+        edits.oneUndoStep(
+            "example.tool",
+            new Proposal("Stale", List.of(new Delete("delete.ae", "not the original")))));
+    until(() -> ui(notices::size) > before);
+    var issue = ui(notices::getLast);
+    assertFalse(issue.message().contains("delete.ae"));
+    assertTrue(issue.details().contains("delete.ae no longer matches"));
+    assertOriginalFiles();
+  }
+
+  @Test
+  void symlinksCannotRedirectCreateReplaceOrDeleteOutsideTheSite() throws Exception {
+    var outside = Files.createDirectory(temp.resolve("outside"));
+    Files.writeString(outside.resolve("outside.ae"), "untouched");
+    Files.createSymbolicLink(site.resolve("link"), outside);
+    int before = ui(notices::size);
+    SwingUtilities.invokeAndWait(() ->
+        edits.oneUndoStep(
+            "example.tool",
+            new Proposal("Linked", List.of(new Delete("link/outside.ae", "untouched")))));
+    until(() -> ui(notices::size) > before);
+    assertEquals("untouched", Files.readString(outside.resolve("outside.ae")));
+  }
+
+  @Test
+  void ignoredRenamePreservesBothFilesAndTheRemainingChangesStillHaveOneUndo() throws Exception {
+    write("taken.ae", "already here");
+    var applied = new CompletableFuture<Void>();
+    host.set((edit, done) ->
+        view.applyDesignEdit(
+            edit,
+            outcome -> {
+              done.accept(outcome);
+              applied.complete(null);
+            }));
+    SwingUtilities.invokeAndWait(() ->
+        edits.oneUndoStep(
+            "example.tool",
+            new Proposal(
+                "Conditional",
+                List.of(
+                    new Rename("move.ae", "taken.ae", true),
+                    new Replace("first.ae", "before\n", "after\n")))));
+    applied.get(20, TimeUnit.SECONDS);
+    assertEquals("move me\n", read("move.ae"));
+    assertEquals("already here", read("taken.ae"));
+    assertTrue(ui(view::undoDesignEdit).get(20, TimeUnit.SECONDS).isEmpty());
+    assertOriginalFiles();
+    assertEquals("already here", read("taken.ae"));
+  }
+
+  @Test
+  void staleDiskBetweenPreparationAndHostApplyIsRefusedWhole() throws Exception {
+    var offered = new CompletableFuture<WorkspaceEdit>();
+    var completion = new AtomicReference<Consumer<WorkspaceEditApplier.Outcome>>();
+    host.set((edit, done) -> {
+      completion.set(done);
+      offered.complete(edit);
+    });
+    SwingUtilities.invokeAndWait(() -> edits.oneUndoStep("example.tool", completeProposal()));
+    var edit = offered.get(20, TimeUnit.SECONDS);
+    write("first.ae", "external edit\n");
+    SwingUtilities.invokeAndWait(() -> view.applyDesignEdit(edit, completion.get()));
+    until(() -> ui(() -> !notices.isEmpty()));
+    assertEquals("external edit\n", read("first.ae"));
+    assertEquals("move me\n", read("move.ae"));
+    assertEquals("delete me\n", read("delete.ae"));
+    assertFalse(Files.exists(site.resolve("new/added.ae")));
+  }
+
+  @Test
+  void namedDataCreationIsReviewedAndDeletedOnRejectButUnreferencedDataIsRefused()
+      throws Exception {
+    var withData =
+        new Proposal(
+            "Data",
+            List.of(
+                new Replace("first.ae", "before\n", "block one { source = \"new.bin\" }\n"),
+                new Create("data/new.bin", "new data")));
+    SwingUtilities.invokeAndWait(() -> edits.review(withData));
+    until(() -> ui(() -> view.proposals().review()) != null);
+    assertEquals("new data", read("data/new.bin"));
+    step(ProposalController.REJECT);
+    assertFalse(Files.exists(site.resolve("data/new.bin")));
+    int before = ui(notices::size);
+    SwingUtilities.invokeAndWait(() ->
+        edits.oneUndoStep(
+            "example.tool",
+            new Proposal("Unreferenced", List.of(new Create("data/orphan.bin", "orphan")))));
+    until(() -> ui(notices::size) > before);
+    assertFalse(Files.exists(site.resolve("data/orphan.bin")));
+  }
+
+  @Test
+  void closedAdapterAndOffThreadCallsCannotStartEdits() throws Exception {
+    assertThrows(IllegalStateException.class, () -> edits.review(completeProposal()));
+    SwingUtilities.invokeAndWait(edits::close);
+    var failure =
+        ui(() ->
+            assertThrows(
+                IllegalStateException.class,
+                () -> edits.oneUndoStep("example.tool", completeProposal())));
+    assertTrue(failure.getMessage().contains("closed"));
+    assertOriginalFiles();
+  }
+
+  @Test
+  void losingToolOwnershipDuringPreparationRefusesTheEntireOperation() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      edits.oneUndoStep("example.tool", completeProposal());
+      ownsTool.set(false);
+    });
+    until(() -> ui(() -> !notices.isEmpty()));
+    assertTrue(ui(() -> notices.getLast().message()).contains("active tool changed"));
+    assertOriginalFiles();
+  }
+
+  @Test
+  void offeringSomethingThatIsNotAJobIdIsRefusedAndChangesNothing() throws Exception {
+    SwingUtilities.invokeAndWait(() ->
+        assertThrows(IllegalArgumentException.class, () -> view.proposals().offerJob("invalid")));
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertOriginalFiles();
+  }
+
+  @Test
+  void rejectingNamedDataRenameAndDeletionRestoresBothOriginalDocuments() throws Exception {
+    var design = "block one { source = \"old.bin\" other = \"remove.bin\" }\n";
+    write("first.ae", design);
+    write("data/old.bin", "old data");
+    write("data/remove.bin", "remove data");
+    SwingUtilities.invokeAndWait(() ->
+        edits.review(
+            new Proposal(
+                "Data changes",
+                List.of(
+                    new Replace("first.ae", design, "block one { source = \"renamed.bin\" }\n"),
+                    new Rename("data/old.bin", "data/renamed.bin", false),
+                    new Delete("data/remove.bin", "remove data")))));
+    until(() -> ui(() -> view.proposals().review()) != null);
+    assertEquals("old data", read("data/renamed.bin"));
+    assertFalse(Files.exists(site.resolve("data/remove.bin")));
+    step(ProposalController.REJECT);
+    assertEquals(design, read("first.ae"));
+    assertEquals("old data", read("data/old.bin"));
+    assertEquals("remove data", read("data/remove.bin"));
+    assertFalse(Files.exists(site.resolve("data/renamed.bin")));
+  }
+
+  private void step(String command) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.run(command));
+    until(() -> !ui(() -> view.proposals().busy()));
+  }
+
+  private interface Condition {
+    boolean holds() throws Exception;
+  }
+
+  private static void until(Condition condition) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+    while (!condition.holds()) {
+      SwingUtilities.invokeAndWait(() -> {});
+      if (System.nanoTime() > deadline)
+        throw new AssertionError("Timed out waiting for edit result.");
+      Thread.sleep(5);
+    }
+  }
+
+  private static <T> T ui(java.util.function.Supplier<T> read) throws Exception {
+    var result = new AtomicReference<T>();
+    SwingUtilities.invokeAndWait(() -> result.set(read.get()));
+    return result.get();
+  }
+}

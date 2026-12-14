@@ -1,0 +1,802 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.KeyboardFocusManager;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
+import javax.swing.JComponent;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.documents.NewDesignFile;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.forms.MemberForm;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.Member;
+import org.assemblyengine.studio.serve.MemberType;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.MemberValue.ElementsValue;
+import org.assemblyengine.studio.serve.MemberValue.PositionsValue;
+import org.assemblyengine.studio.serve.MemberValue.RecordsValue;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.WorkspaceClient.Members;
+import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
+import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
+import org.assemblyengine.studio.shapes.DesignAddress;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.shapes.MemberNames;
+import org.assemblyengine.studio.view3d.View3dPane;
+
+/// Resolves current findings and solver stops to the same design addresses as the form and view.
+final class DesignMessages {
+  static final String GO_TO_SETTING = "finding.go-to-setting";
+  static final String GO_TO_SOURCE = "finding.go-to-source";
+  static final String SHOW_STOP = "solve.show-in-view";
+  private static final String OPEN_DESIGN_FILE = "file.open-design";
+  private static final String FETCH_WORLD = "server.fetch-world";
+  private final ElementInspector inspector;
+  private final Consumer<JComponent> viewport;
+  private final LanguageServer lsp;
+  private final EditorPanel editor;
+  private final ElementSelection selection;
+  private final BiConsumer<DesignAddress, String> runAt;
+  private final Function<String, List<ExtensionJobs.ReportedStop>> stops;
+  private final BiConsumer<Span, Span> showStop;
+  private final Consumer<Findings.Finding> openFinding;
+  private Consumer<Findings.Finding> showFinding;
+  private BiConsumer<String, Diagnostic> newDesignFile;
+  private Predicate<Path> designFileListed;
+  private BiConsumer<Path, Diagnostic> moveToDesignFile;
+  private Key shown;
+  private AddressedMessage selectedMessage;
+  private boolean selectingAddress;
+  private DesignMessage.Action primary;
+  private DesignMessage.Action secondary;
+  private DesignMessagePanel inspectorPanel;
+  private DesignAddress markedElement;
+  private JobClient.Stop markedStop;
+  private Refusal refusal;
+  private java.util.function.Supplier<PlanList.World> snapshotWorld = () -> PlanList.World.UNKNOWN;
+  private java.util.function.BooleanSupplier canFetch = () -> false;
+  private Runnable fetch = () -> {};
+
+  DesignMessages(
+      ElementInspector inspector,
+      Consumer<JComponent> viewport,
+      LanguageServer lsp,
+      EditorPanel editor,
+      ElementSelection selection,
+      BiConsumer<DesignAddress, String> runAt,
+      Function<String, List<ExtensionJobs.ReportedStop>> stops,
+      BiConsumer<Span, Span> showStop,
+      Consumer<Findings.Finding> openFinding) {
+    this.inspector = inspector;
+    this.viewport = viewport;
+    this.lsp = lsp;
+    this.editor = editor;
+    this.selection = selection;
+    this.runAt = runAt;
+    this.stops = stops;
+    this.showStop = showStop;
+    this.openFinding = openFinding;
+  }
+
+  /// Lets the Inspector know when the site's world snapshot is older than an Apply or a Roll back,
+  /// as the Plan pane does, so it never says what the world holds from that snapshot.
+  ///
+  /// @param world what became of the world after the site's world snapshot was fetched
+  /// @param canFetch whether Fetch world… can open now
+  /// @param fetch opens Fetch world…, which shows its command before it runs
+  void onSnapshotWorld(
+      java.util.function.Supplier<PlanList.World> world,
+      java.util.function.BooleanSupplier canFetch,
+      Runnable fetch) {
+    snapshotWorld = Objects.requireNonNull(world);
+    this.canFetch = Objects.requireNonNull(canFetch);
+    this.fetch = Objects.requireNonNull(fetch);
+  }
+
+  void onShowFinding(Consumer<Findings.Finding> callback) {
+    showFinding = callback;
+  }
+
+  /// Lets a finding that tells the builder to move a block to a design file do the move: to a new
+  /// file it names, or to the one the engine names when the site already has it.
+  ///
+  /// @param create asks for a new file, starting from the name the engine suggests or an empty
+  ///   name, and moves the finding's block into it
+  /// @param listed whether the site lists a design file, by its path relative to the site
+  /// @param move moves the finding's block into a listed design file
+  void onNewDesignFile(
+      BiConsumer<String, Diagnostic> create,
+      Predicate<Path> listed,
+      BiConsumer<Path, Diagnostic> move) {
+    newDesignFile = create;
+    designFileListed = listed;
+    moveToDesignFile = move;
+  }
+
+  private record Key(
+      DesignMessage.Kind kind,
+      String text,
+      String details,
+      DesignAddress address,
+      boolean currentShape,
+      Object source,
+      String actionId) {}
+
+  private record AddressedMessage(DesignAddress address, Object source) {}
+
+  void refresh() {
+    if (selectingAddress) return;
+    if (markedElement != null
+        && stops.apply(markedElement.element()).stream()
+            .noneMatch(stop -> stop.value().equals(markedStop))) {
+      showStop.accept(null, null);
+      markedElement = null;
+      markedStop = null;
+    }
+    if (refusal != null
+        && (!refusal.versions().equals(lsp.fileVersions())
+            || !Objects.equals(refusal.element(), selection.current()))) refusal = null;
+    if (refusal != null) {
+      publish(
+          new DesignMessage(DesignMessage.Kind.WARNING, refusal.text(), "", null), null, refusal);
+      inspector.stateNote(null);
+      return;
+    }
+    String selected = selection.current();
+    String quiet = null;
+    if (selected != null) {
+      var members = members(selected);
+      var element =
+          lsp.elements().stream()
+              .filter(e ->
+                  selected.equals(e.name())
+                      && (selection.file() == null || selection.file().toString().equals(e.path())))
+              .findFirst()
+              .orElse(null);
+      if (element != null) {
+        Diagnostic warning = null;
+        Diagnostic error = null;
+        for (var diagnostic : lsp.diagnostics()) {
+          if (SolveStanding.of(diagnostic).needed() || !belongsTo(element, diagnostic)) continue;
+          if (diagnostic.error()) {
+            if (error == null || inSelectionStrip(address(diagnostic))) error = diagnostic;
+          } else if (warning == null || inSelectionStrip(address(diagnostic))) warning = diagnostic;
+        }
+        if (error != null) {
+          inspector.stateNote(null);
+          publishFinding(error);
+          return;
+        }
+        var reported = stops.apply(selected);
+        if (!reported.isEmpty()) {
+          var stop = reported.getFirst();
+          var address = stopAddress(selected, members, stop.value());
+          for (var candidate : reported) {
+            var place = stopAddress(selected, members, candidate.value());
+            if (inSelectionStrip(place)) {
+              stop = candidate;
+              address = place;
+              break;
+            }
+          }
+          inspector.stateNote(null);
+          publish(stop(members, address, stop), address, stop);
+          return;
+        }
+        if (warning != null) {
+          inspector.stateNote(null);
+          publishFinding(warning);
+          return;
+        }
+        // Only the engine's word that the cells are in place says anything of the world. Its
+        // silence is no claim that they are not: an element that adopts its cells never gets that
+        // word, and a plan refused for the whole site drops it from every element.
+        for (var outcome : lsp.outcomes())
+          if (belongsTo(element, outcome)) {
+            var world = snapshotWorld.get();
+            // Still reading when the site's snapshot was fetched: nothing yet says the cells
+            // are in place now.
+            if (world == null) break;
+            if (world.kind() != PlanList.World.Kind.CURRENT) {
+              // The engine read "in place" off the site's world snapshot, and a run has written
+              // to the world since it was fetched, or Studio can't tell whether one has: the Plan
+              // pane withholds "in world" then too.
+              inspector.stateNote(null);
+              publish(olderSnapshot(world), null, world, false);
+              return;
+            }
+            // The word must come from a check of the text as it is against the snapshot chosen
+            // now. Journey 12 review: after an edit, or a fetch while the new check ran or after
+            // it stopped, an earlier check's "in place" stood for cells that had changed.
+            if (lsp.designCurrent() && lsp.checkedWithChosenInputs() && !lsp.holdingBackErrors())
+              quiet = FindingCopy.title(Findings.fromDiagnostic(outcome));
+            break;
+          }
+      }
+    }
+    inspector.stateNote(quiet);
+    var outside = outsideError(selected);
+    if (outside != null) {
+      var finding = Findings.fromDiagnostic(outside);
+      publish(outsideMessage(finding), null, outside);
+      return;
+    }
+    publish(null, null, null);
+  }
+
+  /// The first error the engine reports in a design file that no element contains, preferring the
+  /// file the builder is looking at. A stale element list never claims a position it no longer
+  /// covers, so what is left over really is outside every element.
+  private Diagnostic outsideError(String selected) {
+    var current = selection.file();
+    Diagnostic any = null;
+    for (var diagnostic : lsp.diagnostics()) {
+      if (!SolveStanding.designError(diagnostic)
+          || DiagnosticLocation.from(diagnostic).isEmpty()
+          || lsp.elements().stream().anyMatch(element -> belongsTo(element, diagnostic))) continue;
+      if (current != null && current.toString().equals(diagnostic.file())) return diagnostic;
+      if (any == null) any = diagnostic;
+    }
+    return any;
+  }
+
+  private DesignMessage outsideMessage(Findings.Finding finding) {
+    if (FindingCopy.statesExpectation(finding)) return finding(finding, null);
+    var source =
+        new DesignMessage.Action(GO_TO_SOURCE, "Go to source", () -> openFinding.accept(finding));
+    // The preview and the Inspector offer the repair the source card offers, so it does not
+    // depend on which of them the builder reads the finding in.
+    var repair = designFileRepair(finding);
+    return repair == null
+        ? new DesignMessage(
+            DesignMessage.Kind.FINDING,
+            FindingCopy.headline(finding),
+            FindingCopy.details(finding),
+            source)
+        : new DesignMessage(
+            DesignMessage.Kind.FINDING,
+            FindingCopy.headline(finding),
+            FindingCopy.details(finding),
+            repair,
+            source);
+  }
+
+  /// Says in the preview and the Inspector why an out of order undo or redo changed nothing. It
+  /// goes when the text, or the element the builder is on, changes.
+  void refuse(String text) {
+    refusal = new Refusal(text, Map.copyOf(lsp.fileVersions()), selection.current());
+    refresh();
+  }
+
+  void clearRefusal() {
+    if (refusal == null) return;
+    refusal = null;
+    refresh();
+  }
+
+  private record Refusal(String text, Map<String, Integer> versions, String element) {}
+
+  private void publishFinding(Diagnostic diagnostic) {
+    var finding = Findings.fromDiagnostic(diagnostic);
+    var address = address(diagnostic);
+    publish(finding(finding, address), address, diagnostic);
+  }
+
+  private boolean inSelectionStrip(DesignAddress address) {
+    return address != null && inspector.messageInSelectionStrip(address.part());
+  }
+
+  private static boolean belongsTo(LanguageServer.Element element, Diagnostic diagnostic) {
+    if (!element.path().equals(diagnostic.file())) return false;
+    if (diagnostic.positioned())
+      return element.contains(diagnostic) || element.first() == diagnostic.line();
+    return element.name().equals(diagnostic.namedPart());
+  }
+
+  private DesignMessage olderSnapshot(PlanList.World world) {
+    var action =
+        canFetch.getAsBoolean()
+            ? new DesignMessage.Action(FETCH_WORLD, "Fetch world…", fetch)
+            : null;
+    var text =
+        switch (world.kind()) {
+          case CHANGED -> world.olderSnapshot();
+          case NO_SNAPSHOT -> PlanList.World.NO_SNAPSHOT_CHOSEN;
+          default -> PlanList.World.UNREAD_SNAPSHOT;
+        };
+    return new DesignMessage(DesignMessage.Kind.STATE, text, "", action);
+  }
+
+  private void publish(DesignMessage message, DesignAddress address, Object source) {
+    publish(message, address, source, true);
+  }
+
+  /// @param inView whether the 3D view shows it as well: not a word on the world snapshot, which
+  ///   the view draws as it is
+  private void publish(
+      DesignMessage message, DesignAddress address, Object source, boolean inView) {
+    selectMessageAddress(message, address, source);
+    var action = message == null ? null : message.action();
+    boolean inStrip = inSelectionStrip(address);
+    var key =
+        message == null
+            ? null
+            : new Key(
+                message.kind(),
+                message.text(),
+                message.details(),
+                address,
+                inStrip,
+                source,
+                action == null ? null : action.id());
+    // The Inspector drops its message when the selection moves, so the same message on another
+    // element has to be put back.
+    if (Objects.equals(key, shown) && (inspectorPanel == null || inspector.holds(inspectorPanel)))
+      return;
+    shown = key;
+    primary = action;
+    secondary = message == null ? null : message.secondary();
+    inspectorPanel = message == null ? null : new DesignMessagePanel(message);
+    inspector.choiceRepair(choiceRepair(source, address));
+    inspector.showDesignMessage(inspectorPanel, inStrip);
+    var notice = message == null ? null : new DesignMessagePanel(message);
+    if (notice != null
+        && source instanceof ExtensionJobs.ReportedStop stop
+        && stop.builderReason()
+        && !stop.value().reason().isBlank()) {
+      notice.addressHint(name(members(address.element()), address));
+    }
+    if (notice != null && message.kind() == DesignMessage.Kind.FINDING)
+      notice.putClientProperty(View3dPane.FINDING_NOTICE, Boolean.TRUE);
+    viewport.accept(inView ? notice : null);
+  }
+
+  private void selectMessageAddress(DesignMessage message, DesignAddress address, Object source) {
+    if (message == null || address == null || address.part() == null) {
+      selectedMessage = null;
+      return;
+    }
+    if (message.kind() == DesignMessage.Kind.EARLIER_STOP) return;
+    var target = new AddressedMessage(address, source);
+    if (target.equals(selectedMessage)) return;
+    selectingAddress = true;
+    try {
+      if (inspector.selectMessageAddress(address.part())) selectedMessage = target;
+    } finally {
+      selectingAddress = false;
+    }
+  }
+
+  String title(Findings.Finding finding) {
+    var address = address(finding.diagnostic());
+    return titled(name(address == null ? null : members(address.element()), address), finding);
+  }
+
+  /// "Unexpected @ in Area 1" for a stray character; other syntax titles already say where; every
+  /// other finding is "Area 1: title".
+  private static String titled(String name, Findings.Finding finding) {
+    var title = FindingCopy.title(finding);
+    if (FindingCopy.syntax(finding))
+      return FindingCopy.namesCharacter(finding) && !name.isEmpty() ? title + " in " + name : title;
+    return prefix(name, title);
+  }
+
+  DesignMessage finding(Findings.Finding finding) {
+    return finding(finding, address(finding.diagnostic()));
+  }
+
+  private DesignMessage finding(Findings.Finding finding, DesignAddress address) {
+    var members = address == null ? null : members(address.element());
+    String name = name(members, address);
+    boolean pending =
+        finding.diagnostic() != null && SolveStanding.of(finding.diagnostic()).needed();
+    if (finding.diagnostic() != null && finding.diagnostic().outcome())
+      return new DesignMessage(
+          DesignMessage.Kind.STATE, FindingCopy.title(finding), FindingCopy.details(finding), null);
+    var kind =
+        pending
+            ? DesignMessage.Kind.STATE
+            : finding.isError() ? DesignMessage.Kind.FINDING : DesignMessage.Kind.WARNING;
+    DesignMessage.Action action = null;
+    if (!pending) {
+      if (FindingCopy.syntax(finding)) {
+        // A syntax error is in the text, never in a setting, so the only way back is the source.
+        if (DiagnosticLocation.from(finding.diagnostic()).isPresent())
+          action =
+              new DesignMessage.Action(
+                  GO_TO_SOURCE, "Go to source", () -> openFinding.accept(finding));
+      } else if (address != null && address.part() != null) {
+        var diagnostic = finding.diagnostic();
+        if (diagnostic != null
+            && diagnostic.choiceSource() != null
+            && staleChoiceSource(members, diagnostic)) {
+          action =
+              new DesignMessage.Action(
+                  GO_TO_SETTING,
+                  "Go to setting",
+                  () -> {
+                    if (currentChoice(diagnostic, address.part().member()))
+                      runAt.accept(address, GO_TO_SETTING);
+                    else openFinding.accept(finding);
+                  });
+        } else action = action(address, GO_TO_SETTING, "Go to setting");
+      } else if (DiagnosticLocation.from(finding.diagnostic()).isPresent()) {
+        action =
+            new DesignMessage.Action(
+                GO_TO_SOURCE, "Go to source", () -> openFinding.accept(finding));
+      }
+    }
+    DesignMessage.Action spatial =
+        pending || finding.cells().isEmpty() || showFinding == null
+            ? null
+            : new DesignMessage.Action(
+                "scene.show-finding", "Show in view", () -> showFinding.accept(finding));
+    var repair = spatial == null && !pending ? designFileRepair(finding) : null;
+    // The way back to the source stays as the quieter link.
+    if (repair != null)
+      return new DesignMessage(
+          kind, titled(name, finding), FindingCopy.details(finding), repair, action);
+    if (action == null)
+      return new DesignMessage(kind, titled(name, finding), FindingCopy.details(finding), spatial);
+    return new DesignMessage(
+        kind, titled(name, finding), FindingCopy.details(finding), action, spatial);
+  }
+
+  /// The repair for a block that `site.ae` cannot hold, or null when the finding is another one or
+  /// this window creates no files. The engine's step is to move the block to a design file, and the
+  /// repair does that move. A repair that only made an empty file left the block where it was.
+  private DesignMessage.Action designFileRepair(Findings.Finding finding) {
+    if (newDesignFile == null || !belongsInDesignFile(finding)) return null;
+    String suggested = suggestedDesignFile(finding.diagnostic());
+    // A name the site already has would only be refused by the dialog, so the block's new home
+    // is opened instead.
+    var existing =
+        NewDesignFile.spelled(suggested) instanceof NewDesignFile.Accepted named
+                && designFileListed.test(named.file())
+            ? named.file()
+            : null;
+    var diagnostic = finding.diagnostic();
+    // The label stays short, since the card can be narrow, and the tooltip names the file.
+    return existing != null
+        ? new DesignMessage.Action(
+            OPEN_DESIGN_FILE,
+            "Move block",
+            () -> moveToDesignFile.accept(existing, diagnostic),
+            "Move this block to " + suggested)
+        : new DesignMessage.Action(
+            NewDesignFileDialog.ACTION,
+            "Move block…",
+            () -> newDesignFile.accept(suggested, diagnostic),
+            suggested.isEmpty()
+                ? "Move this block to a new design file"
+                : "Move this block to a new design file, " + suggested);
+  }
+
+  /// Whether the finding is a block that `site.ae` does not accept. `site.ae` holds the site block
+  /// alone, so any other block there belongs in a design file.
+  private static boolean belongsInDesignFile(Findings.Finding finding) {
+    var diagnostic = finding.diagnostic();
+    return diagnostic != null
+        && "AE2002".equals(diagnostic.code())
+        && "not_accepted".equals(diagnostic.cause())
+        && "site.ae".equals(diagnostic.file());
+  }
+
+  private static final java.util.regex.Pattern SUGGESTED_FILE =
+      java.util.regex.Pattern.compile("`([^`/]+\\.ae)`");
+
+  /// The file name the engine's step gives as an example, such as `platform.ae`, or an empty name
+  /// when the step names none.
+  ///
+  /// The name is read from the step's words because the finding carries it nowhere else. That is
+  /// left as it is: the name is only where the dialog starts, so a step worded another way costs
+  /// the suggestion and nothing else.
+  private static String suggestedDesignFile(Diagnostic diagnostic) {
+    var named = SUGGESTED_FILE.matcher(diagnostic.step());
+    while (named.find()) if (!named.group(1).equals("site.ae")) return named.group(1);
+    return "";
+  }
+
+  private DesignAddress address(Diagnostic diagnostic) {
+    if (diagnostic == null) return null;
+    var element =
+        lsp.elements().stream().filter(e -> belongsTo(e, diagnostic)).findFirst().orElse(null);
+    if (element == null) return null;
+    var members = members(element.name());
+    if (!diagnostic.positioned() || members == null) return new DesignAddress(element.name(), null);
+    var start = new Position(diagnostic.line(), diagnostic.start());
+    var end = new Position(diagnostic.line(), diagnostic.end());
+    if (diagnostic.choiceSource() != null && staleChoiceSource(members, diagnostic)) {
+      var member = staleChoiceMember(members, diagnostic, start);
+      return new DesignAddress(
+          element.name(), member == null ? null : new ShapeId(member.name(), -1, null));
+    }
+    return DesignAddress.finding(
+        members, new Range(start, end), editor.openDesignText(Path.of(element.path())).orElse(""));
+  }
+
+  private boolean staleChoiceSource(Members members, Diagnostic diagnostic) {
+    return members != null
+        && members.retained().stale()
+        && !Objects.equals(
+            members.retained().versions().get(diagnostic.file()),
+            lsp.fileVersions().get(diagnostic.file()));
+  }
+
+  private boolean currentChoice(Diagnostic diagnostic, String member) {
+    if (editor == null || Path.of(diagnostic.file()).startsWith(Path.of(".ae", "libraries")))
+      return false;
+    var version = lsp.fileVersions().get(diagnostic.file());
+    return version != null
+        && editor
+            .openDesignText(Path.of(diagnostic.file()))
+            .map(text -> diagnostic.currentChoice(text, member, version))
+            .orElse(false);
+  }
+
+  private Member staleChoiceMember(Members members, Diagnostic diagnostic, Position start) {
+    var key = diagnostic.namedPart();
+    if (key == null
+        || !inspector.currentMembers().target().path().equals(diagnostic.file())
+        || !currentChoice(diagnostic, key)) return null;
+    Member match = null;
+    for (var member : members.members()) {
+      if (!member.name().equals(key)) continue;
+      var written = member.written().orElse(null);
+      if (match != null
+          || member.type() != MemberType.CHOICE
+          || written == null
+          || member.words().isEmpty()
+          || !start.equals(written.range().start())) return null;
+      match = member;
+    }
+    return match;
+  }
+
+  private MemberForm.ChoiceRepair choiceRepair(Object source, DesignAddress address) {
+    if (!(source instanceof Diagnostic diagnostic)
+        || diagnostic.choiceSource() == null
+        || address == null
+        || address.part() == null) return null;
+    var members = members(address.element());
+    if (!staleChoiceSource(members, diagnostic)) return null;
+    var member = address.part().member();
+    var finding = Findings.fromDiagnostic(diagnostic);
+    var label = name(members, address);
+    return new MemberForm.ChoiceRepair(
+        member,
+        FindingCopy.title(finding),
+        word -> {
+          if (!address.element().equals(selection.current())
+              || !editor.repairChoice(
+                  diagnostic,
+                  member,
+                  word,
+                  "Set " + label,
+                  outcome -> {
+                    if (outcome instanceof WorkspaceEditApplier.Applied)
+                      inspector.reportChoiceRepair(label, word);
+                    else openFinding.accept(finding);
+                  })) openFinding.accept(finding);
+        });
+  }
+
+  private Members members(String element) {
+    var current = inspector.currentMembers();
+    return current != null && current.members().element().name().equals(element)
+        ? current.members()
+        : null;
+  }
+
+  static DesignAddress stopAddress(String element, Members members, JobClient.Stop stop) {
+    var subject = stop.subject().orElse(null);
+    if (subject != null && members != null && element.equals(subject.element())) {
+      for (var member : members.members()) {
+        if (!member.name().equals(subject.member())) continue;
+        int row = subject.row().orElse(-1);
+        String field = subject.field().orElse(null);
+        var value = member.written().map(Member.Written::value).orElse(null);
+        // A collection alone does not identify a row to repair. Its form target is Add, which
+        // would suggest adding a new item even when an existing one needs changing.
+        if (row < 0
+            && (member.type() == MemberType.RECORDS
+                || member.type() == MemberType.POSITIONS
+                || member.type() == MemberType.ELEMENTS)) break;
+        if (row >= 0 && row >= rows(value)) break;
+        // A list of whole numbers is one field in the form, so a stop at an entry goes to that
+        // field. The engine's reason names the entry.
+        if (member.type() == MemberType.INTEGERS)
+          return new DesignAddress(element, new ShapeId(subject.member(), -1, null));
+        if (field != null && member.fields().stream().noneMatch(f -> f.name().equals(field))) break;
+        return new DesignAddress(element, new ShapeId(subject.member(), row, field));
+      }
+    }
+    return new DesignAddress(element, null);
+  }
+
+  private static int rows(MemberValue value) {
+    return switch (value) {
+      case RecordsValue records -> records.rows().size();
+      case PositionsValue positions -> positions.points().size();
+      case ElementsValue elements -> elements.names().size();
+      case MemberValue.IntegersValue integers -> integers.values().size();
+      case null, default -> 0;
+    };
+  }
+
+  private DesignMessage stop(
+      Members members, DesignAddress address, ExtensionJobs.ReportedStop stop) {
+    boolean addressed = address.part() != null;
+    String name = name(members, address);
+    var show =
+        new DesignMessage.Action(
+            SHOW_STOP,
+            org.assemblyengine.studio.actions.Actions.get(SHOW_STOP).name(),
+            () -> locate(address, stop));
+    var repair = addressed ? repair(members, address) : null;
+    return repair == null
+        ? stopMessage(name, stop, show, null)
+        : stopMessage(name, stop, repair, stop.earlierDesign() ? null : show);
+  }
+
+  private static DesignMessage stopMessage(
+      String name,
+      ExtensionJobs.ReportedStop stop,
+      DesignMessage.Action action,
+      DesignMessage.Action secondary) {
+    String text = JobReport.stopSummary(name, stop.value(), stop.builderReason());
+    return new DesignMessage(
+        stop.earlierDesign() ? DesignMessage.Kind.EARLIER_STOP : DesignMessage.Kind.STOP,
+        stop.earlierDesign() ? "Last attempt: " + text : text,
+        JobReport.stopDetail(stop.value()),
+        action,
+        secondary);
+  }
+
+  private void locate(DesignAddress address, ExtensionJobs.ReportedStop stop) {
+    markedElement = address;
+    markedStop = stop.value();
+    showStop.accept(stop.value().box(), settingSpan(address));
+  }
+
+  /// The box the named setting fills: its own box, or the boxes of its row, so the view can frame
+  /// the stop and what to change together. Null when the stop names no box.
+  private Span settingSpan(DesignAddress address) {
+    var part = address.part();
+    var members = members(address.element());
+    if (part == null || members == null) return null;
+    for (var member : members.members()) {
+      if (!member.name().equals(part.member())) continue;
+      var value = member.written().map(Member.Written::value).orElse(null);
+      var found = new Span[1];
+      if (part.row() >= 0 && value instanceof RecordsValue records && part.row() < rows(value)) {
+        for (var field : records.rows().get(part.row()).values())
+          found[0] = union(found[0], box(field));
+      } else found[0] = box(value);
+      return found[0];
+    }
+    return null;
+  }
+
+  private static Span box(MemberValue value) {
+    return switch (value) {
+      case MemberValue.BoxValue box -> box.span();
+      case PositionsValue positions when !positions.points().isEmpty() -> {
+        Span span = null;
+        for (var point : positions.points()) span = union(span, new Span(point, point));
+        yield span;
+      }
+      case null, default -> null;
+    };
+  }
+
+  private static Span union(Span first, Span second) {
+    if (first == null) return second;
+    if (second == null) return first;
+    return new Span(
+        new org.assemblyengine.studio.serve.Point(
+            Math.min(first.min().x(), second.min().x()),
+            Math.min(first.min().y(), second.min().y()),
+            Math.min(first.min().z(), second.min().z())),
+        new org.assemblyengine.studio.serve.Point(
+            Math.max(first.max().x(), second.max().x()),
+            Math.max(first.max().y(), second.max().y()),
+            Math.max(first.max().z(), second.max().z())));
+  }
+
+  DesignMessage.Action repair(Members members, DesignAddress address) {
+    var part = address.part();
+    var facts = members.presentation().get(part.member());
+    if (facts != null && part.field() != null) facts = facts.fields().get(part.field());
+    if (facts != null && facts.coordinate().filter("y"::equals).isPresent()) {
+      String field = part.field() == null ? part.member() : part.field();
+      return action(
+          address,
+          "inspector.pickLevel",
+          MemberNames.pickLevel(MemberNames.label(field, facts.label())));
+    }
+    for (var member : members.members()) {
+      if (!member.name().equals(part.member())) continue;
+      var type = member.type();
+      if (part.field() != null) {
+        type =
+            member.fields().stream()
+                .filter(f -> f.name().equals(part.field()))
+                .findFirst()
+                .map(Member.Field::type)
+                .orElse(type);
+      } else if (part.row() >= 0 && type == org.assemblyengine.studio.serve.MemberType.RECORDS) {
+        for (var field : member.fields()) {
+          if (field.type() == org.assemblyengine.studio.serve.MemberType.BOX
+              || field.type() == org.assemblyengine.studio.serve.MemberType.POSITIONS) {
+            var shape = new ShapeId(part.member(), part.row(), field.name());
+            return action(
+                new DesignAddress(address.element(), shape), GO_TO_SETTING, "Go to setting");
+          }
+        }
+      }
+      return switch (type) {
+        case BOX, POSITIONS ->
+            part.row() >= 0
+                ? action(address, GO_TO_SETTING, "Go to setting")
+                : action(address, "inspector.redraw", "Redraw");
+        default -> action(address, GO_TO_SETTING, "Go to setting");
+      };
+    }
+    return action(address, GO_TO_SETTING, "Go to setting");
+  }
+
+  private DesignMessage.Action action(DesignAddress address, String id, String label) {
+    return new DesignMessage.Action(id, label, () -> runAt.accept(address, id));
+  }
+
+  private String name(Members members, DesignAddress address) {
+    if (address == null) return "";
+    if (members == null || address.part() == null) return address.element();
+    return MemberNames.address(
+        members,
+        address.part(),
+        name -> lsp.elements().stream().anyMatch(element -> element.name().equals(name)));
+  }
+
+  private static String prefix(String name, String title) {
+    return name.isEmpty() ? title : name + ": " + title;
+  }
+
+  void toggleDetails() {
+    var panel = detailsPanel();
+    if (panel != null) panel.toggleDetails();
+  }
+
+  private DesignMessagePanel detailsPanel() {
+    var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    var panel =
+        focus == null ? null : SwingUtilities.getAncestorOfClass(DesignMessagePanel.class, focus);
+    if (panel instanceof DesignMessagePanel focused && focused.hasDetails()) return focused;
+    var recovery = inspector.recoveryDetails();
+    if (recovery != null) return recovery;
+    return inspectorPanel != null && inspectorPanel.hasDetails() ? inspectorPanel : null;
+  }
+
+  String unavailable(String id) {
+    if (DesignMessagePanel.DETAILS.equals(id) && detailsPanel() != null) return null;
+    if (primary != null && id.equals(primary.id())) return null;
+    if (secondary != null && id.equals(secondary.id())) return null;
+    return "Select a finding or solve stop that offers this action.";
+  }
+
+  void runPrimary(String id) {
+    if (primary != null && id.equals(primary.id())) primary.run().run();
+    else if (secondary != null && id.equals(secondary.id())) secondary.run().run();
+  }
+}

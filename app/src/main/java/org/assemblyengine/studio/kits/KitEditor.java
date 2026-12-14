@@ -1,0 +1,755 @@
+package org.assemblyengine.studio.kits;
+
+import java.awt.BasicStroke;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.Dimension;
+import java.awt.Graphics;
+import java.awt.Graphics2D;
+import java.awt.Polygon;
+import java.awt.RenderingHints;
+import java.awt.event.ActionEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.ToIntFunction;
+import javax.swing.AbstractAction;
+import javax.swing.BoxLayout;
+import javax.swing.DefaultListModel;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.KeyStroke;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Contributions;
+import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+
+/// Paints which fill takes each cell of a kit's sections, with one bay of the section drawn in 3D.
+/// The kit file's format belongs to the extension: Studio reads and writes the file only through
+/// it. Saving writes the kit file as a local document, through the same [StudioDocument] check as a
+/// design file, so a file changed on disk since it was opened is never overwritten unasked. Nothing
+/// here reaches a world or a server.
+public final class KitEditor extends StudioPanel {
+  /// The palette entry for an empty cell, which every kit has.
+  static final String EMPTY_LABEL = "Empty";
+
+  private final StudioDocument document;
+  private final Path file;
+  private final String shownPath;
+  private final Contributions.KitFormat format;
+  private final List<Contributions.Fill> fills;
+  private final List<String[]> cells = new ArrayList<>();
+  private final List<Contributions.Section> sections;
+  private final DefaultListModel<String> sectionNames = new DefaultListModel<>();
+  private final JList<String> sectionList = new JList<>(sectionNames);
+  private final DefaultListModel<String> paletteNames = new DefaultListModel<>();
+  private final JList<String> palette = new JList<>(paletteNames);
+  private final Grid grid;
+  private final Preview preview;
+  private final JLabel status = StudioTheme.fg(new JLabel(), "text-secondary");
+  private final JLabel cursorText = StudioTheme.fg(new JLabel(), "text-muted");
+  private final JButton save = Buttons.primary("Save kit");
+  private String original;
+  private int section;
+  private int column;
+  private int row;
+  private boolean changed;
+  private SaveWrite pendingWrite;
+  private boolean savedHere;
+  // Counts paints, so a save that finishes after more painting leaves the kit unsaved.
+  private long revision;
+  private Runnable saveAction = this::save;
+  private Runnable onChange = () -> {};
+  private ToIntFunction<Path> conflict = path -> KEEP;
+  private Runnable reload = () -> {};
+
+  /// The answers to a kit file that changed on disk, as for a design file.
+  public static final int OVERWRITE = 0;
+
+  public static final int RELOAD = 1;
+  public static final int KEEP = 2;
+
+  /// Opens the kit file `document`, read away from the event thread, shown as `shownPath`.
+  public KitEditor(StudioDocument document, String shownPath, Contributions.KitFormat format) {
+    super(new BorderLayout(StudioTheme.px("space-12"), StudioTheme.px("space-8")));
+    this.document = Objects.requireNonNull(document);
+    this.file = document.path();
+    this.shownPath = Objects.requireNonNull(shownPath);
+    this.format = Objects.requireNonNull(format);
+    this.original = document.text();
+    var kit = format.read(original);
+    if (kit.sections().isEmpty())
+      throw new IllegalArgumentException(shownPath + " has no sections to paint.");
+    fills = kit.fills();
+    sections = new ArrayList<>(kit.sections());
+    for (var each : sections) cells.add(each.cells().toArray(String[]::new));
+    grid = new Grid();
+    preview = new Preview();
+    setName("kitEditor");
+    StudioTheme.bg(this, "surface-panel");
+    int pad = StudioTheme.px("space-12");
+    setBorder(Ui.pad(pad, pad, pad, pad));
+    getAccessibleContext().setAccessibleName("Kit " + shownPath);
+
+    var title = Ui.title(shownPath);
+    status.setName("kitStatus");
+    status.setFont(StudioTheme.font("ui-small"));
+    save.setName("kitSave");
+    save.putClientProperty("studio.actionId", "kit.save");
+    save.addActionListener(event -> saveAction.run());
+    var header = new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
+    header.setOpaque(false);
+    header.add(title, BorderLayout.WEST);
+    var states = new StudioPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEFT, pad, 0));
+    states.setOpaque(false);
+    states.add(status);
+    states.add(cursorText);
+    header.add(states, BorderLayout.CENTER);
+    header.add(save, BorderLayout.EAST);
+    add(header, BorderLayout.NORTH);
+
+    for (var each : sections) sectionNames.addElement(each.name());
+    sectionList.setName("kitSections");
+    sectionList.getAccessibleContext().setAccessibleName("Sections");
+    sectionList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+    sectionList.setSelectedIndex(0);
+    sectionList.addListSelectionListener(event -> {
+      if (!event.getValueIsAdjusting() && sectionList.getSelectedIndex() >= 0)
+        showSection(sectionList.getSelectedIndex());
+    });
+    for (var fill : fills) paletteNames.addElement(fill.label());
+    paletteNames.addElement(EMPTY_LABEL);
+    palette.setName("kitPalette");
+    palette.getAccessibleContext().setAccessibleName("Paint with");
+    palette.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+    palette.setSelectedIndex(0);
+    palette.setCellRenderer(new Swatches());
+    palette.addListSelectionListener(event -> grid.repaint());
+
+    var sectionColumn = column("Sections", sectionList);
+    var paletteColumn = column("Paint with", palette);
+    var help =
+        Prose.small(
+            "Arrow keys move, Space paints and Delete empties a cell. 1 to 9 choose a fill, 0"
+                + " chooses Empty.",
+            "text-muted");
+    help.setFocusable(false);
+    help.setName("kitHelp");
+    help.setAlignmentX(LEFT_ALIGNMENT);
+    paletteColumn.add(help);
+    cursorText.setFont(StudioTheme.font("ui-small"));
+    cursorText.setName("kitCursor");
+
+    var gridColumn = new StudioPanel();
+    gridColumn.setOpaque(false);
+    gridColumn.setLayout(new BoxLayout(gridColumn, BoxLayout.Y_AXIS));
+    var gridLabel = Ui.small("Section", "text-secondary");
+    gridLabel.setLabelFor(grid);
+    for (var part : new JComponent[] {gridLabel, grid}) {
+      part.setAlignmentX(LEFT_ALIGNMENT);
+      gridColumn.add(part);
+      gridColumn.add(javax.swing.Box.createVerticalStrut(StudioTheme.px("space-4")));
+    }
+
+    var body = new StudioPanel();
+    body.setOpaque(false);
+    body.setLayout(new BoxLayout(body, BoxLayout.X_AXIS));
+    body.add(sectionColumn);
+    body.add(javax.swing.Box.createHorizontalStrut(pad));
+    body.add(gridColumn);
+    body.add(javax.swing.Box.createHorizontalStrut(pad));
+    body.add(paletteColumn);
+    body.add(javax.swing.Box.createHorizontalStrut(pad));
+    body.add(preview);
+    showSection(0);
+    // The lists and grid keep their own width; the bay preview takes what is left.
+    paletteColumn.setPreferredSize(
+        new Dimension(
+            StudioTheme.px("dock-navigation-width"), paletteColumn.getPreferredSize().height));
+    for (var part : new JComponent[] {sectionColumn, gridColumn, paletteColumn})
+      part.setMaximumSize(new Dimension(part.getPreferredSize().width, Integer.MAX_VALUE));
+    for (var part : body.getComponents()) ((JComponent) part).setAlignmentY(TOP_ALIGNMENT);
+    add(body, BorderLayout.CENTER);
+    updateStatus();
+  }
+
+  private static StudioPanel column(String heading, JComponent list) {
+    var column = new StudioPanel();
+    column.setOpaque(false);
+    column.setLayout(new BoxLayout(column, BoxLayout.Y_AXIS));
+    var label = Ui.small(heading, "text-secondary");
+    label.setAlignmentX(LEFT_ALIGNMENT);
+    label.setLabelFor(list);
+    list.setAlignmentX(LEFT_ALIGNMENT);
+    StudioTheme.bg(list, "surface-panel");
+    column.add(label);
+    column.add(javax.swing.Box.createVerticalStrut(StudioTheme.px("space-4")));
+    column.add(list);
+    return column;
+  }
+
+  /// Lets the workspace track a write started by the editor's Save button.
+  public void onSave(Runnable action) {
+    saveAction = Objects.requireNonNull(action);
+  }
+
+  /// Runs `listener` after each paint and save, so a host can update the save action.
+  public void onChange(Runnable listener) {
+    onChange = Objects.requireNonNull(listener);
+  }
+
+  /// How a save asks about a kit file that changed on disk since it was opened: `decide` answers
+  /// [#OVERWRITE], [#RELOAD] or [#KEEP], and `reload` reopens the file from disk for the second.
+  public void onConflict(ToIntFunction<Path> decide, Runnable reload) {
+    conflict = Objects.requireNonNull(decide);
+    this.reload = Objects.requireNonNull(reload);
+  }
+
+  public String shownPath() {
+    return shownPath;
+  }
+
+  public boolean saving() {
+    return pendingWrite != null;
+  }
+
+  public Path file() {
+    return file;
+  }
+
+  public boolean changed() {
+    return changed;
+  }
+
+  /// Identifies the painting the user reviewed when Studio began preparing to quit.
+  public long editRevision() {
+    return revision;
+  }
+
+  /// The grid, which takes the keyboard for painting.
+  public JComponent grid() {
+    return grid;
+  }
+
+  public JList<String> sections() {
+    return sectionList;
+  }
+
+  public JList<String> palette() {
+    return palette;
+  }
+
+  /// The kit as painted so far.
+  public Contributions.Kit kit() {
+    var current = new ArrayList<Contributions.Section>();
+    for (int i = 0; i < sections.size(); i++) {
+      var each = sections.get(i);
+      current.add(
+          new Contributions.Section(
+              each.name(), each.width(), each.height(), each.bay(), Arrays.asList(cells.get(i))));
+    }
+    return new Contributions.Kit(fills, current);
+  }
+
+  /// Writes the painted kit through the extension's format and saves the file away from the event
+  /// thread. Completes on the event thread with why it couldn't, or empty once the file holds a kit
+  /// that reads back as painted.
+  public CompletableFuture<Optional<String>> save() {
+    if (saving()) return CompletableFuture.completedFuture(Optional.of("The kit is still saving."));
+    return saveAfter(null);
+  }
+
+  /// Serializes the final painting while the extension is still available, even if an earlier write
+  /// must finish first.
+  public CompletableFuture<Optional<String>> saveOnUnload() {
+    var current = pendingWrite;
+    if (current != null && current.revision() == revision) return current.done();
+    return saveAfter(current);
+  }
+
+  private CompletableFuture<Optional<String>> saveAfter(SaveWrite previous) {
+    String text;
+    try {
+      var kit = kit();
+      text = format.write(previous == null ? original : previous.text(), kit);
+      if (!format.read(text).equals(kit))
+        return CompletableFuture.completedFuture(
+            failed("The extension wrote a kit that doesn't read back as painted. Nothing saved."));
+    } catch (RuntimeException | LinkageError failure) {
+      return CompletableFuture.completedFuture(
+          failed("The extension couldn't write this kit. Nothing saved."));
+    }
+    var next = new SaveWrite(text, revision, new CompletableFuture<>());
+    if (previous == null) return startWrite(next);
+    return previous
+        .done()
+        .thenCompose(outcome ->
+            outcome.isEmpty() ? startWrite(next) : CompletableFuture.completedFuture(outcome));
+  }
+
+  private record SaveWrite(String text, long revision, CompletableFuture<Optional<String>> done) {}
+
+  private CompletableFuture<Optional<String>> startWrite(SaveWrite pending) {
+    pendingWrite = pending;
+    updateStatus();
+    write(pending, false);
+    return pending.done();
+  }
+
+  private void write(SaveWrite pending, boolean overwrite) {
+    Thread.ofVirtual()
+        .start(() -> {
+          StudioDocument.SaveResult result;
+          IOException error = null;
+          synchronized (document) {
+            try {
+              document.setText(pending.text());
+              if (overwrite) {
+                document.overwrite();
+                result = StudioDocument.SaveResult.SAVED;
+              } else result = document.save();
+            } catch (IOException failure) {
+              error = failure;
+              result = null;
+            }
+          }
+          var outcome = result;
+          var problem = error;
+          SwingUtilities.invokeLater(() -> written(pending, outcome, problem));
+        });
+  }
+
+  private void written(SaveWrite pending, StudioDocument.SaveResult result, IOException error) {
+    var done = pending.done();
+    if (error != null) {
+      pendingWrite = null;
+      done.complete(failed("Studio couldn't save " + shownPath + ". Nothing changed on disk."));
+    } else if (result == StudioDocument.SaveResult.CONFLICT) {
+      int choice = conflict.applyAsInt(file);
+      if (choice == OVERWRITE) {
+        write(pending, true);
+        return;
+      }
+      pendingWrite = null;
+      if (choice == RELOAD) {
+        updateStatus();
+        done.complete(Optional.of("Reloaded " + shownPath + " from disk."));
+        reload.run();
+        return;
+      }
+      done.complete(
+          failed(shownPath + " changed on disk. Nothing saved; your painting is still open."));
+    } else {
+      pendingWrite = null;
+      original = pending.text();
+      savedHere = true;
+      if (revision == pending.revision()) changed = false;
+      updateStatus();
+      onChange.run();
+      done.complete(Optional.empty());
+    }
+  }
+
+  private Optional<String> failed(String reason) {
+    updateStatus();
+    status.setText(reason);
+    status.setVisible(true);
+    StudioTheme.fg(status, "danger-text");
+    return Optional.of(reason);
+  }
+
+  /// Chooses the fill to paint with by its id, or the empty string for an empty cell.
+  public void chooseFill(String id) {
+    for (int i = 0; i < fills.size(); i++)
+      if (fills.get(i).id().equals(id)) {
+        palette.setSelectedIndex(i);
+        return;
+      }
+    if (id.isEmpty()) palette.setSelectedIndex(fills.size());
+    else throw new IllegalArgumentException("No fill " + id);
+  }
+
+  /// Moves the cursor to a cell, counted from the top left.
+  public void moveTo(int column, int row) {
+    var current = sections.get(section);
+    this.column = Math.clamp(column, 0, current.width() - 1);
+    this.row = Math.clamp(row, 0, current.height() - 1);
+    showCursor();
+  }
+
+  /// Paints the cell under the cursor with the chosen fill.
+  public void paintCell() {
+    int index = palette.getSelectedIndex();
+    setCell(index < 0 || index >= fills.size() ? "" : fills.get(index).id());
+  }
+
+  private void setCell(String id) {
+    var current = sections.get(section);
+    var target = cells.get(section);
+    int at = row * current.width() + column;
+    if (target[at].equals(id)) return;
+    target[at] = id;
+    changed = true;
+    revision++;
+    updateStatus();
+    grid.repaint();
+    preview.repaint();
+    onChange.run();
+  }
+
+  private void showSection(int index) {
+    section = index;
+    if (sectionList.getSelectedIndex() != index) sectionList.setSelectedIndex(index);
+    moveTo(column, row);
+    grid.revalidate();
+    grid.repaint();
+    preview.repaint();
+  }
+
+  private void showCursor() {
+    var current = sections.get(section);
+    var id = cells.get(section)[row * current.width() + column];
+    String fill = id.isEmpty() ? EMPTY_LABEL : label(id);
+    cursorText.setText("Column " + (column + 1) + ", row " + (row + 1) + ": " + fill);
+    grid.getAccessibleContext()
+        .setAccessibleDescription(
+            current.name() + ", column " + (column + 1) + ", row " + (row + 1) + ", " + fill);
+    grid.repaint();
+    if (preview != null) preview.repaint();
+  }
+
+  private String label(String id) {
+    return fills.stream()
+        .filter(fill -> fill.id().equals(id))
+        .map(Contributions.Fill::label)
+        .findFirst()
+        .orElse(id);
+  }
+
+  private void updateStatus() {
+    // A file just opened has nothing to report; Saved only follows a save.
+    status.setText(saving() ? "Saving…" : changed ? "Not saved" : savedHere ? "Saved" : "");
+    status.setVisible(!status.getText().isEmpty());
+    StudioTheme.fg(status, "text-secondary");
+    save.setEnabled(changed && !saving());
+  }
+
+  private Color fillColor(String id) {
+    for (var fill : fills) if (fill.id().equals(id)) return StudioTheme.color(fill.colorToken());
+    return null;
+  }
+
+  private final class Grid extends StudioPanel {
+    Grid() {
+      setOpaque(false);
+      setName("kitGrid");
+      setFocusable(true);
+      getAccessibleContext().setAccessibleName("Section grid");
+      bind("LEFT", () -> moveTo(column - 1, row));
+      bind("RIGHT", () -> moveTo(column + 1, row));
+      bind("UP", () -> moveTo(column, row - 1));
+      bind("DOWN", () -> moveTo(column, row + 1));
+      bind("shift LEFT", () -> paintAfter(-1, 0));
+      bind("shift RIGHT", () -> paintAfter(1, 0));
+      bind("shift UP", () -> paintAfter(0, -1));
+      bind("shift DOWN", () -> paintAfter(0, 1));
+      bind("SPACE", KitEditor.this::paintCell);
+      bind("ENTER", KitEditor.this::paintCell);
+      bind("DELETE", () -> setCell(""));
+      bind("BACK_SPACE", () -> setCell(""));
+      for (int digit = 0; digit <= 9; digit++) {
+        int index = digit == 0 ? fills.size() : digit - 1;
+        // A key past the last fill does nothing, so a digit never paints an unexpected fill.
+        if (digit == 0 || index < fills.size())
+          bind(
+              KeyStroke.getKeyStroke(KeyEvent.VK_0 + digit, 0),
+              "fill" + digit,
+              () -> palette.setSelectedIndex(index));
+      }
+      var mouse =
+          new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent event) {
+              requestFocusInWindow();
+              paintAt(event);
+            }
+
+            @Override
+            public void mouseDragged(MouseEvent event) {
+              paintAt(event);
+            }
+          };
+      addMouseListener(mouse);
+      addMouseMotionListener(mouse);
+      addFocusListener(
+          new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent event) {
+              repaint();
+              preview.repaint();
+            }
+
+            @Override
+            public void focusLost(FocusEvent event) {
+              repaint();
+              preview.repaint();
+            }
+          });
+    }
+
+    private void paintAfter(int dx, int dy) {
+      moveTo(column + dx, row + dy);
+      paintCell();
+    }
+
+    private void paintAt(MouseEvent event) {
+      int size = cellSize();
+      var current = sections.get(section);
+      int x = (event.getX() - left()) / size;
+      int y = (event.getY() - top()) / size;
+      if (x < 0 || y < 0 || x >= current.width() || y >= current.height()) return;
+      moveTo(x, y);
+      if ((event.getModifiersEx() & InputEvent.BUTTON3_DOWN_MASK) != 0) setCell("");
+      else paintCell();
+    }
+
+    private void bind(String key, Runnable action) {
+      bind(KeyStroke.getKeyStroke(key), key, action);
+    }
+
+    private void bind(KeyStroke stroke, String key, Runnable action) {
+      getInputMap().put(stroke, key);
+      getActionMap()
+          .put(
+              key,
+              new AbstractAction() {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                  action.run();
+                }
+              });
+    }
+
+    private int cellSize() {
+      return StudioTheme.px("row-height-compact");
+    }
+
+    private int left() {
+      return StudioTheme.px("stroke-focus");
+    }
+
+    private int top() {
+      return StudioTheme.px("stroke-focus");
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      var current = sections.get(section);
+      int edge = 2 * StudioTheme.px("stroke-focus");
+      return new Dimension(
+          current.width() * cellSize() + edge, current.height() * cellSize() + edge);
+    }
+
+    @Override
+    public Dimension getMaximumSize() {
+      return getPreferredSize();
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      var g = (Graphics2D) graphics.create();
+      try {
+        var current = sections.get(section);
+        var target = cells.get(section);
+        int size = cellSize();
+        int hairline = StudioTheme.px("stroke-hairline");
+        for (int y = 0; y < current.height(); y++) {
+          for (int x = 0; x < current.width(); x++) {
+            var color = fillColor(target[y * current.width() + x]);
+            int px = left() + x * size;
+            int py = top() + y * size;
+            g.setColor(color == null ? StudioTheme.color("surface-base") : color);
+            g.fillRect(px, py, size, size);
+            g.setColor(StudioTheme.color("border-subtle"));
+            g.setStroke(new BasicStroke(hairline));
+            g.drawRect(px, py, size, size);
+          }
+        }
+        int focus = StudioTheme.px("stroke-focus");
+        g.setColor(StudioTheme.color(hasFocus() ? "focus-ring" : "accent"));
+        g.setStroke(new BasicStroke(focus));
+        g.drawRect(left() + column * size, top() + row * size, size, size);
+      } finally {
+        g.dispose();
+      }
+    }
+  }
+
+  // Faces turned from the viewer lean toward the canvas behind them, so the shading reads in every
+  // theme: a light fill never washes out to white, and a dark one never sinks into black.
+  static final double TOP_SHADE = 0.25;
+  static final double SIDE_SHADE = 0.5;
+
+  /// `fill` moved `amount` of the way toward `canvas`.
+  static Color shade(Color fill, Color canvas, double amount) {
+    return new Color(
+        (int) Math.round(fill.getRed() + (canvas.getRed() - fill.getRed()) * amount),
+        (int) Math.round(fill.getGreen() + (canvas.getGreen() - fill.getGreen()) * amount),
+        (int) Math.round(fill.getBlue() + (canvas.getBlue() - fill.getBlue()) * amount));
+  }
+
+  /// One bay of the section, drawn as blocks seen from above and to one side.
+  private final class Preview extends StudioPanel {
+    Preview() {
+      setOpaque(false);
+      setName("kitPreview");
+      getAccessibleContext().setAccessibleName("Preview of one bay");
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      int size = StudioTheme.px("row-height-compact");
+      var current = sections.get(section);
+      return new Dimension(
+          (current.width() + current.bay()) * size, (current.height() + current.bay()) * size);
+    }
+
+    @Override
+    protected void paintComponent(Graphics graphics) {
+      var g = (Graphics2D) graphics.create();
+      try {
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        var canvas = StudioTheme.color("surface-canvas");
+        g.setColor(canvas);
+        g.fillRect(0, 0, getWidth(), getHeight());
+        var current = sections.get(section);
+        var target = cells.get(section);
+        // Each depth step goes up and to the right by half a block, so a block shows its front,
+        // its top and its right side.
+        double size =
+            Math.min(
+                getWidth() / (current.width() + current.bay() / 2.0 + 1),
+                getHeight() / (current.height() + current.bay() / 2.0 + 1));
+        double depth = size / 2;
+        double originX = (getWidth() - (current.width() * size + current.bay() * depth)) / 2;
+        double originY =
+            (getHeight() - (current.height() * size + current.bay() * depth)) / 2
+                + current.bay() * depth;
+        g.setStroke(new BasicStroke(StudioTheme.px("stroke-hairline")));
+        for (int z = current.bay() - 1; z >= 0; z--) {
+          for (int y = current.height() - 1; y >= 0; y--) {
+            for (int x = 0; x < current.width(); x++) {
+              var color = fillColor(target[y * current.width() + x]);
+              if (color == null) continue;
+              double fx = originX + x * size + z * depth;
+              double fy = originY + y * size - z * depth;
+              boolean openAbove = y == 0 || target[(y - 1) * current.width() + x].isEmpty();
+              boolean openRight =
+                  x == current.width() - 1 || target[y * current.width() + x + 1].isEmpty();
+              if (openAbove)
+                face(
+                    g,
+                    shade(color, canvas, TOP_SHADE),
+                    fx,
+                    fy,
+                    fx + size,
+                    fy,
+                    fx + size + depth,
+                    fy - depth,
+                    fx + depth,
+                    fy - depth);
+              if (openRight)
+                face(
+                    g,
+                    shade(color, canvas, SIDE_SHADE),
+                    fx + size,
+                    fy,
+                    fx + size,
+                    fy + size,
+                    fx + size + depth,
+                    fy + size - depth,
+                    fx + size + depth,
+                    fy - depth);
+              face(g, color, fx, fy, fx + size, fy, fx + size, fy + size, fx, fy + size);
+            }
+          }
+        }
+        // The grid's cursor, on the front of the bay, so the preview shows where painting lands.
+        int focus = StudioTheme.px("stroke-focus");
+        g.setColor(StudioTheme.color(grid.hasFocus() ? "focus-ring" : "accent"));
+        g.setStroke(new BasicStroke(focus));
+        g.drawRect(
+            (int) Math.round(originX + column * size),
+            (int) Math.round(originY + row * size),
+            (int) Math.round(size),
+            (int) Math.round(size));
+      } finally {
+        g.dispose();
+      }
+    }
+
+    private void face(Graphics2D g, Color color, double... corners) {
+      var polygon = new Polygon();
+      for (int i = 0; i < corners.length; i += 2)
+        polygon.addPoint((int) Math.round(corners[i]), (int) Math.round(corners[i + 1]));
+      g.setColor(color);
+      g.fillPolygon(polygon);
+      g.setColor(StudioTheme.color("border-subtle"));
+      g.drawPolygon(polygon);
+    }
+  }
+
+  private final class Swatches extends javax.swing.DefaultListCellRenderer {
+    @Override
+    public java.awt.Component getListCellRendererComponent(
+        JList<?> list, Object value, int index, boolean selected, boolean focused) {
+      var label =
+          (JLabel) super.getListCellRendererComponent(list, value, index, selected, focused);
+      int size = StudioTheme.px("icon-sm");
+      var color = index < fills.size() ? StudioTheme.color(fills.get(index).colorToken()) : null;
+      label.setIcon(
+          new javax.swing.Icon() {
+            @Override
+            public void paintIcon(java.awt.Component c, Graphics g, int x, int y) {
+              g.setColor(color == null ? StudioTheme.color("surface-base") : color);
+              g.fillRect(x, y, size, size);
+              g.setColor(StudioTheme.color("border-control"));
+              g.drawRect(x, y, size - 1, size - 1);
+            }
+
+            @Override
+            public int getIconWidth() {
+              return size;
+            }
+
+            @Override
+            public int getIconHeight() {
+              return size;
+            }
+          });
+      label.setIconTextGap(StudioTheme.px("space-8"));
+      // Empty is always 0; only the first nine fills have a digit.
+      String key = index == fills.size() ? "  0" : index < 9 ? "  " + (index + 1) : "";
+      label.setText(value + key);
+      return label;
+    }
+  }
+}

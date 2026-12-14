@@ -1,0 +1,4 @@
+{"command":"fmt","event":"started","mode":"check"}
+{"done":1,"event":"progress","total":2}
+{"done":2,"event":"progress","total":2}
+{"event":"finished","files":2,"rewritten":[]}

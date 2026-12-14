@@ -1,0 +1,621 @@
+package org.assemblyengine.studio.cli;
+
+import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.MutationArtifactInspection;
+import org.assemblyengine.studio.artifacts.OwnershipIndexInspection;
+import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.contracts.ServerConfiguration;
+
+/** Captures bounded change-detection evidence; it neither confirms nor launches a mutation. */
+public final class MutationReview {
+  // Sized for a real site once its caches and content-named stores are left out (see [#unread]);
+  // a guard against a runaway folder, not a measure of a normal one.
+  static final Limits LIMITS = new Limits(50_000, 128, 1024L * 1024 * 1024);
+  private static final int MAX_CONFIG = 1024 * 1024;
+  private static final int MAX_EXECUTABLE = 64 * 1024 * 1024;
+
+  /// Stores whose files are named by the digest of their bytes, or a directory of them by the
+  /// digest of its own, so their content cannot change without their name changing. The engine
+  /// checks the digest of what it reads from them. Apply and rollback read only `.ae/components`
+  /// among them, through `ae.lock`, which names the digests and is checked.
+  private static final List<String> CONTENT_NAMED =
+      List.of(".ae/snapshots", ".ae/manifests", ".ae/registry", ".ae/components", ".ae/libraries");
+
+  /// How much of the site a review may check: files and folders, folder depth and bytes.
+  record Limits(int entries, int depth, long bytes) {}
+
+  public enum Mode {
+    APPLY,
+    ROLLBACK,
+    ROLLBACK_STAGED
+  }
+
+  public enum Failure {
+    INVALID_INPUT,
+    UNAVAILABLE,
+    LINK,
+    LIMIT,
+    INVALID_CONFIGURATION,
+    INVALID_ARTIFACT,
+    LATER_STAGE,
+    INCOMPLETE_ROLLBACK,
+    RECONCILIATION_REQUIRED,
+    CHANGED,
+    ALREADY_USED
+  }
+
+  public static final class ReviewException extends Exception {
+    private final Failure reason;
+
+    private ReviewException(Failure reason) {
+      super("Mutation review: " + reason.name());
+      this.reason = reason;
+    }
+
+    private ReviewException(Failure reason, String message) {
+      super(message);
+      this.reason = reason;
+    }
+
+    private ReviewException(Path path) {
+      super(
+          "Studio won't use "
+              + path
+              + " because its path contains a symbolic link. Choose the file or folder again.");
+      this.reason = Failure.LINK;
+    }
+
+    public Failure reason() {
+      return reason;
+    }
+  }
+
+  private record Snapshot(byte[] engine, byte[] config, Map<String, byte[]> site) {}
+
+  private record Artifacts(
+      MutationArtifactInspection.Plan plan,
+      MutationArtifactInspection.Receipt receipt,
+      ReceiptStoreInspection.Result store,
+      OwnershipIndexInspection.Result index) {}
+
+  private final Engine engine;
+  private final Mode mode;
+  private final Path executable, site, config;
+  private final String server, artifact;
+  private final ServerConfiguration.Server metadata;
+  private final Snapshot snapshot;
+  private final Artifacts artifacts;
+  private final Limits limits;
+  private final RollbackScope scope;
+  private boolean consumed;
+
+  private MutationReview(
+      Engine engine,
+      Mode mode,
+      Path executable,
+      Path site,
+      Path config,
+      String server,
+      String artifact,
+      ServerConfiguration.Server metadata,
+      Snapshot snapshot,
+      Artifacts artifacts,
+      Limits limits) {
+    this.engine = engine;
+    this.mode = mode;
+    this.executable = executable;
+    this.site = site;
+    this.config = config;
+    this.server = server;
+    this.artifact = artifact;
+    this.metadata = metadata;
+    this.snapshot = snapshot;
+    this.artifacts = artifacts;
+    this.limits = limits;
+    this.scope =
+        switch (mode) {
+          case APPLY -> null;
+          case ROLLBACK -> RollbackScope.single(artifact, artifacts.receipt());
+          case ROLLBACK_STAGED ->
+              RollbackScope.staged(site, artifact, artifacts.receipt(), artifacts.store());
+        };
+  }
+
+  public Mode mode() {
+    return mode;
+  }
+
+  public Path executable() {
+    return executable;
+  }
+
+  public Path site() {
+    return site;
+  }
+
+  public Path config() {
+    return config;
+  }
+
+  public String artifact() {
+    return artifact;
+  }
+
+  public ServerConfiguration.Server server() {
+    return metadata;
+  }
+
+  public Optional<MutationArtifactInspection.Plan> planMetadata() {
+    return Optional.ofNullable(artifacts.plan());
+  }
+
+  public Optional<MutationArtifactInspection.Receipt> receiptMetadata() {
+    return Optional.ofNullable(artifacts.receipt());
+  }
+
+  public ReceiptStoreInspection.Result receiptStore() {
+    return artifacts.store();
+  }
+
+  /// The receipts a rollback reverses, as the frozen records give them; empty for Apply.
+  public Optional<RollbackScope> rollbackScope() {
+    return Optional.ofNullable(scope);
+  }
+
+  /** Frozen review fingerprints for later comparison; concurrent changes remain possible. */
+  public Map<String, String> receiptFileFingerprints() {
+    var files = new TreeMap<String, String>();
+    snapshot
+        .site()
+        .forEach((name, digest) -> {
+          if (Path.of(name).startsWith("receipts"))
+            files.put(name, digest.length == 0 ? "directory" : HexFormat.of().formatHex(digest));
+        });
+    return Map.copyOf(files);
+  }
+
+  public OwnershipIndexInspection.Result ownershipIndex() {
+    return artifacts.index();
+  }
+
+  public List<String> arguments() {
+    var args = new ArrayList<String>();
+    args.add("--json");
+    args.add(mode == Mode.APPLY ? "apply" : "rollback");
+    if (mode == Mode.ROLLBACK_STAGED) args.add("--stage");
+    args.add(artifact);
+    args.add("--servers");
+    args.add(config.toString());
+    args.add("--server");
+    args.add(server);
+    return List.copyOf(args);
+  }
+
+  public Invocation invocation() {
+    return new Invocation(executable, site, arguments(), engine);
+  }
+
+  public Invocation dryRunInvocation() {
+    if (mode != Mode.APPLY) throw new IllegalStateException("Only Apply has a dry run");
+    var invocation = ApplyDryRun.invocation(executable, site, config, server, artifact);
+    return engine == null ? invocation : invocation.with(engine);
+  }
+
+  /// Verifies the Engine and server configuration before a follow-up read, off the event thread.
+  /// The completed write is expected to have changed the site's receipts and ownership index.
+  public record ReadTarget(String executableDigest, String configurationDigest) {
+    public ReadTarget {
+      if (!executableDigest.matches("[0-9a-f]{64}") || !configurationDigest.matches("[0-9a-f]{64}"))
+        throw new IllegalArgumentException("Invalid target fingerprint");
+    }
+
+    public boolean matches(Path executable, Path site, Path configuration) {
+      requireBackground();
+      try {
+        checkAncestors(executable);
+        checkAncestors(site);
+        checkAncestors(configuration);
+        return Files.isDirectory(site, LinkOption.NOFOLLOW_LINKS)
+            && Files.isExecutable(executable)
+            && executableDigest.equals(HexFormat.of().formatHex(engineFingerprint(executable)))
+            && configurationDigest.equals(digest(configuration, MAX_CONFIG));
+      } catch (IOException | ReviewException | SecurityException unavailable) {
+        return false;
+      }
+    }
+
+    private static String digest(Path path, int limit) throws IOException, ReviewException {
+      return HexFormat.of().formatHex(hash(read(path, limit, "File exceeds the review limit.")));
+    }
+  }
+
+  public ReadTarget readTarget() {
+    return new ReadTarget(
+        HexFormat.of().formatHex(snapshot.engine), HexFormat.of().formatHex(snapshot.config));
+  }
+
+  /// Captures a review of the command `engine` would run, which runs with the engine's environment.
+  public static MutationReview capture(
+      Mode mode, Engine engine, Path site, Path config, String server, String artifact)
+      throws ReviewException {
+    if (engine == null) throw new ReviewException(Failure.INVALID_INPUT);
+    return capture(mode, engine.executable(), site, config, server, artifact, engine, LIMITS);
+  }
+
+  public static MutationReview capture(
+      Mode mode, Path executable, Path site, Path config, String server, String artifact)
+      throws ReviewException {
+    return capture(mode, executable, site, config, server, artifact, null, LIMITS);
+  }
+
+  static MutationReview capture(
+      Mode mode,
+      Path executable,
+      Path site,
+      Path config,
+      String server,
+      String artifact,
+      Engine engine,
+      Limits limits)
+      throws ReviewException {
+    validateCaptureInputs(mode, executable, site, config, server, artifact);
+    executable = executable.normalize();
+    site = site.normalize();
+    config = config.normalize();
+    String plan = mode == Mode.APPLY ? artifact : null;
+    var captured = captureFiles(executable, site, config, plan, limits);
+    var selected = selectServer(mode, server, captured.configBytes);
+    var artifacts = inspectArtifacts(mode, site, artifact);
+    var afterInspection = captureFiles(executable, site, config, plan, limits).snapshot;
+    if (!sameSnapshot(captured.snapshot, afterInspection))
+      throw new ReviewException(Failure.CHANGED);
+    return new MutationReview(
+        engine,
+        mode,
+        executable,
+        site,
+        config,
+        server,
+        artifact,
+        selected,
+        captured.snapshot,
+        artifacts,
+        limits);
+  }
+
+  private static void validateCaptureInputs(
+      Mode mode, Path executable, Path site, Path config, String server, String artifact)
+      throws ReviewException {
+    if (mode == null
+        || executable == null
+        || site == null
+        || config == null
+        || !executable.isAbsolute()
+        || !site.isAbsolute()
+        || !config.isAbsolute()
+        || server == null
+        || !server.matches("[a-z][a-z0-9_-]{0,63}")
+        || artifact == null
+        || !(mode == Mode.APPLY
+            ? artifact.matches("p-[0-9a-f]{16}")
+            : artifact.matches("r-[0-9]{12}"))) throw new ReviewException(Failure.INVALID_INPUT);
+  }
+
+  private static ServerConfiguration.Server selectServer(
+      Mode mode, String server, byte[] configBytes) throws ReviewException {
+    ServerConfiguration parsed;
+    try {
+      parsed = ServerConfiguration.parse(configBytes);
+    } catch (ServerConfiguration.ReadException e) {
+      throw new ReviewException(Failure.INVALID_CONFIGURATION);
+    }
+    var selected =
+        parsed.servers().stream().filter(s -> s.name().equals(server)).findFirst().orElse(null);
+    if (selected == null
+        || (mode != Mode.APPLY
+            && (!selected.sandbox()
+                || parsed.servers().stream()
+                    .anyMatch(s -> !s.sandbox() && s.port() == selected.port()))))
+      throw new ReviewException(Failure.INVALID_CONFIGURATION);
+    return selected;
+  }
+
+  private static Artifacts inspectArtifacts(Mode mode, Path site, String artifact)
+      throws ReviewException {
+    MutationArtifactInspection.Plan planMetadata = null;
+    MutationArtifactInspection.Receipt receiptMetadata = null;
+    if (mode == Mode.APPLY) {
+      var inspection = MutationArtifactInspection.plan(site, artifact);
+      if (!inspection.available() || inspection.metadata().blocking())
+        throw new ReviewException(Failure.INVALID_ARTIFACT);
+      planMetadata = inspection.metadata();
+    } else {
+      var inspection = MutationArtifactInspection.receipt(site, artifact);
+      if (!inspection.available()) throw new ReviewException(Failure.INVALID_ARTIFACT);
+      receiptMetadata = inspection.metadata();
+      if (mode == Mode.ROLLBACK
+          ? receiptMetadata.rejectsIndividualRollback()
+          : receiptMetadata.rejectsStagedRollback())
+        throw new ReviewException(Failure.INVALID_ARTIFACT);
+    }
+    var store = ReceiptStoreInspection.inspect(site);
+    if (store.status() != ReceiptStoreInspection.Status.ABSENT
+        && store.status() != ReceiptStoreInspection.Status.RECORDED)
+      throw new ReviewException(Failure.INVALID_ARTIFACT);
+    // Engine may settle older work before the requested operation. That scope needs its own review.
+    if (store.pendingIndex() || !store.reconciliation().isEmpty())
+      throw new ReviewException(Failure.RECONCILIATION_REQUIRED);
+    validateRollbackAgainstStore(mode, artifact, receiptMetadata, store);
+    var index = OwnershipIndexInspection.inspect(site, store.acceptedReceipts().orElseThrow());
+    if (index.status() != OwnershipIndexInspection.Status.ABSENT
+        && index.status() != OwnershipIndexInspection.Status.RECORDED)
+      throw new ReviewException(Failure.INVALID_ARTIFACT);
+    return new Artifacts(planMetadata, receiptMetadata, store, index);
+  }
+
+  private static void validateRollbackAgainstStore(
+      Mode mode,
+      String artifact,
+      MutationArtifactInspection.Receipt receiptMetadata,
+      ReceiptStoreInspection.Result store)
+      throws ReviewException {
+    if (mode == Mode.ROLLBACK
+        && store.receipts().stream()
+            .anyMatch(r -> artifact.equals(r.rollsBack()) && !r.state().equals("failed")))
+      throw new ReviewException(Failure.INVALID_ARTIFACT);
+    if (mode == Mode.ROLLBACK && RollbackScope.hasLaterStage(receiptMetadata, store))
+      throw new ReviewException(Failure.LATER_STAGE);
+    if (mode == Mode.ROLLBACK_STAGED) {
+      String originalServer = receiptMetadata.originalServer();
+      if (store.stagedCandidates(receiptMetadata.planId()).stream()
+          .anyMatch(candidate ->
+              candidate.server().equals(originalServer) && candidate.liveReviewPresent()))
+        throw new ReviewException(Failure.INVALID_ARTIFACT);
+    }
+  }
+
+  /** Consumes this review whether it succeeds or fails; no process is started. */
+  public synchronized void revalidate() throws ReviewException {
+    if (consumed) throw new ReviewException(Failure.ALREADY_USED);
+    consumed = true;
+    if (mode == Mode.ROLLBACK_STAGED && !scope.complete())
+      throw new ReviewException(Failure.INCOMPLETE_ROLLBACK);
+    checkInputs();
+  }
+
+  /** A dry run checks the same frozen files without consuming permission for a later Apply. */
+  public void checkInputs() throws ReviewException {
+    if (changed() != null) throw new ReviewException(Failure.CHANGED);
+  }
+
+  /// Which of the frozen inputs differs from the disk.
+  public enum Part {
+    /// A file or folder of the site.
+    SITE,
+    /// The servers file or the engine, and nothing in the site.
+    OUTSIDE
+  }
+
+  /// What differs now from what was frozen, or null when nothing does. Reads every frozen file, so
+  /// not for the event thread.
+  ///
+  /// @throws ReviewException if the files can no longer be read as a review reads them
+  public Part changed() throws ReviewException {
+    var current =
+        captureFiles(executable, site, config, mode == Mode.APPLY ? artifact : null, limits)
+            .snapshot;
+    if (sameSnapshot(snapshot, current)) return null;
+    return same(snapshot.site, current.site) ? Part.OUTSIDE : Part.SITE;
+  }
+
+  /// Whether a change to `path` cannot change what this review froze: a path in the site that the
+  /// review leaves out, as [#unread] says, or one under a folder it leaves out. A path outside the
+  /// site is never said to be left out, since the servers file and the engine are frozen too.
+  public boolean leavesOut(Path path) {
+    Path changed = path.toAbsolutePath().normalize();
+    Path root = site.toAbsolutePath().normalize();
+    if (changed.equals(root) || !changed.startsWith(root)) return false;
+    String plan = mode == Mode.APPLY ? artifact : null;
+    Path within = null;
+    for (Path name : root.relativize(changed)) {
+      within = within == null ? name : within.resolve(name);
+      if (unread(org.assemblyengine.studio.contracts.SitePath.slashed(within), plan)) return true;
+    }
+    return false;
+  }
+
+  private static boolean sameSnapshot(Snapshot a, Snapshot b) {
+    return Arrays.equals(a.engine, b.engine)
+        && Arrays.equals(a.config, b.config)
+        && same(a.site, b.site);
+  }
+
+  private static boolean same(Map<String, byte[]> a, Map<String, byte[]> b) {
+    if (!a.keySet().equals(b.keySet())) return false;
+    for (String key : a.keySet()) if (!Arrays.equals(a.get(key), b.get(key))) return false;
+    return true;
+  }
+
+  private record Captured(Snapshot snapshot, byte[] configBytes) {}
+
+  private static Captured captureFiles(
+      Path executable, Path site, Path config, String plan, Limits limits) throws ReviewException {
+    requireBackground();
+    try {
+      checkAncestors(executable);
+      checkAncestors(site);
+      checkAncestors(config);
+      if (!Files.isDirectory(site, LinkOption.NOFOLLOW_LINKS) || !Files.isExecutable(executable))
+        throw new ReviewException(Failure.UNAVAILABLE);
+      byte[] engine = engineFingerprint(executable);
+      byte[] cfg = read(config, MAX_CONFIG, "The servers file is larger than 1 MB: " + config);
+      var entries = new TreeMap<String, byte[]>();
+      long[] total = {0};
+      inventory(site, site, plan, limits, entries, total, 0);
+      return new Captured(new Snapshot(engine, hash(cfg), entries), cfg);
+    } catch (IOException | SecurityException | DirectoryIteratorException e) {
+      throw new ReviewException(Failure.UNAVAILABLE);
+    }
+  }
+
+  private static void requireBackground() {
+    if (SwingUtilities.isEventDispatchThread())
+      throw new IllegalStateException("Engine review files must be read off the event thread.");
+  }
+
+  private static byte[] engineFingerprint(Path executable) throws IOException, ReviewException {
+    return EngineFingerprint.capture(
+        executable,
+        read(executable, MAX_EXECUTABLE, "The engine file is larger than 64 MB: " + executable));
+  }
+
+  private static void checkAncestors(Path path) throws ReviewException {
+    for (Path p = path; p != null; p = p.getParent())
+      if (Files.isSymbolicLink(p)) throw new ReviewException(path);
+  }
+
+  /// Whether the review leaves a path of the site out, given relative to the site with `/` between
+  /// names. What it leaves out is what apply and rollback never read, or what cannot change without
+  /// its name changing, so a change there cannot change what the reviewed command does:
+  ///
+  /// - engine job files and Studio's caches and annotations, as the compile watch leaves them out;
+  /// - the stores named by their content, [#CONTENT_NAMED];
+  /// - `.ae/fetches`, the journals of unfinished fetches, which only a fetch reads;
+  /// - every plan but the one an apply names. A plan's id is the digest of what it says, and the
+  ///   engine refuses a plan whose files no longer match it. Rollback reads no plan file but its
+  ///   renders, and those only as below;
+  /// - the renders `ae render` writes into a plan. A live apply's or rollback's gate reads only the
+  ///   renders the inspection record in `.ae/reviews/` names and compares each with the hash the
+  ///   record holds, refusing one that changed. The review keeps that record, so a render can
+  ///   change only in a way the engine refuses;
+  /// - a `.git` folder at the top of the site, which no engine command reads;
+  /// - a `.claude` folder at the top of the site, where the agent's runtime keeps files while a
+  ///   turn runs. The engine excludes dot folders from the design, and a write there ended an open
+  ///   Apply review as a change to the site.
+  ///
+  /// @param plan the plan an apply names, or null for a rollback
+  static boolean unread(String name, String plan) {
+    if (org.assemblyengine.studio.contracts.SitePath.scratch(name)) return true;
+    if (name.equals(".git") || name.equals(".claude") || name.equals(".ae/fetches")) return true;
+    for (String store : CONTENT_NAMED) if (name.equals(store)) return true;
+    if (!name.startsWith(".ae/plans/")) return false;
+    String within = name.substring(".ae/plans/".length());
+    int slash = within.indexOf('/');
+    String id = slash < 0 ? within : within.substring(0, slash);
+    if (!id.equals(plan)) return true;
+    return slash >= 0 && within.substring(slash + 1).equals("renders");
+  }
+
+  private static void inventory(
+      Path root,
+      Path dir,
+      String plan,
+      Limits limits,
+      Map<String, byte[]> entries,
+      long[] total,
+      int depth)
+      throws IOException, ReviewException {
+    if (depth > limits.depth()) {
+      Path nested = root.relativize(dir);
+      throw new ReviewException(
+          Failure.LIMIT,
+          "Folders nest more than "
+              + limits.depth()
+              + " deep under "
+              + relative(root, root.resolve(nested.subpath(0, Math.min(2, nested.getNameCount()))))
+              + ".");
+    }
+    try (var children = Files.newDirectoryStream(dir)) {
+      for (Path child : children) {
+        String key = root.relativize(child).toString();
+        if (unread(
+            org.assemblyengine.studio.contracts.SitePath.slashed(root.relativize(child)), plan))
+          continue;
+        if (entries.size() >= limits.entries())
+          throw new ReviewException(
+              Failure.LIMIT,
+              "The site has more than "
+                  + String.format("%,d", limits.entries())
+                  + " files and folders to check. Studio stopped counting in "
+                  + relative(root, dir)
+                  + ".");
+        if (Files.isSymbolicLink(child)) throw new ReviewException(child);
+        if (Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS)) {
+          entries.put(key, new byte[0]);
+          inventory(root, child, plan, limits, entries, total, depth + 1);
+        } else entries.put(key, hashSiteFile(root, child, limits.bytes(), total));
+      }
+    }
+  }
+
+  private static String relative(Path root, Path dir) {
+    String name = root.relativize(dir).toString();
+    return name.isEmpty() ? "the top of the site" : name + "/";
+  }
+
+  // Streamed, so a large receipt request costs no more memory than a small one.
+  private static byte[] hashSiteFile(Path root, Path file, long limit, long[] total)
+      throws IOException, ReviewException {
+    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+      throw new ReviewException(Failure.UNAVAILABLE);
+    String tooLarge =
+        "The files to check hold more than "
+            + (limit % (1L << 30) == 0 ? limit / (1L << 30) + " GB" : limit / (1L << 20) + " MB")
+            + ". Studio stopped at "
+            + root.relativize(file)
+            + ".";
+    if (Files.size(file) > limit - total[0]) throw new ReviewException(Failure.LIMIT, tooLarge);
+    MessageDigest digest = digest();
+    try (var input =
+        Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+      byte[] buffer = new byte[64 * 1024];
+      for (int n; (n = input.read(buffer)) != -1; ) {
+        total[0] += n;
+        // The file may grow while it is read.
+        if (total[0] > limit) throw new ReviewException(Failure.LIMIT, tooLarge);
+        digest.update(buffer, 0, n);
+      }
+    }
+    return digest.digest();
+  }
+
+  private static byte[] read(Path file, int limit, String tooLarge)
+      throws IOException, ReviewException {
+    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+      throw new ReviewException(Failure.UNAVAILABLE);
+    if (Files.size(file) > limit) throw new ReviewException(Failure.LIMIT, tooLarge);
+    try (var input =
+        Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+      byte[] bytes = input.readNBytes(limit + 1);
+      if (bytes.length > limit) throw new ReviewException(Failure.LIMIT, tooLarge);
+      return bytes;
+    }
+  }
+
+  private static MessageDigest digest() {
+    try {
+      return MessageDigest.getInstance("SHA-256");
+    } catch (NoSuchAlgorithmException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  private static byte[] hash(byte[] bytes) {
+    return digest().digest(bytes);
+  }
+}

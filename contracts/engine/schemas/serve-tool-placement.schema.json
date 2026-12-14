@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae/tool/gesture parameters",
+  "description": "Whole-cell tool input. The live session and its declaration determine whether a well-formed request is accepted.",
+  "type": "object",
+  "required": ["session", "gesture"],
+  "additionalProperties": false,
+  "properties": {
+    "session": {"type": "string"},
+    "gesture": {"$ref": "#/$defs/input"}
+  },
+  "$defs": {
+    "coordinate": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
+    "position": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"$ref": "#/$defs/coordinate"}},
+    "input": {
+      "oneOf": [
+        {
+          "type": "object", "required": ["type", "first", "second"], "additionalProperties": false,
+          "properties": {
+            "type": {"const": "box"},
+            "first": {"$ref": "#/$defs/position"},
+            "second": {"$ref": "#/$defs/position"}
+          }
+        },
+        {
+          "type": "object", "required": ["type", "points"], "additionalProperties": false,
+          "properties": {"type": {"const": "sequence"}, "points": {"type": "array", "items": {"$ref": "#/$defs/position"}}}
+        }
+      ]
+    }
+  }
+}

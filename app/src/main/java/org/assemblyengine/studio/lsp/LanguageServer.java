@@ -1,0 +1,736 @@
+package org.assemblyengine.studio.lsp;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import java.util.function.ObjLongConsumer;
+import org.assemblyengine.studio.contracts.FindingCells;
+
+/// Studio's language-service model for recorded and live services.
+///
+/// Collection-valued results are immutable snapshots, so producer buffers cannot change a result
+/// after delivery.
+///
+/// Positions are 0-based, as in LSP. File paths are relative to the site root and use `/`. Queries
+/// return what the server last reported and do not block, so callers may ask on every repaint.
+public interface LanguageServer extends AutoCloseable {
+  /// Changes whenever a connection is replaced or restarted.
+  default long connectionGeneration() {
+    return 0;
+  }
+
+  /// Opens a full document buffer.
+  default void openDocument(Path file, String text) {}
+
+  /// Replaces an open document buffer.
+  default void changeDocument(Path file, String text) {}
+
+  /// Reports that the open document was saved, and the text Studio wrote, so the watcher's later
+  /// report of those same bytes is known as Studio's own write rather than a change on disk.
+  default void saveDocument(Path file, String savedText) {}
+
+  /// Reports disk changes to the language service.
+  default void watchedFilesChanged() {}
+
+  enum FileEvent {
+    CREATED(1),
+    CHANGED(2),
+    DELETED(3);
+
+    final int wire;
+
+    FileEvent(int wire) {
+      this.wire = wire;
+    }
+  }
+
+  /// Reports a specific local file Studio just saved or restored, before asking for new facts.
+  default void watchedFileChanged(Path file, FileEvent event) {}
+
+  /// Removes an open document overlay.
+  default void closeDocument(Path file) {}
+
+  /// Issues an asynchronous protocol request.
+  default CompletableFuture<Object> request(String method, Map<String, Object> params) {
+    return CompletableFuture.failedFuture(new UnsupportedOperationException(method));
+  }
+
+  /// As [#request], for one of a stream of requests a view keeps making in the background, such as
+  /// the tiles and cells of the 3D view. The stream may hold only some of the connection's places
+  /// for unanswered requests, so a request someone waits on, such as the cells a checkpoint keeps,
+  /// always finds one.
+  default CompletableFuture<Object> backgroundRequest(String method, Map<String, Object> params) {
+    return request(method, params);
+  }
+
+  /// Issues a request only on the connection previously identified by [#connectionGeneration].
+  /// Implementations that can replace a connection must check while capturing its transport.
+  default CompletableFuture<Object> request(
+      String method, Map<String, Object> params, long expectedGeneration) {
+    return connectionGeneration() == expectedGeneration
+        ? request(method, params)
+        : CompletableFuture.failedFuture(new EngineRestartedException());
+  }
+
+  /// The operation was not sent because its connection was already replaced.
+  final class EngineRestartedException extends IllegalStateException {
+    public EngineRestartedException() {
+      super("The engine restarted, so Studio did not send this.");
+    }
+  }
+
+  /// Sends a notification, which has no reply. A notification with a `coalesceKey` replaces an
+  /// unsent one of the same key, so a stream of drags writes only the latest position of each
+  /// point. Callers whose messages must not pass one another give them different keys. Returns
+  /// false when nothing was queued, because the connection is not ready or its queue is full.
+  default boolean notify(String method, Map<String, Object> params, Object coalesceKey) {
+    return false;
+  }
+
+  /// Sends a notification only on the connection previously identified by [#connectionGeneration],
+  /// and returns false without sending it on any other. Implementations that can replace a
+  /// connection must check while capturing its transport.
+  default boolean notify(
+      String method, Map<String, Object> params, Object coalesceKey, long expectedGeneration) {
+    return connectionGeneration() == expectedGeneration && notify(method, params, coalesceKey);
+  }
+
+  /// Registers a listener for a notification `ae serve` sends, and returns what removes it. It runs
+  /// on the connection's reader thread, in the order the notifications arrive, and a listener that
+  /// touches Swing must move to the event dispatch thread itself. A listener that throws loses that
+  /// one notification and nothing else. Listeners stay across a restart.
+  default Runnable subscribe(String method, Consumer<Map<String, Object>> listener) {
+    return () -> {};
+  }
+
+  /// As [#subscribe], also giving the listener the [#connectionGeneration] of the connection the
+  /// notification was read from, so ids in it can be matched to the connection that issued them.
+  /// Implementations that can replace a connection pass the generation they checked the
+  /// notification against, not the one current when the listener runs.
+  default Runnable subscribeWithGeneration(
+      String method, ObjLongConsumer<Map<String, Object>> listener) {
+    return subscribe(method, params -> listener.accept(params, connectionGeneration()));
+  }
+
+  /// Chooses the stored snapshot and registry dump the service compiles against, with
+  /// `ae/setContext`. The future holds the context the service accepted, or fails with the refusal
+  /// that left the context as it was.
+  default CompletableFuture<LanguageContext> setContext(
+      LanguageContext.Change snapshot, LanguageContext.Change registry) {
+    return CompletableFuture.failedFuture(new UnsupportedOperationException("ae/setContext"));
+  }
+
+  /// The context the service last accepted, or empty while none was chosen in this connection.
+  default Optional<LanguageContext> context() {
+    return Optional.empty();
+  }
+
+  /// The context chosen for this site: the accepted one, or while a connection starts, the one it
+  /// selects again once the engine is ready. Empty when none was chosen.
+  default Optional<LanguageContext> chosenContext() {
+    return context();
+  }
+
+  /// A short sentence for a stop the service reported, such as a compile that ran past its limit,
+  /// or empty when there is nothing to tell. It clears when a compile publishes again.
+  default Optional<String> notice() {
+    return Optional.empty();
+  }
+
+  /// A stop of the design checks, as `ae/compile/stopped` or a `Compile stopped` refusal reports
+  /// it.
+  ///
+  /// @param sentence what happened, for the user
+  /// @param reason the engine's `reason`, such as `time_limit`, or null when it gave none
+  /// @param retry whether asking again starts the check, without a restart
+  record CheckStop(String sentence, String reason, boolean retry) {}
+
+  /// The stop of the check of the inputs chosen now, or empty when that check was not stopped. A
+  /// stopped tool or job is not one, and neither is a stop from before the inputs were chosen: a
+  /// newly accepted choice is checked afresh.
+  default Optional<CheckStop> checkStop() {
+    return Optional.empty();
+  }
+
+  /// Why a restarted service could not choose again the world snapshot and block list the last
+  /// process had, or empty when it chose them, is still asking, or had none to choose. Until files
+  /// are chosen it checks the design with none, so what it says of the design is not of the site's
+  /// files.
+  default Optional<Throwable> savedInputFailure() {
+    return Optional.empty();
+  }
+
+  /// Whether a restarted service is asking for the files the last process had, and has not
+  /// answered.
+  default boolean selectingSavedInputs() {
+    return false;
+  }
+
+  /// A stored input the last process had chosen.
+  enum SavedInput {
+    SNAPSHOT,
+    BLOCK_LIST
+  }
+
+  /// The first input the last process had that the files chosen now leave out, as when the builder
+  /// chose another world snapshot after the saved one was refused and the block list stays
+  /// unchosen. Until it is chosen, a check says nothing of an error typed over, so waiting for one
+  /// does nothing. An input the builder cleared is not one.
+  default Optional<SavedInput> unchosenSavedInput() {
+    return Optional.empty();
+  }
+
+  /// Whether the service is still starting after longer than it usually takes. Studio keeps
+  /// waiting, and says so, until it gives up and stops.
+  default boolean startingSlowly() {
+    return false;
+  }
+
+  /// Stops this service and releases its resources.
+  @Override
+  default void close() {}
+
+  /// Where the server is, which decides how far the editor can trust what it shows.
+  enum State {
+    /// Running with the site bound, so diagnostics and elements are current.
+    READY,
+    /// The latest compile has findings or the retained elements are stale.
+    PAUSED,
+    /// Starting or restarting the service.
+    RELOADING,
+    /// The process exited. What Studio shows is the last it received.
+    STOPPED,
+    /// No language service is connected, so there are no results to trust.
+    UNAVAILABLE
+  }
+
+  /// A finding on a design file.
+  ///
+  /// The `code` and `message` are the values the service reports. The `cause` and optional member
+  /// in `name` come from diagnostic data.
+  ///
+  /// @param file the file's path relative to the site root
+  /// @param line the 0-based line of the finding
+  /// @param start the 0-based column where the finding starts
+  /// @param end the 0-based column where it ends, exclusive
+  /// @param severity the LSP severity: 1 is an error, 2 a warning
+  /// @param cells the world cells the finding points at, from its data, or none
+  record Diagnostic(
+      String file,
+      int line,
+      int start,
+      int end,
+      int severity,
+      String code,
+      String name,
+      String cause,
+      String message,
+      FindingCells cells,
+      String step,
+      String fixTitle,
+      String namedPart,
+      boolean positioned,
+      String standing,
+      ChoiceSource choiceSource) {
+    public Diagnostic {
+      if (cells == null) cells = FindingCells.none();
+      step = step == null ? "" : step;
+      fixTitle = fixTitle == null ? "" : fixTitle;
+    }
+
+    /// The offending source token from the open document version that reported it.
+    public record ChoiceSource(String literal, int version) {}
+
+    public Diagnostic(
+        String file,
+        int line,
+        int start,
+        int end,
+        int severity,
+        String code,
+        String name,
+        String cause,
+        String message,
+        FindingCells cells,
+        String step,
+        String fixTitle,
+        String namedPart,
+        boolean positioned,
+        String standing) {
+      this(
+          file,
+          line,
+          start,
+          end,
+          severity,
+          code,
+          name,
+          cause,
+          message,
+          cells,
+          step,
+          fixTitle,
+          namedPart,
+          positioned,
+          standing,
+          null);
+    }
+
+    public Diagnostic(
+        String file,
+        int line,
+        int start,
+        int end,
+        int severity,
+        String code,
+        String name,
+        String cause,
+        String message,
+        FindingCells cells,
+        String step,
+        String fixTitle,
+        String namedPart,
+        boolean positioned) {
+      this(
+          file,
+          line,
+          start,
+          end,
+          severity,
+          code,
+          name,
+          cause,
+          message,
+          cells,
+          step,
+          fixTitle,
+          namedPart,
+          positioned,
+          null);
+    }
+
+    public Diagnostic(
+        String file,
+        int line,
+        int start,
+        int end,
+        int severity,
+        String code,
+        String name,
+        String cause,
+        String message,
+        FindingCells cells,
+        String step,
+        String fixTitle) {
+      this(
+          file, line, start, end, severity, code, name, cause, message, cells, step, fixTitle, null,
+          true);
+    }
+
+    public Diagnostic(
+        String file,
+        int line,
+        int start,
+        int end,
+        int severity,
+        String code,
+        String name,
+        String cause,
+        String message,
+        FindingCells cells) {
+      this(file, line, start, end, severity, code, name, cause, message, cells, "", "");
+    }
+
+    /// A diagnostic that points at no world cell.
+    public Diagnostic(
+        String file,
+        int line,
+        int start,
+        int end,
+        int severity,
+        String code,
+        String name,
+        String cause,
+        String message) {
+      this(file, line, start, end, severity, code, name, cause, message, FindingCells.none());
+    }
+
+    /// Offset of the finding's single-line range, or -1 if that range no longer fits.
+    public static int sourceOffset(String text, int line, int start, int end) {
+      if (line < 0 || start < 0 || end < start) return -1;
+      int at = 0;
+      for (int i = 0; i < line; i++) {
+        int newline = text.indexOf('\n', at);
+        if (newline < 0) return -1;
+        at = newline + 1;
+      }
+      int newline = text.indexOf('\n', at);
+      if (newline < 0) newline = text.length();
+      if (newline > at && text.charAt(newline - 1) == '\r') newline--;
+      return end <= newline - at ? at + start : -1;
+    }
+
+    /// Checks both the reported literal and the key directly before it, not the stale row value.
+    public boolean currentChoice(String text, String member, long version) {
+      if (choiceSource == null || version != choiceSource.version() || !member.equals(namedPart))
+        return false;
+      String literal = choiceSource.literal();
+      int at = sourceOffset(text, line, start, end);
+      if (at < 0 || literal.length() != end - start || !text.startsWith(literal, at)) return false;
+      int cursor = at - 1;
+      while (cursor >= 0 && Character.isWhitespace(text.charAt(cursor))) cursor--;
+      if (cursor < 0 || text.charAt(cursor--) != '=') return false;
+      while (cursor >= 0 && Character.isWhitespace(text.charAt(cursor))) cursor--;
+      int key = cursor + 1 - member.length();
+      return key >= 0
+          && text.startsWith(member, key)
+          && (key == 0 || !Character.isJavaIdentifierPart(text.charAt(key - 1)));
+    }
+
+    /// Whether the severity is the LSP error level, 1.
+    public boolean error() {
+      return severity == 1;
+    }
+
+    /// Whether this reports a successful result that needs no change, such as a solve whose cells
+    /// are already in place. The engine words it as a warning, but nothing is wrong, so it is never
+    /// counted, marked in the source or listed as a finding; see [LanguageServer#outcomes].
+    public boolean outcome() {
+      return "AE5007".equals(code) && "nothing_written".equals(cause);
+    }
+  }
+
+  /// A finding from a recorded plan result, distinct from the editor's compile diagnostics.
+  ///
+  /// @param severity the severity word the engine uses: `error` or `warning`
+  /// @param place where the finding applies, such as a plan id, when it has no file position
+  /// @param cells the world cells the finding points at, or none
+  record PlanFinding(
+      String code,
+      String name,
+      String cause,
+      String severity,
+      String message,
+      String place,
+      FindingCells cells) {
+    public PlanFinding {
+      if (cells == null) cells = FindingCells.none();
+    }
+
+    /// A plan finding that points at no world cell.
+    public PlanFinding(
+        String code, String name, String cause, String severity, String message, String place) {
+      this(code, name, cause, severity, message, place, FindingCells.none());
+    }
+  }
+
+  /// An element in a bound site.
+  ///
+  /// @param component the id of the kernel or extension that owns the element's kind
+  /// @param path the file the element is declared in
+  /// @param first the 0-based first line of the element's block
+  /// @param last the 0-based last line of the element's block
+  /// @param box the cells the element covers, or null when lowering refused it
+  record Element(
+      String name,
+      String kind,
+      String component,
+      String path,
+      int first,
+      int last,
+      Box box,
+      int firstCharacter,
+      int endCharacter) {
+    public Element(
+        String name, String kind, String component, String path, int first, int last, Box box) {
+      this(name, kind, component, path, first, last, box, 0, Integer.MAX_VALUE);
+    }
+
+    public boolean contains(Diagnostic d) {
+      return d.positioned()
+          && path.equals(d.file())
+          && first <= d.line()
+          && d.line() <= last
+          && (d.line() != first || firstCharacter <= d.start())
+          && (d.line() != last || d.start() < endCharacter);
+    }
+  }
+
+  /// A box of cells by its two corners, each inclusive.
+  record Box(int minX, int minY, int minZ, int maxX, int maxY, int maxZ) {}
+
+  /// A run of `length` cells along X from `x`, at one `y` and `z`, with one role and one block id.
+  ///
+  /// @param role `write` to set the cells, `clear` to empty them, or `adopt` to keep what the world
+  ///   holds and own the cells
+  /// @param block the block id the cells get, or null for an `adopt` run
+  record Run(int y, int z, int x, int length, String role, String block) {
+    /// The X of the last cell in the run, inclusive.
+    public int lastX() {
+      return x + length - 1;
+    }
+  }
+
+  /// One element's cells, with the file and element versions they were computed from.
+  ///
+  /// @param versions the version of each input, by path, so a caller can tell whether the cells are
+  ///   older than what the editor holds
+  record ElementCells(String element, Map<String, Integer> versions, List<Run> runs) {
+    public ElementCells {
+      versions = Map.copyOf(versions);
+      runs = List.copyOf(runs);
+    }
+  }
+
+  /// A member an element kind accepts in its block.
+  ///
+  /// @param type the member's type as the extension API names it, such as `integer` or `box`
+  /// @param required whether a block of the kind must set the member
+  /// @param doc the description the component declares for the member
+  record Member(String name, String type, boolean required, String doc) {}
+
+  /// An element kind a block can declare, with the members it accepts.
+  ///
+  /// @param component the id of the kernel or extension that defines the kind
+  /// @param doc the description the component declares for the kind
+  record Kind(String name, String component, String doc, List<Member> members) {
+    public Kind {
+      members = List.copyOf(members);
+    }
+  }
+
+  /// A component the site's `ae.lock` pins.
+  ///
+  /// @param kind what the component is, such as `extension` or `block_pack`
+  record Component(String id, String version, String kind) {}
+
+  /// A finding code's entry in the engine's catalog, `findings.json`.
+  ///
+  /// @param remedy what the author can do about the finding
+  /// @param explanation why the finding exists
+  /// @param owner the id of the kernel or extension that raises the finding
+  /// @param concern `quality` or `bookkeeping`
+  /// @param downgradable whether a design may downgrade the finding from an error to a warning with
+  ///   a `downgrade` declaration
+  record CatalogEntry(
+      String code,
+      String name,
+      String severity,
+      String remedy,
+      String explanation,
+      String owner,
+      String concern,
+      boolean downgradable) {}
+
+  /// A component change while the registry reloads.
+  ///
+  /// @param from the version before the reload
+  /// @param to the version the reload moves to, equal to `from` for a component kept as is
+  /// @param state `loading` while the new version is loading, `kept` for an unchanged component
+  record Reload(String id, String from, String to, String state) {}
+
+  /// How the server process ended.
+  ///
+  /// @param command the command line that was run
+  /// @param cwd the directory it ran in
+  /// @param status the process exit status
+  /// @param stderr the last lines the process wrote to standard error
+  record Exit(String command, String cwd, int status, List<String> stderr) {
+    public Exit {
+      stderr = List.copyOf(stderr);
+    }
+  }
+
+  /// A completion the server offers.
+  ///
+  /// @param insert the text that completes the word being typed
+  /// @param detail a short type or kind label shown beside the item
+  /// @param doc the documentation shown when the item is selected
+  /// @param source the display name of the component the item comes from
+  record Completion(String insert, String detail, String doc, String source) {}
+
+  /// Completions at a place.
+  ///
+  /// @param items the completions, in the order to show them
+  /// @param note why `items` is empty when the server cannot offer any yet, or null when an empty
+  ///   list simply means nothing applies
+  record Completions(List<Completion> items, String note) {
+    public Completions {
+      items = List.copyOf(items);
+    }
+  }
+
+  /// The server's current state.
+  State state();
+
+  /// Whether an error the engine reported is left out of [#diagnostics] because the builder typed
+  /// over its place since, until the engine checks the new text. Nothing says yet whether the error
+  /// is gone.
+  default boolean holdingBackErrors() {
+    return false;
+  }
+
+  /// Whether a new design check is in flight, not merely whether the retained drawing is old.
+  default boolean checkingDesign() {
+    return state() == State.READY && elementsStale();
+  }
+
+  /// Changes whenever the connection submits another design check, including disk-only changes.
+  default long designCheckRevision() {
+    return 0;
+  }
+
+  /// Changes on source edits, not on navigation or when saved solve artifacts are updated.
+  default long designSourceRevision() {
+    return 0;
+  }
+
+  /// A completed source check. A failed source check can leave an older binding retained.
+  record DesignCheck(long compile, boolean bound) {}
+
+  default Optional<DesignCheck> completedDesignCheck() {
+    return Optional.empty();
+  }
+
+  /// Whether the latest published compile used the world snapshot and block list chosen now, so its
+  /// findings and cells describe them. A compile of other inputs is not a check of these.
+  default boolean checkedWithChosenInputs() {
+    return true;
+  }
+
+  /// Registers a listener to run after anything the server reports has changed.
+  ///
+  /// The listener is told that something changed, not what. It runs on whichever thread delivers
+  /// the change, and a listener that touches Swing must move to the event dispatch thread itself.
+  Runnable onChange(Runnable listener);
+
+  /// Effective design text may have changed. Session sources also report disconnected buffer edits.
+  default Runnable onDesignChange(Runnable listener) {
+    return onChange(listener);
+  }
+
+  /// The findings on design files from the latest compile.
+  ///
+  /// While the server is reloading or stopped these are the findings of the last compile it
+  /// finished.
+  List<Diagnostic> diagnostics();
+
+  /// What the latest compile reported that is not a problem (see [Diagnostic#outcome]), which
+  /// [#diagnostics] leaves out.
+  default List<Diagnostic> outcomes() {
+    return List.of();
+  }
+
+  /// The engine's latest pending solve count, when its status protocol supplies it.
+  default java.util.OptionalInt pendingSolveCount() {
+    return java.util.OptionalInt.empty();
+  }
+
+  /// The findings of the recorded plan result. This transitional demo API does not identify a plan.
+  List<PlanFinding> planFindings();
+
+  /// Whether the recorded plan result is stale. This transitional demo API does not identify a
+  /// plan.
+  boolean planStale();
+
+  /// Text the client has sent for a file that differs from the disk, if any.
+  ///
+  /// The path is relative to the site root.
+  Optional<String> buffer(Path file);
+
+  /// The site's elements, in order by path and then by position in the file.
+  List<Element> elements();
+
+  /// The elements a surface shows: [#elements], or while a newly started engine has listed none
+  /// yet, the ones the engine before it listed. Switching or restarting the engine is no edit, so
+  /// the design's elements, and the one at the caret, stay where they were until it is ready.
+  default List<Element> shownElements() {
+    return elements();
+  }
+
+  /// A stable element identity in one bound snapshot.
+  record ElementKey(String path, int line, int character, String snapshot) {}
+
+  /// A unique name resolved in the binding the engine retains for the text Studio last sent, never
+  /// coordinates from an older buffer. Findings do not withhold it: the engine decides whether a
+  /// request against that binding is admitted.
+  default Optional<ElementKey> retainedTarget(String element) {
+    return Optional.empty();
+  }
+
+  /// Cells for one element, or empty when the service has none to give.
+  ///
+  /// That happens for an unknown element, an element lowering refused, and while the server is
+  /// stopped.
+  Optional<ElementCells> elementCells(String element);
+
+  /// Whether [#elements] is the last site that bound rather than the current one.
+  boolean elementsStale();
+
+  /// The identity of the retained compile [#elements] came from, which the scene's design layer is
+  /// requested by, or empty while no compile has bound.
+  default Optional<String> elementsSnapshot() {
+    return Optional.empty();
+  }
+
+  /// The versions [#elements] was computed from, by path.
+  Map<String, Integer> elementVersions();
+
+  /// The version of each file the client has sent, by path.
+  ///
+  /// Comparing this with [#elementVersions] shows which files changed since the elements were
+  /// computed.
+  Map<String, Integer> fileVersions();
+
+  /// Whether the retained compile describes the files as the client last sent them: a compile has
+  /// bound, none is in flight, no file is newer than it, and the latest source check passed.
+  /// Findings do not make it stale: the engine marks a settled compile stale whenever it has any, a
+  /// pending solve among them, yet it answers members and cells for the files it saw. A source
+  /// check that failed is the exception, because the engine then keeps an older binding, even for
+  /// an edit made on disk that carries no open version for the versions to differ by.
+  default boolean designCurrent() {
+    return (state() == State.READY || state() == State.PAUSED)
+        && !checkingDesign()
+        && elementsSnapshot().isPresent()
+        && completedDesignCheck().map(DesignCheck::bound).orElse(true)
+        && elementVersions().equals(fileVersions());
+  }
+
+  /// The extensions and block packs the site's `ae.lock` pins. The kernel is always present and is
+  /// not listed.
+  List<Component> components();
+
+  /// Every element kind a block can declare, the kernel's and the components', each with its
+  /// members.
+  List<Kind> kinds();
+
+  /// The catalog entry for a finding code, or empty when the catalog has no such code.
+  Optional<CatalogEntry> catalog(String code);
+
+  /// The component changes of the reload in progress, or none when the server is not reloading.
+  List<Reload> reloads();
+
+  /// The demo reload fingerprint, when one is available.
+  default String lock() {
+    return "";
+  }
+
+  /// How the server process ended, or empty while it has not.
+  Optional<Exit> exit();
+
+  /// Completions at a place in a design file.
+  ///
+  /// The server completes from the `text` the editor holds, which may differ from the file on disk,
+  /// so the text is passed rather than read.
+  ///
+  /// @param file the file being edited, relative to the site root
+  /// @param text the file's full current text
+  /// @param offset the caret position as a 0-based character offset into `text`
+  Completions complete(Path file, String text, int offset);
+
+  /// Starts the server again after it stopped, and leaves it ready.
+  void restart();
+}

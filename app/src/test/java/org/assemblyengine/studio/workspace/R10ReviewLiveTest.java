@@ -1,0 +1,820 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.event.KeyEvent;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.LanguageContext;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.lsp.SolveStanding;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.ToolLayer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+/// Round 10, Review: a solve that Review no longer shows never holds Solve back. The real workspace
+/// against the real engine and the real Earthworks module.
+class R10ReviewLiveTest {
+  private static final Dimension WINDOW = new Dimension(1440, 900);
+  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+  private static final String SOLVE = "extension.earthworks.action.solve";
+  private static final String CANCEL_SOLVE = "solve.cancel";
+  private static final String RUNNING_JOB = "An extension job is running.";
+  private static final String CANCEL_TOOL_JOB = "tools.cancel-job";
+  @TempDir Path temporary;
+  private WorkspaceView view;
+  private LanguageServerSession engine;
+  private SessionOperations operations;
+  private Path site;
+
+  private interface Condition {
+    boolean ready() throws Exception;
+  }
+
+  private interface Message {
+    String text() throws Exception;
+  }
+
+  private static void await(Condition condition, Message message) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+    while (!condition.ready()) {
+      if (System.nanoTime() >= deadline) fail(message.text());
+      Thread.sleep(20);
+    }
+  }
+
+  @AfterEach
+  void close() throws Exception {
+    if (view != null) SwingUtilities.invokeAndWait(view::dispose);
+  }
+
+  @Test
+  void undoingKeptCheckpointChangesDoesNotRemoveAnExistingElement() throws Exception {
+    open(Theme.DARK);
+    awaitQuiet();
+    runWhenAvailable(ProposalController.SAVE_CHECKPOINT);
+    await(() -> edt(() -> !view.proposals().busy()), () -> "Checkpoint did not save: " + state());
+    var original = Files.readString(site.resolve("grade.ae"));
+    var moved =
+        original
+            .replace("min = [4, -64, 4]", "min = [5, -64, 4]")
+            .replace("max = [10, -56, 10]", "max = [11, -56, 10]");
+    assertNotEquals(original, moved);
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = ExtensionUiFixture.currentEditor(view.editorPanel());
+      editor.replaceRange(moved, 0, editor.getDocument().getLength());
+      view.editorPanel().saveDesignFiles(saved -> {});
+    });
+    await(
+        () ->
+            moved.equals(Files.readString(site.resolve("grade.ae")))
+                && edt(() -> !view.editorPanel().hasUnsavedDesignFiles()),
+        () -> "The edit was not saved: " + state());
+    await(
+        () ->
+            engine.designCurrent()
+                && engine.diagnostics().stream()
+                    .anyMatch(d -> "grade".equals(d.namedPart()) && SolveStanding.of(d).needed()),
+        () -> "The edit was not checked: " + engine.diagnostics());
+    runWhenAvailable(ProposalController.REVIEW);
+    await(
+        () ->
+            edt(() -> {
+              var review = view.proposals().pane().review();
+              return review != null
+                  && review.design().isPresent()
+                  && review.design().get().elements().stream()
+                      .anyMatch(e ->
+                          e.name().equals("grade")
+                              && e.kind()
+                                  == org.assemblyengine.studio.review.DesignChanges.Kind.CHANGED
+                              && e.cells().isEmpty());
+            }),
+        () -> "The first review did not show the pending solve: " + state());
+    runWhenAvailable(ProposalController.ACCEPT);
+    await(
+        () -> edt(() -> !view.proposals().isOpen() && !view.proposals().busy()),
+        () -> "Keep did not finish: " + state());
+    await(
+        () -> edt(() -> view.editorPanel().designHistoryReason(false) == null),
+        () -> "Undo is unavailable: " + state());
+    SwingUtilities.invokeAndWait(() -> {
+      try (var focus = new DesignEditUndoTest.Focus()) {
+        focus.press(view.editorPanel().selectedEditor().area(), "edit.undo");
+      }
+    });
+    await(
+        () ->
+            edt(() ->
+                view.proposals().isOpen() && original.equals(view.editorPanel().currentText())),
+        () -> "Undo did not restore the design and reopen Review: " + state());
+    await(() -> engine.designCurrent(), () -> "The restored design was not checked: " + state());
+    await(
+        () ->
+            edt(() -> {
+              var review = view.proposals().pane().review();
+              return review != null
+                  && review.design().isPresent()
+                  && review.design().get().elements().stream()
+                      .anyMatch(e ->
+                          e.name().equals("grade")
+                              && e.kind()
+                                  == org.assemblyengine.studio.review.DesignChanges.Kind.CHANGED
+                              && e.cells().isEmpty());
+            }),
+        () -> "Reopened Review did not show grade as changed: " + state());
+    edt(() -> {
+      var review = view.proposals().pane().review();
+      var grade =
+          review.design().orElseThrow().elements().stream()
+              .filter(e -> e.name().equals("grade"))
+              .findFirst()
+              .orElseThrow();
+      assertEquals(0, grade.cellsRemoved());
+      assertTrue(review.designNote().contains("Keep changes, then solve grade"));
+      return null;
+    });
+    // The changes by address come from their own request to the engine, answered after Review
+    // shows the design, so they are awaited, not read once the design is there.
+    await(
+        () ->
+            edt(() ->
+                view.proposals().addressChangesForTest().stream()
+                    .anyMatch(change -> change.sentence().contains("Area 1 moved 1 block east"))),
+        () -> "Address changes: " + edt(() -> view.proposals().addressChangesForTest()));
+  }
+
+  @Test
+  void checkpointReviewDoesNotCallAnUnsolvedGradeRemoved() throws Exception {
+    open(Theme.DARK);
+    runWhenAvailable(SOLVE);
+    await(
+        () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),
+        () -> "Solve did not open Review: " + state());
+    runWhenAvailable(ProposalController.ACCEPT);
+    await(
+        () -> edt(() -> !view.proposals().isOpen() && !view.proposals().busy()),
+        () -> "Solve was not accepted: " + state());
+    awaitQuiet();
+    runWhenAvailable(ProposalController.SAVE_CHECKPOINT);
+    await(() -> edt(() -> !view.proposals().busy()), () -> "Checkpoint did not save: " + state());
+    var grade = site.resolve("grade.ae");
+    var before = Files.readString(grade);
+    var after =
+        before
+            .replace("min = [4, -64, 4]", "min = [5, -64, 4]")
+            .replace("max = [10, -56, 10]", "max = [11, -56, 10]");
+    assertNotEquals(before, after);
+    Files.writeString(grade, after);
+    await(
+        () -> edt(() -> view.editorPanel().currentText().equals(after)),
+        () -> "The edit did not reach the editor: " + state());
+    await(
+        () ->
+            engine.diagnostics().stream()
+                .anyMatch(d -> "grade".equals(d.namedPart()) && SolveStanding.of(d).needed()),
+        () -> "The engine did not report the pending solve: " + engine.diagnostics());
+    awaitQuiet();
+    runWhenAvailable(ProposalController.REVIEW);
+    await(
+        () ->
+            edt(() -> {
+              var review = view.proposals().pane().review();
+              return review != null
+                  && review.design().isPresent()
+                  && review.design().get().elements().stream()
+                      .anyMatch(e -> e.name().equals("grade"));
+            }),
+        () -> "The checkpoint comparison did not show grade: " + state());
+    await(
+        () ->
+            edt(() ->
+                view.proposals().addressChangesForTest().stream()
+                    .anyMatch(change -> change.sentence().contains("Area 1 moved 1 block east"))),
+        () -> "The area move was not listed: " + state());
+    edt(() -> {
+      var review = view.proposals().pane().review();
+      assertTrue(
+          review.before().orElseThrow().runs().stream()
+              .anyMatch(run -> run.elements().contains("grade")),
+          "the checkpoint contains solved grade cells");
+      assertTrue(
+          review.after().orElseThrow().runs().stream()
+              .noneMatch(run -> run.elements().contains("grade")),
+          "the edit has no solved grade cells");
+      var gradeChange =
+          review.design().orElseThrow().elements().stream()
+              .filter(e -> e.name().equals("grade"))
+              .findFirst()
+              .orElseThrow();
+      assertEquals(org.assemblyengine.studio.review.DesignChanges.Kind.CHANGED, gradeChange.kind());
+      assertTrue(gradeChange.cells().isEmpty());
+      assertEquals(0, gradeChange.cellsRemoved());
+      assertTrue(review.designNote().contains("Keep changes, then solve grade"));
+      assertTrue(
+          view.proposals().addressChangesForTest().stream()
+              .anyMatch(change -> change.sentence().contains("Area 1 moved 1 block east")),
+          () -> "Address changes: " + view.proposals().addressChangesForTest());
+      return null;
+    });
+  }
+
+  /// The design file edited after the solve, which Review reports at once, then Reject.
+  @Test
+  void rejectingAnInvalidatedSolveLetsSolveRunAgain() throws Exception {
+    open(Theme.DARK);
+    solveIntoReview();
+    invalidate();
+
+    runWhenAvailable(ProposalController.REJECT);
+    await(() -> edt(() -> !view.proposals().isOpen()), () -> "Reject left Review open: " + state());
+    assertSolveRunsAgain();
+  }
+
+  /// Solve pressed while the engine checks a file the disk reported, with nothing unsaved, as when
+  /// the watcher reported a change late. The run widget says the solve waits for the design check
+  /// and offers Cancel solve, as Review does for Accept; once the check settles, the solve starts
+  /// by itself and Review opens.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aSolveHeldByADesignCheckSaysSoAndStartsByItself(Theme theme) throws Exception {
+    open(theme);
+    var hold = holdChecksAfterReject();
+    pressSolveDuringTheCheck();
+    await(
+        () -> edt(() -> solveButton().getText().equals("Cancel solve")),
+        () -> "Solve did not say it waits: " + state());
+    edt(() -> {
+      var wait = (JLabel) ExtensionUiFixture.named(view, "workspaceSolveWait");
+      assertTrue(wait.isVisible());
+      assertEquals(EditorPanel.SOLVE_ADMISSION_WAIT, wait.getText());
+      assertTrue(solveButton().isEnabled());
+      assertNull(view.unavailableReason(CANCEL_SOLVE));
+      assertFalse(view.proposals().isOpen());
+      assertFalse(shows(view, RUNNING_JOB), "nothing runs yet: the run widget alone says it waits");
+      // Drawing waits too, and says for what; Cancel solve, not Cancel tool job, owns it.
+      assertEquals(ToolLayer.SOLVE_WAITS, view.unavailableReason("tools.draw"));
+      assertEquals(
+          ToolLayer.SOLVE_WAITS, view.toolsForTest().layer().unavailableReason("handles.next"));
+      assertEquals(
+          "The solve hasn’t started. Cancel solve stops it while it waits.",
+          view.unavailableReason(CANCEL_TOOL_JOB));
+      return null;
+    });
+    ReviewScreenshotTest.shoot("r10-solve-waits-for-check", theme, view, WINDOW);
+    hold.run();
+    // Once the solve really starts the strip shows, drawing says a job runs, and Cancel tool job
+    // is available, until the result opens in Review.
+    boolean runningSaysSo = false;
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+    while (!edt(() -> view.proposals().isOpen() && !view.proposals().busy())) {
+      if (System.nanoTime() >= deadline) fail("The held solve did not start by itself: " + state());
+      runningSaysSo |=
+          edt(() ->
+              shows(view, RUNNING_JOB)
+                  && RUNNING_JOB.equals(view.unavailableReason("tools.draw"))
+                  && view.unavailableReason(CANCEL_TOOL_JOB) == null);
+      Thread.sleep(2);
+    }
+    assertTrue(runningSaysSo, "the running solve shows the strip and offers Cancel tool job");
+    assertNotNull(edt(() -> view.unavailableReason(CANCEL_SOLVE)));
+    assertFalse(edt(() -> ExtensionUiFixture.named(view, "workspaceSolveWait").isVisible()));
+  }
+
+  /// Escape in the run widget cancels the held solve before it reaches the engine.
+  @Test
+  void escapeInTheRunWidgetCancelsTheHeldSolve() throws Exception {
+    open(Theme.DARK);
+    var hold = holdChecksAfterReject();
+    pressSolveDuringTheCheck();
+    await(
+        () -> edt(() -> view.unavailableReason(CANCEL_SOLVE) == null),
+        () -> "Solve did not wait: " + state());
+    edt(() -> {
+      var solve = solveButton();
+      var widget = (JComponent) solve.getParent();
+      var key = KeyStroke.getKeyStroke("ESCAPE");
+      var binding = widget.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(key);
+      assertEquals(CANCEL_SOLVE, binding);
+      var pressed =
+          new KeyEvent(
+              solve, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED);
+      assertTrue(
+          SwingUtilities.notifyAction(widget.getActionMap().get(binding), key, pressed, solve, 0));
+      assertNotNull(view.unavailableReason(CANCEL_SOLVE), "nothing waits any more");
+      assertNotEquals("Cancel solve", solve.getText());
+      assertNull(
+          widget.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(key),
+          "Escape is free again");
+      return null;
+    });
+    var line = edt(this::statusText);
+    assertTrue(line.contains("Solve cancelled."), line);
+    assertFalse(line.contains("Job cancelled"), line);
+    hold.run();
+    awaitQuiet();
+    Thread.sleep(1000);
+    assertFalse(edt(() -> view.proposals().isOpen()), "the cancelled solve never started");
+    assertSolveRunsAgain();
+  }
+
+  /// Solves and rejects, then holds every design check from the next disk report on: each check
+  /// that settles is followed at once by another, as a design that keeps changing on disk does.
+  /// Running the returned release lets the last one settle.
+  private Runnable holdChecksAfterReject() throws Exception {
+    solveIntoReview();
+    runWhenAvailable(ProposalController.REJECT);
+    await(() -> edt(() -> !view.proposals().isOpen()), () -> "Reject left Review open: " + state());
+    awaitQuiet();
+    await(
+        () -> edt(() -> view.unavailableReason(SOLVE) == null),
+        () -> "Solve stayed unavailable after Reject: " + state());
+    assertFalse(edt(() -> view.editorPanel().hasUnsavedDesignFiles()));
+    var holding = new java.util.concurrent.atomic.AtomicBoolean(true);
+    // Listeners hear a settled check before the held solve's resume reaches the event thread.
+    var stop =
+        engine.onChange(() -> {
+          if (holding.get() && !engine.checkingDesign()) reportGrade();
+        });
+    reportGrade();
+    return () -> {
+      holding.set(false);
+      stop.run();
+    };
+  }
+
+  private void reportGrade() {
+    engine.watchedFileChanged(Path.of("grade.ae"), LanguageServer.FileEvent.CHANGED);
+  }
+
+  /// The module rereads the design after the report, so Solve comes back while the check runs.
+  private void pressSolveDuringTheCheck() throws Exception {
+    await(
+        () ->
+            edt(() -> {
+              if (!engine.checkingDesign() || view.unavailableReason(SOLVE) != null) return false;
+              view.run(SOLVE);
+              return true;
+            }),
+        () -> "Solve was never available during a design check: " + state());
+  }
+
+  private javax.swing.AbstractButton solveButton() {
+    return (javax.swing.AbstractButton) ExtensionUiFixture.named(view, "workspaceSolve");
+  }
+
+  /// Studio's own save reaches the site watcher about a second later as a change to the file. Those
+  /// are the bytes Studio wrote, so no second design check starts. A change from outside still
+  /// reloads the unmodified buffer, and so does a later outside change back to the saved text.
+  @Test
+  void studiosOwnSaveStartsNoSecondCheckButAnOutsideChangeStillArrives() throws Exception {
+    open(Theme.DARK);
+    awaitQuiet();
+    SwingUtilities.invokeAndWait(
+        () -> ExtensionUiFixture.currentEditor(view.editorPanel()).insert("# Saved\n", 0));
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().saveDesignFiles(saved -> {}));
+    await(
+        () -> edt(() -> !view.editorPanel().hasUnsavedDesignFiles()),
+        () -> "The save did not finish: " + state());
+    awaitQuiet();
+    var grade = site.resolve("grade.ae");
+    String saved = Files.readString(grade);
+    assertTrue(saved.startsWith("# Saved\n"));
+    // The watcher polls; its report of the save arrives within this window.
+    long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+    while (System.nanoTime() < until) {
+      assertFalse(engine.checkingDesign(), "Studio's own save started a second design check");
+      Thread.sleep(5);
+    }
+
+    String outside = saved + "# Outside\n";
+    Files.writeString(grade, outside);
+    await(
+        () -> edt(() -> view.editorPanel().currentText().equals(outside)),
+        () -> "The outside change did not reach the editor: " + state());
+    Files.writeString(grade, saved);
+    await(
+        () -> edt(() -> view.editorPanel().currentText().equals(saved)),
+        () -> "The outside change back to the saved text did not reach the editor: " + state());
+  }
+
+  /// B-2 as seen live: once Review says "Solve again" the builder solves again while the
+  /// out-of-date result is still in Review. The new result takes its place, so Reject leaves no
+  /// result waiting unseen and Solve runs again.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void solvingAgainReplacesTheOutOfDateResult(Theme theme) throws Exception {
+    open(theme);
+    solveIntoReview();
+    invalidate();
+    assertEquals(
+        ProposalController.DESIGN_CHANGED,
+        edt(() -> view.unavailableReason(ProposalController.ACCEPT)));
+
+    runWhenAvailable(SOLVE);
+    await(
+        () ->
+            edt(() ->
+                view.proposals().isOpen()
+                    && !view.proposals().busy()
+                    && view.unavailableReason(ProposalController.ACCEPT) == null),
+        () -> "The new result did not replace the out-of-date one: " + state());
+    assertNull(edt(() -> view.proposals().previews().waiting(engine.connectionGeneration())));
+    assertTrue(
+        edt(() -> statusText().contains("Solve grade replaced the out-of-date solve.")), state());
+    // Solve also waits while the editor reads the design file the new result selects, so its
+    // reason is awaited rather than read once Accept is ready.
+    await(
+        () ->
+            edt(() -> "Review the proposed solution first.".equals(view.unavailableReason(SOLVE))),
+        () -> "Solve did not wait for Review: " + edt(() -> view.unavailableReason(SOLVE)));
+    ReviewScreenshotTest.shoot("r10-solve-replaced", theme, view, WINDOW);
+
+    runWhenAvailable(ProposalController.REJECT);
+    await(() -> edt(() -> !view.proposals().isOpen()), () -> "Reject left Review open: " + state());
+    assertSolveRunsAgain();
+  }
+
+  /// C-1 and C-2: while a new engine starts, the chip keeps the chosen snapshot, the Site tree
+  /// keeps the design's element rows, and the preview does not blame an edit for old cells.
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void anEngineThatIsStartingKeepsTheSnapshotAndTheElements(Theme theme) throws Exception {
+    open(theme);
+    awaitQuiet();
+    String chip =
+        edt(() ->
+            ((javax.swing.AbstractButton) ExtensionUiFixture.named(view, "workspaceSnapshot"))
+                .getText());
+    assertTrue(chip.startsWith("World snapshot · "), chip);
+    // An engine that never answers stays in its start, as a slow one does for its first minute.
+    engine.connect(List.of("/bin/sleep", "60"), site);
+    await(
+        () -> engine.state() == LanguageServer.State.RELOADING,
+        () -> "The new engine did not start: " + engine.state());
+    Thread.sleep(500);
+    SwingUtilities.invokeAndWait(() -> {});
+    assertEquals(
+        chip,
+        edt(() ->
+            ((javax.swing.AbstractButton) ExtensionUiFixture.named(view, "workspaceSnapshot"))
+                .getText()));
+    var rows = edt(this::treeRows);
+    assertTrue(rows.contains("grade") && rows.contains("berm"), rows.toString());
+    assertFalse(edt(this::labels).contains("Element not found"), "the element is not missing");
+    for (var text : edt(this::labels))
+      assertFalse(
+          text.contains("before your last change"), "the engine switch is no edit: " + text);
+    ReviewScreenshotTest.shoot("r10-engine-starting", theme, view, WINDOW);
+  }
+
+  private List<String> treeRows() {
+    var tree = WorkspaceTestSupport.component(view, javax.swing.JTree.class);
+    var rows = new java.util.ArrayList<String>();
+    var nodes =
+        ((javax.swing.tree.DefaultMutableTreeNode) tree.getModel().getRoot()).preorderEnumeration();
+    while (nodes.hasMoreElements()) {
+      var node = (javax.swing.tree.DefaultMutableTreeNode) nodes.nextElement();
+      rows.add(
+          String.valueOf(SiteTreeTest.item(new javax.swing.tree.TreePath(node.getPath())).text()));
+    }
+    return rows;
+  }
+
+  private List<String> labels() {
+    var found = new java.util.ArrayList<String>();
+    collectLabels(view, found);
+    return found;
+  }
+
+  private static void collectLabels(Component root, List<String> into) {
+    if (root instanceof JLabel label && label.isVisible() && label.getText() != null)
+      into.add(label.getText());
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) collectLabels(child, into);
+  }
+
+  /// Typing and undoing it leaves the same text with a newer version, which the solve no longer
+  /// matches, so Review says at once that the result can no longer be accepted.
+  private void invalidate() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var source = ExtensionUiFixture.currentEditor(view.editorPanel());
+      int end = source.getDocument().getLength();
+      source.insert("#", end);
+      source.replaceRange("", end, end + 1);
+    });
+    awaitQuiet();
+    await(
+        () ->
+            edt(() ->
+                ProposalController.DESIGN_CHANGED.equals(
+                    view.unavailableReason(ProposalController.ACCEPT))),
+        () -> "Review did not say the solve is out of date: " + state());
+    assertTrue(edt(() -> view.proposals().isOpen()), state());
+  }
+
+  /// A press that waits for the design check, then Reject before the check finishes.
+  @Test
+  void rejectingAWaitingAcceptLetsSolveRunAgainAndAcceptsNothing() throws Exception {
+    open(Theme.DARK);
+    var solved = site.resolve("data/solved/grade.solved");
+    byte[] before = Files.readAllBytes(solved);
+    solveIntoReview();
+
+    SwingUtilities.invokeAndWait(() -> {
+      var token = operations.begin();
+      try {
+        assertEquals(
+            EditorPanel.SOLVE_ADMISSION_WAIT, view.unavailableReason(ProposalController.ACCEPT));
+        view.run(ProposalController.ACCEPT);
+        assertNull(view.unavailableReason(ProposalController.CANCEL_ACCEPT), "accept waits");
+        assertNull(view.unavailableReason(ProposalController.REJECT));
+        view.run(ProposalController.REJECT);
+      } finally {
+        token.workerExited();
+        token.published();
+      }
+    });
+    await(() -> edt(() -> !view.proposals().isOpen()), () -> "Reject left Review open: " + state());
+    assertNotNull(edt(() -> view.unavailableReason(ProposalController.CANCEL_ACCEPT)));
+    assertSolveRunsAgain();
+    assertArrayEquals(before, Files.readAllBytes(solved), "the waiting accept never ran");
+  }
+
+  /// B-3: a read of the agent's saved files that failed is asked again by Refresh review. The
+  /// builder types during the turn, so Review reads the agent's saved files with an engine of its
+  /// own. That engine never answers the first time, as a stalled one does, and the read times out;
+  /// once engines answer again, Refresh review reads the files and lists the changes.
+  @Test
+  void refreshReviewRetriesAFailedReadOfTheAgentsSavedFiles() throws Exception {
+    var stall = temporary.resolve("stall");
+    open(Theme.DARK, stall);
+    awaitQuiet();
+    await(
+        () -> edt(() -> view.proposals().agentTurnUnavailableReason() == null),
+        () ->
+            "An agent turn could not start: "
+                + edt(() -> view.proposals().agentTurnUnavailableReason()));
+    var turn = edt(() -> view.proposals().prepareAgentTurn()).get(60, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(
+        () -> ExtensionUiFixture.currentEditor(view.editorPanel()).insert("# Mine\n", 0));
+    var grade = site.resolve("grade.ae");
+    String saved = Files.readString(grade);
+    assertTrue(saved.contains("level = -60"));
+    Files.writeString(grade, saved.replace("level = -60", "level = -62"));
+    Files.createFile(stall);
+    edt(() -> view.proposals().finishAgentTurn(turn)).get(60, TimeUnit.SECONDS);
+    String failed =
+        "Studio couldn’t read addresses in the agent’s saved files. Refresh review retries the read.";
+    await(
+        () -> edt(() -> texts().contains(failed)),
+        () -> "The stalled read was not reported: " + reviewState());
+    assertTrue(edt(() -> view.proposals().addressChangesForTest().isEmpty()));
+
+    Files.delete(stall);
+    runWhenAvailable(ProposalController.REFRESH);
+    await(
+        () -> edt(() -> !view.proposals().addressChangesForTest().isEmpty()),
+        () -> "Refresh review did not read the saved files again: " + reviewState());
+    assertFalse(edt(() -> texts().contains(failed)));
+    assertEquals("# Mine\n" + saved, edt(() -> view.editorPanel().currentText()));
+  }
+
+  private String reviewState() throws Exception {
+    return edt(() ->
+        "agent review shown="
+            + view.proposals().pane().showingAgent()
+            + ", addresses="
+            + view.proposals().addressChangesForTest()
+            + ", texts="
+            + texts());
+  }
+
+  /// The texts Review shows, through visible components only.
+  private List<String> texts() {
+    var found = new java.util.ArrayList<String>();
+    collectTexts(view.proposals().pane(), found);
+    return found;
+  }
+
+  private static void collectTexts(Component root, List<String> into) {
+    if (!root.isVisible()) return;
+    if (root instanceof javax.swing.text.JTextComponent text) into.add(text.getText());
+    if (root instanceof JLabel label && label.getText() != null) into.add(label.getText());
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) collectTexts(child, into);
+  }
+
+  /// Whether a visible text under `root` says `text`.
+  private static boolean shows(Component root, String text) {
+    var found = new java.util.ArrayList<String>();
+    collectTexts(root, found);
+    return found.stream().anyMatch(shown -> shown.contains(text));
+  }
+
+  private void assertSolveRunsAgain() throws Exception {
+    await(
+        () -> edt(() -> view.unavailableReason(SOLVE) == null),
+        () -> "Solve stayed unavailable after Reject: " + state());
+    runWhenAvailable(SOLVE);
+    await(
+        () -> edt(() -> view.proposals().isOpen()),
+        () -> "Solving again did not open Review: " + state());
+  }
+
+  private void open(Theme theme) throws Exception {
+    open(theme, null);
+  }
+
+  /// @param stall while this file exists, every engine started after the window opens never
+  ///   answers, as a stalled engine does
+  private void open(Theme theme, Path stall) throws Exception {
+    var runtime = TestEngine.earthworksRuntime();
+    var fixture =
+        Path.of(
+            System.getenv()
+                .getOrDefault(
+                    "AE_EARTHWORKS_FIXTURE",
+                    ROOT.resolve("../assembly-earthworks/build/fixture").toString()));
+    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
+    assumeTrue(
+        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
+        "Build the Earthworks fixture using its pinned engine to read the real workspace");
+    var copy = temporary.resolve("site");
+    try (var files = Files.walk(fixture)) {
+      for (var file : files.toList()) {
+        var relative = fixture.relativize(file);
+        if (relative.startsWith(".ae/jobs") || relative.startsWith(".ae/plans")) continue;
+        var target = copy.resolve(relative);
+        if (Files.isDirectory(file)) Files.createDirectories(target);
+        else Files.copy(file, target);
+      }
+    }
+    site = copy.toRealPath();
+    var pins = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
+    var model = DemoSite.openLocal(site);
+    engine = (LanguageServerSession) model.lsp();
+    var state = Files.createDirectories(temporary.resolve("state"));
+    var consent = Files.createDirectories(state.resolve("extension-consent"));
+    Files.writeString(
+        consent.resolve(((String) pins.get("earthworks")).substring(7) + ".decision"), "allowed\n");
+    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
+    preferences.setSiteTrust(site, true);
+    if (stall != null) {
+      var stalling = Files.createDirectories(temporary.resolve("engine")).resolve("ae");
+      Files.writeString(
+          stalling,
+          "#!/bin/sh\nif [ -e '"
+              + stall
+              + "' ]; then exec /bin/sleep 120; fi\nexec '"
+              + ae
+              + "' \"$@\"\n");
+      assertTrue(stalling.toFile().setExecutable(true));
+      ae = stalling;
+    }
+    preferences.setEnginePath(ae);
+    operations = new SessionOperations();
+    view =
+        edt(() -> {
+          StudioTheme.install(theme);
+          var runs = new MutationRuns();
+          return new WorkspaceView(
+              model,
+              path -> {},
+              t -> {},
+              null,
+              preferences,
+              runs,
+              new LocalCommandRuns(runs.ownership()),
+              operations);
+        });
+    WorkspaceTestSupport.awaitLoaded(view);
+    edt(view::extensionSession).ready().get(15, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(Path.of("grade.ae"), 1, 1));
+    await(
+        () ->
+            engine.state() == LanguageServer.State.READY
+                || engine.state() == LanguageServer.State.PAUSED,
+        () -> "The engine did not start: " + engine.state());
+    engine
+        .setContext(
+            LanguageContext.Change.select(selector(site.resolve(".ae/snapshots"))),
+            LanguageContext.Change.select(selector(site.resolve(".ae/registry"))))
+        .get(60, TimeUnit.SECONDS);
+    await(
+        () -> engine.elements().stream().anyMatch(e -> e.name().equals("grade")),
+        () -> "The engine did not publish grade: " + engine.diagnostics());
+    SwingUtilities.invokeAndWait(() -> {
+      view.reveal("grade");
+      view.setSize(WINDOW);
+    });
+  }
+
+  /// Changes the design so the solve has something to propose, solves and waits for Review.
+  private void solveIntoReview() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var source = ExtensionUiFixture.currentEditor(view.editorPanel());
+      int at = source.getText().indexOf("level = -60");
+      assertTrue(at >= 0);
+      source.replaceRange("level = -61", at, at + "level = -60".length());
+      view.reveal("grade");
+    });
+    await(
+        () -> engine.diagnostics().stream().anyMatch(d -> SolveStanding.of(d).needed()),
+        () -> "The engine did not report the edit: " + engine.diagnostics());
+    runWhenAvailable(SOLVE);
+    await(
+        () -> edt(() -> view.proposals().isOpen() && !view.proposals().busy()),
+        () -> "The Review did not open: " + state());
+    awaitQuiet();
+  }
+
+  private void awaitQuiet() throws Exception {
+    await(
+        () ->
+            !engine.checkingDesign()
+                && edt(() -> !operations.pending() && !view.editorPanel().isBusy()),
+        () -> "The design check did not finish: " + state());
+  }
+
+  private void runWhenAvailable(String id) throws Exception {
+    await(
+        () ->
+            edt(() -> {
+              if (view.unavailableReason(id) != null) return false;
+              view.run(id);
+              return true;
+            }),
+        () -> id + " stayed unavailable: " + state());
+  }
+
+  private String state() throws Exception {
+    return edt(() ->
+        "review open="
+            + view.proposals().isOpen()
+            + ", busy="
+            + view.proposals().busy()
+            + ", Solve: "
+            + view.unavailableReason(SOLVE)
+            + ", Accept: "
+            + view.unavailableReason(ProposalController.ACCEPT)
+            + ", Reject: "
+            + view.unavailableReason(ProposalController.REJECT)
+            + ", status: "
+            + statusText());
+  }
+
+  private String statusText() {
+    var text = new StringBuilder();
+    collect(view.statusBar(), text);
+    return text.toString();
+  }
+
+  private static void collect(Component root, StringBuilder text) {
+    if (root instanceof JLabel label && label.getText() != null && !label.getText().isEmpty())
+      text.append(label.getText()).append(" | ");
+    if (root instanceof Container container)
+      for (var child : container.getComponents()) collect(child, text);
+  }
+
+  private static String selector(Path directory) throws Exception {
+    try (var entries = Files.list(directory)) {
+      return entries
+          .map(path -> path.getFileName().toString())
+          .filter(name -> name.endsWith(".json"))
+          .findFirst()
+          .orElseThrow()
+          .substring(0, 12);
+    }
+  }
+}

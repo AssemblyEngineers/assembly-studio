@@ -1,0 +1,496 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.SiteCommandOwnership;
+import org.assemblyengine.studio.contracts.EngineFinding;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class LocalCommandRunsTest {
+  private static Invocation invocation(String site) {
+    return new Invocation(Path.of("/ae"), Path.of(site), List.of("--json", "fmt", "--check"));
+  }
+
+  @Test
+  void refusedPlanOffersSolveWithoutMarkingRunFailed(@TempDir Path site) throws Exception {
+    var owner = new LocalCommandRuns();
+    java.nio.file.Files.writeString(site.resolve("site.ae"), "site example {}\n");
+    var refusal =
+        new PlanEvents.Refused(
+            List.of(
+                new EngineFinding("AE3005", "stale", "Needs solve", "grade.ae", 1L, 1L, "grade")),
+            true);
+    var run =
+        owner.submit(
+            "planGeneration",
+            new Invocation(site.resolve("ae"), site, List.of("--json", "plan")),
+            new LocalCommandPanel.Run() {
+              public CommandReport run(Invocation ignored) {
+                return new CommandReport(
+                    refusal.solveNextStep(),
+                    "",
+                    "",
+                    ProcessRunner.Lifecycle.notLaunched(),
+                    new CommandReport.Plan(refusal));
+              }
+
+              public void cancel() {}
+            },
+            10000);
+    awaitDone(run);
+    assertEquals("Solve", run.resultActionLabel(), () -> run.report().summary());
+    var log = new RunLog();
+    log.selectLocal(run);
+    assertEquals(RunLog.State.NEEDS_SOLVE, log.runs().getFirst().state());
+  }
+
+  @Test
+  void retainsCompletionAfterCancellationAndIsolatesSitesAndOperations() throws Exception {
+    var owner =
+        new LocalCommandRuns(new SiteCommandOwnership(path -> path.toAbsolutePath().normalize()));
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var cancelled = new CountDownLatch(1);
+    var run =
+        owner.submit(
+            "format",
+            invocation("/site"),
+            new LocalCommandPanel.Run() {
+              public CommandReport run(Invocation invocation) {
+                entered.countDown();
+                try {
+                  release.await();
+                } catch (InterruptedException e) {
+                  throw new AssertionError(e);
+                }
+                return new CommandReport("finished", "out", "err");
+              }
+
+              public void cancel() {
+                cancelled.countDown();
+              }
+            },
+            10000);
+    assertTrue(entered.await(5, TimeUnit.SECONDS));
+    assertThrows(
+        IllegalStateException.class,
+        () -> owner.submit("plan", invocation("/site"), command(""), 10000));
+    run.cancel(false);
+    assertTrue(cancelled.await(5, TimeUnit.SECONDS));
+    assertTrue(run.running());
+    var deadlineObserved = new CountDownLatch(1);
+    run.subscribe(() -> {
+      if (run.deadlineReached()) deadlineObserved.countDown();
+    });
+    run.cancel(true);
+    assertTrue(deadlineObserved.await(5, TimeUnit.SECONDS));
+    release.countDown();
+    awaitDone(run);
+    assertTrue(run.cancellationRequested());
+    assertEquals("out", run.report().stdout());
+    assertEquals(List.of(run), owner.history(Path.of("/site"), "format"));
+    assertTrue(owner.history(Path.of("/other"), "format").isEmpty());
+    assertTrue(owner.history(Path.of("/site"), "plan").isEmpty());
+  }
+
+  @Test
+  void boundsFinishedHistoryByCountAndTextAndRetainsExceptions() throws Exception {
+    var owner =
+        new LocalCommandRuns(
+            new SiteCommandOwnership(path -> path.toAbsolutePath().normalize()), 2, 100);
+    var first = owner.submit("format", invocation("/a"), command("1234"), 10000);
+    awaitDone(first);
+    var second = owner.submit("format", invocation("/a"), command("5678"), 10000);
+    awaitDone(second);
+    var third = owner.submit("format", invocation("/a"), command("9"), 10000);
+    awaitDone(third);
+    awaitHistory(owner, 2);
+    assertEquals(List.of(second, third), owner.history(Path.of("/a"), "format"));
+    var budgetOwner =
+        new LocalCommandRuns(
+            new SiteCommandOwnership(path -> path.toAbsolutePath().normalize()), 100, 8);
+    var budgetFirst = budgetOwner.submit("format", invocation("/a"), command("1234"), 10000);
+    awaitDone(budgetFirst);
+    var budgetSecond = budgetOwner.submit("format", invocation("/a"), command("5678"), 10000);
+    awaitDone(budgetSecond);
+    var budgetThird = budgetOwner.submit("format", invocation("/a"), command("9"), 10000);
+    awaitDone(budgetThird);
+    awaitHistory(budgetOwner, 2);
+    assertEquals(List.of(budgetSecond, budgetThird), budgetOwner.history(Path.of("/a"), "format"));
+    var failing =
+        owner.submit(
+            "format",
+            invocation("/b"),
+            new LocalCommandPanel.Run() {
+              public CommandReport run(Invocation invocation) {
+                throw new IllegalStateException("broken");
+              }
+
+              public void cancel() {}
+            },
+            10000);
+    awaitDone(failing);
+    assertTrue(failing.report().summary().contains("uncertain"));
+    assertTrue(failing.releaseBlocked());
+    assertThrows(
+        IllegalStateException.class,
+        () -> owner.submit("plan", invocation("/b"), command(""), 10000));
+  }
+
+  @Test
+  void limitsActiveSitesAndRequestsDeadlineCancellation() throws Exception {
+    var owner =
+        new LocalCommandRuns(new SiteCommandOwnership(path -> path.toAbsolutePath().normalize()));
+    var release = new CountDownLatch(1);
+    var cancellation = new CountDownLatch(1);
+    var entered = new CountDownLatch(1);
+    LocalCommandPanel.Run command =
+        new LocalCommandPanel.Run() {
+          public CommandReport run(Invocation invocation) {
+            entered.countDown();
+            try {
+              release.await();
+            } catch (InterruptedException e) {
+              throw new AssertionError(e);
+            }
+            return new CommandReport("finished", "", "");
+          }
+
+          public void cancel() {
+            cancellation.countDown();
+          }
+        };
+    var first = owner.submit("format", invocation("/site0"), command, 10000);
+    assertTrue(entered.await(5, TimeUnit.SECONDS));
+    try {
+      for (int i = 1; i < LocalCommandRuns.ACTIVE_LIMIT; i++)
+        owner.submit("format", invocation("/site" + i), command, 10000);
+      assertThrows(
+          IllegalStateException.class,
+          () -> owner.submit("format", invocation("/overflow"), command, 10000));
+      first.cancel(true);
+      assertTrue(cancellation.await(5, TimeUnit.SECONDS));
+      assertTrue(first.deadlineReached());
+      assertTrue(first.running());
+    } finally {
+      release.countDown();
+    }
+    awaitDone(first);
+    assertEquals("finished", first.report().summary());
+    assertTrue(first.cancellationRequested());
+  }
+
+  @Test
+  void quitBarrierRejectsNewRunsUntilResumed() throws Exception {
+    var owner =
+        new LocalCommandRuns(new SiteCommandOwnership(path -> path.toAbsolutePath().normalize()));
+    assertTrue(owner.prepareQuit());
+    assertThrows(
+        IllegalStateException.class,
+        () -> owner.submit("format", invocation("/site"), command(""), 10000));
+    owner.resumeAfterQuit();
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var run =
+        owner.submit(
+            "format",
+            invocation("/site"),
+            new LocalCommandPanel.Run() {
+              public CommandReport run(Invocation invocation) {
+                entered.countDown();
+                try {
+                  release.await();
+                } catch (InterruptedException e) {
+                  throw new AssertionError(e);
+                }
+                return new CommandReport("finished", "", "");
+              }
+
+              public void cancel() {}
+            },
+            10000);
+    assertTrue(entered.await(5, TimeUnit.SECONDS));
+    assertFalse(owner.prepareQuit());
+    release.countDown();
+    awaitDone(run);
+    assertTrue(owner.prepareQuit());
+    owner.resumeAfterQuit();
+  }
+
+  @Test
+  void unconfirmedTerminationRetainsAdmissionQuitBarrierAndHistory() throws Exception {
+    var owner =
+        new LocalCommandRuns(
+            new SiteCommandOwnership(path -> path.toAbsolutePath().normalize()), 1, 1);
+    var uncertain =
+        owner.submit(
+            "format",
+            invocation("/uncertain"),
+            new LocalCommandPanel.Run() {
+              public CommandReport run(Invocation ignored) {
+                return new CommandReport(
+                    "termination unconfirmed",
+                    "retained",
+                    "",
+                    org.assemblyengine.studio.cli.ProcessRunner.Lifecycle.unknown());
+              }
+
+              public void cancel() {}
+            },
+            10000);
+    awaitDone(uncertain);
+    assertTrue(uncertain.releaseBlocked());
+    assertFalse(owner.prepareQuit());
+    assertThrows(
+        IllegalStateException.class,
+        () -> owner.submit("plan", invocation("/uncertain"), command(""), 10000));
+    var other = owner.submit("format", invocation("/other"), command("finished"), 10000);
+    awaitDone(other);
+    assertEquals(List.of(uncertain), owner.history(Path.of("/uncertain"), "format"));
+    assertTrue(owner.active());
+  }
+
+  @Test
+  void evictionNotifiesOutsideOwnerLockAndUnsubscribeStopsNotifications() throws Exception {
+    var owner =
+        new LocalCommandRuns(
+            new SiteCommandOwnership(path -> path.toAbsolutePath().normalize()), 1, 100);
+    var notified = new CountDownLatch(1);
+    var callbackFinished = new CountDownLatch(1);
+    var outsideLock = new java.util.concurrent.atomic.AtomicBoolean();
+    Runnable listener =
+        () -> {
+          var otherThread =
+              new Thread(() -> {
+                owner.history(Path.of("/a"), "format");
+                notified.countDown();
+              });
+          otherThread.start();
+          try {
+            outsideLock.set(notified.await(2, TimeUnit.SECONDS));
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          } finally {
+            callbackFinished.countDown();
+          }
+        };
+    awaitDone(owner.submit("format", invocation("/a"), command("first"), 10000));
+    owner.subscribeHistory(listener);
+    awaitDone(owner.submit("format", invocation("/b"), command("second"), 10000));
+    assertTrue(callbackFinished.await(5, TimeUnit.SECONDS));
+    assertTrue(outsideLock.get());
+    owner.unsubscribeHistory(listener);
+    var later = new CountDownLatch(1);
+    Runnable removed = later::countDown;
+    owner.subscribeHistory(removed);
+    owner.unsubscribeHistory(removed);
+    awaitDone(owner.submit("format", invocation("/c"), command("third"), 10000));
+    assertFalse(later.await(100, TimeUnit.MILLISECONDS));
+  }
+
+  @Test
+  void retainedLeaseSpansReconciliationWithoutReacquisition() throws Exception {
+    var ownership = new SiteCommandOwnership(path -> path.toAbsolutePath().normalize());
+    var owner = new LocalCommandRuns(ownership);
+    var site = Path.of("/site");
+    var lease = ownership.acquire(site);
+    var entered = new CountDownLatch(1);
+    var reconciled = new java.util.concurrent.CompletableFuture<CommandReport>();
+    var run =
+        owner.submitReserved(
+            "rewrite",
+            invocation("/site"),
+            command("original"),
+            10000,
+            site,
+            lease,
+            report -> {
+              entered.countDown();
+              assertEquals("original", report.stdout());
+              return reconciled;
+            });
+    assertTrue(entered.await(5, TimeUnit.SECONDS));
+    assertTrue(run.running());
+    assertTrue(run.reconciling());
+    assertTrue(ownership.owns(lease, site));
+    assertNull(ownership.acquire(site));
+    assertFalse(owner.prepareQuit());
+    assertThrows(
+        IllegalStateException.class,
+        () -> owner.submit("check", invocation("/site"), command(""), 10000));
+    lease.release();
+    assertTrue(ownership.owns(lease, site));
+    assertNull(ownership.acquire(site));
+    reconciled.complete(new CommandReport("Editors reconciled", "original", ""));
+    awaitDone(run);
+    assertFalse(run.reconciling());
+    assertEquals("Editors reconciled", run.report().summary());
+    assertFalse(run.releaseBlocked());
+    assertFalse(ownership.owns(lease, site));
+    assertTrue(owner.prepareQuit());
+  }
+
+  @Test
+  void reconciliationFailureRetainsReservationAndRawEvidence() throws Exception {
+    var ownership = new SiteCommandOwnership(path -> path.toAbsolutePath().normalize());
+    var owner = new LocalCommandRuns(ownership);
+    var site = Path.of("/site");
+    var lease = ownership.acquire(site);
+    var run =
+        owner.submitReserved(
+            "rewrite",
+            invocation("/site"),
+            command("original"),
+            10000,
+            site,
+            lease,
+            report -> {
+              lease.release();
+              return java.util.concurrent.CompletableFuture.failedFuture(
+                  new java.io.IOException("cannot reconcile"));
+            });
+    awaitDone(run);
+    assertTrue(run.releaseBlocked());
+    assertTrue(run.report().summary().contains("editors could not be updated"));
+    assertTrue(run.reconciliationBlocked());
+    assertEquals(
+        org.assemblyengine.studio.cli.ProcessRunner.Lifecycle.notLaunched(),
+        run.report().lifecycle());
+    assertEquals("original", run.report().stdout());
+    assertTrue(ownership.owns(lease, site));
+    assertFalse(owner.prepareQuit());
+    lease.release();
+  }
+
+  @Test
+  void oneReservationCannotLaunchThroughTwoAliases() throws Exception {
+    var site = Path.of("/canonical");
+    var ownership = new SiteCommandOwnership(path -> site);
+    var owner = new LocalCommandRuns(ownership);
+    var lease = ownership.acquire(site);
+    var entered = new CountDownLatch(1);
+    var completed = new java.util.concurrent.CompletableFuture<CommandReport>();
+    var first =
+        owner.submitReserved(
+            "rewrite",
+            invocation("/alias-one"),
+            command("original"),
+            10000,
+            site,
+            lease,
+            report -> {
+              entered.countDown();
+              return completed;
+            });
+    assertTrue(entered.await(5, TimeUnit.SECONDS));
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            owner.submitReserved(
+                "rewrite",
+                invocation("/alias-two"),
+                command("second"),
+                10000,
+                site,
+                lease,
+                java.util.concurrent.CompletableFuture::completedFuture));
+    completed.complete(new CommandReport("done", "original", ""));
+    awaitDone(first);
+    assertFalse(ownership.owns(lease, site));
+    assertTrue(owner.prepareQuit());
+  }
+
+  @Test
+  void reconciliationCannotReplaceRawProcessEvidence() throws Exception {
+    var site = Path.of("/site");
+    var ownership = new SiteCommandOwnership(path -> site);
+    var owner = new LocalCommandRuns(ownership);
+    var lease = ownership.acquire(site);
+    var run =
+        owner.submitReserved(
+            "rewrite",
+            invocation("/site"),
+            command("original"),
+            10000,
+            site,
+            lease,
+            report ->
+                java.util.concurrent.CompletableFuture.completedFuture(
+                    new CommandReport("done", "replacement", "")));
+    awaitDone(run);
+    assertTrue(run.releaseBlocked());
+    assertEquals("original", run.report().stdout());
+    assertTrue(ownership.owns(lease, site));
+  }
+
+  @Test
+  void rejectsForeignAndReleasedReservationsBeforeSubmission() {
+    var ownership = new SiteCommandOwnership(path -> path.toAbsolutePath().normalize());
+    var owner = new LocalCommandRuns(ownership);
+    var site = Path.of("/site");
+    var other = new SiteCommandOwnership();
+    var foreign = other.acquire(site);
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            owner.submitReserved(
+                "rewrite",
+                invocation("/site"),
+                command(""),
+                10000,
+                site,
+                foreign,
+                java.util.concurrent.CompletableFuture::completedFuture));
+    var released = ownership.acquire(site);
+    released.release();
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            owner.submitReserved(
+                "rewrite",
+                invocation("/site"),
+                command(""),
+                10000,
+                site,
+                released,
+                java.util.concurrent.CompletableFuture::completedFuture));
+    assertFalse(owner.active());
+    foreign.release();
+  }
+
+  private static LocalCommandPanel.Run command(String output) {
+    return new LocalCommandPanel.Run() {
+      public CommandReport run(Invocation invocation) {
+        return new CommandReport("", output, "");
+      }
+
+      public void cancel() {}
+    };
+  }
+
+  private static void awaitDone(LocalCommandRuns.Entry run) throws Exception {
+    long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (run.running() && System.nanoTime() < limit) Thread.sleep(5);
+    assertFalse(run.running());
+  }
+
+  private static void awaitHistory(LocalCommandRuns owner, int count) throws Exception {
+    long limit = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (owner.history(Path.of("/a"), "format").size() != count && System.nanoTime() < limit)
+      Thread.sleep(5);
+    assertEquals(count, owner.history(Path.of("/a"), "format").size());
+  }
+}

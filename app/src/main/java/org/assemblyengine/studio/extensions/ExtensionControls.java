@@ -1,0 +1,847 @@
+package org.assemblyengine.studio.extensions;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.LongConsumer;
+import java.util.function.Predicate;
+import javax.swing.JComponent;
+import org.assemblyengine.studio.api.Controls;
+import org.assemblyengine.studio.api.Registration;
+
+/// Adapts the public extension control interfaces to Studio's shared Inspector kit.
+final class ExtensionControls implements Controls {
+  private static final String DEFAULT_PICK_PROMPT = "Pick an element.";
+  private final Runnable requireActiveEdt;
+  private final BooleanSupplier active;
+  private final String componentId;
+  private final Function<Controls.PickRequest, Registration> picker;
+  private final List<ReferenceControl> referenceControls = new ArrayList<>();
+  private boolean disposed;
+
+  ExtensionControls(
+      Runnable requireActiveEdt,
+      BooleanSupplier active,
+      String componentId,
+      Function<Controls.PickRequest, Registration> picker) {
+    this.requireActiveEdt = Objects.requireNonNull(requireActiveEdt);
+    this.active = Objects.requireNonNull(active);
+    this.componentId = Objects.requireNonNull(componentId);
+    this.picker = Objects.requireNonNull(picker);
+  }
+
+  @Override
+  public Controls.NumberField number(String name, long value, String unit) {
+    check();
+    return new WholeNumber(new org.assemblyengine.studio.ui.kit.NumberField(name, value, unit));
+  }
+
+  @Override
+  public Controls.RatioField ratio(String name, String value, String unit) {
+    check();
+    return new RatioNumber(org.assemblyengine.studio.ui.kit.NumberField.ratio(name, value, unit));
+  }
+
+  @Override
+  public Controls.CoordinateField coordinate(String name, long x, long y, long z) {
+    check();
+    return new Coordinates(new org.assemblyengine.studio.ui.kit.CoordinateField(name, x, y, z));
+  }
+
+  @Override
+  public Controls.BoxField box(
+      String name, Controls.Coordinate minimum, Controls.Coordinate maximum) {
+    check();
+    return new Box(name, Objects.requireNonNull(minimum), Objects.requireNonNull(maximum));
+  }
+
+  @Override
+  public Controls.ValueSource valueSource(
+      JComponent field, Controls.Source source, Runnable reset) {
+    check();
+    var control =
+        new org.assemblyengine.studio.ui.kit.ValueSource(
+            Objects.requireNonNull(field),
+            org.assemblyengine.studio.ui.kit.ValueSource.Source.valueOf(
+                Objects.requireNonNull(source).name()),
+            guarded("reset to site value", Objects.requireNonNull(reset)));
+    return new SourceMarker(control);
+  }
+
+  @Override
+  public <T> Controls.SegmentedChoice<T> segmented(
+      String name, List<Controls.Option<T>> options, T value) {
+    check();
+    var kitOptions =
+        options.stream()
+            .map(option ->
+                new org.assemblyengine.studio.ui.kit.SegmentedChoice.Option<>(
+                    option.value(), option.label(), option.description()))
+            .toList();
+    return new Segmented<>(
+        new org.assemblyengine.studio.ui.kit.SegmentedChoice<>(name, kitOptions, value));
+  }
+
+  @Override
+  public <T> Controls.DescribedMenu<T> menu(
+      String name, List<Controls.Option<T>> options, T value) {
+    check();
+    var kitOptions =
+        options.stream()
+            .map(option ->
+                new org.assemblyengine.studio.ui.kit.DescribedMenu.Option<>(
+                    option.value(), option.label(), option.description()))
+            .toList();
+    return new Menu<>(
+        new org.assemblyengine.studio.ui.kit.DescribedMenu<>(name, kitOptions, value));
+  }
+
+  @Override
+  public Controls.ReferenceList referenceList(String name) {
+    check();
+    var control = new ReferenceControl(name);
+    referenceControls.add(control);
+    return control;
+  }
+
+  @Override
+  public Controls.FormRow row(String label, JComponent field) {
+    check();
+    return new Row(new org.assemblyengine.studio.ui.kit.FormRow(label, field));
+  }
+
+  void close() {
+    if (disposed) return;
+    disposed = true;
+    for (var control : List.copyOf(referenceControls)) control.closePick();
+    referenceControls.clear();
+  }
+
+  private void check() {
+    if (disposed || !active.getAsBoolean())
+      throw new IllegalStateException("The extension is closed.");
+    requireActiveEdt.run();
+  }
+
+  private boolean isActive() {
+    return !disposed && active.getAsBoolean();
+  }
+
+  private Runnable guarded(String name, Runnable callback) {
+    return () -> {
+      if (!isActive()) return;
+      check();
+      ExtensionCalls.run(componentId, name, callback);
+    };
+  }
+
+  private <T> Consumer<T> guarded(String name, Consumer<T> callback) {
+    return value -> {
+      if (!isActive()) return;
+      check();
+      ExtensionCalls.run(componentId, name, () -> callback.accept(value));
+    };
+  }
+
+  private LongConsumer guardedLong(String name, LongConsumer callback) {
+    return value -> {
+      if (!isActive()) return;
+      check();
+      ExtensionCalls.run(componentId, name, () -> callback.accept(value));
+    };
+  }
+
+  private <T, U> BiConsumer<T, U> guardedPair(String name, BiConsumer<T, U> callback) {
+    return (first, second) -> {
+      if (!isActive()) return;
+      check();
+      ExtensionCalls.run(componentId, name, () -> callback.accept(first, second));
+    };
+  }
+
+  private <T> List<T> snapshot(List<T> values) {
+    return List.copyOf(Objects.requireNonNull(values));
+  }
+
+  private static org.assemblyengine.studio.ui.kit.BoxField.Point toKit(Controls.Coordinate point) {
+    return new org.assemblyengine.studio.ui.kit.BoxField.Point(point.x(), point.y(), point.z());
+  }
+
+  private static Controls.Coordinate fromKit(
+      org.assemblyengine.studio.ui.kit.BoxField.Point point) {
+    return new Controls.Coordinate(point.x(), point.y(), point.z());
+  }
+
+  private static org.assemblyengine.studio.ui.kit.ReferenceList.Reference toKit(
+      Controls.Reference reference) {
+    return new org.assemblyengine.studio.ui.kit.ReferenceList.Reference(
+        reference.name(), reference.kind(), reference.description(), reference.missing());
+  }
+
+  private static Controls.Reference fromKit(
+      org.assemblyengine.studio.ui.kit.ReferenceList.Reference reference) {
+    return new Controls.Reference(
+        reference.name(), reference.kind(), reference.description(), reference.missing());
+  }
+
+  private static <T> List<org.assemblyengine.studio.ui.kit.ReferenceList.Reference> toKitReferences(
+      List<Controls.Reference> references) {
+    return references.stream().map(ExtensionControls::toKit).toList();
+  }
+
+  private static List<Controls.Reference> fromKitReferences(
+      List<org.assemblyengine.studio.ui.kit.ReferenceList.Reference> references) {
+    return references.stream().map(ExtensionControls::fromKit).toList();
+  }
+
+  private abstract class NumericState {
+    final org.assemblyengine.studio.ui.kit.NumberField field;
+
+    NumericState(org.assemblyengine.studio.ui.kit.NumberField field) {
+      this.field = field;
+    }
+
+    public JComponent component() {
+      check();
+      return field;
+    }
+
+    public void setUnset() {
+      check();
+      field.setUnset();
+    }
+
+    public void setInvalidMessage(String message) {
+      check();
+      field.setInvalidMessage(message);
+    }
+
+    public String invalidMessage() {
+      check();
+      return field.invalidMessage();
+    }
+
+    public void setDisabledReason(String reason) {
+      check();
+      field.setDisabledReason(reason);
+    }
+
+    public String disabledReason() {
+      check();
+      return field.disabledReason();
+    }
+
+    public void setPending(boolean pending) {
+      check();
+      field.setPending(pending);
+    }
+
+    public boolean pending() {
+      check();
+      return field.isPending();
+    }
+
+    public void setMixed(boolean mixed) {
+      check();
+      field.setMixed(mixed);
+    }
+
+    public void setInherited(boolean inherited) {
+      check();
+      field.setInherited(inherited);
+    }
+
+    public String rangeText() {
+      check();
+      return field.rangeText();
+    }
+
+    public void clearRange() {
+      check();
+      field.clearRange();
+    }
+  }
+
+  private final class WholeNumber extends NumericState implements Controls.NumberField {
+    WholeNumber(org.assemblyengine.studio.ui.kit.NumberField field) {
+      super(field);
+    }
+
+    @Override
+    public long value() {
+      check();
+      return field.value();
+    }
+
+    @Override
+    public void onCommit(LongConsumer listener) {
+      check();
+      field.onCommit(guardedLong("number field commit", Objects.requireNonNull(listener)));
+    }
+
+    @Override
+    public void setValue(long value) {
+      check();
+      field.setValue(value);
+    }
+
+    @Override
+    public void setRange(long minimum, long maximum) {
+      check();
+      field.setRange(minimum, maximum);
+    }
+
+    @Override
+    public void setRange(org.assemblyengine.studio.api.Contributions.LevelRange range) {
+      check();
+      field.setRange(Objects.requireNonNull(range));
+    }
+  }
+
+  private final class RatioNumber extends NumericState implements Controls.RatioField {
+    RatioNumber(org.assemblyengine.studio.ui.kit.NumberField field) {
+      super(field);
+    }
+
+    @Override
+    public String value() {
+      check();
+      return field.ratioValue();
+    }
+
+    @Override
+    public void onCommit(Consumer<String> listener) {
+      check();
+      field.onRatioCommit(guarded("ratio field commit", Objects.requireNonNull(listener)));
+    }
+
+    @Override
+    public void setValue(String value) {
+      check();
+      field.setRatio(value);
+    }
+
+    @Override
+    public void setRange(String minimum, String maximum) {
+      check();
+      field.setRatioRange(minimum, maximum);
+    }
+  }
+
+  private final class Coordinates implements Controls.CoordinateField {
+    private final org.assemblyengine.studio.ui.kit.CoordinateField field;
+    private final WholeNumber[] axes = new WholeNumber[3];
+
+    Coordinates(org.assemblyengine.studio.ui.kit.CoordinateField field) {
+      this.field = field;
+      for (int i = 0; i < axes.length; i++) axes[i] = new WholeNumber(field.axis(i));
+    }
+
+    @Override
+    public JComponent component() {
+      check();
+      return field;
+    }
+
+    @Override
+    public Controls.Coordinate value() {
+      check();
+      return new Controls.Coordinate(axes[0].value(), axes[1].value(), axes[2].value());
+    }
+
+    @Override
+    public Controls.NumberField axis(int index) {
+      check();
+      return axes[index];
+    }
+
+    @Override
+    public void onCommit(BiConsumer<Integer, Long> listener) {
+      check();
+      field.onCommit(guardedPair("coordinate field commit", Objects.requireNonNull(listener)));
+    }
+
+    @Override
+    public void setValues(long x, long y, long z) {
+      check();
+      field.setValues(x, y, z);
+    }
+
+    @Override
+    public void setDisabledReason(String reason) {
+      check();
+      field.setDisabledReason(reason);
+    }
+
+    @Override
+    public void setPending(boolean pending) {
+      check();
+      field.setPending(pending);
+    }
+  }
+
+  private final class Box implements Controls.BoxField {
+    private final org.assemblyengine.studio.ui.kit.BoxField field;
+    private Controls.Coordinate minimum;
+    private Controls.Coordinate maximum;
+    private BiConsumer<Controls.Coordinate, Controls.Coordinate> commit = (low, high) -> {};
+
+    Box(String name, Controls.Coordinate minimum, Controls.Coordinate maximum) {
+      this.minimum = minimum;
+      this.maximum = maximum;
+      field = new org.assemblyengine.studio.ui.kit.BoxField(name, toKit(minimum), toKit(maximum));
+      field.onCommit((low, high) -> {
+        this.minimum = fromKit(low);
+        this.maximum = fromKit(high);
+        commit.accept(this.minimum, this.maximum);
+      });
+    }
+
+    @Override
+    public JComponent component() {
+      check();
+      return field;
+    }
+
+    @Override
+    public Controls.Coordinate minimum() {
+      check();
+      return minimum;
+    }
+
+    @Override
+    public Controls.Coordinate maximum() {
+      check();
+      return maximum;
+    }
+
+    @Override
+    public void onCommit(BiConsumer<Controls.Coordinate, Controls.Coordinate> listener) {
+      check();
+      commit = guardedPair("box field commit", Objects.requireNonNull(listener));
+    }
+
+    @Override
+    public void setValues(Controls.Coordinate minimum, Controls.Coordinate maximum) {
+      check();
+      this.minimum = Objects.requireNonNull(minimum);
+      this.maximum = Objects.requireNonNull(maximum);
+      field.setValues(toKit(minimum), toKit(maximum));
+    }
+
+    @Override
+    public void setDisabledReason(String reason) {
+      check();
+      field.setDisabledReason(reason);
+    }
+
+    @Override
+    public void setPending(boolean pending) {
+      check();
+      field.setPending(pending);
+    }
+
+    @Override
+    public String sizeText() {
+      check();
+      return field.sizeText();
+    }
+
+    @Override
+    public void setInvalidMessage(String message) {
+      check();
+      field.setInvalidMessage(message);
+    }
+  }
+
+  private final class SourceMarker implements Controls.ValueSource {
+    private final org.assemblyengine.studio.ui.kit.ValueSource field;
+
+    SourceMarker(org.assemblyengine.studio.ui.kit.ValueSource field) {
+      this.field = field;
+    }
+
+    @Override
+    public JComponent component() {
+      check();
+      return field;
+    }
+
+    @Override
+    public Controls.Source source() {
+      check();
+      return Controls.Source.valueOf(field.source().name());
+    }
+
+    @Override
+    public void setSource(Controls.Source source) {
+      check();
+      field.setSource(
+          org.assemblyengine.studio.ui.kit.ValueSource.Source.valueOf(
+              Objects.requireNonNull(source).name()));
+    }
+
+    @Override
+    public void setSiteValueDescription(String value) {
+      check();
+      field.setSiteValueDescription(value);
+    }
+
+    @Override
+    public void setResetEnabled(boolean enabled) {
+      check();
+      field.setResetEnabled(enabled);
+    }
+  }
+
+  private final class Segmented<T> implements Controls.SegmentedChoice<T> {
+    private final org.assemblyengine.studio.ui.kit.SegmentedChoice<T> field;
+
+    Segmented(org.assemblyengine.studio.ui.kit.SegmentedChoice<T> field) {
+      this.field = field;
+    }
+
+    @Override
+    public JComponent component() {
+      check();
+      return field;
+    }
+
+    @Override
+    public T value() {
+      check();
+      return field.value();
+    }
+
+    @Override
+    public void onCommit(Consumer<T> listener) {
+      check();
+      field.onCommit(guarded("segmented choice commit", Objects.requireNonNull(listener)));
+    }
+
+    @Override
+    public void setValue(T value) {
+      check();
+      field.setValue(value);
+    }
+
+    @Override
+    public void setUnset() {
+      check();
+      field.setUnset();
+    }
+
+    @Override
+    public void setDisabledReason(String reason) {
+      check();
+      field.setDisabledReason(reason);
+    }
+
+    @Override
+    public void setPending(boolean pending) {
+      check();
+      field.setPending(pending);
+    }
+
+    @Override
+    public void setMixed(boolean mixed) {
+      check();
+      field.setMixed(mixed);
+    }
+
+    @Override
+    public void setInherited(boolean inherited) {
+      check();
+      field.setInherited(inherited);
+    }
+  }
+
+  private final class Menu<T> implements Controls.DescribedMenu<T> {
+    private final org.assemblyengine.studio.ui.kit.DescribedMenu<T> field;
+
+    Menu(org.assemblyengine.studio.ui.kit.DescribedMenu<T> field) {
+      this.field = field;
+    }
+
+    @Override
+    public JComponent component() {
+      check();
+      return field;
+    }
+
+    @Override
+    public T value() {
+      check();
+      Object selected = field.combo().getSelectedItem();
+      if (!(selected instanceof org.assemblyengine.studio.ui.kit.DescribedMenu.Option<?> option))
+        return null;
+      @SuppressWarnings("unchecked")
+      T value = (T) option.value();
+      return value;
+    }
+
+    @Override
+    public void onCommit(Consumer<T> listener) {
+      check();
+      field.onCommit(guarded("described menu commit", Objects.requireNonNull(listener)));
+    }
+
+    @Override
+    public void setValue(T value) {
+      check();
+      field.setValue(value);
+    }
+
+    @Override
+    public void setUnset() {
+      check();
+      field.setUnset();
+    }
+
+    @Override
+    public void setSearchable(boolean searchable) {
+      check();
+      field.setSearchable(searchable);
+    }
+
+    @Override
+    public void setDisabledReason(String reason) {
+      check();
+      field.setDisabledReason(reason);
+    }
+
+    @Override
+    public void setPending(boolean pending) {
+      check();
+      field.setPending(pending);
+    }
+
+    @Override
+    public void setMixed(boolean mixed) {
+      check();
+      field.setMixed(mixed);
+    }
+
+    @Override
+    public void setInherited(boolean inherited) {
+      check();
+      field.setInherited(inherited);
+    }
+
+    @Override
+    public void setInvalidMessage(String message) {
+      check();
+      field.setInvalidMessage(message);
+    }
+  }
+
+  private final class ReferenceControl implements Controls.ReferenceList {
+    private final org.assemblyengine.studio.ui.kit.ReferenceList field;
+    private List<Controls.Reference> value = List.of();
+    private List<Controls.Reference> candidates = List.of();
+    private Consumer<List<Controls.Reference>> commit = ignored -> {};
+    private Consumer<Boolean> pickListener = ignored -> {};
+    private Predicate<Controls.Reference> accepts = ignored -> true;
+    private String prompt = DEFAULT_PICK_PROMPT;
+    private boolean customPrompt;
+    private Registration pickerRegistration;
+    private boolean picking;
+
+    ReferenceControl(String name) {
+      field = new org.assemblyengine.studio.ui.kit.ReferenceList(name);
+      field.onCommit(this::commit);
+      field.onPick(this::pickChanged);
+    }
+
+    @Override
+    public JComponent component() {
+      check();
+      return field;
+    }
+
+    @Override
+    public JComponent pickBanner() {
+      check();
+      return field.pickBanner();
+    }
+
+    @Override
+    public List<Controls.Reference> value() {
+      check();
+      return value;
+    }
+
+    @Override
+    public void onCommit(Consumer<List<Controls.Reference>> listener) {
+      check();
+      commit = guarded("reference list commit", Objects.requireNonNull(listener));
+    }
+
+    @Override
+    public void onPick(Consumer<Boolean> listener) {
+      check();
+      pickListener = guarded("reference list pick", Objects.requireNonNull(listener));
+    }
+
+    @Override
+    public void setReferences(List<Controls.Reference> references) {
+      check();
+      value = snapshot(references);
+      field.setReferences(toKitReferences(value));
+    }
+
+    public void setCandidates(List<Controls.Reference> candidates) {
+      check();
+      this.candidates = snapshot(candidates);
+      field.setCandidates(toKitReferences(this.candidates));
+    }
+
+    @Override
+    public void setPickPrompt(String prompt) {
+      check();
+      customPrompt = true;
+      this.prompt = Objects.requireNonNull(prompt);
+      field.setPickPrompt(prompt);
+    }
+
+    @Override
+    public void setPickFilter(Predicate<Controls.Reference> accepts) {
+      check();
+      this.accepts = Objects.requireNonNull(accepts);
+    }
+
+    @Override
+    public void setPicking(boolean picking) {
+      check();
+      field.setPicking(picking);
+    }
+
+    @Override
+    public void acceptPicked(Controls.Reference reference) {
+      check();
+      if (accepts.test(Objects.requireNonNull(reference))) field.acceptPicked(toKit(reference));
+    }
+
+    @Override
+    public void setEmptyMessage(String message) {
+      check();
+      field.setEmptyMessage(message);
+    }
+
+    @Override
+    public void setInvalidMessage(String message) {
+      check();
+      field.setInvalidMessage(message);
+    }
+
+    @Override
+    public void setDisabledReason(String reason) {
+      check();
+      field.setDisabledReason(reason);
+    }
+
+    @Override
+    public void setPickDisabledReason(String reason) {
+      check();
+      field.setPickDisabledReason(reason);
+    }
+
+    @Override
+    public void setPending(boolean pending) {
+      check();
+      field.setPending(pending);
+    }
+
+    private void commit(List<org.assemblyengine.studio.ui.kit.ReferenceList.Reference> next) {
+      value = fromKitReferences(next);
+      commit.accept(value);
+    }
+
+    private void pickChanged(boolean active) {
+      picking = active;
+      if (active) startPick();
+      else closePick();
+      pickListener.accept(active);
+    }
+
+    private String pickPrompt() {
+      if (customPrompt) return prompt;
+      var references = candidates.isEmpty() ? value : candidates;
+      String kind = null;
+      for (var reference : references) {
+        if (!accepts.test(reference)) continue;
+        String next = reference.kind().strip();
+        if (next.isEmpty()) continue;
+        if (kind != null && !kind.equalsIgnoreCase(next)) return DEFAULT_PICK_PROMPT;
+        kind = next;
+      }
+      if (kind == null) return DEFAULT_PICK_PROMPT;
+      String noun = kind.toLowerCase(java.util.Locale.ROOT);
+      boolean vowel = "aeiou".indexOf(noun.charAt(0)) >= 0;
+      return "Pick " + (vowel ? "an " : "a ") + noun + ".";
+    }
+
+    private void startPick() {
+      String lead = pickPrompt();
+      field.setPickPrompt(lead);
+      var request =
+          new Controls.PickRequest(
+              lead,
+              reference -> isActive() && accepts.test(reference),
+              reference -> {
+                if (picking && isActive() && accepts.test(reference))
+                  field.acceptPicked(toKit(reference));
+              },
+              () -> {
+                if (picking && isActive()) field.setPicking(false);
+              });
+      Registration registration;
+      try {
+        registration = Objects.requireNonNull(picker.apply(request));
+      } catch (RuntimeException | LinkageError failure) {
+        field.setPicking(false);
+        ExtensionCalls.report(componentId, "reference list view picker", failure);
+        return;
+      }
+      if (picking && isActive()) pickerRegistration = registration;
+      else registration.close();
+    }
+
+    private void closePick() {
+      picking = false;
+      var registration = pickerRegistration;
+      pickerRegistration = null;
+      if (registration != null) registration.close();
+    }
+  }
+
+  private final class Row implements Controls.FormRow {
+    private final org.assemblyengine.studio.ui.kit.FormRow field;
+
+    Row(org.assemblyengine.studio.ui.kit.FormRow field) {
+      this.field = field;
+    }
+
+    @Override
+    public JComponent component() {
+      check();
+      return field;
+    }
+
+    @Override
+    public void setMeta(JComponent component) {
+      check();
+      field.setMeta(component);
+    }
+
+    @Override
+    public void setMessage(String message) {
+      check();
+      field.setMessage(message);
+    }
+  }
+}

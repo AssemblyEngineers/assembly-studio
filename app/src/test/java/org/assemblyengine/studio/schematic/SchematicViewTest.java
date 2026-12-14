@@ -1,0 +1,677 @@
+package org.assemblyengine.studio.schematic;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.awt.event.ActionEvent;
+import java.awt.event.MouseEvent;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import javax.swing.JMenuItem;
+import javax.swing.JPopupMenu;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageServer.Run;
+import org.assemblyengine.studio.schematic.SchematicView.Role;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+
+class SchematicViewTest {
+  @Test
+  void savedPlanChoosesOccupiedPlanesAndFramesTheirCellsInsteadOfTheOtherLayers() {
+    var view = new SchematicView();
+    view.setSize(320, 220);
+    var plan =
+        java.util.stream.IntStream.of(-60, 40, 100)
+            .mapToObj(at ->
+                new org.assemblyengine.studio.artifacts.PlanCells.Cell(
+                    at * 1000,
+                    at,
+                    at + 7,
+                    org.assemblyengine.studio.artifacts.PlanCells.Kind.CONFLICT,
+                    null,
+                    List.of(),
+                    List.of("floor", "wall"),
+                    null,
+                    null))
+            .toList();
+    view.setPlanCells(plan);
+    assertEquals(40, view.layerY());
+    assertEquals(47, view.sectionZ());
+    int x = (Viewport.LABEL_WIDTH + 320) / 2, y = (Viewport.LABEL_HEIGHT + 220) / 2;
+    assertEquals(plan.get(1), view.markAt(x, y).planCell());
+    view.zoomIn();
+    view.setLayerY(-60);
+    assertEquals(1, view.zoom());
+    assertEquals(plan.getFirst(), view.markAt(x, y).planCell());
+    view.setMode(SchematicView.Mode.ELEVATION);
+    assertEquals(plan.get(1), view.markAt(x, y).planCell());
+    view.setLayerY(100);
+    view.setMode(SchematicView.Mode.PLAN);
+    assertEquals(plan.getLast(), view.markAt(x, y).planCell());
+  }
+
+  @Test
+  void plannedMarksKeepTheirContractIdentityAndDoNotNavigate() {
+    var view = new SchematicView();
+    assertEquals("Preview", view.getAccessibleContext().getAccessibleName());
+    assertTrue(
+        view.getFocusTraversalKeys(java.awt.KeyboardFocusManager.FORWARD_TRAVERSAL_KEYS)
+            .contains(javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_TAB, 0)));
+    assertTrue(
+        view.getFocusTraversalKeys(java.awt.KeyboardFocusManager.BACKWARD_TRAVERSAL_KEYS)
+            .contains(
+                javax.swing.KeyStroke.getKeyStroke(
+                    java.awt.event.KeyEvent.VK_TAB, java.awt.event.InputEvent.SHIFT_DOWN_MASK)));
+    var owner = new org.assemblyengine.studio.artifacts.PlanCells.Owner("floor", "core:base");
+    var write =
+        new org.assemblyengine.studio.artifacts.PlanCells.Cell(
+            Integer.MAX_VALUE,
+            5,
+            Integer.MIN_VALUE,
+            org.assemblyengine.studio.artifacts.PlanCells.Kind.WRITE,
+            owner,
+            List.of("other"),
+            List.of(),
+            null,
+            null);
+    var conflict =
+        new org.assemblyengine.studio.artifacts.PlanCells.Cell(
+            Integer.MAX_VALUE - 1,
+            5,
+            Integer.MIN_VALUE,
+            org.assemblyengine.studio.artifacts.PlanCells.Kind.CONFLICT,
+            null,
+            List.of(),
+            List.of("floor", "other"),
+            null,
+            null);
+    var clear =
+        new org.assemblyengine.studio.artifacts.PlanCells.Cell(
+            Integer.MAX_VALUE - 2,
+            5,
+            Integer.MIN_VALUE,
+            org.assemblyengine.studio.artifacts.PlanCells.Kind.CLEAR,
+            null,
+            List.of(),
+            List.of(),
+            null,
+            null);
+    var selected = new ArrayList<String>();
+    view.onSelect(selected::add);
+    view.setPlanCells(List.of(write, clear, conflict));
+    assertEquals(5, view.layerY());
+    assertEquals(Integer.MIN_VALUE, view.sectionZ());
+    assertEquals(3, view.visible().size());
+    assertEquals(write, view.visible().getFirst().planCell());
+    assertEquals(conflict, view.visible().getLast().planCell());
+    assertEquals("", view.visible().getLast().element());
+    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    assertTrue(selected.isEmpty());
+    assertEquals(write, view.selectedPlanCell());
+    assertEquals("floor", view.selected());
+    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    assertEquals(clear, view.selectedPlanCell());
+    assertNull(view.selected());
+    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    assertEquals(conflict, view.selectedPlanCell());
+    assertTrue(press(view, java.awt.event.KeyEvent.VK_LEFT));
+    assertEquals(clear, view.selectedPlanCell());
+    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    assertEquals(conflict, view.selectedPlanCell());
+    assertNull(view.selected());
+    view.setShown(Role.CONFLICT, false);
+    assertNull(view.selectedPlanCell());
+    assertEquals(2, view.visible().size());
+    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    assertEquals(write, view.selectedPlanCell());
+    view.setLayerY(6);
+    assertNull(view.selectedPlanCell());
+    view.setLayerY(5);
+    assertTrue(press(view, java.awt.event.KeyEvent.VK_RIGHT));
+    view.setSectionZ(0);
+    view.setMode(SchematicView.Mode.ELEVATION);
+    assertNull(view.selectedPlanCell());
+    view.setPlanCells(List.of());
+    assertTrue(view.visible().isEmpty());
+    assertNull(view.selected());
+  }
+
+  private static boolean press(SchematicView view, int code) {
+    var key = javax.swing.KeyStroke.getKeyStroke(code, 0);
+    Object binding = view.getInputMap(javax.swing.JComponent.WHEN_FOCUSED).get(key);
+    if (binding == null) return false;
+    var action = view.getActionMap().get(binding);
+    if (action == null) return false;
+    action.actionPerformed(
+        new java.awt.event.ActionEvent(
+            view, java.awt.event.ActionEvent.ACTION_PERFORMED, binding.toString()));
+    return true;
+  }
+
+  @Test
+  void limitedConflictInspectionExposesStatus() {
+    var view = new SchematicView();
+    view.setSite(
+        List.of(),
+        java.util.Map.of(),
+        java.util.Collections.nCopies(Overlaps.INPUT_LIMIT + 1, "missing"));
+    assertEquals(Overlaps.Status.LIMIT_EXCEEDED, view.conflictStatus());
+  }
+
+  @Test
+  void emptySiteThenFirstBoxInitializesSliceAndClearsInvalidSelection() {
+    var view = new SchematicView();
+    view.setSite(List.of(), java.util.Map.of(), List.of());
+    view.select("old");
+    var box =
+        new org.assemblyengine.studio.lsp.LanguageServer.Box(
+            0, 3, Integer.MAX_VALUE - 2, 3, 9, Integer.MAX_VALUE);
+    var element =
+        new org.assemblyengine.studio.lsp.LanguageServer.Element(
+            "new", "kind", "component", "path", 0, 0, box);
+    view.setSite(List.of(element), java.util.Map.of(), List.of());
+    assertEquals(9, view.layerY());
+    assertEquals(Integer.MAX_VALUE - 1, view.sectionZ());
+    assertNull(view.selected());
+  }
+
+  @Test
+  void extremeRunsPaintAndHitWithoutWrapping() {
+    StudioTheme.install(Theme.DARK);
+    var view = new SchematicView();
+    view.setSize(200, 120);
+    var box =
+        new org.assemblyengine.studio.lsp.LanguageServer.Box(
+            Integer.MAX_VALUE - 2, 0, 0, Integer.MAX_VALUE, 0, 1);
+    var element =
+        new org.assemblyengine.studio.lsp.LanguageServer.Element(
+            "wide", "kind", "component", "path", 0, 0, box);
+    var run = new Run(0, 0, Integer.MAX_VALUE - 1, Integer.MAX_VALUE, "write", "stone");
+    view.setSite(List.of(element), java.util.Map.of("wide", List.of(run)), List.of());
+    var image =
+        new java.awt.image.BufferedImage(200, 120, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    view.paint(graphics);
+    graphics.dispose();
+    var viewport = new Viewport(() -> new java.awt.Dimension(200, 120));
+    viewport.setExtent(Viewport.Extent.around(List.of(element)));
+    var projected = viewport.project(run, viewport.cell());
+    int x = (int) projected.x();
+    int y = (int) projected.y();
+    assertNotNull(view.markAt(x, y));
+    assertNull(view.markAt(x, y + (int) viewport.cell()));
+    assertTrue(projected.contains(x, y));
+    assertTrue(!projected.contains(x, y + (int) viewport.cell()));
+  }
+
+  @Test
+  void aRowLaidOverTheBottomKeepsFitsClearOfItAndNeverMovesTheGrid() {
+    var view = new SchematicView();
+    var box = new org.assemblyengine.studio.lsp.LanguageServer.Box(0, -64, 0, 8, -45, 19);
+    // The notice row below the view: a taller row takes the same pixels from the view.
+    int[] row = {0};
+    int total = 250;
+    view.overlaidBottom(() -> row[0]);
+    for (var mode : SchematicView.Mode.values()) {
+      row[0] = 88;
+      view.setSize(420, total - row[0]);
+      view.setMode(mode);
+      view.fitBounds(box);
+      var fitted = view.shapePixel(8, -64, 19);
+      assertTrue(fitted[1] < view.getHeight(), "the fit clears the covered strip");
+      assertTrue(view.drawingBounds().contains(fitted[0], fitted[1]));
+      for (int covered : new int[] {0, 24, 47, 120}) {
+        row[0] = covered;
+        view.setSize(420, total - covered);
+        assertArrayEquals(
+            fitted,
+            view.shapePixel(8, -64, 19),
+            0.001,
+            "a row of " + covered + " pixels moved the grid in " + mode);
+      }
+    }
+  }
+
+  @Test
+  void aViewTheBuilderLeftComesBackAsTheyLeftIt() {
+    var view = new SchematicView();
+    var box = new org.assemblyengine.studio.lsp.LanguageServer.Box(0, -64, 0, 8, -45, 19);
+    view.setSize(420, 250);
+    view.setMode(SchematicView.Mode.PLAN);
+    view.fitBounds(box);
+    view.zoomAt(2, 200, 100);
+    var top = view.shapePixel(4, -50, 7);
+    view.setMode(SchematicView.Mode.ELEVATION);
+    view.fitBounds(box);
+    var side = view.shapePixel(4, -50, 7);
+    view.setMode(SchematicView.Mode.PLAN);
+    assertArrayEquals(top, view.shapePixel(4, -50, 7), 0.001);
+    view.setMode(SchematicView.Mode.ELEVATION);
+    assertArrayEquals(side, view.shapePixel(4, -50, 7), 0.001);
+  }
+
+  @Test
+  void aWideSliceFitsBothEndsWithoutChangingTheAvailableLayerRange() {
+    var view = new SchematicView();
+    view.setSize(200, 120);
+    view.setLayerY(7);
+    var box =
+        new org.assemblyengine.studio.lsp.LanguageServer.Box(-100000, 3, -300, 100000, 9, 300);
+    view.setSlice(
+        box,
+        java.util.Map.of(
+            "west",
+            List.of(new Run(7, 10, -90000, 1, "write", "stone")),
+            "east",
+            List.of(new Run(7, 10, 80000, 1, "write", "stone"))),
+        null);
+    var hit = new java.util.HashSet<String>();
+    for (int x = Viewport.LABEL_WIDTH; x < 200; x++) {
+      var mark = view.markAt(x, (Viewport.LABEL_HEIGHT + 120) / 2);
+      if (mark != null) hit.add(mark.element());
+    }
+    assertEquals(java.util.Set.of("west", "east"), hit);
+    assertArrayEquals(new int[] {3, 9}, view.yRange());
+  }
+
+  @Test
+  void frameFindsRunFarAcrossCrossRangeExtent() {
+    var view = new SchematicView();
+    view.setSize(200, 120);
+    var box =
+        new org.assemblyengine.studio.lsp.LanguageServer.Box(
+            Integer.MIN_VALUE, 0, 0, Integer.MAX_VALUE, 0, 0);
+    var element =
+        new org.assemblyengine.studio.lsp.LanguageServer.Element(
+            "far", "kind", "component", "path", 0, 0, box);
+    var run = new Run(0, 0, Integer.MAX_VALUE - 1, 2, "write", "stone");
+    view.setSite(List.of(element), java.util.Map.of("far", List.of(run)), List.of());
+    assertNull(view.markAt(124, 74));
+    view.frame("far");
+    assertNotNull(view.markAt(124, 74));
+  }
+
+  @Test
+  void terrainPaintsBeneathTheMarksWithoutBecomingASelectableCell() {
+    StudioTheme.install(Theme.DARK);
+    var viewport = new Viewport(() -> new java.awt.Dimension(200, 120));
+    viewport.setExtent(new Viewport.Extent(0, 3, 0, 0, 0, 2));
+    var painter = new SchematicPainter(viewport);
+    var tile = new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    tile.setRGB(0, 0, 0xff846433);
+    var blank = new SchematicPainter.Scene(List.of(), java.util.Map.of(), false, false, null, null);
+    int x = Viewport.LABEL_WIDTH + 5, y = Viewport.LABEL_HEIGHT + 5;
+    int background = paintScene(painter, blank).getRGB(x, y);
+    var patches = List.of(new SchematicView.WorldPatch(0, 0, tile));
+    painter.setWorld(patches);
+    int terrain = paintScene(painter, blank).getRGB(x, y);
+    assertTrue(background != terrain);
+    painter.setWorldShown(false);
+    assertEquals(background, paintScene(painter, blank).getRGB(x, y));
+    painter.setWorldShown(true);
+    assertEquals(terrain, paintScene(painter, blank).getRGB(x, y), "the projection is retained");
+    var mark = new SchematicView.Mark("floor", Role.WRITE, new Run(0, 0, 0, 1, "write", "stone"));
+    var marked =
+        new SchematicPainter.Scene(List.of(mark), java.util.Map.of(), false, false, null, null);
+    assertTrue(terrain != paintScene(painter, marked).getRGB(x, y));
+    var view = new SchematicView();
+    view.setWorld(patches);
+    assertTrue(view.visible().isEmpty());
+  }
+
+  @Test
+  void ordinaryWriteAndClearPaintTheirDistinctPatterns() {
+    StudioTheme.install(Theme.DARK);
+    var viewport = new Viewport(() -> new java.awt.Dimension(200, 120));
+    viewport.setExtent(new Viewport.Extent(0, 3, 0, 0, 0, 2));
+    var painter = new SchematicPainter(viewport);
+    var write = new Run(0, 0, 0, 3, "write", "stone");
+    var clear = new Run(0, 1, 0, 3, "clear", null);
+    var marks =
+        List.of(
+            new SchematicView.Mark("write", Role.WRITE, write),
+            new SchematicView.Mark("clear", Role.CLEAR, clear));
+    var image =
+        new java.awt.image.BufferedImage(200, 120, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    graphics.setClip(0, 0, 200, 120);
+    painter.paint(
+        graphics, new SchematicPainter.Scene(marks, java.util.Map.of(), false, false, null, null));
+    graphics.dispose();
+    int x = Viewport.LABEL_WIDTH;
+    int y = Viewport.LABEL_HEIGHT;
+    int c = (int) viewport.cell();
+    assertTrue(image.getRGB(x + c, y + 5) != image.getRGB(x + c + 1, y + 5));
+    assertTrue(image.getRGB(x + 5, y + c + 5) != image.getRGB(x + 6, y + c + 5));
+  }
+
+  @Test
+  void decorationsStayAtTheirProjectedBounds() {
+    StudioTheme.install(Theme.DARK);
+    var viewport = new Viewport(() -> new java.awt.Dimension(200, 120));
+    viewport.setExtent(new Viewport.Extent(Integer.MIN_VALUE, Integer.MAX_VALUE, 0, 0, 0, 2));
+    var painter = new SchematicPainter(viewport);
+    var far = new Run(0, 0, Integer.MAX_VALUE - 1, 2, "write", "stone");
+    var farMarks =
+        List.of(
+            new SchematicView.Mark("far", Role.WRITE, far),
+            new SchematicView.Mark("far", Role.CONFLICT, far));
+    var empty =
+        paintScene(
+            painter,
+            new SchematicPainter.Scene(List.of(), java.util.Map.of(), false, false, null, null));
+    var offscreen =
+        paintScene(
+            painter,
+            new SchematicPainter.Scene(farMarks, java.util.Map.of(), false, false, "far", null));
+    for (int y = 0; y < 120; y++) {
+      for (int x = 0; x < 200; x++) {
+        assertEquals(empty.getRGB(x, y), offscreen.getRGB(x, y));
+      }
+    }
+
+    viewport.setExtent(new Viewport.Extent(0, 3, 0, 0, 0, 2));
+    var near = new Run(0, 1, 1, 1, "write", "stone");
+    var nearMarks =
+        List.of(
+            new SchematicView.Mark("near", Role.WRITE, near),
+            new SchematicView.Mark("near", Role.CONFLICT, near));
+    var undecorated =
+        paintScene(
+            painter,
+            new SchematicPainter.Scene(
+                List.of(nearMarks.get(0)), java.util.Map.of(), false, false, null, null));
+    var selected =
+        paintScene(
+            painter,
+            new SchematicPainter.Scene(
+                List.of(nearMarks.get(0)), java.util.Map.of(), false, false, "near", null));
+    var conflict =
+        paintScene(
+            painter,
+            new SchematicPainter.Scene(nearMarks, java.util.Map.of(), false, false, null, null));
+    int x = Viewport.LABEL_WIDTH + (int) viewport.cell() - 3;
+    int y = Viewport.LABEL_HEIGHT + (int) viewport.cell() - 3;
+    assertTrue(undecorated.getRGB(x, y) != selected.getRGB(x, y));
+    int ringX = Viewport.LABEL_WIDTH + (int) viewport.cell() + 5;
+    int ringY = Viewport.LABEL_HEIGHT + (int) viewport.cell() - 6;
+    assertTrue(undecorated.getRGB(ringX, ringY) != conflict.getRGB(ringX, ringY));
+  }
+
+  @Test
+  void conflictCodeStaysReadableWhenItsRingIsNearTheRightEdge() {
+    StudioTheme.install(Theme.DARK);
+    var viewport = new Viewport(() -> new java.awt.Dimension(200, 120));
+    viewport.setExtent(new Viewport.Extent(0, 3, 0, 0, 0, 2));
+    var run = new Run(0, 1, 1, 1, "conflict", "stone");
+    var projected = viewport.project(run, viewport.cell(), viewport.originX(), viewport.originY());
+    int ringAt = 176;
+    viewport.panBy(ringAt - projected.x(), 0);
+    var image =
+        paintScene(
+            new SchematicPainter(viewport),
+            new SchematicPainter.Scene(
+                List.of(new SchematicView.Mark("near", Role.CONFLICT, run)),
+                java.util.Map.of(),
+                false,
+                false,
+                null,
+                null));
+    int tagFill = StudioTheme.color("danger-bg").getRGB();
+    boolean tagLeftOfRing = false;
+    for (int y = Viewport.LABEL_HEIGHT; y < image.getHeight() && !tagLeftOfRing; y++)
+      for (int x = Viewport.LABEL_WIDTH; x < ringAt; x++)
+        if (image.getRGB(x, y) == tagFill) {
+          tagLeftOfRing = true;
+          break;
+        }
+    assertTrue(tagLeftOfRing, "The code's tag moves to the clear side of the conflict ring");
+  }
+
+  private static java.awt.image.BufferedImage paintScene(
+      SchematicPainter painter, SchematicPainter.Scene scene) {
+    var image =
+        new java.awt.image.BufferedImage(200, 120, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    graphics.setClip(0, 0, 200, 120);
+    painter.paint(graphics, scene);
+    graphics.dispose();
+    return image;
+  }
+
+  @Test
+  void crossRangeExtentAndClearRunPaintAtSmallSize() {
+    StudioTheme.install(Theme.DARK);
+    var view = new SchematicView();
+    view.setSize(200, 120);
+    var box =
+        new org.assemblyengine.studio.lsp.LanguageServer.Box(
+            Integer.MIN_VALUE, 0, 0, Integer.MAX_VALUE, 0, 1);
+    var element =
+        new org.assemblyengine.studio.lsp.LanguageServer.Element(
+            "wide", "kind", "component", "path", 0, 0, box);
+    var clear = new Run(0, 0, Integer.MIN_VALUE, Integer.MAX_VALUE, "clear", null);
+    view.setSite(List.of(element), java.util.Map.of("wide", List.of(clear)), List.of());
+    var image =
+        new java.awt.image.BufferedImage(200, 120, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    view.paint(graphics);
+    graphics.dispose();
+    var viewport = new Viewport(() -> new java.awt.Dimension(200, 120));
+    viewport.setExtent(Viewport.Extent.around(List.of(element)));
+    assertEquals(2, viewport.cell());
+    assertEquals(4294967300L, viewport.columns());
+    assertEquals(Integer.MIN_VALUE, viewport.cellAt(48, 28).x());
+  }
+
+  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
+
+  /// A view of the demo site's cells at 600 by 400, plan at Y 64.
+  private static SchematicView view() {
+    StudioTheme.install(Theme.DARK);
+    var lsp = DemoSite.open(ROOT.resolve("demo/sites/neotrains-east")).lsp();
+    var cells = new LinkedHashMap<String, List<Run>>();
+    for (var e : lsp.elements()) {
+      lsp.elementCells(e.name()).ifPresent(c -> cells.put(e.name(), c.runs()));
+    }
+    var view = new SchematicView();
+    view.setSize(600, 400);
+    view.setSite(lsp.elements(), cells, List.of("east_approach"));
+    view.setLayerY(64);
+    return view;
+  }
+
+  /// Moves the pointer to a point and returns what the view reports under it.
+  private static SchematicView.Pointer pointAt(SchematicView view, int x, int y) {
+    var seen = new SchematicView.Pointer[1];
+    view.onPointer(p -> seen[0] = p);
+    view.dispatchEvent(new MouseEvent(view, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false));
+    return seen[0];
+  }
+
+  /// A point over one of an element's runs, found by moving the pointer across the view.
+  private static int[] findRun(SchematicView view, String element) {
+    for (int y = 30; y < 400; y += 3) {
+      for (int x = 50; x < 600; x += 3) {
+        var p = pointAt(view, x, y);
+        if (p != null && p.mark() != null && p.mark().element().equals(element)) {
+          return new int[] {x, y};
+        }
+      }
+    }
+    return null;
+  }
+
+  private static List<String> labels(JPopupMenu menu) {
+    var out = new ArrayList<String>();
+    for (var c : menu.getComponents()) {
+      if (c instanceof JMenuItem item) {
+        out.add(item.getText());
+      }
+    }
+    return out;
+  }
+
+  @Test
+  void focusedZoomAndStaleMenuUseCurrentActionAvailability() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = view();
+      var blocked = new boolean[] {false};
+      var statuses = new ArrayList<String>();
+      view.bindActions(
+          new ActionContext() {
+            public void run(String id) {
+              switch (id) {
+                case "view.zoom-in" -> view.zoomIn();
+                case "view.zoom-out" -> view.zoomOut();
+                case "view.zoom-reset" -> view.fit();
+              }
+            }
+
+            public String commandLine(String id) {
+              return null;
+            }
+
+            public void status(String text) {
+              statuses.add(text);
+            }
+
+            public String unavailableReason(String id) {
+              return blocked[0] ? "Closed" : null;
+            }
+          });
+      var menu = view.menuAt(60, 40);
+      var zoomIn =
+          java.util.Arrays.stream(menu.getComponents())
+              .filter(c -> c instanceof JMenuItem item && item.getText().equals("Zoom in"))
+              .map(c -> (JMenuItem) c)
+              .findFirst()
+              .orElseThrow();
+      view.getActionMap().get("EQUALS").actionPerformed(new ActionEvent(view, 0, ""));
+      assertTrue(view.zoom() > 1);
+      blocked[0] = true;
+      double before = view.zoom();
+      var unavailableMenu = view.menuAt(60, 40);
+      var unavailableZoom =
+          java.util.Arrays.stream(unavailableMenu.getComponents())
+              .filter(c -> c instanceof JMenuItem item && item.getText().equals("Zoom in"))
+              .map(c -> (JMenuItem) c)
+              .findFirst()
+              .orElseThrow();
+      assertTrue(!unavailableZoom.isEnabled());
+      assertEquals("Closed", unavailableZoom.getToolTipText());
+      view.getActionMap().get("0").actionPerformed(new ActionEvent(view, 0, ""));
+      zoomIn.doClick();
+      assertEquals(before, view.zoom());
+      assertEquals(List.of("Closed", "Closed"), statuses);
+      blocked[0] = false;
+      view.getActionMap().get("0").actionPerformed(new ActionEvent(view, 0, ""));
+      assertEquals(1.0, view.zoom());
+    });
+  }
+
+  @Test
+  void zoomingKeepsTheCellUnderThePointer() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = view();
+      var before = pointAt(view, 300, 150);
+      view.zoomAt(2.0, 300, 150);
+      var after = pointAt(view, 300, 150);
+      assertEquals(before.x(), after.x());
+      assertEquals(before.z(), after.z());
+      assertTrue(view.zoom() > 1.9);
+    });
+  }
+
+  @Test
+  void framingAnElementZoomsInOnIt() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = view();
+      view.frame("old_shed");
+      assertTrue(view.zoom() > 1, "zoom " + view.zoom());
+      view.fit();
+      assertEquals(1.0, view.zoom());
+    });
+  }
+
+  @Test
+  void rightClickOnARunActsOnItsElement() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = view();
+      var deck = findRun(view, "platform_deck");
+      assertNotNull(deck, "no point over platform_deck");
+      var labels = labels(view.menuAt(deck[0], deck[1]));
+      assertTrue(labels.contains("Go to platform_deck"), labels.toString());
+      assertTrue(labels.contains("Frame platform_deck"), labels.toString());
+      assertTrue(labels.contains("Hide writes"), labels.toString());
+      assertTrue(labels.stream().anyMatch(l -> l.startsWith("Side at Z ")), labels.toString());
+    });
+  }
+
+  @Test
+  void rightClickOnAnEmptyCellOffersTheView() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = view();
+      var labels = labels(view.menuAt(60, 40));
+      assertTrue(labels.stream().noneMatch(l -> l.startsWith("Go to")), labels.toString());
+      assertTrue(labels.contains("Fit to site"), labels.toString());
+      // The position is offered as a design file writes one, so it pastes as it is.
+      assertTrue(
+          labels.stream().anyMatch(l -> l.matches("Copy position \\[-?\\d+, -?\\d+, -?\\d+]")),
+          labels.toString());
+    });
+  }
+
+  @Test
+  void aHiddenRoleLeavesTheSliceAndTheMenuOffersItBack() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = view();
+      assertTrue(view.visible().stream().anyMatch(m -> m.role() == Role.WRITE));
+      view.onRoleActionName(role -> role == Role.WRITE ? "Earthworks Fill" : role.displayName());
+      view.setShown(Role.WRITE, false);
+
+      assertTrue(view.visible().stream().noneMatch(m -> m.role() == Role.WRITE));
+      var menu = view.menuAt(60, 40);
+      for (var item : menu.getComponents()) {
+        if (item instanceof javax.swing.JMenuItem toggle
+            && "slice.toggle-write".equals(toggle.getClientProperty("studio.actionId"))) {
+          assertEquals("Show Earthworks Fill", toggle.getText());
+          toggle.doClick();
+          assertTrue(view.isShown(Role.WRITE));
+          return;
+        }
+      }
+      fail("The hidden role should have its registered action in the menu.");
+    });
+  }
+
+  @Test
+  void switchingToSideShowsTheSectionAndFitsTheView() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = view();
+      view.zoomAt(2.0, 300, 150);
+
+      view.setMode(SchematicView.Mode.ELEVATION);
+
+      assertEquals(SchematicView.Mode.ELEVATION, view.mode());
+      assertEquals(1.0, view.zoom());
+      assertTrue(view.visible().stream().allMatch(m -> m.run().z() == view.sectionZ()));
+      var labels = labels(view.menuAt(60, 40));
+      assertTrue(labels.stream().anyMatch(l -> l.startsWith("Top at Y ")), labels.toString());
+    });
+  }
+
+  @Test
+  void pointerOffTheCanvasReportsNothing() throws Exception {
+    SwingUtilities.invokeAndWait(() -> assertNull(pointAt(view(), 10, 10)));
+  }
+}

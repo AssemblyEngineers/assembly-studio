@@ -1,0 +1,1 @@
+{"elements":{"doorway":1,"paint":2},"files":{"minecraft/overworld/r.0.0/c.0.0.own":"sha256:10e8538b9e6ba4c9c3f09bbedd5a1498a4f153184e724b2f0e73eddaf40f1fbf"},"next_element":3,"next_role":3,"receipt":"r-000000000002","roles":{"core:base":{"class":"body","id":1,"scoped":false},"shapes:glaze":{"class":"overlay","id":2,"scoped":true}}}

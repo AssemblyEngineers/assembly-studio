@@ -1,0 +1,146 @@
+package org.assemblyengine.studio.serve;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import java.util.Map;
+import org.assemblyengine.studio.json.Json;
+import org.junit.jupiter.api.Test;
+
+class ContractSchemaTest {
+  private static final ContractSchema TOOLS = ContractSchema.named("serve-tools");
+  private static final ContractSchema JOB = ContractSchema.named("serve-job");
+  private static final ContractSchema MEMBERS = ContractSchema.named("serve-members");
+  private static final String ID = "ab".repeat(32);
+
+  @Test
+  void aValueOfTheSchemaPassesAndEachKindOfBreakIsNamedWithItsPlace() {
+    assertDoesNotThrow(() -> TOOLS.validate(Json.parse("{\"tools\":[]}")));
+
+    var missing =
+        assertThrows(ContractSchema.Violation.class, () -> TOOLS.validate(Json.parse("{}")));
+    assertTrue(missing.getMessage().contains("lacks tools"), missing.getMessage());
+    var extra =
+        assertThrows(
+            ContractSchema.Violation.class,
+            () -> TOOLS.validate(Json.parse("{\"tools\":[],\"more\":1}")));
+    assertTrue(extra.getMessage().contains("/more"), extra.getMessage());
+    var wrongType =
+        assertThrows(
+            ContractSchema.Violation.class, () -> TOOLS.validate(Json.parse("{\"tools\":{}}")));
+    assertTrue(wrongType.getMessage().contains("/tools"), wrongType.getMessage());
+  }
+
+  @Test
+  void presentationFactsRespectTypePresenceAndSingleLineText() {
+    var optionalNumber =
+        """
+        {"name":"slope","type":"NUMBER","words":null,"presence":"optional","default":"3/2"}
+        """;
+    assertDoesNotThrow(() -> MEMBERS.validate(Json.parse(optionalNumber), "field"));
+    for (String invalid :
+        List.of(
+            optionalNumber.replace("\"3/2\"", "1.5"),
+            optionalNumber.replace("\"3/2\"", "\"3/2\\n\""),
+            optionalNumber.replace(",\"presence\":\"optional\"", ""),
+            optionalNumber.replace("\"NUMBER\"", "\"INTEGER\""),
+            optionalNumber.replace("\"default\":\"3/2\"", "\"label\":\"Slope\\n\""),
+            optionalNumber.replace("\"default\":\"3/2\"", "\"singular\":\"Slope\""))) {
+      assertThrows(
+          ContractSchema.Violation.class, () -> MEMBERS.validate(Json.parse(invalid), "field"));
+    }
+  }
+
+  @Test
+  void anEffectiveValueAndItsSourceAreOptionalTogether() {
+    var settings = ContractSchema.named("serve-settings");
+    var member =
+        Json.object(
+            Json.parse(
+                """
+                {"name":"height","type":"INTEGER","presence":"optional","words":null,
+                 "fields":null,"value":null,"range":null}
+                """));
+    settings.validate(member, "member");
+    member.put("effectiveValue", null);
+    assertThrows(ContractSchema.Violation.class, () -> settings.validate(member, "member"));
+    member.put("valueSource", "unset");
+    settings.validate(member, "member");
+    member.remove("effectiveValue");
+    assertThrows(ContractSchema.Violation.class, () -> settings.validate(member, "member"));
+  }
+
+  @Test
+  void anIntegerIsAJsonIntegerAndAWholeDecimalIsNot() {
+    var progress = "{\"job\":\"" + ID + "\",\"done\":%s,\"total\":null}";
+    assertDoesNotThrow(() -> JOB.validate(Json.parse(progress.formatted("3")), "progress"));
+    assertThrows(
+        ContractSchema.Violation.class,
+        () -> JOB.validate(Json.parse(progress.formatted("3.0")), "progress"));
+    assertThrows(
+        ContractSchema.Violation.class,
+        () -> JOB.validate(Json.parse(progress.formatted("-1")), "progress"));
+  }
+
+  @Test
+  void aDefinitionIsChosenByName() {
+    var started = Map.of("job", ID, "directory", ".ae/jobs/" + ID + "/");
+    assertDoesNotThrow(() -> JOB.validate(started, "started"));
+    assertThrows(ContractSchema.Violation.class, () -> JOB.validate(started, "progress"));
+    assertThrows(IllegalStateException.class, () -> JOB.validate(started, "nothing"));
+  }
+
+  @Test
+  void patternsEnumsAndConditionsAreChecked() {
+    var result =
+        "{\"job\":\""
+            + ID
+            + "\",\"outcome\":\"%s\",\"files\":[],\"edit\":%s,"
+            + "\"report\":{\"summary\":\"\",\"stops\":[]}}";
+    assertDoesNotThrow(
+        () -> JOB.validate(Json.parse(result.formatted("stopped", "null")), "result"));
+    assertThrows(
+        ContractSchema.Violation.class,
+        () -> JOB.validate(Json.parse(result.formatted("done", "null")), "result"));
+    assertThrows(
+        ContractSchema.Violation.class,
+        () -> JOB.validate(Json.parse(result.formatted("finished", "null")), "result"));
+    var edit = "{\"documentChanges\":[]}";
+    assertThrows(
+        ContractSchema.Violation.class,
+        () -> JOB.validate(Json.parse(result.formatted("failed", edit)), "result"));
+    assertThrows(
+        ContractSchema.Violation.class,
+        () -> JOB.validate(Json.parse(result.formatted("done", edit)), "result"));
+  }
+
+  @Test
+  void aNumberIsNotAStringAndAStringIsNotANumber() {
+    assertThrows(
+        ContractSchema.Violation.class,
+        () -> TOOLS.validate(Map.of("tools", List.of(Map.of("name", 1L)))));
+  }
+
+  @Test
+  void everyVendoredSchemaLoadsAndUsesOnlyKeywordsTheCheckUnderstands() {
+    for (String name :
+        List.of(
+            "serve-members",
+            "serve-settings",
+            "serve-print",
+            "serve-tools",
+            "serve-jobs",
+            "serve-job",
+            "serve-tool-session",
+            "serve-tool-gestures",
+            "serve-tool-placement",
+            "scene-cells",
+            "scene-results",
+            "scene-tile")) {
+      // Loading vets every keyword, and a keyword the check does not understand fails there.
+      assertDoesNotThrow(() -> ContractSchema.named(name), name);
+    }
+  }
+}

@@ -1,0 +1,41 @@
+name: Publish API
+
+on:
+  workflow_dispatch:
+    inputs:
+      module:
+        description: API module to publish
+        required: true
+        type: choice
+        options:
+          - studio-api
+          - studio-testkit
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Check API and stage artifacts
+        working-directory: .
+        env:
+          MODULE: ${{ inputs.module }}
+        run: ./gradlew spotlessCheck javaQuality ":${MODULE}:test" ":${MODULE}:publishAllPublicationsToStagingRepository"
+      - name: Publish the verified version to GitHub Packages
+        working-directory: .
+        env:
+          MODULE: ${{ inputs.module }}
+          ORG_GRADLE_PROJECT_githubPackagesUsername: ${{ github.actor }}
+          ORG_GRADLE_PROJECT_githubPackagesPassword: ${{ secrets.GITHUB_TOKEN }}
+        run: ./gradlew ":${MODULE}:publishAllPublicationsToGithubPackagesRepository"

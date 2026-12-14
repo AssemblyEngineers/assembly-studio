@@ -1,0 +1,208 @@
+package org.assemblyengine.studio.ui.kit;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.GridBagConstraints;
+import java.awt.GridBagLayout;
+import java.awt.Insets;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.ui.StudioPanel;
+
+/// A label, value and optional meta and message, aligned with other inspector rows.
+public final class FormRow extends StudioPanel {
+  private final JLabel label;
+  private final JComponent field;
+  private final JLabel message = new JLabel();
+  private final boolean scrubLabel;
+  private final boolean stackedChoice;
+  private final javax.swing.Icon errorIcon =
+      org.assemblyengine.studio.ui.Icons.get("error", StudioTheme.px("icon-sm"), "danger-text");
+  private final StudioPanel meta = new StudioPanel(new java.awt.BorderLayout());
+
+  private int fieldWidthHint = -1;
+  private int alignedWidth;
+
+  public FormRow(String title, JComponent field) {
+    super(new GridBagLayout());
+    setOpaque(false);
+    this.field = field;
+    stackedChoice = field instanceof SegmentedChoice<?> || field instanceof DescribedMenu<?>;
+    label = StudioTheme.fg(new JLabel(title), "text-secondary");
+    scrubLabel = field instanceof NumberField;
+    setLabelWidth(
+        label.getPreferredSize().width
+            + (scrubLabel ? StudioTheme.px("icon-sm") + StudioTheme.px("space-4") : 0));
+    var target = field instanceof NumberField number ? number.input() : field;
+    label.setLabelFor(target);
+    if (target.getAccessibleContext().getAccessibleName() == null)
+      target.getAccessibleContext().setAccessibleName(title);
+    meta.setOpaque(false);
+    StudioTheme.fg(message, "danger-text");
+    message.setFont(StudioTheme.font("ui-small"));
+    message.setIconTextGap(StudioTheme.px("space-4"));
+    message.setVisible(false);
+    var c = new GridBagConstraints();
+    c.anchor = GridBagConstraints.FIRST_LINE_START;
+    c.fill = GridBagConstraints.HORIZONTAL;
+    c.insets = new Insets(0, 0, 0, StudioTheme.px("space-8"));
+    c.gridx = 0;
+    c.gridy = 0;
+    add(label, c);
+    c.gridx = 1;
+    c.weightx = 1;
+    c.fill = GridBagConstraints.HORIZONTAL;
+    if (stackedChoice) {
+      c.gridx = 0;
+      c.gridy = 1;
+      c.gridwidth = 3;
+      c.insets = new Insets(StudioTheme.px("space-4"), 0, StudioTheme.px("space-6"), 0);
+    }
+    add(field, c);
+    c.gridy = 0;
+    c.gridwidth = 1;
+    c.gridx = 2;
+    c.weightx = 0;
+    c.fill = GridBagConstraints.HORIZONTAL;
+    c.insets = new Insets(0, 0, 0, 0);
+    add(meta, c);
+    if (field instanceof NumberField number) {
+      number.setScrubHandle(label);
+      var range = StudioTheme.fg(new JLabel(number.rangeText()), "text-muted");
+      range.setFont(StudioTheme.font("ui-small"));
+      setMeta(range);
+      Runnable refreshMessage =
+          () -> {
+            String invalid = number.invalidMessage();
+            StudioTheme.fg(message, invalid != null ? "danger-text" : "text-secondary");
+            setMessage(
+                invalid != null
+                    ? invalid
+                    : number.disabledReason() != null
+                        ? number.disabledReason()
+                        : number.isPending() ? "Saving…" : null);
+            message.setIcon(invalid == null ? null : errorIcon);
+          };
+      refreshMessage.run();
+      number.addPropertyChangeListener("kit.rangeText", e -> range.setText(number.rangeText()));
+      number.addPropertyChangeListener("kit.invalidMessage", e -> refreshMessage.run());
+      number.addPropertyChangeListener("kit.disabledReason", e -> refreshMessage.run());
+      number.addPropertyChangeListener("kit.pending", e -> refreshMessage.run());
+    }
+  }
+
+  /// Aligns a set of rows without forcing narrow forms to reserve the maximum column width.
+  public static void alignLabels(java.util.List<FormRow> rows) {
+    int width = 0;
+    for (var row : rows) {
+      row.label.setPreferredSize(null);
+      int adornment =
+          row.scrubLabel && row.label.getIcon() == null
+              ? StudioTheme.px("icon-sm") + StudioTheme.px("space-4")
+              : 0;
+      width = Math.max(width, row.label.getPreferredSize().width + adornment);
+    }
+    for (var row : rows) row.setLabelWidth(width);
+  }
+
+  /// Sets the common column width, bounded by the inspector's label token.
+  public void setLabelWidth(int width) {
+    var size = label.getPreferredSize();
+    size.width = Math.min(width, StudioTheme.px("inspector-label-max-width"));
+    alignedWidth = size.width;
+    label.setPreferredSize(size);
+    revalidate();
+  }
+
+  /// Keeps wrapped notes inside a field within the width left after its aligned label and gaps.
+  public void setFieldWidthHint(int width) {
+    int used =
+        getInsets().left
+            + getInsets().right
+            + label.getPreferredSize().width
+            + 2 * StudioTheme.px("space-8")
+            + meta.getPreferredSize().width;
+    int hint =
+        stackedChoice
+            ? Math.max(1, width - getInsets().left - getInsets().right)
+            : field.getWidth() > 0 ? field.getWidth() : Math.max(1, width - used);
+    if (fieldWidthHint == hint) return;
+    fieldWidthHint = hint;
+    setWidthHint(field, hint);
+    invalidateLayoutMeasurements(field);
+    revalidate();
+  }
+
+  @Override
+  public void doLayout() {
+    if (scrubLabel && getWidth() > 0) {
+      // Give back unused label padding before clipping a signed value or its unit.
+      int room =
+          getWidth()
+              - getInsets().left
+              - getInsets().right
+              - field.getPreferredSize().width
+              - meta.getPreferredSize().width
+              - 2 * StudioTheme.px("space-8");
+      var size = label.getPreferredSize();
+      int width =
+          Math.clamp(room, Math.min(alignedWidth, label.getMinimumSize().width), alignedWidth);
+      if (width != size.width) {
+        size.width = width;
+        label.setPreferredSize(size);
+        ((GridBagLayout) getLayout()).invalidateLayout(this);
+      }
+    }
+    super.doLayout();
+    setFieldWidthHint(getWidth());
+  }
+
+  private static void setWidthHint(Component component, int width) {
+    if (component instanceof Prose prose) prose.setWidthHint(width);
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) setWidthHint(child, width);
+  }
+
+  private static void invalidateLayoutMeasurements(Component component) {
+    if (component instanceof Container container) {
+      if (container.getLayout() instanceof javax.swing.BoxLayout layout)
+        layout.invalidateLayout(container);
+      for (var child : container.getComponents()) invalidateLayoutMeasurements(child);
+    }
+  }
+
+  public JLabel label() {
+    return label;
+  }
+
+  public void setMeta(JComponent component) {
+    meta.removeAll();
+    if (component != null) meta.add(component);
+    meta.revalidate();
+    meta.repaint();
+  }
+
+  public void setMessage(String text) {
+    boolean visible = text != null && !text.isEmpty();
+    if (visible != (message.getParent() == this)) {
+      if (visible) {
+        var constraints = new GridBagConstraints();
+        constraints.anchor = GridBagConstraints.FIRST_LINE_START;
+        constraints.fill = GridBagConstraints.HORIZONTAL;
+        constraints.gridx = stackedChoice ? 0 : 1;
+        constraints.gridy = stackedChoice ? 2 : 1;
+        constraints.gridwidth = stackedChoice ? 3 : 2;
+        add(message, constraints);
+      } else {
+        remove(message);
+      }
+    }
+    message.setText(text == null ? "" : org.assemblyengine.studio.ui.Html.literal(text));
+    message.getAccessibleContext().setAccessibleName(text);
+    message.setIcon(visible ? errorIcon : null);
+    message.setVisible(visible);
+    revalidate();
+  }
+}

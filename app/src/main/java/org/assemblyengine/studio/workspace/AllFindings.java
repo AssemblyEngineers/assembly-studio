@@ -1,0 +1,567 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.GridLayout;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import javax.swing.AbstractAction;
+import javax.swing.Box;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JList;
+import javax.swing.JPanel;
+import javax.swing.JScrollPane;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
+import javax.swing.ListSelectionModel;
+import javax.swing.ScrollPaneConstants;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.CheckEvents;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.Chip;
+import org.assemblyengine.studio.ui.Icons;
+import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.Popover;
+import org.assemblyengine.studio.ui.StudioPanel;
+import org.assemblyengine.studio.ui.Ui;
+
+/** The source picker changes the list, never what counts as a current diagnostic. */
+final class AllFindings {
+  /// Rows the list shows before it scrolls, so a long list leaves room for the selected detail.
+  private static final int MAX_ROWS = 6;
+
+  record Row(Finding finding, String source, LocalCommandRuns.Entry run) {
+    boolean live() {
+      return finding.diagnostic() != null;
+    }
+
+    String place() {
+      var d = finding.diagnostic();
+      // The site-relative path, since two design files in different folders can share a name.
+      return live() ? d.file() + ":" + (d.line() + 1) : source;
+    }
+  }
+
+  private final DemoSite site;
+  private final LocalCommandRuns runs;
+  private final Consumer<Finding> open;
+  private final Consumer<LocalCommandRuns.Entry> showRun;
+  private Function<Finding, DesignMessage> present;
+  private final JPanel detail = new StudioPanel(new BorderLayout());
+  private final JPanel counts = Ui.row(StudioTheme.px("space-4"));
+  private final JComboBox<String> filter =
+      new JComboBox<>(new String[] {"Live and saved", "Live", "Saved"});
+  // Narrows the rows by message, code, element, path or source. Next and Previous finding walk
+  // what it leaves, so a builder fixing one kind of mistake is not sent to the others.
+  private final JTextField query = new org.assemblyengine.studio.forms.ValueField("", 14);
+  private final JList<Row> list =
+      new JList<>() {
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+          return true;
+        }
+      };
+  private final Popover popover;
+  private List<Row> rows = List.of();
+  private List<Finding> live = List.of();
+  private Finding selected;
+  private Consumer<Finding> selection = f -> {};
+  private Consumer<Finding> showInView = f -> {};
+  private Consumer<List<Finding>> shown = f -> {};
+  private boolean updating;
+  private JComponent shownAt;
+  // The drawer tab the findings live in once a workspace docks them; null keeps the popover.
+  private JPanel docked;
+  private Runnable reveal;
+  private final JPanel panel;
+  private final JPanel body;
+  private final JScrollPane scroll;
+  // In the drawer, an empty list says why it is empty instead of showing a blank box.
+  private final javax.swing.JLabel emptyTitle = new javax.swing.JLabel();
+  private final javax.swing.JLabel emptyMessage = new javax.swing.JLabel();
+  private JComponent docBody;
+  private final JComponent heading = Ui.heading("Findings");
+
+  AllFindings(
+      DemoSite site,
+      LocalCommandRuns runs,
+      Consumer<Finding> open,
+      Consumer<LocalCommandRuns.Entry> showRun) {
+    this.site = site;
+    this.runs = runs;
+    this.open = open;
+    this.showRun = showRun;
+    int gap = StudioTheme.px("space-8"), pad = StudioTheme.px("space-12");
+    panel = new StudioPanel(new BorderLayout(gap, gap));
+    panel.setOpaque(false);
+    panel.setBorder(Ui.pad(pad, pad, pad, pad));
+    filter.getAccessibleContext().setAccessibleName("Finding sources");
+    filter.setMaximumSize(filter.getPreferredSize());
+    panel.add(
+        Ui.row(gap, heading, counts, Box.createHorizontalGlue(), query, filter),
+        BorderLayout.NORTH);
+    list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+    list.setVisibleRowCount(5);
+    ListRows.install(
+        list,
+        row -> {
+          var f = row.finding();
+          String title = FindingCopy.title(f);
+          return new ListRows.Cell(
+              FindingCopy.headline(f),
+              row.place(),
+              Icons.get(
+                  SeverityStyle.iconName(f), StudioTheme.px("icon-sm"), SeverityStyle.textToken(f)),
+              false,
+              title + " · " + row.place(),
+              null,
+              true,
+              true);
+        });
+    list.getAccessibleContext().setAccessibleName("All findings");
+    scroll = new JScrollPane(list);
+    scroll.setBorder(null);
+    scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    // The list sits above the detail at the popover's full width, so a row has room for its title
+    // and place, and the explanation wraps across the whole popover instead of a narrow column.
+    body = new StudioPanel(new BorderLayout(0, gap));
+    body.setOpaque(false);
+    body.add(scroll, BorderLayout.CENTER);
+    detail.setOpaque(false);
+    body.add(detail, BorderLayout.SOUTH);
+    panel.add(body, BorderLayout.CENTER);
+    popover = new Popover("findings-popover-width", "findings-popover-height", panel);
+    filter.addActionListener(e -> filterRows());
+    query.setName("findingsQuery");
+    query.getAccessibleContext().setAccessibleName("Filter findings");
+    query.putClientProperty("JTextField.placeholderText", "Filter");
+    query.putClientProperty("JTextField.showClearButton", true);
+    query.setMaximumSize(query.getPreferredSize());
+    query
+        .getDocument()
+        .addDocumentListener(
+            new javax.swing.event.DocumentListener() {
+              public void insertUpdate(javax.swing.event.DocumentEvent e) {
+                filterRows();
+              }
+
+              public void removeUpdate(javax.swing.event.DocumentEvent e) {
+                filterRows();
+              }
+
+              public void changedUpdate(javax.swing.event.DocumentEvent e) {
+                filterRows();
+              }
+            });
+    list.addListSelectionListener(e -> {
+      if (!updating && !e.getValueIsAdjusting()) {
+        var row = list.getSelectedValue();
+        if (row != null) {
+          selected = row.finding();
+          selection.accept(selected);
+        }
+        renderDetail(row);
+      }
+    });
+    list.getInputMap().put(KeyStroke.getKeyStroke("ENTER"), "open-finding");
+    list.getActionMap()
+        .put(
+            "open-finding",
+            new AbstractAction() {
+              public void actionPerformed(java.awt.event.ActionEvent e) {
+                activate(list.getSelectedValue());
+              }
+            });
+    refresh();
+  }
+
+  /// Moves the findings out of the popover into a drawer tab, which `reveal` opens and focuses. The
+  /// drawer is wide and short, so the selected finding's detail sits beside the list, not under it.
+  JComponent pane(Runnable reveal) {
+    if (docked != null) return docked;
+    this.reveal = reveal;
+    popover.dismiss();
+    docked = new StudioPanel(new BorderLayout());
+    StudioTheme.bg(docked, "surface-panel");
+    // The drawer tab already says Findings, so the heading leaves the pane: a hidden one would
+    // still be a second title in the tree a screen reader walks.
+    if (heading.getParent() != null) heading.getParent().remove(heading);
+    int gap = StudioTheme.px("space-8"), pad = StudioTheme.px("space-8");
+    panel.setBorder(Ui.pad(pad, StudioTheme.px("space-12"), pad, StudioTheme.px("space-12")));
+    body.removeAll();
+    body.setLayout(new GridLayout(1, 2, StudioTheme.px("space-12"), 0));
+    body.add(scroll);
+    var detailScroll =
+        new JScrollPane(
+            detail,
+            ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+            ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+    detailScroll.setBorder(null);
+    detailScroll.setOpaque(false);
+    detailScroll.getViewport().setOpaque(false);
+    body.add(detailScroll);
+    list.setVisibleRowCount(3);
+    // The drawer can be as short as three rows, so the empty note is a compact pair of lines at
+    // the top rather than the upper-third empty state a tall pane uses.
+    emptyTitle.setFont(StudioTheme.font("ui-title"));
+    StudioTheme.fg(emptyTitle, "text-primary");
+    emptyMessage.setFont(StudioTheme.font("ui-small"));
+    StudioTheme.fg(emptyMessage, "text-secondary");
+    var empty = new StudioPanel();
+    empty.setOpaque(false);
+    empty.setLayout(new javax.swing.BoxLayout(empty, javax.swing.BoxLayout.Y_AXIS));
+    empty.setBorder(Ui.pad(StudioTheme.px("space-4"), 0, 0, 0));
+    empty.add(emptyTitle);
+    empty.add(Box.createVerticalStrut(StudioTheme.px("space-2")));
+    empty.add(emptyMessage);
+    empty.setName("findingsEmpty");
+    var cards = new StudioPanel(new java.awt.CardLayout());
+    cards.setOpaque(false);
+    var parent = body.getParent();
+    if (parent != null) {
+      var constraints = ((BorderLayout) parent.getLayout()).getConstraints(body);
+      parent.remove(body);
+      cards.add(body, "rows");
+      cards.add(empty, "empty");
+      parent.add(cards, constraints);
+    }
+    docBody = cards;
+    docked.add(panel, BorderLayout.CENTER);
+    docked.setName("findingsPane");
+    return docked;
+  }
+
+  boolean docked() {
+    return docked != null;
+  }
+
+  void present(Function<Finding, DesignMessage> presenter) {
+    this.present = presenter;
+  }
+
+  private void activate(Row row) {
+    if (row == null) return;
+    popover.dismiss();
+    if (row.live() || row.finding().sourceLocation() != null) open.accept(row.finding());
+    else if (row.run() != null) showRun.accept(row.run());
+  }
+
+  void refresh() {
+    var all = new ArrayList<Row>();
+    live = Findings.of(site, Findings.Source.LIVE);
+    for (var f : live) all.add(new Row(f, "Live", null));
+    if (site.isDemo()) {
+      for (var f : Findings.of(site, Findings.Source.PLAN)) all.add(new Row(f, "Saved plan", null));
+      for (var f : Findings.of(site, Findings.Source.CHECK))
+        all.add(new Row(f, "Earlier check", null));
+    }
+    for (var operation :
+        List.of("planGeneration", "checkEvidence", "renderAll", "renderGeneration"))
+      for (var entry : runs.history(site.root(), operation)) {
+        addReport(all, entry, entry.report());
+        var batch = entry.batchReport();
+        if (batch != null) for (var child : batch.children()) addReport(all, entry, child.report());
+      }
+    rows = List.copyOf(all);
+    filterRows();
+    shown.accept(rows.stream().map(Row::finding).toList());
+  }
+
+  private void addReport(List<Row> target, LocalCommandRuns.Entry run, CommandReport report) {
+    if (report == null || report.observation() == null) return;
+    var source =
+        switch (report.observation()) {
+          case CommandReport.Plan p -> "Earlier plan";
+          case CommandReport.Check c -> "Earlier check";
+          case CommandReport.Render r -> "Earlier render";
+          default -> "";
+        };
+    List<org.assemblyengine.studio.contracts.EngineFinding> values =
+        switch (report.observation()) {
+          case CommandReport.Render r -> r.findings();
+          case CommandReport.Check c when c.result() instanceof CheckEvents.NotChecked n ->
+              n.findings();
+          case CommandReport.Plan p when p.result() instanceof PlanEvents.Finished f ->
+              f.problems();
+          case CommandReport.Plan p when p.result() instanceof PlanEvents.Refused r -> r.findings();
+          default -> List.of();
+        };
+    for (var f : Findings.fromEngine(values)) target.add(new Row(f, source, run));
+  }
+
+  void onShown(Consumer<List<Finding>> callback) {
+    shown = callback;
+    callback.accept(rows.stream().map(Row::finding).toList());
+  }
+
+  void onFindingSelected(Consumer<Finding> callback) {
+    selection = callback;
+  }
+
+  void onShowInView(Consumer<Finding> callback) {
+    showInView = callback;
+  }
+
+  private void filterRows() {
+    updating = true;
+    var old = list.getSelectedValue();
+    int mode = filter.getSelectedIndex();
+    String words = query.getText().strip().toLowerCase(java.util.Locale.ROOT);
+    var visible =
+        rows.stream()
+            .filter(r -> mode == 0 || r.live() == (mode == 1))
+            .filter(r -> words.isEmpty() || matches(r, words))
+            .toList();
+    list.setListData(visible.toArray(Row[]::new));
+    if (docked == null) list.setVisibleRowCount(Math.clamp(visible.size(), 1, MAX_ROWS));
+    int index = visible.indexOf(old);
+    if (!visible.isEmpty()) list.setSelectedIndex(Math.max(0, index));
+    var selectedRow = list.getSelectedValue();
+    selected = selectedRow == null ? null : selectedRow.finding();
+    var totals = Findings.counts(visible.stream().map(Row::finding).toList());
+    counts.removeAll();
+    totals.forEach((severity, n) -> {
+      if (n > 0) {
+        if (counts.getComponentCount() > 0)
+          counts.add(Box.createHorizontalStrut(StudioTheme.px("space-4")));
+        counts.add(
+            new Chip(
+                FindingCount.words(n, severity),
+                switch (severity) {
+                  case Findings.ERROR -> Chip.Kind.ERROR;
+                  case Findings.WARNING -> Chip.Kind.WARN;
+                  default -> Chip.Kind.PLAIN;
+                }));
+      }
+    });
+    updating = false;
+    renderDetail(list.getSelectedValue());
+    if (docBody != null) {
+      emptyTitle.setText(rows.isEmpty() ? "No findings" : "No findings match");
+      emptyMessage.setText(
+          rows.isEmpty()
+              ? "The engine has nothing to report for this site."
+              : "Clear the filter or show live and saved findings.");
+      ((java.awt.CardLayout) docBody.getLayout())
+          .show(docBody, visible.isEmpty() ? "empty" : "rows");
+    }
+  }
+
+  private static boolean matches(Row row, String words) {
+    var f = row.finding();
+    var text =
+        String.join(
+                "\n",
+                FindingCopy.headline(f),
+                FindingCopy.title(f),
+                row.place(),
+                row.source(),
+                f.code() == null ? "" : f.code(),
+                f.name(),
+                f.message() == null ? "" : f.message())
+            .toLowerCase(java.util.Locale.ROOT);
+    return text.contains(words);
+  }
+
+  /// The live findings the filter leaves, in file and range order, which Next and Previous walk.
+  List<Finding> navigable() {
+    var model = list.getModel();
+    var out = new ArrayList<Finding>();
+    for (int i = 0; i < model.getSize(); i++)
+      if (model.getElementAt(i).live()) out.add(model.getElementAt(i).finding());
+    out.sort(
+        java.util.Comparator.comparing((Finding f) -> f.diagnostic().file())
+            .thenComparingInt(f -> f.diagnostic().line())
+            .thenComparingInt(f -> f.diagnostic().start()));
+    return out;
+  }
+
+  /// What the filter is, for the empty-state message, or empty with no filter.
+  String filterText() {
+    return query.getText().strip();
+  }
+
+  void clearFilter() {
+    query.setText("");
+    filter.setSelectedIndex(0);
+  }
+
+  private void renderDetail(Row row) {
+    detail.removeAll();
+    if (row != null) {
+      var f = row.finding();
+      var message = present == null || !row.live() ? defaultMessage(row) : present.apply(f);
+      if (message.action() != null) {
+        var repair = message.action();
+        message =
+            new DesignMessage(
+                message.kind(),
+                message.text(),
+                message.details(),
+                new DesignMessage.Action(
+                    repair.id(),
+                    repair.label(),
+                    () -> {
+                      popover.dismiss();
+                      repair.run().run();
+                    }));
+      }
+      var detailMessage = new DesignMessagePanel(message);
+      if (!message.text().contains(f.message())) detailMessage.toggleDetails();
+      var body = Ui.column(StudioTheme.px("space-6"), detailMessage);
+      if (!f.cells().isEmpty()) {
+        var show = Buttons.quiet("Show in view", Buttons.Height.COMPACT);
+        show.setActionCommand("scene.show-finding");
+        show.setAlignmentX(Component.LEFT_ALIGNMENT);
+        show.addActionListener(e -> {
+          selected = f;
+          popover.dismiss();
+          showInView.accept(f);
+        });
+        body.add(show);
+      }
+      if (row.run() != null && message.action() == null) {
+        var run = Buttons.quiet("Open run", Buttons.Height.COMPACT);
+        run.setActionCommand("view.runs");
+        run.setAlignmentX(Component.LEFT_ALIGNMENT);
+        run.addActionListener(e -> {
+          popover.dismiss();
+          showRun.accept(row.run());
+        });
+        body.add(run);
+      }
+      detail.add(body, BorderLayout.NORTH);
+    }
+    detail.revalidate();
+    detail.repaint();
+    refit();
+  }
+
+  /// Wrapped text only knows its height once it has a width, so the first fit measures the detail
+  /// too tall. A second fit after layout, and one whenever the detail changes, sizes the popover to
+  /// what it shows.
+  private void refit() {
+    if (shownAt != null && popover.isOpen())
+      SwingUtilities.invokeLater(() -> popover.refit(shownAt));
+  }
+
+  private DesignMessage defaultMessage(Row row) {
+    var finding = row.finding();
+    var action =
+        row.live()
+            ? new DesignMessage.Action(
+                "finding.open-line", "Open finding", () -> open.accept(finding))
+            : finding.sourceLocation() != null
+                ? new DesignMessage.Action(
+                    DesignMessages.GO_TO_SOURCE, "Go to source", () -> open.accept(finding))
+                : null;
+    var kind = finding.isError() ? DesignMessage.Kind.FINDING : DesignMessage.Kind.WARNING;
+    return new DesignMessage(
+        kind, FindingCopy.title(finding), FindingCopy.details(finding), action);
+  }
+
+  boolean select(Finding finding) {
+    for (var r : rows)
+      if (r.finding().equals(finding)) {
+        selected = finding;
+        selection.accept(finding);
+        list.setSelectedValue(r, true);
+        return true;
+      }
+    return false;
+  }
+
+  Finding selectedFinding() {
+    return selected;
+  }
+
+  List<Finding> live() {
+    return live;
+  }
+
+  /// The words on the severity chips above the list, for tests.
+  List<String> countChips() {
+    return java.util.Arrays.stream(counts.getComponents())
+        .filter(javax.swing.JLabel.class::isInstance)
+        .map(chip -> ((javax.swing.JLabel) chip).getText())
+        .toList();
+  }
+
+  boolean canNavigateFinding() {
+    return !navigable().isEmpty();
+  }
+
+  void navigate(int direction, Finding current) {
+    var walk = navigable();
+    if (walk.isEmpty()) return;
+    int i = walk.indexOf(current);
+    var f =
+        walk.get(
+            i < 0
+                ? (direction > 0 ? 0 : walk.size() - 1)
+                : Math.floorMod(i + direction, walk.size()));
+    select(f);
+    open.accept(f);
+  }
+
+  static boolean dismissIfOpen(boolean open, Runnable dismiss) {
+    if (!open) return false;
+    dismiss.run();
+    return true;
+  }
+
+  void show(JComponent status) {
+    if (docked != null) {
+      refresh();
+      reveal.run();
+      SwingUtilities.invokeLater(
+          () -> (list.isSelectionEmpty() ? (JComponent) filter : list).requestFocusInWindow());
+      return;
+    }
+    if (dismissIfOpen(popover.isOpen(), popover::dismiss)) return;
+    refresh();
+    if (!status.isShowing()) return;
+    var anchor = findAnchor(status);
+    shownAt = anchor == null ? status : anchor;
+    popover.showAt(shownAt, list.isSelectionEmpty() ? filter : list);
+    refit();
+  }
+
+  private static JComponent findAnchor(JComponent component) {
+    if ("findingCounts".equals(component.getName()) && component.isShowing()) return component;
+    for (var child : component.getComponents())
+      if (child instanceof JComponent c) {
+        var match = findAnchor(c);
+        if (match != null) return match;
+      }
+    return null;
+  }
+
+  void showEarlier(LocalCommandRuns.Entry entry, JComponent anchor) {
+    filter.setSelectedIndex(0);
+    show(anchor);
+    for (var row : rows)
+      if (row.run() == entry) {
+        list.setSelectedValue(row, true);
+        return;
+      }
+  }
+
+  /// What holds the findings: the drawer tab once docked, otherwise the popover.
+  JComponent surface() {
+    return docked != null ? docked : popover;
+  }
+
+  void close() {
+    popover.dismiss();
+  }
+}

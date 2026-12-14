@@ -1,0 +1,432 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.image.BufferedImage;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import javax.swing.JButton;
+import javax.swing.JList;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.cli.StreamingRunner;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.ListRows;
+import org.assemblyengine.studio.ui.PaneContent;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class RunPaneTest {
+  private final AtomicLong now = new AtomicLong();
+  private RunLog log;
+
+  @BeforeEach
+  void installTheme() throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
+    now.set(0);
+    log = new RunLog(now::get);
+  }
+
+  private static void onEventThread(Runnable task) throws Exception {
+    SwingUtilities.invokeAndWait(task);
+  }
+
+  private static StreamingRunner.Event event(String line) {
+    return StreamingRunner.parse(line);
+  }
+
+  private static ProcessRunner.Result completed() {
+    return new ProcessRunner.Completed("", "", ProcessRunner.Lifecycle.unknown());
+  }
+
+  @Test
+  void eventsReadAsTheirNameThenTheFieldsThatMatter() {
+    var started =
+        RunEventText.describe(
+            event("{\"command\":\"fetch snapshot\",\"event\":\"started\",\"server\":\"main\"}"));
+    assertEquals(new RunLog.Line("started", "command fetch snapshot  server main"), started);
+    assertEquals(
+        new RunLog.Line("progress", "done 2 of 4"),
+        RunEventText.describe(event("{\"done\":2,\"event\":\"progress\",\"total\":4}")));
+    assertEquals(
+        new RunLog.Line("progress", "done 2"),
+        RunEventText.describe(event("{\"done\":2,\"event\":\"progress\",\"total\":null}")));
+    assertEquals(
+        new RunLog.Line("refused", "findings 2 items"),
+        RunEventText.describe(event("{\"event\":\"refused\",\"findings\":[1,2]}")));
+  }
+
+  @Test
+  void aLineThatIsNotAnEventShowsAsTheRawLine() {
+    for (var raw : List.of("not json", "{\"truncated\":", "[1,2]", "{\"no\":\"event\"}")) {
+      assertEquals(new RunLog.Line(null, raw), RunEventText.describe(event(raw)), raw);
+    }
+    assertEquals("(empty line)", RunEventText.describe(event("")).text());
+  }
+
+  @Test
+  void aRunStartedOffTheEventThreadIsListedBeforeItsFirstEventAndEndsByItsResult()
+      throws Exception {
+    var started = new CountDownLatch(1);
+    var holder = new RunLog.Run[1];
+    Thread.startVirtualThread(() -> {
+      holder[0] = log.start("Fetch snapshot", "the command", () -> {});
+      // Queued after the add, as a command's own events are.
+      SwingUtilities.invokeLater(() -> holder[0].event(event("{\"event\":\"started\"}")));
+      started.countDown();
+    });
+    assertTrue(started.await(5, TimeUnit.SECONDS));
+    onEventThread(() -> {
+      var run = holder[0];
+      assertEquals(List.of(run), log.runs());
+      assertEquals(RunLog.State.RUNNING, run.state());
+      assertEquals("started", run.lines().getFirst().name());
+      run.finished(completed());
+      assertEquals(RunLog.State.FINISHED, run.state());
+    });
+  }
+
+  @Test
+  void resultsMapToStatesAndACancelledRunIsCancelledHoweverItEnded() throws Exception {
+    onEventThread(() -> {
+      var lifecycle = ProcessRunner.Lifecycle.unknown();
+      var evidence =
+          new ProcessRunner.Evidence(java.util.OptionalInt.empty(), new byte[0], new byte[0]);
+      var results =
+          List.of(
+              completed(),
+              new ProcessRunner.Nonzero(1, "", "", lifecycle),
+              new ProcessRunner.Cancelled(evidence, lifecycle),
+              new ProcessRunner.StartupFailure(
+                  new java.io.IOException("no"), ProcessRunner.Lifecycle.notLaunched()));
+      var expected =
+          List.of(
+              RunLog.State.FINISHED,
+              RunLog.State.FAILED,
+              RunLog.State.CANCELLED,
+              RunLog.State.FAILED);
+      for (int i = 0; i < results.size(); i++) {
+        var run = log.start("run", "command", null);
+        run.finished(results.get(i));
+        assertEquals(expected.get(i), run.state());
+      }
+      assertEquals(4, log.runs().size());
+    });
+  }
+
+  @Test
+  void aChattyRunKeepsItsLatestEventsAndCountsTheRest() throws Exception {
+    onEventThread(() -> {
+      var run = log.start("run", "command", null);
+      for (int i = 0; i < RunLog.MAX_EVENTS + 5; i++) {
+        run.event(event("{\"done\":" + i + ",\"event\":\"progress\"}"));
+      }
+      assertEquals(RunLog.MAX_EVENTS, run.lines().size());
+      assertEquals(5, run.dropped());
+      assertEquals("done 5", run.lines().getFirst().text());
+    });
+  }
+
+  @Test
+  void theLogKeepsItsLatestRunsAndNeverDropsARunningOne() throws Exception {
+    onEventThread(() -> {
+      var oldest = log.start("oldest", "command", null);
+      for (int i = 0; i < RunLog.MAX_RUNS + 3; i++) log.start("run " + i, "command", null);
+      // The oldest is still running, so the log holds it and drops finished ones instead.
+      assertTrue(log.runs().contains(oldest));
+      for (var run : log.runs()) run.finished(completed());
+      log.start("one more", "command", null);
+      assertEquals(RunLog.MAX_RUNS, log.runs().size());
+      assertEquals("one more", log.runs().getFirst().title());
+    });
+  }
+
+  @Test
+  void cancelAsksOnceAndTheStateChangesOnlyWhenTheProcessReportsItsEnd() throws Exception {
+    var cancels = new AtomicInteger();
+    var asked = new CountDownLatch(1);
+    onEventThread(() -> {
+      var run =
+          log.start(
+              "run",
+              "command",
+              () -> {
+                cancels.incrementAndGet();
+                asked.countDown();
+              });
+      assertTrue(log.cancellable());
+      log.cancelSelected();
+      log.cancelSelected();
+      assertTrue(run.cancelRequested());
+      assertFalse(log.cancellable());
+      assertEquals(RunLog.State.RUNNING, run.state());
+    });
+    assertTrue(asked.await(5, TimeUnit.SECONDS));
+    assertEquals(1, cancels.get());
+  }
+
+  @Test
+  void aRunThatNeverLaunchedEndsFailedInsteadOfRunningForever() throws Exception {
+    onEventThread(() -> {
+      var run = log.start("run", "command", null);
+      run.settle("The command did not start.");
+      assertEquals(RunLog.State.FAILED, run.state());
+      assertEquals("The command did not start.", run.lines().getLast().text());
+      // A result that was already delivered is not overwritten.
+      var done = log.start("run", "command", null);
+      done.finished(completed());
+      done.settle("The command did not start.");
+      assertEquals(RunLog.State.FINISHED, done.state());
+    });
+  }
+
+  @Test
+  void disposeCancelsRunningCommandsAndAnLateStartIsCancelledToo() throws Exception {
+    var cancels = new AtomicInteger();
+    var both = new CountDownLatch(2);
+    Runnable canceller =
+        () -> {
+          cancels.incrementAndGet();
+          both.countDown();
+        };
+    onEventThread(() -> {
+      log.start("running", "command", canceller);
+      log.dispose();
+      // The workspace is closed: a command that was still starting has nowhere to show.
+      log.start("late", "command", canceller);
+    });
+    assertTrue(both.await(5, TimeUnit.SECONDS));
+    assertEquals(2, cancels.get());
+    onEventThread(() -> assertEquals(1, log.runs().size()));
+  }
+
+  @Test
+  void clearFinishedKeepsRunningRuns() throws Exception {
+    onEventThread(() -> {
+      var finished = log.start("done", "command", null);
+      var running = log.start("running", "command", null);
+      finished.finished(completed());
+      assertTrue(log.hasFinished());
+      log.clearFinished();
+      assertEquals(List.of(running), log.runs());
+      assertFalse(log.hasFinished());
+    });
+  }
+
+  @Test
+  void durationsReadInTenthsThenMinutes() {
+    assertEquals("0.0 s", RunLog.format(Duration.ZERO));
+    assertEquals("3.2 s", RunLog.format(Duration.ofMillis(3250)));
+    assertEquals("1 min 4 s", RunLog.format(Duration.ofSeconds(64)));
+    assertEquals("1 h 2 min", RunLog.format(Duration.ofMinutes(62)));
+  }
+
+  @Test
+  void thePaneRendersARunningAndAFinishedRunWithTheirEventsAndAvailableControls() throws Exception {
+    onEventThread(() -> {
+      var pane = new RunPane(log);
+      pane.setSize(900, 260);
+      try {
+        assertNotNull(find(pane, "runList"));
+        var finished = log.start("Fetch snapshot", "Executable: \"ae\"", () -> {});
+        finished.event(event("{\"command\":\"fetch snapshot\",\"event\":\"started\"}"));
+        finished.finished(completed());
+        var running = log.start("Fetch snapshot", "Executable: \"ae\"\nArguments:", () -> {});
+        running.event(event("{\"event\":\"started\",\"server\":\"main\"}"));
+        running.event(event("garbage"));
+        now.set(TimeUnit.SECONDS.toNanos(3));
+        pane.flush();
+        layout(pane);
+
+        @SuppressWarnings("unchecked")
+        var runs = (JList<RunLog.Run>) find(pane, "runList");
+        assertEquals(2, runs.getModel().getSize());
+        assertSame(running, runs.getModel().getElementAt(0));
+        assertSame(running, runs.getSelectedValue());
+        assertEquals(2 * ListRows.height(), runs.getFixedCellHeight());
+        assertEquals(PaneContent.inset(), SwingUtilities.convertPoint(runs, 0, 0, pane).x);
+        @SuppressWarnings("unchecked")
+        var events = (JList<RunLog.Line>) find(pane, "runEvents");
+        assertEquals(2, events.getModel().getSize());
+        assertEquals(new RunLog.Line(null, "garbage"), events.getModel().getElementAt(1));
+        assertTrue(((JButton) find(pane, "runCancel")).isEnabled());
+        assertTrue(((JButton) find(pane, "runClear")).isEnabled());
+        for (var name : List.of("runCancel", "runClear")) {
+          var control = (JButton) find(pane, name);
+          assertEquals(Buttons.Height.COMPACT.pixels(), control.getHeight());
+          assertEquals(control.getPreferredSize().width, control.getWidth());
+        }
+        assertEquals("Running · 3.0 s", RunLog.summary(running));
+        assertEquals("Finished · 0.0 s", RunLog.summary(finished));
+        paint(pane);
+
+        // Selecting the finished run shows its own events and turns Cancel off.
+        log.select(finished);
+        pane.flush();
+        assertEquals(1, events.getModel().getSize());
+        assertFalse(((JButton) find(pane, "runCancel")).isEnabled());
+        paint(pane);
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void commandAndEventsWrapInTheNarrowPaneWithoutChangingTheirText() throws Exception {
+    onEventThread(() -> {
+      var pane = new RunPane(log);
+      var line = "0123456789".repeat(50);
+      var run = log.start("Fetch snapshot", line, () -> {});
+      run.event(event(line));
+      pane.setSize(560, 250);
+      try {
+        pane.flush();
+        layout(pane);
+        layout(pane);
+        var command = (javax.swing.JTextArea) find(pane, "runCommand");
+        assertEquals(line, command.getText());
+        assertTrue(command.getLineWrap());
+        var events = (JList<?>) find(pane, "runEvents");
+        assertEquals(new RunLog.Line(null, line), events.getModel().getElementAt(0));
+        assertTrue(
+            events.getCellBounds(0, 0).height > StudioTheme.px("row-height-compact"),
+            "an event spanning several visual lines gets a taller row");
+        for (var view : List.of(command, events)) {
+          var scroll =
+              (javax.swing.JScrollPane)
+                  SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, view);
+          assertFalse(scroll.getHorizontalScrollBar().isVisible());
+        }
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void anEmptyLogShowsNoRunsAndNothingToCancelOrClear() throws Exception {
+    onEventThread(() -> {
+      var pane = new RunPane(log);
+      try {
+        assertFalse(((JButton) find(pane, "runCancel")).isEnabled());
+        assertFalse(((JButton) find(pane, "runClear")).isEnabled());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void anEmptyRunPaneOpensFetchWithoutStartingACommand() throws Exception {
+    var requested = new java.util.ArrayList<String>();
+    onEventThread(() -> {
+      var pane = new RunPane(log);
+      try {
+        pane.attachActions(
+            new org.assemblyengine.studio.actions.ActionContext() {
+              public void run(String id) {
+                requested.add(id);
+              }
+
+              public String commandLine(String id) {
+                return null;
+              }
+
+              public void status(String text) {}
+
+              public List<String> toolbarCommands() {
+                return List.of("server.fetch-world");
+              }
+            });
+        pane.hideTitle();
+        pane.setSize(900, 214);
+        layout(pane);
+        var fetch = (JButton) find(pane, "runNext");
+        assertTrue(fetch.isVisible() && fetch.isEnabled());
+        assertEquals(Buttons.Role.SECONDARY, Buttons.role(fetch));
+        assertEquals(Buttons.Height.COMPACT.pixels(), fetch.getPreferredSize().height);
+        assertEquals(Buttons.Height.COMPACT.pixels(), fetch.getHeight());
+        var buttonBottom = SwingUtilities.convertPoint(fetch, 0, fetch.getHeight(), pane).y;
+        assertTrue(buttonBottom <= pane.getHeight() - PaneContent.inset());
+        assertTrue(log.runs().isEmpty());
+        fetch.doClick();
+        assertEquals(List.of("server.fetch-world"), requested);
+        assertTrue(log.runs().isEmpty());
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void theDemoWorkspaceReplaysItsRecordedFetchAsAFinishedRun() throws Exception {
+    var root = Path.of(System.getProperty("studio.root", "."));
+    onEventThread(() -> {
+      var view = new WorkspaceView(DemoSite.open(root.resolve("demo/sites/neotrains-east")));
+      try {
+        var runs = view.runLog().runs();
+        assertEquals(1, runs.size());
+        var run = runs.getFirst();
+        assertTrue(run.recorded());
+        assertEquals(RunLog.State.FINISHED, run.state());
+        assertEquals("started", run.lines().getFirst().name());
+        assertEquals("finished", run.lines().getLast().name());
+        assertTrue(run.command().startsWith("Executable: "));
+        assertNull(view.unavailableReason("view.runs"));
+        assertNotNull(view.unavailableReason("run.cancel"));
+        assertNull(view.unavailableReason("run.clear-finished"));
+      } finally {
+        view.dispose();
+      }
+    });
+  }
+
+  private static void layout(Component component) {
+    component.doLayout();
+    if (component instanceof Container container) {
+      for (var child : container.getComponents()) layout(child);
+    }
+  }
+
+  private static void paint(Component pane) {
+    var size = pane.getSize();
+    assertTrue(size.width > 0 && size.height > 0);
+    layout(pane);
+    var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    pane.printAll(graphics);
+    graphics.dispose();
+    var colors = new java.util.HashSet<Integer>();
+    for (int y = 0; y < size.height; y += 3) {
+      for (int x = 0; x < size.width; x += 3) colors.add(image.getRGB(x, y));
+    }
+    assertTrue(colors.size() > 8, "the pane painted almost nothing");
+  }
+
+  private static Component find(Component component, String name) {
+    if (name.equals(component.getName())) return component;
+    if (component instanceof Container container) {
+      for (var child : container.getComponents()) {
+        var match = find(child, name);
+        if (match != null) return match;
+      }
+    }
+    return null;
+  }
+}

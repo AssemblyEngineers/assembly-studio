@@ -1,0 +1,1 @@
+These JSONL files are copied from Engine revision a62c79b1d2c5e3c8c0aabbd34cc3180d5832badc, `engine/conformance/fixtures/render/rendered-json/stdout.txt` and `failed-no-cells-json/stdout.txt`. They are source conformance expectations, not Studio runtime captures.

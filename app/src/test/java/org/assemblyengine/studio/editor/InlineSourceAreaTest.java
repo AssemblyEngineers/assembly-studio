@@ -1,0 +1,482 @@
+package org.assemblyengine.studio.editor;
+
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.BorderLayout;
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Graphics;
+import java.awt.Point;
+import java.awt.event.ActionEvent;
+import java.awt.event.FocusEvent;
+import java.awt.event.InputMethodEvent;
+import java.awt.event.KeyEvent;
+import java.awt.image.BufferedImage;
+import java.text.AttributedString;
+import javax.swing.BorderFactory;
+import javax.swing.Icon;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.KeyStroke;
+import javax.swing.SwingUtilities;
+import javax.swing.text.DefaultCaret;
+import javax.swing.text.DefaultEditorKit;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Buttons;
+import org.fife.ui.rtextarea.RTextScrollPane;
+import org.fife.ui.rtextarea.SearchContext;
+import org.fife.ui.rtextarea.SearchEngine;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class InlineSourceAreaTest {
+  private static final int ANCHOR = 16;
+  private static final String SOURCE =
+      """
+      # interchange.ae
+      # West approach
+
+      # Shared pad where two roads meet
+      cells crossing {
+        box = {
+          min = [798, 69, 798]
+          max = [802, 69, 802]
+        }
+        block = "minecraft:stone_bricks"
+      }
+
+      # West approach
+      cells ew_west_1 {
+        box = {
+          min = [795, 69, 798]
+          max = [798, 69, 802]
+        }
+        block = "minecraft:stone_bricks"
+      }
+
+      # Next west segment
+      cells ew_west_2 {
+        box = {
+          min = [787, 69, 798]
+          max = [794, 69, 802]
+        }
+        block = "minecraft:stone_bricks"
+      }
+      """
+          + "# Further source\n".repeat(24);
+
+  /// RTextArea shows its caret as it is built, which starts a repeating timer that the shared timer
+  /// queue keeps alive with the whole workspace until focus leaves the area. A new area must not
+  /// blink before it has focus, and must blink again while it has it.
+  @Test
+  void aNewAreaDoesNotBlinkUntilItHasFocus() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var area = new InlineSourceArea("before after");
+      var caret = (DefaultCaret) area.getCaret();
+      assertFalse(caret.isActive(), "A caret that is active runs a blink timer");
+      assertFalse(caret.isVisible());
+
+      caret.focusGained(new FocusEvent(area, FocusEvent.FOCUS_GAINED));
+      assertTrue(caret.isActive());
+      assertTrue(caret.isVisible());
+
+      caret.focusLost(new FocusEvent(area, FocusEvent.FOCUS_LOST));
+      assertFalse(caret.isActive());
+    });
+  }
+
+  @Test
+  void inputMethodCanUpdateAndCancelItsDraftWithoutUndoSteps() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var area = new InlineSourceArea("before after");
+      area.setCaretPosition("before ".length());
+      area.discardAllEdits();
+      inputMethodDraft(area, "x");
+      assertEquals("before xafter", area.getText());
+      inputMethodDraft(area, "xy");
+      assertEquals("before xyafter", area.getText());
+      inputMethodDraft(area, null);
+      assertEquals("before after", area.getText());
+      assertFalse(area.canUndo());
+    });
+  }
+
+  private static void inputMethodDraft(InlineSourceArea area, String draft) {
+    area.processInputMethodEvent(
+        new InputMethodEvent(
+            area,
+            InputMethodEvent.INPUT_METHOD_TEXT_CHANGED,
+            draft == null ? null : new AttributedString(draft).getIterator(),
+            0,
+            null,
+            null));
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void gapKeepsSourceGeometryAndPaintingInSync(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> assertDoesNotThrow(() -> proveGeometry(theme)));
+  }
+
+  private static void proveGeometry(Theme theme) throws Exception {
+    var fixture = new Fixture(theme);
+    var area = fixture.area;
+    int before = area.getLineStartOffset(ANCHOR) + 7;
+    int after = area.getLineStartOffset(ANCHOR + 1);
+    var matches = new SearchContext("minecraft:stone_bricks");
+    assertEquals(3, SearchEngine.markAll(area, matches).getMarkedCount());
+    area.setCaretPosition(before);
+    area.moveCaretPosition(after + 3);
+    area.getCaret().setSelectionVisible(true);
+    var closed = fixture.paint();
+    int closedHeight = area.getPreferredSize().height;
+    int closedBeforeY = area.yForLine(ANCHOR);
+    int closedAfterY = area.yForLine(ANCHOR + 1);
+
+    var close = Buttons.secondary("Close", Buttons.Height.COMPACT);
+    close.addActionListener(event -> area.closeCard());
+    var card = card(close);
+    area.showAfter(ANCHOR, card);
+    fixture.layout();
+    int openAfterY = area.yForLine(ANCHOR + 1);
+    int delta = openAfterY - closedAfterY;
+    assertEquals(closedBeforeY, area.yForLine(ANCHOR));
+    assertEquals(closedHeight + delta, area.getPreferredSize().height);
+    assertTrue(card.getY() > closedBeforeY);
+    assertTrue(card.getY() + card.getHeight() < openAfterY);
+    assertTrue(close.isFocusable());
+    var closeCenter =
+        SwingUtilities.convertPoint(close, close.getWidth() / 2, close.getHeight() / 2, area);
+    assertSame(close, SwingUtilities.getDeepestComponentAt(area, closeCenter.x, closeCenter.y));
+    assertSame(area, card.getParent());
+
+    for (int offset : new int[] {before, after, after + 3, area.getDocument().getLength()}) {
+      var location = area.modelToView2D(offset);
+      assertEquals(area.yForLine(area.getLineOfOffset(offset)), (int) location.getY());
+      assertEquals(offset, area.viewToModel2D(location.getBounds().getLocation()));
+    }
+    assertEquals(after - 1, area.viewToModel2D(new Point(card.getX(), card.getY())));
+    assertEquals(SOURCE.substring(before, after + 3), area.getSelectedText());
+    assertEquals(SOURCE, area.getText());
+
+    var open = fixture.paint();
+    fixture.assertSameRow(closed, closedBeforeY, open, closedBeforeY);
+    fixture.assertSameRow(closed, closedAfterY, open, openAfterY);
+    // A Find match below the card must also move, not just the syntax glyphs.
+    fixture.assertSameRow(
+        closed, closedAfterY + area.getLineHeight(), open, openAfterY + area.getLineHeight());
+
+    var viewport = fixture.scroll.getViewport();
+    viewport.setViewPosition(new Point(0, openAfterY));
+    assertEquals(openAfterY, viewport.getViewPosition().y);
+    assertEquals(openAfterY, fixture.scroll.getRowHeader().getViewPosition().y);
+    var scrolled = fixture.paint();
+    fixture.assertSameRow(open, openAfterY, scrolled, 0);
+    fixture.assertSameRow(open, openAfterY + area.getLineHeight(), scrolled, area.getLineHeight());
+    viewport.setViewPosition(new Point());
+
+    int sameColumnAbove = area.getLineStartOffset(ANCHOR);
+    area.setCaretPosition(sameColumnAbove);
+    area.getCaret().setMagicCaretPosition(null);
+    invoke(area, DefaultEditorKit.downAction);
+    assertEquals(after, area.getCaretPosition());
+    invoke(area, DefaultEditorKit.upAction);
+    assertEquals(sameColumnAbove, area.getCaretPosition());
+    invoke(area, DefaultEditorKit.selectionDownAction);
+    assertEquals(SOURCE.substring(sameColumnAbove, after), area.getSelectedText());
+
+    var escape = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
+    var action = area.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(escape);
+    invoke(area, action);
+    fixture.layout();
+    assertEquals(closedAfterY, area.yForLine(ANCHOR + 1));
+    assertEquals(closedHeight, area.getPreferredSize().height);
+    assertEquals(0, area.getComponentCount());
+    assertFalse(area.getActionMap().get(action).isEnabled());
+    assertEquals(SOURCE, area.getText());
+  }
+
+  /// Journey 7: End on the third line put the typed text after the file's last brace, because the
+  /// library sends Home and End to the ends of the document on macOS.
+  @Test
+  void homeAndEndMoveAlongTheLineAndCommandWithTheArrowsKeepsItsMacMeaning() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      String text = "cells platform {\n  box = 1\n  block = \"x\"\n}\n";
+      var area = new InlineSourceArea(text);
+      int line = text.indexOf("  block");
+      int indent = line + 2;
+      int end = text.indexOf('\n', line);
+      area.setCaretPosition(indent + 4);
+
+      press(area, KeyEvent.VK_END, 0);
+      assertEquals(end, area.getCaretPosition(), "End goes to the end of the line");
+      press(area, KeyEvent.VK_HOME, 0);
+      assertEquals(indent, area.getCaretPosition(), "Home goes to the first non-blank");
+      press(area, KeyEvent.VK_HOME, 0);
+      assertEquals(line, area.getCaretPosition(), "Home again goes to column 0");
+      press(area, KeyEvent.VK_END, KeyEvent.SHIFT_DOWN_MASK);
+      assertEquals(text.substring(line, end), area.getSelectedText());
+      area.setCaretPosition(end);
+      press(area, KeyEvent.VK_HOME, KeyEvent.SHIFT_DOWN_MASK);
+      assertEquals("block = \"x\"", area.getSelectedText());
+
+      if (!org.fife.ui.rtextarea.RTextArea.isOSX()) return;
+      int command = KeyEvent.META_DOWN_MASK;
+      area.setCaretPosition(indent + 4);
+      press(area, KeyEvent.VK_RIGHT, command);
+      assertEquals(end, area.getCaretPosition(), "Command-Right goes to the end of the line");
+      press(area, KeyEvent.VK_LEFT, command);
+      assertEquals(indent, area.getCaretPosition(), "Command-Left goes to the first non-blank");
+      press(area, KeyEvent.VK_RIGHT, command | KeyEvent.SHIFT_DOWN_MASK);
+      assertEquals("block = \"x\"", area.getSelectedText());
+      press(area, KeyEvent.VK_DOWN, command);
+      assertEquals(text.length(), area.getCaretPosition(), "Command-Down ends the document");
+      press(area, KeyEvent.VK_UP, command);
+      assertEquals(0, area.getCaretPosition(), "Command-Up starts the document");
+    });
+  }
+
+  /// Runs what the focused area's key bindings, the library's included, give the key.
+  private static void press(InlineSourceArea area, int key, int modifiers) {
+    var name =
+        area.getInputMap(JComponent.WHEN_FOCUSED).get(KeyStroke.getKeyStroke(key, modifiers));
+    invoke(area, name);
+  }
+
+  @Test
+  void openingTheContextMenuKeepsOnlyASelectionThatContainsTheClick() throws Exception {
+    SwingUtilities.invokeAndWait(() ->
+        assertDoesNotThrow(() -> {
+          var fixture = new Fixture(Theme.DARK);
+          var area = fixture.area;
+          var clicked = new java.util.concurrent.atomic.AtomicInteger(-1);
+          var menu = new JPopupMenu();
+          area.contextMenu((offset, point) -> {
+            clicked.set(offset);
+            return menu;
+          });
+          int line = area.getLineStartOffset(ANCHOR);
+          area.select(line, line + 5);
+          var inside = area.modelToView2D(line + 1);
+          assertSame(
+              menu,
+              area.prepareContextMenu(
+                  new Point((int) inside.getX() + 1, (int) inside.getCenterY())));
+          assertEquals(line + 1, clicked.get());
+          assertEquals(line + 5, area.getCaretPosition());
+          assertEquals(line, area.getSelectionStart());
+          var outside = area.modelToView2D(line + 8);
+          assertSame(
+              menu,
+              area.prepareContextMenu(
+                  new Point((int) outside.getX() + 1, (int) outside.getCenterY())));
+          assertEquals(line + 8, clicked.get());
+          assertEquals(line + 8, area.getCaretPosition());
+          assertEquals(line + 8, area.getSelectionStart());
+        }));
+  }
+
+  @Test
+  void wrappedAnchorReservesSpaceAfterItsLastVisualRow() throws Exception {
+    SwingUtilities.invokeAndWait(() ->
+        assertDoesNotThrow(() -> {
+          var f = new Fixture(Theme.DARK);
+          var a = f.area;
+          a.insert("stone ".repeat(100), a.getLineStartOffset(ANCHOR));
+          a.setLineWrap(true);
+          a.setWrapStyleWord(true);
+          f.layout();
+          int after = a.getLineStartOffset(ANCHOR + 1);
+          int y = a.yForLine(ANCHOR + 1);
+          assertTrue(y - a.yForLine(ANCHOR) > a.getLineHeight());
+          f.scroll.getViewport().setViewPosition(new Point(0, y));
+          var closed = f.paint();
+          f.scroll.getViewport().setViewPosition(new Point());
+          var card = card(Buttons.quiet("Close"));
+          a.showAfter(ANCHOR, card);
+          f.layout();
+          assertTrue(card.isVisible());
+          assertTrue(card.getY() >= y);
+          int newY = a.yForLine(ANCHOR + 1);
+          assertTrue(newY >= card.getY() + card.getHeight());
+          assertEquals(after, a.viewToModel2D(a.modelToView2D(after).getBounds().getLocation()));
+          assertEquals(after - 1, a.viewToModel2D(new Point(card.getX(), card.getY())));
+          f.scroll.getViewport().setViewPosition(new Point(0, newY));
+          f.assertSameRow(closed, 0, f.paint(), 0);
+        }));
+  }
+
+  @Test
+  void secondCardReplacesFirstAndAnchorTracksInsertedLines() throws Exception {
+    SwingUtilities.invokeAndWait(() ->
+        assertDoesNotThrow(() -> {
+          var fixture = new Fixture(Theme.DARK);
+          var area = fixture.area;
+          var first = new JLabel("First finding");
+          var second = new JLabel("Second finding");
+          area.showAfter(ANCHOR, first);
+          area.showAfter(ANCHOR + 1, second);
+          fixture.layout();
+          assertEquals(1, area.getComponentCount());
+          assertSame(second, area.getComponent(0));
+          int before = second.getY();
+          area.insert("# Before the anchor\n", 0);
+          fixture.layout();
+          assertEquals(before + area.getLineHeight(), second.getY());
+          area.setLineWrap(true);
+          fixture.layout();
+          assertTrue(second.isVisible());
+          area.setLineWrap(false);
+          fixture.layout();
+          assertTrue(second.isVisible());
+          area.setCodeFoldingEnabled(true);
+          fixture.layout();
+          assertFalse(second.isVisible());
+        }));
+  }
+
+  @Test
+  void gutterIconSurvivesClippedRepaintBelowTheCard() throws Exception {
+    SwingUtilities.invokeAndWait(() ->
+        assertDoesNotThrow(() -> {
+          var fixture = new Fixture(Theme.DARK);
+          var area = fixture.area;
+          var gutter = fixture.scroll.getGutter();
+          fixture.scroll.setIconRowHeaderEnabled(true);
+          var icon = new CountingIcon();
+          gutter.addLineTrackingIcon(ANCHOR + 1, icon);
+          area.showAfter(ANCHOR, card(Buttons.secondary("Close", Buttons.Height.COMPACT)));
+          fixture.layout();
+          fixture.paint();
+          assertTrue(icon.paints > 0);
+          icon.paints = 0;
+          fixture.scroll.getViewport().setViewPosition(new Point(0, area.yForLine(ANCHOR + 1)));
+          fixture.paint();
+          assertTrue(icon.paints > 0);
+        }));
+  }
+
+  private static void invoke(InlineSourceArea area, Object key) {
+    var action = area.getActionMap().get(key);
+    assertTrue(action.isEnabled());
+    action.actionPerformed(new ActionEvent(area, ActionEvent.ACTION_PERFORMED, key.toString()));
+  }
+
+  private static JPanel card(JComponent closeButton) {
+    int spacing = StudioTheme.px("space-8");
+    var panel = StudioTheme.bg(new JPanel(new BorderLayout(0, spacing)), "surface-panel");
+    panel.setBorder(
+        BorderFactory.createCompoundBorder(
+            BorderFactory.createLineBorder(
+                StudioTheme.color("danger-text"), StudioTheme.px("stroke-hairline")),
+            BorderFactory.createEmptyBorder(spacing, spacing, spacing, spacing)));
+    var title = StudioTheme.fg(new JLabel("AE3004  Overlapping cells"), "danger-text");
+    title.setFont(StudioTheme.font("ui-title"));
+    panel.add(title, BorderLayout.NORTH);
+    panel.add(
+        StudioTheme.fg(
+            new JLabel("The west approach and the crossing set the same cell."), "text-primary"),
+        BorderLayout.CENTER);
+    var buttons = new JPanel(new BorderLayout());
+    buttons.setOpaque(false);
+    buttons.add(closeButton, BorderLayout.WEST);
+    panel.add(buttons, BorderLayout.SOUTH);
+    return panel;
+  }
+
+  private static final class Fixture {
+    final InlineSourceArea area;
+    final RTextScrollPane scroll;
+
+    Fixture(Theme theme) {
+      StudioTheme.install(theme);
+      area =
+          new InlineSourceArea(SOURCE) {
+            private final BufferedImage scratch =
+                new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+
+            @Override
+            public Graphics getGraphics() {
+              var graphics = super.getGraphics();
+              return graphics != null || scratch == null ? graphics : scratch.createGraphics();
+            }
+          };
+      AeEditor.style(area);
+      area.setSyntaxEditingStyle(AeTokenMaker.STYLE);
+      area.setAntiAliasingEnabled(true);
+      scroll = new RTextScrollPane(area);
+      var gutter = scroll.getGutter();
+      gutter.setBackground(StudioTheme.color("surface-editor"));
+      gutter.setBorderColor(StudioTheme.color("surface-editor"));
+      gutter.setLineNumberColor(StudioTheme.color("text-muted"));
+      gutter.setLineNumberFont(StudioTheme.font("code"));
+      scroll.setSize(StudioTheme.px("dialog-width-wide"), 27 * area.getLineHeight());
+      layout();
+    }
+
+    void layout() {
+      layout(scroll);
+    }
+
+    private static void layout(Container parent) {
+      parent.doLayout();
+      for (var component : parent.getComponents()) {
+        if (component instanceof Container container) layout(container);
+      }
+    }
+
+    BufferedImage paint() {
+      var image =
+          new BufferedImage(scroll.getWidth(), scroll.getHeight(), BufferedImage.TYPE_INT_ARGB);
+      var graphics = image.createGraphics();
+      try {
+        graphics.setClip(0, 0, image.getWidth(), image.getHeight());
+        scroll.paint(graphics);
+      } finally {
+        graphics.dispose();
+      }
+      return image;
+    }
+
+    void assertSameRow(BufferedImage a, int aY, BufferedImage b, int bY) {
+      int top = scroll.getViewport().getY();
+      int left = scroll.getRowHeader().getX();
+      int width = scroll.getViewport().getX() + scroll.getViewport().getWidth() - left;
+      int height = area.getLineHeight();
+      assertArrayEquals(
+          a.getRGB(left, aY + top, width, height, null, 0, width),
+          b.getRGB(left, bY + top, width, height, null, 0, width));
+    }
+  }
+
+  private static final class CountingIcon implements Icon {
+    int paints;
+
+    @Override
+    public void paintIcon(Component component, Graphics graphics, int x, int y) {
+      paints++;
+    }
+
+    @Override
+    public int getIconWidth() {
+      return StudioTheme.px("icon-sm");
+    }
+
+    @Override
+    public int getIconHeight() {
+      return StudioTheme.px("icon-sm");
+    }
+  }
+}

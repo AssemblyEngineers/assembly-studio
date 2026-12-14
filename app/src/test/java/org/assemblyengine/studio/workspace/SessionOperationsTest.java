@@ -1,0 +1,348 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class SessionOperationsTest {
+  @TempDir Path root;
+
+  @Test
+  void aReadIsPendingButNotWritingAndAWriteBesideItIsAnnounced() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var operations = new SessionOperations();
+      var announced = new int[1];
+      operations.onAvailabilityChanged(() -> announced[0]++);
+      var read = operations.beginRead();
+      assertTrue(operations.pending());
+      assertFalse(operations.writing(), "Reading open files back must not hold Undo");
+      assertEquals(1, announced[0]);
+      var write = operations.begin();
+      assertTrue(operations.writing());
+      assertEquals(2, announced[0], "A write beside a read is announced as it starts");
+      write.workerExited();
+      write.published();
+      assertFalse(operations.writing());
+      assertTrue(operations.pending());
+      assertEquals(3, announced[0], "and again when it is released");
+      read.workerExited();
+      read.published();
+      assertFalse(operations.pending());
+      assertEquals(4, announced[0]);
+    });
+  }
+
+  @Test
+  void disposedSaveRemainsPendingUntilWorkerAndDeliveryBothFinish() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site original");
+    var site = DemoSite.openLocal(root);
+    var registry = new SessionOperations();
+    var panel = new EditorPanel[1];
+    var opened = new CountDownLatch(1);
+    var dispatchEntered = new CountDownLatch(1);
+    var releaseWorker = new CountDownLatch(1);
+    var delivery = new AtomicReference<Runnable>();
+    SwingUtilities.invokeAndWait(() -> {
+      org.assemblyengine.studio.theme.StudioTheme.install(
+          org.assemblyengine.studio.theme.Theme.DARK);
+      panel[0] = new EditorPanel(site, ignored -> {}, ignored -> null, registry);
+      panel[0].onStateChanged(() -> {
+        if (!panel[0].isBusy() && panel[0].currentFile() != null) opened.countDown();
+      });
+      panel[0].open(Path.of("site.ae"));
+    });
+    assertTrue(opened.await(5, TimeUnit.SECONDS));
+    awaitIdle(registry);
+    SwingUtilities.invokeAndWait(() -> {
+      find(panel[0], RSyntaxTextArea.class).setText("edited");
+      panel[0].saveDeliveryForTest(callback -> {
+        delivery.set(callback);
+        dispatchEntered.countDown();
+        try {
+          releaseWorker.await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      });
+      panel[0].saveCurrent(ignored -> fail("Disposed save must not publish"));
+    });
+    assertTrue(dispatchEntered.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0].dispose();
+      assertTrue(registry.pending());
+    });
+    // Deliver while the worker remains blocked to prove both phases are required.
+    SwingUtilities.invokeAndWait(() -> {
+      delivery.get().run();
+      assertTrue(registry.pending());
+    });
+    releaseWorker.countDown();
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    var pending = new boolean[1];
+    do {
+      SwingUtilities.invokeAndWait(() -> pending[0] = registry.pending());
+      if (pending[0]) Thread.yield();
+    } while (pending[0] && System.nanoTime() < deadline);
+    assertFalse(pending[0]);
+    assertEquals("edited", Files.readString(root.resolve("site.ae")));
+  }
+
+  @Test
+  void disposalKeepsQueuedEditorReadsTrackedUntilTheyRunAndDeliver() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site");
+    Files.writeString(root.resolve("second.ae"), "second");
+    var site = DemoSite.openLocal(root);
+    var registry = new SessionOperations();
+    var panel = new EditorPanel[1];
+    var first = new CountDownLatch(1);
+    var second = new CountDownLatch(1);
+    var releaseFirst = new CountDownLatch(1);
+    var releaseSecond = new CountDownLatch(1);
+    var callbacks = new java.util.concurrent.LinkedBlockingQueue<Runnable>();
+    var count = new java.util.concurrent.atomic.AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      org.assemblyengine.studio.theme.StudioTheme.install(
+          org.assemblyengine.studio.theme.Theme.DARK);
+      panel[0] = new EditorPanel(site, ignored -> {}, ignored -> null, registry);
+      panel[0].diagnosticDeliveryForTest(callback -> {
+        int number = count.incrementAndGet();
+        callbacks.add(callback);
+        (number == 1 ? first : second).countDown();
+        try {
+          (number == 1 ? releaseFirst : releaseSecond).await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      });
+      panel[0].openDiagnostic(
+          new DiagnosticLocation(Path.of("site.ae"), 1, 1, 0), ignored -> fail("disposed"));
+      panel[0].openDiagnostic(
+          new DiagnosticLocation(Path.of("second.ae"), 1, 1, 0), ignored -> fail("disposed"));
+    });
+    assertTrue(first.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      panel[0].dispose();
+      assertTrue(registry.pending());
+    });
+    SwingUtilities.invokeAndWait(callbacks.take());
+    releaseFirst.countDown();
+    assertTrue(second.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(registry.pending());
+    });
+    SwingUtilities.invokeAndWait(callbacks.take());
+    SwingUtilities.invokeAndWait(() -> assertTrue(registry.pending()));
+    releaseSecond.countDown();
+    awaitIdle(registry);
+    assertEquals(2, count.get());
+  }
+
+  @Test
+  void disposalAbandonsDeferredWorkspacePublicationDuringSave() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site original");
+    var site = DemoSite.openLocal(root);
+    var registry = new SessionOperations();
+    var mutationRuns = new MutationRuns();
+    var view = new WorkspaceView[1];
+    var editor = new EditorPanel[1];
+    var opened = new CountDownLatch(1);
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var callback = new AtomicReference<Runnable>();
+    var cancellations = new java.util.concurrent.atomic.AtomicInteger();
+    var publications = new java.util.concurrent.atomic.AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      org.assemblyengine.studio.theme.StudioTheme.install(
+          org.assemblyengine.studio.theme.Theme.DARK);
+      view[0] =
+          new WorkspaceView(
+              site,
+              ignored -> {},
+              ignored -> {},
+              () -> {},
+              null,
+              mutationRuns,
+              new LocalCommandRuns(mutationRuns.ownership()),
+              registry);
+      editor[0] = find(view[0], EditorPanel.class);
+      view[0].onStateChanged(() -> {
+        if (!editor[0].isBusy() && editor[0].currentFile() != null) opened.countDown();
+      });
+      if (!editor[0].isBusy() && editor[0].currentFile() != null) opened.countDown();
+    });
+    assertTrue(opened.await(5, TimeUnit.SECONDS));
+    awaitIdle(registry);
+    SwingUtilities.invokeAndWait(() -> {
+      find(editor[0], RSyntaxTextArea.class).setText("new contents");
+      view[0].closeDecisionForTest(() -> 0);
+      editor[0].saveDeliveryForTest(delivery -> {
+        callback.set(delivery);
+        entered.countDown();
+        try {
+          release.await();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+      });
+      var opening = registry.begin();
+      opening.workerExited();
+      view[0].requestClose(
+          () -> {
+            publications.incrementAndGet();
+            opening.published();
+          },
+          () -> {
+            cancellations.incrementAndGet();
+            opening.published();
+          });
+    });
+    assertTrue(entered.await(5, TimeUnit.SECONDS));
+    SwingUtilities.invokeAndWait(() -> {
+      view[0].dispose();
+      assertEquals(1, cancellations.get());
+      assertEquals(0, publications.get());
+      assertTrue(registry.pending());
+      callback.get().run();
+      assertEquals(1, cancellations.get());
+      assertTrue(registry.pending());
+    });
+    release.countDown();
+    awaitIdle(registry);
+    assertEquals(0, publications.get());
+  }
+
+  @Test
+  void quitAfterSaveWaitsForItsOwnTokenBeforeFinalValidation() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site original");
+    var site = DemoSite.openLocal(root);
+    var registry = new SessionOperations();
+    var mutationRuns = new MutationRuns();
+    var view = new WorkspaceView[1];
+    var editor = new EditorPanel[1];
+    var opened = new CountDownLatch(1);
+    var finished = new CountDownLatch(1);
+    var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+    var committed = new java.util.concurrent.atomic.AtomicBoolean();
+    SwingUtilities.invokeAndWait(() -> {
+      org.assemblyengine.studio.theme.StudioTheme.install(
+          org.assemblyengine.studio.theme.Theme.DARK);
+      view[0] =
+          new WorkspaceView(
+              site,
+              ignored -> {},
+              ignored -> {},
+              () -> {},
+              null,
+              mutationRuns,
+              new LocalCommandRuns(mutationRuns.ownership()),
+              registry);
+      editor[0] = find(view[0], EditorPanel.class);
+      view[0].onStateChanged(() -> {
+        if (!editor[0].isBusy() && editor[0].currentFile() != null) opened.countDown();
+      });
+      if (!editor[0].isBusy() && editor[0].currentFile() != null) opened.countDown();
+    });
+    assertTrue(opened.await(5, TimeUnit.SECONDS));
+    awaitIdle(registry);
+    SwingUtilities.invokeAndWait(() -> {
+      find(editor[0], RSyntaxTextArea.class).setText("new contents");
+      view[0].closeDecisionForTest(() -> 0);
+      var quit = new org.assemblyengine.studio.lifecycle.QuitCoordinator();
+      quit.register(done ->
+          done.accept(
+              new org.assemblyengine.studio.lifecycle.QuitCoordinator.PreparedClose(
+                  () -> !registry.pending(), () -> {})));
+      quit.register(done -> view[0].prepareQuit(done, () -> committed.set(true)));
+      quit.requestQuit(
+          finished::countDown,
+          () -> {
+            cancelled.set(true);
+            finished.countDown();
+          });
+    });
+    assertTrue(finished.await(5, TimeUnit.SECONDS));
+    assertFalse(cancelled.get());
+    assertTrue(committed.get());
+    assertEquals("new contents", Files.readString(root.resolve("site.ae")));
+    SwingUtilities.invokeAndWait(view[0]::dispose);
+  }
+
+  @Test
+  void abandonedOpenAndDelayedPublicationRequireBothEnds() throws Exception {
+    var registry = new SessionOperations();
+    var token = new SessionOperations.Token[1];
+    SwingUtilities.invokeAndWait(() -> {
+      token[0] = registry.begin();
+      token[0].published();
+      assertTrue(registry.pending());
+      token[0].workerExited();
+      assertFalse(registry.pending());
+      token[0].workerExited();
+      token[0].published();
+      assertFalse(registry.pending());
+      token[0] = registry.begin();
+      token[0].workerExited();
+      assertTrue(registry.pending());
+      token[0].published();
+      assertFalse(registry.pending());
+    });
+  }
+
+  @Test
+  void aListenerHearsWhenFileOperationsFirstReserveAndFinallyReleaseAdmission() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var registry = new SessionOperations();
+      var heard = new ArrayList<Boolean>();
+      var stop = registry.onAvailabilityChanged(() -> heard.add(registry.pending()));
+      var first = registry.begin();
+      var second = registry.begin();
+      first.published();
+      first.workerExited();
+      assertEquals(List.of(true), heard, "one operation is still pending");
+      second.workerExited();
+      assertEquals(List.of(true), heard, "its result is not published yet");
+      second.published();
+      assertEquals(List.of(true, false), heard);
+      stop.run();
+      registry.beginRead().abandonRead();
+      assertEquals(List.of(true, false), heard, "a stopped listener hears nothing");
+    });
+  }
+
+  private static void awaitIdle(SessionOperations registry) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    var pending = new boolean[1];
+    do {
+      SwingUtilities.invokeAndWait(() -> pending[0] = registry.pending());
+      if (pending[0]) Thread.yield();
+    } while (pending[0] && System.nanoTime() < deadline);
+    assertFalse(pending[0]);
+  }
+
+  private static <T extends Component> T find(Component component, Class<T> type) {
+    if (type.isInstance(component)) return type.cast(component);
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = find(child, type);
+        if (found != null) return found;
+      }
+    return null;
+  }
+}

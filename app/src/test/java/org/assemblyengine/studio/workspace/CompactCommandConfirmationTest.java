@@ -1,0 +1,489 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.image.BufferedImage;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.time.Instant;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JTextArea;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.CommandReport;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.PlanEvents;
+import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
+import org.assemblyengine.studio.cli.RenderBatch;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class CompactCommandConfirmationTest {
+  private static final Path FIXTURE = Path.of("src/test/resources/contracts/command-live");
+  private static final String SNAPSHOT =
+      "10bcb49543e5848a6de4dacc6c52726c33b0da16d19b366f7d5c5054e6af7595";
+  private static final String REGISTRY =
+      "48098cc59c49d36195f4988719fa7fb487378eb5559c9213c2b2874927a255de";
+  private static final String PLAN = "p-1ff8f4e3e445f169";
+  @TempDir Path temporary;
+
+  private CommandDefaults defaults() throws Exception {
+    Path site = Files.createDirectories(temporary.resolve("Gate 4 world")).toRealPath();
+    try (var paths = Files.walk(FIXTURE.resolve(".ae"))) {
+      for (Path source : paths.toList()) {
+        Path target = site.resolve(".ae").resolve(FIXTURE.resolve(".ae").relativize(source));
+        if (Files.isDirectory(source)) Files.createDirectories(target);
+        else {
+          Files.copy(source, target);
+          Files.setLastModifiedTime(target, FileTime.from(Instant.parse("2026-11-17T10:00:00Z")));
+        }
+      }
+    }
+    Files.createDirectories(site.resolve(".ae/registry"));
+    Files.copy(
+        site.resolve(".ae/plans/" + PLAN + "/registry.json"),
+        site.resolve(".ae/registry/" + REGISTRY + ".json"));
+    Files.setLastModifiedTime(
+        site.resolve(".ae/registry/" + REGISTRY + ".json"),
+        FileTime.from(Instant.parse("2026-11-17T10:00:00Z")));
+    Path renders =
+        Path.of("src/test/resources/contracts/render-live").resolve(PLAN).resolve("renders");
+    try (var files = Files.walk(renders)) {
+      for (var file : files.toList()) {
+        Path target =
+            site.resolve(".ae/plans")
+                .resolve(PLAN)
+                .resolve("renders")
+                .resolve(renders.relativize(file));
+        if (Files.isDirectory(file)) Files.createDirectories(target);
+        else Files.copy(file, target);
+      }
+    }
+    Path receipts = Files.createDirectories(site.resolve("receipts/r-000000000001"));
+    for (var filename : List.of("receipt.json", "request.json"))
+      Files.copy(
+          Path.of("src/test/resources/contracts/receipt/live-gate4").resolve(filename),
+          receipts.resolve(filename));
+    Files.writeString(
+        site.resolve("site.ae"),
+        "site gate4 {\n  dimension = \"minecraft:overworld\"\n  bounds = {\n"
+            + "    min = [768, -64, 768]\n    max = [831, 319, 831]\n  }\n}\n");
+    // Studio's configuration folder, where a site that remembers no servers file looks. A servers
+    // file in the site is never read.
+    Files.writeString(
+        temporary.resolve("servers.json"),
+        "{\"sandbox\":{\"key\":\"local-test-credential\",\"port\":25565,\"sandbox\":true,\"sites\":[\""
+            + site
+            + "\"]}}");
+    var preferences = new StudioPreferences(temporary.resolve("preferences.properties"));
+    AssetArchiveStore.forSite(preferences, site, site.getFileName().toString())
+        .save(temporary.resolve("Minecraft assets.zip"));
+    return CommandDefaults.load(site, preferences, null, PLAN, null, null);
+  }
+
+  private WorkspaceEngine engines() {
+    return WorkspaceEngine.fixed(new Engine(temporary.resolve("Assembly Engine runtime/ae")));
+  }
+
+  @Test
+  void populatedFormsUseTheirContentSizeAndFriendlyClosedIdentitiesInEveryTheme() throws Exception {
+    var defaults = defaults();
+    assertEquals(List.of("iso", "top"), defaults.views().get(PLAN));
+    assertTrue(defaults.labels().get(SNAPSHOT).contains("Whole site"));
+    assertTrue(defaults.labels().get(SNAPSHOT).contains("17 Nov 2026"));
+    assertTrue(defaults.labels().get(REGISTRY).endsWith(" · 48098cc5"));
+    assertTrue(defaults.labels().get(PLAN).endsWith("Apply recorded"));
+    assertEquals(List.of("r-000000000001"), defaults.receipts());
+    assertTrue(defaults.labels().get("r-000000000001").endsWith(" · r-1"));
+    assertNotEquals(
+        CommandDefaults.shortId("r-000000000001"), CommandDefaults.shortId("r-000000000002"));
+    assertTrue(defaults.labels().values().stream().anyMatch(label -> label.contains("Tile")));
+    for (var theme : Theme.values()) {
+      var render = new AtomicReference<RenderAllPanel>();
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(theme);
+        var plan = prepared(new PlanGenerationPanel(defaults.site(), () -> {}), defaults);
+        @SuppressWarnings("unchecked")
+        var picker = (JComboBox<String>) named(plan, "planGenerationSnapshotPicker");
+        assertFalse(picker.isEditable());
+        assertEquals(SNAPSHOT, picker.getSelectedItem());
+        assertEquals(SNAPSHOT, picker.getToolTipText());
+        var rendered =
+            (JLabel)
+                picker
+                    .getRenderer()
+                    .getListCellRendererComponent(
+                        new JList<String>(), (String) picker.getSelectedItem(), -1, false, false);
+        assertTrue(rendered.getText().contains("Whole site"));
+        assertFalse(rendered.getText().contains(SNAPSHOT));
+        assertTrue(area(plan, "planGenerationPreview").getText().contains(SNAPSHOT));
+        assertTrue(area(plan, "planGenerationArguments").getText().contains("Environment:"));
+        assertFalse(visible(named(plan, "planGenerationArguments"), plan));
+        assertFalse(visible(named(plan, "planGenerationResult"), plan));
+        assertTrue(plan.getPreferredSize().height < 520);
+        screenshot(plan, "plan", theme);
+        plan.close();
+        var dry = prepared(new ApplyDryRunPanel(defaults.site(), null, () -> {}), defaults);
+        screenshot(dry, "dry-run", theme);
+        dry.close();
+        var check = prepared(new CheckEvidencePanel(defaults.site(), () -> {}), defaults);
+        assertEquals("r-000000000001", field(check, "checkEvidenceReceipt").getText());
+        assertTrue(((JButton) named(check, "checkEvidenceRun")).isEnabled());
+        screenshot(check, "check", theme);
+        check.close();
+        var note = prepared(new ReceiptNotePanel(defaults.site(), () -> {}), defaults);
+        assertEquals(System.getProperty("user.name", ""), field(note, "receiptNoteBy").getText());
+        assertTrue(((JComboBox<?>) named(note, "receiptNoteByPicker")).isEditable());
+        assertFalse(((JButton) named(note, "receiptNoteRun")).isEnabled());
+        screenshot(note, "note", theme);
+        var inspected = (JList<?>) named(note, "receiptNoteAvailableRenders");
+        assertEquals(2, inspected.getModel().getSize());
+        assertTrue(inspected.isSelectionEmpty());
+        field(note, "receiptNoteBy").setText("inspector");
+        inspected.setSelectionInterval(0, 1);
+        assertTrue(((JButton) named(note, "receiptNoteRun")).isEnabled());
+        screenshot(note, "note-ready", theme);
+        note.close();
+        var fetch =
+            prepared(
+                new FetchWorldPanel(
+                    defaults.site(),
+                    null,
+                    () -> {},
+                    frozen -> {
+                      throw new AssertionError("A screenshot must not fetch");
+                    }),
+                defaults);
+        screenshot(fetch, "fetch", theme);
+        fetch.close();
+        for (var mode : List.of(MutationReview.Mode.APPLY, MutationReview.Mode.ROLLBACK)) {
+          var mutation =
+              new MutationPanel(
+                  defaults.site(),
+                  null,
+                  new MutationRuns(),
+                  mode,
+                  engines(),
+                  MutationReview::capture);
+          mutation.refreshDefaults(defaults);
+          assertFalse(((JComboBox<?>) named(mutation, "mutationArtifactPicker")).isEditable());
+          assertEquals(
+              mode == MutationReview.Mode.APPLY ? PLAN : "r-000000000001",
+              field(mutation, "mutationArtifact").getText());
+          assertFalse(visible(named(mutation, "mutationHistory"), mutation));
+          assertFalse(visible(named(mutation, "mutationArguments"), mutation));
+          screenshot(mutation, mode == MutationReview.Mode.APPLY ? "apply" : "rollback", theme);
+          mutation.close();
+        }
+        render.set(prepared(new RenderAllPanel(defaults.site(), () -> {}), defaults));
+      });
+      await(() -> ((JButton) named(render.get(), "renderAllRun")).isEnabled());
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(render.get().getPreferredSize().height < 650);
+        screenshot(render.get(), "render", theme);
+        field(render.get(), "renderAllAssets").setText("");
+        assertFalse(((JButton) named(render.get(), "renderAllRun")).isEnabled());
+        screenshot(render.get(), "render-missing-archive", theme);
+        render.get().close();
+      });
+    }
+  }
+
+  @Test
+  void compactCommandKeepsWhitespaceAndApostrophesInsideOneArgument() {
+    var invocation =
+        new Invocation(
+            Path.of("/Engine tools/ae"),
+            Path.of("/Site folder"),
+            List.of(
+                "--json",
+                "render",
+                PLAN,
+                "--assets",
+                "/Game assets/a'b.zip",
+                "--view",
+                "iso",
+                "--image",
+                "change"));
+    assertEquals(
+        "'/Engine tools/ae' --json render "
+            + PLAN
+            + " --assets '/Game assets/a'\\''b.zip' --view iso --image change",
+        CommandConfirmation.commands(List.of(invocation)));
+    assertEquals("/Game assets/a'b.zip", invocation.arguments().get(4));
+  }
+
+  @Test
+  void planResultKeepsExactArgumentsAndOffersTheCreatedPlanOnlyAfterSuccess() throws Exception {
+    var defaults = defaults();
+    var parsed =
+        PlanEvents.parse(Files.readString(FIXTURE.resolve("plan.jsonl")), 0, SNAPSHOT, REGISTRY);
+    var finished = assertInstanceOf(PlanEvents.Finished.class, parsed);
+    var captured = new AtomicReference<Invocation>();
+    var callback = new AtomicReference<LocalCommandRuns.Entry>();
+    var owner = new LocalCommandRuns();
+    var panel = new AtomicReference<PlanGenerationPanel>();
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      panel.set(
+          prepared(
+              new PlanGenerationPanel(
+                  defaults.site(),
+                  () ->
+                      new PlanGenerationPanel.Run() {
+                        public CommandReport run(Invocation invocation) {
+                          captured.set(invocation);
+                          return new CommandReport(
+                              "Plan created.",
+                              "recorded stdout",
+                              "",
+                              ProcessLifecycleFixtures.exited(),
+                              new CommandReport.Plan(finished));
+                        }
+
+                        public void cancel() {}
+                      },
+                  () -> {}),
+              defaults));
+      panel.get().attachOwner(owner);
+      panel.get().bindResultAction(callback::set);
+      assertFalse(named(panel.get(), "planGenerationResultAction").isVisible());
+      ((JButton) named(panel.get(), "planGenerationRun")).doClick();
+    });
+    await(() -> callback.get() != null);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(
+          List.of("--json", "plan", "--snapshot", SNAPSHOT, "--registry", REGISTRY),
+          captured.get().arguments());
+      assertEquals(
+          engines().current().orElseThrow().environment(), captured.get().engine().environment());
+      assertEquals(
+          PLAN,
+          ((PlanEvents.Finished)
+                  ((CommandReport.Plan) callback.get().report().observation()).result())
+              .planId());
+      assertFalse(visible(named(panel.get(), "planGenerationHistory"), panel.get()));
+      assertFalse(visible(named(panel.get(), "planGenerationResult"), panel.get()));
+      panel.get().close();
+      var reopened = prepared(new PlanGenerationPanel(defaults.site(), () -> {}), defaults);
+      reopened.attachOwner(owner);
+      assertFalse(visible(named(reopened, "planGenerationSummary"), reopened));
+      assertFalse(visible(named(reopened, "planGenerationHistory"), reopened));
+      ((AbstractButton) named(reopened, "planGenerationEarlierRuns")).doClick();
+      assertTrue(visible(named(reopened, "planGenerationSummary"), reopened));
+      assertTrue(visible(named(reopened, "planGenerationHistory"), reopened));
+      reopened.close();
+    });
+  }
+
+  /// Findings on a created plan are warnings: the form closes and the new plan is selected. A
+  /// refused plan keeps the form open with its findings.
+  @Test
+  void createPlanClosesOnACreatedPlanWithWarningsAndStaysOpenWhenRefused() throws Exception {
+    var defaults = defaults();
+    var warning =
+        new org.assemblyengine.studio.contracts.EngineFinding(
+            "AE5007",
+            "sets_no_cells",
+            "pad wrote nothing: sets_no_cells.",
+            "pad.ae",
+            1L,
+            11L,
+            "pad",
+            null);
+    for (PlanEvents.Result result :
+        List.<PlanEvents.Result>of(
+            new PlanEvents.Finished(PLAN, ".ae/plans/" + PLAN, List.of(warning)),
+            new PlanEvents.Refused(List.of(warning), false))) {
+      boolean created = result instanceof PlanEvents.Finished;
+      var callback = new AtomicReference<LocalCommandRuns.Entry>();
+      var closed = new AtomicBoolean();
+      var panel = new AtomicReference<PlanGenerationPanel>();
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.install(Theme.DARK);
+        panel.set(
+            prepared(
+                new PlanGenerationPanel(
+                    defaults.site(),
+                    () ->
+                        new PlanGenerationPanel.Run() {
+                          public CommandReport run(Invocation invocation) {
+                            return new CommandReport(
+                                created ? "Plan created." : "Plan refused.",
+                                "recorded stdout",
+                                "",
+                                ProcessLifecycleFixtures.exited(),
+                                new CommandReport.Plan(result));
+                          }
+
+                          public void cancel() {}
+                        },
+                    () -> closed.set(true)),
+                defaults));
+        panel.get().attachOwner(new LocalCommandRuns());
+        panel.get().bindResultAction(callback::set);
+        ((JButton) named(panel.get(), "planGenerationRun")).doClick();
+      });
+      if (created) {
+        await(() -> callback.get() != null);
+        assertTrue(closed.get(), "a created plan closes the form");
+        assertEquals(
+            PLAN,
+            ((PlanEvents.Finished)
+                    ((CommandReport.Plan) callback.get().report().observation()).result())
+                .planId());
+      } else {
+        var summary = (JTextArea) named(panel.get(), "planGenerationSummary");
+        await(() -> summary.isVisible() && summary.getText().startsWith("No plan created."));
+        assertFalse(closed.get(), "a refused plan keeps the form open");
+        assertNull(callback.get());
+        SwingUtilities.invokeAndWait(panel.get()::close);
+      }
+    }
+  }
+
+  @Test
+  void renderResultCountsOnlyCreatedRendersAndBindsShowRenders() throws Exception {
+    var defaults = defaults();
+    var callback = new AtomicReference<LocalCommandRuns.Entry>();
+    var panel = new AtomicReference<RenderAllPanel>();
+    SwingUtilities.invokeAndWait(() -> {
+      panel.set(
+          prepared(
+              new RenderAllPanel(
+                  defaults.site(),
+                  () -> {},
+                  org.assemblyengine.studio.artifacts.PlanInspection::inspect,
+                  frozen ->
+                      new LocalCommandRuns.BatchRun() {
+                        public List<Invocation> invocations() {
+                          return frozen;
+                        }
+
+                        public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
+                          return new RenderBatch.Result(
+                              frozen.stream()
+                                  .map(invocation ->
+                                      new RenderBatch.Child(
+                                          invocation,
+                                          RenderBatch.Status.RENDERED,
+                                          new CommandReport(
+                                              "Rendered.",
+                                              "",
+                                              "",
+                                              ProcessLifecycleFixtures.exited())))
+                                  .toList(),
+                              false,
+                              false);
+                        }
+
+                        public void cancel() {}
+                      }),
+              defaults));
+      panel.get().bindResultAction(callback::set);
+    });
+    await(() -> ((JButton) named(panel.get(), "renderAllRun")).isEnabled());
+    SwingUtilities.invokeAndWait(() -> ((JButton) named(panel.get(), "renderAllRun")).doClick());
+    await(() -> callback.get() != null);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(callback.get().succeeded());
+      assertEquals(2, callback.get().invocations.size());
+      for (var invocation : callback.get().invocations)
+        assertEquals(PLAN, invocation.arguments().get(2));
+      panel.get().close();
+    });
+  }
+
+  private <T extends LocalCommandPanel> T prepared(T panel, CommandDefaults defaults) {
+    return LocalCommandPanel.withDefaults(LocalCommandPanel.withEngine(panel, engines()), defaults);
+  }
+
+  private static void screenshot(JComponent panel, String state, Theme theme) {
+    try {
+      var size = panel.getPreferredSize();
+      assertEquals(StudioTheme.px("dialog-width-compact"), size.width);
+      assertTrue(size.height < 720, state + " should fit its content, not a fixed tall window");
+      panel.setSize(size);
+      layout(panel);
+      var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
+      var graphics = image.createGraphics();
+      panel.printAll(graphics);
+      graphics.dispose();
+      Path output = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+      Files.createDirectories(output);
+      ImageIO.write(
+          image,
+          "png",
+          output.resolve("command-compact-" + state + "-" + theme.id() + ".png").toFile());
+    } catch (java.io.IOException failure) {
+      throw new AssertionError(failure);
+    }
+  }
+
+  private static void layout(Component component) {
+    component.doLayout();
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) layout(child);
+  }
+
+  private static boolean visible(Component child, Component root) {
+    for (var current = child; current != root; current = current.getParent())
+      if (!current.isVisible()) return false;
+    return true;
+  }
+
+  private static JTextArea area(Container root, String name) {
+    return (JTextArea) named(root, name);
+  }
+
+  private static JTextField field(Container root, String name) {
+    return (JTextField) named(root, name);
+  }
+
+  private static Component named(Container root, String name) {
+    for (var child : root.getComponents()) {
+      if (name.equals(child.getName())) return child;
+      if (child instanceof Container nested) {
+        var found = named(nested, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  private static void await(java.util.function.BooleanSupplier condition) throws Exception {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    while (System.nanoTime() < deadline) {
+      var satisfied = new AtomicBoolean();
+      SwingUtilities.invokeAndWait(() -> satisfied.set(condition.getAsBoolean()));
+      if (satisfied.get()) return;
+      Thread.sleep(10);
+    }
+    fail("Timed out waiting for command result");
+  }
+}

@@ -1,0 +1,395 @@
+package org.assemblyengine.studio.extensions;
+
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.jar.Manifest;
+import java.util.zip.CRC32;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
+import org.assemblyengine.studio.api.StudioModule;
+import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
+import org.assemblyengine.studio.json.Json;
+
+/// Reads the Engine's lock and nested Studio declaration without loading Engine or authoring code.
+/// All filesystem and ZIP work belongs to the session's background thread.
+final class LockedModules {
+  private static final int MAX_LOCK = 1 << 20;
+  private static final int MAX_JAR = 128 << 20;
+  private static final int MAX_CONTENT = 64 << 20;
+  private static final String STUDIO_ENTRY = "META-INF/assembly/studio.jar";
+  private static final String SUPPORTED_API = StudioModule.API_VERSION;
+  // 1.7.0 only adds services with defaults, so a module built against 1.6.0 runs unchanged.
+  // Earlier versions changed what the host promised and are still refused.
+  private static final List<String> LOADABLE_APIS = List.of("1.6.0", SUPPORTED_API);
+  private static final String ID = "[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*";
+  private static final String JAVA_NAME = "[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*";
+  private static final String LEVEL =
+      "(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})";
+
+  private LockedModules() {}
+
+  record Module(
+      String name,
+      String fingerprint,
+      String entry,
+      String nestedDigest,
+      Path cachedJar,
+      Map<String, byte[]> entries) {
+    Module {
+      entries = Map.copyOf(entries);
+    }
+  }
+
+  record Snapshot(Optional<String> lockFingerprint, List<Module> modules, List<Notice> notices) {
+    Snapshot {
+      modules = List.copyOf(modules);
+      notices = List.copyOf(notices);
+    }
+  }
+
+  static Snapshot read(Path site, Path cache) throws IOException {
+    Path lock = site.resolve("ae.lock");
+    if (!Files.exists(lock, LinkOption.NOFOLLOW_LINKS)) {
+      return new Snapshot(Optional.empty(), List.of(), List.of());
+    }
+    byte[] lockBytes = bytes(lock, MAX_LOCK);
+    Map<String, Object> object = object(Json.parse(utf8(lockBytes)), "ae.lock");
+    exact(object, Set.of("components", "libraries"), Set.of("components", "libraries"), "ae.lock");
+    Map<String, Object> components = pins(object.get("components"));
+    pins(object.get("libraries"));
+    List<Module> modules = new ArrayList<>();
+    List<Notice> notices = new ArrayList<>();
+    for (var pin : components.entrySet()) {
+      String name = pin.getKey();
+      String fingerprint = (String) pin.getValue();
+      try {
+        Path component = site.resolve(".ae/components/" + fingerprint.substring(7) + ".jar");
+        byte[] jar = bytes(component, MAX_JAR);
+        String actual = "sha256:" + digest(jar);
+        if (!fingerprint.equals(actual)) {
+          throw new IOException(
+              "Component fingerprint does not match ae.lock."
+                  + "\nExpected fingerprint: "
+                  + fingerprint
+                  + "\nFile fingerprint: "
+                  + actual);
+        }
+        Map<String, byte[]> entries = archive(jar, false);
+        byte[] descriptor = entries.get("component.json");
+        if (descriptor == null || descriptor.length > MAX_LOCK) {
+          throw new IOException("Missing or oversized component.json");
+        }
+        Map<String, Object> metadata = metadata(Json.parse(utf8(descriptor)));
+        if (!name.equals(metadata.get("id")))
+          throw new IOException("Component id does not match ae.lock");
+        if (!metadata.containsKey("studio")) continue;
+        Map<String, Object> studio = object(metadata.get("studio"), "studio");
+        if (!LOADABLE_APIS.contains(studio.get("api"))) {
+          notices.add(
+              new Notice(
+                  "This version of "
+                      + name
+                      + " doesn’t work with Studio. Install a compatible version before reopening the site.",
+                  "Extension Studio API: "
+                      + studio.get("api")
+                      + "\nStudio supports: "
+                      + String.join(", ", LOADABLE_APIS)));
+          continue;
+        }
+        byte[] nested = entries.get(STUDIO_ENTRY);
+        if (nested == null)
+          throw new IOException("Declared Studio part is missing " + STUDIO_ENTRY);
+        String nestedDigest = digest(nested);
+        Map<String, byte[]> studioEntries = archive(nested, true);
+        String entry = (String) studio.get("entry");
+        if (!studioEntries.containsKey(entry.replace('.', '/') + ".class")) {
+          throw new IOException("Studio entry class is absent from its nested jar");
+        }
+        Path cached = extract(cache, nestedDigest, nested);
+        modules.add(new Module(name, fingerprint, entry, nestedDigest, cached, studioEntries));
+      } catch (IOException | IllegalArgumentException failure) {
+        notices.add(
+            new Notice("Studio couldn’t load " + name + ".", ExtensionCalls.details(failure)));
+      }
+    }
+    return new Snapshot(Optional.of(digest(lockBytes)), modules, notices);
+  }
+
+  static Optional<String> lockFingerprint(Path site) throws IOException {
+    Path lock = site.resolve("ae.lock");
+    return Files.exists(lock, LinkOption.NOFOLLOW_LINKS)
+        ? Optional.of(digest(bytes(lock, MAX_LOCK)))
+        : Optional.empty();
+  }
+
+  private static Path extract(Path cache, String digest, byte[] nested) throws IOException {
+    Files.createDirectories(cache);
+    Path target = cache.resolve(digest + ".jar");
+    if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+      if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+        throw new IOException("Studio cache entry is not a regular file");
+      }
+      if (digest.equals(digest(bytes(target, MAX_CONTENT)))) return target;
+    }
+    Path temporary = Files.createTempFile(cache, digest, ".tmp");
+    try {
+      Files.write(temporary, nested);
+      if (!digest.equals(digest(bytes(temporary, MAX_CONTENT)))) {
+        throw new IOException("Extracted Studio jar digest does not match");
+      }
+      Files.move(
+          temporary, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      if (!digest.equals(digest(bytes(target, MAX_CONTENT)))) {
+        throw new IOException("Cached Studio jar digest does not match");
+      }
+      return target;
+    } finally {
+      Files.deleteIfExists(temporary);
+    }
+  }
+
+  private static Map<String, byte[]> archive(byte[] bytes, boolean studio) throws IOException {
+    Map<String, byte[]> entries = unpack(bytes);
+    for (var entry : entries.entrySet()) {
+      String name = entry.getKey();
+      if (name.startsWith("META-INF/versions/"))
+        throw new IOException("Multi-release jars are unsupported");
+      if (studio && name.startsWith("org/assemblyengine/studio/api/") && name.endsWith(".class")) {
+        throw new IOException("Studio jar must not define Studio API classes");
+      }
+      if (name.equalsIgnoreCase("META-INF/MANIFEST.MF")) {
+        Manifest manifest = new Manifest(new ByteArrayInputStream(entry.getValue()));
+        if (manifest.getMainAttributes().getValue("Class-Path") != null) {
+          throw new IOException("Jar manifest Class-Path is forbidden");
+        }
+      }
+    }
+    return entries;
+  }
+
+  private static Map<String, byte[]> unpack(byte[] bytes) throws IOException {
+    // Follow the central directory so a truncated stream of local headers cannot lead ZIP readers
+    // to choose different Studio parts.
+    ByteBuffer zip = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
+    int end = -1;
+    for (int offset = bytes.length - 22; offset >= Math.max(0, bytes.length - 65_557); offset--) {
+      if (zip.getInt(offset) == 0x06054b50 && offset + 22 + u16(zip, offset + 20) == bytes.length) {
+        end = offset;
+        break;
+      }
+    }
+    if (end < 0
+        || u16(zip, end + 4) != 0
+        || u16(zip, end + 6) != 0
+        || u16(zip, end + 8) != u16(zip, end + 10)) throw new IOException("Invalid jar directory");
+    long centralOffset = u32(zip, end + 16);
+    if (centralOffset + u32(zip, end + 12) != end)
+      throw new IOException("Invalid jar directory bounds");
+    int position = (int) centralOffset;
+    Map<String, byte[]> entries = new HashMap<>();
+    Set<String> classes = new HashSet<>();
+    long total = 0;
+    byte[] extra = new byte[1];
+    for (int index = 0; index < u16(zip, end + 10); index++) {
+      if (position < 0 || (long) position + 46 > end || zip.getInt(position) != 0x02014b50) {
+        throw new IOException("Invalid jar central header");
+      }
+      int nameLength = u16(zip, position + 28);
+      long next =
+          (long) position + 46 + nameLength + u16(zip, position + 30) + u16(zip, position + 32);
+      long length = u32(zip, position + 24);
+      long compressed = u32(zip, position + 20);
+      int method = u16(zip, position + 10);
+      long local = u32(zip, position + 42);
+      total += length;
+      if (next > end
+          || total > MAX_CONTENT
+          || (u16(zip, position + 8) & 1) != 0
+          || (method != 0 && method != 8)
+          || local + 30 > centralOffset
+          || zip.getInt((int) local) != 0x04034b50)
+        throw new IOException("Invalid or oversized jar entry");
+      int localOffset = (int) local;
+      int localNameLength = u16(zip, localOffset + 26);
+      long data = local + 30 + localNameLength + u16(zip, localOffset + 28);
+      if (data + compressed > centralOffset
+          || localNameLength != nameLength
+          || !Arrays.equals(
+              bytes,
+              position + 46,
+              position + 46 + nameLength,
+              bytes,
+              localOffset + 30,
+              localOffset + 30 + localNameLength)) {
+        throw new IOException("Jar local and central entries disagree");
+      }
+      String name = utf8(Arrays.copyOfRange(bytes, position + 46, position + 46 + nameLength));
+      if (entries.containsKey(name)) throw new IOException("Duplicate jar entry " + name);
+      if (name.endsWith(".class")
+          && !name.startsWith("META-INF/")
+          && !classes.add(name.substring(0, name.length() - 6).replace('/', '.'))) {
+        throw new IOException("Duplicate jar class " + name);
+      }
+      byte[] content;
+      if (method == 0) {
+        if (compressed != length) throw new IOException("Invalid stored jar entry");
+        content = Arrays.copyOfRange(bytes, (int) data, (int) (data + length));
+      } else {
+        content = new byte[(int) length];
+        Inflater inflater = new Inflater(true);
+        try {
+          inflater.setInput(bytes, (int) data, (int) compressed);
+          int written = 0;
+          while (written < content.length && !inflater.finished()) {
+            int count = inflater.inflate(content, written, content.length - written);
+            if (count == 0) throw new IOException("Incomplete deflated jar entry");
+            written += count;
+          }
+          if (inflater.inflate(extra) != 0
+              || written != content.length
+              || !inflater.finished()
+              || inflater.getRemaining() != 0) {
+            throw new IOException("Invalid deflated jar entry length");
+          }
+        } catch (DataFormatException failure) {
+          throw new IOException("Invalid deflated jar entry", failure);
+        } finally {
+          inflater.end();
+        }
+      }
+      CRC32 crc = new CRC32();
+      crc.update(content);
+      if (crc.getValue() != u32(zip, position + 16))
+        throw new IOException("Jar entry CRC does not match");
+      entries.put(name, content);
+      position = (int) next;
+    }
+    if (position != end || entries.isEmpty())
+      throw new IOException("Invalid or empty jar directory");
+    return entries;
+  }
+
+  private static int u16(ByteBuffer bytes, int offset) {
+    return Short.toUnsignedInt(bytes.getShort(offset));
+  }
+
+  private static long u32(ByteBuffer bytes, int offset) {
+    return Integer.toUnsignedLong(bytes.getInt(offset));
+  }
+
+  private static Map<String, Object> metadata(Object value) throws IOException {
+    Map<String, Object> metadata = object(value, "component.json");
+    exact(
+        metadata,
+        Set.of("id", "api", "requires", "exports", "entry", "authoring", "studio"),
+        Set.of("id", "api", "requires", "exports", "entry"),
+        "component.json");
+    matching(metadata.get("id"), ID, "component id");
+    matching(metadata.get("api"), LEVEL, "Engine API level");
+    matching(metadata.get("entry"), JAVA_NAME, "Engine entry");
+    names(metadata.get("requires"), ID, "requires");
+    names(metadata.get("exports"), JAVA_NAME, "exports");
+    if (metadata.containsKey("authoring")) {
+      Map<String, Object> authoring = object(metadata.get("authoring"), "authoring");
+      exact(
+          authoring,
+          Set.of("api", "entry", "exports"),
+          Set.of("api", "entry", "exports"),
+          "authoring");
+      matching(authoring.get("api"), LEVEL, "authoring API level");
+      matching(authoring.get("entry"), JAVA_NAME, "authoring entry");
+      names(authoring.get("exports"), JAVA_NAME, "authoring exports");
+    }
+    if (metadata.containsKey("studio")) {
+      Map<String, Object> studio = object(metadata.get("studio"), "studio");
+      exact(studio, Set.of("api", "entry"), Set.of("api", "entry"), "studio");
+      matching(studio.get("api"), LEVEL, "Studio API level");
+      matching(studio.get("entry"), JAVA_NAME, "Studio entry");
+    }
+    return metadata;
+  }
+
+  private static Map<String, Object> pins(Object value) throws IOException {
+    Map<String, Object> pins = object(value, "lock pins");
+    for (var pin : pins.entrySet()) {
+      matching(pin.getKey(), ID, "locked id");
+      matching(pin.getValue(), "sha256:[0-9a-f]{64}", "locked fingerprint");
+    }
+    return pins;
+  }
+
+  private static void names(Object value, String pattern, String label) throws IOException {
+    if (!(value instanceof List<?> names)) throw new IOException("Invalid " + label);
+    Set<String> unique = new HashSet<>();
+    for (Object name : names) {
+      String text = matching(name, pattern, label);
+      if (!unique.add(text)) throw new IOException("Duplicate " + label);
+    }
+  }
+
+  private static String matching(Object value, String pattern, String label) throws IOException {
+    if (!(value instanceof String text) || !text.matches(pattern))
+      throw new IOException("Invalid " + label);
+    return text;
+  }
+
+  private static void exact(
+      Map<String, Object> value, Set<String> allowed, Set<String> required, String label)
+      throws IOException {
+    if (!allowed.containsAll(value.keySet()) || !value.keySet().containsAll(required)) {
+      throw new IOException("Invalid members in " + label);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Object> object(Object value, String label) throws IOException {
+    if (!(value instanceof Map<?, ?>)) throw new IOException("Invalid " + label);
+    return (Map<String, Object>) value;
+  }
+
+  private static byte[] bytes(Path path, int maximum) throws IOException {
+    if (!Files.isRegularFile(path) || Files.size(path) > maximum) {
+      throw new IOException("Missing, non-file or oversized " + path.getFileName());
+    }
+    try (var input = Files.newInputStream(path)) {
+      byte[] bytes = input.readNBytes(maximum + 1);
+      if (bytes.length > maximum) throw new IOException("Oversized " + path.getFileName());
+      return bytes;
+    }
+  }
+
+  private static String utf8(byte[] bytes) throws IOException {
+    try {
+      return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+    } catch (CharacterCodingException failure) {
+      throw new IOException("Malformed UTF-8", failure);
+    }
+  }
+
+  static String digest(byte[] bytes) {
+    try {
+      return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
+    } catch (NoSuchAlgorithmException unavailable) {
+      throw new AssertionError("JDK lacks SHA-256", unavailable);
+    }
+  }
+}

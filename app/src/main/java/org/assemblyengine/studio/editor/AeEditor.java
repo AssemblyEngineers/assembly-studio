@@ -1,0 +1,510 @@
+package org.assemblyengine.studio.editor;
+
+import java.awt.Font;
+import java.awt.Point;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.BiFunction;
+import java.util.function.IntFunction;
+import javax.swing.BorderFactory;
+import javax.swing.Icon;
+import javax.swing.JPopupMenu;
+import javax.swing.text.BadLocationException;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.fife.ui.autocomplete.AutoCompletion;
+import org.fife.ui.autocomplete.DescWindowVisibility;
+import org.fife.ui.rsyntaxtextarea.AbstractTokenMakerFactory;
+import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.fife.ui.rsyntaxtextarea.SyntaxScheme;
+import org.fife.ui.rsyntaxtextarea.Token;
+import org.fife.ui.rsyntaxtextarea.TokenMakerFactory;
+import org.fife.ui.rsyntaxtextarea.parser.AbstractParser;
+import org.fife.ui.rsyntaxtextarea.parser.DefaultParseResult;
+import org.fife.ui.rsyntaxtextarea.parser.DefaultParserNotice;
+import org.fife.ui.rsyntaxtextarea.parser.ParseResult;
+import org.fife.ui.rsyntaxtextarea.parser.ParserNotice;
+import org.fife.ui.rtextarea.RTextScrollPane;
+
+/// An `.ae` editor on one file.
+///
+/// It is an RSyntaxTextArea in the design system's colors and type, with squiggles, hover cards and
+/// completion all coming from the language server. The editor never decides what a name or a
+/// finding means: it paints what the server says, and repaints when the theme switches or
+/// [#refresh()] is called.
+public final class AeEditor {
+  private static final int TAB_SIZE = 2;
+  private static final int COMPLETION_DELAY_MILLIS = 250;
+
+  static {
+    // RSyntaxTextArea finds a token maker by its style name, so the `.ae` maker is registered
+    // once for every editor.
+    var factory = (AbstractTokenMakerFactory) TokenMakerFactory.getDefaultInstance();
+    factory.putMapping(AeTokenMaker.STYLE, AeTokenMaker.class.getName());
+  }
+
+  private final Path file;
+  private final LanguageServer lsp;
+  private final InlineSourceArea area;
+  private final RTextScrollPane scroll;
+  private final DocumentationHover documentation;
+  private final java.util.BitSet errorLines = new java.util.BitSet();
+  private final String diskText;
+  private final Runnable removeThemeListener;
+  private AutoCompletion completion;
+  private AeCompletionProvider completionProvider;
+  private ServerParser parser;
+
+  /// Opens an editor on a file.
+  ///
+  /// @param file the file the editor shows; diagnostics and completions are asked of the server by
+  ///   this path
+  /// @param diskText the initial document text
+  /// @param lsp the language server that supplies diagnostics and completions
+  public AeEditor(Path file, String diskText, LanguageServer lsp) {
+    this(file, diskText, lsp, true);
+  }
+
+  /// Uses the same editor, line numbers and history without a design language session.
+  public static AeEditor plainText(Path file, String diskText) {
+    return new AeEditor(file, diskText, null, false);
+  }
+
+  private AeEditor(Path file, String diskText, LanguageServer lsp, boolean designFile) {
+    this.file = file;
+    this.lsp = lsp;
+    this.diskText = diskText;
+
+    area = new InlineSourceArea(diskText);
+    area.getAccessibleContext()
+        .setAccessibleName((designFile ? "Design file " : "Text file ") + file);
+    configureArea(designFile);
+    scroll = new RTextScrollPane(area);
+    // Keep the gutter lane in place so a new finding cannot shift the source sideways.
+    scroll.setIconRowHeaderEnabled(designFile);
+    scroll.setBorder(BorderFactory.createEmptyBorder());
+    documentation =
+        designFile
+            ? new DocumentationHover(area, scroll.getViewport(), lsp::connectionGeneration)
+            : null;
+    if (designFile) installDesignTools();
+
+    area.addCaretListener(e -> updateCaretLineTint());
+    restyle();
+    // RSyntaxTextArea records its constructor's initial text as an undoable edit. Only later user
+    // edits belong in the user's undo history.
+    area.discardAllEdits();
+    removeThemeListener = StudioTheme.onSwitch(this::restyle);
+  }
+
+  public boolean isDesignFile() {
+    return documentation != null;
+  }
+
+  private void installDesignTools() {
+    installCompletion();
+    // The popup only measures its anchor on opening. Reopen without completing a single choice.
+    area.onGapChanged(() -> {
+      if (completion.isPopupVisible()) {
+        completion.hideChildWindows();
+        boolean insert = completion.getAutoCompleteSingleChoices();
+        completion.setAutoCompleteSingleChoices(false);
+        try {
+          completion.doCompletion();
+        } finally {
+          completion.setAutoCompleteSingleChoices(insert);
+        }
+      }
+    });
+  }
+
+  /// The scroll pane to put in a window; it holds the text area and the line number gutter.
+  public RTextScrollPane component() {
+    return scroll;
+  }
+
+  /// The text area, for callers that move the caret or read the selection.
+  public RSyntaxTextArea area() {
+    return area;
+  }
+
+  public Object linkedEdit(boolean redo) {
+    return area.linkedUndo().linkedEdit(redo);
+  }
+
+  /// Advances the text undo cursor after the workspace has already moved the files.
+  public void completeLinkedEdit(boolean redo) {
+    area.linkedUndo().complete(redo);
+  }
+
+  /// A workspace step changes its files itself; the editor stores only its chronological place.
+  public void appendHistoryStep(
+      Object step, String name, java.util.function.Consumer<Boolean> replay) {
+    area.linkedUndo().append(step, name, replay);
+  }
+
+  public void forgetHistoryStep(Object step) {
+    area.linkedUndo().forget(step);
+  }
+
+  public int typingAboveHistoryStep(Object step) {
+    return area.linkedUndo().typingAbove(step);
+  }
+
+  public void discardRedoAfterHistoryStep(Object step) {
+    area.linkedUndo().discardRedoAfter(step);
+  }
+
+  public String historyName(boolean redo) {
+    return area.linkedUndo().name(redo);
+  }
+
+  public void withoutHistory(Runnable write) {
+    area.linkedUndo().withoutRecording(write);
+  }
+
+  public void onTypingRecorded(Runnable callback) {
+    area.linkedUndo().typed = callback;
+  }
+
+  public Object historyBoundary() {
+    return area.linkedUndo().boundary();
+  }
+
+  public java.util.List<Object> coalesceHistoryAfter(Object boundary) {
+    return area.linkedUndo().coalesceAfter(boundary);
+  }
+
+  public void contextMenu(BiFunction<Integer, Point, JPopupMenu> build) {
+    area.contextMenu((offset, point) -> {
+      if (documentation != null) documentation.dismiss();
+      return build.apply(offset, point);
+    });
+  }
+
+  public void hoverRequests(IntFunction<CompletableFuture<Object>> request) {
+    documentation.requests(request);
+  }
+
+  public void showDocumentation(int offset) {
+    try {
+      var at = area.modelToView2D(offset);
+      if (at != null) documentation.ask(offset, new Point((int) at.getX(), (int) at.getMaxY()));
+    } catch (BadLocationException impossible) {
+      throw new IllegalStateException(impossible);
+    }
+  }
+
+  public void showDocumentation(Object reply, Point point) {
+    documentation.show(reply, point);
+  }
+
+  public static boolean hasDocumentation(Object reply) {
+    return DocumentationHover.text(reply) != null;
+  }
+
+  public boolean hasFindingAt(int line) {
+    return area.findingMarkAt(line) != null;
+  }
+
+  public void openFindingAt(int line) {
+    var mark = area.findingMarkAt(line);
+    if (mark != null) mark.open().run();
+  }
+
+  /// A finding title and its gutter mark share one navigation callback.
+  public record FindingMark(String title, String description, Icon icon, Runnable open) {}
+
+  /// Displays findings without adding text or opening a card.
+  public void findingMarks(Map<Integer, FindingMark> marks) {
+    area.findingMarks(Map.copyOf(marks));
+  }
+
+  public void showCard(int line, javax.swing.JComponent card, boolean focus) {
+    try {
+      area.showAfter(line, card);
+      if (focus) {
+        area.scrollRectToVisible(card.getBounds());
+        card.requestFocusInWindow();
+      }
+    } catch (BadLocationException e) {
+      throw new IllegalArgumentException("Invalid finding line", e);
+    }
+  }
+
+  public boolean cardOpen() {
+    return area.hasCard();
+  }
+
+  public void hideCard() {
+    area.removeCard();
+  }
+
+  public void closeCard() {
+    area.closeCard();
+  }
+
+  /// The file this editor shows.
+  public Path file() {
+    return file;
+  }
+
+  /// Whether the buffer differs from the text it opened with.
+  public boolean unsaved() {
+    return !area.getText().equals(diskText);
+  }
+
+  /// Refreshes engine findings without resetting the theme or replacing the document buffer.
+  public void refresh() {
+    if (isDesignFile()) {
+      highlightErrorLines();
+      area.forceReparsing(0);
+    }
+  }
+
+  public void dispose() {
+    removeThemeListener.run();
+    if (isDesignFile()) {
+      documentation.dismiss();
+      completion.uninstall();
+      area.removeParser(parser);
+    }
+  }
+
+  private void configureArea(boolean designFile) {
+    if (designFile) area.setSyntaxEditingStyle(AeTokenMaker.STYLE);
+    area.setCodeFoldingEnabled(false);
+    area.setWrapStyleWord(true);
+    area.setAntiAliasingEnabled(true);
+    area.setAutoIndentEnabled(designFile);
+    // The pairs that let a typed } find its { would also have the area paint the bracket beside the
+    // caret and its pair in colors no token names. It painted nothing before, as it had no pairs.
+    area.setBracketMatchingEnabled(false);
+    if (designFile) {
+      area.setTabSize(TAB_SIZE);
+      area.setTabsEmulated(true);
+      // A } is not added for the builder: one typed or pasted with the block would be a second.
+      area.setCloseCurlyBraces(false);
+      TypedIndent.install(area);
+      parser = new ServerParser();
+      area.addParser(parser);
+    }
+    area.setCaretPosition(0);
+  }
+
+  private void installCompletion() {
+    completionProvider = new AeCompletionProvider(lsp, file);
+    completion = new AutoCompletion(completionProvider);
+    completion.setDescWindowVisibility(DescWindowVisibility.ALWAYS);
+    completion.setAutoActivationEnabled(true);
+    completion.setAutoActivationDelay(COMPLETION_DELAY_MILLIS);
+    completion.setListCellRenderer(new AeCompletionProvider.Renderer());
+    completion.install(area);
+    area.addCaretListener(event -> completionProvider.invalidate());
+    area.getDocument()
+        .addDocumentListener(
+            new javax.swing.event.DocumentListener() {
+              public void insertUpdate(javax.swing.event.DocumentEvent event) {
+                completionProvider.invalidate();
+              }
+
+              public void removeUpdate(javax.swing.event.DocumentEvent event) {
+                completionProvider.invalidate();
+              }
+
+              public void changedUpdate(javax.swing.event.DocumentEvent event) {
+                completionProvider.invalidate();
+              }
+            });
+  }
+
+  public void setAutomaticCompletion(boolean enabled) {
+    completion.setAutoActivationEnabled(enabled);
+  }
+
+  AeCompletionProvider completionProviderForTest() {
+    return completionProvider;
+  }
+
+  public void showCompletions(LanguageServer.Completions result) {
+    completionProvider.supplied(result);
+    completion.doCompletion();
+  }
+
+  /// Applies the current theme's colors and the server's current diagnostics.
+  private void restyle() {
+    style(area);
+    refresh();
+    styleGutter();
+  }
+
+  private void highlightErrorLines() {
+    area.removeAllLineHighlights();
+    var gutter = scroll.getGutter();
+    gutter.removeAllTrackingIcons();
+    var marked = new java.util.BitSet();
+    errorLines.clear();
+    var elements = lsp.elements();
+    for (var diagnostic : lsp.diagnostics()) {
+      if (!org.assemblyengine.studio.lsp.SolveStanding.designError(diagnostic)
+          || !isInThisFile(diagnostic)) {
+        continue;
+      }
+
+      if (diagnostic.line() < 0 || diagnostic.line() >= area.getLineCount()) {
+        continue;
+      }
+      try {
+        area.addLineHighlight(diagnostic.line(), StudioTheme.color("danger-bg"));
+        errorLines.set(diagnostic.line());
+        int first = diagnostic.line(), last = first;
+        for (var element : elements) {
+          if (element.path().equals(diagnostic.file())
+              && element.first() <= first
+              && element.last() >= first) {
+            first = Math.max(0, element.first());
+            last = Math.min(area.getLineCount() - 1, element.last());
+            break;
+          }
+        }
+        marked.set(first, last + 1);
+      } catch (BadLocationException e) {
+        throw new IllegalStateException("diagnostic outside its file: " + diagnostic, e);
+      }
+    }
+    updateCaretLineTint();
+    var mark = new RangeMark(area.getLineHeight());
+    for (int line = marked.nextSetBit(0); line >= 0; line = marked.nextSetBit(line + 1)) {
+      try {
+        gutter.addLineTrackingIcon(line, mark);
+      } catch (BadLocationException e) {
+        throw new IllegalStateException(e);
+      }
+    }
+  }
+
+  private void updateCaretLineTint() {
+    // The diagnostic already tints its row, so the caret must not draw a second error tint.
+    area.setHighlightCurrentLine(!errorLines.get(area.getCaretLineNumber()));
+  }
+
+  record RangeMark(int height) implements Icon {
+    public int getIconHeight() {
+      return height;
+    }
+
+    public int getIconWidth() {
+      return StudioTheme.px("stroke-selection");
+    }
+
+    public void paintIcon(java.awt.Component component, java.awt.Graphics g, int x, int y) {
+      paintRows(g, x, y, height);
+    }
+
+    void paintRows(java.awt.Graphics g, int x, int y, int height) {
+      g.setColor(StudioTheme.color("danger-text"));
+      g.fillRect(x, y, getIconWidth(), height);
+    }
+  }
+
+  private void styleGutter() {
+    var gutter = scroll.getGutter();
+    gutter.setBackground(StudioTheme.color("surface-editor"));
+    gutter.setLineNumberColor(StudioTheme.color("text-muted"));
+    gutter.setLineNumberFont(StudioTheme.font("code"));
+    gutter.setBorderColor(StudioTheme.color("surface-editor"));
+    gutter.setCurrentLineNumberColor(StudioTheme.color("text-secondary"));
+  }
+
+  private boolean isInThisFile(Diagnostic diagnostic) {
+    return diagnostic.file().equals(file.toString());
+  }
+
+  /// Paints a text area in the design system's editor colors, type and syntax scheme.
+  ///
+  /// The diff view uses it too, so it reads like the editor.
+  public static void style(RSyntaxTextArea area) {
+    var font = StudioTheme.font("code");
+    area.setFont(font);
+    area.setBackground(StudioTheme.color("surface-editor"));
+    area.setForeground(StudioTheme.color("text-primary"));
+    area.setCaretColor(StudioTheme.color("text-primary"));
+    area.setCurrentLineHighlightColor(StudioTheme.color("surface-panel"));
+    area.setSelectionColor(StudioTheme.color("surface-selected-focus"));
+    area.setMarginLineEnabled(false);
+    area.setBorder(
+        BorderFactory.createEmptyBorder(
+            StudioTheme.px("space-8"),
+            StudioTheme.px("space-4"),
+            StudioTheme.px("space-8"),
+            StudioTheme.px("space-4")));
+    area.setSyntaxScheme(syntaxScheme(font));
+  }
+
+  private static SyntaxScheme syntaxScheme(Font font) {
+    var scheme = new SyntaxScheme(font);
+    colorToken(scheme, Token.IDENTIFIER, "text-primary", Font.PLAIN, font);
+    // A bare word is a choice or an element name: the color of a name, without its weight.
+    colorToken(scheme, AeTokenMaker.WORD, "syn-name", Font.PLAIN, font);
+    colorToken(scheme, Token.WHITESPACE, "text-primary", Font.PLAIN, font);
+    colorToken(scheme, Token.RESERVED_WORD, "syn-keyword", Font.PLAIN, font);
+    colorToken(scheme, Token.FUNCTION, "syn-name", Font.BOLD, font);
+    colorToken(scheme, Token.VARIABLE, "syn-member", Font.PLAIN, font);
+    colorToken(scheme, Token.LITERAL_STRING_DOUBLE_QUOTE, "syn-string", Font.PLAIN, font);
+    colorToken(scheme, Token.LITERAL_NUMBER_DECIMAL_INT, "syn-number", Font.PLAIN, font);
+    colorToken(scheme, Token.COMMENT_EOL, "syn-comment", Font.ITALIC, font);
+    colorToken(scheme, Token.SEPARATOR, "syn-punct", Font.PLAIN, font);
+    return scheme;
+  }
+
+  private static void colorToken(
+      SyntaxScheme scheme, int tokenType, String colorToken, int fontStyle, Font font) {
+    var style = scheme.getStyle(tokenType);
+    style.foreground = StudioTheme.color(colorToken);
+    style.background = null;
+    style.font = font.deriveFont(fontStyle);
+  }
+
+  /// Hands RSyntaxTextArea the server's diagnostics for this file, with a hover card for each.
+  private final class ServerParser extends AbstractParser {
+    @Override
+    public ParseResult parse(RSyntaxDocument doc, String style) {
+      var result = new DefaultParseResult(this);
+      var root = doc.getDefaultRootElement();
+
+      for (var diagnostic : lsp.diagnostics()) {
+        // The server can report a line the editor's text has not caught up to yet.
+        if (!isInThisFile(diagnostic)
+            || org.assemblyengine.studio.lsp.SolveStanding.of(diagnostic).needed()
+            || diagnostic.line() < 0
+            || diagnostic.line() >= root.getElementCount()) {
+          continue;
+        }
+
+        int lineStart = root.getElement(diagnostic.line()).getStartOffset();
+        int lineEnd = Math.min(doc.getLength(), root.getElement(diagnostic.line()).getEndOffset());
+        int start = Math.max(0, Math.min(diagnostic.start(), lineEnd - lineStart));
+        int end = Math.max(start, Math.min(diagnostic.end(), lineEnd - lineStart));
+        result.addNotice(notice(diagnostic, lineStart, start, end));
+      }
+      return result;
+    }
+
+    private ParserNotice notice(Diagnostic diagnostic, int lineStart, int start, int end) {
+      var notice =
+          new DefaultParserNotice(
+              this,
+              HoverCard.headline(diagnostic),
+              diagnostic.line(),
+              lineStart + start,
+              end - start);
+      notice.setLevel(diagnostic.error() ? ParserNotice.Level.ERROR : ParserNotice.Level.WARNING);
+      notice.setColor(StudioTheme.color(diagnostic.error() ? "danger-text" : "warning-text"));
+      notice.setToolTipText(HoverCard.html(diagnostic, lsp.catalog(diagnostic.code()), file));
+      return notice;
+    }
+  }
+}

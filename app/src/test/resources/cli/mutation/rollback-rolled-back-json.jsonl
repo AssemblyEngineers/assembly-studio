@@ -1,0 +1,2 @@
+{"command":"rollback","event":"started","receipt_id":"r-000000000001","server":"sandbox"}
+{"cells":256,"event":"finished","path":"receipts/r-000000000002","receipt_id":"r-000000000002","rolls_back":"r-000000000001"}

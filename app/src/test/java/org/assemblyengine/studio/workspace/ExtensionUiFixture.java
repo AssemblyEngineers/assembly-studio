@@ -1,0 +1,190 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.Callable;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import javax.swing.JTabbedPane;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.extensions.ModuleContext;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+
+final class ExtensionUiFixture {
+  record Open(DemoSite site, WorkspaceView view) {}
+
+  private ExtensionUiFixture() {}
+
+  static Open open(Path temporary, Theme theme) throws Exception {
+    return open(temporary, theme, null);
+  }
+
+  static Open open(Path temporary, Theme theme, Path earthworksComponent) throws Exception {
+    return open(temporary, theme, earthworksComponent, null);
+  }
+
+  static Open open(Path temporary, Theme theme, Path earthworksComponent, Path engine)
+      throws Exception {
+    Path source = Path.of(System.getProperty("studio.root"), "fixtures/test-extension/site");
+    Path site = temporary.resolve("site");
+    try (var files = Files.walk(source)) {
+      for (Path file : files.toList()) {
+        Path destination = site.resolve(source.relativize(file));
+        if (Files.isDirectory(file)) Files.createDirectories(destination);
+        else Files.copy(file, destination);
+      }
+    }
+    if (earthworksComponent != null) {
+      byte[] component = Files.readAllBytes(earthworksComponent);
+      String digest =
+          java.util.HexFormat.of()
+              .formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(component));
+      Files.write(site.resolve(".ae/components/" + digest + ".jar"), component);
+      var lock = Json.object(Json.read(site.resolve("ae.lock")));
+      Json.object(lock.get("components")).put("earthworks", "sha256:" + digest);
+      Files.writeString(site.resolve("ae.lock"), Json.encode(lock));
+      Files.createDirectories(temporary.resolve("state/extension-consent"));
+      Files.writeString(
+          temporary.resolve("state/extension-consent/" + digest + ".decision"), "allowed\n");
+    }
+    Path state = temporary.resolve("state");
+    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
+    if (engine != null) preferences.setEnginePath(engine);
+    String fingerprint =
+        (String)
+            Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"))
+                .get("fixture.test");
+    Files.createDirectories(state.resolve("extension-consent"));
+    Files.writeString(
+        state.resolve("extension-consent/" + fingerprint.substring(7) + ".decision"), "allowed\n");
+    DemoSite model = DemoSite.openLocal(site);
+    preferences.setSiteTrust(model.root(), engine != null);
+    WorkspaceView view =
+        edt(() -> {
+          StudioTheme.install(theme);
+          return new WorkspaceView(model, path -> {}, StudioTheme::switchTo, () -> {}, preferences);
+        });
+    edt(view::extensionSession).ready().get(10, TimeUnit.SECONDS);
+    return new Open(model, view);
+  }
+
+  static ModuleContext extra(Open open, String componentId) {
+    return extra(open, componentId, open.view().extensionPresentation());
+  }
+
+  static ModuleContext extra(Open open, String componentId, ExtensionPresentation presentation) {
+    var owner = open.view();
+    var navigation = owner.extensionSession().loadedModules().getFirst().context();
+    var jobs =
+        new ExtensionJobs(
+            componentId,
+            open.site().lsp(),
+            owner.editorPanel(),
+            owner.runLog(),
+            owner.proposals().previews(),
+            owner::status,
+            problem -> {
+              if (problem != null) owner.status(problem.message());
+            },
+            owner.proposals()::offerJob,
+            owner::refreshExtensionAvailability);
+    var edits =
+        new ExtensionEdits(
+            componentId,
+            open.site().root(),
+            open.site().lsp(),
+            owner.editorPanel(),
+            owner.proposals(),
+            owner::applyDesignEdit,
+            tool -> owner.ownsActiveTool(componentId, tool),
+            problem -> owner.status(problem.message()));
+    var services =
+        new ModuleContext.Services(
+            componentId,
+            open.site().lsp(),
+            owner.editorPanel()::openDesignText,
+            jobs,
+            edits,
+            tool -> owner.registerAuthoringTool(componentId, tool),
+            owner.proposals()::registerCheckpointStore,
+            owner::appliedReceipt,
+            owner::openExtensionReceipt,
+            request ->
+                owner
+                    .view3dPane()
+                    .pickElement(
+                        request.prompt(),
+                        name ->
+                            ExtensionWorkspace.referenceByName(name, open.site().lsp())
+                                .map(request.accepts()::test)
+                                .orElse(false),
+                        name ->
+                            ExtensionWorkspace.referenceByName(name, open.site().lsp())
+                                .filter(request.accepts())
+                                .ifPresentOrElse(request.picked(), request.cancelled()),
+                        request.cancelled()),
+            tool ->
+                ExtensionWorkspace.shapeToolUnavailable(
+                    tool, navigation.selection(), open.site().lsp()),
+            tool -> {
+              if (ExtensionWorkspace.shapeToolUnavailable(
+                      tool, navigation.selection(), open.site().lsp())
+                  .isEmpty()) owner.startShapeTool(tool.member());
+            },
+            () -> {
+              try {
+                edits.close();
+              } finally {
+                jobs.close();
+              }
+            });
+    var context =
+        new ModuleContext(
+            open.site().root(),
+            navigation.selection(),
+            navigation.camera(),
+            services,
+            problem -> owner.status(problem.message()));
+    presentation.mount(componentId, context);
+    return context;
+  }
+
+  static Component named(Component component, String name) {
+    if (name.equals(component.getName())) return component;
+    if (component instanceof Container container) {
+      for (Component child : container.getComponents()) {
+        Component found = named(child, name);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  static RSyntaxTextArea currentEditor(EditorPanel editor) {
+    var tabs = ofType(editor, JTabbedPane.class);
+    return ofType(tabs.getSelectedComponent(), RSyntaxTextArea.class);
+  }
+
+  private static <T extends Component> T ofType(Component component, Class<T> type) {
+    if (type.isInstance(component)) return type.cast(component);
+    if (component instanceof Container container)
+      for (var child : container.getComponents()) {
+        var found = ofType(child, type);
+        if (found != null) return found;
+      }
+    return null;
+  }
+
+  static <T> T edt(Callable<T> call) throws Exception {
+    var task = new FutureTask<>(call);
+    SwingUtilities.invokeAndWait(task);
+    return task.get();
+  }
+}

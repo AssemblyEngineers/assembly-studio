@@ -1,0 +1,320 @@
+package org.assemblyengine.studio.workspace;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.ProposedEdits;
+import org.assemblyengine.studio.checkpoint.SiteFiles;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.extensions.ExtensionCalls;
+import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+
+/// One module's confined local edit requests. Disk snapshots are prepared away from Swing, then
+/// rechecked by the shared applier; review always owns a checkpoint before any document changes.
+final class ExtensionEdits implements ProposedEdits, AutoCloseable {
+  private final String componentId;
+  private final Path siteRoot;
+  private final LanguageServer lsp;
+  private final EditorPanel editor;
+  private final ProposalController proposals;
+  private final BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> applyDesignEdit;
+  private final Predicate<String> ownsActiveTool;
+  private final Consumer<Notice> notice;
+  private final ExecutorService worker =
+      Executors.newSingleThreadExecutor(
+          Thread.ofPlatform().daemon().name("studio-extension-edits").factory());
+  private boolean closed;
+  private boolean pending;
+  private EditorPanel.DrawingEdit joining;
+
+  /// The supplied tool predicate is bound to this exact component, not merely a tool name. It
+  /// proves session eligibility, while original text and versions separately establish freshness.
+  ExtensionEdits(
+      String componentId,
+      Path siteRoot,
+      LanguageServer lsp,
+      EditorPanel editor,
+      ProposalController proposals,
+      BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> applyDesignEdit,
+      Predicate<String> ownsActiveTool,
+      Consumer<Notice> notice) {
+    this.componentId = Objects.requireNonNull(componentId);
+    this.siteRoot = siteRoot.toAbsolutePath().normalize();
+    this.lsp = Objects.requireNonNull(lsp);
+    this.editor = Objects.requireNonNull(editor);
+    this.proposals = Objects.requireNonNull(proposals);
+    this.applyDesignEdit = Objects.requireNonNull(applyDesignEdit);
+    this.ownsActiveTool = Objects.requireNonNull(ownsActiveTool);
+    this.notice = Objects.requireNonNull(notice);
+  }
+
+  @Override
+  public void review(Proposal proposal) {
+    request(null, proposal);
+  }
+
+  @Override
+  public void oneUndoStep(String toolId, Proposal proposal) {
+    requireEdt();
+    if (toolId == null || toolId.isBlank())
+      throw new IllegalArgumentException("A tool id is required.");
+    request(toolId, proposal);
+  }
+
+  private void request(String toolId, Proposal proposal) {
+    requireEdt();
+    if (closed) throw new IllegalStateException("The extension's edits are closed.");
+    Objects.requireNonNull(proposal);
+    if (pending) {
+      notice.accept(new Notice("The extension is still preparing an edit.", null));
+      return;
+    }
+    if (toolId != null && !ownsActiveTool.test(toolId)) {
+      notice.accept(
+          new Notice(
+              "Only the active extension tool can make this edit.",
+              "Extension: " + componentId + "\nTool: " + toolId));
+      return;
+    }
+    if (toolId == null) {
+      var why = proposals.unavailableReason(ProposalController.SAVE_CHECKPOINT);
+      if (why != null) {
+        notice.accept(new Notice(why, null));
+        return;
+      }
+    }
+    var buffers = new LinkedHashMap<Path, EditorPanel.EditBuffer>();
+    var paths = new LinkedHashMap<String, Path>();
+    try {
+      for (var change : proposal.changes()) {
+        switch (change) {
+          case Replace replace -> capture(replace.file(), paths, buffers);
+          case Create create -> capture(create.file(), paths, buffers);
+          case Delete delete -> capture(delete.file(), paths, buffers);
+          case Rename rename -> {
+            capture(rename.from(), paths, buffers);
+            capture(rename.to(), paths, buffers);
+          }
+        }
+      }
+    } catch (RuntimeException invalid) {
+      refused("prepare", ExtensionCalls.details(invalid));
+      return;
+    }
+    pending = true;
+    var group = toolId == null ? null : editor.joinDrawing();
+    joining = group;
+    long connection = lsp.connectionGeneration();
+    worker.execute(() -> {
+      WorkspaceEdit edit = null;
+      String problem = null;
+      try {
+        edit = prepare(proposal, paths, buffers);
+      } catch (IOException | RuntimeException | LinkageError failed) {
+        problem = ExtensionCalls.details(failed);
+      }
+      var prepared = edit;
+      var failure = problem;
+      SwingUtilities.invokeLater(() -> {
+        if (closed) return;
+        if (failure != null) {
+          pending = false;
+          releaseDrawing();
+          refused("prepare", failure);
+          return;
+        }
+        boolean connectionChanged = connection != lsp.connectionGeneration();
+        if (connectionChanged
+            || (toolId != null && group == null && !ownsActiveTool.test(toolId))) {
+          pending = false;
+          releaseDrawing();
+          notice.accept(
+              new Notice(
+                  connectionChanged
+                      ? "The engine connection changed before Studio could apply the edit."
+                      : "The active tool changed before Studio could apply the edit.",
+                  null));
+          return;
+        }
+        Consumer<WorkspaceEditApplier.Outcome> done =
+            outcome -> {
+              if (closed) return;
+              pending = false;
+              releaseDrawing();
+              if (outcome instanceof WorkspaceEditApplier.Refused rejected)
+                refused("apply", rejected.message());
+            };
+        try {
+          if (toolId == null)
+            proposals.reviewExtension(
+                new org.assemblyengine.studio.proposal.Proposal.NamedSource(
+                    proposal.title(), JobPreviews.name(componentId)),
+                prepared,
+                () -> !closed,
+                done);
+          else if (group != null) group.apply(prepared, done);
+          else applyDesignEdit.accept(prepared, done);
+        } catch (RuntimeException | LinkageError failed) {
+          pending = false;
+          releaseDrawing();
+          refused("apply", ExtensionCalls.details(failed));
+        }
+      });
+    });
+  }
+
+  private void capture(
+      String value, Map<String, Path> paths, Map<Path, EditorPanel.EditBuffer> buffers) {
+    var path = relative(value);
+    paths.put(value, path);
+    if (!buffers.containsKey(path))
+      editor.editBuffer(path).ifPresent(buffer -> buffers.put(path, buffer));
+  }
+
+  private static Path relative(String value) {
+    if (value == null || value.isBlank() || value.indexOf('\\') >= 0)
+      throw new IllegalArgumentException("Every document path must be site-relative.");
+    var path = Path.of(value);
+    if (path.isAbsolute())
+      throw new IllegalArgumentException("Absolute document paths are refused.");
+    for (var part : value.split("/", -1))
+      if (part.isEmpty() || part.equals(".") || part.equals(".."))
+        throw new IllegalArgumentException(
+            "Document paths cannot contain empty, . or .. segments.");
+    return path;
+  }
+
+  private static final class FileState {
+    final String disk;
+    final String original;
+    final Long version;
+    String text;
+
+    FileState(String disk, EditorPanel.EditBuffer buffer) {
+      this.disk = disk;
+      this.original = buffer == null ? disk : buffer.text();
+      this.version = buffer == null ? null : buffer.version();
+      this.text = original;
+    }
+  }
+
+  private WorkspaceEdit prepare(
+      Proposal proposal, Map<String, Path> paths, Map<Path, EditorPanel.EditBuffer> buffers)
+      throws IOException {
+    var root = siteRoot.toRealPath();
+    var states = new LinkedHashMap<Path, FileState>();
+    for (var path : paths.values()) {
+      if (states.containsKey(path)) continue;
+      var target = root;
+      for (var part : path) {
+        target = target.resolve(part);
+        if (Files.isSymbolicLink(target))
+          throw new IOException("Symbolic links cannot be proposed documents: " + path);
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+            && !target.toRealPath().startsWith(root))
+          throw new IOException("The document is outside the site: " + path);
+      }
+      String disk = null;
+      if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS))
+          throw new IOException("The document is not a regular file: " + path);
+        disk = Files.readString(target);
+      }
+      states.put(path, new FileState(disk, buffers.get(path)));
+    }
+    for (var change : proposal.changes()) {
+      switch (change) {
+        case Replace replace -> {
+          var state = states.get(paths.get(replace.file()));
+          expected(replace.file(), state.text, replace.expectedText());
+          state.text = Objects.requireNonNull(replace.text(), "Replacement text is required.");
+        }
+        case Create create -> {
+          var state = states.get(paths.get(create.file()));
+          if (state.text != null) throw new IOException(create.file() + " already exists.");
+          state.text = Objects.requireNonNull(create.text(), "Created text is required.");
+        }
+        case Delete delete -> {
+          var state = states.get(paths.get(delete.file()));
+          expected(delete.file(), state.text, delete.expectedText());
+          state.text = null;
+        }
+        case Rename rename -> {
+          var source = states.get(paths.get(rename.from()));
+          var target = states.get(paths.get(rename.to()));
+          if (source.text == null) throw new IOException(rename.from() + " does not exist.");
+          if (target.text != null) {
+            if (!rename.ignoreIfExists()) throw new IOException(rename.to() + " already exists.");
+          } else {
+            target.text = source.text;
+            source.text = null;
+          }
+        }
+      }
+    }
+    var after = new LinkedHashMap<String, String>();
+    for (var entry : states.entrySet())
+      after.put(entry.getKey().toString().replace('\\', '/'), entry.getValue().text);
+    SiteFiles.requireCheckpointCoverage(root, after);
+    var changes = new ArrayList<WorkspaceEdit.Change>();
+    for (var entry : states.entrySet()) {
+      var state = entry.getValue();
+      if (!Objects.equals(state.original, state.text))
+        changes.add(
+            new WorkspaceEdit.LocalFile(
+                root.resolve(entry.getKey()).toUri().toString(),
+                state.version,
+                state.original,
+                state.disk,
+                state.text));
+    }
+    if (changes.isEmpty()) throw new IOException("The proposal has no document changes.");
+    return new WorkspaceEdit(changes);
+  }
+
+  private static void expected(String file, String text, String expected) throws IOException {
+    if (text == null || expected == null || !text.equals(expected))
+      throw new IOException(file + " no longer matches the proposal's original text.");
+  }
+
+  private void refused(String step, String details) {
+    notice.accept(
+        new Notice(
+            "Studio couldn’t " + step + " the edits from " + JobPreviews.name(componentId) + ".",
+            details));
+  }
+
+  private static void requireEdt() {
+    if (!SwingUtilities.isEventDispatchThread())
+      throw new IllegalStateException("Extension edits must be requested on the event thread.");
+  }
+
+  private void releaseDrawing() {
+    if (joining != null) {
+      joining.release();
+      joining = null;
+    }
+  }
+
+  @Override
+  public void close() {
+    requireEdt();
+    if (closed) return;
+    closed = true;
+    releaseDrawing();
+    worker.shutdownNow();
+  }
+}

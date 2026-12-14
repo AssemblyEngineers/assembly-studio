@@ -1,0 +1,254 @@
+package org.assemblyengine.studio.serve;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import java.util.function.ObjLongConsumer;
+import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.json.Json;
+
+/// The `ae/job/` namespace of `ae serve`: the solvers a site offers and the long work they do in
+/// the worker. A job's files go to a directory of its own under `.ae/jobs/`, and nothing changes in
+/// the site's data until the builder accepts the solved file.
+///
+/// Futures complete, and the progress listener runs, on the thread that reads the connection. They
+/// are not on the event dispatch thread, so a caller that touches Swing moves to it. [#result]
+/// waits for the job to end, so it can take as long as the job does, up to the connection's request
+/// timeout.
+public final class JobClient {
+  private static final ContractSchema JOBS = ContractSchema.named("serve-jobs");
+  private static final ContractSchema JOB = ContractSchema.named("serve-job");
+
+  private final ServeChannel channel;
+
+  public JobClient(ServeChannel channel) {
+    this.channel = channel;
+  }
+
+  /// A solver a component's authoring module registered.
+  ///
+  /// @param kinds the element kinds it works on
+  public record Solver(String component, String name, List<String> kinds) {
+    public Solver {
+      kinds = List.copyOf(kinds);
+    }
+  }
+
+  /// The result of `ae/job/start`.
+  ///
+  /// @param job the job's id, the lowercase SHA-256 digest the engine works out
+  /// @param directory the site-relative path of the job's directory, `.ae/jobs/<job>/`
+  public record Started(String job, String directory) {}
+
+  /// The `ae/job/progress` notification.
+  ///
+  /// @param done the work done so far
+  /// @param total the work in all, or empty when the job cannot tell
+  public record Progress(String job, long done, OptionalLong total) {
+    static Progress of(Object json) {
+      return new Progress(
+          Wire.string(json, "job"),
+          Wire.integer(json, "done"),
+          Wire.optionalInteger(json, "total"));
+    }
+  }
+
+  /// How a job ended.
+  public enum Outcome {
+    DONE,
+    STOPPED,
+    FAILED,
+    CANCELLED
+  }
+
+  /// Why a finished job has no edit to apply, though it ended `done`.
+  public enum Refusal {
+    SYNTAX,
+    LOCKED_LIBRARY,
+    UNKNOWN_ELEMENT,
+    CONTENT_MODIFIED,
+    STORE_MODIFIED
+  }
+
+  /// A place the solver stopped on.
+  ///
+  /// @param reason a text from the solver
+  /// @param box the cells it concerns
+  /// @param subject the design address supplied by the solver, if any
+  public record Stop(String reason, Span box, Optional<Jobs.Subject> subject) {
+    public Stop(String reason, Span box) {
+      this(reason, box, Optional.empty());
+    }
+
+    private static Stop of(Object value) {
+      var stop = Json.object(value);
+      return new Stop(Wire.string(stop, "reason"), Span.of(stop.get("box")), subjectOf(stop));
+    }
+
+    private static Optional<Jobs.Subject> subjectOf(Map<String, Object> stop) {
+      if (stop.get("subject") == null) return Optional.empty();
+      var subject = Wire.object(stop, "subject");
+      var row = Wire.optionalInteger(subject, "row");
+      return Optional.of(
+          new Jobs.Subject(
+              Wire.string(subject, "element"),
+              Wire.string(subject, "member"),
+              row.isPresent()
+                  ? OptionalInt.of(Math.toIntExact(row.getAsLong()))
+                  : OptionalInt.empty(),
+              Wire.optionalString(subject, "field")));
+    }
+  }
+
+  /// What the solver reports.
+  public record Report(String summary, List<Stop> stops) {
+    public Report {
+      stops = List.copyOf(stops);
+    }
+  }
+
+  /// The result of `ae/job/result`.
+  ///
+  /// @param files the site-relative paths of the files in the job's directory but `worker.log`, in
+  ///   code point order
+  /// @param edit the edit that accepts the result, present only for a `done` job the engine could
+  ///   build one for
+  /// @param refused why a `done` job has no edit, when it has none
+  public record Result(
+      String job,
+      Outcome outcome,
+      List<String> files,
+      Report report,
+      Optional<WorkspaceEdit> edit,
+      Optional<Refusal> refused) {
+    public Result {
+      files = List.copyOf(files);
+    }
+
+    static Result of(Object json) {
+      return of(json, false);
+    }
+
+    /// Reads a result as `ae solve` saves it, whose `refused` is the reason itself or null.
+    public static Result ofStandalone(Object json) {
+      return of(json, true);
+    }
+
+    private static Result of(Object json, boolean standalone) {
+      var object = Json.object(json);
+      var report = Wire.object(json, "report");
+      var stops = Wire.array(report, "stops").stream().map(Stop::of).toList();
+      return new Result(
+          Wire.string(json, "job"),
+          Outcome.valueOf(Wire.string(json, "outcome").toUpperCase(Locale.ROOT)),
+          Wire.strings(json, "files"),
+          new Report(Wire.string(report, "summary"), stops),
+          object.get("edit") == null
+              ? Optional.empty()
+              : Optional.of(WorkspaceEdit.of(object.get("edit"))),
+          object.get("refused") == null
+              ? Optional.empty()
+              : Optional.of(
+                  Refusal.valueOf(
+                      (standalone
+                              ? Wire.string(json, "refused")
+                              : Wire.string(Wire.object(json, "refused"), "reason"))
+                          .toUpperCase(Locale.ROOT))));
+    }
+  }
+
+  /// The solvers the site's components register, in code point order of component and name.
+  public CompletableFuture<List<Solver>> list() {
+    return Calls.request(
+        channel,
+        "ae/job/list",
+        null,
+        JOBS,
+        null,
+        json ->
+            Wire.array(json, "jobs").stream()
+                .map(solver ->
+                    new Solver(
+                        Wire.string(solver, "component"),
+                        Wire.string(solver, "name"),
+                        Wire.strings(solver, "kinds")))
+                .toList());
+  }
+
+  /// Starts a job. Starting one whose id names a job that runs returns that job and starts no
+  /// other.
+  public CompletableFuture<Started> start(String component, String solver, Target target) {
+    var params = new LinkedHashMap<String, Object>();
+    params.put("component", component);
+    params.put("solver", solver);
+    params.put("target", target.toJson());
+    return Calls.request(
+        channel,
+        "ae/job/start",
+        params,
+        JOB,
+        "started",
+        json -> new Started(Wire.string(json, "job"), Wire.string(json, "directory")));
+  }
+
+  public record Binding(String path, String element, java.util.Set<String> solvedMembers) {
+    public Binding {
+      solvedMembers = java.util.Set.copyOf(solvedMembers);
+    }
+  }
+
+  public record BoundStart(Started started, Binding binding) {}
+
+  /// Pin both requests to the same binding, so a result cannot authorize its own destination.
+  public CompletableFuture<BoundStart> startForReview(
+      String component, String solver, Target target) {
+    return new WorkspaceClient(channel)
+        .members(target.path(), target.start(), target.snapshot().orElse(null))
+        .thenCompose(members ->
+            start(component, solver, target.at(members.retained().snapshot()))
+                .thenApply(started ->
+                    new BoundStart(
+                        started,
+                        new Binding(
+                            target.path(), members.element().name(), members.solved().keySet()))));
+  }
+
+  /// The result of a job, once it has ended.
+  public CompletableFuture<Result> result(String job) {
+    return Calls.request(channel, "ae/job/result", Map.of("job", job), JOB, "result", Result::of);
+  }
+
+  /// Ends a running job as `cancelled` and removes its directory. A job that has ended is left as
+  /// it is.
+  public CompletableFuture<Void> cancel(String job) {
+    return Calls.requestNothing(channel, "ae/job/cancel", Map.of("job", job));
+  }
+
+  /// Ends a running job as `cancelled` and removes its directory whether or not it had ended, which
+  /// is what the client does after it has applied the result.
+  public CompletableFuture<Void> discard(String job) {
+    return Calls.requestNothing(channel, "ae/job/discard", Map.of("job", job));
+  }
+
+  /// Listens for `ae/job/progress`. The listener runs on the connection's reader thread. A
+  /// notification that breaks the schema goes to `malformed` and the listener stays.
+  public Runnable subscribeProgress(
+      Consumer<Progress> listener, Consumer<MalformedReply> malformed) {
+    return Calls.subscribe(
+        channel, "ae/job/progress", JOB, "progress", Progress::of, listener, malformed);
+  }
+
+  /// As [#subscribeProgress], also giving the generation of the connection the progress was read
+  /// from, since job ids are only unique within one connection.
+  public Runnable subscribeProgressWithGeneration(
+      ObjLongConsumer<Progress> listener, Consumer<MalformedReply> malformed) {
+    return Calls.subscribe(
+        channel, "ae/job/progress", JOB, "progress", Progress::of, listener, malformed);
+  }
+}

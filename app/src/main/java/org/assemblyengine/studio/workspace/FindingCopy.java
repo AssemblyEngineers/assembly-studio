@@ -1,0 +1,140 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.regex.Pattern;
+import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.SolveStanding;
+
+final class FindingCopy {
+  private static final String SYNTAX = "AE1001";
+  private static final Pattern UNEXPECTED_CHARACTER =
+      Pattern.compile("^`([^`]+)` cannot appear here");
+  private static final Pattern UNEXPECTED_NAMED =
+      Pattern.compile("^the character (U\\+[0-9A-F]+) cannot appear here");
+
+  private FindingCopy() {}
+
+  /// A title short enough for one line: the preview bar and the findings list name the problem here
+  /// and leave the engine's full explanation to Details. Where Studio has no title of its own, it
+  /// is the first clause of the engine's message.
+  static String headline(Finding f) {
+    String title = title(f);
+    if (!title.equals(f.message())) return title;
+    int end = title.length();
+    for (String stop : new String[] {". ", ".\n", ": ", "\n"}) {
+      int at = title.indexOf(stop);
+      if (at > 0) end = Math.min(end, at);
+    }
+    String clause = title.substring(0, end).replace("`", "");
+    return clause.endsWith(".") ? clause.substring(0, clause.length() - 1) : clause;
+  }
+
+  static String title(Finding f) {
+    var solve = solveStanding(f);
+    if (solve == SolveStanding.STALE) return "Changed since the last solve";
+    if (solve == SolveStanding.ABSENT) return "Needs solve";
+    if (solve == SolveStanding.DEPENDENCY) return "Waiting for another solve";
+    return switch (f.code()) {
+      case SYNTAX -> syntaxTitle(f);
+      case "AE2500" -> "This choice is not available";
+      case "AE3004" -> "Overlapping cells";
+      case "AE3005" ->
+          "invalid".equals(f.cause())
+              ? "Studio couldn't read the solve result"
+              : "Problem with the solve";
+      case "AE5007" ->
+          switch (f.cause()) {
+            case "sets_no_cells" -> "No cells to change";
+            case "nothing_written" -> "The cells are already in place";
+            case null, default -> "No cells written";
+          };
+      case "AE7001" ->
+          "no_cells".equals(f.cause()) ? "No cells to render" : "Studio couldn't render the plan";
+      default -> f.message();
+    };
+  }
+
+  /// Whether the finding says the source text itself cannot be read, so the only place to fix it is
+  /// the source and no setting is involved.
+  static boolean syntax(Finding finding) {
+    return SYNTAX.equals(finding.code());
+  }
+
+  /// Only the legacy unexpected-character copy needs an element name appended.
+  static boolean namesCharacter(Finding finding) {
+    return syntax(finding)
+        && "unexpected_character".equals(finding.cause())
+        && !statesExpectation(finding);
+  }
+
+  static boolean statesExpectation(Finding finding) {
+    return syntax(finding)
+        && finding.message() != null
+        && finding.message().startsWith("Expected ");
+  }
+
+  /// What the syntax error is, in the engine's own words: the first sentence of its message, with
+  /// the stray character named when the engine names one.
+  private static String syntaxTitle(Finding finding) {
+    if (statesExpectation(finding)) {
+      String message = finding.message();
+      int end = message.indexOf('\n');
+      return end < 0 ? message : message.substring(0, end);
+    }
+    var message = finding.message() == null ? "" : finding.message().strip();
+    var character = UNEXPECTED_CHARACTER.matcher(message);
+    if (character.find()) return "Unexpected " + character.group(1);
+    var named = UNEXPECTED_NAMED.matcher(message);
+    if (named.find()) return "Unexpected character " + named.group(1);
+    String first = firstSentence(message).replace("`", "");
+    // An engine that sends only its catalog message names the cause in code words.
+    if (first.isEmpty()
+        || first.equals(finding.cause())
+        || first.equals("The file cannot be read as the .ae language: " + finding.cause()))
+      return fallback(finding.cause());
+    return first;
+  }
+
+  private static String fallback(String cause) {
+    return switch (cause == null ? "" : cause) {
+      case "unexpected_character" -> "Unexpected character";
+      case "unexpected_end" -> "The file ends too soon";
+      case "integer_out_of_range" -> "Number is too large";
+      case "invalid_encoding" -> "File is not valid UTF-8";
+      default -> "Syntax error";
+    };
+  }
+
+  private static String firstSentence(String message) {
+    int line = message.indexOf('\n');
+    var first = line < 0 ? message : message.substring(0, line);
+    int stop = first.indexOf(". ");
+    if (stop >= 0) first = first.substring(0, stop);
+    first = first.strip();
+    return first.endsWith(".") ? first.substring(0, first.length() - 1) : first;
+  }
+
+  /// A title for a place that draws plain text: the catalog marks names such as `site.ae` with
+  /// backticks, which only code-aware places can show as code.
+  static String plain(String title) {
+    return title.replace("`", "");
+  }
+
+  /// The title drawn beside a finding's line in the editor, which is plain text: the catalog's
+  /// backticks around names such as `site.ae` showed there as they are.
+  static String inlineTitle(Finding finding, String fullTitle) {
+    return solveStanding(finding) == SolveStanding.STALE ? "Needs solve" : plain(fullTitle);
+  }
+
+  private static SolveStanding solveStanding(Finding finding) {
+    return finding.diagnostic() == null
+        ? SolveStanding.of(finding.code(), finding.cause())
+        : SolveStanding.of(finding.diagnostic());
+  }
+
+  static String details(Finding finding) {
+    var cause = finding.cause();
+    var raw =
+        finding.code().isBlank() ? finding.message() : finding.code() + "\n" + finding.message();
+    return cause == null || cause.isBlank() ? raw : raw + "\n" + cause;
+  }
+}

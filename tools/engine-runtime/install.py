@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Install the Engine revision Studio is pinned to where Studio looks for an engine.
+
+This is the everyday install behind `./gradlew installEngine`, not the strict candidate build:
+it uses any Java 25 JDK and the usual Gradle home, and checks no hashes. It builds the pinned
+revision exactly, from `git archive`, never the checkout's working tree.
+"""
+
+import argparse
+import fcntl
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import build
+
+
+class InstallError(Exception):
+    """A failure the user can act on, said in one line."""
+
+
+def pinned():
+    """The source pin moves independently of a platform-specific candidate build."""
+    revision = (build.HERE / "runtime-revision").read_text().strip()
+    if not re.fullmatch("[0-9a-f]{40}", revision):
+        raise InstallError("Expected a full Engine commit in runtime-revision.")
+    profile = json.loads((build.HERE / build.PINNED_PROFILE).read_text())
+    return revision, profile.get("modules", build.DEFAULT_MODULES)
+
+
+# Written into the stage last, just before the rename, so only a whole engine has it.
+MARKER = ".installed"
+
+
+def installed(folder, revision, modules):
+    """Whether folder holds a whole engine of revision, with its launcher, JDK and every jar.
+
+    It must also say which revision it is and which jars it has: this installer's marker, or the
+    `candidate.json` the candidate builder writes last, so a candidate of the same revision
+    counts as installed. A candidate that lists no module path is held to the module jars.
+    """
+    if not os.access(folder / "ae", os.X_OK) or not (folder / "jdk/bin/java").is_file():
+        return False
+    jars = _marked_jars(folder / MARKER, revision)
+    if jars is None:
+        jars = _candidate_jars(folder / "candidate.json", revision, modules)
+    if jars is None:
+        return False
+    jars = set(jars) | {module + ".jar" for module in modules}
+    return all((folder / "lib" / jar).is_file() for jar in jars)
+
+
+def _marked_jars(marker, revision):
+    try:
+        found = json.loads(marker.read_text())
+        if found["revision"] == revision and isinstance(found["jars"], list):
+            return [str(jar) for jar in found["jars"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def _candidate_jars(candidate, revision, modules):
+    try:
+        found = json.loads(candidate.read_text())
+        if found["source_revision"] != revision:
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    try:
+        return [Path(path).name for path in found["launch"]["module_path"]]
+    except (KeyError, TypeError):
+        return [module + ".jar" for module in modules]
+
+
+def java_feature(java):
+    """The JDK's feature release, such as "25", or None if java is not a JDK."""
+    if not (java / "bin/java").is_file() or not (java / "bin/javac").is_file():
+        return None
+    try:
+        for line in (java / "release").read_text().splitlines():
+            if line.startswith("JAVA_VERSION="):
+                return line.split("=", 1)[1].strip('"').split(".")[0]
+    except OSError:
+        return None
+    return None
+
+
+def git(repo, *args, **kwargs):
+    return subprocess.run(["git", "-C", str(repo), *args], **kwargs)
+
+
+def has_commit(repo, revision):
+    found = git(repo, "cat-file", "-e", revision + "^{commit}", capture_output=True)
+    return found.returncode == 0
+
+
+def export(repo, revision, source):
+    """Writes the files of revision, and nothing else from the checkout, into source."""
+    source.mkdir(parents=True)
+    archive = source.parent / "source.tar"
+    with archive.open("wb") as stream:
+        result = git(repo, "archive", "--format=tar", revision, stdout=stream,
+                     stderr=subprocess.PIPE)
+    # The system tar extracts it: Python 3.9, the macOS default, has no tarfile extraction filter.
+    if result.returncode != 0 or subprocess.run(
+            ["/usr/bin/tar", "-xf", str(archive), "-C", str(source)],
+            capture_output=True).returncode != 0:
+        raise InstallError(f"Could not export Engine {revision[:9]} from {repo}.")
+    archive.unlink()
+
+
+# Passed through so the build can download its dependencies behind a proxy.
+PROXY_VARIABLES = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy")
+
+
+def build_engine(source, java, modules, log):
+    """Builds the runtime jars in source/engine as the candidate builder does, but with the usual
+    Gradle home and no dependency verification."""
+    command, env = build.engine_build(source, java, modules, os.environ.get("GRADLE_USER_HOME"))
+    env.update({name: os.environ[name] for name in PROXY_VARIABLES if name in os.environ})
+    with log.open("wb") as stream:
+        result = subprocess.run(command, cwd=source / "engine", env=env, stdout=stream,
+                                stderr=subprocess.STDOUT)
+    return result.returncode == 0
+
+
+def install(runtimes, repo, java, work, revision, modules, build_engine=build_engine,
+            say=print):
+    """Installs revision into runtimes/revision and returns that folder.
+
+    Does nothing when the folder already holds an `ae` that runs. Otherwise the engine is built
+    in a new folder inside work and staged in a hidden folder beside the target, then renamed
+    into place, so a failure leaves nothing that discovery would take for an engine. One install
+    of a revision runs at a time: the others wait for it, then find it installed.
+    """
+    runtimes = Path(runtimes).absolute()
+    target = runtimes / revision
+    if installed(target, revision, modules):
+        say(f"Engine {revision[:9]} is installed at {target}.")
+        return target
+    if ":" in str(target):
+        raise InstallError(f"The runtimes folder must not contain ':': {runtimes}")
+    try:
+        runtimes.mkdir(parents=True, exist_ok=True)
+        lock = open(runtimes / (".install-" + revision + ".lock"), "w")
+    except OSError as failure:
+        raise InstallError(f"Could not write in the runtimes folder {runtimes}: "
+                           f"{failure.strerror or failure}.")
+    with lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            say(f"Waiting for another install of Engine {revision[:9]} to finish.")
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        if installed(target, revision, modules):
+            say(f"Engine {revision[:9]} is installed at {target}.")
+            return target
+        _install(runtimes, target, Path(repo).absolute(), java, Path(work).absolute(), revision,
+                 modules, build_engine, say)
+    return target
+
+
+def _install(runtimes, target, repo, java, work, revision, modules, build_engine, say):
+    if java is None or java_feature(Path(java)) != "25":
+        raise InstallError("No Java 25 JDK found. Install one, such as Temurin 25, and try again.")
+    java = Path(java).resolve()
+    top = (git(repo, "rev-parse", "--show-toplevel", capture_output=True, text=True)
+           if repo.is_dir() else None)
+    # A folder inside some other repository is not a checkout.
+    if top is None or top.returncode != 0 or Path(top.stdout.strip()).resolve() != repo.resolve():
+        raise InstallError(
+            f"No Engine checkout at {repo}. Clone assembly-engine there, or set "
+            "AE_ENGINE_CHECKOUT or -PengineCheckout to one.")
+    if not has_commit(repo, revision):
+        say(f"Fetching Engine {revision[:9]} into {repo}.")
+        git(repo, "fetch", "--quiet", "--all", capture_output=True)
+    if not has_commit(repo, revision):
+        raise InstallError(
+            f"Engine {revision[:9]} is not in {repo}, and fetching did not get it.")
+
+    # Each run has its own folder, so another run in the same checkout cannot remove its files.
+    # The lock means no earlier run of this revision is still using its folder.
+    try:
+        work.mkdir(parents=True, exist_ok=True)
+        for earlier in work.glob(revision[:9] + ".*"):
+            shutil.rmtree(earlier, ignore_errors=True)
+        work = Path(tempfile.mkdtemp(prefix=revision[:9] + ".", dir=work))
+    except OSError as failure:
+        raise InstallError(f"Could not write in the build folder {work}: "
+                           f"{failure.strerror or failure}.")
+    log = work / "build.log"
+    try:
+        _build_and_stage(runtimes, target, repo, java, work, log, revision, modules, build_engine,
+                         say)
+    except BaseException:
+        # Only the log is worth keeping from a failed run; the source and its build are large.
+        for path in work.iterdir():
+            if path != log:
+                shutil.rmtree(path) if path.is_dir() else path.unlink()
+        raise
+    shutil.rmtree(work)
+    say(f"Installed Engine {revision[:9]} at {target}.")
+
+
+def _build_and_stage(runtimes, target, repo, java, work, log, revision, modules, build_engine,
+                     say):
+    source = work / "source"
+    export(repo, revision, source)
+    say(f"Building Engine {revision[:9]}. This takes a few minutes; the log is {log}.")
+    if not build_engine(source, java, modules, log):
+        raise InstallError(f"The Engine build failed; see {log}.")
+    engine = source / "engine"
+    made = [engine / m / "build/libs" / (m + ".jar") for m in modules]
+    for path in made + [engine / "cli/build/library-jars"]:
+        if not path.exists():
+            raise InstallError(f"The Engine build did not make {path.name}; see {log}.")
+
+    # A run killed before its rename leaves its stage behind. The lock means no other run of this
+    # revision is staging now.
+    for stale in runtimes.glob("." + revision + ".*"):
+        shutil.rmtree(stale, ignore_errors=True)
+    stage = Path(tempfile.mkdtemp(prefix="." + revision + ".", dir=runtimes))
+    try:
+        try:
+            names = build.stage_runtime(stage, java, engine, modules)
+            (stage / MARKER).write_text(
+                json.dumps({"revision": revision, "jars": names}, indent=2) + "\n")
+        except shutil.Error as failure:
+            # copytree gathers every file it could not copy; the first says enough.
+            source_file, _, why = failure.args[0][0]
+            raise InstallError(f"Could not copy {source_file} into the engine folder: {why}")
+        except (OSError, ValueError) as failure:
+            # ValueError: two runtime jars with one name.
+            raise InstallError(f"Could not fill the engine folder {stage}: {failure}")
+        try:
+            os.rename(stage, target)
+        except OSError:
+            # Never removed here: it may be someone's own engine or files.
+            raise InstallError(
+                f"{target} is in the way and holds no whole engine of {revision[:9]}. "
+                "Remove it and try again.")
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runtimes", type=Path, required=True,
+                        help="Studio's runtimes folder; the engine goes in <revision>/")
+    parser.add_argument("--engine-repo", type=Path, required=True)
+    parser.add_argument("--java-home", default="", help="a Java 25 JDK; empty if none was found")
+    parser.add_argument("--work", type=Path, required=True,
+                        help="folder that holds one build folder per run, with its log")
+    args = parser.parse_args(argv)
+    revision, modules = pinned()
+    try:
+        install(args.runtimes, args.engine_repo, args.java_home or None, args.work, revision,
+                modules)
+    except InstallError as failure:
+        print(failure, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

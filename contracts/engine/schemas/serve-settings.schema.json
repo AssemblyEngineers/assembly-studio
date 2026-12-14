@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae serve settings result",
+  "description": "The result of ae/workspace/settings: each group of settings a used component registers, with its declaration and the site's block of it.",
+  "type": "object",
+  "required": ["compile", "snapshot", "versions", "stale", "groups"],
+  "additionalProperties": false,
+  "properties": {
+    "compile": {"type": "integer", "minimum": 1},
+    "snapshot": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "versions": {
+      "type": "object",
+      "additionalProperties": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}
+    },
+    "stale": {"type": "boolean"},
+    "groups": {"type": "array", "items": {"$ref": "#/$defs/group"}}
+  },
+  "$defs": {
+    "group": {
+      "type": "object",
+      "required": ["group", "component", "members", "block"],
+      "additionalProperties": false,
+      "properties": {
+        "group": {"$ref": "#/$defs/name"},
+        "component": {"type": "string", "minLength": 1},
+        "members": {"type": "array", "items": {"$ref": "#/$defs/member"}},
+        "groups": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/displayGroup"}},
+        "block": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "required": ["path", "range"],
+              "additionalProperties": false,
+              "properties": {"path": {"type": "string", "minLength": 1}, "range": {"$ref": "#/$defs/range"}}
+            }
+          ]
+        }
+      }
+    },
+    "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "label": {"type": "string", "minLength": 1, "maxLength": 80},
+    "description": {"type": "string", "minLength": 1, "maxLength": 240},
+    "exact": {"type": "string", "pattern": "^-?(0|[1-9][0-9]*)(/[1-9][0-9]*)?$"},
+    "displayGroup": {
+      "type": "object",
+      "required": ["id", "label"],
+      "additionalProperties": false,
+      "properties": {"id": {"$ref": "#/$defs/name"}, "label": {"$ref": "#/$defs/label"}}
+    },
+    "choices": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["word"],
+        "additionalProperties": false,
+        "anyOf": [{"required": ["label"]}, {"required": ["description"]}],
+        "properties": {
+          "word": {"$ref": "#/$defs/name"},
+          "label": {"$ref": "#/$defs/label"},
+          "description": {"$ref": "#/$defs/description"}
+        }
+      }
+    },
+    "type": {"enum": ["BOX", "INTEGER", "RESOURCE_ID", "ELEMENT", "DATA_FILE", "POSITIONS", "CHOICE", "RECORDS", "ELEMENTS", "NUMBER", "SLOT", "INTEGERS"]},
+    "words": {"oneOf": [{"type": "null"}, {"type": "array", "minItems": 1, "items": {"type": "string"}}]},
+    "position": {
+      "type": "object",
+      "required": ["line", "character"],
+      "additionalProperties": false,
+      "properties": {
+        "line": {"type": "integer", "minimum": 0},
+        "character": {"type": "integer", "minimum": 0}
+      }
+    },
+    "range": {
+      "type": "object",
+      "required": ["start", "end"],
+      "additionalProperties": false,
+      "properties": {
+        "start": {"$ref": "#/$defs/position"},
+        "end": {"$ref": "#/$defs/position"}
+      }
+    },
+    "point": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "integer"}},
+    "scalar": {"type": ["integer", "string"]},
+    "value": {
+      "anyOf": [
+        {"type": "integer"},
+        {"type": "string"},
+        {
+          "type": "object",
+          "required": ["min", "max"],
+          "additionalProperties": false,
+          "properties": {"min": {"$ref": "#/$defs/point"}, "max": {"$ref": "#/$defs/point"}}
+        },
+        {"type": "array", "items": {"$ref": "#/$defs/point"}},
+        {"type": "array", "items": {"type": "string"}},
+        {"type": "array", "items": {"type": "object", "additionalProperties": {"$ref": "#/$defs/scalar"}}},
+        {"$ref": "#/$defs/integers"}
+      ]
+    },
+    "integers": {"type": "array", "items": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807}},
+    "field": {
+      "type": "object",
+      "required": ["name", "type", "words"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "type": {"$ref": "#/$defs/type", "not": {"const": "INTEGERS"}},
+        "words": {"$ref": "#/$defs/words"}
+      }
+    },
+    "member": {
+      "type": "object",
+      "required": ["name", "type", "presence", "words", "fields", "value", "range"],
+      "dependentRequired": {
+        "effectiveValue": ["valueSource"],
+        "valueSource": ["effectiveValue"]
+      },
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/$defs/name"},
+        "type": {"$ref": "#/$defs/type"},
+        "presence": {"enum": ["required", "optional"]},
+        "words": {"$ref": "#/$defs/words"},
+        "fields": {"oneOf": [{"type": "null"}, {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/field"}}]},
+        "value": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/value"}]},
+        "range": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/range"}]},
+        "effectiveValue": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/value"}]},
+        "valueSource": {"enum": ["written", "default", "unset"]},
+        "label": {"$ref": "#/$defs/label"},
+        "description": {"$ref": "#/$defs/description"},
+        "unit": {"type": "string", "minLength": 1, "maxLength": 24},
+        "default": {"$ref": "#/$defs/scalar"},
+        "group": {"$ref": "#/$defs/name"},
+        "minimum": {"$ref": "#/$defs/scalar"},
+        "maximum": {"$ref": "#/$defs/scalar"},
+        "choices": {"$ref": "#/$defs/choices"}
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"value": {"type": "null"}}},
+          "then": {"properties": {"range": {"type": "null"}}},
+          "else": {"properties": {"range": {"$ref": "#/$defs/range"}}}
+        },
+        {
+          "if": {"required": ["valueSource"], "properties": {"valueSource": {"const": "written"}}},
+          "then": {"properties": {"value": {"$ref": "#/$defs/value"}, "effectiveValue": {"$ref": "#/$defs/value"}}},
+          "else": {"if": {"required": ["valueSource"]}, "then": {"properties": {"value": {"type": "null"}}}}
+        },
+        {
+          "if": {"required": ["valueSource"], "properties": {"valueSource": {"const": "default"}}},
+          "then": {"required": ["default"], "properties": {"effectiveValue": {"$ref": "#/$defs/scalar"}}}
+        },
+        {
+          "if": {"required": ["valueSource"], "properties": {"valueSource": {"const": "unset"}}},
+          "then": {"not": {"required": ["default"]}, "properties": {"effectiveValue": {"type": "null"}}}
+        },
+        {
+          "if": {"required": ["default"]},
+          "then": {"properties": {"presence": {"const": "optional"}, "type": {"enum": ["INTEGER", "NUMBER", "CHOICE"]}}}
+        },
+        {
+          "if": {"anyOf": [{"required": ["minimum"]}, {"required": ["maximum"]}, {"required": ["unit"]}]},
+          "then": {"properties": {"type": {"enum": ["INTEGER", "NUMBER", "INTEGERS"]}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "INTEGERS"}}},
+          "then": {
+            "properties": {
+              "value": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/integers"}]},
+              "effectiveValue": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/integers"}]},
+              "minimum": {"type": "integer"},
+              "maximum": {"type": "integer"}
+            }
+          }
+        },
+        {
+          "if": {"required": ["choices"]},
+          "then": {"properties": {"type": {"const": "CHOICE"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "INTEGER"}}},
+          "then": {"properties": {"minimum": {"type": "integer"}, "maximum": {"type": "integer"}, "default": {"type": "integer"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "NUMBER"}}},
+          "then": {"properties": {"minimum": {"$ref": "#/$defs/exact"}, "maximum": {"$ref": "#/$defs/exact"}, "default": {"$ref": "#/$defs/exact"}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "CHOICE"}}},
+          "then": {"properties": {"default": {"$ref": "#/$defs/name"}}}
+        }
+      ]
+    }
+  }
+}

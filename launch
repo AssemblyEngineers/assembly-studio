@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+./gradlew -q :installDist
+JAVA_HOME="$(./gradlew -q :studioJavaHome)"
+export JAVA_HOME
+exec build/install/assembly-studio/bin/assembly-studio "$@"

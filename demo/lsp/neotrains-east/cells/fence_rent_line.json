@@ -1,0 +1,17 @@
+{
+ "comment": "The ae/elementCells result for fence_rent_line, per #388: runs along X, each ending where the role or the block changes; adopt runs carry no block.",
+ "versions": {
+  "plots/yard.ae": 4
+ },
+ "element": "fence_rent_line",
+ "runs": [
+  {
+   "y": 65,
+   "z": -42,
+   "x": 92,
+   "length": 56,
+   "role": "write",
+   "block": "minecraft:spruce_fence"
+  }
+ ]
+}
