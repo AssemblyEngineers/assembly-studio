@@ -82,7 +82,9 @@ public final class LocalCommandRuns {
     private final long startedAt = System.nanoTime();
     private LocalCommandPanel.Run command;
     private BatchRun batch;
-    private final Supplier<String> preflight;
+    private final boolean batchCommand;
+    private Supplier<? extends LocalCommandPanel.Run> single;
+    private Supplier<String> preflight;
     private RenderBatch.Result batchReport;
     private final List<Runnable> listeners = new ArrayList<>();
     private final List<Runnable> progressListeners = new ArrayList<>();
@@ -108,14 +110,19 @@ public final class LocalCommandRuns {
       return planConfirmation;
     }
 
-    private Entry(String operation, Invocation invocation, LocalCommandPanel.Run command) {
+    private Entry(
+        String operation,
+        Invocation invocation,
+        Supplier<? extends LocalCommandPanel.Run> single,
+        Supplier<String> preflight) {
       this.id = ++nextId;
       this.operation = operation;
       this.invocation = invocation;
       this.invocations = List.of(invocation);
       this.progress = new TaskProgress(taskTitle(), "");
-      this.command = command;
-      this.preflight = null;
+      this.single = single;
+      this.preflight = preflight;
+      this.batchCommand = false;
     }
 
     private Entry(
@@ -128,6 +135,7 @@ public final class LocalCommandRuns {
       this.invocations = List.copyOf(invocations);
       this.invocation = this.invocations.get(0);
       this.batch = batch;
+      this.batchCommand = true;
       this.preflight = preflight;
       this.progress =
           operation.equals("renderAll") && invocations.size() > 1
@@ -159,7 +167,7 @@ public final class LocalCommandRuns {
           if (arguments.size() < 2
               || !arguments.get(0).equals("--json")
               || !arguments.get(1).equals("plan")) return false;
-        } else if (preflight == null) {
+        } else if (!batchCommand) {
           return false;
         }
         backgrounded = true;
@@ -383,9 +391,8 @@ public final class LocalCommandRuns {
     }
 
     private long retainedText() {
-      long size =
-          report == null ? 0 : (preflight == null ? reportSize(report) : reportBytes(report));
-      if (preflight != null) {
+      long size = report == null ? 0 : (batchCommand ? reportBytes(report) : reportSize(report));
+      if (batchCommand) {
         size += preview().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
         if (batchReport != null)
           for (var child : batchReport.children())
@@ -456,7 +463,7 @@ public final class LocalCommandRuns {
             || !ownership.owns(reservedLease, reservedCanonical)) {
           throw new IOException("Formatting can no longer start. Review the command again.");
         }
-        checkBeforeLaunch(canonical);
+        prepareLaunch(canonical);
         started = beginLaunch();
         if (!started) {
           value = new CommandReport("Cancellation was requested before command start.", "", "");
@@ -490,7 +497,7 @@ public final class LocalCommandRuns {
         RenderBatch.Result batchValue) {
       var confirmed = confirmPlan(plannedDesign, value);
       if (reconciliation != null) value = reconcile(value);
-      if (preflight != null && batchValue == null && !started) {
+      if (batchCommand && batchValue == null && !started) {
         batchValue =
             new RenderBatch.Result(
                 invocations.stream()
@@ -505,7 +512,7 @@ public final class LocalCommandRuns {
       publishResult(value, batchValue, confirmed);
     }
 
-    private void checkBeforeLaunch(Path canonical) throws IOException {
+    private void prepareLaunch(Path canonical) throws IOException {
       if (!canonical.equals(ownership.resolve(invocation.directory())))
         throw new IOException("Site location changed.");
       if (preflight != null) {
@@ -515,6 +522,11 @@ public final class LocalCommandRuns {
         }
         String refusal = preflight.get();
         if (refusal != null) throw new IOException(refusal);
+      }
+      // A cancellation during verification must never reach an adapter. The launch
+      // barrier checks again in case the builder cancelled while it was being created.
+      if (single != null && !cancellationRequested()) {
+        command = Objects.requireNonNull(single.get());
       }
     }
 
@@ -629,6 +641,8 @@ public final class LocalCommandRuns {
         batchReport = batchValue;
         reconciling = false;
         command = null;
+        single = null;
+        preflight = null;
         batch = null;
         endedAt = System.nanoTime();
         running = false;
@@ -649,7 +663,20 @@ public final class LocalCommandRuns {
     Objects.requireNonNull(operation);
     Objects.requireNonNull(invocation);
     Objects.requireNonNull(command);
-    return submitEntry(new Entry(operation, invocation, command), timeoutMillis);
+    return submitEntry(new Entry(operation, invocation, () -> command, null), timeoutMillis);
+  }
+
+  synchronized Entry submitChecked(
+      String operation,
+      Invocation invocation,
+      Supplier<? extends LocalCommandPanel.Run> command,
+      int timeoutMillis,
+      Supplier<String> preflight) {
+    Objects.requireNonNull(operation);
+    Objects.requireNonNull(invocation);
+    Objects.requireNonNull(command);
+    Objects.requireNonNull(preflight);
+    return submitEntry(new Entry(operation, invocation, command, preflight), timeoutMillis);
   }
 
   synchronized Entry submitReserved(
@@ -669,7 +696,7 @@ public final class LocalCommandRuns {
     Objects.requireNonNull(reconciliation);
     if (!ownership.owns(lease, canonical))
       throw new IllegalArgumentException("The reservation must own this site.");
-    var entry = new Entry(operation, invocation, command);
+    var entry = new Entry(operation, invocation, () -> command, null);
     entry.reservedCanonical = canonical;
     entry.reservedLease = lease;
     entry.reconciliation = reconciliation;

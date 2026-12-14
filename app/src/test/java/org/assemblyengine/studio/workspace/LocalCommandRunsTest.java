@@ -25,6 +25,46 @@ class LocalCommandRunsTest {
   }
 
   @Test
+  void cancellingDuringAFileCheckNeverStartsTheAdapter(@TempDir Path site) throws Exception {
+    var owner = new LocalCommandRuns();
+    var verifying = new CountDownLatch(1);
+    var resume = new CountDownLatch(1);
+    var constructed = new java.util.concurrent.atomic.AtomicBoolean();
+    var command =
+        new Invocation(site.resolve("ae"), site, List.of("--json", "check", "r-000000000001"));
+    var entry =
+        owner.submitChecked(
+            "checkEvidence",
+            command,
+            () -> {
+              constructed.set(true);
+              throw new AssertionError("Cancelled while reading the receipt");
+            },
+            10000,
+            () -> {
+              verifying.countDown();
+              try {
+                assertTrue(resume.await(5, TimeUnit.SECONDS));
+              } catch (InterruptedException failure) {
+                throw new AssertionError(failure);
+              }
+              return null;
+            });
+    try {
+      assertTrue(verifying.await(5, TimeUnit.SECONDS));
+      assertFalse(entry.launched());
+      entry.cancel(false);
+    } finally {
+      resume.countDown();
+    }
+    awaitDone(entry);
+    assertFalse(constructed.get());
+    assertFalse(entry.launched());
+    assertTrue(entry.cancellationRequested());
+    assertFalse(entry.releaseBlocked());
+  }
+
+  @Test
   void refusedPlanOffersSolveWithoutMarkingRunFailed(@TempDir Path site) throws Exception {
     var owner = new LocalCommandRuns();
     java.nio.file.Files.writeString(site.resolve("site.ae"), "site example {}\n");

@@ -509,22 +509,10 @@ abstract class LocalCommandPanel extends DialogScaffold {
   /// The check runs under the command's site lease on the same worker as the reviewed invocation.
   protected final LocalCommandRuns.Entry submit(List<Invocation> frozen, Supplier<String> check) {
     if (frozen.size() != 1) throw new IllegalArgumentException("Expected one command.");
-    var run = runs.get();
-    return owner.submit(
-        operation, frozen.getFirst(), check == null ? run : checked(run, check), deadlineMillis);
-  }
-
-  private static Run checked(Run run, Supplier<String> check) {
-    return new Run() {
-      public CommandReport run(Invocation invocation) {
-        var refusal = check.get();
-        return refusal == null ? run.run(invocation) : new CommandReport(refusal, "", "");
-      }
-
-      public void cancel() {
-        run.cancel();
-      }
-    };
+    var invocation = frozen.getFirst();
+    return check == null
+        ? owner.submit(operation, invocation, runs.get(), deadlineMillis)
+        : owner.submitChecked(operation, invocation, runs, deadlineMillis, check);
   }
 
   protected void prepareSubmission(
