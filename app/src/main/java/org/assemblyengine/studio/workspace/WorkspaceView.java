@@ -77,7 +77,6 @@ import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.demo.DemoScene;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedServe;
-import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.documents.NewDesignFile;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor.FindingMark;
@@ -267,6 +266,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// second site never sees the first one's actions.
   private final SiteActions siteActions = new SiteActions();
 
+  private final CommandBindings commands = new CommandBindings();
+  private final PreviewCommands previewCommands;
+  private final DrawingCommands drawingCommands;
+
   private JDialog languageDialog;
   private final DocumentDialogs dialogs = new DocumentDialogs(this);
   private final DocumentActions documents;
@@ -274,8 +277,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private IntSupplier closeDecision;
   private final SiteFileMonitor files;
   private final SiteArtifactReads artifactReads;
-  private final Runnable unsubscribe;
-  private final Runnable unsubscribeEngine;
+  private final Runnable unsubscribeWorkspace;
   private final StatusBar status = new StatusBar();
   private final WorkspaceProblems problems = new WorkspaceProblems(this, status, () -> disposed);
   private final ServerStatus serverStatus = new ServerStatus(this);
@@ -597,19 +599,50 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     registerWorkspacePanes();
     if (site.isDemo()) replayRecordedFetch();
     dock = hostFactory.apply(panes, this);
+    previewCommands = new PreviewCommands(view3d, dock, memory);
+    drawingCommands = new DrawingCommands(tools, shapes, shapeDrawing);
+    bindCommands();
     connectDock();
 
     toolbar = new WorkspaceToolbar(site.name(), mode, this);
     assembleWorkspaceChrome();
 
-    openAndObserveEditorFiles();
-    linkSelection();
-    unsubscribe = lsp.onChange(this::serverChanged);
-    unsubscribeEngine = this.engines.onChange(this::engineChanged);
+    unsubscribeWorkspace = observeWorkspace();
     scheduleLanguageStartupAndSiteRestore();
     extensions = createLocalExtensions();
     recoverCheckpointsThenStartExtensions();
     watchWorkspaceInputs();
+  }
+
+  private Runnable observeWorkspace() {
+    openAndObserveEditorFiles();
+    linkSelection();
+    var stopServerUpdates = lsp.onChange(this::serverChanged);
+    var stopEngineUpdates = engines.onChange(this::engineChanged);
+    return () -> {
+      stopServerUpdates.run();
+      stopEngineUpdates.run();
+    };
+  }
+
+  private void bindCommands() {
+    var text = new EditorCommands(editor, lsp, site.isDemo());
+    text.bind(commands, documents);
+    bindFiles(text);
+    bindEditing();
+    bindNavigation();
+    bindShell();
+    bindPanes();
+    bindEngine();
+    bindSite();
+    bindPreviewCommands();
+    bindMessages();
+    bindSolve();
+    ReviewCommands.bind(commands, proposals, agent);
+    bindPlans();
+    bindRuns();
+    bindServerCommands();
+    commands.verifyCoverage();
   }
 
   private DocumentActions createDocumentActions() {
@@ -759,7 +792,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     planPane
         .renders()
         .onOpen((view, image) ->
-            camera(() -> {
+            previewCommands.move(() -> {
               view3d.setMode(ViewMode.RENDER);
               view3d.renders().selectRender(view, image);
             }));
@@ -843,7 +876,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       agentFindings = shown;
     });
     findings.onFindingSelected(marks::findingSelected);
-    findings.onShowInView(finding -> camera(() -> marks.showFinding(finding, status::message)));
+    findings.onShowInView(
+        finding -> previewCommands.move(() -> marks.showFinding(finding, status::message)));
     marks.onSelect(findings::select);
 
     // A local site's scene names the cell itself, from its streamer's tiles and its design. The
@@ -1027,7 +1061,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void connectInspectorMessagesAndSelection() {
-    messages.onShowFinding(finding -> camera(() -> marks.showFinding(finding, status::message)));
+    messages.onShowFinding(
+        finding -> previewCommands.move(() -> marks.showFinding(finding, status::message)));
     messages.onSnapshotWorld(
         this::siteSnapshotWorld,
         () ->
@@ -4253,13 +4288,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : null;
   }
 
-  private boolean canRetrySavedInputs() {
-    if (startup != null && startup.canRetryContext()) return true;
-    if (!(lsp instanceof LanguageServerSession session) || !session.canRetrySavedInputs())
-      return false;
-    return session.savedInputFailure().map(LanguageConnectionPanel::failedInput).isEmpty();
-  }
-
   private void refreshEnginePopover(ServerStatus.State state) {
     if (!serverStatus.isOpen()) return;
     serverStatus.refresh(
@@ -4508,11 +4536,40 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Runs a camera move. The camera actions are available whether or not the 3D view is showing, so
   /// a move made while the pane is hidden brings the pane forward first and is never a move nobody
   /// sees.
-  private void camera(Runnable move) {
-    if (!view3d.isShowing()) dock.focusPane("view3d");
-    move.run();
-    // The layer toggles run here too, and are not a camera change the pane reports.
-    if (memory != null) memory.changed();
+  private void bindPreviewCommands() {
+    previewCommands.bind(commands, site.isDemo(), this::arrangementChanged);
+    previewCommands.bindTerrain(commands, localScene);
+    previewCommands.bindLayers(commands, marks, annotations);
+    drawingCommands.bindTools(commands, handles, () -> dock.focusPane("view3d"));
+    drawingCommands.bindInspector(commands, inspector);
+    commands.bind(
+        "inspector.editWithKeys",
+        () -> previewCommands.move(view3d::focusFirstGrip),
+        () -> {
+          var reason = previewGripUnavailable();
+          return reason != null ? reason : view3d.selectedGripUnavailable();
+        });
+    commands.bind(
+        "scene.retry-edit",
+        view3d::retryEdit,
+        () -> {
+          var reason = shapeEditRefusal();
+          return reason != null ? reason : view3d.editRetryUnavailable();
+        });
+    commands.bind(
+        "scene.go-to-solving-element",
+        this::goToSolvingElement,
+        () -> solveOwners.isEmpty() ? "No solving element is known for the selection." : null);
+    commands.bind(
+        "scene.show-finding",
+        () ->
+            previewCommands.move(
+                () -> marks.showFinding(findings.selectedFinding(), status::message)));
+    commands.delegate(
+        id -> shapes.cycle(id.equals("scene.next-shape") ? 1 : -1, this),
+        id -> shapes.shapes().size() > 1 ? null : "Select an element with more than one shape.",
+        "scene.next-shape",
+        "scene.previous-shape");
   }
 
   private boolean planSelectedForPreview() {
@@ -4601,7 +4658,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var hidden = obstruction;
     if (hidden == null) return;
     obstruction = null;
-    camera(() -> {
+    previewCommands.move(() -> {
       boolean layer = hidden.designHidden() && localScene != null && !localScene.designShown();
       if (layer) localScene.toggleDesign();
       // The builder may have moved the cut since, so it is raised only while it still hides.
@@ -4630,7 +4687,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var changed = revealed;
     if (changed == null) return;
     revealed = null;
-    camera(() -> {
+    previewCommands.move(() -> {
       if (changed.cut() != null) view3d.cutAbove(changed.cut());
       if (changed.designHidden() && localScene != null && localScene.designShown())
         localScene.toggleDesign();
@@ -4647,14 +4704,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // New elements have their own framing command. Here the selected plan owns the camera.
     if (!planSelectedForPreview()) {
       var before = view3d.camera();
-      camera(view3d::showSelectionInView);
+      previewCommands.move(view3d::showSelectionInView);
       noteObstruction(before);
       return;
     }
     Runnable showPlan =
         () -> {
           if (!previewShowing()) dock.revealPreview();
-          camera(() -> {
+          previewCommands.move(() -> {
             if (!inPlanPreviewMode()) view3d.setMode(ViewMode.PLAN);
           });
         };
@@ -4750,7 +4807,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       if (label != null) return label;
     }
     if (action.id().equals("inspector.pickLevel") && shapeDrawing != null) {
-      var level = shapes.level(activeLevelId()).orElse(null);
+      var level = shapes.level(drawingCommands.activeLevel()).orElse(null);
       if (level != null) return MemberNames.pickLevel(level.name());
       var candidate = shapeDrawing.otherLevel();
       if (candidate != null) return MemberNames.pickLevel(candidate.label());
@@ -4822,1115 +4879,435 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void run(String id, String plan) {
-    var reason =
-        id.equals(CommandFlow.APPLY)
-            ? planApplyReason(plan, unavailableReason(id))
-            : unavailableReason(id);
-    if (reason != null) {
-      if (id.equals(ProposalController.ACCEPT)
-          && proposals != null
-          && proposals.deferSolveAcceptance(reason)) return;
-      status.message(reason);
-      return;
-    }
+    if (disposed) return;
     if (siteActions.has(id)) {
-      siteActions.run(id);
+      var reason = siteActions.unavailableReason(id);
+      if (reason == null) siteActions.run(id);
+      else status.message(reason);
       return;
     }
-    switch (CommandDomain.of(id)) {
-      case SHELL -> runShellAction(id);
-      case MESSAGES -> runMessagesAction(id);
-      case SOLVE -> runSolveAction(id);
-      case FILES -> runFilesAction(id);
-      case EDITING -> runEditingAction(id);
-      case NAVIGATION -> runNavigationAction(id);
-      case PANES -> runPanesAction(id);
-      case SCENE -> runSceneAction(id);
-      case CAMERA -> runCameraAction(id);
-      case DRAWING -> runDrawingAction(id);
-      case INSPECTOR -> runInspectorAction(id);
-      case REVIEW -> runReviewAction(id);
-      case LANGUAGE -> runLanguageAction(id);
-      case SITE -> runSiteAction(id);
-      case ENGINE -> runEngineAction(id);
-      case PLANS -> runPlansAction(id, plan);
-      case RUNS -> runRunsAction(id);
-      case SERVER -> runServerAction(id, plan);
-      case OTHER -> showCommandOrExplain(id);
+    var reason = commands.dispatch(id, plan);
+    if (reason != null) explainRefusal(id, reason);
+  }
+
+  private void explainRefusal(String id, String reason) {
+    if (id.equals(ProposalController.ACCEPT)
+        && proposals != null
+        && proposals.deferSolveAcceptance(reason)) return;
+    status.message(reason);
+  }
+
+  private void bindShell() {
+    commands.delegate(
+        id -> MenuBars.runWindowAction(id, this),
+        id -> MenuBars.windowActionUnavailableReason(id, this),
+        "window.close",
+        "window.minimize",
+        "window.zoom",
+        "window.full-screen",
+        "window.bring-all-to-front",
+        "window.welcome",
+        "window.next");
+    commands.bind("app.palette", () -> CommandPalette.show(this, this));
+    commands.bind("app.settings", () -> showSettings(null));
+    commands.bind(
+        "app.reopen-sites",
+        this::toggleReopenSites,
+        () ->
+            preferences == null
+                ? "Studio can't save preferences without its settings folder."
+                : null);
+    commands.bind("help.keymap", () -> HelpDialogs.showShortcuts(this, this));
+    commands.bind("help.view-controls", () -> HelpDialogs.showViewControls(this, this));
+    commands.bind("help.findings", () -> HelpDialogs.showFindingDocumentation(this));
+    commands.bind("help.engine", () -> HelpDialogs.showEngineDocumentation(this));
+    commands.bind("help.about", () -> HelpDialogs.showAbout(this));
+    commands.bind(
+        "window.reset-layout",
+        () -> {
+          if (paneResize != null) paneResize.finish(false);
+          dock.resetLayout();
+        });
+    commands.bind(
+        "window.resize-panes",
+        () -> {
+          if (paneResize == null || !paneResize.active()) {
+            paneResize = PaneResize.start(dock.component(), this::status, () -> paneResize = null);
+          }
+        });
+    commands.bind("app.quit", appQuit == null ? this::closeWindow : appQuit);
+  }
+
+  private void bindMessages() {
+    commands.delegate(
+        status::runAction,
+        id -> status.hasAction(id) ? null : "There is no status message with this action.",
+        "status.details",
+        "status.retry",
+        "status.dismiss");
+    commands.delegate(
+        messages::runPrimary,
+        messages::unavailable,
+        "finding.go-to-setting",
+        "finding.go-to-source",
+        "solve.show-in-view");
+    commands.bind(
+        "design.message-details",
+        messages::toggleDetails,
+        () -> messages.unavailable("design.message-details"));
+    commands.bind("design.cancel-save", inspector::cancelSave, inspector::cancelSaveUnavailable);
+    commands.bind(
+        "finding.open-element",
+        () -> jumpTo(inspector.firstFinding()),
+        () -> inspector.firstFinding() == null ? "The selected element has no finding." : null);
+    commands.bind(
+        "finding.open-line",
+        editor::openFindingAtAction,
+        () -> {
+          if (editor.isBusy()) return "Wait for the current file operation.";
+          return editor.hasFindingAtAction() ? null : "There is no finding on this line.";
+        });
+    commands.bind("finding.close", () -> inlineEditor.closeCard(), this::inlineFindingReason);
+    commands.bind(
+        "finding.fix",
+        () -> editor.applyFindingFix(inlineFinding.diagnostic()),
+        this::findingFixReason);
+  }
+
+  private String inlineFindingReason() {
+    return inlineEditor == null || inlineFinding == null || !inlineEditor.cardOpen()
+        ? "No finding is open."
+        : null;
+  }
+
+  private String findingFixReason() {
+    var reason = inlineFindingReason();
+    if (reason != null) return reason;
+    if (inlineFinding.diagnostic().fixTitle().isBlank()) return "This finding has no fix.";
+    return editor.isBusy() ? "Wait for the current file operation." : null;
+  }
+
+  private void bindSolve() {
+    commands.bind("solve.last-element", this::solveLastTarget, this::lastSolveUnavailable);
+    commands.bind("solve.out-of-date", this::solveOutOfDate, this::solveOutOfDateUnavailable);
+    commands.bind(
+        "solve.for-plan",
+        () -> status.runAction("solve.for-plan"),
+        () -> status.hasAction("solve.for-plan") ? null : "No plan is waiting for a solve.");
+    commands.bind("solve.options", () -> toolbar.showSolveMenu(), this::solveOptionsReason);
+    commands.bind(
+        "solve.cancel",
+        () -> {
+          if (proposals.staleSolveRunning()) proposals.cancelStaleSolve();
+          else if (extensions != null) extensions.cancelSolveWait();
+        },
+        () ->
+            proposals.staleSolveRunning() || solveWaitsForCheck()
+                ? null
+                : "No solve is running or waiting for the design check.");
+  }
+
+  private String solveOptionsReason() {
+    if (toolbar == null) return "This workspace is still opening.";
+    if (toolbar.hasSolveOptions()) return null;
+    return extensions == null ? "The engine is not ready." : extensions.missingSolveReason(false);
+  }
+
+  private void bindFiles(EditorCommands text) {
+    commands.bind(
+        "file.cancel-refresh",
+        () -> status.runAction("file.cancel-refresh"),
+        () -> files.refreshing() ? null : "No site file refresh is running.");
+    commands.bind("file.open-plan", this::choosePlan);
+    commands.bind(
+        "file.start-from-server",
+        () -> StartFromServer.show(this, preferences, openSite),
+        () ->
+            preferences == null
+                ? "Studio settings are unavailable, so you can’t start a site from a server."
+                : null);
+    commands.bind("file.open-site", this::chooseSite);
+    commands.bind("file.choose-recent-site", this::showRecentSites);
+    commands.unavailable(
+        "Choose a recent site from the welcome screen.",
+        "file.open-recent-site",
+        "file.locate-recent-site",
+        "file.retry-recent-site");
+    commands.unavailable(
+        "Manage missing sites from the welcome screen.",
+        "file.toggle-missing-sites",
+        "file.remove-missing-site",
+        "file.remove-missing-sites");
+    commands.bind("file.refresh-site", this::refreshSiteFiles);
+    commands.bind(
+        NewDesignFileDialog.ACTION, () -> newDesignFile(""), this::newDesignFileUnavailableReason);
+    commands.bind(
+        "file.add-example-design", this::addExampleDesign, this::newDesignFileUnavailableReason);
+    commands.delegate(
+        tree::run, id -> tree.unavailableReason(), "file.open-design", "file.copy-relative-path");
+    commands.bind("file.save", this::saveFocusedFile, () -> saveReason(text));
+  }
+
+  private void choosePlan() {
+    if (standalonePlanDialog != null && standalonePlanDialog.isDisplayable()) {
+      standalonePlanDialog.toFront();
+      return;
     }
+    standalonePlanDialog = PlanBrowser.chooseDirectory(this);
+    if (standalonePlanDialog != null) ArtifactBrowser.attachActions(standalonePlanDialog, this);
   }
 
-  /// Site and extension actions resolve first. The remaining built-ins use the same domain for
-  /// availability and execution, including calls from the toolbar and command palette.
-  private enum CommandDomain {
-    SHELL,
-    MESSAGES,
-    SOLVE,
-    FILES,
-    EDITING,
-    NAVIGATION,
-    PANES,
-    SCENE,
-    CAMERA,
-    DRAWING,
-    INSPECTOR,
-    REVIEW,
-    LANGUAGE,
-    SITE,
-    ENGINE,
-    PLANS,
-    RUNS,
-    SERVER,
-    OTHER;
-
-    static CommandDomain of(String id) {
-      int separator = id.indexOf('.');
-      if (separator < 0) return OTHER;
-      return switch (id.substring(0, separator)) {
-        case "app", "help", "window" -> SHELL;
-        case "status", "design", "finding" -> MESSAGES;
-        case "solve" -> SOLVE;
-        case "file" -> FILES;
-        case "edit" -> EDITING;
-        case "go" -> NAVIGATION;
-        case "view" -> PANES;
-        case "scene", "slice", "annotations" -> SCENE;
-        case "camera" -> CAMERA;
-        case "tools", "handles" -> DRAWING;
-        case "inspector" -> INSPECTOR;
-        case "proposal", "job", "diff", "review", "checkpoint", "agent" -> REVIEW;
-        case "language" -> LANGUAGE;
-        case "site", "extensions", "demo" -> SITE;
-        case "engine" -> ENGINE;
-        case "plan" -> PLANS;
-        case "run", "operation", "receipt" -> RUNS;
-        case "server", "servers" -> SERVER;
-        default -> OTHER;
-      };
-    }
+  private void showRecentSites() {
+    var recent =
+        preferences == null
+            ? List.of(site.root())
+            : preferences.recentSites().stream().map(StudioPreferences.RecentSite::path).toList();
+    toolbar.showSites(recent, site.root(), openSite);
   }
 
-  private static final String UNAVAILABLE_ACTION = "This action is unavailable in this workspace.";
-
-  private void runShellAction(String id) {
-    switch (id) {
-      case "window.close",
-          "window.minimize",
-          "window.zoom",
-          "window.full-screen",
-          "window.bring-all-to-front",
-          "window.welcome",
-          "window.next" ->
-          MenuBars.runWindowAction(id, this);
-      case "app.palette" -> CommandPalette.show(this, this);
-      case "app.settings" -> showSettings(null);
-      case "app.reopen-sites" -> toggleReopenSites();
-      case "help.keymap" -> HelpDialogs.showShortcuts(this, this);
-      case "help.view-controls" -> HelpDialogs.showViewControls(this, this);
-      case "help.findings" -> HelpDialogs.showFindingDocumentation(this);
-      case "help.engine" -> HelpDialogs.showEngineDocumentation(this);
-      case "help.about" -> HelpDialogs.showAbout(this);
-      case "window.reset-layout" -> {
-        if (paneResize != null) paneResize.finish(false);
-        dock.resetLayout();
-      }
-      case "window.resize-panes" -> {
-        if (paneResize == null || !paneResize.active())
-          paneResize = PaneResize.start(dock.component(), this::status, () -> paneResize = null);
-      }
-      case "app.quit" -> {
-        if (appQuit == null) closeWindow();
-        else appQuit.run();
-      }
-      default -> showCommandOrExplain(id);
-    }
+  private void saveFocusedFile() {
+    var kit = focusedKit();
+    if (kit != null) kitPanes.save(kit);
+    else documents.saveCurrent();
   }
 
-  private String shellActionReason(String id) {
-    return switch (id) {
-      case "window.close",
-          "window.minimize",
-          "window.zoom",
-          "window.full-screen",
-          "window.bring-all-to-front",
-          "window.welcome",
-          "window.next" ->
-          MenuBars.windowActionUnavailableReason(id, this);
-      case "app.reopen-sites" ->
-          preferences == null ? "Studio can't save preferences without its settings folder." : null;
-      case "app.palette",
-          "app.settings",
-          "help.keymap",
-          "help.view-controls",
-          "help.findings",
-          "help.engine",
-          "help.about",
-          "app.quit",
-          "window.reset-layout",
-          "window.resize-panes" ->
-          null;
-      default -> UNAVAILABLE_ACTION;
-    };
+  private String saveReason(EditorCommands text) {
+    var kit = focusedKit();
+    if (kit == null) return text.fileReason();
+    if (kit.saving()) return "Wait for the kit to finish saving.";
+    return kit.changed() ? null : "The kit has no unsaved changes.";
   }
 
-  private void runMessagesAction(String id) {
-    switch (id) {
-      case "status.details", "status.retry", "status.dismiss" -> status.runAction(id);
-      case "finding.go-to-setting", "finding.go-to-source" -> messages.runPrimary(id);
-      case "design.message-details" -> messages.toggleDetails();
-      case "design.cancel-save" -> inspector.cancelSave();
-      case "finding.open-element" -> jumpTo(inspector.firstFinding());
-      case "finding.open-line" -> editor.openFindingAtAction();
-      case "finding.close" -> {
-        if (inlineEditor != null) inlineEditor.closeCard();
-      }
-      case "finding.fix" -> {
-        if (inlineFinding != null) editor.applyFindingFix(inlineFinding.diagnostic());
-      }
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String messagesActionReason(String id) {
-    return switch (id) {
-      case "status.details", "status.retry", "status.dismiss" ->
-          status.hasAction(id) ? null : "There is no status message with this action.";
-      case "design.cancel-save" -> inspector.cancelSaveUnavailable();
-      case "finding.open-element" ->
-          inspector.firstFinding() == null ? "The selected element has no finding." : null;
-      case "finding.open-line" ->
-          editor.isBusy()
-              ? "Wait for the current file operation."
-              : editor.hasFindingAtAction() ? null : "There is no finding on this line.";
-      case "finding.close", "finding.fix" ->
-          inlineEditor == null || !inlineEditor.cardOpen()
-              ? "No finding is open."
-              : !id.equals("finding.fix")
-                  ? null
-                  : inlineFinding.diagnostic().fixTitle().isBlank()
-                      ? "This finding has no fix."
-                      : editor.isBusy() ? "Wait for the current file operation." : null;
-      case "finding.go-to-setting", "finding.go-to-source", "design.message-details" ->
-          messages == null ? "This workspace is still opening." : messages.unavailable(id);
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private void runSolveAction(String id) {
-    switch (id) {
-      case "solve.for-plan" -> status.runAction(id);
-      case "solve.show-in-view" -> messages.runPrimary(id);
-      case "solve.last-element" -> solveLastTarget();
-      case "solve.out-of-date" -> solveOutOfDate();
-      case "solve.options" -> toolbar.showSolveMenu();
-      case "solve.cancel" -> {
-        if (proposals.staleSolveRunning()) proposals.cancelStaleSolve();
-        else if (extensions != null) extensions.cancelSolveWait();
-      }
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String solveActionReason(String id) {
-    return switch (id) {
-      case "solve.last-element" -> lastSolveUnavailable();
-      case "solve.out-of-date" -> solveOutOfDateUnavailable();
-      case "solve.for-plan" -> status.hasAction(id) ? null : "No plan is waiting for a solve.";
-      case "solve.options" ->
-          toolbar.hasSolveOptions()
-              ? null
-              : extensions == null
-                  ? "The engine is not ready."
-                  : extensions.missingSolveReason(false);
-      case "solve.cancel" ->
-          proposals.staleSolveRunning() || solveWaitsForCheck()
-              ? null
-              : "No solve is running or waiting for the design check.";
-      case "solve.show-in-view" ->
-          messages == null ? "This workspace is still opening." : messages.unavailable(id);
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private void runFilesAction(String id) {
-    switch (id) {
-      case "file.cancel-refresh" -> status.runAction(id);
-      case "file.open-plan" -> {
-        if (standalonePlanDialog != null && standalonePlanDialog.isDisplayable()) {
-          standalonePlanDialog.toFront();
-        } else {
-          standalonePlanDialog = PlanBrowser.chooseDirectory(this);
-          if (standalonePlanDialog != null)
-            ArtifactBrowser.attachActions(standalonePlanDialog, this);
-        }
-      }
-      case "file.start-from-server" -> StartFromServer.show(this, preferences, openSite);
-      case "file.open-site" -> chooseSite();
-      case "file.choose-recent-site" ->
-          toolbar.showSites(
-              preferences == null
-                  ? List.of(site.root())
-                  : preferences.recentSites().stream()
-                      .map(StudioPreferences.RecentSite::path)
-                      .toList(),
-              site.root(),
-              openSite);
-      case "file.refresh-site" -> refreshSiteFiles();
-      case NewDesignFileDialog.ACTION -> newDesignFile("");
-      case "file.add-example-design" -> addExampleDesign();
-      case "file.open-design", "file.copy-relative-path" -> tree.run(id);
-      case "file.save" -> {
-        // Save follows the keyboard: in a kit pane it saves the kit, not the open design file.
-        var kit = focusedKit();
-        if (kit != null) kitPanes.save(kit);
-        else documents.saveCurrent();
-      }
-      case "file.save-all" -> documents.saveAll(() -> {});
-      case "file.reload" -> documents.reloadCurrent();
-      case EditorPanel.RELOAD_FROM_DISK -> documents.reloadFromDisk();
-      case EditorPanel.KEEP_MY_VERSION -> documents.keepMyVersion();
-      case "file.close-tab" -> documents.closeTab();
-      case "file.next-tab" -> editor.nextTab();
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String filesActionReason(String id) {
-    return switch (id) {
-      case "file.cancel-refresh" -> !files.refreshing() ? "No site file refresh is running." : null;
-      case "file.start-from-server" ->
-          preferences == null
-              ? "Studio settings are unavailable, so you can’t start a site from a server."
+  private void bindEditing() {
+    commands.bind("edit.undo-workspace-edit", this::undoDesignEdit, () -> historyReason(false));
+    commands.bind("edit.redo-workspace-edit", this::redoDesignEdit, () -> historyReason(true));
+    commands.bind("edit.rename-element", this::renameElement, this::renameElementUnavailableReason);
+    commands.bind(
+        "edit.check-format",
+        this::checkFormatting,
+        () ->
+            site.isDemo()
+                ? "Formatting checks require a local site. Recorded demo files are not checked."
+                : null);
+    commands.bind(
+        "edit.format",
+        this::rewriteFormatting,
+        () -> {
+          if (site.isDemo())
+            return "Formatting requires a local site. Recorded demo files are not rewritten.";
+          return operations.formatLocked()
+              ? "Wait for formatting and reloading design files to finish."
               : null;
-      case "file.open-design", "file.copy-relative-path" -> tree.unavailableReason();
-      case NewDesignFileDialog.ACTION -> newDesignFileUnavailableReason();
-      case "file.add-example-design" -> newDesignFileUnavailableReason();
-      case "file.choose-recent-site" -> null;
-      case "file.open-recent-site", "file.locate-recent-site", "file.retry-recent-site" ->
-          "Choose a recent site from the welcome screen.";
-      case "file.toggle-missing-sites", "file.remove-missing-site", "file.remove-missing-sites" ->
-          "Manage missing sites from the welcome screen.";
-      case "file.open-site", "file.open-plan", "file.refresh-site" -> null;
-      case "file.save" -> {
-        var kit = focusedKit();
-        yield kit != null
-            ? kit.saving()
-                ? "Wait for the kit to finish saving."
-                : kit.changed() ? null : "The kit has no unsaved changes."
-            : editor.isBusy()
-                ? "Wait for the current file operation."
-                : editor.currentFile() == null ? "Open a file first." : null;
-      }
-      case "file.save-all", "file.reload", "file.close-tab" ->
-          editor.isBusy()
-              ? "Wait for the current file operation."
-              : editor.currentFile() == null ? "Open a file first." : null;
-      case EditorPanel.RELOAD_FROM_DISK, EditorPanel.KEEP_MY_VERSION ->
-          editor.isBusy()
-              ? "Wait for the current file operation."
-              : editor.currentChangedOnDisk() ? null : "The open file has not changed on disk.";
-      case "file.next-tab" -> editor.canNextTab() ? null : "Open another file first.";
-      default -> UNAVAILABLE_ACTION;
-    };
+        });
   }
 
-  private void runEditingAction(String id) {
-    switch (id) {
-      case "edit.undo-workspace-edit" -> undoDesignEdit();
-      case "edit.redo-workspace-edit" -> redoDesignEdit();
-      case "edit.complete" -> editor.complete();
-      case "edit.format-document" -> editor.formatDocument();
-      case "edit.undo" -> editor.undoCurrent();
-      case "edit.redo" -> editor.redoCurrent();
-      case "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select-all" ->
-          editor.clipboardAction(id);
-      case "edit.toggle-comment" -> editor.toggleCommentCurrent();
-      case "edit.find" -> editor.showFind();
-      case "edit.replace" -> editor.showReplace();
-      case "edit.rename-element" -> renameElement();
-      case "edit.check-format" -> {
-        if (formatCheckDialog == null || !formatCheckDialog.isDisplayable()) {
-          formatCheckDialog = FormatCheckPanel.show(this, site.root(), localCommandRuns, engines);
-          LocalCommandPanel.attachActions(formatCheckDialog, this);
-        } else formatCheckDialog.toFront();
-      }
-      case "edit.format" -> {
-        if (formatRewriteDialog == null || !formatRewriteDialog.isDisplayable()) {
-          formatRewriteDialog =
-              FormatRewritePanel.show(this, site.root(), localCommandRuns, formatSession, engines);
-          LocalCommandPanel.attachActions(formatRewriteDialog, this);
-        } else formatRewriteDialog.toFront();
-      }
-      default -> showCommandOrExplain(id);
+  private String historyReason(boolean redo) {
+    return annotations.saving()
+        ? "Wait for the annotation to be saved."
+        : editor.designHistoryReason(redo);
+  }
+
+  private void checkFormatting() {
+    if (formatCheckDialog != null && formatCheckDialog.isDisplayable()) {
+      formatCheckDialog.toFront();
+      return;
     }
+    formatCheckDialog = FormatCheckPanel.show(this, site.root(), localCommandRuns, engines);
+    LocalCommandPanel.attachActions(formatCheckDialog, this);
   }
 
-  private String editingActionReason(String id) {
-    return switch (id) {
-      case "edit.undo" -> editor.canUndoCurrent() ? null : "No edit is available to undo.";
-      case "edit.redo" -> editor.canRedoCurrent() ? null : "No edit is available to redo.";
-      case "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select-all" ->
-          editor.clipboardUnavailableReason(id);
-      case "edit.toggle-comment" ->
-          editor.canToggleCommentCurrent() ? null : "Open an editable design file first.";
-      case "edit.find", "edit.replace" ->
-          editor.canSearch() ? null : "Open an editable file first.";
-      case "edit.rename-element" -> renameElementUnavailableReason();
-      case "edit.check-format" ->
-          site.isDemo()
-              ? "Formatting checks require a local site. Recorded demo files are not checked."
-              : null;
-      case "edit.format" ->
-          site.isDemo()
-              ? "Formatting requires a local site. Recorded demo files are not rewritten."
-              : operations.formatLocked()
-                  ? "Wait for formatting and reloading design files to finish."
-                  : null;
-      case "edit.undo-workspace-edit", "edit.redo-workspace-edit" ->
-          annotations.saving()
-              ? "Wait for the annotation to be saved."
-              : editor.designHistoryReason(id.equals("edit.redo-workspace-edit"));
-      case "edit.complete", "edit.format-document" -> editorServiceReason(id);
-      default -> UNAVAILABLE_ACTION;
-    };
+  private void rewriteFormatting() {
+    if (formatRewriteDialog != null && formatRewriteDialog.isDisplayable()) {
+      formatRewriteDialog.toFront();
+      return;
+    }
+    formatRewriteDialog =
+        FormatRewritePanel.show(this, site.root(), localCommandRuns, formatSession, engines);
+    LocalCommandPanel.attachActions(formatRewriteDialog, this);
   }
 
-  private String editorServiceReason(String id) {
-    if (!editor.currentIsDesignFile()) return "Open a design file first.";
-    if (site.isDemo()) return "The demo does not include this engine action.";
-    if (!(lsp instanceof LanguageServerSession session) || !session.connected())
-      return "Start the engine to use this action.";
-    if (lsp.state() == LanguageServer.State.STOPPED)
-      return "The engine stopped. Restart it to use this action.";
-    if (lsp.state() == LanguageServer.State.UNAVAILABLE) return "The engine is starting.";
+  private void bindNavigation() {
+    commands.bind(
+        "go.select-element-in-preview",
+        this::showCaretElement,
+        () -> editor.editorElementAtAction().isPresent() ? null : "Place the caret in an element.");
+    commands.bind(
+        "go.newest-plan",
+        () -> selectStoredPlan(siteArtifacts.plans().getFirst().id()),
+        () -> siteArtifacts.plans().isEmpty() ? "No saved plans in this site." : null);
+    commands.bind(
+        "go.newest-receipt",
+        () -> openReceipt(siteArtifacts.receipts().getFirst().id()),
+        () -> siteArtifacts.receipts().isEmpty() ? "No saved receipts in this site." : null);
+    commands.bind(
+        "go.next-finding",
+        () -> findings.navigate(1, inlineFinding),
+        this::findingNavigationReason);
+    commands.bind(
+        "go.prev-finding",
+        () -> findings.navigate(-1, inlineFinding),
+        this::findingNavigationReason);
+    commands.bind("go.file", () -> filePicker().show(this));
+    commands.bind("go.element", this::showElementNavigator, this::elementNavigationReason);
+    commands.bind(
+        "go.line", this::goToLine, () -> editor.canGoToLine() ? null : "Open a file first.");
+  }
+
+  private String findingNavigationReason() {
     if (editor.isBusy()) return "Wait for the current file operation.";
-    if (id.equals("edit.format-document") && !editor.canFormatDocument())
-      return "Open an editable design file first.";
-    return null;
+    if (findings.canNavigateFinding()) return null;
+    return findings.filterText().isEmpty()
+        ? "No visible findings to navigate."
+        : "No findings match the filter " + findings.filterText() + ".";
   }
 
-  private void runNavigationAction(String id) {
-    switch (id) {
-      case "go.back" -> editor.goBack();
-      case "go.source-change" -> editor.revealSourceChange();
-      case "go.forward" -> editor.goForward();
-      case "go.definition" -> editor.definition();
-      case "go.references" -> editor.references();
-      case "go.hover" -> editor.hover();
-      case "go.select-element-in-preview" ->
-          editor
-              .editorElementAtAction()
-              .ifPresent(element -> {
-                if (preview.isPlanShowing()) clearInspectedPlan();
-                if (view3d.mode() == ViewMode.RENDER || view3d.mode() == ViewMode.PROFILE)
-                  view3d.setMode(ViewMode.SCENE);
-                selection.select(element.name(), Path.of(element.path()));
-                dock.revealPreview();
-                inspector.showElementTab();
-              });
-      case "go.newest-plan" -> {
-        selectStoredPlan(siteArtifacts.plans().getFirst().id());
-      }
-      case "go.newest-receipt" -> {
-        openReceipt(siteArtifacts.receipts().getFirst().id());
-      }
-      case "go.next-finding" -> findings.navigate(1, inlineFinding);
-      case "go.prev-finding" -> findings.navigate(-1, inlineFinding);
-      case "go.file" -> filePicker().show(this);
-      case "go.element" -> {
-        if (elementDialog != null && elementDialog.isDisplayable()) elementDialog.toFront();
-        else {
-          elementDialog =
-              ElementNavigator.open(
-                  this,
-                  lsp.elements(),
-                  element -> {
-                    if (!disposed) selectTreeElement(element);
-                  },
-                  this);
-        }
-      }
-      case "go.line" -> goToLine();
-      default -> showCommandOrExplain(id);
+  private String elementNavigationReason() {
+    if (site.isDemo()) return null;
+    return lsp instanceof LanguageServerSession session
+            && session.connected()
+            && lsp.state() != LanguageServer.State.STOPPED
+        ? null
+        : "Start the engine to find elements.";
+  }
+
+  private void showCaretElement() {
+    editor
+        .editorElementAtAction()
+        .ifPresent(element -> {
+          if (preview.isPlanShowing()) clearInspectedPlan();
+          if (view3d.mode() == ViewMode.RENDER || view3d.mode() == ViewMode.PROFILE)
+            view3d.setMode(ViewMode.SCENE);
+          selection.select(element.name(), Path.of(element.path()));
+          dock.revealPreview();
+          inspector.showElementTab();
+        });
+  }
+
+  private void showElementNavigator() {
+    if (elementDialog != null && elementDialog.isDisplayable()) {
+      elementDialog.toFront();
+      return;
     }
+    elementDialog =
+        ElementNavigator.open(
+            this,
+            lsp.elements(),
+            element -> {
+              if (!disposed) selectTreeElement(element);
+            },
+            this);
   }
 
-  private String navigationActionReason(String id) {
-    return switch (id) {
-      case "go.file" -> null;
-      case "go.newest-plan" ->
-          siteArtifacts.plans().isEmpty() ? "No saved plans in this site." : null;
-      case "go.newest-receipt" ->
-          siteArtifacts.receipts().isEmpty() ? "No saved receipts in this site." : null;
-      case "go.line" -> editor.canGoToLine() ? null : "Open a file first.";
-      case "go.back" -> editor.canGoBack() ? null : "No previous editor location.";
-      case "go.source-change" -> editor.sourceChangeUnavailableReason();
-      case "go.forward" -> editor.canGoForward() ? null : "No next editor location.";
-      case "go.select-element-in-preview" ->
-          editor.editorElementAtAction().isPresent() ? null : "Place the caret in an element.";
-      case "go.next-finding", "go.prev-finding" ->
-          editor.isBusy()
-              ? "Wait for the current file operation."
-              : findings.canNavigateFinding()
-                  ? null
-                  : findings.filterText().isEmpty()
-                      ? "No visible findings to navigate."
-                      : "No findings match the filter " + findings.filterText() + ".";
-      case "go.definition", "go.references", "go.hover" -> editorServiceReason(id);
-      case "go.element" ->
-          site.isDemo()
-                  || (lsp instanceof LanguageServerSession session
-                      && session.connected()
-                      && lsp.state() != LanguageServer.State.STOPPED)
-              ? null
-              : "Start the engine to find elements.";
-      default -> UNAVAILABLE_ACTION;
-    };
+  private void bindPanes() {
+    commands.bind("view.theme-dark", () -> changeTheme.accept(Theme.DARK));
+    commands.bind("view.theme-light", () -> changeTheme.accept(Theme.LIGHT));
+    commands.bind("view.theme-hc", () -> changeTheme.accept(Theme.HIGH_CONTRAST));
+    commands.bind("view.soft-wrap-source", this::toggleSourceSoftWrap);
+    commands.bind("view.site", () -> dock.togglePane("site"));
+    commands.bind("view.plan", () -> dock.togglePane("plan"));
+    commands.bind("view.inspector", () -> dock.togglePane("inspector"));
+    commands.bind("view.annotations", () -> dock.togglePane("annotations"));
+    commands.bind("view.3d", () -> dock.togglePane("view3d"));
+    commands.bind("view.editor", () -> dock.focusPane("editor"));
+    commands.bind("view.findings", () -> findings.show(status));
+    commands.bind(
+        "view.runs",
+        () -> {
+          // Focus through the host so a pending focus restore cannot take focus back from the list.
+          dock.focusPane("run");
+          SwingUtilities.invokeLater(runPane::focusList);
+        });
+    commands.bind(
+        "view.tasks",
+        tasks::show,
+        () -> tasks.available() ? null : "No background tasks are running.");
+    commands.bind(
+        "view.material",
+        this::showMaterial,
+        () ->
+            planPane.selectedPlanId() != null && !planPane.isReceiptShowing()
+                ? null
+                : "Select a plan in the Plan tab to view its material counts.");
+    commands.bind("view.pin-inspector", () -> pinInspector(!inspectorPinned()));
+    commands.bind(
+        "view.agent",
+        () -> {
+          boolean closing = "agent".equals(dock.focusedPane());
+          dock.togglePane("agent");
+          if (!closing && agent.needsPermission()) agent.focusPermission();
+        });
+    commands.bind(
+        "view.review",
+        () -> {
+          if ("review".equals(dock.focusedPane())) dock.togglePane("review");
+          else proposals.focusReviewTab();
+        });
+    commands.bind("view.copy-position", this::copyPosition, view3d::copyPositionUnavailable);
+    commands.bind(
+        "view.show-selection", this::showSelectionInPreview, this::showSelectionUnavailable);
+    commands.bind(
+        "view.reveal-selection",
+        this::revealSelection,
+        () ->
+            obstruction == null
+                ? "Nothing hides the selection. Show in view says when something does."
+                : null);
+    commands.bind(
+        "view.restore-reveal",
+        this::restoreReveal,
+        () -> revealed == null ? "Nothing was revealed to put back." : null);
   }
 
-  private void runPanesAction(String id) {
-    switch (id) {
-      case "view.theme-dark" -> changeTheme.accept(Theme.DARK);
-      case "view.theme-light" -> changeTheme.accept(Theme.LIGHT);
-      case "view.theme-hc" -> changeTheme.accept(Theme.HIGH_CONTRAST);
-      case "view.soft-wrap-source" -> toggleSourceSoftWrap();
-      case "view.site" -> dock.togglePane("site");
-      case "view.plan" -> dock.togglePane("plan");
-      case "view.findings" -> findings.show(status);
-      case "view.runs" -> {
-        // Focused through the host, not only shown, so a retry still putting focus back into a
-        // pane that was just restored stops and does not take it from the list.
-        dock.focusPane("run");
-        SwingUtilities.invokeLater(runPane::focusList);
-      }
-      case "view.tasks" -> tasks.show();
-      case "view.material" -> showMaterial();
-      case "view.inspector" -> dock.togglePane("inspector");
-      case "view.pin-inspector" -> pinInspector(!inspectorPinned());
-      case "view.agent" -> {
-        boolean closing = "agent".equals(dock.focusedPane());
-        dock.togglePane("agent");
-        if (!closing && agent.needsPermission()) agent.focusPermission();
-      }
-      case "view.3d" -> dock.togglePane("view3d");
-      case "view.editor" -> dock.focusPane("editor");
-      case "view.review" -> {
-        if ("review".equals(dock.focusedPane())) dock.togglePane("review");
-        else proposals.focusReviewTab();
-      }
-      case "view.annotations" -> dock.togglePane("annotations");
-      case "view.copy-position" -> copyPosition();
-      case "view.zoom-in" -> camera(view3d::zoomIn);
-      case "view.zoom-out" -> camera(view3d::zoomOut);
-      case "view.zoom-reset" -> camera(view3d::zoomFit);
-      case "view.nearest-design-layer" -> camera(view3d::showNearestDesignLayer);
-      case "view.nearest-changed-layer" -> camera(view3d::showNearestChangedLayer);
-      case "view.show-selection" -> showSelectionInPreview();
-      case "view.reveal-selection" -> revealSelection();
-      case "view.restore-reveal" -> restoreReveal();
-      case "view.show-new-elements" -> camera(view3d::showNewElements);
-      case "view.dismiss-new-elements" -> view3d.dismissNewElements();
-      default -> showCommandOrExplain(id);
-    }
+  private void bindEngine() {
+    var connection =
+        new EngineCommands(lsp, startup, engines, site.isDemo(), this::engineSettingsPanel);
+    connection.bind(commands, this::restartEngine);
+    commands.bind(
+        "language.choose-engine",
+        () -> showSettings(SettingsDialog.Page.ENGINE),
+        connection::demoReason);
+    commands.bind(
+        "language.problem-details", this::showEngineProblemDetails, this::languageProblemReason);
+    commands.bind(
+        "language.retry-selection",
+        () -> {
+          var panel = engineSettingsPanel();
+          if (panel != null && panel.canRetrySelection()) panel.retrySelection();
+          else if (rejectedSnapshot != null) chooseSnapshot(rejectedSnapshot);
+        },
+        () -> retrySelectionReason("language.retry-selection"));
+    commands.bind("engine.settings", () -> showSettings(SettingsDialog.Page.ENGINE));
+    commands.bind("engine.connection", () -> openEngineSettings(null), connection::demoReason);
+    commands.bind("engine.details", this::showEngineDetails);
+    commands.bind(
+        "engine.change-snapshot",
+        () -> openEngineSettings(LanguageConnectionPanel.Input.WORLD_SNAPSHOT),
+        connection::inputReason);
+    commands.bind(
+        "engine.change-block-list",
+        () -> openEngineSettings(LanguageConnectionPanel.Input.BLOCK_LIST),
+        connection::inputReason);
+    commands.bind(
+        "engine.output",
+        this::showEngineOutput,
+        () -> !site.isDemo() && lsp.exit().isPresent() ? null : "No engine output is available.");
+    commands.bind(
+        "engine.keep-waiting",
+        () -> {
+          banners.keepWaiting();
+          editor.refresh(false);
+        },
+        () -> lsp.startingSlowly() ? null : "The engine is not taking longer than usual to start.");
   }
 
-  private String panesActionReason(String id) {
-    return switch (id) {
-      case "view.tasks" -> tasks.available() ? null : "No background tasks are running.";
-      case "view.theme-dark",
-          "view.theme-light",
-          "view.theme-hc",
-          "view.site",
-          "view.plan",
-          "view.pin-inspector",
-          "view.findings",
-          "view.inspector",
-          "view.3d",
-          "view.annotations",
-          "view.runs" ->
-          null;
-      case "view.material" ->
-          planPane.selectedPlanId() != null && !planPane.isReceiptShowing()
-              ? null
-              : "Select a plan in the Plan tab to view its material counts.";
-      case "view.zoom-in", "view.zoom-out", "view.zoom-reset", "view.soft-wrap-source" -> null;
-      case "view.copy-position" ->
-          view3d == null
-              ? "Point at a cell in the 3D, Top or Side view first."
-              : view3d.copyPositionUnavailable();
-      case "view.nearest-design-layer" ->
-          view3d != null && view3d.hasNearestDesignLayer()
-              ? null
-              : "The current layer or section does not need to move.";
-      case "view.nearest-changed-layer" ->
-          view3d != null && view3d.hasNearestChangedLayer()
-              ? null
-              : "Open a solve result, then move to a layer or section with no changes.";
-      case "view.show-selection" -> showSelectionUnavailable();
-      case "view.reveal-selection" ->
-          obstruction == null
-              ? "Nothing hides the selection. Show in view says when something does."
-              : null;
-      case "view.restore-reveal" -> revealed == null ? "Nothing was revealed to put back." : null;
-      case "view.show-new-elements" ->
-          view3d == null ? View3dPane.NO_NEW_ELEMENTS : view3d.newElementsUnavailable();
-      case "view.dismiss-new-elements" ->
-          view3d == null ? View3dPane.NO_NEW_ELEMENTS : view3d.dismissNewElementsUnavailable();
-      case "view.agent", "view.editor", "view.review" -> null;
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private void runSceneAction(String id) {
-    switch (id) {
-      case "scene.next-shape", "scene.previous-shape" ->
-          shapes.cycle(id.equals("scene.next-shape") ? 1 : -1, this);
-      case "scene.retry-preview" -> localScene.retry();
-      case "scene.cancel-loading", "scene.retry-loading", "scene.loading-details" ->
-          view3d.runPreviewProgress(id);
-      case "scene.retry-renders", "scene.render-details" -> view3d.renders().runRecovery(id);
-      case "scene.retry-overlay" -> view3d.retryOverlay();
-      case "scene.retry-edit" -> view3d.retryEdit();
-      case "scene.finding-source" -> marks.goToFindingSource();
-      case "scene.open-blocking-finding" -> view3d.openBlockingFinding();
-      case "scene.go-to-solving-element" -> goToSolvingElement();
-      case "scene.plan-cell-details" -> view3d.showPlanCellDetails();
-      case "scene.choose-assets" -> {
-        if (localScene != null) localScene.chooseArchive();
-      }
-      case "scene.dismiss-asset-hint" -> {
-        if (localScene != null) localScene.dismissAssetHint();
-      }
-      case "scene.clear-assets" -> {
-        if (localScene != null) localScene.clearArchive();
-      }
-      case "scene.toggle-world" -> {
-        if (localScene != null) camera(localScene::toggleWorld);
-      }
-      case "scene.toggle-design" -> {
-        if (localScene != null) camera(localScene::toggleDesign);
-      }
-      case "scene.toggle-outlines" -> camera(view3d::toggleOutlines);
-      case "slice.toggle-world",
-          "slice.toggle-write",
-          "slice.toggle-clear",
-          "slice.toggle-adopt",
-          "slice.toggle-held",
-          "slice.toggle-conflict",
-          "slice.toggle-below",
-          "slice.reset-filters" ->
-          camera(() -> view3d.runSliceFilter(id));
-      case "scene.mode-3d" -> camera(() -> view3d.setMode(ViewMode.SCENE));
-      case "scene.mode-plan" -> camera(() -> view3d.setMode(ViewMode.PLAN));
-      case "scene.mode-elevation" -> camera(() -> view3d.setMode(ViewMode.ELEVATION));
-      case "scene.mode-profile" -> camera(() -> view3d.setMode(ViewMode.PROFILE));
-      case "scene.mode-render" -> {
-        if (!view3d.isShowing()) dock.revealPreview();
-        view3d.setMode(ViewMode.RENDER);
-        if (memory != null) memory.changed();
-      }
-      case "scene.toggle-see-through" -> {
-        camera(() -> view3d.setSeeThrough(!view3d.isSeeThrough()));
-        arrangementChanged();
-      }
-      case "scene.toggle-plan" -> camera(marks::togglePlan);
-      case "scene.toggle-findings" -> camera(marks::toggleFindings);
-      case "scene.toggle-annotations",
-          "annotations.toggle-through-terrain",
-          "annotations.add-by-click" ->
-          camera(() -> annotations.run(id));
-      case "annotations.add-at",
-          "annotations.copy",
-          "annotations.edit",
-          "annotations.relink",
-          "annotations.remove",
-          "annotations.mark-done",
-          "annotations.reopen",
-          "annotations.refresh" ->
-          annotations.run(id);
-      case "scene.show-finding" ->
-          camera(() -> marks.showFinding(findings.selectedFinding(), status::message));
-      case "scene.select-at-target" -> {
-        if (localScene != null) camera(localScene::selectAtTarget);
-      }
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String sceneActionReason(String id) {
-    return switch (id) {
-      case "scene.cancel-loading", "scene.retry-loading", "scene.loading-details" ->
-          view3d.previewProgressUnavailable(id);
-      case "scene.retry-renders", "scene.render-details" ->
-          view3d.renders().recoveryUnavailable(id);
-      case "scene.retry-overlay" -> view3d.overlayRetryUnavailable();
-      case "scene.retry-edit" -> {
-        var blocked = shapeEditRefusal();
-        yield blocked != null ? blocked : view3d.editRetryUnavailable();
-      }
-      case "scene.finding-source" ->
-          marks == null ? "This workspace is still opening." : marks.findingSourceUnavailable();
-      case "scene.open-blocking-finding" -> view3d.blockingFindingUnavailable();
-      case "scene.go-to-solving-element" ->
-          solveOwners.isEmpty() ? "No solving element is known for the selection." : null;
-      case "scene.plan-cell-details" -> view3d.planCellDetailsUnavailable();
-      case "scene.retry-preview" ->
-          localScene == null ? "Open a local site to retry loading its preview." : null;
-      case "scene.choose-assets", "scene.clear-assets" ->
-          site.isDemo() ? "Choosing an asset archive requires a local site." : null;
-      case "scene.dismiss-asset-hint" ->
-          localScene != null && localScene.offeringAssets()
-              ? null
-              : "No asset archive hint is shown.";
-      // The plan and finding layers draw over any scene, and keep their state while the pane is
-      // hidden, so they are always available, for the same reason as the camera.
-      case "scene.toggle-outlines",
-          "scene.toggle-plan",
-          "scene.toggle-findings",
-          "slice.toggle-world",
-          "slice.toggle-write",
-          "slice.toggle-clear",
-          "slice.toggle-adopt",
-          "slice.toggle-held",
-          "slice.toggle-conflict",
-          "slice.toggle-below",
-          "slice.reset-filters",
-          "scene.show-finding" ->
-          null;
-      case "scene.toggle-annotations",
-          "annotations.toggle-through-terrain",
-          "annotations.add-at",
-          "annotations.add-by-click",
-          "annotations.copy",
-          "annotations.edit",
-          "annotations.relink",
-          "annotations.remove",
-          "annotations.reopen",
-          "annotations.refresh",
-          "annotations.mark-done" ->
-          annotations.unavailableReason(id);
-      case "scene.mode-profile" ->
-          site.isDemo() || view3d.hasExtensionProfiles()
-              ? null
-              : "No extension supplies a profile for this site.";
-      // The modes and see-through are the pane's own state, kept while it is hidden, so they are
-      // always available for the same reason as the camera.
-      case "scene.mode-3d",
-          "scene.mode-plan",
-          "scene.mode-elevation",
-          "scene.mode-render",
-          "scene.toggle-see-through" ->
-          null;
-      case "scene.toggle-world", "scene.toggle-design", "scene.select-at-target" ->
-          // Not tied to whether the 3D view is showing: the handler brings the view forward, as
-          // the camera actions do.
-          site.isDemo()
-              ? "Open a local site to use this preview action."
-              : localScene != null && localScene.hasScene()
-                  ? null
-                  : "The 3D view has no site to draw yet.";
-      case "scene.next-shape", "scene.previous-shape" ->
-          shapes.shapes().size() > 1 ? null : "Select an element with more than one shape.";
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private void runCameraAction(String id) {
-    switch (id) {
-      case "camera.orbit-left" -> camera(() -> view3d.orbitSteps(-1, 0));
-      case "camera.orbit-right" -> camera(() -> view3d.orbitSteps(1, 0));
-      case "camera.orbit-up" -> camera(() -> view3d.orbitSteps(0, 1));
-      case "camera.orbit-down" -> camera(() -> view3d.orbitSteps(0, -1));
-      case "camera.pan-left" -> camera(() -> view3d.panSteps(-1, 0));
-      case "camera.pan-right" -> camera(() -> view3d.panSteps(1, 0));
-      case "camera.pan-up" -> camera(() -> view3d.panSteps(0, 1));
-      case "camera.pan-down" -> camera(() -> view3d.panSteps(0, -1));
-      case "camera.zoom-in" -> camera(() -> view3d.zoomIn());
-      case "camera.zoom-out" -> camera(() -> view3d.zoomOut());
-      case "camera.fly-forward" -> camera(() -> view3d.flySteps(1, 0, 0));
-      case "camera.fly-back" -> camera(() -> view3d.flySteps(-1, 0, 0));
-      case "camera.fly-left" -> camera(() -> view3d.flySteps(0, -1, 0));
-      case "camera.fly-right" -> camera(() -> view3d.flySteps(0, 1, 0));
-      case "camera.fly-up" -> camera(() -> view3d.flySteps(0, 0, 1));
-      case "camera.fly-down" -> camera(() -> view3d.flySteps(0, 0, -1));
-      case "camera.go-to" -> camera(() -> view3d.promptGoTo());
-      case "camera.reset" -> camera(() -> view3d.resetCamera());
-      case "camera.cut-above" -> camera(() -> view3d.promptCut());
-      case "camera.cut-raise" -> camera(() -> view3d.stepCut(1));
-      case "camera.cut-lower" -> camera(() -> view3d.stepCut(-1));
-      case "camera.cut-clear" -> camera(() -> view3d.cutAbove(null));
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String cameraActionReason(String id) {
-    return switch (id) {
-      case "camera.orbit-left",
-          "camera.orbit-right",
-          "camera.orbit-up",
-          "camera.orbit-down",
-          "camera.pan-left",
-          "camera.pan-right",
-          "camera.pan-up",
-          "camera.pan-down",
-          "camera.zoom-in",
-          "camera.zoom-out",
-          "camera.fly-forward",
-          "camera.fly-back",
-          "camera.fly-left",
-          "camera.fly-right",
-          "camera.fly-up",
-          "camera.fly-down",
-          "camera.go-to",
-          "camera.reset",
-          "camera.cut-above",
-          "camera.cut-raise",
-          "camera.cut-lower",
-          "camera.cut-clear" ->
-          null;
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private void runDrawingAction(String id) {
-    switch (id) {
-      case "handles.open-design-file" -> handles.openDesignFile();
-      case "tools.select" -> {
-        if (tools.unavailableReason("tools.cancel") == null) tools.run("tools.cancel");
-        else dock.focusPane("view3d");
-      }
-      case "tools.scratch",
-          "tools.coordinates",
-          "tools.insert",
-          "tools.remove",
-          "tools.box",
-          "tools.pick",
-          "tools.pick-selected",
-          "tools.pick-remove",
-          "tools.range",
-          "tools.commit",
-          "tools.cancel",
-          "tools.draw",
-          "tools.draw-add",
-          "tools.draw-height",
-          "tools.draw-remove",
-          "tools.raise-box-top",
-          "tools.lower-box-top",
-          "tools.raise-box-bottom",
-          "tools.lower-box-bottom",
-          "tools.cancel-job" ->
-          tools.run(id);
-      case "handles.next",
-          "handles.previous",
-          "handles.left",
-          "handles.right",
-          "handles.forward",
-          "handles.back",
-          "handles.up",
-          "handles.down",
-          "handles.cancel" ->
-          handles.run(id);
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String drawingActionReason(String id) {
-    return switch (id) {
-      case "tools.scratch",
-          "tools.coordinates",
-          "tools.insert",
-          "tools.remove",
-          "tools.box",
-          "tools.pick",
-          "tools.pick-selected",
-          "tools.pick-remove",
-          "tools.range",
-          "tools.commit",
-          "tools.cancel",
-          "tools.draw",
-          "tools.draw-add",
-          "tools.draw-height",
-          "tools.draw-remove",
-          "tools.raise-box-top",
-          "tools.lower-box-top",
-          "tools.raise-box-bottom",
-          "tools.lower-box-bottom",
-          "tools.cancel-job" ->
-          tools == null ? "This workspace is still opening." : tools.unavailableReason(id);
-      case "handles.next",
-          "handles.previous",
-          "handles.left",
-          "handles.right",
-          "handles.forward",
-          "handles.back",
-          "handles.up",
-          "handles.down",
-          "handles.cancel" ->
-          handles == null ? "This workspace is still opening." : handles.unavailableReason(id);
-      case "tools.select" -> null;
-      case "handles.open-design-file" ->
-          handles == null
-              ? "This workspace is still opening."
-              : handles.openDesignFileUnavailable();
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private void runInspectorAction(String id) {
-    switch (id) {
-      case "inspector.retry-settings",
-          "inspector.retry-edit",
-          "inspector.open-blocking-finding",
-          "inspector.recover-setting",
-          "inspector.open-settings-file" ->
-          inspector.runRecovery(id);
-      case "inspector.addSetting",
-          "inspector.cancelSettingDraft",
-          "inspector.removeSetting",
-          "inspector.removeField",
-          "inspector.removeRow",
-          "inspector.addRow",
-          "inspector.addSiteSetting",
-          "inspector.removeSiteSetting",
-          "inspector.resetToSite",
-          "inspector.addReference",
-          "inspector.removeReference",
-          "inspector.pickReference",
-          "inspector.cancelPick",
-          "inspector.saveRequiredSiteSettings",
-          "inspector.cancelRequiredSiteSettings",
-          "inspector.addShape" ->
-          inspector.runFormAction(id);
-      case "inspector.redraw" -> shapeDrawing.redraw(activeShapeId());
-      case "inspector.changeHeight" -> {
-        if (tools.session().hasRedrawHeightOffer()) tools.changeRedrawnHeight();
-        else shapeDrawing.changeHeight(activeShapeId());
-      }
-      case "inspector.addPoint" -> shapeDrawing.addPoint(activeShapeId());
-      case "inspector.pickLevel" -> shapeDrawing.pickLevel(activeLevelId());
-      case "inspector.editWithKeys" -> camera(view3d::focusFirstGrip);
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String inspectorActionReason(String id) {
-    return switch (id) {
-      case "inspector.retry-settings",
-          "inspector.retry-edit",
-          "inspector.open-blocking-finding",
-          "inspector.recover-setting",
-          "inspector.open-settings-file" ->
-          inspector == null
-              ? "This workspace is still opening."
-              : inspector.recoveryUnavailable(id);
-      case "inspector.addSetting",
-          "inspector.cancelSettingDraft",
-          "inspector.removeSetting",
-          "inspector.removeField",
-          "inspector.removeRow",
-          "inspector.addRow",
-          "inspector.addSiteSetting",
-          "inspector.removeSiteSetting",
-          "inspector.resetToSite",
-          "inspector.addReference",
-          "inspector.removeReference",
-          "inspector.pickReference",
-          "inspector.cancelPick",
-          "inspector.saveRequiredSiteSettings",
-          "inspector.cancelRequiredSiteSettings",
-          "inspector.addShape" ->
-          inspector != null && inspector.canRunFormAction(id)
-              ? null
-              : "Select a matching setting in the Inspector first.";
-      case "inspector.redraw" -> shapeDrawing.pickReason(activeShapeId());
-      case "inspector.changeHeight" ->
-          tools != null && tools.session().hasRedrawHeightOffer()
-              ? null
-              : shapeDrawing.changeHeightReason(activeShapeId());
-      case "inspector.addPoint" -> shapeDrawing.addPointReason(activeShapeId());
-      case "inspector.pickLevel" -> shapeDrawing.pickLevelReason(activeLevelId());
-      case "inspector.editWithKeys" -> {
-        var reason = previewGripUnavailable();
-        yield reason != null ? reason : view3d.selectedGripUnavailable();
-      }
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private void runReviewAction(String id) {
-    switch (id) {
-      case "agent.start",
-          "agent.configure",
-          "agent.stop",
-          "agent.send",
-          "agent.attach-annotation",
-          "agent.remove-annotation",
-          "agent.check-receipts",
-          "agent.cancel",
-          "agent.allow",
-          "agent.reject" ->
-          agent.run(id);
-      case "job.preview-result",
-          "proposal.review",
-          "proposal.review-files",
-          "proposal.open-conflicting-file",
-          "proposal.refresh",
-          "proposal.accept",
-          "proposal.cancel-accept",
-          "proposal.accept-file",
-          "proposal.reject-file",
-          "checkpoint.save",
-          "proposal.send-back",
-          "proposal.reject",
-          "proposal.undo-accept",
-          "review.reveal-change",
-          "review.accept-change",
-          "review.reject-change",
-          "review.return-to-chat",
-          "checkpoint.recover" ->
-          proposals.run(id);
-      case ProposalController.TOGGLE_PREVIEW -> proposals.togglePreview();
-      case "diff.next-change" -> {
-        var diff = DiffView.focused();
-        if (diff != null) diff.nextChange();
-      }
-      case "diff.prev-change" -> {
-        var diff = DiffView.focused();
-        if (diff != null) diff.previousChange();
-      }
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String reviewActionReason(String id) {
-    return switch (id) {
-      case "job.preview-result",
-          "proposal.review",
-          "proposal.review-files",
-          "proposal.open-conflicting-file",
-          "proposal.refresh",
-          "proposal.accept",
-          "proposal.cancel-accept",
-          "proposal.accept-file",
-          "proposal.reject-file",
-          "checkpoint.save",
-          "proposal.send-back",
-          "proposal.reject",
-          "proposal.undo-accept",
-          "review.reveal-change",
-          "review.accept-change",
-          "review.reject-change",
-          "review.return-to-chat",
-          "checkpoint.recover" ->
-          proposals == null ? "This workspace is still opening." : proposals.unavailableReason(id);
-      case ProposalController.TOGGLE_PREVIEW ->
-          proposals == null ? "This workspace is still opening." : proposals.previewUnavailable();
-      case "diff.next-change" -> {
-        var diff = DiffView.focused();
-        yield diff == null
-            ? "Focus a file comparison to move between its changes."
-            : diff.canGoToNextChange() ? null : "No later change in this comparison.";
-      }
-      case "diff.prev-change" -> {
-        var diff = DiffView.focused();
-        yield diff == null
-            ? "Focus a file comparison to move between its changes."
-            : diff.canGoToPreviousChange() ? null : "No earlier change in this comparison.";
-      }
-      case "agent.start",
-          "agent.configure",
-          "agent.stop",
-          "agent.send",
-          "agent.attach-annotation",
-          "agent.remove-annotation",
-          "agent.check-receipts",
-          "agent.cancel",
-          "agent.allow",
-          "agent.reject" ->
-          agent == null ? "This workspace is still opening." : agent.unavailableReason(id);
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private void runLanguageAction(String id) {
-    switch (id) {
-      case "language.choose-engine" -> showSettings(SettingsDialog.Page.ENGINE);
-      case "language.use-default-engine" -> engines.useDefault();
-      case "language.disconnect" -> ((LanguageServerSession) lsp).disconnect();
-      case "language.trust" -> startup.trust();
-      case "language.forget-trust" -> startup.forgetTrust();
-      case "language.restart" -> restartEngine();
-      case "language.start" -> {
-        var panel = engineSettingsPanel();
-        if (panel != null && panel.canStart()) panel.startEngine();
-        else restartEngine();
-      }
-      case "language.problem-details" -> showEngineProblemDetails();
-      case "language.refresh-saved-files" -> engineSettingsPanel().refreshStored();
-      case "language.retry-selection" -> {
-        var panel = engineSettingsPanel();
-        if (panel != null && panel.canRetrySelection()) panel.retrySelection();
-        else if (rejectedSnapshot != null) chooseSnapshot(rejectedSnapshot);
-      }
-      case "language.retry-saved-files" -> {
-        if (startup != null && startup.canRetryContext()) startup.retryContext();
-        else ((LanguageServerSession) lsp).retrySavedInputs();
-      }
-      case "language.retry-design-checks" -> ((LanguageServerSession) lsp).retryDesignChecks();
-      case "language.retry-preferences" -> {
-        if (startup != null && startup.canRetryPreferences()) startup.retryPreferences();
-        else engines.retryPreferences();
-      }
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String languageActionReason(String id) {
-    return switch (id) {
-      case "language.start" -> languageStartReason();
-      case "language.problem-details" -> languageProblemReason();
-      case "language.refresh-saved-files" -> refreshSavedFilesReason();
-      case "language.retry-selection" -> retrySelectionReason(id);
-      case "language.retry-saved-files" ->
-          canRetrySavedInputs() ? null : "No automatic saved-file selection is ready to retry.";
-      case "language.retry-design-checks" ->
-          lsp instanceof LanguageServerSession session && session.canRetryDesignChecks()
-              ? null
-              : "No design check is ready to retry.";
-      case "language.retry-preferences" ->
-          (startup != null && startup.canRetryPreferences()) || engines.canRetryPreferences()
-              ? null
-              : "No engine preference write is ready to retry.";
-      case "language.restart" -> languageRestartReason();
-      case "language.disconnect" -> disconnectReason();
-      case "language.choose-engine" ->
-          site.isDemo() ? "The demo uses recorded replies and runs no engine." : null;
-      case "language.use-default-engine" ->
-          site.isDemo()
-              ? "The demo uses recorded replies and runs no engine."
-              : engines.defaultEngineUnavailable();
-      case "language.trust" ->
-          startup == null
-              ? "You can only change trust for a local site when Studio can save your settings."
-              : startup.trusted() ? "This site is already trusted." : null;
-      case "language.forget-trust" ->
-          startup == null
-              ? "You can only change trust for a local site when Studio can save your settings."
-              : startup.trusted() ? null : "This site is not trusted.";
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private String languageStartReason() {
-
-    if (site.isDemo()) return "The demo uses recorded replies and runs no engine.";
-    var panel = engineSettingsPanel();
-    if (panel != null && panel.canStart()) return null;
-    if (!(lsp instanceof LanguageServerSession session))
-      return "This site has no engine connection.";
-    if (session.connected()) return "The engine is already connected.";
-    if (startup != null && !startup.trusted()) return "Trust this site to start the engine.";
-    return engines.current().isPresent() ? null : "Choose an engine before starting it.";
+  private void showEngineDetails() {
+    var state = engineState();
+    serverStatus.show(
+        state == ServerStatus.State.READY ? engineInputs() : null,
+        state == ServerStatus.State.CHECKING ? ServerStatus.checkingFile(lsp) : null,
+        lsp.exit().orElse(null),
+        site.name(),
+        engines.searching());
   }
 
   private String retrySelectionReason(String id) {
@@ -5945,218 +5322,169 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : "No saved-file selection is ready to retry.";
   }
 
-  private String languageRestartReason() {
-    return startup != null && !startup.trusted()
-        ? "Trust this site before starting its engine."
-        : lsp instanceof LanguageServerSession session
-                && (session.connected() || engines.current().isPresent())
-            ? null
-            : "Choose an engine to start it.";
-  }
-
-  private String disconnectReason() {
-    return lsp instanceof LanguageServerSession session
-            && session.connected()
-            && lsp.state() != LanguageServer.State.STOPPED
-        ? null
-        : "The engine is not running.";
-  }
-
   private String languageProblemReason() {
 
     var problem = engineProblem();
     return problem != null && problem.details() != null ? null : "No engine problem has details.";
   }
 
-  private String refreshSavedFilesReason() {
-
-    var panel = engineSettingsPanel();
-    if (panel == null) return "Open Engine settings to refresh saved files.";
-    return panel.canRefreshStored() ? null : "The list of saved files is already loading.";
+  private void bindSite() {
+    commands.bind(
+        "extensions.disable",
+        this::disableExtension,
+        () ->
+            extensions == null || extensions.session().loadedModules().isEmpty()
+                ? "No loaded Studio extensions in this site."
+                : null);
+    commands.bind(
+        "extensions.manage",
+        this::manageExtensions,
+        () ->
+            extensions == null
+                ? "Open a local site with Studio settings available to change extension permissions."
+                : null);
+    bindDemoState("demo.ready", LanguageServer.State.READY);
+    bindDemoState("demo.paused", LanguageServer.State.PAUSED);
+    bindDemoState("demo.reloading", LanguageServer.State.RELOADING);
+    bindDemoState("demo.stopped", LanguageServer.State.STOPPED);
+    commands.bind(
+        "site.snapshots",
+        this::showSnapshots,
+        () ->
+            commandFacts.snapshots().isEmpty() && acceptedSnapshotSelector() == null
+                ? "Fetch a world snapshot first."
+                : null);
+    commands.bind(
+        "site.snapshot-details",
+        this::showSnapshotDetails,
+        () -> acceptedSnapshotSelector() == null ? "No world snapshot selected." : null);
   }
 
-  private void runSiteAction(String id) {
-    switch (id) {
-      case "extensions.disable" -> disableExtension();
-      case "extensions.manage" -> manageExtensions();
-      case "demo.ready" -> serverState(LanguageServer.State.READY);
-      case "demo.paused" -> serverState(LanguageServer.State.PAUSED);
-      case "demo.reloading" -> serverState(LanguageServer.State.RELOADING);
-      case "demo.stopped" -> serverState(LanguageServer.State.STOPPED);
-      case "site.snapshots" ->
-          toolbar.showSnapshots(
-              StoredInputs.choices(
-                  commandFacts.snapshots(),
-                  SiteArtifacts.digest(acceptedSnapshotSelector()),
-                  startup == null ? null : startup.rememberedSnapshot()),
-              acceptedSnapshotSelector(),
-              this::chooseSnapshot);
-      case "site.snapshot-details" -> {
-        var selector = acceptedSnapshotSelector();
-        if (selector == null) return;
-        var file = toolbarSnapshot(selector);
-        boolean canChange = file == null && unavailableReason("engine.change-snapshot") == null;
-        problems.details(
-            "World snapshot details",
-            file == null
-                ? "The selected world snapshot’s file is unavailable."
-                : ArtifactDate.fileTime(file.modified())
-                    + " · "
-                    + (file.kind().equals("manifest") ? "Whole site" : "Tile"),
-            selector,
-            "engine.change-snapshot",
-            Actions.get("engine.change-snapshot").name(),
-            canChange ? () -> run("engine.change-snapshot") : null);
-      }
-      default -> showCommandOrExplain(id);
+  private void bindDemoState(String id, LanguageServer.State state) {
+    commands.bind(
+        id,
+        () -> serverState(state),
+        () -> site.isDemo() ? null : "Recorded engine states are available only in the demo.");
+  }
+
+  private void showSnapshots() {
+    var selector = acceptedSnapshotSelector();
+    toolbar.showSnapshots(
+        StoredInputs.choices(
+            commandFacts.snapshots(),
+            SiteArtifacts.digest(selector),
+            startup == null ? null : startup.rememberedSnapshot()),
+        selector,
+        this::chooseSnapshot);
+  }
+
+  private void showSnapshotDetails() {
+    var selector = acceptedSnapshotSelector();
+    if (selector == null) return;
+    var file = toolbarSnapshot(selector);
+    boolean canChange = file == null && unavailableReason("engine.change-snapshot") == null;
+    problems.details(
+        "World snapshot details",
+        file == null
+            ? "The selected world snapshot’s file is unavailable."
+            : ArtifactDate.fileTime(file.modified())
+                + " · "
+                + (file.kind().equals("manifest") ? "Whole site" : "Tile"),
+        selector,
+        "engine.change-snapshot",
+        Actions.get("engine.change-snapshot").name(),
+        canChange ? () -> run("engine.change-snapshot") : null);
+  }
+
+  private void bindPlans() {
+    commands.bindPlan(
+        "plan.compare",
+        this::comparePlans,
+        () -> siteArtifacts.plans().size() >= 2 ? null : "Needs two plans in this site.");
+    commands.bind(
+        "plan.retry-read",
+        () -> selectStoredPlan(selectedPlanId),
+        () ->
+            !artifactReads.readingPlan() && planPane.retryReadAvailable()
+                ? null
+                : "There is no plan to read again.");
+    commands.bind(
+        "plan.cancel-materials",
+        () -> planPane.material().cancel(),
+        () ->
+            !planPane.isReceiptShowing() && planPane.material().canCancel()
+                ? null
+                : "No material count is running.");
+    commands.bind(
+        "plan.retry-materials",
+        () -> planPane.material().retry(),
+        () ->
+            !planPane.isReceiptShowing() && planPane.material().canRetry()
+                ? null
+                : "There is no material count to retry.");
+    commands.bind(
+        "plan.retry-renders",
+        planPane::refreshRenders,
+        () ->
+            !planPane.isReceiptShowing() && planPane.renders().canRetrySavedRenders()
+                ? null
+                : "There are no saved renders to retry.");
+    commands.bind(
+        "plan.stop-render",
+        () -> planPane.renders().stopRender(),
+        () ->
+            !planPane.isReceiptShowing() && planPane.renders().canStopRender()
+                ? null
+                : "No render can be stopped for the selected plan.");
+    commands.bind(
+        "plan.again",
+        () -> {
+          if (hasPendingSolve()) showPlanSolveStep();
+          else openForm(planGenerationDialog, this::openPlanForm);
+        },
+        this::createPlanReason);
+    commands.bind("plan.repeat", this::repeatPlan, () -> unavailableReason("plan.again"));
+    commands.bindPlan(
+        "plan.render",
+        plan ->
+            openForm(
+                renderAllDialog,
+                plan,
+                defaults ->
+                    renderAllDialog =
+                        RenderAllPanel.show(
+                            this, site.root(), localCommandRuns, engines, defaults)),
+        () ->
+            site.isDemo()
+                ? "Studio shows saved renders in the demo. Open a local site to create new renders."
+                : null);
+    commands.bind(
+        "plan.note",
+        () ->
+            openForm(
+                receiptNoteDialog,
+                defaults ->
+                    receiptNoteDialog =
+                        ReceiptNotePanel.show(
+                            this, site.root(), localCommandRuns, engines, defaults)),
+        () -> site.isDemo() ? "Adding a receipt note requires a local site." : null);
+  }
+
+  private void comparePlans(String plan) {
+    if (comparisonDialog != null && comparisonDialog.isDisplayable()) {
+      comparisonDialog.toFront();
+      return;
     }
-  }
-
-  private String siteActionReason(String id) {
-    return switch (id) {
-      case "site.snapshots" ->
-          commandFacts.snapshots().isEmpty() && acceptedSnapshotSelector() == null
-              ? "Fetch a world snapshot first."
-              : null;
-      case "site.snapshot-details" ->
-          acceptedSnapshotSelector() == null ? "No world snapshot selected." : null;
-      case "demo.ready", "demo.paused", "demo.reloading", "demo.stopped" ->
-          site.isDemo() ? null : "Recorded engine states are available only in the demo.";
-      case "extensions.disable" ->
-          extensions == null || extensions.session().loadedModules().isEmpty()
-              ? "No loaded Studio extensions in this site."
-              : null;
-      case "extensions.manage" ->
-          extensions == null
-              ? "Open a local site with Studio settings available to change extension permissions."
-              : null;
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private void runEngineAction(String id) {
-    switch (id) {
-      case "engine.settings" -> showSettings(SettingsDialog.Page.ENGINE);
-      case "engine.connection" -> openEngineSettings(null);
-      case "engine.details" -> {
-        var state = engineState();
-        serverStatus.show(
-            state == ServerStatus.State.READY ? engineInputs() : null,
-            state == ServerStatus.State.CHECKING ? ServerStatus.checkingFile(lsp) : null,
-            lsp.exit().orElse(null),
-            site.name(),
-            engines.searching());
-      }
-      case "engine.change-snapshot" ->
-          openEngineSettings(LanguageConnectionPanel.Input.WORLD_SNAPSHOT);
-      case "engine.change-block-list" ->
-          openEngineSettings(LanguageConnectionPanel.Input.BLOCK_LIST);
-      case "engine.output" -> showEngineOutput();
-      case "engine.keep-waiting" -> {
-        banners.keepWaiting();
-        editor.refresh(false);
-      }
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String engineActionReason(String id) {
-    return switch (id) {
-      case "engine.settings", "engine.details" -> null;
-      case "engine.connection" ->
-          site.isDemo() ? "The demo uses recorded replies and runs no engine." : null;
-      case "engine.change-snapshot", "engine.change-block-list" ->
-          lsp instanceof LanguageServerSession session
-                  && session.connected()
-                  && (lsp.state() == LanguageServer.State.READY
-                      || lsp.state() == LanguageServer.State.PAUSED)
-              ? null
-              : "Start the engine to choose saved files.";
-      case "engine.output" ->
-          !site.isDemo() && lsp.exit().isPresent() ? null : "No engine output is available.";
-      case "engine.keep-waiting" ->
-          lsp.startingSlowly() ? null : "The engine is not taking longer than usual to start.";
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private void runPlansAction(String id, String plan) {
-    switch (id) {
-      case "plan.compare" -> {
-        if (comparisonDialog == null || !comparisonDialog.isDisplayable()) {
-          comparisonDialog =
-              site.isDemo()
-                  ? PlanComparisonBrowser.showDemo(this)
-                  : PlanComparisonBrowser.showLocal(this, site.root());
-          PlanComparisonBrowser.attachActions(comparisonDialog, this);
-          var browser = (PlanComparisonBrowser) comparisonDialog.getContentPane();
-          var plans = siteArtifacts.plans().stream().map(SiteArtifacts.Plan::id).toList();
-          int at = plans.indexOf(plan);
-          if (at >= 0) browser.seed(at + 1 < plans.size() ? plans.get(at + 1) : null, plan);
-          browser.route(this::run, target -> planApplyReason(target, applyCommandReason()));
-        } else comparisonDialog.toFront();
-      }
-      case "plan.retry-read" -> selectStoredPlan(selectedPlanId);
-      case "plan.cancel-materials" -> planPane.material().cancel();
-      case "plan.retry-materials" -> planPane.material().retry();
-      case "plan.retry-renders" -> planPane.refreshRenders();
-      case "plan.stop-render" -> planPane.renders().stopRender();
-      case "plan.again" -> {
-        if (hasPendingSolve()) showPlanSolveStep();
-        else openForm(planGenerationDialog, defaults -> openPlanForm(defaults));
-      }
-      case "plan.repeat" -> repeatPlan();
-      case "plan.render" ->
-          openForm(
-              renderAllDialog,
-              plan,
-              defaults ->
-                  renderAllDialog =
-                      RenderAllPanel.show(this, site.root(), localCommandRuns, engines, defaults));
-      case "plan.note" ->
-          openForm(
-              receiptNoteDialog,
-              defaults ->
-                  receiptNoteDialog =
-                      ReceiptNotePanel.show(
-                          this, site.root(), localCommandRuns, engines, defaults));
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String plansActionReason(String id) {
-    return switch (id) {
-      case "plan.retry-renders" ->
-          !planPane.isReceiptShowing() && planPane.renders().canRetrySavedRenders()
-              ? null
-              : "There are no saved renders to retry.";
-      case "plan.stop-render" ->
-          !planPane.isReceiptShowing() && planPane.renders().canStopRender()
-              ? null
-              : "No render can be stopped for the selected plan.";
-      case "plan.retry-read" ->
-          !artifactReads.readingPlan() && planPane.retryReadAvailable()
-              ? null
-              : "There is no plan to read again.";
-      case "plan.cancel-materials" ->
-          !planPane.isReceiptShowing() && planPane.material().canCancel()
-              ? null
-              : "No material count is running.";
-      case "plan.retry-materials" ->
-          !planPane.isReceiptShowing() && planPane.material().canRetry()
-              ? null
-              : "There is no material count to retry.";
-      case "plan.compare" ->
-          siteArtifacts.plans().size() >= 2 ? null : "Needs two plans in this site.";
-      case "plan.repeat" -> unavailableReason("plan.again");
-      case "plan.again" -> createPlanReason();
-      case "plan.render" ->
-          site.isDemo()
-              ? "Studio shows saved renders in the demo. Open a local site to create new renders."
-              : null;
-      case "plan.note" -> site.isDemo() ? "Adding a receipt note requires a local site." : null;
-      default -> UNAVAILABLE_ACTION;
-    };
+    comparisonDialog =
+        site.isDemo()
+            ? PlanComparisonBrowser.showDemo(this)
+            : PlanComparisonBrowser.showLocal(this, site.root());
+    PlanComparisonBrowser.attachActions(comparisonDialog, this);
+    var browser = (PlanComparisonBrowser) comparisonDialog.getContentPane();
+    var plans = siteArtifacts.plans().stream().map(SiteArtifacts.Plan::id).toList();
+    int at = plan == null ? -1 : plans.indexOf(plan);
+    if (at >= 0) browser.seed(at + 1 < plans.size() ? plans.get(at + 1) : null, plan);
+    browser.route(this::run, target -> planApplyReason(target, applyCommandReason()));
   }
 
   private String createPlanReason() {
@@ -6174,130 +5502,125 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : null;
   }
 
-  private void runRunsAction(String id) {
-    switch (id) {
-      case "receipt.retry-read" -> loadReceipt(selectedReceiptId, true);
-      case "run.cancel" -> runLog.cancelSelected();
-      case "run.clear-finished" -> runLog.clearFinished();
-      case "operation.verify" -> verifyOperation();
-      default -> showCommandOrExplain(id);
+  private void bindRuns() {
+    commands.bind(
+        "receipt.retry-read",
+        () -> loadReceipt(selectedReceiptId, true),
+        () ->
+            planPane.isReceiptShowing() && receiptSummary.retryAvailable()
+                ? null
+                : "There is no receipt to read again.");
+    commands.bind(
+        "run.cancel",
+        runLog::cancelSelected,
+        () -> runLog.cancellable() ? null : "No command is running.");
+    commands.bind(
+        "run.clear-finished",
+        runLog::clearFinished,
+        () -> runLog.hasFinished() ? null : "No finished runs to clear.");
+    commands.bind(
+        "operation.verify",
+        this::verifyOperation,
+        () ->
+            site.isDemo()
+                ? "Open a local site to check a completed operation."
+                : followThrough().unavailableReason());
+  }
+
+  private void bindServerCommands() {
+    commands.bindPlan(
+        "server.apply",
+        plan -> openMutationReview(MutationReview.Mode.APPLY, plan),
+        () -> worldChangeReason(MutationReview.Mode.APPLY),
+        this::planApplyReason);
+    commands.bindPlan(
+        "server.rollback",
+        plan -> openMutationReview(MutationReview.Mode.ROLLBACK, plan),
+        () -> worldChangeReason(MutationReview.Mode.ROLLBACK));
+    commands.bind(
+        "server.apply-dry-run",
+        () ->
+            openForm(
+                applyDryRunDialog,
+                defaults ->
+                    applyDryRunDialog =
+                        ApplyDryRunPanel.show(
+                            this, site.root(), preferences, localCommandRuns, engines, defaults)),
+        () -> site.isDemo() ? "Apply dry run requires a local site." : null);
+    commands.bind(
+        "server.fetch-world",
+        () -> openForm(fetchWorldDialog, this::openFetch),
+        () -> site.isDemo() ? "Fetching a world requires a local site." : null);
+    commands.bind(
+        "server.recovery",
+        this::openRecovery,
+        () -> site.isDemo() ? "Open a local site to inspect an interrupted world command." : null);
+    commands.bind(
+        "server.check",
+        () ->
+            openForm(
+                checkEvidenceDialog,
+                defaults ->
+                    checkEvidenceDialog =
+                        CheckEvidencePanel.show(
+                            this, site.root(), localCommandRuns, engines, defaults)),
+        () -> site.isDemo() ? "Checking a receipt requires a site folder." : null);
+    commands.bind("server.servers", this::openServers);
+    bindServerEditor("servers.add-server", ServerEditPanel.Mode.ADD_SERVER);
+    bindServerEditor("servers.edit-server", ServerEditPanel.Mode.EDIT_SERVER);
+    bindServerEditor("servers.add-site", ServerEditPanel.Mode.ADD_SITE);
+  }
+
+  private void bindServerEditor(String id, ServerEditPanel.Mode mode) {
+    commands.bind(
+        id,
+        () -> {
+          openServers();
+          ServerConfigurationPanel.of(serversDialog).edit(mode);
+        },
+        () -> site.isDemo() ? "Changing servers.json requires a local site." : null);
+  }
+
+  private JDialog openFetch(CommandDefaults defaults) {
+    fetchWorldDialog =
+        FetchWorldPanel.show(
+            this, site.root(), preferences, localCommandRuns, memory, engines, defaults);
+    ((LocalCommandPanel) fetchWorldDialog.getContentPane()).snapshotInUse(this::usesSnapshot);
+    return fetchWorldDialog;
+  }
+
+  private void openServers() {
+    if (serversDialog != null && serversDialog.isDisplayable()) serversDialog.toFront();
+    else
+      serversDialog =
+          ServerConfigurationPanel.show(this, preferences, site.root(), this::useServer);
+  }
+
+  private void openRecovery() {
+    if (recoveryDialog != null && recoveryDialog.isDisplayable()) recoveryDialog.toFront();
+    else recoveryDialog = RecoveryPanel.show(this, site.root(), mutationRuns);
+  }
+
+  private void openMutationReview(MutationReview.Mode mode, String plan) {
+    if (mutationDialog != null
+        && mutationDialog.isDisplayable()
+        && ((MutationPanel) mutationDialog.getContentPane()).busyDialog()) {
+      mutationDialog.toFront();
+      return;
     }
+    closeMutationReview.run();
+    closeMutationReview = () -> {};
+    closeMutationReview =
+        mutationReviewOpener.open(site.root(), preferences, mutationRuns, mode, plan);
   }
 
-  private String runsActionReason(String id) {
-    return switch (id) {
-      case "run.cancel" -> runLog.cancellable() ? null : "No command is running.";
-      case "run.clear-finished" -> runLog.hasFinished() ? null : "No finished runs to clear.";
-      case "receipt.retry-read" ->
-          planPane.isReceiptShowing() && receiptSummary.retryAvailable()
-              ? null
-              : "There is no receipt to read again.";
-      case "operation.verify" ->
-          site.isDemo()
-              ? "Open a local site to check a completed operation."
-              : followThrough().unavailableReason();
-      default -> UNAVAILABLE_ACTION;
-    };
-  }
-
-  private void runServerAction(String id, String plan) {
-    switch (id) {
-      case "server.apply", "server.rollback" -> {
-        if (mutationDialog != null
-            && mutationDialog.isDisplayable()
-            && ((MutationPanel) mutationDialog.getContentPane()).busyDialog()) {
-          mutationDialog.toFront();
-          return;
-        }
-        closeMutationReview.run();
-        closeMutationReview = () -> {};
-        var mode =
-            id.equals("server.apply") ? MutationReview.Mode.APPLY : MutationReview.Mode.ROLLBACK;
-        closeMutationReview =
-            mutationReviewOpener.open(site.root(), preferences, mutationRuns, mode, plan);
-      }
-      case "server.apply-dry-run" ->
-          openForm(
-              applyDryRunDialog,
-              defaults ->
-                  applyDryRunDialog =
-                      ApplyDryRunPanel.show(
-                          this, site.root(), preferences, localCommandRuns, engines, defaults));
-      case "server.fetch-world" ->
-          openForm(
-              fetchWorldDialog,
-              defaults -> {
-                fetchWorldDialog =
-                    FetchWorldPanel.show(
-                        this,
-                        site.root(),
-                        preferences,
-                        localCommandRuns,
-                        memory,
-                        engines,
-                        defaults);
-                ((LocalCommandPanel) fetchWorldDialog.getContentPane())
-                    .snapshotInUse(this::usesSnapshot);
-                return fetchWorldDialog;
-              });
-      case "server.recovery" -> {
-        if (recoveryDialog == null || !recoveryDialog.isDisplayable())
-          recoveryDialog = RecoveryPanel.show(this, site.root(), mutationRuns);
-        else recoveryDialog.toFront();
-      }
-      case "server.servers" -> {
-        if (serversDialog == null || !serversDialog.isDisplayable())
-          serversDialog =
-              ServerConfigurationPanel.show(this, preferences, site.root(), this::useServer);
-        else serversDialog.toFront();
-      }
-      case "servers.add-server", "servers.edit-server", "servers.add-site" -> {
-        // The commands work on the file the Servers window has loaded, so they open it first.
-        if (serversDialog == null || !serversDialog.isDisplayable())
-          serversDialog =
-              ServerConfigurationPanel.show(this, preferences, site.root(), this::useServer);
-        else serversDialog.toFront();
-        ServerConfigurationPanel.of(serversDialog)
-            .edit(
-                switch (id) {
-                  case "servers.add-server" -> ServerEditPanel.Mode.ADD_SERVER;
-                  case "servers.edit-server" -> ServerEditPanel.Mode.EDIT_SERVER;
-                  default -> ServerEditPanel.Mode.ADD_SITE;
-                });
-      }
-      case "server.check" ->
-          openForm(
-              checkEvidenceDialog,
-              defaults ->
-                  checkEvidenceDialog =
-                      CheckEvidencePanel.show(
-                          this, site.root(), localCommandRuns, engines, defaults));
-      default -> showCommandOrExplain(id);
-    }
-  }
-
-  private String serverActionReason(String id) {
-    return switch (id) {
-      case "server.fetch-world" -> site.isDemo() ? "Fetching a world requires a local site." : null;
-      case "server.apply-dry-run" -> site.isDemo() ? "Apply dry run requires a local site." : null;
-      case "server.apply", "server.rollback" ->
-          site.isDemo()
-              ? "Reviewing a world change requires a local site."
-              : engines.current().isPresent()
-                  ? null
-                  : engines.searching()
-                      ? "Studio is still looking for the engine."
-                      : id.equals("server.rollback")
-                          ? "Choose an engine before rolling back changes."
-                          : "Choose an engine before applying changes.";
-      case "server.check" -> site.isDemo() ? "Checking a receipt requires a site folder." : null;
-      case "server.recovery" ->
-          site.isDemo() ? "Open a local site to inspect an interrupted world command." : null;
-      case "server.servers" -> null;
-      case "servers.add-server", "servers.edit-server", "servers.add-site" ->
-          site.isDemo() ? "Changing servers.json requires a local site." : null;
-      default -> UNAVAILABLE_ACTION;
-    };
+  private String worldChangeReason(MutationReview.Mode mode) {
+    if (site.isDemo()) return "Reviewing a world change requires a local site.";
+    if (engines.current().isPresent()) return null;
+    if (engines.searching()) return "Studio is still looking for the engine.";
+    return mode == MutationReview.Mode.ROLLBACK
+        ? "Choose an engine before rolling back changes."
+        : "Choose an engine before applying changes.";
   }
 
   private void refreshOpenForms() {
@@ -6553,32 +5876,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   @Override
   public String unavailableReason(String id) {
-    if (siteActions.has(id)) {
-      return disposed ? "This site is closed." : siteActions.unavailableReason(id);
-    }
-    Actions.get(id);
     if (disposed) return "This site is closed.";
-    return switch (CommandDomain.of(id)) {
-      case SHELL -> shellActionReason(id);
-      case MESSAGES -> messagesActionReason(id);
-      case SOLVE -> solveActionReason(id);
-      case FILES -> filesActionReason(id);
-      case EDITING -> editingActionReason(id);
-      case NAVIGATION -> navigationActionReason(id);
-      case PANES -> panesActionReason(id);
-      case SCENE -> sceneActionReason(id);
-      case CAMERA -> cameraActionReason(id);
-      case DRAWING -> drawingActionReason(id);
-      case INSPECTOR -> inspectorActionReason(id);
-      case REVIEW -> reviewActionReason(id);
-      case LANGUAGE -> languageActionReason(id);
-      case SITE -> siteActionReason(id);
-      case ENGINE -> engineActionReason(id);
-      case PLANS -> plansActionReason(id);
-      case RUNS -> runsActionReason(id);
-      case SERVER -> serverActionReason(id);
-      case OTHER -> UNAVAILABLE_ACTION;
-    };
+    return siteActions.has(id) ? siteActions.unavailableReason(id) : commands.unavailableReason(id);
   }
 
   public FormatSession formatSession() {
@@ -6878,8 +6177,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       ((LanguageConnectionPanel) languageDialog.getContentPane()).close();
       languageDialog.dispose();
     }
-    unsubscribe.run();
-    unsubscribeEngine.run();
+    unsubscribeWorkspace.run();
     if (startup != null) startup.close();
     closeCommandDialogs();
     // Cancels any streaming command and drops its listeners, so a late event changes nothing.
@@ -7092,20 +6390,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Shows the command an action would run. The demo runs no `ae` command, and an action with none
   /// says it is not in the demo yet.
-  private void showCommandOrExplain(String id) {
-    var name = withoutEllipsis(actionName(Actions.get(id)));
-    var line = commandLine(id);
-    if (line == null) {
-      status.message("The demo doesn’t include “" + name + "”.");
-      return;
-    }
-    CommandDialog.show(this, name, line);
-  }
-
-  private static String withoutEllipsis(String name) {
-    return name.endsWith("…") ? name.substring(0, name.length() - 1) : name;
-  }
-
   void showWorkspaceProblem(
       String key, String title, String headline, Throwable failure, Runnable retry) {
     problems.report(key, title, headline, failure, retry);
@@ -7499,17 +6783,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       shapes.select(part, this);
       MenuBars.dispatch(this, id);
     } else revealSelectedElement(address.element());
-  }
-
-  private ElementShapes.ShapeId activeShapeId() {
-    return shapes
-        .currentShape()
-        .map(ElementShapes.Shape::id)
-        .orElseGet(() -> shapes.current().orElse(null));
-  }
-
-  private ElementShapes.LevelId activeLevelId() {
-    return shapes.currentLevel().map(ElementShapes.Level::id).orElseGet(shapeDrawing::currentLevel);
   }
 
   private String shapeEditRefusal() {

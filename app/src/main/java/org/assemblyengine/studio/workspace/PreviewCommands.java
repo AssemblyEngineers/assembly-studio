@@ -1,0 +1,178 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.function.Supplier;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.ViewMode;
+
+/// Moving the camera brings the preview forward, even when it is behind another pane. Switching to
+/// saved renders reveals the preview without moving keyboard focus to the scene.
+record PreviewCommands(View3dPane view, DockHost dock, SiteMemory memory) {
+  void move(Runnable change) {
+    if (!view.isShowing()) dock.focusPane("view3d");
+    change.run();
+    remember();
+  }
+
+  private void remember() {
+    if (memory != null) memory.changed();
+  }
+
+  private void renderMode() {
+    if (!view.isShowing()) dock.revealPreview();
+    view.setMode(ViewMode.RENDER);
+    remember();
+  }
+
+  void bind(CommandBindings commands, boolean demo, Runnable arrangementChanged) {
+    bindCamera(commands);
+    commands.bind("view.zoom-in", moving(view::zoomIn));
+    commands.bind("view.zoom-out", moving(view::zoomOut));
+    commands.bind("view.zoom-reset", moving(view::zoomFit));
+    commands.bind(
+        "view.nearest-design-layer",
+        moving(view::showNearestDesignLayer),
+        () ->
+            view.hasNearestDesignLayer()
+                ? null
+                : "The current layer or section does not need to move.");
+    commands.bind(
+        "view.nearest-changed-layer",
+        moving(view::showNearestChangedLayer),
+        () ->
+            view.hasNearestChangedLayer()
+                ? null
+                : "Open a solve result, then move to a layer or section with no changes.");
+    commands.bind(
+        "view.show-new-elements", moving(view::showNewElements), view::newElementsUnavailable);
+    commands.bind(
+        "view.dismiss-new-elements", view::dismissNewElements, view::dismissNewElementsUnavailable);
+    commands.bind("scene.mode-3d", moving(() -> view.setMode(ViewMode.SCENE)));
+    commands.bind("scene.mode-plan", moving(() -> view.setMode(ViewMode.PLAN)));
+    commands.bind("scene.mode-elevation", moving(() -> view.setMode(ViewMode.ELEVATION)));
+    commands.bind("scene.mode-render", this::renderMode);
+    commands.bind(
+        "scene.mode-profile",
+        moving(() -> view.setMode(ViewMode.PROFILE)),
+        () ->
+            demo || view.hasExtensionProfiles()
+                ? null
+                : "No extension supplies a profile for this site.");
+    commands.bind(
+        "scene.toggle-see-through",
+        () -> {
+          move(() -> view.setSeeThrough(!view.isSeeThrough()));
+          arrangementChanged.run();
+        });
+    commands.bind("scene.toggle-outlines", moving(view::toggleOutlines));
+    commands.delegate(
+        id -> move(() -> view.runSliceFilter(id)),
+        id -> null,
+        "slice.toggle-world",
+        "slice.toggle-write",
+        "slice.toggle-clear",
+        "slice.toggle-adopt",
+        "slice.toggle-held",
+        "slice.toggle-conflict",
+        "slice.toggle-below",
+        "slice.reset-filters");
+    commands.delegate(
+        view::runPreviewProgress,
+        view::previewProgressUnavailable,
+        "scene.cancel-loading",
+        "scene.retry-loading",
+        "scene.loading-details");
+    commands.delegate(
+        id -> view.renders().runRecovery(id),
+        id -> view.renders().recoveryUnavailable(id),
+        "scene.retry-renders",
+        "scene.render-details");
+    commands.bind("scene.retry-overlay", view::retryOverlay, view::overlayRetryUnavailable);
+    commands.bind(
+        "scene.open-blocking-finding", view::openBlockingFinding, view::blockingFindingUnavailable);
+    commands.bind(
+        "scene.plan-cell-details", view::showPlanCellDetails, view::planCellDetailsUnavailable);
+  }
+
+  void bindLayers(CommandBindings commands, SceneMarks marks, AnnotationsPanel annotations) {
+    commands.bind(
+        "scene.finding-source", marks::goToFindingSource, marks::findingSourceUnavailable);
+    commands.bind("scene.toggle-plan", moving(marks::togglePlan));
+    commands.bind("scene.toggle-findings", moving(marks::toggleFindings));
+    commands.delegate(
+        id -> move(() -> annotations.run(id)),
+        annotations::unavailableReason,
+        "scene.toggle-annotations",
+        "annotations.toggle-through-terrain",
+        "annotations.add-by-click");
+    commands.delegate(
+        annotations::run,
+        annotations::unavailableReason,
+        "annotations.add-at",
+        "annotations.copy",
+        "annotations.edit",
+        "annotations.relink",
+        "annotations.remove",
+        "annotations.mark-done",
+        "annotations.reopen",
+        "annotations.refresh");
+  }
+
+  void bindTerrain(CommandBindings commands, LocalScene scene) {
+    if (scene == null) {
+      commands.unavailable(
+          "Open a local site to retry loading its preview.", "scene.retry-preview");
+      commands.unavailable(
+          "Choosing an asset archive requires a local site.",
+          "scene.choose-assets",
+          "scene.clear-assets");
+      commands.unavailable("No asset archive hint is shown.", "scene.dismiss-asset-hint");
+      commands.unavailable(
+          "Open a local site to use this preview action.",
+          "scene.toggle-world",
+          "scene.toggle-design",
+          "scene.select-at-target");
+      return;
+    }
+    commands.bind("scene.retry-preview", scene::retry);
+    commands.bind("scene.choose-assets", scene::chooseArchive);
+    commands.bind("scene.clear-assets", scene::clearArchive);
+    commands.bind(
+        "scene.dismiss-asset-hint",
+        scene::dismissAssetHint,
+        () -> scene.offeringAssets() ? null : "No asset archive hint is shown.");
+    Supplier<String> reason =
+        () -> scene.hasScene() ? null : "The 3D view has no site to draw yet.";
+    commands.bind("scene.toggle-world", moving(scene::toggleWorld), reason);
+    commands.bind("scene.toggle-design", moving(scene::toggleDesign), reason);
+    commands.bind("scene.select-at-target", moving(scene::selectAtTarget), reason);
+  }
+
+  private Runnable moving(Runnable action) {
+    return () -> move(action);
+  }
+
+  private void bindCamera(CommandBindings commands) {
+    commands.bind("camera.orbit-left", moving(() -> view.orbitSteps(-1, 0)));
+    commands.bind("camera.orbit-right", moving(() -> view.orbitSteps(1, 0)));
+    commands.bind("camera.orbit-up", moving(() -> view.orbitSteps(0, 1)));
+    commands.bind("camera.orbit-down", moving(() -> view.orbitSteps(0, -1)));
+    commands.bind("camera.pan-left", moving(() -> view.panSteps(-1, 0)));
+    commands.bind("camera.pan-right", moving(() -> view.panSteps(1, 0)));
+    commands.bind("camera.pan-up", moving(() -> view.panSteps(0, 1)));
+    commands.bind("camera.pan-down", moving(() -> view.panSteps(0, -1)));
+    commands.bind("camera.zoom-in", moving(view::zoomIn));
+    commands.bind("camera.zoom-out", moving(view::zoomOut));
+    commands.bind("camera.fly-forward", moving(() -> view.flySteps(1, 0, 0)));
+    commands.bind("camera.fly-back", moving(() -> view.flySteps(-1, 0, 0)));
+    commands.bind("camera.fly-left", moving(() -> view.flySteps(0, -1, 0)));
+    commands.bind("camera.fly-right", moving(() -> view.flySteps(0, 1, 0)));
+    commands.bind("camera.fly-up", moving(() -> view.flySteps(0, 0, 1)));
+    commands.bind("camera.fly-down", moving(() -> view.flySteps(0, 0, -1)));
+    commands.bind("camera.go-to", moving(view::promptGoTo));
+    commands.bind("camera.reset", moving(view::resetCamera));
+    commands.bind("camera.cut-above", moving(view::promptCut));
+    commands.bind("camera.cut-raise", moving(() -> view.stepCut(1)));
+    commands.bind("camera.cut-lower", moving(() -> view.stepCut(-1)));
+    commands.bind("camera.cut-clear", moving(() -> view.cutAbove(null)));
+  }
+}

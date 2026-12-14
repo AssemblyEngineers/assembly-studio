@@ -1,0 +1,131 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.function.Supplier;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+
+/// The settings window can own an unfinished selection. Consult the live panel before starting the
+/// engine or retrying a choice, since closing it hands control back to the site.
+record EngineCommands(
+    LanguageServer lsp,
+    LanguageStartup startup,
+    WorkspaceEngine engines,
+    boolean demo,
+    Supplier<LanguageConnectionPanel> settings) {
+  void bind(CommandBindings commands, Runnable restart) {
+    commands.bind("language.restart", restart, this::languageRestartReason);
+    commands.bind(
+        "language.start",
+        () -> {
+          var panel = settings.get();
+          if (panel != null && panel.canStart()) panel.startEngine();
+          else restart.run();
+        },
+        this::languageStartReason);
+    commands.bind(
+        "language.disconnect",
+        () -> ((LanguageServerSession) lsp).disconnect(),
+        this::disconnectReason);
+    commands.bind(
+        "language.refresh-saved-files",
+        () -> settings.get().refreshStored(),
+        this::refreshSavedFilesReason);
+    commands.bind("language.trust", () -> startup.trust(), () -> trustReason(true));
+    commands.bind("language.forget-trust", () -> startup.forgetTrust(), () -> trustReason(false));
+    commands.bind(
+        "language.use-default-engine",
+        engines::useDefault,
+        () -> demo ? demoReason() : engines.defaultEngineUnavailable());
+    commands.bind(
+        "language.retry-saved-files",
+        this::retrySavedInputs,
+        () ->
+            canRetrySavedInputs() ? null : "No automatic saved-file selection is ready to retry.");
+    commands.bind(
+        "language.retry-design-checks",
+        () -> ((LanguageServerSession) lsp).retryDesignChecks(),
+        () ->
+            lsp instanceof LanguageServerSession session && session.canRetryDesignChecks()
+                ? null
+                : "No design check is ready to retry.");
+    commands.bind(
+        "language.retry-preferences",
+        this::retryPreferences,
+        () ->
+            (startup != null && startup.canRetryPreferences()) || engines.canRetryPreferences()
+                ? null
+                : "No engine preference write is ready to retry.");
+  }
+
+  String demoReason() {
+    return demo ? "The demo uses recorded replies and runs no engine." : null;
+  }
+
+  String inputReason() {
+    if (!(lsp instanceof LanguageServerSession session) || !session.connected())
+      return "Start the engine to choose saved files.";
+    return lsp.state() == LanguageServer.State.READY || lsp.state() == LanguageServer.State.PAUSED
+        ? null
+        : "Start the engine to choose saved files.";
+  }
+
+  private String trustReason(boolean trust) {
+    if (startup == null)
+      return "You can only change trust for a local site when Studio can save your settings.";
+    if (trust != startup.trusted()) return null;
+    return trust ? "This site is already trusted." : "This site is not trusted.";
+  }
+
+  private void retryPreferences() {
+    if (startup != null && startup.canRetryPreferences()) startup.retryPreferences();
+    else engines.retryPreferences();
+  }
+
+  private void retrySavedInputs() {
+    if (startup != null && startup.canRetryContext()) startup.retryContext();
+    else ((LanguageServerSession) lsp).retrySavedInputs();
+  }
+
+  private String languageStartReason() {
+
+    if (demo) return "The demo uses recorded replies and runs no engine.";
+    var panel = settings.get();
+    if (panel != null && panel.canStart()) return null;
+    if (!(lsp instanceof LanguageServerSession session))
+      return "This site has no engine connection.";
+    if (session.connected()) return "The engine is already connected.";
+    if (startup != null && !startup.trusted()) return "Trust this site to start the engine.";
+    return engines.current().isPresent() ? null : "Choose an engine before starting it.";
+  }
+
+  private String languageRestartReason() {
+    return startup != null && !startup.trusted()
+        ? "Trust this site before starting its engine."
+        : lsp instanceof LanguageServerSession session
+                && (session.connected() || engines.current().isPresent())
+            ? null
+            : "Choose an engine to start it.";
+  }
+
+  private String disconnectReason() {
+    return lsp instanceof LanguageServerSession session
+            && session.connected()
+            && lsp.state() != LanguageServer.State.STOPPED
+        ? null
+        : "The engine is not running.";
+  }
+
+  private String refreshSavedFilesReason() {
+
+    var panel = settings.get();
+    if (panel == null) return "Open Engine settings to refresh saved files.";
+    return panel.canRefreshStored() ? null : "The list of saved files is already loading.";
+  }
+
+  private boolean canRetrySavedInputs() {
+    if (startup != null && startup.canRetryContext()) return true;
+    if (!(lsp instanceof LanguageServerSession session) || !session.canRetrySavedInputs())
+      return false;
+    return session.savedInputFailure().map(LanguageConnectionPanel::failedInput).isEmpty();
+  }
+}
