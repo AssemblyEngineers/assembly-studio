@@ -19,6 +19,7 @@ import javax.swing.JLabel;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -112,22 +113,14 @@ class RealAgentReviewTest {
   }
 
   private void review(Theme theme, ReviewScenario scenario) throws Exception {
-    var fixture =
-        EarthworksWorkspaceFixture.copyTo(
-            temporary.resolve("site"),
-            "Build the Earthworks fixture using its pinned engine to review an agent's change");
+    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
     var grade = fixture.site().resolve(GRADE);
     var original = scenario.initialSource(Files.readString(grade));
     if (scenario != ReviewScenario.SOLVED) Files.writeString(grade, original);
 
     var model = DemoSite.openLocal(fixture.site());
     var engine = (LanguageServerSession) model.lsp();
-    var preferences =
-        EarthworksWorkspaceFixture.preferences(
-            temporary.resolve("state"),
-            fixture.site(),
-            fixture.studioModuleDigest(),
-            fixture.engine());
+    var preferences = fixture.preferences(temporary.resolve("state"));
     var view =
         edt(() -> {
           StudioTheme.install(theme);

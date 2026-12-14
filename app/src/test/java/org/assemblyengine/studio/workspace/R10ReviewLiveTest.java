@@ -1,6 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.assemblyengine.studio.workspace.EarthworksWorkspaceFixture.selector;
+import static org.assemblyengine.studio.EarthworksSite.selector;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -25,6 +25,7 @@ import javax.swing.JLabel;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -706,16 +707,13 @@ class R10ReviewLiveTest {
   /// @param stall while this file exists, every engine started after the window opens never
   ///   answers, as a stalled engine does
   private void open(Theme theme, Path stall) throws Exception {
-    var fixture =
-        EarthworksWorkspaceFixture.copyTo(
-            temporary.resolve("site"),
-            "Build the Earthworks fixture using its pinned engine to read the real workspace");
+    var fixture = EarthworksSite.copyTo(temporary.resolve("site"));
     site = fixture.site();
     var model = DemoSite.openLocal(site);
     engine = (LanguageServerSession) model.lsp();
     var executable = stall == null ? fixture.engine() : stallingEngine(fixture.engine(), stall);
     var preferences =
-        EarthworksWorkspaceFixture.preferences(
+        EarthworksSite.preferences(
             temporary.resolve("state"), site, fixture.studioModuleDigest(), executable);
     operations = new SessionOperations();
     view =

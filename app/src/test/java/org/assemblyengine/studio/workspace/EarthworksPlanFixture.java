@@ -4,14 +4,13 @@ import static java.util.concurrent.TimeUnit.SECONDS;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.function.BooleanSupplier;
-import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.PlanEvents;
@@ -31,35 +30,13 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 /// used by the workspace. The source fixture is never changed.
 record EarthworksPlanFixture(Path site, Engine engine, String planId) {
   static EarthworksPlanFixture create(Path temporary) throws Exception {
-    var project = Path.of(System.getProperty("studio.root", "."));
-    var runtime = TestEngine.earthworksRuntime();
     var fixture =
-        Path.of(
-            System.getenv()
-                .getOrDefault(
-                    "AE_EARTHWORKS_FIXTURE",
-                    project.resolve("../assembly-earthworks/build/fixture").toString()));
-    var ae = runtime.resolve("ae").toAbsolutePath().normalize();
-    assumeTrue(
-        Files.isExecutable(ae) && Files.isRegularFile(fixture.resolve("ae.lock")),
-        "Build the Earthworks fixture using its pinned engine");
-
-    var site = Files.createDirectory(temporary.resolve("earthworks-site")).toRealPath();
-    try (var files = Files.walk(fixture)) {
-      for (var source : files.toList()) {
-        var relative = fixture.relativize(source);
-        if (relative.startsWith(".ae/jobs")
-            || relative.startsWith(".ae/plans")
-            || relative.startsWith("data/solved")
-            || relative.startsWith("data/stores/earthworks")) continue;
-        var target = site.resolve(relative);
-        if (Files.isDirectory(source)) Files.createDirectories(target);
-        else Files.copy(source, target);
-      }
-    }
-    var engine = Engine.of(ae);
-    var snapshot = selector(site.resolve(".ae/snapshots"));
-    var registry = selector(site.resolve(".ae/registry"));
+        EarthworksSite.copyTo(
+            temporary.resolve("earthworks-site"), EarthworksSite.Contents.UNSOLVED);
+    var site = fixture.site();
+    var engine = Engine.of(fixture.engine());
+    var snapshot = EarthworksSite.digest(site.resolve(".ae/snapshots"));
+    var registry = EarthworksSite.digest(site.resolve(".ae/registry"));
     solveAndAccept(site, temporary.resolve("checkpoints"), engine, snapshot, registry);
     var report =
         new PlanGeneration()
@@ -70,18 +47,6 @@ record EarthworksPlanFixture(Path site, Engine engine, String planId) {
     var finished = assertInstanceOf(PlanEvents.Finished.class, plan.result(), report::summary);
     assertTrue(finished.findings().isEmpty(), report::summary);
     return new EarthworksPlanFixture(site, engine, finished.planId());
-  }
-
-  private static String selector(Path folder) throws IOException {
-    try (var files = Files.list(folder)) {
-      var digests =
-          files
-              .map(file -> file.getFileName().toString())
-              .filter(name -> name.matches("[0-9a-f]{64}\\.json"))
-              .toList();
-      assertEquals(1, digests.size(), () -> "Expected one saved input in " + folder);
-      return digests.getFirst().substring(0, 64);
-    }
   }
 
   private static void solveAndAccept(

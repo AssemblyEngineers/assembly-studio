@@ -1,6 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.assemblyengine.studio.workspace.EarthworksWorkspaceFixture.selector;
+import static org.assemblyengine.studio.EarthworksSite.selector;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.edt;
 import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -36,6 +36,7 @@ import javax.swing.JToggleButton;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Jobs;
@@ -510,10 +511,7 @@ class NeedsSolveScreenshotTest {
   private record Earthwork(Path root, WorkspaceView view, LanguageServerSession engine) {}
 
   private Earthwork openEarthwork(Theme theme, String name) throws Exception {
-    var fixture =
-        EarthworksWorkspaceFixture.copyTo(
-            temporary.resolve(name),
-            "Build the Earthworks fixture using its pinned engine to capture the full workspace");
+    var fixture = EarthworksSite.copyTo(temporary.resolve(name));
     var model = DemoSite.openLocal(fixture.site());
     return new Earthwork(
         fixture.site(),
@@ -1175,7 +1173,7 @@ class NeedsSolveScreenshotTest {
   private WorkspaceView open(DemoSite site, Theme theme, String allowed, Path engine)
       throws Exception {
     var state = temporary.resolve(site.root().getFileName() + "-state");
-    var preferences = EarthworksWorkspaceFixture.preferences(state, site.root(), allowed, engine);
+    var preferences = EarthworksSite.preferences(state, site.root(), allowed, engine);
     return edt(() -> {
       StudioTheme.install(theme);
       return new WorkspaceView(site, path -> {}, t -> {}, null, preferences);
