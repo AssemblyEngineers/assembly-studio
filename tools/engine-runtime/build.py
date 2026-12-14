@@ -19,6 +19,7 @@ PINNED_PROFILE = (HERE / "pinned-profile").read_text().strip()
 DEFAULT_MODULES = ["cli", "engine", "sync-protocol", "canonical-json", "extension-api"]
 DEFAULT_METADATA = "verification-metadata.xml"
 MAIN = "org.assemblyengine.cli/org.assemblyengine.cli.Main"
+PHYSICS_PACK = Path("packs/vanilla-1.20.1/vanilla-1.20.1.jar")
 
 
 def digest(path):
@@ -100,7 +101,23 @@ def stage_runtime(stage, java, engine, modules):
         p.name for p in lib.glob("*.jar") if p.name not in {m + ".jar" for m in modules}
     )
     _write_launcher(stage / "ae", names)
+    # Extensions install the pack into a site. Putting it on the launcher's module
+    # path instead would change the Engine's own dependencies.
+    if (engine / PHYSICS_PACK).is_file():
+        (stage / PHYSICS_PACK).parent.mkdir(parents=True)
+        shutil.copy2(engine / PHYSICS_PACK, stage / PHYSICS_PACK)
     return names
+
+
+def runtime_hashes(folder):
+    """Describe runnable inputs independently of the bundled JDK."""
+    hashes = {
+        "launcher_sha256": digest(folder / "ae"),
+        "runtime_sha256": inventory(folder / "lib"),
+    }
+    if (folder / PHYSICS_PACK).is_file():
+        hashes["vanilla_sha256"] = digest(folder / PHYSICS_PACK)
+    return hashes
 
 
 def main():
@@ -251,8 +268,7 @@ def main():
                     "<ae arguments>",
                 ],
             },
-            "launcher_sha256": digest(launcher),
-            "runtime_sha256": inventory(lib),
+            **runtime_hashes(stage),
             "gradle_home_sha256": inventory(gradle_home),
             "build_log_sha256": digest(work / "build.log"),
         }

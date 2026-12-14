@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Install the Engine revision Studio is pinned to where Studio looks for an engine.
 
-This is the everyday install behind `./gradlew installEngine`, not the strict candidate build:
-it uses any Java 25 JDK and the usual Gradle home, and checks no hashes. It builds the pinned
-revision exactly, from `git archive`, never the checkout's working tree.
+The everyday install behind `./gradlew installEngine` uses a Java 25 JDK and the usual
+Gradle home. It builds the pinned Git archive and records hashes for later reuse checks.
+The candidate builder additionally compares outputs to an independent profile.
 """
 
 import argparse
@@ -38,44 +38,60 @@ MARKER = ".installed"
 
 
 def installed(folder, revision, modules):
-    """Whether folder holds a whole engine of revision, with its launcher, JDK and every jar.
-
-    It must also say which revision it is and which jars it has: this installer's marker, or the
-    `candidate.json` the candidate builder writes last, so a candidate of the same revision
-    counts as installed. A candidate that lists no module path is held to the module jars.
-    """
-    if not os.access(folder / "ae", os.X_OK) or not (folder / "jdk/bin/java").is_file():
+    """Accept complete legacy inventories and check all hashes in newer records."""
+    if not all((folder / name).is_file() and os.access(folder / name, os.X_OK)
+               for name in ("ae", "jdk/bin/java", "jdk/bin/javac")):
         return False
-    jars = _marked_jars(folder / MARKER, revision)
-    if jars is None:
-        jars = _candidate_jars(folder / "candidate.json", revision, modules)
-    if jars is None:
+    try:
+        candidate = folder / "candidate.json"
+        if candidate.exists():
+            record = json.loads(candidate.read_text())
+            if record["source_revision"] != revision:
+                return False
+            if "launch" in record:
+                names = _jar_names(record["launch"]["module_path"], "lib/")
+            else:
+                # Early candidates predate the explicit launch description.
+                names = {jar.name for jar in (folder / "lib").glob("*.jar")}
+        else:
+            record = json.loads((folder / MARKER).read_text())
+            if record["revision"] != revision:
+                return False
+            names = _jar_names(record["jars"])
+
+        required = {module + ".jar" for module in modules}
+        if not required.issubset(names) or not all((folder / "lib" / name).is_file()
+                                                   for name in names):
+            return False
+        return _unchanged(folder, record, names)
+    except (OSError, ValueError, KeyError, TypeError):
         return False
-    jars = set(jars) | {module + ".jar" for module in modules}
-    return all((folder / "lib" / jar).is_file() for jar in jars)
 
 
-def _marked_jars(marker, revision):
-    try:
-        found = json.loads(marker.read_text())
-        if found["revision"] == revision and isinstance(found["jars"], list):
-            return [str(jar) for jar in found["jars"]]
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    return None
+def _jar_names(entries, prefix=""):
+    if not isinstance(entries, list):
+        raise ValueError("Missing runtime jar list")
+    names = set()
+    for entry in entries:
+        name = Path(entry).name
+        if (not name.endswith(".jar") or name == ".jar" or entry != prefix + name
+                or name in names):
+            raise ValueError(f"Invalid runtime jar: {entry}")
+        names.add(name)
+    return names
 
 
-def _candidate_jars(candidate, revision, modules):
-    try:
-        found = json.loads(candidate.read_text())
-        if found["source_revision"] != revision:
-            return None
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-    try:
-        return [Path(path).name for path in found["launch"]["module_path"]]
-    except (KeyError, TypeError):
-        return [module + ".jar" for module in modules]
+def _unchanged(folder, record, names):
+    if "runtime_sha256" in record:
+        hashes = record["runtime_sha256"]
+        if not isinstance(hashes, dict) or names != hashes.keys():
+            return False
+        if build.inventory(folder / "lib") != hashes:
+            return False
+    for key, path in (("launcher_sha256", "ae"), ("vanilla_sha256", build.PHYSICS_PACK)):
+        if key in record and build.digest(folder / path) != record[key]:
+            return False
+    return True
 
 
 def java_feature(java):
@@ -229,8 +245,8 @@ def _build_and_stage(runtimes, target, repo, java, work, log, revision, modules,
     try:
         try:
             names = build.stage_runtime(stage, java, engine, modules)
-            (stage / MARKER).write_text(
-                json.dumps({"revision": revision, "jars": names}, indent=2) + "\n")
+            record = {"revision": revision, "jars": names, **build.runtime_hashes(stage)}
+            (stage / MARKER).write_text(json.dumps(record, indent=2) + "\n")
         except shutil.Error as failure:
             # copytree gathers every file it could not copy; the first says enough.
             source_file, _, why = failure.args[0][0]

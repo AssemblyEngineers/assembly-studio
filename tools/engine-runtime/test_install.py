@@ -56,6 +56,7 @@ class InstallTest(unittest.TestCase):
         (self.java / "bin").mkdir(parents=True)
         (self.java / "release").write_text('JAVA_VERSION="25.0.1"\n')
         (self.java / "bin/javac").write_text("")
+        (self.java / "bin/javac").chmod(0o755)
         java = self.java / "bin/java"
         java.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
         java.chmod(0o755)
@@ -93,7 +94,9 @@ class InstallTest(unittest.TestCase):
                          [install.MARKER, "ae", "jdk", "lib"])
         self.assertEqual(json.loads((target / install.MARKER).read_text()),
                          {"revision": self.revision,
-                          "jars": ["cli.jar", "engine.jar", "picocli.jar"]})
+                          "jars": ["cli.jar", "engine.jar", "picocli.jar"],
+                          "runtime_sha256": build.inventory(target / "lib"),
+                          "launcher_sha256": build.digest(target / "ae")})
         self.assertTrue(install.installed(target, self.revision, MODULES))
         # A library jar is part of the engine too.
         (target / "lib/picocli.jar").unlink()
@@ -114,6 +117,31 @@ class InstallTest(unittest.TestCase):
         self.assertFalse((target / "jdk").is_symlink())
         (self.java / "bin/java").unlink()
         self.assertTrue((target / "jdk/bin/java").is_file())
+
+    def test_a_changed_library_or_launcher_is_not_reused(self):
+        target = self.install()
+        for relative in ("lib/engine.jar", "lib/picocli.jar", "ae"):
+            with self.subTest(relative=relative):
+                path = target / relative
+                original = path.read_bytes()
+                path.write_bytes(original + b"changed")
+                self.assertFalse(install.installed(target, self.revision, MODULES))
+                path.write_bytes(original)
+                self.assertTrue(install.installed(target, self.revision, MODULES))
+
+    def test_the_pack_follows_the_exported_revision_and_stays_off_the_module_path(self):
+        relative = Path("packs/vanilla-1.20.1/vanilla-1.20.1.jar")
+        source = self.repo / "engine" / relative
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b"pinned physics")
+        revision = commit(self.repo, "with pack")
+        source.write_bytes(b"local changes")
+        target = self.install(revision=revision)
+        self.assertEqual((target / relative).read_bytes(), b"pinned physics")
+        self.assertNotIn("vanilla", (target / "ae").read_text())
+        self.assertTrue(install.installed(target, revision, MODULES))
+        (target / relative).write_bytes(b"changed")
+        self.assertFalse(install.installed(target, revision, MODULES))
 
     def test_an_installed_revision_is_left_alone(self):
         target = self.install()
@@ -185,7 +213,10 @@ class InstallTest(unittest.TestCase):
         """A folder with a launcher, JDK and every module jar, and the named file."""
         target = self.runtimes / self.revision
         (target / "jdk/bin").mkdir(parents=True)
-        (target / "jdk/bin/java").write_text("")
+        for tool in ("java", "javac"):
+            path = target / "jdk/bin" / tool
+            path.write_text("")
+            path.chmod(0o755)
         (target / "lib").mkdir()
         for module in MODULES:
             (target / "lib" / (module + ".jar")).write_text("")
@@ -207,6 +238,40 @@ class InstallTest(unittest.TestCase):
             "candidate.json", json.dumps({"source_revision": self.revision, "launch": launch}))
         self.assertFalse(install.installed(target, self.revision, MODULES))
         (target / "lib/picocli-4.7.7.jar").write_text("")
+        self.assertTrue(install.installed(target, self.revision, MODULES))
+
+    def test_candidate_cannot_omit_a_module_or_disagree_with_recorded_bytes(self):
+        target = self.whole_engine()
+        metadata = target / "candidate.json"
+        record = {
+            "source_revision": self.revision,
+            "runtime_sha256": build.inventory(target / "lib"),
+            "launcher_sha256": build.digest(target / "ae"),
+            "launch": {"module_path": ["lib/cli.jar", "lib/engine.jar"]},
+        }
+        metadata.write_text(json.dumps(record))
+        self.assertTrue(install.installed(target, self.revision, MODULES))
+        for paths in (["lib/engine.jar"], ["lib/engine.jar", "lib/cli.jar", "lib/cli.jar"],
+                      ["lib/engine.jar", "elsewhere/cli.jar"], None):
+            with self.subTest(paths=paths):
+                record["launch"]["module_path"] = paths
+                metadata.write_text(json.dumps(record))
+                self.assertFalse(install.installed(target, self.revision, MODULES))
+        record["launch"]["module_path"] = ["lib/cli.jar", "lib/engine.jar"]
+        metadata.write_text(json.dumps(record))
+        (target / "lib/cli.jar").write_bytes(b"changed")
+        self.assertFalse(install.installed(target, self.revision, MODULES))
+
+    def test_legacy_installation_needs_a_complete_flat_inventory(self):
+        target = self.whole_engine()
+        for extra in ("not-a-jar", "../ae", "cli.jar", {}):
+            with self.subTest(extra=extra):
+                marker = {"revision": self.revision, "jars": ["engine.jar", "cli.jar", extra]}
+                (target / install.MARKER).write_text(json.dumps(marker))
+                self.assertFalse(install.installed(target, self.revision, MODULES))
+        (target / install.MARKER).write_text(json.dumps({
+            "revision": self.revision, "jars": ["engine.jar", "cli.jar"],
+        }))
         self.assertTrue(install.installed(target, self.revision, MODULES))
 
     def test_an_unmarked_or_other_folder_is_in_the_way_and_kept(self):
@@ -349,6 +414,8 @@ class RealInstallTest(unittest.TestCase):
             revision, modules = install.pinned()
             target = install.install(Path(temp) / "runtimes", repo, java, Path(temp) / "work",
                                      revision, modules)
+            self.assertTrue(install.installed(target, revision, modules))
+            self.assertTrue((target / build.PHYSICS_PACK).is_file())
             result = subprocess.run(
                 [target / "ae", "--help"],
                 env={"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "TZ": "UTC"},

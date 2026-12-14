@@ -15,6 +15,8 @@ The Gradle wrapper builds the app and uses a Java 25 toolchain. The read-only de
 
 For live checks and commands, choose a runnable `ae` executable in **Settings > Engine**, or use `./studio --site /path/to/site` to install the pinned Engine before launching. The installer uses Git, Python 3 and an [Assembly Engine](https://github.com/AssemblyEngineers/assembly-engine) checkout named `assembly-engine` beside this one. Set `AE_ENGINE_CHECKOUT` to select a different checkout. The installed runtime goes under `~/.config/assembly-studio/runtimes/`. Studio also discovers `ae` on `PATH`.
 
+New installations include the Vanilla 1.20.1 physics pack beside the launcher at `packs/vanilla-1.20.1/vanilla-1.20.1.jar`. The installer records SHA-256 hashes for the launcher, libraries and bundled pack and checks them before reusing that installation. Earlier installations use their saved module inventory.
+
 Run `./gradlew :installDist` to build the distribution in `build/install/assembly-studio/`. On macOS, `tools/macos-app/install.sh` installs a launcher in `~/Applications`.
 
 ## Work in a site
