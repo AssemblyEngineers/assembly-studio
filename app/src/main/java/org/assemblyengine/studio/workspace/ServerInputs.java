@@ -3,6 +3,9 @@ package org.assemblyengine.studio.workspace;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.Executor;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.Box;
@@ -35,7 +38,15 @@ final class ServerInputs {
   ///
   /// @param configuration the file to act on, or null for the one Studio makes by default
   /// @param trouble what is wrong, which decides what the window does
-  record Recovery(Path configuration, CommandDefaults.Trouble trouble) {}
+  record Recovery(Path configuration, CommandDefaults.Trouble trouble) {
+    String label() {
+      return switch (trouble) {
+        case NO_FILE, FILE_GONE, SERVER_GONE, IN_SITE -> "Add server…";
+        case NOT_LISTED -> "Add this site to a server…";
+        case UNREADABLE -> "Open Servers…";
+      };
+    }
+  }
 
   /// How many rows this adds to its form, for a form that finds a later row by its place.
   static final int ROWS = 4;
@@ -54,10 +65,9 @@ final class ServerInputs {
   private final Runnable changed;
   private Journey.Browser browser = Journey.CHOOSERS;
   private SiteMemory memory;
-  private java.util.Map<String, SiteState.ServerFacts> facts = java.util.Map.of();
+  private Map<String, SiteState.ServerFacts> facts = Map.of();
   private Consumer<Recovery> recovery;
   private Recovery request;
-  private boolean troubled;
   private JComboBox<String> picker;
   private boolean loading;
   private long generation;
@@ -160,11 +170,11 @@ final class ServerInputs {
   private long remembering;
   // Where the disk is read before a file is remembered. A test reads it where it stands, so what
   // the site remembers is settled by the time the event thread is next asked, with no waiting.
-  private java.util.concurrent.Executor diskReads =
+  private Executor diskReads =
       task -> Thread.ofVirtual().name("studio-remember-server").start(task);
 
-  void readDiskOn(java.util.concurrent.Executor executor) {
-    diskReads = java.util.Objects.requireNonNull(executor);
+  void readDiskOn(Executor executor) {
+    diskReads = Objects.requireNonNull(executor);
   }
 
   /// Remembers a file and server for the site. Whether the file may be remembered is read from the
@@ -195,7 +205,7 @@ final class ServerInputs {
   }
 
   boolean blocked() {
-    return loading || troubled;
+    return loading || request != null;
   }
 
   void show(CommandDefaults.ServerChoices choices) {
@@ -204,7 +214,7 @@ final class ServerInputs {
     var configuration = choices.configuration();
     var problem = choices.problem();
     facts = choices.facts();
-    troubled = problem != null;
+    boolean troubled = problem != null;
     request = problem == null ? null : new Recovery(configuration, problem.kind());
     pathRow.setVisible(!troubled);
     serverRow.setVisible(!troubled);
@@ -213,66 +223,67 @@ final class ServerInputs {
     // A notice sits beside inputs that look ready, so it has to stand out from their hints.
     StudioTheme.fg(message, troubled ? "text-secondary" : "warning-text");
     offers.setVisible(troubled);
+    showPath(configuration, problem);
+    if (problem != null) showRecovery(request, problem.message());
+    else showPicker(choices);
+    changed.run();
+  }
+
+  private void showPath(Path configuration, CommandDefaults.Problem problem) {
     // A file that is not there is no input, so its path is said in the message and not kept in
     // the field a command is built from.
     var pathText =
-        configuration == null || (troubled && problem.kind() == CommandDefaults.Trouble.FILE_GONE)
+        configuration == null
+                || (problem != null && problem.kind() == CommandDefaults.Trouble.FILE_GONE)
             ? ""
             : configuration.toString();
     if (!path.getText().equals(pathText)) {
+      // Document listeners can regenerate the preview synchronously. Clear the old server first.
       server.setText("");
       path.setText(pathText);
     }
     path.setToolTipText(pathText);
-    if (troubled) {
-      server.setText("");
-      message.setText(problem.message());
-      recover.setText(
-          switch (problem.kind()) {
-            case NO_FILE, FILE_GONE, SERVER_GONE, IN_SITE -> "Add server…";
-            case NOT_LISTED -> "Add this site to a server…";
-            case UNREADABLE -> "Open Servers…";
+  }
+
+  private void showRecovery(Recovery recoveryRequest, String explanation) {
+    server.setText("");
+    message.setText(explanation);
+    recover.setText(recoveryRequest.label());
+    recover.setEnabled(recovery != null);
+    // Choosing a file comes first, since a person who has one should not be asked to describe a
+    // server again. A file that only lacks this site is the exception: adding the site fixes it.
+    boolean addSite = recoveryRequest.trouble() == CommandDefaults.Trouble.NOT_LISTED;
+    offers.removeAll();
+    offers.add(addSite ? recover : chooseFile);
+    offers.add(Box.createHorizontalStrut(StudioTheme.px("space-8")));
+    offers.add(addSite ? chooseFile : recover);
+    offers.add(Box.createHorizontalGlue());
+    offers.revalidate();
+    DialogScaffold.refit(offers);
+  }
+
+  private void showPicker(CommandDefaults.ServerChoices choices) {
+    if (picker == null) {
+      register.accept(
+          CommandPickers.file(
+              path, "Choose servers file", "Open servers file", "json", () -> browser, this::read));
+      picker = CommandPickers.choices(server, choices.matching(), choices.preferred());
+      register.accept(picker);
+      picker.setRenderer(
+          new DefaultListCellRenderer() {
+            @Override
+            public java.awt.Component getListCellRendererComponent(
+                JList<?> list, Object value, int index, boolean selected, boolean focus) {
+              return super.getListCellRendererComponent(
+                  list, value == null ? "Choose a server" : value, index, selected, focus);
+            }
           });
-      recover.setEnabled(recovery != null);
-      // Choosing a file comes first, since a person who has one should not be asked to describe a
-      // server again. A file that only lacks this site is the exception: adding the site fixes it.
-      boolean addSite = problem.kind() == CommandDefaults.Trouble.NOT_LISTED;
-      offers.removeAll();
-      offers.add(addSite ? recover : chooseFile);
-      offers.add(Box.createHorizontalStrut(StudioTheme.px("space-8")));
-      offers.add(addSite ? chooseFile : recover);
-      offers.add(Box.createHorizontalGlue());
-      offers.revalidate();
-      DialogScaffold.refit(offers);
     } else {
-      if (picker == null) {
-        register.accept(
-            CommandPickers.file(
-                path,
-                "Choose servers file",
-                "Open servers file",
-                "json",
-                () -> browser,
-                this::read));
-        picker = CommandPickers.choices(server, choices.matching(), choices.preferred());
-        register.accept(picker);
-        picker.setRenderer(
-            new DefaultListCellRenderer() {
-              @Override
-              public java.awt.Component getListCellRendererComponent(
-                  JList<?> list, Object value, int index, boolean selected, boolean focus) {
-                return super.getListCellRendererComponent(
-                    list, value == null ? "Choose a server" : value, index, selected, focus);
-              }
-            });
-      } else {
-        CommandPickers.choices(server, choices.matching(), choices.preferred());
-      }
-      if (picker.getSelectedItem() == null) {
-        picker.getAccessibleContext().setAccessibleName("Server: choose a server");
-      }
+      CommandPickers.choices(server, choices.matching(), choices.preferred());
     }
-    changed.run();
+    if (picker.getSelectedItem() == null) {
+      picker.getAccessibleContext().setAccessibleName("Server: choose a server");
+    }
   }
 
   /// Asks for a servers file and reads it in place, so the form the person opened stays open.

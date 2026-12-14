@@ -10,6 +10,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -88,53 +89,67 @@ public record ServerConfiguration(List<Server> servers) {
     return bytes;
   }
 
-  /** Validates the supplied bounded bytes and returns credential-free metadata. */
+  /** Validates the supplied bytes and returns servers whose keys are hidden in diagnostic text. */
   public static ServerConfiguration parse(byte[] bytes) throws ReadException {
+    Object parsed = parseJson(decode(bytes));
+    if (!(parsed instanceof Map<?, ?> root)) throw new ReadException(Reason.INVALID_SCHEMA);
+    var servers = new ArrayList<Server>();
+    for (var entry : root.entrySet()) servers.add(parseServer(entry));
+    servers.sort(Comparator.comparing(Server::name));
+    return new ServerConfiguration(servers);
+  }
+
+  private static String decode(byte[] bytes) throws ReadException {
     if (bytes == null || bytes.length > LIMIT) throw new ReadException(Reason.TOO_LARGE);
-    String text;
     try {
-      text =
-          StandardCharsets.UTF_8
-              .newDecoder()
-              .onMalformedInput(CodingErrorAction.REPORT)
-              .onUnmappableCharacter(CodingErrorAction.REPORT)
-              .decode(ByteBuffer.wrap(bytes))
-              .toString();
+      return StandardCharsets.UTF_8
+          .newDecoder()
+          .onMalformedInput(CodingErrorAction.REPORT)
+          .onUnmappableCharacter(CodingErrorAction.REPORT)
+          .decode(ByteBuffer.wrap(bytes))
+          .toString();
     } catch (CharacterCodingException e) {
       throw new ReadException(Reason.INVALID_UTF8);
     }
-    Object parsed;
+  }
+
+  private static Object parseJson(String text) throws ReadException {
     try {
-      parsed = Json.parse(text);
+      return Json.parse(text);
     } catch (IllegalArgumentException e) {
       throw new ReadException(Reason.INVALID_JSON);
     }
-    if (!(parsed instanceof Map<?, ?> root)) throw new ReadException(Reason.INVALID_SCHEMA);
-    var servers = new ArrayList<Server>();
-    for (var entry : root.entrySet()) {
-      if (!(entry.getKey() instanceof String name)
-          || !validName(name)
-          || !(entry.getValue() instanceof Map<?, ?> value)
-          || !value.keySet().equals(MEMBERS)
-          || !(value.get("key") instanceof String key)
-          || !ServerKey.valid(key)
-          || !(value.get("port") instanceof Long port)
-          || port < 1
-          || port > 65535
-          || !(value.get("sandbox") instanceof Boolean sandbox)
-          || !(value.get("sites") instanceof List<?> sites)
-          || sites.isEmpty()) throw new ReadException(Reason.INVALID_SCHEMA);
-      var paths = new ArrayList<String>();
-      var seen = new HashSet<String>();
-      for (var site : sites) {
-        if (!(site instanceof String pathText) || !validSite(pathText) || !seen.add(pathText))
-          throw new ReadException(Reason.INVALID_SCHEMA);
-        paths.add(pathText);
-      }
-      servers.add(new Server(name, port.intValue(), sandbox, paths, new ServerKey(key)));
+  }
+
+  private static Server parseServer(Map.Entry<?, ?> entry) throws ReadException {
+    if (!(entry.getKey() instanceof String name)
+        || !validName(name)
+        || !(entry.getValue() instanceof Map<?, ?> value)
+        || !value.keySet().equals(MEMBERS)
+        || !(value.get("key") instanceof String key)
+        || !ServerKey.valid(key)
+        || !(value.get("port") instanceof Long port)
+        || port < 1
+        || port > 65535
+        || !(value.get("sandbox") instanceof Boolean sandbox)) {
+      throw new ReadException(Reason.INVALID_SCHEMA);
     }
-    servers.sort(java.util.Comparator.comparing(Server::name));
-    return new ServerConfiguration(servers);
+    return new Server(
+        name, port.intValue(), sandbox, parseSites(value.get("sites")), new ServerKey(key));
+  }
+
+  private static List<String> parseSites(Object value) throws ReadException {
+    if (!(value instanceof List<?> sites) || sites.isEmpty()) {
+      throw new ReadException(Reason.INVALID_SCHEMA);
+    }
+    var paths = new ArrayList<String>();
+    var seen = new HashSet<String>();
+    for (var site : sites) {
+      if (!(site instanceof String pathText) || !validSite(pathText) || !seen.add(pathText))
+        throw new ReadException(Reason.INVALID_SCHEMA);
+      paths.add(pathText);
+    }
+    return paths;
   }
 
   // Engine JSON values reject unpaired surrogates even when the path prefix is valid.

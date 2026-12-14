@@ -4,9 +4,14 @@ import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.Component;
 import java.awt.FlowLayout;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.OptionalLong;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
@@ -22,9 +27,14 @@ import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.RenderBatch;
+import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
@@ -52,16 +62,16 @@ abstract class LocalCommandPanel extends DialogScaffold {
   private final Path site;
   private final Supplier<? extends Run> runs;
   private final Runnable closeDialog;
-  private final java.util.List<JComponent> inputs = new java.util.ArrayList<>();
+  private final List<JComponent> inputs = new ArrayList<>();
   private final int deadlineMillis;
   private final FormLayout.Form commands = FormLayout.form();
-  private final java.util.ArrayList<CommandBlock> commandBlocks = new java.util.ArrayList<>();
+  private final List<CommandBlock> commandBlocks = new ArrayList<>();
   private final Prose startReason = Prose.small("", "text-secondary");
   private final JPanel inputDetails = StartProblems.detailSlot();
   private final Prose summary;
   private final JButton resultAction = Buttons.secondary("");
   private final JPanel resultActions = new StudioPanel(new FlowLayout(FlowLayout.LEADING, 0, 0));
-  private java.util.function.Consumer<LocalCommandRuns.Entry> resultCallback;
+  private Consumer<LocalCommandRuns.Entry> resultCallback;
   private final Disclosure historyDisclosure;
   private final Disclosure rawResult;
   private boolean resultShown;
@@ -73,20 +83,21 @@ abstract class LocalCommandPanel extends DialogScaffold {
   private WorkspaceEngine engines = WorkspaceEngine.none();
   private final JButton chooseEngine = Buttons.secondary("Choose engine…");
   private Runnable unsubscribeEngine = () -> {};
+  // A runnable command must come from the current preview. Input changes revoke it first.
   private List<Invocation> displayed;
   private boolean defaultsAttached;
   private CommandDefaults choices;
   private ServerInputs serverInputs;
   private SiteMemory memory;
-  private org.assemblyengine.studio.settings.StudioPreferences preferences;
+  private StudioPreferences preferences;
   private final JTextArea result;
   private final JButton start;
   private final String runLabel;
   private final JButton cancel;
   private final String operation;
-  private org.assemblyengine.studio.actions.ActionContext actions;
+  private ActionContext actions;
   private final JButton remedy = Buttons.secondary("");
-  private String remedyId;
+  private CommandRemedy offeredRemedy;
   private LocalCommandRuns owner = new LocalCommandRuns();
   private LocalCommandRuns.Entry active;
   private LocalCommandRuns.Entry selected;
@@ -123,13 +134,12 @@ abstract class LocalCommandPanel extends DialogScaffold {
     return panel;
   }
 
-  static void bindResultAction(
-      JDialog dialog, java.util.function.Consumer<LocalCommandRuns.Entry> callback) {
+  static void bindResultAction(JDialog dialog, Consumer<LocalCommandRuns.Entry> callback) {
     ((LocalCommandPanel) dialog.getContentPane()).bindResultAction(callback);
   }
 
-  final void bindResultAction(java.util.function.Consumer<LocalCommandRuns.Entry> callback) {
-    resultCallback = java.util.Objects.requireNonNull(callback);
+  final void bindResultAction(Consumer<LocalCommandRuns.Entry> callback) {
+    resultCallback = Objects.requireNonNull(callback);
     updateResultAction();
   }
 
@@ -145,13 +155,13 @@ abstract class LocalCommandPanel extends DialogScaffold {
     }
   }
 
-  final void attachActions(org.assemblyengine.studio.actions.ActionContext actions) {
-    this.actions = java.util.Objects.requireNonNull(actions);
+  final void attachActions(ActionContext actions) {
+    this.actions = Objects.requireNonNull(actions);
     updateRemedy();
   }
 
   private void updateRemedy() {
-    remedy.setVisible(
+    boolean available =
         actions != null
             && !closed
             && failureShown == null
@@ -159,46 +169,17 @@ abstract class LocalCommandPanel extends DialogScaffold {
             && !preparing
             && engines.current().isPresent()
             && !start.isEnabled()
-            && (serverInputs == null || !serverInputs.blocked()));
-    if (!remedy.isVisible()) return;
-    if (owner.blocked(site)) {
-      remedyId = "server.recovery";
-      remedy.setText("Inspect records");
-    } else if (choices == null) {
-      remedyId = "file.refresh-site";
-      remedy.setText("Refresh site files");
-    } else if ((operation.equals("renderAll")
-            || operation.equals("receiptNote")
-            || operation.equals("applyDryRun"))
-        && choices.plans().isEmpty()) {
-      remedyId = "plan.again";
-      remedy.setText("Create plan…");
-    } else if (operation.equals("receiptNote")) {
-      remedyId = "plan.render";
-      remedy.setText("Render");
-    } else if (operation.equals("checkEvidence") && choices.receipts().isEmpty()) {
-      remedyId = choices.plans().isEmpty() ? "plan.again" : "server.apply";
-      remedy.setText(choices.plans().isEmpty() ? "Create plan…" : "Apply");
-    } else if (operation.equals("planGeneration")
-            && (choices.snapshots().isEmpty() || choices.registries().isEmpty())
-        || operation.equals("checkEvidence")) {
-      remedyId = "server.fetch-world";
-      remedy.setText("Fetch world");
-    } else if (operation.equals("renderAll") || operation.equals("planGeneration")) {
-      remedy.setVisible(false);
-      return;
-    } else {
-      remedyId = "file.refresh-site";
-      remedy.setText("Refresh site files");
-    }
-    if (actions.unavailableReason(remedyId) != null) {
-      remedyId = "engine.settings";
-      remedy.setText("Engine settings");
-    }
+            && (serverInputs == null || !serverInputs.blocked());
+    offeredRemedy =
+        available ? CommandRemedy.forBlockedCommand(operation, choices, owner.blocked(site)) : null;
+    remedy.setVisible(offeredRemedy != null);
+    if (offeredRemedy == null) return;
+    if (actions.unavailableReason(offeredRemedy.actionId()) != null)
+      offeredRemedy = CommandRemedy.ENGINE_SETTINGS;
+    remedy.setText(offeredRemedy.label());
   }
 
-  protected final void defaultsPreferences(
-      org.assemblyengine.studio.settings.StudioPreferences preferences) {
+  protected final void defaultsPreferences(StudioPreferences preferences) {
     this.preferences = preferences;
   }
 
@@ -251,7 +232,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
     return serverInputs;
   }
 
-  private org.assemblyengine.studio.settings.SiteState rememberedState() {
+  private SiteState rememberedState() {
     return memory == null ? null : memory.state();
   }
 
@@ -335,6 +316,31 @@ abstract class LocalCommandPanel extends DialogScaffold {
     intro(boundary);
     introText().setName(prefix + "Boundary");
 
+    historyDisclosure = createHistoryDisclosure(prefix);
+    rawResult = createRawResult(prefix);
+    configureResultAction(prefix);
+
+    confirmation = FormLayout.form();
+    addFields(confirmation);
+    confirmation.full(commands);
+    confirmation.full(inputDetails);
+    confirmation.full(summary);
+    confirmation.full(progress);
+    confirmation.full(resultActions);
+    confirmation.full(rawResult);
+    confirmation.full(historyDisclosure);
+    summary.setVisible(false);
+    progress.setVisible(false);
+    resultActions.setVisible(false);
+    rawResult.setVisible(false);
+    historyDisclosure.setVisible(false);
+    body(confirmation);
+    configureFooter(prefix);
+    owner.subscribeHistory(historyChanged);
+    selectionChanged();
+  }
+
+  private Disclosure createHistoryDisclosure(String prefix) {
     history.setName(prefix + "History");
     history.setRenderer(
         new DefaultListCellRenderer() {
@@ -361,15 +367,17 @@ abstract class LocalCommandPanel extends DialogScaffold {
         selectHistory();
       }
     });
-    historyDisclosure =
-        new Disclosure(
-            "Earlier runs",
-            prefix + "EarlierRuns",
-            history,
-            expanded -> {
-              browsingHistory = expanded;
-              showObservation();
-            });
+    return new Disclosure(
+        "Earlier runs",
+        prefix + "EarlierRuns",
+        history,
+        expanded -> {
+          browsingHistory = expanded;
+          showObservation();
+        });
+  }
+
+  private Disclosure createRawResult(String prefix) {
     var copyResult = Buttons.secondary("Copy", Buttons.Height.COMPACT);
     copyResult.setName(prefix + "RawResultCopy");
     copyResult.setActionCommand("edit.copy");
@@ -378,14 +386,16 @@ abstract class LocalCommandPanel extends DialogScaffold {
       result.selectAll();
       result.copy();
     });
-    rawResult =
-        new Disclosure(
-            "Details",
-            prefix + "RawResult",
-            Ui.column(
-                StudioTheme.px("space-4"),
-                new JScrollPane(result),
-                Ui.row(StudioTheme.px("space-4"), copyResult)));
+    return new Disclosure(
+        "Details",
+        prefix + "RawResult",
+        Ui.column(
+            StudioTheme.px("space-4"),
+            new JScrollPane(result),
+            Ui.row(StudioTheme.px("space-4"), copyResult)));
+  }
+
+  private void configureResultAction(String prefix) {
     resultAction.setName(prefix + "ResultAction");
     resultAction.setVisible(false);
     resultAction.addActionListener(event -> {
@@ -397,22 +407,9 @@ abstract class LocalCommandPanel extends DialogScaffold {
     });
     resultActions.setOpaque(false);
     resultActions.add(resultAction);
+  }
 
-    confirmation = FormLayout.form();
-    addFields(confirmation);
-    confirmation.full(commands);
-    confirmation.full(inputDetails);
-    confirmation.full(summary);
-    confirmation.full(progress);
-    confirmation.full(resultActions);
-    confirmation.full(rawResult);
-    confirmation.full(historyDisclosure);
-    summary.setVisible(false);
-    progress.setVisible(false);
-    resultActions.setVisible(false);
-    rawResult.setVisible(false);
-    historyDisclosure.setVisible(false);
-    body(confirmation);
+  private void configureFooter(String prefix) {
     startReason.setName(prefix + "RunReason");
     acknowledgement(startReason);
 
@@ -431,8 +428,8 @@ abstract class LocalCommandPanel extends DialogScaffold {
     remedy.setName(prefix + "Remedy");
     remedy.setVisible(false);
     remedy.addActionListener(event -> {
-      if (actions != null && remedyId != null)
-        org.assemblyengine.studio.actions.MenuBars.dispatch(actions, remedyId);
+      if (actions != null && offeredRemedy != null)
+        MenuBars.dispatch(actions, offeredRemedy.actionId());
     });
     secondary(chooseEngine, remedy, background, cancel);
     onDismiss(() -> {
@@ -441,8 +438,6 @@ abstract class LocalCommandPanel extends DialogScaffold {
     });
     start.addActionListener(event -> start());
     cancel.addActionListener(event -> cancel());
-    owner.subscribeHistory(historyChanged);
-    selectionChanged();
   }
 
   /// The workspace's engine.
@@ -470,8 +465,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   protected void prepareSubmission(
-      List<Invocation> frozen,
-      java.util.function.BiConsumer<LocalCommandRuns.Entry, PreparationProblem> done) {
+      List<Invocation> frozen, BiConsumer<LocalCommandRuns.Entry, PreparationProblem> done) {
     LocalCommandRuns.Entry entry;
     try {
       entry = submit(frozen);
@@ -483,8 +477,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
   }
 
   protected final void deliverSubmitted(
-      java.util.function.BiConsumer<LocalCommandRuns.Entry, PreparationProblem> done,
-      LocalCommandRuns.Entry entry) {
+      BiConsumer<LocalCommandRuns.Entry, PreparationProblem> done, LocalCommandRuns.Entry entry) {
     try {
       done.accept(entry, null);
     } catch (RuntimeException failure) {
@@ -681,7 +674,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
 
   void attachEngine(WorkspaceEngine shared) {
     if (active != null || closed) throw new IllegalStateException("Cannot attach engine now");
-    java.util.Objects.requireNonNull(shared);
+    Objects.requireNonNull(shared);
     unsubscribeEngine.run();
     engines = shared;
     unsubscribeEngine = engines.onChange(() -> SwingUtilities.invokeLater(this::selectionChanged));
@@ -690,7 +683,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
 
   void attachOwner(LocalCommandRuns shared) {
     if (active != null || closed) throw new IllegalStateException("Cannot attach owner now");
-    java.util.Objects.requireNonNull(shared);
+    Objects.requireNonNull(shared);
     owner.unsubscribeHistory(historyChanged);
     owner = shared;
     owner.subscribeHistory(historyChanged);
@@ -699,34 +692,39 @@ abstract class LocalCommandPanel extends DialogScaffold {
 
   private void refreshHistory(LocalCommandRuns.Entry preferred) {
     var retained = owner.history(site, operation);
-    boolean selectionEvicted =
-        (selected != null && !retained.contains(selected))
-            || (preferred != null && !retained.contains(preferred));
-    if (preferred != null && retained.contains(preferred)) historyEvicted = false;
-    else if (selectionEvicted) historyEvicted = true;
+    boolean preferredRetained = preferred != null && retained.contains(preferred);
+    boolean selectedRetained = selected != null && retained.contains(selected);
+    if (preferredRetained) historyEvicted = false;
+    else if (preferred != null || (selected != null && !selectedRetained)) historyEvicted = true;
+    rebuildHistory(retained, preferredRetained ? preferred : selectedRetained ? selected : null);
+    historyDisclosure.setVisible(!retained.isEmpty());
+    selectHistory();
+    selectionChanged();
+    followRunningSelection();
+  }
+
+  private void rebuildHistory(List<LocalCommandRuns.Entry> retained, LocalCommandRuns.Entry keep) {
     rebuildingHistory = true;
     try {
       history.removeAllItems();
       for (var entry : retained) history.addItem(entry);
-      if (preferred != null && retained.contains(preferred)) history.setSelectedItem(preferred);
-      else if (selected != null && retained.contains(selected)) history.setSelectedItem(selected);
+      if (keep != null) history.setSelectedItem(keep);
       else if (!retained.isEmpty()) history.setSelectedIndex(retained.size() - 1);
     } finally {
       rebuildingHistory = false;
     }
-    historyDisclosure.setVisible(!retained.isEmpty());
-    selectHistory();
-    selectionChanged();
-    if (active == null && selected != null && selected.running()) {
-      active = selected;
-      submitted = selected;
-      inputs.forEach(input -> input.setEnabled(false));
-      setStartReason("Wait for the running command to finish.");
-      cancel.setVisible(true);
-      cancel.setEnabled(!active.cancellationRequested());
-      history.setEnabled(false);
-      updateRunControls();
-    }
+  }
+
+  private void followRunningSelection() {
+    if (active != null || selected == null || !selected.running()) return;
+    active = selected;
+    submitted = selected;
+    inputs.forEach(input -> input.setEnabled(false));
+    setStartReason("Wait for the running command to finish.");
+    cancel.setVisible(true);
+    cancel.setEnabled(!active.cancellationRequested());
+    history.setEnabled(false);
+    updateRunControls();
   }
 
   private void selectHistory() {
@@ -745,24 +743,10 @@ abstract class LocalCommandPanel extends DialogScaffold {
   private void showObservation() {
     if (closed) return;
     updateRunControls();
-    if (active != null && !active.running()) {
-      active = null;
-      inputs.forEach(input -> input.setEnabled(true));
-      cancel.setEnabled(false);
-      cancel.setVisible(false);
-      history.setEnabled(true);
-      selectionChanged();
-    }
-    // A created plan closes the form even with findings: those are warnings, since findings that
-    // block planning refuse the plan, and a refusal or a failure keeps the form open.
-    if (selected != null
-        && selected == submitted
+    finishActiveRun();
+    if (selected == submitted
         && resultCallback != null
-        && selected.succeeded()
-        && (operation.equals("renderAll")
-            || operation.equals("planGeneration")
-                && selected.report().observation() instanceof CommandReport.Plan plan
-                && plan.result() instanceof org.assemblyengine.studio.cli.PlanEvents.Finished)) {
+        && CommandRunFeedback.opensResult(operation, selected)) {
       var entry = selected;
       dismiss();
       resultCallback.accept(entry);
@@ -774,32 +758,21 @@ abstract class LocalCommandPanel extends DialogScaffold {
       return;
     }
     if (active != null) cancel.setEnabled(!active.reconciling() && !active.cancellationRequested());
-    String state =
-        selected.running()
-            ? (selected.reconciling()
-                ? "Updating open editors. The result will appear when this finishes."
-                : "Running. The result will appear when the command finishes.")
-            : selected.reconciliationBlocked()
-                ? "The command finished, but Studio could not update open editors. Check the files and reopen the site before running another command."
-                : selected.releaseBlocked()
-                    ? "The command may still be running. Check and stop it and its child processes before trying again. This site stays blocked in this Studio session."
-                    : "Command finished.";
-    if (selected.cancellationRequested())
-      state +=
-          selected.running()
-              ? "\nCancellation requested; waiting for the command to finish…"
-              : "\nCancellation was requested.";
-    if (selected.deadlineReached())
-      state += "\nTime limit reached; cancellation has been requested.";
-    result.setText(
-        (historyEvicted
-                ? "The previous result is no longer listed. Showing the latest saved result.\n\n"
-                : "")
-            + state
-            + "\n\nCommand\n"
-            + selected.preview()
-            + "\n\n"
-            + selected.resultText());
+    showSelectedRun();
+  }
+
+  private void finishActiveRun() {
+    if (active == null || active.running()) return;
+    active = null;
+    inputs.forEach(input -> input.setEnabled(true));
+    cancel.setEnabled(false);
+    cancel.setVisible(false);
+    history.setEnabled(true);
+    selectionChanged();
+  }
+
+  private void showSelectedRun() {
+    result.setText(CommandRunFeedback.details(selected, historyEvicted));
     result.setCaretPosition(0);
     showFailureFrame(selected == submitted && selected.renderFailure() ? selected : null);
     summary.setText(friendlyResult(operation, selected, snapshotInUse));
@@ -1013,13 +986,13 @@ abstract class LocalCommandPanel extends DialogScaffold {
 
   // Whether the site uses the stored world snapshot of a digest now. The panel cannot know, so
   // until the window says, a line claims only that the snapshot was saved.
-  private java.util.function.Predicate<String> snapshotInUse = digest -> false;
+  private Predicate<String> snapshotInUse = digest -> false;
   // The run whose status line the summary shows, or null while it shows something else.
   private LocalCommandRuns.Entry summarized;
 
   /// Lets the status line say whether the site uses a snapshot a fetch saved.
-  final void snapshotInUse(java.util.function.Predicate<String> inUse) {
-    snapshotInUse = java.util.Objects.requireNonNull(inUse);
+  final void snapshotInUse(Predicate<String> inUse) {
+    snapshotInUse = Objects.requireNonNull(inUse);
     refreshSummary();
   }
 
@@ -1029,219 +1002,13 @@ abstract class LocalCommandPanel extends DialogScaffold {
     summary.setText(friendlyResult(operation, summarized, snapshotInUse));
   }
 
-  /// The status line of a finished or running command of `operation`.
-  ///
-  /// @param snapshotInUse whether the site uses the stored world snapshot of a digest now
   static String friendlyResult(
-      String operation,
-      LocalCommandRuns.Entry entry,
-      java.util.function.Predicate<String> snapshotInUse) {
-    if (entry.running()) return entry.reconciling() ? "Updating open editors…" : "Running command…";
-    if (entry.reconciliationBlocked())
-      return "The command finished, but open editors could not be updated. Check the files and reopen the site before running another command.";
-    if (entry.releaseBlocked())
-      return "The command may still be running. Check and stop it and its child processes before trying again. Its output cannot prove what changed in the world.";
-    var report = entry.report();
-    if (report != null && report.observation() instanceof CommandReport.Stopped)
-      return report.headline();
-    var batch = entry.batchReport();
-    var stopped = batch == null ? null : stoppedStep(operation, batch, snapshotInUse);
-    if (stopped != null) return stopped;
-    if (entry.renderFailure()) return "Render failed.";
-    if (report != null
-        && report.observation() instanceof CommandReport.Plan plan
-        && plan.result() instanceof org.assemblyengine.studio.cli.PlanEvents.Finished finished)
-      return "Plan " + finished.planId().substring(0, 10) + " created. " + finished.counted();
-    if (report != null && report.observation() instanceof CommandReport.Plan plan) {
-      if (plan.result() instanceof org.assemblyengine.studio.cli.PlanEvents.Refused refused)
-        return refused.needsSolve()
-            ? refused.solveNextStep()
-            : "No plan created. " + refused.findings().size() + " findings.";
-      return "Planning failed. Open the raw result for details.";
-    }
-    if (report != null && report.observation() instanceof CommandReport.Check check)
-      return switch (check.result()) {
-        case org.assemblyengine.studio.cli.CheckEvents.Landed ignored ->
-            "The world snapshot matches this receipt. The server may have changed since it was fetched.";
-        case org.assemblyengine.studio.cli.CheckEvents.Differs ignored ->
-            "The world snapshot differs from this receipt. Open the raw result for details.";
-        case org.assemblyengine.studio.cli.CheckEvents.NotChecked ignored ->
-            "This receipt could not be checked. Open the raw result for its findings.";
-        default -> "The check failed. Open the raw result for details.";
-      };
-    if (batch != null) {
-      long completed =
-          batch.children().stream()
-              .filter(child ->
-                  child.status() == org.assemblyengine.studio.cli.RenderBatch.Status.RENDERED)
-              .count();
-      if (operation.equals("renderAll"))
-        return completed
-            + (completed == 1 ? " render created." : " renders created.")
-            + (completed < batch.children().size()
-                ? " Rendering stopped before all views finished."
-                : "");
-      if (operation.equals("fetchWorld"))
-        return completed == batch.children().size()
-            ? "World snapshot and block list fetched."
-            : fetchFailure(batch, snapshotInUse);
-    }
-    if (entry.cancellationRequested()) return "Command cancelled. Open the raw result for details.";
-    return report == null ? "Command finished." : report.headline();
+      String operation, LocalCommandRuns.Entry entry, Predicate<String> snapshotInUse) {
+    return CommandRunFeedback.summary(operation, entry, snapshotInUse);
   }
 
-  /// The status line of a batch one of whose steps stopped with an error before it started, or null
-  /// when none did. The steps before it finished and their results are in use, so the line names
-  /// the step that stopped and says what the batch did before it.
-  private static String stoppedStep(
-      String operation,
-      org.assemblyengine.studio.cli.RenderBatch.Result batch,
-      java.util.function.Predicate<String> snapshotInUse) {
-    var step =
-        batch.children().stream()
-            .filter(child ->
-                child.report() != null
-                    && child.report().observation() instanceof CommandReport.Stopped)
-            .findFirst()
-            .orElse(null);
-    if (step == null) return null;
-    long completed =
-        batch.children().stream()
-            .filter(child ->
-                child.status() == org.assemblyengine.studio.cli.RenderBatch.Status.RENDERED)
-            .count();
-    String happened = " stopped with an error before it started. ";
-    if (operation.equals("fetchWorld")) {
-      // The snapshot is fetched first, so one that was saved is the only step before this one.
-      return step.invocation().arguments().get(2).equals("snapshot")
-          ? "The world snapshot fetch"
-              + happened
-              + "Nothing was fetched. "
-              + CommandReport.Stopped.DETAILS
-          : "The block list fetch"
-              + happened
-              + savedSnapshot(batch, snapshotInUse)
-              + " "
-              + CommandReport.Stopped.DETAILS;
-    }
-    if (operation.equals("renderAll"))
-      return (completed == 0
-              ? "No renders created. The first render"
-              : completed
-                  + (completed == 1 ? " render created." : " renders created.")
-                  + " The next render")
-          + happened
-          + CommandReport.Stopped.DETAILS;
-    return step.report().headline();
-  }
-
-  private static final String RAW_RESULT = " Open the raw result for details.";
-
-  /// What a fetch saved before a later step stopped, or null when it saved no world snapshot. A
-  /// fetch stores the snapshot before it asks for the block list, so a line about the block list
-  /// step alone would read as a fetch that did nothing. The site uses the snapshot only when an
-  /// engine runs for it and the user chose no other, so the line says so only when it does.
-  private static String savedSnapshot(
-      org.assemblyengine.studio.cli.RenderBatch.Result batch,
-      java.util.function.Predicate<String> snapshotInUse) {
-    for (var child : batch.children()) {
-      if (child.status() != org.assemblyengine.studio.cli.RenderBatch.Status.RENDERED
-          || !child.invocation().arguments().get(2).equals("snapshot")
-          || child.report() == null
-          || !(child.report().observation() instanceof CommandReport.Fetch fetch)
-          || !fetch.stored()) continue;
-      var digest = org.assemblyengine.studio.cli.FetchTiles.digest(fetch.path());
-      return digest != null && snapshotInUse.test(digest)
-          ? "The world snapshot was saved and the site uses it."
-          : "The world snapshot was saved.";
-    }
-    return null;
-  }
-
-  /// Why a fetch did not finish, and what it saved before it stopped.
-  static String fetchFailure(
-      org.assemblyengine.studio.cli.RenderBatch.Result batch,
-      java.util.function.Predicate<String> snapshotInUse) {
-    String failure = fetchStepFailure(batch);
-    String saved = savedSnapshot(batch, snapshotInUse);
-    if (saved == null) return failure;
-    // What was saved comes before the pointer to the raw result, which ends the line.
-    return failure.endsWith(RAW_RESULT)
-        ? failure.substring(0, failure.length() - RAW_RESULT.length()) + " " + saved + RAW_RESULT
-        : failure + " " + saved;
-  }
-
-  private static String fetchStepFailure(org.assemblyengine.studio.cli.RenderBatch.Result batch) {
-    if (batch.cancelled()) return "Fetch cancelled. Open the raw result for details.";
-    var stopped =
-        batch.children().stream()
-            .filter(
-                child -> child.status() == org.assemblyengine.studio.cli.RenderBatch.Status.STOPPED)
-            .findFirst()
-            .orElse(null);
-    if (stopped == null) return "Fetch did not finish. Open the raw result for details.";
-    var args = stopped.invocation().arguments();
-    boolean snapshot = args.get(2).equals("snapshot");
-    String server = args.get(6);
-    String step = snapshot ? "The world snapshot fetch" : "The block list fetch";
-    var report = stopped.report();
-    if (report != null && CommandReport.Fetch.NOT_STORED.equals(report.observation())) {
-      String output = report.stdout();
-      String path = null;
-      boolean unauthorized = false;
-      if (snapshot) {
-        var failure =
-            org.assemblyengine.studio.cli.FetchSnapshotEvents.parse(output, 4, server, true);
-        if (failure instanceof org.assemblyengine.studio.cli.FetchSnapshotEvents.Failure f
-            && f.kind().equals("io")) path = f.detail();
-        var refusal =
-            org.assemblyengine.studio.cli.FetchSnapshotEvents.parse(output, 1, server, true);
-        if (refusal instanceof org.assemblyengine.studio.cli.FetchSnapshotEvents.Refused r)
-          unauthorized =
-              r.findings().stream()
-                  .anyMatch(f -> f.code().equals("AE6001") && f.cause().equals("unauthorized"));
-      } else {
-        var failure = org.assemblyengine.studio.cli.FetchRegistryEvents.parse(output, 4, server);
-        if (failure instanceof org.assemblyengine.studio.cli.FetchRegistryEvents.Failure f
-            && f.kind().equals("io")) path = f.detail();
-        var refusal = org.assemblyengine.studio.cli.FetchRegistryEvents.parse(output, 1, server);
-        if (refusal instanceof org.assemblyengine.studio.cli.FetchRegistryEvents.Refused r)
-          unauthorized =
-              r.findings().stream()
-                  .anyMatch(f -> f.code().equals("AE6001") && f.cause().equals("unauthorized"));
-      }
-      if (unauthorized)
-        return step
-            + " was refused by server "
-            + server
-            + ". Check the server credentials in your servers file. Open the raw result for details.";
-      if (path != null) {
-        try {
-          var uri = java.net.URI.create(path);
-          if (("http".equalsIgnoreCase(uri.getScheme())
-                  || "https".equalsIgnoreCase(uri.getScheme()))
-              && uri.getHost() != null) {
-            String address = uri.getHost() + (uri.getPort() < 0 ? "" : ":" + uri.getPort());
-            if ("/v1/info".equals(uri.getPath()))
-              return "Couldn’t reach or get a response from the server "
-                  + server
-                  + " at "
-                  + address
-                  + " while getting server information. Check that the server is running and its address in your servers file, then retry. Open the raw result for details.";
-            return step
-                + " could not reach or get a response from the server at "
-                + address
-                + ". Check that the server is running and its address in your servers file, then retry. Open the raw result for details.";
-          }
-        } catch (IllegalArgumentException ignored) {
-          // A file path or malformed URL does not identify a server address.
-        }
-      }
-    }
-    return step
-        + " stopped for server "
-        + server
-        + ". Check the server and your servers file, then try again. Open the raw result for details.";
+  static String fetchFailure(RenderBatch.Result batch, Predicate<String> snapshotInUse) {
+    return FetchCommandFeedback.failure(batch, snapshotInUse);
   }
 
   private void updateResultAction() {

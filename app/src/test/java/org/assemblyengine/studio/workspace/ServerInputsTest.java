@@ -11,6 +11,7 @@ import java.awt.Container;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
@@ -59,70 +60,95 @@ class ServerInputsTest {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
         var engine = WorkspaceEngine.fixed(new Engine(site.resolve("ae")));
-        for (var mode : List.of(MutationReview.Mode.APPLY, MutationReview.Mode.ROLLBACK)) {
-          var form =
-              new MutationPanel(
-                  site,
-                  preferences,
-                  new MutationRuns(),
-                  mode,
-                  engine,
-                  (m, e, s, c, n, id) -> fail("No world command should run"));
-          try {
-            var recoveries = new java.util.ArrayList<ServerInputs.Recovery>();
-            form.onServerRecovery(recoveries::add);
-            form.refreshDefaults(absent);
-            assertBlocked(form, "mutationConfiguration", "mutationReview", "", "Add server…");
-            if (mode == MutationReview.Mode.APPLY) {
-              assertTrue(find(form, "mutationConfigurationRecovery").isEnabled());
-              paint(form, output.resolve("apply-no-servers-" + theme.id() + ".png"));
-            }
-            form.refreshDefaults(noMatch);
-            assertBlocked(
-                form,
-                "mutationConfiguration",
-                "mutationReview",
-                file.toString(),
-                "Add this site to a server…");
-            if (mode == MutationReview.Mode.APPLY) {
-              assertTrue(find(form, "mutationConfigurationRecovery").isEnabled());
-              paint(form, output.resolve("apply-no-match-" + theme.id() + ".png"));
-            }
-            form.refreshDefaults(matched);
-            assertMatched(form, "mutationServer");
-            form.refreshDefaults(noMatch);
-            ((JButton) find(form, "mutationConfigurationRecovery")).doClick();
-            assertEquals(
-                List.of(new ServerInputs.Recovery(file, CommandDefaults.Trouble.NOT_LISTED)),
-                recoveries);
-          } finally {
-            form.close();
-          }
-        }
-        for (var form :
-            List.of(
-                new ApplyDryRunPanel(site, preferences, () -> {}),
-                new FetchWorldPanel(
-                    site, preferences, () -> {}, ignored -> fail("No fetch should run")))) {
-          var prefix = form instanceof ApplyDryRunPanel ? "applyDryRun" : "fetchWorld";
-          form.attachEngine(engine);
-          try {
-            form.refreshDefaults(absent);
-            assertBlocked(form, prefix + "Configuration", prefix + "Run", "", "Add server…");
-            form.refreshDefaults(noMatch);
-            assertBlocked(
-                form,
-                prefix + "Configuration",
-                prefix + "Run",
-                file.toString(),
-                "Add this site to a server…");
-            form.refreshDefaults(matched);
-            assertMatched(form, prefix + "Server");
-          } finally {
-            form.close();
-          }
-        }
+        assertMutationForms(
+            site, preferences, engine, absent, noMatch, matched, file, output, theme);
+        assertLocalForms(site, preferences, engine, absent, noMatch, matched, file);
       });
+    }
+  }
+
+  private static void assertMutationForms(
+      Path site,
+      StudioPreferences preferences,
+      WorkspaceEngine engine,
+      CommandDefaults absent,
+      CommandDefaults noMatch,
+      CommandDefaults matched,
+      Path file,
+      Path output,
+      Theme theme) {
+    for (var mode : List.of(MutationReview.Mode.APPLY, MutationReview.Mode.ROLLBACK)) {
+      var form =
+          new MutationPanel(
+              site,
+              preferences,
+              new MutationRuns(),
+              mode,
+              engine,
+              (m, e, s, c, n, id) -> fail("No world command should run"));
+      try {
+        var recoveries = new ArrayList<ServerInputs.Recovery>();
+        form.onServerRecovery(recoveries::add);
+        form.refreshDefaults(absent);
+        assertBlocked(form, "mutationConfiguration", "mutationReview", "", "Add server…");
+        if (mode == MutationReview.Mode.APPLY) {
+          assertTrue(find(form, "mutationConfigurationRecovery").isEnabled());
+          paint(form, output.resolve("apply-no-servers-" + theme.id() + ".png"));
+        }
+        form.refreshDefaults(noMatch);
+        assertBlocked(
+            form,
+            "mutationConfiguration",
+            "mutationReview",
+            file.toString(),
+            "Add this site to a server…");
+        if (mode == MutationReview.Mode.APPLY) {
+          assertTrue(find(form, "mutationConfigurationRecovery").isEnabled());
+          paint(form, output.resolve("apply-no-match-" + theme.id() + ".png"));
+        }
+        form.refreshDefaults(matched);
+        assertMatched(form, "mutationServer");
+        form.refreshDefaults(noMatch);
+        ((JButton) find(form, "mutationConfigurationRecovery")).doClick();
+        assertEquals(
+            List.of(new ServerInputs.Recovery(file, CommandDefaults.Trouble.NOT_LISTED)),
+            recoveries);
+      } finally {
+        form.close();
+      }
+    }
+  }
+
+  private static void assertLocalForms(
+      Path site,
+      StudioPreferences preferences,
+      WorkspaceEngine engine,
+      CommandDefaults absent,
+      CommandDefaults noMatch,
+      CommandDefaults matched,
+      Path file) {
+    for (var form :
+        List.of(
+            new ApplyDryRunPanel(site, preferences, () -> {}),
+            new FetchWorldPanel(
+                site, preferences, () -> {}, ignored -> fail("No fetch should run")))) {
+      var prefix = form instanceof ApplyDryRunPanel ? "applyDryRun" : "fetchWorld";
+      form.attachEngine(engine);
+      try {
+        form.refreshDefaults(absent);
+        assertBlocked(form, prefix + "Configuration", prefix + "Run", "", "Add server…");
+        form.refreshDefaults(noMatch);
+        assertBlocked(
+            form,
+            prefix + "Configuration",
+            prefix + "Run",
+            file.toString(),
+            "Add this site to a server…");
+        form.refreshDefaults(matched);
+        assertMatched(form, prefix + "Server");
+      } finally {
+        form.close();
+      }
     }
   }
 

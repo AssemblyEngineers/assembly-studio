@@ -3,13 +3,22 @@ package org.assemblyengine.studio.workspace;
 import com.formdev.flatlaf.FlatClientProperties;
 import java.awt.Component;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import javax.swing.Box;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
 import javax.swing.JDialog;
 import javax.swing.JList;
+import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
@@ -17,6 +26,7 @@ import javax.swing.SwingWorker;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
+import org.assemblyengine.studio.contracts.ServerConfiguration.Server;
 import org.assemblyengine.studio.contracts.ServersFile;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -46,7 +56,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
         Component parent,
         ServersFile file,
         ServerEditPanel.Mode mode,
-        ServerConfiguration.Server selected,
+        Server selected,
         String newSite,
         Runnable written);
   }
@@ -58,17 +68,33 @@ final class ServerConfigurationPanel extends DialogScaffold {
     ///
     /// @param answer told on the event thread what became of the offer, once the site has checked
     ///   the file and taken the server or not. The window says the site uses the server only then.
-    void use(
-        Path file,
-        ServerConfiguration.Server server,
-        java.util.function.Consumer<SiteServerChoice.Outcome> answer);
+    void use(Path file, Server server, Consumer<SiteServerChoice.Outcome> answer);
   }
 
   /// A change a command form asked for, which the site takes up once the file is read again.
   ///
   /// @param before the names the file had before the change
   /// @param name the server the change was made to, or null when it added one
-  private record Adopting(java.util.Set<String> before, String name) {}
+  private record Adopting(Set<String> before, String name) {
+    static Adopting afterEdit(ServersFile file, String name) {
+      var before = new HashSet<String>();
+      file.configuration().servers().forEach(server -> before.add(server.name()));
+      return new Adopting(Set.copyOf(before), name);
+    }
+
+    Server findIn(List<Server> servers) {
+      Server found = null;
+      for (var server : servers) {
+        boolean wanted =
+            name != null ? server.name().equals(name) : !before.contains(server.name());
+        if (!wanted) continue;
+        // Two new names mean someone else edited the file too. Neither server is surely ours.
+        if (found != null) return null;
+        found = server;
+      }
+      return found;
+    }
+  }
 
   /// How many servers the list shows before it scrolls.
   private static final int SERVER_ROWS = 5;
@@ -76,18 +102,18 @@ final class ServerConfigurationPanel extends DialogScaffold {
   private final Reader reader;
   private final Store store;
   private final JTextField path = new JTextField();
-  private final DefaultListModel<ServerConfiguration.Server> model = new DefaultListModel<>();
-  private final JList<ServerConfiguration.Server> servers = new JList<>(model);
+  private final DefaultListModel<Server> model = new DefaultListModel<>();
+  private final JList<Server> servers = new JList<>(model);
   private final FormLayout.Form listRow = FormLayout.form();
   private final FormLayout.Form detailsRow = FormLayout.form();
   private final Prose pathHint;
   private final Prose details = Prose.mono("", "text-primary");
   private final Prose status = Prose.of("", "text-primary");
-  private final javax.swing.JPanel loadDetails = StartProblems.detailSlot();
+  private final JPanel loadDetails = StartProblems.detailSlot();
   private final Prose saved = Prose.of("", "text-secondary");
   private final JButton browse = Buttons.secondary("Choose file…");
   private final JButton load = Buttons.secondary("Load");
-  private final javax.swing.JPanel editing;
+  private final JPanel editing;
   private final JButton remember = primary("Use this server");
   private final JButton addServer = Buttons.secondary("Add server…");
   private final JButton editServer = Buttons.secondary("Edit server…");
@@ -129,7 +155,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
 
   /// Whether the open site may be offered a server: only one whose entry lists it. The Engine
   /// refuses any other, so remembering one would block every command form of the site.
-  private boolean offered(ServerConfiguration.Server server) {
+  private boolean offered(Server server) {
     return siteServer != null && openSite != null && CommandDefaults.lists(openSite, server);
   }
 
@@ -139,9 +165,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
   /// Offers the open site a server it lists and shows what became of it when the site answers.
   ///
   /// @param said what to say of each outcome, or null to leave the status as it is
-  private void offer(
-      ServerConfiguration.Server server,
-      java.util.function.Function<SiteServerChoice.Outcome, String> said) {
+  private void offer(Server server, Function<SiteServerChoice.Outcome, String> said) {
     long offer = ++offers;
     siteServer.use(
         loadedPath,
@@ -183,30 +207,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
         selection == null
             ? "Choose a servers file to get started."
             : "Load the file to see its servers.");
-    servers.setName("serverConfigurationServers");
-    servers.getAccessibleContext().setAccessibleName("Servers");
-    servers.setVisibleRowCount(1);
-    ListRows.install(servers, server -> new ListRows.Cell(server.name(), null));
-    details.setName("serverConfigurationDetails");
-    details.getAccessibleContext().setAccessibleName("Selected server details");
-    // A message grows and shrinks as it is set; the window fits what is there once it has settled.
-    for (var text : new Prose[] {details, status, saved}) {
-      text.getDocument()
-          .addDocumentListener(
-              new DocumentListener() {
-                public void insertUpdate(DocumentEvent e) {
-                  SwingUtilities.invokeLater(ServerConfigurationPanel.this::fit);
-                }
-
-                public void removeUpdate(DocumentEvent e) {
-                  SwingUtilities.invokeLater(ServerConfigurationPanel.this::fit);
-                }
-
-                public void changedUpdate(DocumentEvent e) {
-                  SwingUtilities.invokeLater(ServerConfigurationPanel.this::fit);
-                }
-              });
-    }
+    configureServerList();
     remember.setName("serverConfigurationRemember");
     remember.setVisible(false);
     closeLabel("Close").closeButton().setName("serverConfigurationClose");
@@ -232,6 +233,40 @@ final class ServerConfigurationPanel extends DialogScaffold {
     pathHint.setName("serverConfigurationPathHint");
     body(form);
     if (selection != null) path.setText(selection.configuration().toString());
+    bindControls();
+    onDismiss(this::close);
+    updateSelection();
+    updateLoad();
+  }
+
+  private void configureServerList() {
+    servers.setName("serverConfigurationServers");
+    servers.getAccessibleContext().setAccessibleName("Servers");
+    servers.setVisibleRowCount(1);
+    ListRows.install(servers, server -> new ListRows.Cell(server.name(), null));
+    details.setName("serverConfigurationDetails");
+    details.getAccessibleContext().setAccessibleName("Selected server details");
+    // A message grows and shrinks as it is set; the window fits what is there once it has settled.
+    for (var text : new Prose[] {details, status, saved}) {
+      text.getDocument()
+          .addDocumentListener(
+              new DocumentListener() {
+                public void insertUpdate(DocumentEvent e) {
+                  SwingUtilities.invokeLater(ServerConfigurationPanel.this::fit);
+                }
+
+                public void removeUpdate(DocumentEvent e) {
+                  SwingUtilities.invokeLater(ServerConfigurationPanel.this::fit);
+                }
+
+                public void changedUpdate(DocumentEvent e) {
+                  SwingUtilities.invokeLater(ServerConfigurationPanel.this::fit);
+                }
+              });
+    }
+  }
+
+  private void bindControls() {
     path.getDocument()
         .addDocumentListener(
             new DocumentListener() {
@@ -260,9 +295,10 @@ final class ServerConfigurationPanel extends DialogScaffold {
     addServer.addActionListener(e -> edit(ServerEditPanel.Mode.ADD_SERVER));
     editServer.addActionListener(e -> edit(ServerEditPanel.Mode.EDIT_SERVER));
     addSite.addActionListener(e -> edit(ServerEditPanel.Mode.ADD_SITE));
-    onDismiss(this::close);
-    updateSelection();
-    updateLoad();
+  }
+
+  private boolean isCurrent(long request) {
+    return !closed && request == generation;
   }
 
   private void invalidateSelection() {
@@ -301,7 +337,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
     if (reason == null) {
       try {
         if (!Path.of(value).isAbsolute()) reason = "Enter an absolute file path.";
-      } catch (java.nio.file.InvalidPathException invalid) {
+      } catch (InvalidPathException invalid) {
         reason = "Enter a valid file path.";
       }
     }
@@ -356,7 +392,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
           }
 
           protected void done() {
-            if (closed || request != generation) return;
+            if (!isCurrent(request)) return;
             worker = null;
             boolean inside;
             try {
@@ -364,7 +400,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
             } catch (InterruptedException e) {
               Thread.currentThread().interrupt();
               return;
-            } catch (ExecutionException | java.util.concurrent.CancellationException e) {
+            } catch (ExecutionException | CancellationException e) {
               // Not known to be outside the site, so it is not added to.
               inside = true;
             }
@@ -386,6 +422,25 @@ final class ServerConfigurationPanel extends DialogScaffold {
 
     SiteRefusal(String message) {
       super(message);
+    }
+  }
+
+  /// The paths and permission to create are fixed before the worker reads any file.
+  private record LoadRequest(Path selected, Path openSite, Path siteToList, boolean readAsNew) {
+    Loaded read(Reader reader) throws IOException, ServerConfiguration.ReadException, SiteRefusal {
+      // All entry paths meet here. Refuse on either site's behalf before resolving or opening.
+      var refusal = CommandDefaults.siteRefusal(openSite, selected, true);
+      if (refusal == null) refusal = CommandDefaults.siteRefusal(siteToList, selected, true);
+      if (refusal != null) throw new SiteRefusal(refusal);
+      // Keep the reader's diagnostic for a missing file when creation was not requested.
+      if (!readAsNew && !Files.exists(selected)) reader.read(selected);
+      var realPath =
+          readAsNew && !Files.exists(selected)
+              ? selected.getParent().toRealPath().resolve(selected.getFileName())
+              : selected.toRealPath();
+      var configuration =
+          readAsNew ? ServersFile.openOrNew(realPath).configuration() : reader.read(realPath);
+      return new Loaded(realPath, configuration);
     }
   }
 
@@ -421,8 +476,6 @@ final class ServerConfigurationPanel extends DialogScaffold {
       status.setText("Choose an absolute configuration file path.");
       return;
     }
-    var open = openSite;
-    var listing = siteToList;
     String previousName =
         previousPath != null && previousPath.equals(selected) && previousServer != null
             ? previousServer.name()
@@ -431,104 +484,104 @@ final class ServerConfigurationPanel extends DialogScaffold {
     blocked(load, "Wait for the configuration to load.");
     refreshDefault();
     status.setText("Loading local configuration…");
-    boolean readAsNew = selected.equals(newFilePath);
+    var source = new LoadRequest(selected, openSite, siteToList, selected.equals(newFilePath));
     worker =
         new SwingWorker<Loaded, Void>() {
           protected Loaded doInBackground() throws Exception {
-            // Checked here, where every way into this window ends: a typed path, a chosen file,
-            // and a command form's request to read or make one. This window is not one site's,
-            // so the site is named: the open one, or the one a form asked to have listed.
-            var refusal = CommandDefaults.siteRefusal(open, selected, true);
-            if (refusal == null) refusal = CommandDefaults.siteRefusal(listing, selected, true);
-            if (refusal != null) throw new SiteRefusal(refusal);
-            if (!readAsNew && !java.nio.file.Files.exists(selected)) reader.read(selected);
-            var realPath =
-                readAsNew && !java.nio.file.Files.exists(selected)
-                    ? selected.getParent().toRealPath().resolve(selected.getFileName())
-                    : selected.toRealPath();
-            var configuration =
-                readAsNew ? ServersFile.openOrNew(realPath).configuration() : reader.read(realPath);
-            return new Loaded(realPath, configuration);
+            return source.read(reader);
           }
 
           protected void done() {
-            if (closed || request != generation) return;
-            worker = null;
-            updateLoad();
-            try {
-              var loaded = get();
-              var configuration = loaded.configuration();
-              loadedPath = loaded.path();
-              updatingPath = true;
-              try {
-                path.setText(loadedPath.toString());
-              } finally {
-                updatingPath = false;
-              }
-              path.setToolTipText(loadedPath.toString());
-              // Populate the model before revealing the list and its actions.
-              configuration.servers().forEach(model::addElement);
-              if (previousName != null) {
-                for (int index = 0; index < model.size(); index++) {
-                  if (model.get(index).name().equals(previousName)) {
-                    servers.setSelectedIndex(index);
-                    break;
-                  }
-                }
-              }
-              updateSelection();
-              if (recoveryMode != null) {
-                if (configuration.servers().isEmpty()) {
-                  edit(ServerEditPanel.Mode.ADD_SERVER);
-                } else if (recoveryMode == ServerEditPanel.Mode.ADD_SERVER) {
-                  edit(recoveryMode);
-                } else {
-                  status.setText("Select a server, then choose Add site.");
-                  if (model.size() == 1) servers.setSelectedIndex(0);
-                  servers.requestFocusInWindow();
-                }
-                return;
-              }
-              var adopted = adopt();
-              status.setText(
-                  previousName != null && servers.getSelectedValue() == null
-                      ? "The previously selected server is no longer in this configuration. Select another server."
-                      : configuration.servers().isEmpty()
-                          ? "No servers in this file. Add a server to get started."
-                          : previousName != null
-                              ? "Selection restored from the reloaded configuration. Server readiness is not checked."
-                              : store == null
-                                  ? "Loaded for inspection only. Preferences are unavailable."
-                                  : "Select a server to use with this site.");
-              // The site is offered the server a form's change was made for, and the line above
-              // stands until the site has taken it.
-              if (adopted != null) {
-                String name = adopted.name();
-                offer(
-                    adopted,
-                    outcome ->
-                        outcome == SiteServerChoice.Outcome.USED
-                            ? "This site now uses " + name + ". Open the command again to continue."
-                            : null);
-              }
-              if (!model.isEmpty() && dialog() != null && dialog().isFocused())
-                servers.requestFocusInWindow();
-            } catch (InterruptedException e) {
-              Thread.currentThread().interrupt();
-              status.setText(
-                  "Loading interrupted. Previous configuration is not current; reload to select a server.");
-            } catch (ExecutionException e) {
-              var cause = e.getCause();
-              // Nothing was read, so there is nothing to retry and no detail to show.
-              if (cause instanceof SiteRefusal) status.setText(cause.getMessage());
-              else showReadFailure("Studio could not load the servers file.", cause);
-            } catch (java.util.concurrent.CancellationException e) {
-              status.setText(
-                  "Loading cancelled. Previous configuration is not current; reload to select a server.");
-            }
+            finishLoad(this, request, previousName, recoveryMode);
           }
         };
     worker.execute();
+  }
+
+  private void finishLoad(
+      SwingWorker<Loaded, Void> reading,
+      long request,
+      String previousName,
+      ServerEditPanel.Mode recoveryMode) {
+    if (!isCurrent(request)) return;
+    worker = null;
+    updateLoad();
+    try {
+      showLoaded(reading.get(), previousName, recoveryMode);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      status.setText(
+          "Loading interrupted. Previous configuration is not current; reload to select a server.");
+    } catch (ExecutionException e) {
+      var cause = e.getCause();
+      // A location refusal happens before any read, so a retry would repeat it.
+      if (cause instanceof SiteRefusal) status.setText(cause.getMessage());
+      else showReadFailure("Studio could not load the servers file.", cause);
+    } catch (CancellationException e) {
+      status.setText(
+          "Loading cancelled. Previous configuration is not current; reload to select a server.");
+    }
+  }
+
+  private void showLoaded(Loaded loaded, String previousName, ServerEditPanel.Mode recoveryMode) {
+    loadedPath = loaded.path();
+    updatingPath = true;
+    try {
+      path.setText(loadedPath.toString());
+    } finally {
+      updatingPath = false;
+    }
+    path.setToolTipText(loadedPath.toString());
+    // Populate the model before revealing the list and its actions.
+    var entries = loaded.configuration().servers();
+    entries.forEach(model::addElement);
+    if (previousName != null) {
+      for (int index = 0; index < model.size(); index++) {
+        if (model.get(index).name().equals(previousName)) {
+          servers.setSelectedIndex(index);
+          break;
+        }
+      }
+    }
+    updateSelection();
+    if (recoveryMode != null) {
+      continueRecovery(recoveryMode);
+      return;
+    }
+    var adopted = adopt(entries);
+    status.setText(loadedStatus(previousName));
+    // Keep the load status until the site has answered the offer.
+    if (adopted != null) {
+      offer(
+          adopted,
+          outcome ->
+              outcome == SiteServerChoice.Outcome.USED
+                  ? "This site now uses " + adopted.name() + ". Open the command again to continue."
+                  : null);
+    }
+    if (!model.isEmpty() && dialog() != null && dialog().isFocused())
+      servers.requestFocusInWindow();
+  }
+
+  private void continueRecovery(ServerEditPanel.Mode mode) {
+    if (model.isEmpty() || mode == ServerEditPanel.Mode.ADD_SERVER) {
+      edit(ServerEditPanel.Mode.ADD_SERVER);
+      return;
+    }
+    status.setText("Select a server, then choose Add site.");
+    if (model.size() == 1) servers.setSelectedIndex(0);
+    servers.requestFocusInWindow();
+  }
+
+  private String loadedStatus(String previousName) {
+    if (previousName != null && servers.getSelectedValue() == null)
+      return "The previously selected server is no longer in this configuration. Select another server.";
+    if (model.isEmpty()) return "No servers in this file. Add a server to get started.";
+    if (previousName != null)
+      return "Selection restored from the reloaded configuration. Server readiness is not checked.";
+    return store == null
+        ? "Loaded for inspection only. Preferences are unavailable."
+        : "Select a server to use with this site.";
   }
 
   private void updateSelection() {
@@ -583,27 +636,11 @@ final class ServerConfigurationPanel extends DialogScaffold {
   /// The file is read again first, so the change is planned against what is on disk now.
   void edit(ServerEditPanel.Mode mode) {
     if (closed || saving) return;
-    if (loadedPath == null) {
-      status.setText("Load a configuration file first.");
-      path.requestFocusInWindow();
-      return;
-    }
     var server = servers.getSelectedValue();
-    if (mode != ServerEditPanel.Mode.ADD_SERVER && server == null) {
-      status.setText("Select a server first.");
-      servers.requestFocusInWindow();
-      return;
-    }
-    if (editor != null && editor.isDisplayable()) {
-      editor.toFront();
-      return;
-    }
+    if (!readyToEdit(mode, server)) return;
     ServersFile file;
     try {
-      file =
-          mode == ServerEditPanel.Mode.ADD_SERVER && loadedPath.equals(newFilePath)
-              ? ServersFile.openOrNew(loadedPath)
-              : ServersFile.open(loadedPath);
+      file = fileForEdit(mode);
     } catch (ServerConfiguration.ReadException e) {
       showReadFailure("Studio could not open the servers file for editing.", e);
       return;
@@ -619,42 +656,55 @@ final class ServerConfigurationPanel extends DialogScaffold {
             file,
             mode,
             current,
-            siteToList == null || mode == ServerEditPanel.Mode.EDIT_SERVER
-                ? null
-                : siteToList.toString(),
-            () -> {
-              status.setText("The configuration was changed. Reloading it.");
-              // Only a change a form asked for is the site's: it was made to clear its trouble.
-              if (siteToList != null && mode != ServerEditPanel.Mode.EDIT_SERVER) {
-                var before = new java.util.HashSet<String>();
-                file.configuration().servers().forEach(entry -> before.add(entry.name()));
-                adopting =
-                    new Adopting(
-                        before, mode == ServerEditPanel.Mode.ADD_SITE ? current.name() : null);
-              }
-              load();
-            });
+            listingSite(mode) ? siteToList.toString() : null,
+            () -> reloadAfterEdit(mode, file, current));
   }
 
-  /// Finds the server a form's change added or listed the open site under, and selects it. The site
-  /// is offered it so the form is no longer blocked when it opens again. Returns the server to
-  /// offer, or null when there is none the site can take.
-  private ServerConfiguration.Server adopt() {
+  private boolean readyToEdit(ServerEditPanel.Mode mode, Server server) {
+    if (loadedPath == null) {
+      status.setText("Load a configuration file first.");
+      path.requestFocusInWindow();
+      return false;
+    }
+    if (mode != ServerEditPanel.Mode.ADD_SERVER && server == null) {
+      status.setText("Select a server first.");
+      servers.requestFocusInWindow();
+      return false;
+    }
+    if (editor != null && editor.isDisplayable()) {
+      editor.toFront();
+      return false;
+    }
+    return true;
+  }
+
+  private ServersFile fileForEdit(ServerEditPanel.Mode mode)
+      throws ServerConfiguration.ReadException {
+    return mode == ServerEditPanel.Mode.ADD_SERVER && loadedPath.equals(newFilePath)
+        ? ServersFile.openOrNew(loadedPath)
+        : ServersFile.open(loadedPath);
+  }
+
+  private boolean listingSite(ServerEditPanel.Mode mode) {
+    return siteToList != null && mode != ServerEditPanel.Mode.EDIT_SERVER;
+  }
+
+  private void reloadAfterEdit(ServerEditPanel.Mode mode, ServersFile file, Server current) {
+    status.setText("The configuration was changed. Reloading it.");
+    // Only a confirmed change a command form asked for may supply a new server to the site.
+    if (listingSite(mode)) {
+      adopting =
+          Adopting.afterEdit(file, mode == ServerEditPanel.Mode.ADD_SITE ? current.name() : null);
+    }
+    load();
+  }
+
+  /// A recovery edit is consumed on reload, even if its server is gone or cannot be offered.
+  private Server adopt(List<Server> entries) {
     var change = adopting;
     adopting = null;
     if (change == null) return null;
-    ServerConfiguration.Server found = null;
-    for (int index = 0; index < model.size(); index++) {
-      var server = model.get(index);
-      boolean wanted =
-          change.name() != null
-              ? server.name().equals(change.name())
-              : !change.before().contains(server.name());
-      if (!wanted) continue;
-      // Two new names means the file changed under the form too, and neither is surely ours.
-      if (found != null) return null;
-      found = server;
-    }
+    var found = change.findIn(entries);
     if (found == null) return null;
     servers.setSelectedValue(found, true);
     return offered(found) ? found : null;
@@ -677,7 +727,7 @@ final class ServerConfigurationPanel extends DialogScaffold {
   }
 
   // The selected row may be older than the file just read; the form edits what is on disk.
-  private static ServerConfiguration.Server fresh(ServersFile file, String name) {
+  private static Server fresh(ServersFile file, String name) {
     return file.configuration().servers().stream()
         .filter(candidate -> candidate.name().equals(name))
         .findFirst()
@@ -710,69 +760,79 @@ final class ServerConfigurationPanel extends DialogScaffold {
           }
 
           protected void done() {
-            if (closed || request != generation) return;
-            worker = null;
-            saving = false;
-            path.setEnabled(true);
-            browse.setEnabled(true);
-            updateLoad();
-            servers.setEnabled(true);
-            try {
-              get();
-              showSaved(selectedPath, name);
-              String isDefault = name + " is now the default for sites that remember no server.";
-              if (siteServer == null) {
-                status.setText("Selection remembered. Server readiness is not checked.");
-              } else if (!selectedPath.equals(loadedPath) || !offered(server)) {
-                status.setText(
-                    isDefault
-                        + " This site's server is unchanged, because "
-                        + name
-                        + " does not list it. Choose Add site to use it here.");
-              } else {
-                // The site checks where the file is before it takes the server. Until it has
-                // answered, only what is already true is said.
-                status.setText(isDefault + " Checking it for this site…");
-                offer(
-                    server,
-                    outcome ->
-                        switch (outcome) {
-                          case USED ->
-                              "This site now uses "
-                                  + name
-                                  + ". It is also the default for sites that remember no server."
-                                  + " Server readiness is not checked.";
-                          case IN_SITE ->
-                              isDefault
-                                  + " This site's server is unchanged, because "
-                                  + selectedPath
-                                  + " is in this site's folder. A servers file holds keys and must"
-                                  + " not be in a site folder.";
-                          case NOT_KEPT ->
-                              isDefault
-                                  + " This site's server is unchanged, because Studio's"
-                                  + " preferences are unavailable.";
-                          case NOT_CHECKED ->
-                              isDefault
-                                  + " This site's server is unchanged, because Studio could not"
-                                  + " check where "
-                                  + selectedPath
-                                  + " is. Choose Use this server to try again.";
-                          // The later offer says what became of it.
-                          case REPLACED -> null;
-                        });
-              }
-            } catch (InterruptedException e) {
-              Thread.currentThread().interrupt();
-              status.setText(
-                  "Saving interrupted. The saved reference may need to be checked again.");
-            } catch (ExecutionException | java.util.concurrent.CancellationException e) {
-              status.setText("Could not save selection. The previous saved reference remains.");
-            }
-            updateSelection();
+            finishRemember(this, request, selectedPath, server);
           }
         };
     worker.execute();
+  }
+
+  private void finishRemember(
+      SwingWorker<Void, Void> save, long request, Path selectedPath, Server server) {
+    if (!isCurrent(request)) return;
+    worker = null;
+    saving = false;
+    path.setEnabled(true);
+    browse.setEnabled(true);
+    updateLoad();
+    servers.setEnabled(true);
+    try {
+      save.get();
+      showSaved(selectedPath, server.name());
+      offerSavedServer(selectedPath, server);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      status.setText("Saving interrupted. The saved reference may need to be checked again.");
+    } catch (ExecutionException | CancellationException e) {
+      status.setText("Could not save selection. The previous saved reference remains.");
+    }
+    updateSelection();
+  }
+
+  private void offerSavedServer(Path selectedPath, Server server) {
+    String name = server.name();
+    String isDefault = name + " is now the default for sites that remember no server.";
+    if (siteServer == null) {
+      status.setText("Selection remembered. Server readiness is not checked.");
+    } else if (!selectedPath.equals(loadedPath) || !offered(server)) {
+      status.setText(
+          isDefault
+              + " This site's server is unchanged, because "
+              + name
+              + " does not list it. Choose Add site to use it here.");
+    } else {
+      // Saving the default precedes the site's own check of the file.
+      status.setText(isDefault + " Checking it for this site…");
+      offer(server, outcome -> siteUseStatus(outcome, selectedPath, name, isDefault));
+    }
+  }
+
+  private static String siteUseStatus(
+      SiteServerChoice.Outcome outcome, Path selectedPath, String name, String isDefault) {
+    return switch (outcome) {
+      case USED ->
+          "This site now uses "
+              + name
+              + ". It is also the default for sites that remember no server."
+              + " Server readiness is not checked.";
+      case IN_SITE ->
+          isDefault
+              + " This site's server is unchanged, because "
+              + selectedPath
+              + " is in this site's folder. A servers file holds keys and must"
+              + " not be in a site folder.";
+      case NOT_KEPT ->
+          isDefault
+              + " This site's server is unchanged, because Studio's"
+              + " preferences are unavailable.";
+      case NOT_CHECKED ->
+          isDefault
+              + " This site's server is unchanged, because Studio could not"
+              + " check where "
+              + selectedPath
+              + " is. Choose Use this server to try again.";
+      // The later offer says what became of it.
+      case REPLACED -> null;
+    };
   }
 
   void close() {

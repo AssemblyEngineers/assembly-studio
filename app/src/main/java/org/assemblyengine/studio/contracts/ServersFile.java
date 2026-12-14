@@ -145,23 +145,8 @@ public final class ServersFile {
     if (!problems.isEmpty()) return Plan.refused(problems);
 
     String changed = current == null ? append(server) : splice(current, server);
-    var expected = new ArrayList<Server>();
-    for (var existing : configuration.servers()) {
-      if (current == null || !existing.name().equals(current.name())) expected.add(existing);
-    }
-    expected.add(server);
-    expected.sort(Comparator.comparing(Server::name));
     var changedBytes = changed.getBytes(StandardCharsets.UTF_8);
-    try {
-      if (changedBytes.length > LIMIT
-          || !ServerConfiguration.parse(changedBytes).servers().equals(expected)) {
-        return Plan.refused(
-            List.of(
-                new Problem(
-                    Field.FILE,
-                    "Studio couldn't prepare this change. The servers file hasn't changed.")));
-      }
-    } catch (ReadException e) {
+    if (!readsBack(changedBytes, current, server)) {
       return Plan.refused(
           List.of(
               new Problem(
@@ -172,14 +157,31 @@ public final class ServersFile {
     return new Plan(
         this,
         changedBytes,
-        current == null
-            ? "This adds the server " + server.name() + "."
-            : current.name().equals(server.name())
-                ? "This updates the server " + server.name() + "."
-                : "This updates " + current.name() + " and renames it to " + server.name() + ".",
+        describeChange(current, server),
         mask(text, current == null ? null : current.name(), keyChanged ? OLD_KEY_MASK : KEY_MASK),
         mask(changed, server.name(), keyChanged ? NEW_KEY_MASK : KEY_MASK),
         warnings(current, server));
+  }
+
+  private boolean readsBack(byte[] changed, Server current, Server replacement) {
+    if (changed.length > LIMIT) return false;
+    var expected = new ArrayList<>(configuration.servers());
+    if (current != null) expected.remove(current);
+    expected.add(replacement);
+    expected.sort(Comparator.comparing(Server::name));
+    try {
+      return ServerConfiguration.parse(changed).servers().equals(expected);
+    } catch (ReadException invalid) {
+      return false;
+    }
+  }
+
+  private static String describeChange(Server current, Server replacement) {
+    if (current == null) return "This adds the server " + replacement.name() + ".";
+    if (current.name().equals(replacement.name())) {
+      return "This updates the server " + replacement.name() + ".";
+    }
+    return "This updates " + current.name() + " and renames it to " + replacement.name() + ".";
   }
 
   private List<Problem> problems(String replacing, Server current, Server server) {
@@ -201,29 +203,38 @@ public final class ServersFile {
               Field.KEY,
               "The key may hold letters, digits and the characters . _ ~ + / -, with any = at the end."));
     }
-    if (server.port() < 1 || server.port() > 65535) {
-      problems.add(new Problem(Field.PORT, "The port is a whole number from 1 to 65535."));
-    } else if (current == null || current.port() != server.port()) {
+    var port = portProblem(replacing, current, server.port());
+    if (port != null) problems.add(port);
+    validateSites(server.sites(), problems);
+    return problems;
+  }
+
+  private Problem portProblem(String replacing, Server current, int port) {
+    if (port < 1 || port > 65535) {
+      return new Problem(Field.PORT, "The port is a whole number from 1 to 65535.");
+    }
+    // A port already shared in the file can stay as it was when editing other fields.
+    if (current == null || current.port() != port) {
       for (var other : configuration.servers()) {
-        if (other.port() == server.port() && !other.name().equals(replacing)) {
-          problems.add(
-              new Problem(
-                  Field.PORT,
-                  "The port " + server.port() + " is already used by " + other.name() + "."));
-          break;
+        if (other.port() == port && !other.name().equals(replacing)) {
+          return new Problem(
+              Field.PORT, "The port " + port + " is already used by " + other.name() + ".");
         }
       }
     }
-    if (server.sites().isEmpty()) problems.add(new Problem(Field.SITES, "List at least one site."));
+    return null;
+  }
+
+  private static void validateSites(List<String> sites, List<Problem> problems) {
+    if (sites.isEmpty()) problems.add(new Problem(Field.SITES, "List at least one site."));
     var listed = new HashSet<String>();
-    for (var site : server.sites()) {
+    for (var site : sites) {
       if (!ServerConfiguration.validSite(site)) {
         problems.add(new Problem(Field.SITES, site + " is not an absolute path."));
       } else if (!listed.add(normalized(site))) {
         problems.add(new Problem(Field.SITES, site + " is already listed."));
       }
     }
-    return problems;
   }
 
   /// A path with its `.` and `..` segments removed, which is how the Engine compares sites.
