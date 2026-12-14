@@ -171,13 +171,15 @@ final class CheckpointReview {
     return new Read(review(proposal, today, today.note()), compile);
   }
 
-  Proposal.Acceptance accept(Proposal proposal) throws IOException, InterruptedException {
-    return proposal.acceptForHistory(cellsPath().path());
+  Proposal.Acceptance accept(Proposal proposal, Review reviewed)
+      throws IOException, InterruptedException {
+    return proposal.acceptForHistory(reviewed, cellsPath().path());
   }
 
-  Proposal.Acceptance keepFiles(Proposal proposal, List<Review.FileDiff> scope, boolean all)
+  Proposal.Acceptance keepFiles(
+      Proposal proposal, long checkpoint, List<Review.FileDiff> scope, boolean all)
       throws IOException {
-    proposal.decide(scope, true, all);
+    proposal.keepReviewedFiles(checkpoint, scope, all);
     return proposal.isOpen() ? null : proposal.keepAcceptedProposal();
   }
 

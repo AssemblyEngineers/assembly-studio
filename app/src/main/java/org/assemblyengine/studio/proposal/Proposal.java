@@ -20,6 +20,7 @@ import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
@@ -616,29 +617,50 @@ public final class Proposal {
   /// decision to files that arrived after the confirmation opened.
   public synchronized Restoration decide(List<Review.FileDiff> expected, boolean keep, boolean all)
       throws IOException {
-    if (!agentProposal() || expected.isEmpty())
-      throw new IllegalStateException("No agent file selected.");
+    if (keep) {
+      keepReviewedFiles(currentId(), expected, all);
+      return new Restoration(List.of(), List.of());
+    }
     var checkpoint = requireOpen();
     boolean last = checkReviewSelection(expected, all);
     var scope = restorationFor(expected);
-    if (keep) {
-      if (last) accept(Optional.empty());
-      else rememberFileDecisions(expected, true, 0);
-      return new Restoration(List.of(), List.of());
-    }
     restoreFileDecisions(expected, scope, last);
     if (last) closeAfterFileDecisions(checkpoint);
     return scope;
   }
 
+  /// A final file decision can advance the checkpoint only over the selected versions and the
+  /// versions already kept. An undone file still shown from the archive stays at its baseline.
+  public synchronized void keepReviewedFiles(
+      long reviewedCheckpoint, List<Review.FileDiff> selected, boolean all) throws IOException {
+    var checkpoint = requireReviewCheckpoint(reviewedCheckpoint);
+    // Preserve approved digests before the live comparison retires decisions for changed files.
+    var priorDecisions = Map.copyOf(decisions);
+    boolean last = checkReviewSelection(selected, all);
+    restorationFor(selected);
+    if (!last) {
+      rememberFileDecisions(selected, true, 0);
+      return;
+    }
+    var expected = new LinkedHashMap<>(checkpoint.digests());
+    priorDecisions.forEach((path, decision) -> {
+      if (decision.kept()) applyReviewedDigest(expected, path, decision.kind(), decision.digest());
+    });
+    for (var file : selected)
+      applyReviewedDigest(expected, file.path(), file.kind(), file.digest());
+    acceptReviewed(checkpoint, expected, Optional.empty());
+  }
+
   private boolean checkReviewSelection(List<Review.FileDiff> expected, boolean all)
       throws IOException {
+    if (!agentProposal() || expected.isEmpty())
+      throw new IllegalStateException("No agent file selected.");
     var live =
         review(Optional.empty(), "").files().stream()
             .filter(file -> !decisions.containsKey(file.path()))
             .toList();
     if (!live.containsAll(expected) || (all && live.size() != expected.size()))
-      throw new IOException("The proposed files changed. Refresh the review and decide again.");
+      throw new StaleReview("The proposed files changed. Refresh the review and decide again.");
     return expected.size() == live.size();
   }
 
@@ -752,6 +774,11 @@ public final class Proposal {
     }
     boolean agent = agentProposal();
     var taken = store.accept(designCells);
+    finishAcceptance(checkpoint, agent);
+    return taken;
+  }
+
+  private void finishAcceptance(Checkpoint checkpoint, boolean agent) throws IOException {
     acceptedAgent = agent;
     if (agent) namedSource = null;
     open = false;
@@ -761,13 +788,42 @@ public final class Proposal {
     acceptedSolve = List.of();
     write();
     Annotations.removeProposal(site, checkpoint.id());
-    return taken;
   }
 
-  public synchronized Acceptance acceptForHistory(Optional<String> designCells) throws IOException {
+  /// Applies the published file comparison to its checkpoint to get the only snapshot Accept may
+  /// keep. Files already restored by a partial undo stay at their baseline.
+  public synchronized Acceptance acceptForHistory(Review reviewed, Optional<String> designCells)
+      throws IOException {
+    var checkpoint = requireReviewCheckpoint(reviewed.checkpoint());
+    var expected = new LinkedHashMap<>(checkpoint.digests());
+    for (var file : reviewed.files()) {
+      var decision = decisions.get(file.path());
+      if (decision == null || decision.kept() || !decision.digest().equals(file.digest()))
+        applyReviewedDigest(expected, file.path(), file.kind(), file.digest());
+    }
     var source = namedSource;
-    accept(designCells);
+    acceptReviewed(checkpoint, expected, designCells);
     return new Acceptance(store.retainAcceptance(List.of()), List.of(), source, acceptedAgent);
+  }
+
+  private Checkpoint requireReviewCheckpoint(long reviewed) throws StaleReview {
+    if (!open || reopenedAcceptance != null || currentId() != reviewed)
+      throw new StaleReview("The checkpoint for this comparison changed.");
+    return requireOpen();
+  }
+
+  private static void applyReviewedDigest(
+      Map<String, String> expected, String path, FileChange.Kind kind, String digest) {
+    if (kind == FileChange.Kind.DELETED) expected.remove(path);
+    else expected.put(path, digest);
+  }
+
+  private void acceptReviewed(
+      Checkpoint checkpoint, Map<String, String> expected, Optional<String> designCells)
+      throws IOException {
+    boolean agent = agentProposal();
+    store.acceptReviewed(checkpoint.id(), expected, designCells);
+    finishAcceptance(checkpoint, agent);
   }
 
   public synchronized Acceptance keepAcceptedProposal() {

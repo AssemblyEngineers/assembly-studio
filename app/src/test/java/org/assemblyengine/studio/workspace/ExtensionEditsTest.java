@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
@@ -13,6 +14,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -248,6 +250,92 @@ class ExtensionEditsTest {
     assertTrue(ui(() -> view.proposals().isOpen()));
     step(ProposalController.REJECT);
     assertOriginalFiles();
+  }
+
+  @Test
+  void acceptWaitsForTheExtensionComparisonToPublish() throws Exception {
+    var reading = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var first = new AtomicBoolean(true);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        view.proposals()
+            .cellsForTest(() -> {
+              if (!first.getAndSet(false)) {
+                reading.countDown();
+                assertTrue(release.await(10, TimeUnit.SECONDS));
+              }
+              throw new IOException("No cells in this fixture.");
+            });
+        edits.review(completeProposal());
+      });
+      assertTrue(reading.await(10, TimeUnit.SECONDS));
+      assertNull(ui(() -> view.proposals().review()));
+      assertEquals(
+          "Wait for the comparison to appear in Review.",
+          ui(() -> view.unavailableReason(ProposalController.ACCEPT)));
+      SwingUtilities.invokeAndWait(() -> view.run(ProposalController.ACCEPT));
+      assertFalse(ui(() -> view.proposals().busy()));
+    } finally {
+      release.countDown();
+    }
+    until(() -> ui(() -> view.proposals().review() != null));
+    assertNull(ui(() -> view.unavailableReason(ProposalController.ACCEPT)));
+  }
+
+  @Test
+  void externalSavesWhileAcceptWaitsForCellsDoNotEnterTheExtensionAcceptance() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      view.stopWatchingSiteForTest();
+      edits.review(
+          new Proposal("Extension edit", List.of(new Replace("first.ae", "before\n", "after\n"))));
+    });
+    until(() -> ui(() -> view.proposals().review() != null));
+    var shown = ui(() -> view.proposals().review());
+    assertEquals(List.of("first.ae"), shown.files().stream().map(file -> file.path()).toList());
+    var proposal = ui(() -> view.proposals().proposal());
+    long next = proposal.nextNumber();
+    var reading = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.proposals()
+            .cellsForTest(() -> {
+              reading.countDown();
+              assertTrue(release.await(10, TimeUnit.SECONDS));
+              throw new IOException("No cells in this fixture.");
+            });
+        view.run(ProposalController.ACCEPT);
+      });
+      assertTrue(reading.await(10, TimeUnit.SECONDS));
+      write("move.ae", "external save\n");
+      write("external.ae", "new file\n");
+    } finally {
+      release.countDown();
+    }
+    until(() -> !ui(() -> view.proposals().busy()));
+    assertTrue(proposal.isOpen(), "the unreviewed changes must not close the proposal");
+    assertEquals(shown.checkpoint(), proposal.checkpoint().orElseThrow().id());
+    assertEquals(next, proposal.nextNumber());
+    assertNull(ui(() -> view.proposals().lastAcceptanceForTest()));
+    assertEquals(
+        "The saved files don’t match this comparison. Refresh Review and try again.",
+        ui(() -> view.statusBar().message()));
+    assertEquals("after\n", read("first.ae"));
+    assertEquals("external save\n", read("move.ae"));
+    assertEquals("new file\n", read("external.ae"));
+
+    step(ProposalController.REFRESH);
+    var reviewed = List.of("external.ae", "first.ae", "move.ae");
+    until(() ->
+        ui(() -> view.proposals().review().files().stream().map(file -> file.path()).toList())
+            .equals(reviewed));
+    step(ProposalController.ACCEPT);
+    assertFalse(proposal.isOpen());
+    assertEquals(
+        reviewed.stream().map(Path::of).toList(),
+        ui(() -> view.proposals().lastAcceptanceForTest().files));
   }
 
   @Test

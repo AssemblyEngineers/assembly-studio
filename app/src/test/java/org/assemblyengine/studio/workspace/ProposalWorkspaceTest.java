@@ -226,6 +226,7 @@ class ProposalWorkspaceTest {
     assertTrue(checkpoint.hasDesignCells(), "the cells of the moment are kept");
     assertEquals(List.of("gate.ae", "plots/east.ae", "site.ae"), checkpoint.designFiles());
     assertNull(reason("proposal.review"));
+    until(() -> ui(() -> view.proposals().review() != null));
     assertNull(reason("proposal.accept"));
     assertNull(reason("proposal.reject"));
     assertNotNull(reason("proposal.send-back"));
@@ -916,7 +917,8 @@ class ProposalWorkspaceTest {
     var edited = GATE.replace("[1, 1, 1]", "[2, 2, 2]");
     write("gate.ae", edited);
 
-    cellsPath.set(AFTER_CELLS);
+    reviewAfterEditing();
+    assertEquals(edited, ui(() -> view.proposals().review().files().getFirst().after()));
     step("proposal.accept");
 
     assertFalse(ui(() -> view.proposals().isOpen()));
@@ -1024,7 +1026,8 @@ class ProposalWorkspaceTest {
       area.replaceRange("[2, 2, 2]", at, at + "[1, 1, 1]".length());
     });
     saveOpenFiles();
-    cellsPath.set(AFTER_CELLS);
+    reviewAfterEditing();
+    assertEquals(proposed, ui(() -> view.proposals().review().files().getFirst().after()));
     step("proposal.accept");
     assertEquals(proposed, read("gate.ae"));
     return proposed;

@@ -331,6 +331,37 @@ public final class CheckpointStore {
     return taken;
   }
 
+  /// The comparison's checkpoint or file versions no longer describe what Accept would keep.
+  public static final class StaleReview extends IOException {
+    public StaleReview(String message) {
+      super(message);
+    }
+  }
+
+  /// Advances the checkpoint only if the copied bytes and paths match the reviewed outcome.
+  /// Comparing live files before copying them would leave external saves free to enter history.
+  public synchronized Checkpoint acceptReviewed(
+      long checkpoint, Map<String, String> expectedDigests, Optional<String> designCells)
+      throws IOException {
+    if (current == null || current.id() != checkpoint)
+      throw new StaleReview("The checkpoint for this comparison changed.");
+    var taken =
+        snapshot(designCells, storePaths, List.of(), Optional.of(Map.copyOf(expectedDigests)));
+    commit(taken, current);
+    return taken;
+  }
+
+  private static void checkReviewedDigests(Map<String, String> expected, Map<String, String> copied)
+      throws StaleReview {
+    if (expected.equals(copied)) return;
+    var paths = new TreeSet<>(expected.keySet());
+    paths.addAll(copied.keySet());
+    for (var path : paths) {
+      if (!Objects.equals(expected.get(path), copied.get(path)))
+        throw new StaleReview("The comparison did not show the saved version of " + path + ".");
+    }
+  }
+
   /// Goes back to the checkpoint before the last accept: it becomes current again and the accepted
   /// one is forgotten. No site file changes, so the changes the accept took in show again as
   /// changes since the checkpoint.
@@ -503,7 +534,7 @@ public final class CheckpointStore {
       var directory = SiteFiles.coveringStore(from.storePaths(), path);
       if (directory != null) directories.add(directory);
     }
-    var copy = snapshot(Optional.empty(), List.copyOf(directories), paths);
+    var copy = snapshot(Optional.empty(), List.copyOf(directories), paths, Optional.empty());
     long following = copy.id() + 1;
     advanceNext(following);
     var destination = savedVersions(copy.id()).getParent();
@@ -1016,11 +1047,14 @@ public final class CheckpointStore {
   }
 
   private Checkpoint snapshot(Optional<String> designCells) throws IOException {
-    return snapshot(designCells, storePaths, List.of());
+    return snapshot(designCells, storePaths, List.of(), Optional.empty());
   }
 
   private Checkpoint snapshot(
-      Optional<String> designCells, List<String> directories, List<String> scopedPaths)
+      Optional<String> designCells,
+      List<String> directories,
+      List<String> scopedPaths,
+      Optional<Map<String, String>> reviewedDigests)
       throws IOException {
     var id = next;
     var directory = checkpoints.resolve(Long.toString(id));
@@ -1043,6 +1077,7 @@ public final class CheckpointStore {
         SiteFiles.required(site, Path.of(path)).read(input -> Files.copy(input, copy));
         digests.put(path, SiteFiles.digest(files, Path.of(path)));
       }
+      if (reviewedDigests.isPresent()) checkReviewedDigests(reviewedDigests.get(), digests);
       boolean cells = designCells.isPresent();
       if (cells) {
         // Reading it checks the path and the schema before anything is kept.

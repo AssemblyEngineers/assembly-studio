@@ -734,9 +734,7 @@ final class ProposalController implements AutoCloseable {
       case "proposal.accept-file", "proposal.reject-file" ->
           !open || !pane.showingAgent() || pane.proposalFiles.selectedFile() == null
               ? "Select a file that needs review."
-              : conflicted()
-                  ? RESOLVE_AGENT_CONFLICT
-                  : editorReason(id.equals("proposal.accept-file"));
+              : proposalDecisionReason(open, id.equals("proposal.accept-file"));
       case SEND_BACK ->
           !open
               ? NO_PROPOSAL
@@ -745,12 +743,7 @@ final class ProposalController implements AutoCloseable {
                   : !proposal.agentProposal()
                       ? "Only changes from the agent can be sent back."
                       : null;
-      case ACCEPT, REJECT ->
-          !open
-              ? NO_PROPOSAL
-              : pane.showingAgent() && pane.proposalFiles.pending().isEmpty()
-                  ? "Wait for the changed files to appear."
-                  : conflicted() ? RESOLVE_AGENT_CONFLICT : editorReason(id.equals(ACCEPT));
+      case ACCEPT, REJECT -> proposalDecisionReason(open, id.equals(ACCEPT));
       case UNDO_ACCEPT ->
           open
               ? "A proposal is open, so there is no accept to undo."
@@ -759,6 +752,19 @@ final class ProposalController implements AutoCloseable {
                   : proposal.canUndoAccept() ? null : "There is no accept to undo.";
       default -> "This action is unavailable in this workspace.";
     };
+  }
+
+  private String proposalDecisionReason(boolean open, boolean keep) {
+    if (!open) return NO_PROPOSAL;
+    if (keep && !hasPublishedComparison()) return "Wait for the comparison to appear in Review.";
+    if (pane.showingAgent() && pane.proposalFiles.pending().isEmpty())
+      return "Wait for the changed files to appear.";
+    return conflicted() ? RESOLVE_AGENT_CONFLICT : editorReason(keep);
+  }
+
+  private boolean hasPublishedComparison() {
+    var published = review();
+    return published != null && proposal.checkpoint().orElseThrow().id() == published.checkpoint();
   }
 
   private String editorReason(boolean needsSaved) {
@@ -1900,14 +1906,28 @@ final class ProposalController implements AutoCloseable {
           .thenAccept(refusal -> refusal.ifPresent(status::message));
       return;
     }
+    var published = review();
     boolean agent = proposal.agentReview();
     background(
-        () -> checkpoints.accept(proposal),
+        () -> checkpoints.accept(proposal, published),
         kept -> {
           history.remember(proposal, kept, List.of());
           closeReview();
           decided(agent, "Changes kept.");
-        });
+        },
+        this::acceptFailed);
+  }
+
+  private void acceptFailed(Throwable problem) {
+    if (problem instanceof CheckpointStore.StaleReview)
+      reviewProblem(
+          "The saved files don’t match this comparison. Refresh Review and try again.",
+          problem.getMessage(),
+          "Refresh review",
+          REFRESH,
+          this::refresh);
+    else
+      reviewProblem("Studio couldn’t accept these changes.", problem.toString(), null, null, null);
   }
 
   private void sendBack() {
@@ -1937,12 +1957,14 @@ final class ProposalController implements AutoCloseable {
     boolean agent = proposal.agentReview();
     var named = scope.size() == 1 ? scope.getFirst().path() : count(scope.size(), "file");
     if (keep) {
+      long checkpoint = review().checkpoint();
       background(
-          () -> checkpoints.keepFiles(proposal, scope, all),
+          () -> checkpoints.keepFiles(proposal, checkpoint, scope, all),
           acceptance -> {
             finishKeptFiles(acceptance);
             decided(agent, all ? "Changes kept." : "Kept " + named + ".");
-          });
+          },
+          this::acceptFailed);
       return;
     }
     var plan = restorationFor(scope);

@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.proposal;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -15,6 +16,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
@@ -302,6 +304,179 @@ class ProposalTest {
   }
 
   @Test
+  void checkedAcceptKeepsTheReviewedSourceAdditionsDeletionsAndBinaryDigests() throws Exception {
+    var proposal = open();
+    var source = new Proposal.NamedSource("Revise the gate", "Example");
+    write("remove.ae", "remove");
+    var binary = site.resolve(".ae/example/layout.bin");
+    Files.createDirectories(binary.getParent());
+    Files.write(binary, new byte[] {(byte) 0xff, 0});
+    proposal.setCheckpointStores(List.of(".ae/example"));
+    var checkpoint = proposal.startNamed(Optional.empty(), source);
+    proposal.publishDraft(checkpoint.id());
+    write("gate.ae", "reviewed text");
+    write("add.ae", "reviewed new file");
+    Files.delete(site.resolve("remove.ae"));
+    var approved = new byte[] {(byte) 0xff, 1};
+    Files.write(binary, approved);
+    var shown = proposal.review(Optional.empty(), "");
+    var shownBinary = file(shown, ".ae/example/layout.bin");
+    assertFalse(shownBinary.text());
+    assertEquals(Proposal.digest(approved), shownBinary.digest());
+
+    var timestamp = Files.getLastModifiedTime(binary);
+    Files.write(binary, new byte[] {(byte) 0xff, 2});
+    Files.setLastModifiedTime(binary, timestamp);
+    long next = proposal.nextNumber();
+    assertThrows(StaleReview.class, () -> proposal.acceptForHistory(shown, Optional.empty()));
+    assertEquals(next, proposal.nextNumber());
+    assertFalse(Files.exists(checkpoint.directory().resolveSibling(Long.toString(next))));
+
+    Files.write(binary, approved);
+    var accepted = proposal.acceptForHistory(shown, Optional.empty());
+    assertEquals(source, accepted.source());
+    assertEquals(checkpoint.id(), accepted.files().before().id());
+    assertEquals(
+        List.of(".ae/example/layout.bin", "add.ae", "gate.ae", "remove.ae"),
+        accepted.files().changes().stream().map(FileChange::path).toList());
+    var captured = accepted.files().after();
+    assertEquals("reviewed text", captured.text("gate.ae"));
+    assertEquals("reviewed new file", captured.text("add.ae"));
+    assertFalse(captured.contains("remove.ae"));
+    assertArrayEquals(approved, Files.readAllBytes(captured.stored(".ae/example/layout.bin")));
+  }
+
+  @Test
+  void reviewedAbsenceMustStillMatchTheSnapshot() throws Exception {
+    var proposal = open();
+    var before = proposal.start(Optional.empty());
+    Files.delete(site.resolve("gate.ae"));
+    var deleted = proposal.review(Optional.empty(), "");
+    assertEquals(FileChange.Kind.DELETED, file(deleted, "gate.ae").kind());
+    write("gate.ae", before.text("gate.ae"));
+    assertThrows(StaleReview.class, () -> proposal.acceptForHistory(deleted, Optional.empty()));
+
+    write("added.ae", "shown");
+    var added = proposal.review(Optional.empty(), "");
+    assertEquals(FileChange.Kind.ADDED, file(added, "added.ae").kind());
+    Files.delete(site.resolve("added.ae"));
+    assertThrows(StaleReview.class, () -> proposal.acceptForHistory(added, Optional.empty()));
+    assertEquals(before.id(), proposal.checkpoint().orElseThrow().id());
+    assertTrue(proposal.isOpen());
+  }
+
+  @Test
+  void matchingFilesDoNotAuthorizeAReplacementCheckpoint() throws Exception {
+    var proposal = open();
+    var first = proposal.startAgentTurn(Optional.empty());
+    var retired = proposal.review(Optional.empty(), "");
+    proposal.discardUnchanged();
+    var current = proposal.startAgentTurn(Optional.empty());
+    assertNotEquals(first.id(), current.id());
+    assertEquals(first.digests(), current.digests());
+    assertThrows(StaleReview.class, () -> proposal.acceptForHistory(retired, Optional.empty()));
+    assertEquals(current.id(), proposal.checkpoint().orElseThrow().id());
+    assertTrue(proposal.isOpen());
+  }
+
+  @Test
+  void finishingAgentReviewCannotSweepInAnUnreviewedDataFile() throws Exception {
+    write("data/loose.bin", "existing outside checkpoint coverage");
+    var proposal = open();
+    var before = proposal.startAgentTurn(Optional.empty());
+    write("added.ae", "new");
+    write("gate.ae", "road curve { source = \"loose.bin\" }\n");
+    var shown = proposal.review(Optional.empty(), "");
+    assertEquals(
+        List.of("added.ae", "gate.ae"), shown.files().stream().map(Review.FileDiff::path).toList());
+    assertFalse(before.contains("data/loose.bin"));
+    proposal.keepReviewedFiles(shown.checkpoint(), List.of(file(shown, "added.ae")), false);
+    var remaining = List.of(file(shown, "gate.ae"));
+
+    var stale =
+        assertThrows(
+            StaleReview.class,
+            () -> proposal.keepReviewedFiles(shown.checkpoint(), remaining, false));
+    assertTrue(stale.getMessage().contains("data/loose.bin"));
+    assertThrows(
+        StaleReview.class, () -> proposal.keepReviewedFiles(shown.checkpoint(), remaining, true));
+    assertTrue(proposal.isOpen());
+    assertEquals(before.id(), proposal.checkpoint().orElseThrow().id());
+    assertEquals(Map.of("added.ae", Proposal.FileDecision.KEPT), proposal.decidedFiles());
+  }
+
+  @Test
+  void aChangedKeptFileAndAnUnselectedNewFileStillNeedAgentReview() throws Exception {
+    var proposal = open();
+    var before = proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "initial agent version");
+    write("added.ae", "one file still needs a decision");
+    var shown = proposal.review(Optional.empty(), "");
+    proposal.keepReviewedFiles(shown.checkpoint(), List.of(file(shown, "gate.ae")), false);
+    write("gate.ae", "different saved version");
+    write("unshown.ae", "external file");
+
+    var selected = List.of(file(shown, "added.ae"));
+    assertThrows(
+        StaleReview.class, () -> proposal.keepReviewedFiles(shown.checkpoint(), selected, true));
+    proposal.keepReviewedFiles(shown.checkpoint(), selected, false);
+
+    assertTrue(proposal.isOpen());
+    assertEquals(before.id(), proposal.checkpoint().orElseThrow().id());
+    assertEquals(Map.of("added.ae", Proposal.FileDecision.KEPT), proposal.decidedFiles());
+    var current = proposal.review(Optional.empty(), "");
+    assertEquals("different saved version", file(current, "gate.ae").after());
+    assertEquals("external file", file(current, "unshown.ae").after());
+  }
+
+  @Test
+  void keepingTheLastAgentFileRecordsOnlySelectedAndPreviouslyKeptVersions() throws Exception {
+    write("remove.ae", "remove");
+    var proposal = open();
+    var before = proposal.startAgentTurn(Optional.empty());
+    Files.delete(site.resolve("remove.ae"));
+    write("gate.ae", "to undo");
+    write("added.ae", "to keep");
+    var shown = proposal.review(Optional.empty(), "");
+    proposal.keepReviewedFiles(shown.checkpoint(), List.of(file(shown, "remove.ae")), false);
+    proposal.decide(List.of(file(shown, "gate.ae")), false, false);
+    assertEquals("to undo", file(proposal.review(Optional.empty(), ""), "gate.ae").after());
+
+    proposal.keepReviewedFiles(shown.checkpoint(), List.of(file(shown, "added.ae")), false);
+
+    assertFalse(proposal.isOpen());
+    var accepted = proposal.keepAcceptedProposal().files();
+    assertEquals(
+        List.of("added.ae", "remove.ae"),
+        accepted.changes().stream().map(FileChange::path).toList());
+    assertEquals("to keep", accepted.after().text("added.ae"));
+    assertFalse(accepted.after().contains("remove.ae"));
+    assertEquals(before.text("gate.ae"), accepted.after().text("gate.ae"));
+  }
+
+  @Test
+  void acceptingTheWholeCheckpointLeavesAnUndoneAgentFileAtItsBaseline() throws Exception {
+    var proposal = open();
+    proposal.setCheckpointStores(List.of(".ae/example"));
+    var before = proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "agent version");
+    write("added.ae", "kept");
+    var first = proposal.review(Optional.empty(), "");
+    proposal.decide(List.of(file(first, "gate.ae")), false, false);
+    write(".ae/example/layout.bin", "store data requires whole review");
+    var shown = proposal.review(Optional.empty(), "");
+    assertEquals("agent version", file(shown, "gate.ae").after());
+
+    var accepted = proposal.acceptForHistory(shown, Optional.empty());
+
+    assertTrue(accepted.agent());
+    assertEquals(
+        List.of(".ae/example/layout.bin", "added.ae"),
+        accepted.files().changes().stream().map(FileChange::path).toList());
+    assertEquals(before.text("gate.ae"), accepted.files().after().text("gate.ae"));
+  }
+
+  @Test
   void savingACheckpointDoesNotOpenAProposalUntilCompared() throws Exception {
     var proposal = open();
     proposal.saveCheckpoint(Optional.empty());
@@ -355,7 +530,8 @@ class ProposalTest {
     write("gate.ae", accepted);
     write("plots/east.ae", read("plots/east.ae") + "# Companion proposal change\n");
     proposal.publishDraft(draft.id());
-    var decision = proposal.acceptForHistory(Optional.of(AFTER_CELLS));
+    var decision =
+        proposal.acceptForHistory(proposal.review(Optional.empty(), ""), Optional.of(AFTER_CELLS));
     String independent = read("site.ae") + "# Later builder edit\n";
     write("site.ae", independent);
 
@@ -392,7 +568,8 @@ class ProposalTest {
     String acceptedPlot = read("plots/east.ae") + "# Accepted plot\n";
     write("gate.ae", acceptedGate);
     write("plots/east.ae", acceptedPlot);
-    var decision = proposal.acceptForHistory(Optional.empty());
+    var decision =
+        proposal.acceptForHistory(proposal.review(Optional.empty(), ""), Optional.empty());
     proposal.replayAcceptance(decision, false);
     proposal.releaseAcceptance(decision);
     var held = Proposal.open(cache, site, failingOn("plots/east.ae"));
