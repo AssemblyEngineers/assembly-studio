@@ -73,7 +73,7 @@ final class EditorFileOperations {
   record OpenResult(StudioDocument document, IOException error) {}
 
   void open(Path root, Path file, Consumer<Runnable> dispatcher, Consumer<OpenResult> done) {
-    queue.submit(() -> readOpen(root, file), dispatcher, done);
+    queue.read(() -> readOpen(root, file), dispatcher, done);
   }
 
   private static OpenResult readOpen(Path root, Path file) {
@@ -176,7 +176,7 @@ final class EditorFileOperations {
     var guard = tab.buffer.guardReload(editor.selectionGeneration());
     tab.editor.area().setEditable(false);
     editor.notifyStateChanged();
-    queue.submit(
+    queue.read(
         () -> readReload(guard.document()),
         reloadDelivery,
         read -> finishReload(tab, discard, guard, read, done));

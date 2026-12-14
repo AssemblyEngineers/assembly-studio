@@ -17,6 +17,11 @@ final class EditorFileQueue {
 
   private final ExecutorService worker = Executors.newSingleThreadExecutor();
   private final SessionOperations operations;
+  private final SessionOperations.Activity writes = new SessionOperations.Activity();
+
+  SessionOperations.Activity writes() {
+    return writes;
+  }
 
   EditorFileQueue(SessionOperations operations) {
     this.operations = operations;
@@ -34,16 +39,20 @@ final class EditorFileQueue {
   }
 
   <T> void read(Supplier<T> work, Consumer<T> done) {
+    read(work, SwingUtilities::invokeLater, done);
+  }
+
+  <T> void read(Supplier<T> work, Consumer<Runnable> dispatcher, Consumer<T> done) {
     enqueue(
         operations.beginRead(),
         deliver -> {
           T result = work.get();
-          deliver.accept(SwingUtilities::invokeLater, () -> done.accept(result));
+          deliver.accept(dispatcher, () -> done.accept(result));
         });
   }
 
   void submit(Consumer<Delivery> task) {
-    enqueue(operations.begin(), task);
+    enqueue(operations.beginWrite(writes), task);
   }
 
   private void enqueue(SessionOperations.Token token, Consumer<Delivery> task) {
@@ -60,7 +69,6 @@ final class EditorFileQueue {
     var delivered = new AtomicBoolean();
     try {
       task.accept((dispatcher, callback) -> {
-        delivered.set(true);
         dispatcher.accept(() -> {
           try {
             callback.run();
@@ -68,6 +76,8 @@ final class EditorFileQueue {
             token.published();
           }
         });
+        // A rejected dispatch has no callback to release the publication half of the token.
+        delivered.set(true);
       });
     } finally {
       SwingUtilities.invokeLater(() -> {

@@ -363,6 +363,10 @@ final class EditorPanel extends ToolWindow {
     fileQueue.submit(work, done);
   }
 
+  SessionOperations.Activity writes() {
+    return fileQueue.writes();
+  }
+
   enum SaveCompletion {
     COMPLETE,
     NEWER_EDITS

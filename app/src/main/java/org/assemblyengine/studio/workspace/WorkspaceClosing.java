@@ -134,8 +134,20 @@ final class WorkspaceClosing implements AutoCloseable {
 
   private void finishSavedClose(CloseRequest request, boolean saved) {
     if (request.finished) return;
-    // The editor stays live while kit files are written. Approve only what Save all covered.
-    request.finish(saved && !blocked() && !newDesignEdits() && !unsavedKit());
+    if (!saved) {
+      request.finish(false);
+      return;
+    }
+    // The last save can publish before its worker exits. Recheck the decision once both
+    // halves have finished, since the editor stays live throughout a kit or document save.
+    var savedState = capture();
+    editor
+        .writes()
+        .whenIdle(() -> {
+          if (request.finished) return;
+          request.finish(
+              !blocked() && !newDesignEdits() && !unsavedKit() && savedState.equals(capture()));
+        });
   }
 
   private boolean newDesignEdits() {

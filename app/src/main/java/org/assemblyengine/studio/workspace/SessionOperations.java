@@ -1,10 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
+import java.util.ArrayList;
+import java.util.List;
 import javax.swing.SwingUtilities;
 
-/** Tracks filesystem work through worker exit and UI publication or abandonment. */
+/// Tracks filesystem work through worker exit and UI publication or abandonment.
 public final class SessionOperations {
-  private int pending;
+  private final Activity all = new Activity();
   private int writing;
   private boolean formatLocked;
   private FormatSession formatSession;
@@ -29,8 +31,34 @@ public final class SessionOperations {
     notifyAvailabilityChanged();
   }
 
-  private final java.util.List<Runnable> idleCallbacks = new java.util.ArrayList<>();
-  private final java.util.List<Runnable> availabilityListeners = new java.util.ArrayList<>();
+  private final List<Runnable> availabilityListeners = new ArrayList<>();
+
+  /// Quit waits for the session. Closing a single site needs only the writes belonging to it.
+  static final class Activity {
+    private int pending;
+    private final List<Runnable> idleCallbacks = new ArrayList<>();
+
+    boolean pending() {
+      checkEdt();
+      return pending > 0;
+    }
+
+    void whenIdle(Runnable callback) {
+      if (pending()) idleCallbacks.add(callback);
+      else callback.run();
+    }
+
+    private boolean started() {
+      return ++pending == 1;
+    }
+
+    private boolean finished() {
+      if (--pending != 0) return false;
+      idleCallbacks.forEach(SwingUtilities::invokeLater);
+      idleCallbacks.clear();
+      return true;
+    }
+  }
 
   /// Keeps actions in step with the file-operation reservation, including its release.
   Runnable onAvailabilityChanged(Runnable listener) {
@@ -40,7 +68,7 @@ public final class SessionOperations {
   }
 
   private void notifyAvailabilityChanged() {
-    java.util.List.copyOf(availabilityListeners).forEach(Runnable::run);
+    List.copyOf(availabilityListeners).forEach(Runnable::run);
   }
 
   private static void checkEdt() {
@@ -49,26 +77,30 @@ public final class SessionOperations {
   }
 
   public Token begin() {
-    return begin(false);
+    return begin(false, null);
   }
 
   public Token beginRead() {
-    return begin(true);
+    return begin(true, null);
   }
 
-  private Token begin(boolean readOnly) {
+  Token beginWrite(Activity siteWrites) {
+    return begin(false, siteWrites);
+  }
+
+  private Token begin(boolean readOnly, Activity siteWrites) {
     checkEdt();
     if (formatLocked)
       throw new IllegalStateException("Wait for formatting and reloading design files to finish.");
-    boolean started = ++pending == 1;
+    boolean started = all.started();
+    if (siteWrites != null) siteWrites.started();
     if (!readOnly) started |= ++writing == 1;
     if (started) notifyAvailabilityChanged();
-    return new Token(readOnly);
+    return new Token(readOnly, siteWrites);
   }
 
   public boolean pending() {
-    checkEdt();
-    return pending != 0;
+    return all.pending();
   }
 
   /// Whether any operation that writes files is still running. A read leaves the files as they are,
@@ -79,19 +111,19 @@ public final class SessionOperations {
   }
 
   void whenIdle(Runnable callback) {
-    checkEdt();
-    if (pending == 0) callback.run();
-    else idleCallbacks.add(callback);
+    all.whenIdle(callback);
   }
 
   public final class Token {
     private final boolean readOnly;
+    private final Activity siteWrites;
     private boolean workerExited;
     private boolean published;
     private boolean settled;
 
-    private Token(boolean readOnly) {
+    private Token(boolean readOnly, Activity siteWrites) {
       this.readOnly = readOnly;
+      this.siteWrites = siteWrites;
     }
 
     /// Releases admission without claiming a worker exited. Never valid for an accepted write.
@@ -120,16 +152,9 @@ public final class SessionOperations {
     private void finish() {
       if (!settled) {
         settled = true;
-        pending--;
+        if (siteWrites != null) siteWrites.finished();
         boolean writesDone = !readOnly && --writing == 0;
-        if (pending == 0) {
-          var callbacks = java.util.List.copyOf(idleCallbacks);
-          idleCallbacks.clear();
-          callbacks.forEach(SwingUtilities::invokeLater);
-          notifyAvailabilityChanged();
-        } else if (writesDone) {
-          notifyAvailabilityChanged();
-        }
+        if (all.finished() || writesDone) notifyAvailabilityChanged();
       }
     }
   }

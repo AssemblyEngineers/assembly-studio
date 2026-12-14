@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -11,12 +12,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -50,6 +57,108 @@ class SessionOperationsTest {
   }
 
   @Test
+  void onlyTheSiteWithAQueuedWriteMustStayOpen(@TempDir Path otherSite) throws Exception {
+    var registry = new SessionOperations();
+    var runs = new MutationRuns();
+    var first = workspace(root, registry, runs);
+    var second = workspace(otherSite, registry, runs);
+    var target = Files.writeString(root.toRealPath().resolve("other.ae"), "other");
+    var release = new CompletableFuture<Void>();
+    var published = new CompletableFuture<WorkspaceEditApplier.Outcome>();
+    try {
+      var range =
+          new WorkspaceEdit.Range(
+              new WorkspaceEdit.Position(0, 0), new WorkspaceEdit.Position(0, 5));
+      var replacement = new WorkspaceEdit.TextEdit(range, "changed");
+      var file = new WorkspaceEdit.FileEdit(target.toUri().toString(), null, List.of(replacement));
+      var edit = new WorkspaceEdit(List.of(file));
+      SwingUtilities.invokeAndWait(() -> {
+        first.editorPanel().siteIo(release::join, ignored -> {});
+        first.editorPanel().applyWorkspaceEdit(edit, published::complete);
+        assertFalse(first.editorPanel().isBusy(), "Typing stays available while the edit waits");
+        assertTrue(canClose(second));
+        assertFalse(canClose(first), "Close would leave an admitted edit running after disposal");
+      });
+      assertEquals("other", Files.readString(target));
+      release.complete(null);
+
+      var result = published.get(10, TimeUnit.SECONDS);
+      assertInstanceOf(WorkspaceEditApplier.Applied.class, result, result::toString);
+      awaitIdle(registry);
+      assertEquals("changed", Files.readString(target));
+      SwingUtilities.invokeAndWait(() -> assertTrue(canClose(first)));
+    } finally {
+      release.complete(null);
+      SwingUtilities.invokeAndWait(() -> {
+        first.dispose();
+        second.dispose();
+      });
+    }
+  }
+
+  @Test
+  void saveForCloseWaitsForTheWorkerEvenWhenTheDeliveryHasArrived() throws Exception {
+    var registry = new SessionOperations();
+    var view = workspace(root, registry, new MutationRuns());
+    var delivery = new CompletableFuture<Runnable>();
+    var release = new CompletableFuture<Void>();
+    var closed = new CompletableFuture<Boolean>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var panel = view.editorPanel();
+        find(panel, RSyntaxTextArea.class).setText("approved edit");
+        view.closeDecisionForTest(() -> 0);
+        panel.saveDeliveryForTest(callback -> {
+          delivery.complete(callback);
+          release.join();
+        });
+        view.requestClose(() -> closed.complete(true), () -> closed.complete(false));
+      });
+      SwingUtilities.invokeAndWait(delivery.get(5, TimeUnit.SECONDS));
+      assertFalse(closed.isDone(), "The worker still holds the write");
+      release.complete(null);
+
+      assertTrue(closed.get(5, TimeUnit.SECONDS));
+      assertEquals("approved edit", Files.readString(root.resolve("site.ae")));
+    } finally {
+      release.complete(null);
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static boolean canClose(WorkspaceView view) {
+    var closed = new CompletableFuture<Boolean>();
+    view.requestClose(() -> closed.complete(true), () -> closed.complete(false));
+    assertTrue(closed.isDone(), "A clean site's close decision is synchronous");
+    return closed.join();
+  }
+
+  private static WorkspaceView workspace(Path root, SessionOperations registry, MutationRuns runs)
+      throws Exception {
+    Files.writeString(root.resolve("site.ae"), "original");
+    var site = DemoSite.openLocal(root);
+    var view =
+        ExtensionUiFixture.edt(() -> {
+          StudioTheme.install(Theme.DARK);
+          var opened =
+              new WorkspaceView(
+                  site,
+                  ignored -> {},
+                  ignored -> {},
+                  () -> {},
+                  null,
+                  runs,
+                  new LocalCommandRuns(runs.ownership()),
+                  registry);
+          opened.stopWatchingSiteForTest();
+          return opened;
+        });
+    WorkspaceTestSupport.awaitLoaded(view);
+    awaitIdle(registry);
+    return view;
+  }
+
+  @Test
   void disposedSaveRemainsPendingUntilWorkerAndDeliveryBothFinish() throws Exception {
     Files.writeString(root.resolve("site.ae"), "site original");
     var site = DemoSite.openLocal(root);
@@ -60,8 +169,7 @@ class SessionOperationsTest {
     var releaseWorker = new CountDownLatch(1);
     var delivery = new AtomicReference<Runnable>();
     SwingUtilities.invokeAndWait(() -> {
-      org.assemblyengine.studio.theme.StudioTheme.install(
-          org.assemblyengine.studio.theme.Theme.DARK);
+      StudioTheme.install(Theme.DARK);
       panel[0] = new EditorPanel(site, ignored -> {}, ignored -> null, registry);
       panel[0].onStateChanged(() -> {
         if (!panel[0].isBusy() && panel[0].currentFile() != null) opened.countDown();
@@ -94,13 +202,7 @@ class SessionOperationsTest {
       assertTrue(registry.pending());
     });
     releaseWorker.countDown();
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    var pending = new boolean[1];
-    do {
-      SwingUtilities.invokeAndWait(() -> pending[0] = registry.pending());
-      if (pending[0]) Thread.yield();
-    } while (pending[0] && System.nanoTime() < deadline);
-    assertFalse(pending[0]);
+    awaitIdle(registry);
     assertEquals("edited", Files.readString(root.resolve("site.ae")));
   }
 
@@ -118,8 +220,7 @@ class SessionOperationsTest {
     var callbacks = new java.util.concurrent.LinkedBlockingQueue<Runnable>();
     var count = new java.util.concurrent.atomic.AtomicInteger();
     SwingUtilities.invokeAndWait(() -> {
-      org.assemblyengine.studio.theme.StudioTheme.install(
-          org.assemblyengine.studio.theme.Theme.DARK);
+      StudioTheme.install(Theme.DARK);
       panel[0] = new EditorPanel(site, ignored -> {}, ignored -> null, registry);
       panel[0].diagnosticDeliveryForTest(callback -> {
         int number = count.incrementAndGet();
@@ -169,8 +270,7 @@ class SessionOperationsTest {
     var cancellations = new java.util.concurrent.atomic.AtomicInteger();
     var publications = new java.util.concurrent.atomic.AtomicInteger();
     SwingUtilities.invokeAndWait(() -> {
-      org.assemblyengine.studio.theme.StudioTheme.install(
-          org.assemblyengine.studio.theme.Theme.DARK);
+      StudioTheme.install(Theme.DARK);
       view[0] =
           new WorkspaceView(
               site,
@@ -241,8 +341,7 @@ class SessionOperationsTest {
     var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
     var committed = new java.util.concurrent.atomic.AtomicBoolean();
     SwingUtilities.invokeAndWait(() -> {
-      org.assemblyengine.studio.theme.StudioTheme.install(
-          org.assemblyengine.studio.theme.Theme.DARK);
+      StudioTheme.install(Theme.DARK);
       view[0] =
           new WorkspaceView(
               site,
@@ -327,13 +426,9 @@ class SessionOperationsTest {
   }
 
   private static void awaitIdle(SessionOperations registry) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-    var pending = new boolean[1];
-    do {
-      SwingUtilities.invokeAndWait(() -> pending[0] = registry.pending());
-      if (pending[0]) Thread.yield();
-    } while (pending[0] && System.nanoTime() < deadline);
-    assertFalse(pending[0]);
+    var idle = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(() -> registry.whenIdle(() -> idle.complete(null)));
+    idle.get(10, TimeUnit.SECONDS);
   }
 
   private static <T extends Component> T find(Component component, Class<T> type) {
