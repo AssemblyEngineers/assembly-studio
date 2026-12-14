@@ -151,29 +151,38 @@ final class ServerInputs {
     diskReads = Objects.requireNonNull(executor);
   }
 
-  /// Remembers a file and server for the site. Whether the file may be remembered is read from the
-  /// disk, off the event thread, so the site has it a moment after this returns.
+  void remember(Path file, String name, SiteState.ServerFacts now, boolean keepKnown) {
+    reserveChoice(file, name, now, keepKnown).run();
+  }
+
+  /// Reserves the choice when confirmed, before any worker has a chance to finish out of order.
+  /// Call the returned action on the event thread after validation succeeds. The action checks the
+  /// file's location off the event thread and publishes only while this choice is current.
   ///
   /// @param now what the file says of the server, or null when the caller has not read it
   /// @param keepKnown whether what the site already knows of this file and server stays as it is. A
   ///   dry run changes nothing in the world, so it must not be what makes a changed sandbox mark or
   ///   port the known one: only a run confirmed with the change on show does that
-  void remember(Path file, String name, SiteState.ServerFacts now, boolean keepKnown) {
-    if (memory == null || !file.isAbsolute() || !ServerConfiguration.validName(name)) return;
+  Runnable reserveChoice(Path file, String name, SiteState.ServerFacts now, boolean keepKnown) {
+    if (memory == null || !file.isAbsolute() || !ServerConfiguration.validName(name))
+      return () -> {};
     var kept = memory;
     var state = kept.state();
     var selection = kept.beginServerUpdate();
-    diskReads.execute(() -> {
-      // Whatever led here, a file in the site is not one the site may come back to.
-      if (ServerFileLocation.inSite(site, file)) return;
-      var known =
-          keepKnown && ServerChoices.remembers(state, file, name) && state.serverFacts() != null
-              ? state.serverFacts()
-              : now;
-      SwingUtilities.invokeLater(() -> {
-        if (memory == kept) selection.remember(file, name, known);
+    return () -> {
+      if (memory != kept || !selection.current()) return;
+      diskReads.execute(() -> {
+        // The reviewed path can move again before it becomes a default.
+        if (ServerFileLocation.inSite(site, file)) return;
+        var known =
+            keepKnown && ServerChoices.remembers(state, file, name) && state.serverFacts() != null
+                ? state.serverFacts()
+                : now;
+        SwingUtilities.invokeLater(() -> {
+          if (memory == kept) selection.remember(file, name, known);
+        });
       });
-    });
+    };
   }
 
   boolean blocked() {

@@ -9,12 +9,14 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -22,6 +24,7 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JList;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
@@ -34,6 +37,8 @@ import org.assemblyengine.studio.cli.MutationTestRuns;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.RenderBatch;
+import org.assemblyengine.studio.cli.SiteCommandOwnership;
+import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -42,6 +47,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// A site remembers the servers file and server it was made from or last ran a command with, and
 /// Apply, Roll back, the dry run and Fetch world all start from them and say the same thing when
@@ -881,6 +888,204 @@ class SiteServersTest {
     }
   }
 
+  @ParameterizedTest(name = "dry run = {0}")
+  @ValueSource(booleans = {false, true})
+  void aConfirmedApplyCannotReplaceALaterChoiceInServers(boolean dryRun) throws Exception {
+    var site = planned();
+    var preferences = preferences();
+    var reviewed = Files.writeString(preferences.directory().resolve("servers.json"), listed(site));
+    var chosen =
+        Files.writeString(
+            temp.resolve("other.json"), "{" + body("other", KEY, site, false, 25576) + "}");
+    var exe =
+        Files.writeString(
+            temp.resolve("ae"),
+            """
+            #!/bin/sh
+            printf '%s\\n' "$@" > "${0%/*}/rehearsed-arguments"
+            exit 1
+            """);
+    assertTrue(exe.toFile().setExecutable(true));
+    var memory = memory(preferences, site);
+    var gate = new ValidationGate();
+    var applied = new AtomicReference<Invocation>();
+    var runs = recordingApply(gate, applied);
+    var defaults = CommandDefaults.load(site, preferences, null, null, null, memory.state());
+    var opened = new AtomicReference<MutationPanel>();
+    onEdt(() -> {
+      var panel =
+          new MutationPanel(
+              site,
+              preferences,
+              runs,
+              MutationReview.Mode.APPLY,
+              WorkspaceEngine.fixed(new Engine(exe)),
+              MutationReview::capture);
+      opened.set(panel);
+      panel.serverInputs().rememberIn(memory);
+      panel.serverInputs().readDiskOn(Runnable::run);
+      panel.open(defaults);
+    });
+    var panel = opened.get();
+    try {
+      await("the review", () -> find(panel, "mutationEdit").isEnabled());
+      onEdt(() -> confirmApply(panel, dryRun));
+      assertTrue(gate.entered.await(10, TimeUnit.SECONDS), "command reached validation");
+      onEdt(() -> assertNull(memory.state().serversFile(), "validation has yet to run"));
+      useThisServer(site, memory, chosen);
+      gate.release.countDown();
+      assertReviewedDestination(panel, runs, site, reviewed, applied, dryRun);
+      assertServerDefaults(site, preferences, memory, chosen);
+    } finally {
+      gate.release.countDown();
+      onEdt(() -> {
+        panel.close();
+        memory.close();
+      });
+    }
+  }
+
+  // Command ownership resolves the site on the worker before either mode checks the frozen files.
+  private static final class ValidationGate {
+    private final CountDownLatch entered = new CountDownLatch(1);
+    private final CountDownLatch release = new CountDownLatch(1);
+
+    Path resolve(Path path) throws IOException {
+      // History also resolves the site, on a SwingWorker, and remains independent of this gate.
+      if (Thread.currentThread().isVirtual()) {
+        entered.countDown();
+        try {
+          if (!release.await(10, TimeUnit.SECONDS))
+            throw new IOException("Validation held too long");
+        } catch (InterruptedException interrupted) {
+          Thread.currentThread().interrupt();
+          throw new IOException(interrupted);
+        }
+      }
+      return path.toRealPath();
+    }
+  }
+
+  private static MutationRuns recordingApply(
+      ValidationGate gate, AtomicReference<Invocation> seen) {
+    return MutationTestRuns.create(
+        new SiteCommandOwnership(gate::resolve),
+        () ->
+            new MutationRuns.Command() {
+              public ProcessRunner.Result run(Invocation invocation) {
+                seen.set(invocation);
+                return new ProcessRunner.Nonzero(1, "", "", ProcessLifecycleFixtures.exited());
+              }
+
+              public void cancel() {}
+            },
+        Duration.ofMinutes(1));
+  }
+
+  private static void confirmApply(MutationPanel panel, boolean dryRun) {
+    assertEquals("main", text(panel, "mutationServer"));
+    if (dryRun) {
+      ((JButton) find(panel, "mutationDryRun")).doClick();
+    } else {
+      ((JCheckBox) find(panel, "mutationAcknowledgement")).doClick();
+      ((JButton) find(panel, "mutationSubmit")).doClick();
+    }
+  }
+
+  private static void useThisServer(Path site, SiteMemory memory, Path file) throws Exception {
+    var opened = new AtomicReference<ServerConfigurationPanel>();
+    onEdt(() -> {
+      var servers =
+          new ServerConfigurationPanel(ServerConfiguration::read, (path, name) -> {}, null);
+      opened.set(servers);
+      var choice = new SiteServerChoice(memory, site, Runnable::run, Runnable::run);
+      servers.onUsed(
+          site,
+          (path, server, answer) ->
+              choice.use(
+                  path,
+                  server.name(),
+                  new SiteState.ServerFacts(server.sandbox(), server.port()),
+                  answer));
+      servers.inspect(file);
+    });
+    var servers = opened.get();
+    var list = (JList<?>) find(servers, "serverConfigurationServers");
+    try {
+      await("the server in Servers", () -> list.getModel().getSize() == 1);
+      onEdt(() -> {
+        list.setSelectedIndex(0);
+        var use = (JButton) find(servers, "serverConfigurationRemember");
+        assertEquals("Use this server", use.getText());
+        use.doClick();
+      });
+      await(
+          "the explicit site choice",
+          () -> text(servers, "serverConfigurationStatus").startsWith("This site now uses other."));
+      onEdt(() -> assertEquals(file, memory.state().serversFile()));
+    } finally {
+      onEdt(servers::close);
+    }
+  }
+
+  private void assertReviewedDestination(
+      MutationPanel panel,
+      MutationRuns runs,
+      Path site,
+      Path reviewed,
+      AtomicReference<Invocation> applied,
+      boolean dryRun)
+      throws Exception {
+    if (dryRun) {
+      await(
+          "the dry run result",
+          () ->
+              find(panel, "mutationDryRun").isEnabled()
+                  && !text(panel, "mutationDryResult").contains("asking the server"));
+      assertEquals(
+          List.of(
+              "--json",
+              "apply",
+              PLAN,
+              "--dry-run",
+              "--server",
+              "main",
+              "--servers",
+              reviewed.toString()),
+          Files.readAllLines(temp.resolve("rehearsed-arguments")));
+    } else {
+      runs.history(site).getFirst().completion().toCompletableFuture().get(10, TimeUnit.SECONDS);
+      assertNotNull(applied.get(), "the reviewed command reached the fake runner");
+      assertEquals(
+          List.of("--json", "apply", PLAN, "--servers", reviewed.toString(), "--server", "main"),
+          applied.get().arguments());
+    }
+  }
+
+  private static void assertServerDefaults(
+      Path site, StudioPreferences preferences, SiteMemory memory, Path chosen) throws Exception {
+    var remembered = new AtomicReference<SiteState>();
+    // Drain the validation callback before reading the result it may have queued on the EDT.
+    onEdt(() -> {});
+    onEdt(() -> remembered.set(memory.state()));
+    assertEquals("other", remembered.get().server());
+    assertEquals(chosen, remembered.get().serversFile());
+    assertEquals(new SiteState.ServerFacts(false, 25576), remembered.get().serverFacts());
+
+    var defaults = CommandDefaults.load(site, preferences, null, null, null, remembered.get());
+    onEdt(() -> {
+      for (var form : forms(site, preferences)) {
+        try {
+          form.refresh(defaults);
+          assertEquals(chosen.toString(), form.text("Configuration"), form.prefix);
+          assertEquals("other", form.text("Server"), form.prefix);
+        } finally {
+          form.close();
+        }
+      }
+    });
+  }
+
   /// An Apply form for `site`, whose runs end at once without reaching anything.
   private MutationPanel applyForm(
       Path site, StudioPreferences preferences, SiteMemory memory, MutationRuns runs)
@@ -1390,7 +1595,7 @@ class SiteServersTest {
   }
 
   private static String text(Container root, String name) {
-    return ((JTextField) find(root, name)).getText();
+    return ((JTextComponent) find(root, name)).getText();
   }
 
   private static boolean visibleIn(Container root, Component component) {

@@ -9,4 +9,9 @@ public final class MutationTestRuns {
   public static MutationRuns create(Supplier<MutationRuns.Command> commands, Duration timeout) {
     return new MutationRuns(commands, timeout);
   }
+
+  public static MutationRuns create(
+      SiteCommandOwnership ownership, Supplier<MutationRuns.Command> commands, Duration timeout) {
+    return new MutationRuns(ownership, commands, timeout, MutationEvidence::inspect);
+  }
 }

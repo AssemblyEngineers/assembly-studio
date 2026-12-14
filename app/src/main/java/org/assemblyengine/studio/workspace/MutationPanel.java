@@ -1537,6 +1537,8 @@ final class MutationPanel extends DialogScaffold {
   private void dryRun() {
     if (!reviewReady() || mode != MutationReview.Mode.APPLY || siteBusy() || busyDialog()) return;
     var frozen = prepared;
+    var rememberServer =
+        serverInputs.reserveChoice(frozen.config(), frozen.server().name(), facts(frozen), true);
     var command = new org.assemblyengine.studio.cli.ApplyDryRun();
     try {
       var entry =
@@ -1557,13 +1559,7 @@ final class MutationPanel extends DialogScaffold {
                         "",
                         "");
                   }
-                  // The rehearsal reaches the server, so its file and server are remembered once
-                  // its inputs are known to be the reviewed ones. What the site knew of the
-                  // server's sandbox mark and port stays: a rehearsal changes nothing, and a
-                  // change to them must still be said in the review an Apply is confirmed from.
-                  SwingUtilities.invokeLater(() ->
-                      serverInputs.remember(
-                          frozen.config(), frozen.server().name(), facts(frozen), true));
+                  SwingUtilities.invokeLater(rememberServer);
                   return command.run(invocation);
                 }
 
@@ -1635,6 +1631,9 @@ final class MutationPanel extends DialogScaffold {
       var reviewed = prepared;
       var reads = followReads;
       boolean refresh = followUp.isSelected();
+      var rememberServer =
+          serverInputs.reserveChoice(
+              reviewed.config(), reviewed.server().name(), facts(reviewed), false);
       var run = runs.submit(reviewed);
       if (!reads.isEmpty()) {
         if (refresh) followed.add(run);
@@ -1646,14 +1645,7 @@ final class MutationPanel extends DialogScaffold {
                 var operation = followThrough(reviewed, run, observation, reads);
                 if (operation != null) completed.accept(operation, refresh);
               }));
-      // The review is what the person read and confirmed, so its file and server are remembered,
-      // and only once the run has checked the review again: a file replaced since is refused
-      // there, and what it now says must not become what the site remembers.
-      run.validated()
-          .thenRun(() ->
-              SwingUtilities.invokeLater(() ->
-                  serverInputs.remember(
-                      reviewed.config(), reviewed.server().name(), facts(reviewed), false)));
+      run.validated().thenRunAsync(rememberServer, SwingUtilities::invokeLater);
       shown = run;
       followingRun = true;
       showRun(run);
