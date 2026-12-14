@@ -122,13 +122,15 @@ class ViewSelectionTest {
         var moves = new ArrayList<Camera>();
         pane.onCameraChange(moves::add);
         var distant = new Extent(500, 80, 0, 500, 89, 0);
-        pane.newElement("post", distant);
+        pane.elementsChecked(
+            new ElementDiscovery.Update(Map.of("post", distant), Set.of(), List.of("post"), true));
         assertEquals("The new element post is out of view", pane.newElementsNotice());
 
-        pane.elementCells(Map.of(), false, name -> false);
+        pane.elementsChecked(new ElementDiscovery.Update(Map.of(), Set.of(), List.of(), false));
         assertNull(pane.newElementsNotice());
         assertEquals(Set.of("post"), pane.newElementsForTest());
-        pane.elementCells(Map.of("post", distant), true, name -> false);
+        pane.elementsChecked(
+            new ElementDiscovery.Update(Map.of("post", distant), Set.of(), List.of(), true));
         assertEquals("The new element post is out of view", pane.newElementsNotice());
         assertEquals(held, pane.camera());
         assertTrue(moves.isEmpty());

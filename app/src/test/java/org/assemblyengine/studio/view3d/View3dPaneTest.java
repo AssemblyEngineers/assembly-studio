@@ -15,6 +15,8 @@ import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.imageio.ImageIO;
@@ -1755,6 +1757,15 @@ public class View3dPaneTest {
   // ---- helpers ----
 
   /// New elements marked during a proposal comparison are announced as the comparison closes.
+  private static ElementDiscovery.Update newPosts(int east, int west) {
+    var boxes = Map.of("east_post", postAt(east), "west_post", postAt(west));
+    return new ElementDiscovery.Update(boxes, Set.of(), List.of("east_post", "west_post"), true);
+  }
+
+  private static SliceSource.Extent postAt(int z) {
+    return new SliceSource.Extent(12, -64, z, 12, -62, z);
+  }
+
   @Test
   void newElementsMarkedDuringAReviewAreNamedAsItCloses() throws Exception {
     var pane = new View3dPane[1];
@@ -1785,8 +1796,7 @@ public class View3dPaneTest {
         var view = pane[0];
         view.moveTo(new Camera(3, -64, 3, 2, 0.5, 4000));
         view.compareReview(review, List.of(), ReviewMarks.NONE, null, false);
-        view.newElement("east_post", new SliceSource.Extent(12, -64, 2, 12, -62, 2));
-        view.newElement("west_post", new SliceSource.Extent(12, -64, 12, 12, -62, 12));
+        view.elementsChecked(newPosts(2, 12));
         view.compareReview(null, List.of(), ReviewMarks.NONE, null, false);
         assertNull(
             view.newElementsUnavailable(), "the notice names nothing once the review closes");
@@ -1828,8 +1838,7 @@ public class View3dPaneTest {
         view.selectElement("platform", new LanguageServer.Box(400, -64, 400, 408, -64, 408));
         assertEquals(
             "platform is out of view", ((JLabel) named(view, "previewOutOfView")).getText());
-        view.newElement("east_post", new SliceSource.Extent(12, -64, 2000, 12, -62, 2000));
-        view.newElement("west_post", new SliceSource.Extent(12, -64, 2010, 12, -62, 2010));
+        view.elementsChecked(newPosts(2000, 2010));
         assertNull(view.newElementsUnavailable());
         assertEquals("2 new elements are out of view", view.newElementsNotice());
         // The builder's own selection is still said in the row under the view.
@@ -1855,7 +1864,9 @@ public class View3dPaneTest {
         var view = pane[0];
         view.moveTo(new Camera(3, -64, 3, 2, 0.5, 60));
         view.selectElement("platform", new LanguageServer.Box(400, -64, 400, 408, -64, 408));
-        view.newElement("east_post", new SliceSource.Extent(12, -64, 2000, 12, -62, 2000));
+        view.elementsChecked(
+            new ElementDiscovery.Update(
+                Map.of("east_post", postAt(2000)), Set.of(), List.of("east_post"), true));
         layoutAll(view);
         var notice = (Container) named(view, "previewNewElementsNotice");
         assertNotNull(notice);
@@ -1906,7 +1917,9 @@ public class View3dPaneTest {
         assertEquals(framed, view.camera());
 
         // The button frames what the notice names.
-        view.newElement("west_post", new SliceSource.Extent(12, -64, 3000, 12, -62, 3000));
+        view.elementsChecked(
+            new ElementDiscovery.Update(
+                Map.of("west_post", postAt(3000)), Set.of(), List.of("west_post"), true));
         assertEquals("The new element west_post is out of view", view.newElementsNotice());
         show.doClick(0);
         assertNull(view.newElementsNotice());

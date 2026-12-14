@@ -114,10 +114,10 @@ import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.ElementDiscovery;
 import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.RecordedScene;
-import org.assemblyengine.studio.view3d.SliceSource;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TestProfile;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
@@ -214,6 +214,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private IntSupplier closeDecision;
   private final SiteFileMonitor files;
   private final SiteArtifactReads artifactReads;
+  private final ElementDiscovery elementDiscovery;
   private final Runnable unsubscribeWorkspace;
   private final StatusBar status = new StatusBar();
   private final WorkspaceProblems problems = new WorkspaceProblems(this, status, () -> disposed);
@@ -475,6 +476,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commandForms = new CommandForms(this, site, preferences, mutationRuns);
     this.files = new SiteFileMonitor(site);
     this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns);
+    elementDiscovery = new ElementDiscovery(site.root());
     this.lsp = site.lsp();
     tasks = createTasksPopover();
     status.setEngine(serverStatus.control());
@@ -2001,7 +2003,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           }
           if (create) listDesignFile(file);
           if (moving != null) {
-            movedBlocks.put(moving, sitePath(file.toString()));
+            elementDiscovery.moved(moving, file);
             // The engine may report the block where it went already, as it keeps the elements of
             // its last good check while site.ae has the block it refuses.
             noteNewElements();
@@ -2367,112 +2369,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     stateChanged.run();
   }
 
-  /// The names of the elements the engine has reported since the site opened, or null before its
-  /// first current check of the design.
-  private Set<String> knownElements;
-
-  /// The files that held errors when the site's elements were first taken, by site path. The engine
-  /// leaves out elements it could not read, so those of such a file were there all along and are
-  /// not new when it reports them; once it reports the file without errors, its later elements are.
-  private final Set<Path> unreadAtOpen = new HashSet<>();
-
-  /// The element the last report placed at each file and first line, so a renamed element is known
-  /// by where it is and what it is rather than taken for a new one.
-  private Map<String, Placed> elementPlaces = Map.of();
-
-  /// What an element is, apart from its name: a renamed element keeps all of it, while a new one
-  /// written where a deleted one started, as the agent does when it replaces a block, differs.
-  private record Placed(String name, String kind, String component, LanguageServer.Box box) {
-    boolean renamed(LanguageServer.Element element) {
-      return Objects.equals(kind, element.kind())
-          && Objects.equals(component, element.component())
-          && Objects.equals(box, element.box());
-    }
-  }
-
-  /// Tells the 3D view of each element the engine reports for the first time since the site's first
-  /// check: a new element is placed where its design says, often out of the frame the builder
-  /// holds, and nothing said so but its shape's name.
   private void noteNewElements() {
-    // A design with findings is paused, and its elements are still the engine's: the first new
-    // element is often the one with a finding, as a block moved out of site.ae was.
-    var state = lsp.state();
-    if (state != LanguageServer.State.READY && state != LanguageServer.State.PAUSED
-        || lsp.checkingDesign()) return;
-    // The first names are taken from a check of the files as they are: a check that failed keeps
-    // an older binding, and its elements would make every old element new when it passes.
-    if (knownElements == null && !lsp.designCurrent()) return;
-    var elements = new CheckedElements();
-    var erring = new HashSet<Path>();
-    for (var finding : lsp.diagnostics())
-      if (finding.error() && finding.file() != null) erring.add(sitePath(finding.file()));
-    var before = elementPlaces;
-    elementPlaces = elements.places;
-    if (knownElements == null) {
-      knownElements = new HashSet<>(elements.boxes.keySet());
-      unreadAtOpen.addAll(erring);
-      return;
-    }
-    if (view3d == null) return;
-    elements.showChanges(before, lsp.designCurrent());
-    // A file the engine now reads without errors has given every element it has.
-    unreadAtOpen.retainAll(erring);
-  }
-
-  /// One engine reply indexed by name for geometry and by declaration for rename detection. A known
-  /// name can still move to another file, and a new name can be an existing element.
-  private final class CheckedElements {
-    private final Map<String, SliceSource.Extent> boxes = new HashMap<>();
-    private final Map<String, Placed> places = new HashMap<>();
-    private final Map<String, LanguageServer.Element> byName = new HashMap<>();
-
-    CheckedElements() {
-      for (var element : lsp.elements()) {
-        var box = element.box();
-        boxes.put(
-            element.name(),
-            box == null
-                ? null
-                : new SliceSource.Extent(
-                    box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ()));
-        places.put(
-            location(element),
-            new Placed(element.name(), element.kind(), element.component(), box));
-        byName.put(element.name(), element);
-      }
-    }
-
-    private String location(LanguageServer.Element element) {
-      return sitePath(element.path()) + ":" + element.first();
-    }
-
-    private boolean missingSource(String name) {
-      var element = byName.get(name);
-      return element != null
-          && !Files.exists(sitePath(element.path()), java.nio.file.LinkOption.NOFOLLOW_LINKS);
-    }
-
-    void showChanges(Map<String, Placed> before, boolean current) {
-      view3d.elementCells(boxes, current, this::missingSource);
-      for (var entry : boxes.entrySet()) {
-        String name = entry.getKey();
-        // A failed check can still describe a file that Undo removed. Wait for the
-        // replacement declaration before marking its name as seen.
-        if (!current && missingSource(name)) continue;
-        var element = byName.get(name);
-        Path file = sitePath(element.path());
-        boolean moved = file.equals(movedBlocks.get(name));
-        if (moved) movedBlocks.remove(name);
-        if (!knownElements.add(name) && !moved) continue;
-        if (!moved && unreadAtOpen.contains(file)) continue;
-        var previous = before.get(location(element));
-        if (!moved
-            && previous != null
-            && !boxes.containsKey(previous.name())
-            && previous.renamed(element)) continue;
-        view3d.newElement(name, entry.getValue());
-      }
-    }
+    elementDiscovery.checked(lsp).ifPresent(view3d::elementsChecked);
   }
 
   /// The name the block a finding is in declares, read from its first line as the editor holds it,
@@ -2488,15 +2386,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private static final Pattern BLOCK_HEAD =
       Pattern.compile("^\\s*[a-z_]+\\s+([A-Za-z_][A-Za-z0-9_]*)\\s*\\{");
-
-  /// The blocks Move block moved that the engine has not yet reported where they went, by name,
-  /// with the file each went to.
-  private final Map<String, Path> movedBlocks = new HashMap<>();
-
-  /// A file as one path whether it is given from the site's folder or in full.
-  private Path sitePath(String file) {
-    return site.root().resolve(file).normalize();
-  }
 
   /// Refreshes every part that shows what the language server reports.
   private void serverChanged() {

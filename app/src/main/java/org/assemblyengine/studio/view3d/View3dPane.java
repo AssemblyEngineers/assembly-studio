@@ -25,7 +25,6 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -922,25 +921,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return selection.unseen().names();
   }
 
-  /// Marks an element as new to the site: one made since it was opened, such as by Move block or
-  /// the agent, or one Move block put in another file. Studio does not move the camera to it, since
-  /// nothing but the builder moves their frame, but while it is out of view, or too small in it to
-  /// see, the notice names it as new, with a button that frames it.
-  ///
-  /// @param box the cells the engine gives the element, or null where it gives none
-  public void newElement(String name, SliceSource.Extent box) {
-    if (selection.unseen().add(name, box)) refreshOutOfView();
-  }
-
-  /// Updates the cells used to locate unseen elements. If an older report omits an element, keep
-  /// tracking it until a current report settles its status, unless its source file is already gone.
-  ///
-  /// @param current whether `boxes` are of the design as it is now, so an element they leave out no
-  ///   longer exists
-  /// @param gone whether the file the engine read an element from is no longer there
-  public void elementCells(
-      Map<String, SliceSource.Extent> boxes, boolean current, Predicate<String> gone) {
-    if (selection.unseen().updateCells(boxes, current, gone)) refreshOutOfView();
+  /// Publish the whole check before refreshing the notice. An agent can add many elements in a
+  /// single turn. Each should see the same camera and no partial list should be shown.
+  public void elementsChecked(ElementDiscovery.Update update) {
+    var unseen = selection.unseen();
+    boolean changed =
+        unseen.updateCells(update.boxes(), update.current(), update.missingSources()::contains);
+    for (var name : update.added()) changed |= unseen.add(name, update.boxes().get(name));
+    if (changed) refreshOutOfView();
   }
 
   /// The notice's Show the new elements: frames what it names, whatever is selected, and they are
