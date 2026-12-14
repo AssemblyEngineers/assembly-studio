@@ -26,6 +26,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -313,7 +314,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final RunPane runPane = new RunPane(runLog);
   private final DockHost dock;
   private JDialog standalonePlanDialog;
-  private JDialog comparisonDialog;
+  private PlanComparisonBrowser comparison;
   private JDialog formatCheckDialog;
   private JDialog formatRewriteDialog;
   private JDialog serversDialog;
@@ -3449,10 +3450,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     // An edit makes a plan out of date with no new plan or receipt for the list to show.
     planPane.records.refreshStatus();
     if (selectedPlanId != null) planPane.updateMetadata(planMetadata(selectedPlanId));
-    var engineReason = engines.current().isEmpty() ? "Choose an engine first." : null;
-    planPane.setActionAvailability(
-        engineReason == null ? unavailableReason("plan.render") : engineReason,
-        applyCommandReason());
+    planPane.setActionAvailability(renderCommandReason(), applyCommandReason());
+    var compared = activeComparison();
+    if (compared != null) compared.refreshActions();
     receiptSummary.availability(
         unavailableReason("server.rollback"), unavailableReason("server.check"));
   }
@@ -3517,6 +3517,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// @param paths what changed, or null when that is not known
   private void siteFilesChanged(List<Path> paths) {
     if (disposed) return;
+    commandForms.artifactsChanged(paths);
     var form = commandForms.mutation();
     if (form != null) form.siteFilesMayHaveChanged(paths);
     editor.followDisk();
@@ -4288,6 +4289,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commandForms.reviewOpener(opener);
   }
 
+  void configureLocalCommand(BiConsumer<CommandForm, CommandDefaults> opener) {
+    commandForms.localOpener(opener);
+  }
+
+  CommandTarget commandTarget(CommandForm form, String id) {
+    if (id == null) return null;
+    var version = form.usesPlan() ? planPane.version(id) : receiptSummary.version(id);
+    return new CommandTarget(site.root(), id, version);
+  }
+
+  String inspectedPlanCommandReason(CommandForm form, String id, PlanInspection.Result result) {
+    var reason = form == CommandForm.APPLY ? applyCommandReason() : null;
+    return planPane.inspectedReason(form, id, result, reason);
+  }
+
   /// Opens the diagnostic's file with the caret on the start of its range.
   void goTo(LanguageServer.Diagnostic diagnostic) {
     navigateFinding(diagnostic, false);
@@ -4665,10 +4681,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         });
   }
 
-  private PlanComparisonBrowser activeComparison() {
-    return comparisonDialog != null && comparisonDialog.isDisplayable()
-        ? (PlanComparisonBrowser) comparisonDialog.getContentPane()
-        : null;
+  PlanComparisonBrowser activeComparison() {
+    if (comparison == null || comparison.closed()) return null;
+    var window = comparison.dialog();
+    return window == null || window.isDisplayable() ? comparison : null;
   }
 
   private void registerComparisonCommand(String id, String name) {
@@ -5278,20 +5294,36 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void comparePlans(String plan) {
-    if (comparisonDialog != null && comparisonDialog.isDisplayable()) {
-      comparisonDialog.toFront();
+    var active = activeComparison();
+    if (active != null) {
+      if (active.dialog() != null) active.dialog().toFront();
       return;
     }
-    comparisonDialog =
-        site.isDemo()
-            ? PlanComparisonBrowser.showDemo(this)
-            : PlanComparisonBrowser.showLocal(this, site.root());
-    PlanComparisonBrowser.attachActions(comparisonDialog, this);
-    var browser = (PlanComparisonBrowser) comparisonDialog.getContentPane();
+    comparison =
+        site.isDemo() ? new PlanComparisonBrowser(null) : PlanComparisonBrowser.local(site.root());
+    comparison.attachActions(this);
     var plans = siteArtifacts.plans().stream().map(SiteArtifacts.Plan::id).toList();
     int at = plan == null ? -1 : plans.indexOf(plan);
-    if (at >= 0) browser.seed(at + 1 < plans.size() ? plans.get(at + 1) : null, plan);
-    browser.route(this::run, target -> planApplyReason(target, applyCommandReason()));
+    if (at >= 0) comparison.seed(at + 1 < plans.size() ? plans.get(at + 1) : null, plan);
+    comparison.route(this::openComparedPlan, this::comparedPlanReason);
+    if (!java.awt.GraphicsEnvironment.isHeadless()) comparison.showWindow(this);
+  }
+
+  private String renderCommandReason() {
+    return engines.current().isEmpty()
+        ? "Choose an engine first."
+        : unavailableReason("plan.render");
+  }
+
+  private String comparedPlanReason(CommandForm form, PlanComparisonBrowser.PlanRead plan) {
+    var reason = form == CommandForm.APPLY ? applyCommandReason() : renderCommandReason();
+    return planPane.inspectedReason(form, plan.id(), plan.result(), reason);
+  }
+
+  private void openComparedPlan(CommandForm form, PlanComparisonBrowser.PlanRead plan) {
+    var target = new CommandTarget(site.root(), plan.id(), plan.result().version());
+    if (form == CommandForm.APPLY) commandForms.reviewTarget(MutationReview.Mode.APPLY, target);
+    else commandForms.openTarget(form, target);
   }
 
   private String createPlanReason() {
@@ -5531,7 +5563,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void planUnavailable(CommandDefaults defaults) {
     status.clearProblem("plan-unavailable");
-    String text = "The selected plan is no longer available.";
+    String text = CommandForm.PLAN_MISSING;
     // Use the fresh list rather than the older Plan pane list that led here.
     if (defaults.plans().isEmpty()) status.message(text);
     else
@@ -5852,9 +5884,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       ((PlanBrowser) standalonePlanDialog.getContentPane()).close();
       standalonePlanDialog.dispose();
     }
-    if (comparisonDialog != null) {
-      ((PlanComparisonBrowser) comparisonDialog.getContentPane()).close();
-      comparisonDialog.dispose();
+    if (comparison != null) {
+      comparison.close();
+      if (comparison.dialog() != null) comparison.dialog().dispose();
     }
   }
 

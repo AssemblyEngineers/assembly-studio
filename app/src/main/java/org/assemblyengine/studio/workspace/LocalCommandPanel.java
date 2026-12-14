@@ -88,6 +88,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
   private boolean defaultsAttached;
   private CommandDefaults choices;
   private JTextField target;
+  private long targetRevision;
   private ServerInputs serverInputs;
   private SiteMemory memory;
   private StudioPreferences preferences;
@@ -204,13 +205,17 @@ abstract class LocalCommandPanel extends DialogScaffold {
     return target == null ? null : target.getText();
   }
 
+  final long targetRevision() {
+    return targetRevision;
+  }
+
   /// A choice made in the form while the site was being read wins over the earlier request.
-  final boolean chooseTarget(String previous, String id, CommandDefaults defaults) {
+  final boolean chooseTarget(long previousRevision, String id, CommandDefaults defaults) {
     if (closed
         || preparing
         || active != null
         || target == null
-        || !Objects.equals(previous, selectedTarget())
+        || previousRevision != targetRevision
         || !(target.getClientProperty("commandPicker") instanceof JComboBox<?> picker)
         || !picker.isEnabled()) return false;
     refreshDefaults(defaults);
@@ -581,14 +586,19 @@ abstract class LocalCommandPanel extends DialogScaffold {
         .addDocumentListener(
             new DocumentListener() {
               public void insertUpdate(DocumentEvent e) {
-                selectionChanged();
+                changed();
               }
 
               public void removeUpdate(DocumentEvent e) {
-                selectionChanged();
+                changed();
               }
 
               public void changedUpdate(DocumentEvent e) {
+                changed();
+              }
+
+              private void changed() {
+                if (field == target) targetRevision++;
                 selectionChanged();
               }
             });

@@ -6,10 +6,12 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.assemblyengine.studio.artifacts.PlanInspection;
@@ -66,7 +68,14 @@ record CommandDefaults(
   /// Whether the engine's Check takes this receipt: an Apply receipt, or one whose kind the site's
   /// records do not give, which the engine then judges.
   boolean checkable(String receipt) {
-    return !"rollback".equals(receiptKinds.get(receipt));
+    return ReceiptEligibility.checkReason(receiptKinds.get(receipt)) == null;
+  }
+
+  CommandDefaults withReceiptKind(String id, String kind) {
+    if (kind.equals(receiptKinds.get(id))) return this;
+    var kinds = new HashMap<>(receiptKinds);
+    kinds.put(id, kind);
+    return withReceiptKinds(kinds);
   }
 
   CommandDefaults withReceiptKinds(Map<String, String> kinds) {
@@ -146,6 +155,19 @@ record CommandDefaults(
       String selectedReceipt,
       SiteState state)
       throws IOException {
+    return load(site, preferences, accepted, state, EnumSet.allOf(CommandForm.class))
+        .selected(selectedPlan, selectedReceipt);
+  }
+
+  /// Picker data is scoped to the forms waiting for it. The selected artifact is inspected again
+  /// once these choices have been read, so picker data cannot authorize an explicit handoff.
+  static CommandDefaults load(
+      Path site,
+      StudioPreferences preferences,
+      LanguageContext accepted,
+      SiteState state,
+      Set<CommandForm> forms)
+      throws IOException {
     site = site.toAbsolutePath().normalize();
     state = state == null ? SiteState.empty() : state;
     var stored = StoredInputs.list(site);
@@ -167,14 +189,21 @@ record CommandDefaults(
     var registries = stored.registries().stream().map(StoredInputs.Stored::digest).toList();
     var plans = newest(site.resolve(".ae/plans"), PlanInspection.discover(site).planIds());
     var receipts = newest(site.resolve("receipts"), ReceiptInspection.discover(site).receiptIds());
-    var receiptStore = ReceiptStoreInspection.inspect(site);
-    var rollback =
-        receiptStore.receipts().stream()
-            .filter(receipt -> receipt.kind().equals("apply") && receipt.state().equals("done"))
-            .map(ReceiptStoreInspection.Receipt::id)
-            .toList();
-    var rollbackReceipts = receipts.stream().filter(rollback::contains).toList();
-    var planChoices = PlanChoices.read(site, plans, state.planned());
+    boolean plansShown = forms.stream().anyMatch(CommandForm::usesPlan);
+    var receiptStore =
+        plansShown || forms.contains(CommandForm.ROLLBACK)
+            ? ReceiptStoreInspection.inspect(site)
+            : null;
+    var completedApplies =
+        receiptStore == null
+            ? List.<ReceiptStoreInspection.Receipt>of()
+            : receiptStore.completedApplies();
+    var rollbackIds = receiptStore == null ? Set.<String>of() : receiptStore.rollbackCandidates();
+    var rollbackReceipts = receipts.stream().filter(rollbackIds::contains).toList();
+    var planChoices =
+        plansShown
+            ? PlanChoices.read(site, plans, state.planned(), forms.contains(CommandForm.NOTE))
+            : PlanChoices.EMPTY;
     var serverChoices = serverDefaults(site, preferences, state);
     var archives = AssetArchiveStore.forSite(preferences, site, site.getFileName().toString());
     var region = state.region() == null ? siteRegion(site) : state.region();
@@ -196,16 +225,27 @@ record CommandDefaults(
             preferences == null ? null : preferences.directory().resolve("inspector.txt")),
         choose(snapshots, acceptedSnapshot, rememberedSnapshot),
         choose(registries, acceptedRegistry, rememberedRegistry),
-        choose(plans, selectedPlan),
-        choose(receipts, selectedReceipt),
+        CommandPickers.first(plans),
+        CommandPickers.first(receipts),
         labels(
-            site, stored, plans, receipts, receiptStore, state.planned(), planChoices.made(), used),
-        receiptStore.receipts().stream()
-            .collect(
-                Collectors.toMap(
-                    ReceiptStoreInspection.Receipt::id,
-                    ReceiptStoreInspection.Receipt::kind,
-                    (a, b) -> a)));
+            site,
+            stored,
+            plans,
+            receipts,
+            completedApplies,
+            state.planned(),
+            planChoices.made(),
+            used),
+        forms.contains(CommandForm.CHECK) ? receiptKinds(site, receipts) : Map.of());
+  }
+
+  private static Map<String, String> receiptKinds(Path site, List<String> receipts) {
+    var kinds = new HashMap<String, String>();
+    for (var id : receipts) {
+      var kind = ReceiptInspection.recordedKind(site, id);
+      if (kind != null) kinds.put(id, kind);
+    }
+    return kinds;
   }
 
   private static String selector(LanguageContext.Input input) {
@@ -217,7 +257,10 @@ record CommandDefaults(
       Map<String, List<String>> views,
       Map<String, List<String>> renders,
       Map<String, CommandFlow.Inputs> made) {
-    static PlanChoices read(Path site, List<String> plans, SiteState.Planned confirmation) {
+    private static final PlanChoices EMPTY = new PlanChoices(Map.of(), Map.of(), Map.of());
+
+    static PlanChoices read(
+        Path site, List<String> plans, SiteState.Planned confirmation, boolean includeRenders) {
       var views = new LinkedHashMap<String, List<String>>();
       var renders = new LinkedHashMap<String, List<String>>();
       var made = new LinkedHashMap<String, CommandFlow.Inputs>();
@@ -238,15 +281,17 @@ record CommandDefaults(
                       SiteArtifacts.digest(recorded.registry())),
                   confirmation));
         }
-        var paths =
-            RenderInspection.inspect(site, plan).entries().stream()
-                .filter(RenderInspection.Rendered.class::isInstance)
-                .map(entry -> ".ae/plans/" + plan + "/renders/" + entry.filename())
-                .filter(path -> Files.isRegularFile(site.resolve(path), LinkOption.NOFOLLOW_LINKS))
-                .toList();
-        renders.put(plan, paths);
+        if (includeRenders) renders.put(plan, savedRenders(site, plan));
       }
       return new PlanChoices(views, renders, made);
+    }
+
+    private static List<String> savedRenders(Path site, String plan) {
+      return RenderInspection.inspect(site, plan).entries().stream()
+          .filter(RenderInspection.Rendered.class::isInstance)
+          .map(entry -> ".ae/plans/" + plan + "/renders/" + entry.filename())
+          .filter(path -> Files.isRegularFile(site.resolve(path), LinkOption.NOFOLLOW_LINKS))
+          .toList();
     }
   }
 
@@ -284,7 +329,7 @@ record CommandDefaults(
       StoredInputs stored,
       List<String> plans,
       List<String> receipts,
-      ReceiptStoreInspection.Result receiptStore,
+      List<ReceiptStoreInspection.Receipt> completedApplies,
       SiteState.Planned confirmation,
       Map<String, CommandFlow.Inputs> made,
       CommandFlow.Inputs used) {
@@ -303,8 +348,7 @@ record CommandDefaults(
           ArtifactDate.fileTime(registry.modified()) + " · " + shortId(registry.digest()));
 
     var appliedPlans =
-        receiptStore.receipts().stream()
-            .filter(receipt -> receipt.kind().equals("apply") && receipt.state().equals("done"))
+        completedApplies.stream()
             .map(ReceiptStoreInspection.Receipt::planId)
             .collect(Collectors.toSet());
     for (var id : plans) {

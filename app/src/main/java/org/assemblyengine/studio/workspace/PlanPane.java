@@ -124,7 +124,9 @@ public final class PlanPane extends StudioPanel {
 
   // Only facts derived from plan bytes belong here. The site's current world and receipts can
   // change without changing the plan id.
-  private final Map<String, PlanEvidence> contents = new HashMap<>();
+  private record PlanContents(PlanEvidence evidence, String version) {}
+
+  private final Map<String, PlanContents> contents = new HashMap<>();
 
   /// Where the pane finds the findings of the run that made a plan, which the plan directory does
   /// not keep: empty for a plan Studio did not make in this session.
@@ -386,12 +388,8 @@ public final class PlanPane extends StudioPanel {
     cards.show(detailCards, "plan");
     getAccessibleContext().setAccessibleName("Plan");
     exactText(title, CommandDefaults.shortId(id), id);
-    var evidence =
-        PlanEvidence.inspect(
-            result,
-            inPlace.test(id),
-            planFindings.apply(id).stream().anyMatch(EngineFinding::alreadyInPlace));
-    contents.put(id, evidence);
+    var evidence = inspected(id, result);
+    contents.put(id, new PlanContents(evidence, result.version()));
     records.recordCells(id, evidence.cells(), modified);
     summary.setText(evidence.summary());
     summary.setVisible(result.manifest() != null);
@@ -403,7 +401,30 @@ public final class PlanPane extends StudioPanel {
   }
 
   private PlanEvidence evidence(String id) {
-    return contents.getOrDefault(id, PlanEvidence.UNREAD);
+    var content = contents.get(id);
+    return content == null ? PlanEvidence.UNREAD : content.evidence();
+  }
+
+  String version(String id) {
+    var content = contents.get(id);
+    return content == null ? null : content.version();
+  }
+
+  private PlanEvidence inspected(String id, PlanInspection.Result result) {
+    return PlanEvidence.inspect(
+        result,
+        inPlace.test(id),
+        planFindings.apply(id).stream().anyMatch(EngineFinding::alreadyInPlace));
+  }
+
+  String inspectedReason(
+      CommandForm form, String id, PlanInspection.Result result, String commandReason) {
+    var evidence = inspected(id, result);
+    return switch (form) {
+      case APPLY -> decision(id, evidence).withCommandReason(commandReason).reason();
+      case RENDER -> evidence.renderReason(commandReason);
+      default -> commandReason;
+    };
   }
 
   boolean drawsNothing(String id) {
@@ -415,7 +436,10 @@ public final class PlanPane extends StudioPanel {
   }
 
   private PlanEvidence.Decision decision(String id) {
-    var evidence = evidence(id);
+    return decision(id, evidence(id));
+  }
+
+  private PlanEvidence.Decision decision(String id, PlanEvidence evidence) {
     var receipt = id == null ? null : appliedBy.apply(id);
     var snapshot =
         evidence.cells() == PlanEvidence.CellState.IN_WORLD
@@ -435,8 +459,8 @@ public final class PlanPane extends StudioPanel {
   /// Whether the pane has read the plan's files and they could be read. A failed read is not kept
   /// as the plan's content: it may have been of a plan still being written.
   boolean readWhole(String id) {
-    var content = id == null ? null : contents.get(id);
-    return content != null && content.readProblem() == null;
+    var content = contents.get(id);
+    return content != null && content.evidence().readProblem() == null;
   }
 
   void snapshot(String text) {

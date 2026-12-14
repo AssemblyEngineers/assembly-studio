@@ -347,10 +347,12 @@ class CheckEvidencePanelTest {
         LocalCommandPanel.withDefaults(panel, defaults);
         var first = panel.selectedTarget();
         var other = defaults.receipts().getLast();
-        assertTrue(panel.chooseTarget(first, other, defaults));
+        var original = panel.targetRevision();
+        assertTrue(panel.chooseTarget(original, other, defaults));
         assertEquals(other, field(panel, "Receipt").getText());
-        assertFalse(panel.chooseTarget(first, first, defaults));
-        assertEquals(other, field(panel, "Receipt").getText());
+        assertTrue(panel.chooseTarget(panel.targetRevision(), first, defaults));
+        assertFalse(panel.chooseTarget(original, other, defaults));
+        assertEquals(first, field(panel, "Receipt").getText());
       } finally {
         panel.close();
       }

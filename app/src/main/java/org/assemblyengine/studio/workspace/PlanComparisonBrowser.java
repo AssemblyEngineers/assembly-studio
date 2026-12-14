@@ -6,9 +6,10 @@ import java.nio.file.Path;
 import java.util.Locale;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
-import javax.swing.JDialog;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
@@ -60,7 +61,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
   private final JButton render = Buttons.secondary("Render…");
   private final JButton apply = Buttons.secondary("Review Apply…");
   private final javax.swing.JLabel target = Ui.small("", "text-secondary");
-  private String destination;
+  private PlanRead destination;
   private String initialFrom, initialTo;
 
   void seed(String from, String to) {
@@ -68,17 +69,16 @@ final class PlanComparisonBrowser extends DialogScaffold {
     initialTo = to;
   }
 
-  private java.util.function.BiConsumer<String, String> openReview;
-  private java.util.function.Function<String, String> applyReason;
+  private BiConsumer<CommandForm, PlanRead> openReview;
+  private BiFunction<CommandForm, PlanRead, String> destinationReason;
   private final JButton next = Buttons.primary("");
   private final JButton refresh = Buttons.secondary("Refresh");
   private final JPanel diagnosticHost = new StudioPanel(new BorderLayout());
   private Runnable readAction;
   private JComboBox<String> recoveryPicker;
 
-  static JDialog showLocal(Component parent, Path site) {
-    return show(
-        parent,
+  static PlanComparisonBrowser local(Path site) {
+    return new PlanComparisonBrowser(
         new Backend() {
           public PlanInspection.Discovery discover() {
             return PlanInspection.discover(site);
@@ -96,12 +96,8 @@ final class PlanComparisonBrowser extends DialogScaffold {
         });
   }
 
-  static JDialog showDemo(Component parent) {
-    return show(parent, (Backend) null);
-  }
-
-  private static JDialog show(Component parent, Backend backend) {
-    return new PlanComparisonBrowser(backend).showWindow(parent, "Compare with another plan");
+  void showWindow(Component parent) {
+    showWindow(parent, "Compare with another plan");
   }
 
   PlanComparisonBrowser(Backend backend) {
@@ -173,11 +169,10 @@ final class PlanComparisonBrowser extends DialogScaffold {
   }
 
   void route(
-      java.util.function.BiConsumer<String, String> open,
-      java.util.function.Function<String, String> check) {
+      BiConsumer<CommandForm, PlanRead> open, BiFunction<CommandForm, PlanRead, String> check) {
     openReview = open;
-    applyReason = check;
-    updateDestination(destination);
+    destinationReason = check;
+    refreshActions();
   }
 
   String unavailable(String command) {
@@ -189,12 +184,10 @@ final class PlanComparisonBrowser extends DialogScaffold {
           ? null
           : "Choose two different plans.";
     }
-    if (destination == null || !destination.equals(right.getSelectedItem()))
+    if (destination == null || !destination.id().equals(right.getSelectedItem()))
       return "Wait for Studio to read two different plans.";
     if (openReview == null || actions == null) return "Open this comparison from its site.";
-    return command.equals(APPLY)
-        ? applyReason.apply(destination)
-        : actions.unavailableReason("plan.render");
+    return destinationReason.apply(destinationForm(command), destination);
   }
 
   void invoke(String command) {
@@ -210,16 +203,21 @@ final class PlanComparisonBrowser extends DialogScaffold {
       }
       selectionChanged();
     } else if (command.equals(APPLY) || command.equals(RENDER)) {
-      String plan = destination;
-      String id = command.equals(APPLY) ? "server.apply" : "plan.render";
-
-      openReview.accept(id, plan);
+      openReview.accept(destinationForm(command), destination);
     }
   }
 
-  private void updateDestination(String id) {
-    destination = id;
-    target.setText(id == null ? "" : "Destination · " + id);
+  private static CommandForm destinationForm(String command) {
+    return command.equals(APPLY) ? CommandForm.APPLY : CommandForm.RENDER;
+  }
+
+  private void updateDestination(PlanRead plan) {
+    destination = plan;
+    target.setText(plan == null ? "" : "Destination · " + plan.id());
+    refreshActions();
+  }
+
+  void refreshActions() {
     for (var button : java.util.List.of(swap, render, apply)) {
       String reason = unavailable(button.getActionCommand());
       button.setVisible(backend != null);
@@ -229,13 +227,9 @@ final class PlanComparisonBrowser extends DialogScaffold {
     }
   }
 
-  static void attachActions(JDialog dialog, ActionContext actions) {
-    ((PlanComparisonBrowser) dialog.getContentPane()).attachActions(actions);
-  }
-
   void attachActions(ActionContext actions) {
     this.actions = java.util.Objects.requireNonNull(actions);
-    updateDestination(destination);
+    refreshActions();
     updateNext();
   }
 
@@ -393,7 +387,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
     if (pair.matches()) {
       observation = new CompletedComparison(description, pair.fingerprints());
       readControl("Refresh", this::discover);
-      updateDestination(pair.second().id());
+      updateDestination(pair.second());
       show(description, observation.fingerprints());
       return;
     }
@@ -422,7 +416,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
     REFRESH
   }
 
-  private record PlanRead(String id, PlanInspection.Result result) {
+  record PlanRead(String id, PlanInspection.Result result) {
     boolean matches() {
       return hasManifest() && id.equals(result.manifest().planId());
     }
@@ -568,6 +562,10 @@ final class PlanComparisonBrowser extends DialogScaffold {
     details.setText(summary);
     details.setCaretPosition(0);
     fit();
+  }
+
+  boolean closed() {
+    return closed;
   }
 
   void close() {

@@ -1,5 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+
 /// Which saved artifact a form consumes. A missing explicit target is never interchangeable with a
 /// default, even if the site now has only one other choice.
 enum CommandForm {
@@ -12,6 +16,18 @@ enum CommandForm {
   CHECK,
   ROLLBACK;
 
+  static final String PLAN_MISSING = "The selected plan is no longer available.";
+  private static final String RECEIPT_MISSING =
+      "The selected receipt is no longer available. Choose a saved receipt.";
+  private static final String ROLLBACK_UNAVAILABLE =
+      "This receipt cannot be rolled back. Choose a completed Apply that has not been rolled back.";
+
+  record Selection(CommandDefaults choices, String refusal, PlanInspection.Result plan) {
+    Selection(CommandDefaults choices, String refusal) {
+      this(choices, refusal, null);
+    }
+  }
+
   boolean usesPlan() {
     return switch (this) {
       case NOTE, RENDER, DRY_RUN, APPLY -> true;
@@ -21,16 +37,18 @@ enum CommandForm {
 
   String refusal(String id, CommandDefaults available) {
     if (id == null) return null;
-    if (usesPlan())
-      return available.plans().contains(id) ? null : "The selected plan is no longer available.";
+    var missing = missing(id, available);
+    if (missing != null) return missing;
+    if (this == CHECK && !available.checkable(id)) return CommandDefaults.NOT_CHECKABLE;
+    if (this == ROLLBACK && !available.rollbackReceipts().contains(id)) return ROLLBACK_UNAVAILABLE;
+    return null;
+  }
+
+  private String missing(String id, CommandDefaults available) {
+    if (usesPlan()) return available.plans().contains(id) ? null : PLAN_MISSING;
     if (this != CHECK && this != ROLLBACK)
       throw new IllegalArgumentException(this + " takes no saved artifact");
-    if (!available.receipts().contains(id))
-      return "The selected receipt is no longer available. Choose a saved receipt.";
-    if (this == CHECK && !available.checkable(id)) return CommandDefaults.NOT_CHECKABLE;
-    if (this == ROLLBACK && !available.rollbackReceipts().contains(id))
-      return "This receipt cannot be rolled back. Choose a completed Apply that has not been rolled back.";
-    return null;
+    return available.receipts().contains(id) ? null : RECEIPT_MISSING;
   }
 
   CommandDefaults select(String id, CommandDefaults available) {
@@ -38,5 +56,55 @@ enum CommandForm {
     var reason = refusal(id, available);
     if (reason != null) throw new IllegalArgumentException(reason);
     return usesPlan() ? available.selected(id, null) : available.selected(null, id);
+  }
+
+  /// Runs after the picker read. The requested ID must still denote an eligible artifact in this
+  /// site, and a surface that showed a version must still be looking at the same saved bytes.
+  Selection readTarget(CommandTarget target, CommandDefaults available) {
+    if (target == null) return new Selection(available, null);
+    if (!target.site().equals(available.site())) {
+      var reason =
+          usesPlan()
+              ? "This plan belongs to another site."
+              : "This receipt belongs to another site.";
+      return new Selection(available, reason);
+    }
+    var missing = missing(target.id(), available);
+    if (missing != null) return new Selection(available, missing);
+    return usesPlan() ? readPlan(target, available) : readReceipt(target, available);
+  }
+
+  private Selection readPlan(CommandTarget target, CommandDefaults available) {
+    var plan = PlanInspection.inspect(target.site(), target.id());
+    if (plan.status() == PlanInspection.Status.ABSENT)
+      return new Selection(available, PLAN_MISSING);
+    if (plan.manifest() == null) return new Selection(available, PlanEvidence.readReason(plan));
+    if (target.changed(plan.version()))
+      return new Selection(
+          available, "This plan changed. Read it again before opening the command.");
+    return new Selection(select(target.id(), available), null, plan);
+  }
+
+  private Selection readReceipt(CommandTarget target, CommandDefaults available) {
+    // Only Roll back depends on other receipts. Read the requested receipt after the store scan
+    // so its own kind and version are taken from the latest target read.
+    var relationships = this == ROLLBACK ? ReceiptStoreInspection.inspect(target.site()) : null;
+    var result = ReceiptInspection.inspect(target.site(), target.id());
+    if (result.receipt() == null)
+      return new Selection(available, ReceiptEligibility.readReason(result));
+    if (target.changed(result.version()))
+      return new Selection(
+          available, "This receipt changed. Read it again before opening the command.");
+    if (relationships != null) {
+      var reason = ReceiptEligibility.rollbackReason(result.receipt());
+      if (reason != null) return new Selection(available, reason);
+      if (!relationships.rollbackCandidates().contains(target.id()))
+        return new Selection(available, ROLLBACK_UNAVAILABLE);
+    }
+    var current = available.withReceiptKind(target.id(), result.receipt().kind());
+    var refusal = refusal(target.id(), current);
+    return refusal == null
+        ? new Selection(current.selected(null, target.id()), null)
+        : new Selection(current, refusal);
   }
 }

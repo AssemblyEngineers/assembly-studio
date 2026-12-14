@@ -71,7 +71,12 @@ public final class ReceiptInspection {
     }
   }
 
-  public record Result(Status status, String reason, Receipt receipt) {
+  /// The version fingerprints receipt.json. Its request fingerprint binds the accompanying bytes.
+  public record Result(Status status, String reason, Receipt receipt, String version) {
+    public Result(Status status, String reason, Receipt receipt) {
+      this(status, reason, receipt, null);
+    }
+
     public Result {
       Objects.requireNonNull(status);
       Objects.requireNonNull(reason);
@@ -117,6 +122,17 @@ public final class ReceiptInspection {
   }
 
   public static Result inspect(Path site, String receiptId) {
+    return inspect(site, receiptId, true);
+  }
+
+  /// Reads the saved header for a picker. A command targeting the receipt still inspects its
+  /// request. The header has no dependency on the sequence or contents of other receipts.
+  public static String recordedKind(Path site, String receiptId) {
+    var header = inspect(site, receiptId, false).receipt();
+    return header == null ? null : header.kind();
+  }
+
+  private static Result inspect(Path site, String receiptId, boolean withRequest) {
     if (receiptId == null || !receiptId.matches("r-[0-9]{12}"))
       return result(Status.REFUSED, "Invalid receipt ID");
     Path current = site.toAbsolutePath().normalize();
@@ -133,7 +149,7 @@ public final class ReceiptInspection {
       if (!Files.isRegularFile(current, LinkOption.NOFOLLOW_LINKS))
         return result(Status.UNREADABLE, "Receipt is not a regular file");
       String text = ArtifactJson.read(current);
-      return parse(text, receiptId, current.getParent());
+      return parse(text, receiptId, current.getParent(), withRequest);
     } catch (ArtifactJson.LimitException e) {
       return result(Status.REFUSED, e.getMessage());
     } catch (CharacterCodingException e) {
@@ -143,7 +159,8 @@ public final class ReceiptInspection {
     }
   }
 
-  private static Result parse(String text, String receiptId, Path directory) throws IOException {
+  private static Result parse(String text, String receiptId, Path directory, boolean withRequest)
+      throws IOException {
     try {
       Object value = ArtifactJson.parse(text);
       if (!(value instanceof Map<?, ?> map))
@@ -153,7 +170,12 @@ public final class ReceiptInspection {
       String id = (String) map.get("receipt_id");
       if (!id.equals(receiptId))
         return result(Status.MALFORMED, "Receipt ID does not match directory");
-      return inspectFiles(directory, map);
+      if (!withRequest) return readable(map, null);
+      var checked = inspectFiles(directory, map);
+      return checked.receipt() == null
+          ? checked
+          : new Result(
+              checked.status(), checked.reason(), checked.receipt(), "sha256:" + digest(text));
     } catch (ReceiptSchema.Unsupported | ReceiptRequestSchema.Unsupported e) {
       return result(Status.UNSUPPORTED, e.getMessage());
     } catch (IllegalArgumentException e) {

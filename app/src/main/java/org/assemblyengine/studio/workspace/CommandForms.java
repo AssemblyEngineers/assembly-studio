@@ -4,7 +4,10 @@ import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.nio.file.Path;
 import java.util.EnumMap;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import javax.swing.JDialog;
 import org.assemblyengine.studio.cli.MutationReview;
@@ -30,7 +33,8 @@ final class CommandForms implements AutoCloseable {
   private final MutationRuns mutations;
   private final CommandFormReads reads;
   private final EnumMap<CommandForm, JDialog> windows = new EnumMap<>(CommandForm.class);
-  private ReviewOpener opener = this::openReview;
+  private ReviewOpener opener;
+  private BiConsumer<CommandForm, CommandDefaults> localOpener = this::openLocal;
   private Runnable closeReview = () -> {};
   private MutationPanel mutation;
   private PlanGenerationPanel.Settings lastSettings;
@@ -49,11 +53,11 @@ final class CommandForms implements AutoCloseable {
   }
 
   /// Capture the accepted inputs on the event thread before reading the filesystem.
-  private Callable<CommandDefaults> snapshot() {
+  private Callable<CommandDefaults> snapshot(Set<CommandForm> forms) {
     var accepted = site.lsp().context().orElse(null);
     var memory = workspace.siteMemory();
     var state = memory == null ? null : memory.state();
-    return () -> CommandDefaults.load(site.root(), preferences, accepted, null, null, state);
+    return () -> CommandDefaults.load(site.root(), preferences, accepted, state, forms);
   }
 
   private void failed(Throwable failure, Runnable retry) {
@@ -65,16 +69,19 @@ final class CommandForms implements AutoCloseable {
         retry);
   }
 
-  private void request(CommandForm form, String id, Consumer<CommandDefaults> show) {
+  private void request(CommandForm form, CommandTarget target, Consumer<CommandDefaults> show) {
     reads.request(
         form,
-        available -> {
+        target,
+        selection -> {
           workspace.statusBar().clearProblem("stored-files");
-          var refusal = form.refusal(id, available);
+          var refusal = selection.refusal();
+          if (refusal == null && selection.plan() != null)
+            refusal = workspace.inspectedPlanCommandReason(form, target.id(), selection.plan());
           if (refusal == null) {
-            show.accept(form.select(id, available));
-          } else if (form.usesPlan()) {
-            workspace.planUnavailable(available);
+            show.accept(selection.choices());
+          } else if (CommandForm.PLAN_MISSING.equals(refusal)) {
+            workspace.planUnavailable(selection.choices());
           } else {
             workspace.statusBar().message(refusal);
           }
@@ -82,23 +89,27 @@ final class CommandForms implements AutoCloseable {
   }
 
   void open(CommandForm form, String id) {
+    openTarget(form, workspace.commandTarget(form, id));
+  }
+
+  void openTarget(CommandForm form, CommandTarget target) {
     var existing = window(form);
     if (existing == null) {
       // A disposed peer may still have a windowClosed event queued for this slot.
       windows.remove(form);
-      request(form, id, defaults -> openLocal(form, defaults));
+      request(form, target, defaults -> localOpener.accept(form, defaults));
       return;
     }
     existing.toFront();
-    if (id == null) return;
+    if (target == null) return;
     var panel = (LocalCommandPanel) existing.getContentPane();
-    var before = panel.selectedTarget();
+    long before = panel.targetRevision();
     request(
         form,
-        id,
+        target,
         defaults -> {
           if (window(form) != existing) return;
-          if (!panel.chooseTarget(before, id, defaults)) {
+          if (!panel.chooseTarget(before, target.id(), defaults)) {
             workspace
                 .statusBar()
                 .message(
@@ -179,6 +190,10 @@ final class CommandForms implements AutoCloseable {
   }
 
   void review(MutationReview.Mode mode, String id) {
+    reviewTarget(mode, workspace.commandTarget(reviewForm(mode), id));
+  }
+
+  void reviewTarget(MutationReview.Mode mode, CommandTarget target) {
     var busy = busyReview();
     if (busy != null) {
       busy.toFront();
@@ -186,18 +201,32 @@ final class CommandForms implements AutoCloseable {
     }
     closeReview.run();
     closeReview = () -> {};
-    closeReview = opener.open(site.root(), preferences, mutations, mode, id);
+    closeReview =
+        opener == null
+            ? openReview(mode, target)
+            : opener.open(
+                site.root(), preferences, mutations, mode, target == null ? null : target.id());
   }
 
-  private Runnable openReview(
-      Path root, StudioPreferences prefs, MutationRuns runs, MutationReview.Mode mode, String id) {
-    var form = mode == MutationReview.Mode.APPLY ? CommandForm.APPLY : CommandForm.ROLLBACK;
+  private static CommandForm reviewForm(MutationReview.Mode mode) {
+    return mode == MutationReview.Mode.APPLY ? CommandForm.APPLY : CommandForm.ROLLBACK;
+  }
+
+  private Runnable openReview(MutationReview.Mode mode, CommandTarget target) {
+    var form = reviewForm(mode);
     request(
         form,
-        id,
+        target,
         defaults -> {
           var dialog =
-              MutationPanel.show(workspace, root, prefs, runs, mode, workspace.engines(), defaults);
+              MutationPanel.show(
+                  workspace,
+                  site.root(),
+                  preferences,
+                  mutations,
+                  mode,
+                  workspace.engines(),
+                  defaults);
           mutation = (MutationPanel) dialog.getContentPane();
           track(form, dialog);
         });
@@ -216,6 +245,14 @@ final class CommandForms implements AutoCloseable {
 
   void reviewOpener(ReviewOpener opener) {
     this.opener = opener;
+  }
+
+  void localOpener(BiConsumer<CommandForm, CommandDefaults> opener) {
+    localOpener = opener;
+  }
+
+  void artifactsChanged(List<Path> paths) {
+    reads.artifactsChanged(paths);
   }
 
   void mutationForTest(MutationPanel panel) {

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.artifacts;
 
 import java.io.IOException;
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -85,7 +86,10 @@ public final class PlanInspection {
     }
   }
 
-  public record Result(Status status, String reason, Manifest manifest, PlanCells.Result cells) {
+  /// The version fingerprints the inspected manifest, which in turn fingerprints the plan files. A
+  /// new compile can reuse a plan ID while changing its recorded inputs.
+  public record Result(
+      Status status, String reason, Manifest manifest, PlanCells.Result cells, String version) {
     public Result(Status status, String reason, Manifest manifest) {
       this(
           status,
@@ -93,7 +97,12 @@ public final class PlanInspection {
           manifest,
           status == Status.UNVERIFIED
               ? PlanCells.unavailable()
-              : new PlanCells.Result(PlanCells.Status.UNAVAILABLE, reason, List.of()));
+              : new PlanCells.Result(PlanCells.Status.UNAVAILABLE, reason, List.of()),
+          null);
+    }
+
+    public Result(Status status, String reason, Manifest manifest, PlanCells.Result cells) {
+      this(status, reason, manifest, cells, null);
     }
 
     public Result {
@@ -294,7 +303,8 @@ public final class PlanInspection {
               provenance,
               ((PlanDirectoryInspection.Accepted) contents).views(),
               map.containsKey("releases")),
-          ((PlanDirectoryInspection.Accepted) contents).cells());
+          ((PlanDirectoryInspection.Accepted) contents).cells(),
+          ArtifactSha256.fingerprint(text.getBytes(StandardCharsets.UTF_8)));
     } catch (PlanManifestSchema.Unsupported
         | PlanCellsSchema.Unsupported
         | PlanCompanionSchema.Unsupported

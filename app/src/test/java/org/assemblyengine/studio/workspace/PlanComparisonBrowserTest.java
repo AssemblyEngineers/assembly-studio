@@ -139,7 +139,13 @@ class PlanComparisonBrowserTest {
 
             public void status(String text) {}
           });
-      panel.route((action, target) -> calls.add(action + " " + target), target -> null);
+      panel.route(
+          (form, target) ->
+              calls.add(
+                  (form == CommandForm.RENDER ? "plan.render" : "server.apply")
+                      + " "
+                      + target.id()),
+          (form, target) -> null);
     });
     var panel = current.get();
     try {

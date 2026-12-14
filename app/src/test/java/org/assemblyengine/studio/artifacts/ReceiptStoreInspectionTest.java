@@ -122,6 +122,8 @@ class ReceiptStoreInspectionTest {
     replace(apply, "\"state\":\"rolled_back\"", "\"state\":\"done\"");
     var result = ReceiptStoreInspection.inspect(temp);
     assertEquals(ReceiptStoreInspection.Status.RECORDED, result.status(), result.reason());
+    assertEquals("r-000000000001", result.completedApplies().getFirst().id());
+    assertTrue(result.rollbackCandidates().isEmpty());
   }
 
   @Test

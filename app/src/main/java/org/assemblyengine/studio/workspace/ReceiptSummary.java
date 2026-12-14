@@ -162,10 +162,16 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
     updateActions();
   }
 
+  String version(String id) {
+    return receiptActions != null && id.equals(receiptActions.receiptId())
+        ? receiptActions.version()
+        : null;
+  }
+
   private void present(SiteArtifacts.Receipt metadata, ReceiptInspection.Result result) {
     var receipt = result == null ? null : result.receipt();
-    receiptActions = receipt == null ? null : ReceiptActions.of(receipt);
-    receiptReason = receipt == null ? unavailableReason(result) : null;
+    receiptActions = receipt == null ? null : ReceiptActions.of(result);
+    receiptReason = result == null ? READING : ReceiptEligibility.readReason(result);
     selectedReceiptId = receipt == null ? metadata.id() : receipt.receiptId();
     retryAvailable =
         receipt == null && result != null && result.status() == ReceiptInspection.Status.UNREADABLE;
@@ -209,17 +215,6 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
       diagnostic.add(ProblemDetails.disclosure("receiptProblemDetails", result.reason()));
       diagnostic.setVisible(true);
     }
-  }
-
-  private static String unavailableReason(ReceiptInspection.Result result) {
-    if (result == null) return READING;
-    return switch (result.status()) {
-      case ABSENT -> "The receipt file is missing.";
-      case MALFORMED -> "The receipt file is not valid. It does not record a verified result.";
-      case UNSUPPORTED -> "This receipt uses a format Studio cannot read.";
-      case REFUSED -> "Studio did not open this receipt.";
-      default -> "Studio couldn’t read this receipt.";
-    };
   }
 
   private void showFacts(String planId, ReceiptInspection.Receipt receipt) {
@@ -302,20 +297,15 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
 
   /// Selection metadata can name a receipt for retry. Only inspected data can name a command
   /// target.
-  private record ReceiptActions(String receiptId, String rollbackRefusal, String checkRefusal) {
-    static ReceiptActions of(ReceiptInspection.Receipt receipt) {
-      var checkRefusal = receipt.kind().equals("apply") ? null : CommandDefaults.NOT_CHECKABLE;
-      return new ReceiptActions(receipt.receiptId(), rollbackRefusal(receipt), checkRefusal);
-    }
-
-    private static String rollbackRefusal(ReceiptInspection.Receipt receipt) {
-      if (receipt.kind().equals("rollback")) return "A roll back cannot itself be rolled back.";
-      return switch (receipt.state()) {
-        case "done" ->
-            receipt.kind().equals("apply") ? null : "Only a completed Apply can be rolled back.";
-        case "rolled_back" -> "This Apply has been rolled back already.";
-        default -> "Only a completed Apply can be rolled back.";
-      };
+  private record ReceiptActions(
+      String receiptId, String version, String rollbackRefusal, String checkRefusal) {
+    static ReceiptActions of(ReceiptInspection.Result result) {
+      var receipt = result.receipt();
+      return new ReceiptActions(
+          receipt.receiptId(),
+          result.version(),
+          ReceiptEligibility.rollbackReason(receipt),
+          ReceiptEligibility.checkReason(receipt.kind()));
     }
   }
 

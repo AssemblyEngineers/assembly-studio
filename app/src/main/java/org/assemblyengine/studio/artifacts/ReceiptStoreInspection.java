@@ -14,7 +14,9 @@ import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /// Inspects recorded store relationships, not the index, server, or world.
 public final class ReceiptStoreInspection {
@@ -108,6 +110,26 @@ public final class ReceiptStoreInspection {
 
     public List<Receipt> reconciliation() {
       return receipts.stream().filter(Receipt::needsReconciliation).toList();
+    }
+
+    public List<Receipt> completedApplies() {
+      return receipts.stream()
+          .filter(receipt -> receipt.kind().equals("apply") && receipt.state().equals("done"))
+          .toList();
+    }
+
+    /// A prepared rollback already claims its Apply. The final review also checks the operation's
+    /// scope, pending work and ownership index.
+    public Set<String> rollbackCandidates() {
+      var claimed =
+          receipts.stream()
+              .filter(receipt -> receipt.rollsBack() != null && !receipt.state().equals("failed"))
+              .map(Receipt::rollsBack)
+              .collect(Collectors.toSet());
+      return completedApplies().stream()
+          .map(Receipt::id)
+          .filter(id -> !claimed.contains(id))
+          .collect(Collectors.toUnmodifiableSet());
     }
 
     /// Recorded candidates may change during Engine reconciliation and subsequent stages.

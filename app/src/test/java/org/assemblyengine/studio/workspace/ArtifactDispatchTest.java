@@ -1,0 +1,329 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.assemblyengine.studio.WorkspaceTestSupport.awaitLoaded;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.security.MessageDigest;
+import java.util.ArrayDeque;
+import java.util.HexFormat;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import javax.swing.JButton;
+import javax.swing.JComboBox;
+import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ArtifactDispatchTest {
+  private static final String BOX = "p-49bcd844612d72ac";
+  private static final String STAGED = "p-e97e74ba688be2ce";
+  private static final String APPLY = "r-000000000001";
+  private static final String ROLLBACK = "r-000000000002";
+  @TempDir Path directory;
+
+  @Test
+  void compareRefusesApplyAndRenderForAnUnopenedEmptyDestination() throws Exception {
+    var site = createSite();
+    var empty = savePlans(site);
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      awaitState(() -> view.planPane().readWhole(BOX), "the newest plan in the Plan pane");
+      var comparison =
+          onEdt(() -> {
+            assertFalse(view.planPane().readWhole(empty));
+            view.run("plan.compare");
+            return view.activeComparison();
+          });
+      selectComparison(comparison, BOX, empty);
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotEquals(empty, view.selectedPlanId());
+        assertFalse(view.planPane().readWhole(empty));
+        assertAll(
+            () ->
+                assertEquals(
+                    PlanEvidence.NO_CELLS, view.unavailableReason(PlanComparisonBrowser.APPLY)),
+            () ->
+                assertEquals(
+                    "This plan has no cells to render.",
+                    view.unavailableReason(PlanComparisonBrowser.RENDER)));
+        view.run(PlanComparisonBrowser.APPLY);
+        assertEquals(PlanEvidence.NO_CELLS, view.statusBar().message());
+        view.run(PlanComparisonBrowser.RENDER);
+        assertEquals("This plan has no cells to render.", view.statusBar().message());
+        view.selectStoredPlan(empty);
+      });
+      awaitState(() -> view.planPane().readWhole(empty), "the empty plan in the Plan pane");
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(
+            PlanEvidence.NO_CELLS,
+            named(view.planPane(), "applyPlan", JButton.class).getToolTipText());
+        assertEquals(
+            "This plan has no cells to render.",
+            named(view.planPane(), "renderPlan", JButton.class).getToolTipText());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void compareDispatchKeepsTheDestinationAndRefusesASameIdReplacement() throws Exception {
+    var site = createSite();
+    savePlans(site);
+    var staged = site.resolve(".ae/plans").resolve(STAGED);
+    copyTree(planFixture("staged", STAGED), staged);
+    var manifest = staged.resolve("manifest.json");
+    Files.setLastModifiedTime(manifest, FileTime.fromMillis(2));
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      awaitState(() -> view.planPane().readWhole(BOX), "the newest plan in the Plan pane");
+      var opens = new LinkedBlockingQueue<CommandDefaults>();
+      var comparison =
+          onEdt(() -> {
+            view.configureLocalCommand((form, choices) -> {
+              assertEquals(CommandForm.RENDER, form);
+              opens.add(choices);
+            });
+            view.run("plan.compare");
+            return view.activeComparison();
+          });
+      selectComparison(comparison, BOX, STAGED);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(BOX, view.selectedPlanId());
+        assertFalse(view.planPane().readWhole(STAGED));
+        assertNull(view.unavailableReason(PlanComparisonBrowser.APPLY));
+        assertNull(view.unavailableReason(PlanComparisonBrowser.RENDER));
+        view.run(PlanComparisonBrowser.RENDER);
+      });
+      var opened = opens.poll(5, TimeUnit.SECONDS);
+      assertNotNull(opened);
+      assertEquals(site, opened.site());
+      assertEquals(STAGED, opened.plan());
+
+      replaceSnapshot(manifest);
+      SwingUtilities.invokeAndWait(() -> view.run(PlanComparisonBrowser.RENDER));
+      awaitState(
+          () -> view.statusBar().message().startsWith("This plan changed."),
+          "a recompiled destination refusal");
+      assertTrue(opens.isEmpty());
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void checkRefusesAReadableRollbackBesideAMalformedReceipt() throws Exception {
+    var site = createSite();
+    copyTree(
+        Path.of("src/test/resources/contracts/receipt-store/rolled-back/receipts"),
+        site.resolve("receipts"));
+    var bad = Files.createDirectory(site.resolve("receipts/r-000000000003"));
+    Files.writeString(bad.resolve("receipt.json"), "invalid");
+    assertEquals(
+        ReceiptStoreInspection.Status.MALFORMED, ReceiptStoreInspection.inspect(site).status());
+    assertEquals("rollback", ReceiptInspection.inspect(site, ROLLBACK).receipt().kind());
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      var opened = new CompletableFuture<String>();
+      SwingUtilities.invokeAndWait(() -> {
+        view.configureLocalCommand((form, choices) -> {
+          opened.complete(form + " " + choices.receipt());
+        });
+        view.openReceipt(ROLLBACK);
+      });
+      var check = onEdt(() -> named(view.planPane(), "receiptCheck", JButton.class));
+      awaitState(
+          () -> CommandDefaults.NOT_CHECKABLE.equals(check.getToolTipText()),
+          "the receipt summary's Check refusal");
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(check.isEnabled());
+        view.run("server.check");
+      });
+      awaitState(
+          () -> opened.isDone() || CommandDefaults.NOT_CHECKABLE.equals(view.statusBar().message()),
+          "the workspace's Check decision");
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(opened.isDone(), () -> "Opened " + opened.getNow(""));
+        assertEquals(check.getToolTipText(), view.statusBar().message());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void aReadableApplyCanBeCheckedWhenItsStoreCannotSupportRollback() throws Exception {
+    var site = createSite();
+    savePlans(site);
+    copyTree(
+        Path.of("src/test/resources/contracts/receipt-store/applied/receipts"),
+        site.resolve("receipts"));
+    var malformed = Files.createDirectory(site.resolve("receipts/r-000000000002"));
+    Files.writeString(malformed.resolve("receipt.json"), "invalid");
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      var check = new CompletableFuture<CommandDefaults>();
+      SwingUtilities.invokeAndWait(() -> {
+        view.configureLocalCommand((form, choices) -> {
+          assertEquals(CommandForm.CHECK, form);
+          check.complete(choices);
+        });
+        view.openReceipt(APPLY);
+        view.run("server.check");
+      });
+      var choices = check.get(5, TimeUnit.SECONDS);
+      assertEquals(APPLY, choices.receipt());
+      assertFalse(choices.plans().isEmpty());
+      assertTrue(choices.views().isEmpty());
+      assertTrue(choices.renders().isEmpty());
+      SwingUtilities.invokeAndWait(() -> view.run("server.rollback"));
+      awaitState(
+          () -> view.statusBar().message().startsWith("This receipt cannot be rolled back."),
+          "the receipt store's rollback refusal");
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private Path createSite() throws Exception {
+    var site = Files.createDirectory(directory.resolve("site"));
+    Files.writeString(site.resolve("site.ae"), "site = {}\n");
+    return site.toRealPath();
+  }
+
+  private WorkspaceView workspace(Path root) throws Exception {
+    var site = DemoSite.openLocal(root);
+    return onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var runs = new MutationRuns();
+      return new WorkspaceView(
+          site,
+          path -> {},
+          theme -> {},
+          null,
+          null,
+          runs,
+          new LocalCommandRuns(runs.ownership()),
+          new SessionOperations(),
+          LanguageStartup::forWorkspace,
+          WorkspaceEngine.fixed(new Engine(directory.resolve("ae"))));
+    });
+  }
+
+  private static void selectComparison(PlanComparisonBrowser browser, String from, String to)
+      throws Exception {
+    assertNotNull(browser);
+    var left = onEdt(() -> named(browser, "planComparisonA", JComboBox.class));
+    var right = onEdt(() -> named(browser, "planComparisonB", JComboBox.class));
+    var details = onEdt(() -> named(browser, "planComparisonDetails", JTextArea.class));
+    awaitState(left::isEnabled, "the saved plans");
+    SwingUtilities.invokeAndWait(() -> {
+      left.setSelectedItem(from);
+      right.setSelectedItem(to);
+    });
+    awaitState(() -> details.getText().contains("Cells by kind"), "the compared plan cells");
+  }
+
+  private static String savePlans(Path site) throws Exception {
+    var fixture = planFixture("one-box", BOX);
+    var plans = Files.createDirectories(site.resolve(".ae/plans"));
+    var box = plans.resolve(BOX);
+    copyTree(fixture, box);
+    var manifest = new TreeMap<>(Json.object(Json.read(box.resolve("manifest.json"))));
+    var info = manifest.remove("info");
+    manifest.remove("plan_id");
+    var order = "{\"units\":[]}";
+    manifest.put("roles", Map.of());
+    manifest.put(
+        "files",
+        new TreeMap<>(
+            Map.of(
+                "order.json",
+                "sha256:" + sha256(order),
+                "registry.json",
+                Json.object(manifest.get("files")).get("registry.json"))));
+    var empty = "p-" + sha256(Json.encode(manifest)).substring(0, 16);
+    manifest.put("plan_id", empty);
+    manifest.put("info", info);
+    var path = Files.createDirectory(plans.resolve(empty));
+    Files.copy(box.resolve("registry.json"), path.resolve("registry.json"));
+    Files.writeString(path.resolve("order.json"), order);
+    var saved = Files.writeString(path.resolve("manifest.json"), Json.encode(manifest));
+    Files.setLastModifiedTime(saved, FileTime.fromMillis(1));
+    var inspected = PlanInspection.inspect(site, empty);
+    assertEquals(PlanInspection.Status.UNVERIFIED, inspected.status(), inspected.reason());
+    assertTrue(inspected.cells().cells().isEmpty());
+    return empty;
+  }
+
+  private static Path planFixture(String name, String id) {
+    return Path.of("src/test/resources/contracts/plan-directory", name, ".ae/plans", id);
+  }
+
+  private static void replaceSnapshot(Path manifest) throws Exception {
+    var changed = new TreeMap<>(Json.object(Json.read(manifest)));
+    var info = Json.object(changed.get("info"));
+    info.put("snapshot", "sha256:" + "f".repeat(64));
+    Files.writeString(manifest, Json.encode(changed));
+  }
+
+  private static String sha256(String text) throws Exception {
+    return HexFormat.of()
+        .formatHex(
+            MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+  }
+
+  private static void copyTree(Path source, Path target) throws Exception {
+    try (var paths = Files.walk(source)) {
+      for (var file : paths.toList()) {
+        var destination = target.resolve(source.relativize(file));
+        if (Files.isDirectory(file)) Files.createDirectories(destination);
+        else Files.copy(file, destination);
+      }
+    }
+  }
+
+  private static <T extends Component> T named(Container root, String name, Class<T> type) {
+    var pending = new ArrayDeque<Component>();
+    pending.add(root);
+    while (!pending.isEmpty()) {
+      var next = pending.removeFirst();
+      if (name.equals(next.getName())) return type.cast(next);
+      if (next instanceof Container container) {
+        for (var child : container.getComponents()) pending.addLast(child);
+      }
+    }
+    throw new AssertionError("Missing component " + name);
+  }
+}

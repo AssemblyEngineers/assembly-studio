@@ -52,9 +52,8 @@ record PlanEvidence(
       "This plan has no cells because the design has no elements yet. Add a design file or the"
           + " example, then plan again.";
 
-  /// What the summary says of a plan a finished Apply holds, where Apply is off. Applying it again
-  /// is not refused up front: the server would fail the transaction, since its cells no longer hold
-  /// what the plan expects, and leave a failed receipt.
+  /// A finished Apply takes precedence over cell counts, which still describe the changes the plan
+  /// originally requested.
   static String applied(String receipt) {
     return "Apply "
         + CommandDefaults.shortId(receipt)
@@ -72,7 +71,7 @@ record PlanEvidence(
     var manifest = result.manifest();
     if (manifest == null) {
       return new PlanEvidence(
-          planReadProblem(result), result.readFailed(), false, CellState.UNKNOWN, false, false, "");
+          readReason(result), result.readFailed(), false, CellState.UNKNOWN, false, false, "");
     }
 
     var counts = CellCounts.of(result.cells());
@@ -129,7 +128,7 @@ record PlanEvidence(
     };
   }
 
-  private static String planReadProblem(PlanInspection.Result result) {
+  static String readReason(PlanInspection.Result result) {
     if (result.usesOlderFormat()) return "This plan uses an older format. Create a new plan.";
     return switch (result.status()) {
       case ABSENT -> "The plan file is missing.";

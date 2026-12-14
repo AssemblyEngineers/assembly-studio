@@ -55,6 +55,14 @@ class CommandFormTest {
   }
 
   @Test
+  void anExplicitReceiptCannotBeSelectedInAnotherSite() {
+    var available = CommandDefaultsTest.defaults(site, Map.of());
+    var target = new CommandTarget(site.resolve("other"), APPLY, null);
+    var read = CommandForm.CHECK.readTarget(target, available);
+    assertEquals("This receipt belongs to another site.", read.refusal());
+  }
+
+  @Test
   void aMissingSnapshotOrBlockListStopsAutomaticPlanReuse() throws java.io.IOException {
     var settings = new PlanGenerationPanel.Settings("snapshot", "registry", "100");
     assertFalse(settings.matches(CommandDefaults.load(site, null, null, null, null, null)));
