@@ -1,7 +1,6 @@
 package org.assemblyengine.studio.tools;
 
 import java.util.Optional;
-import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.ToolClient;
@@ -26,11 +25,8 @@ public record DrawingShape(String word, boolean closed) {
         members.members().stream()
             .filter(member -> member.name().equals(name) && member.type() == MemberType.CHOICE)
             .findFirst();
-    if (choice.isEmpty()) return Optional.empty();
-    var facts = members.presentation().get(name);
-    var value = choice.orElseThrow().written().map(Member.Written::value);
-    if (facts != null) value = value.or(facts::defaultValue);
-    return value
+    return choice
+        .flatMap(members::effective)
         .filter(MemberValue.TextValue.class::isInstance)
         .map(MemberValue.TextValue.class::cast);
   }

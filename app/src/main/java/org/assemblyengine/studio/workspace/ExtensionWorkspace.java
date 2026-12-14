@@ -25,6 +25,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.JobClient;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
@@ -128,11 +129,7 @@ final class ExtensionWorkspace implements AutoCloseable {
               owner::appliedReceipt,
               owner::openExtensionReceipt,
               ExtensionWorkspace.this::pickElement,
-              tool -> shapeToolUnavailable(tool, selected, language),
-              tool -> {
-                if (shapeToolUnavailable(tool, selected, language).isEmpty())
-                  owner.startShapeTool(tool.member());
-              },
+              shapeServices(owner, componentId, selected, language),
               () -> closeServices(componentId, job, edit));
       return new ModuleContext(site, selected, camera, services, ExtensionWorkspace.this::report);
     }
@@ -192,6 +189,17 @@ final class ExtensionWorkspace implements AutoCloseable {
       jobs.remove(componentId);
       owner.refreshExtensionAvailability();
     }
+  }
+
+  static ModuleContext.ShapeServices shapeServices(
+      WorkspaceView owner,
+      String component,
+      Workspace.Selection selected,
+      LanguageServer language) {
+    return new ModuleContext.ShapeServices(
+        tool -> shapeToolUnavailable(tool, selected, language),
+        tool -> owner.startShapeTool(tool.member()),
+        address -> owner.elementInspector().levelSettings(component, address.element()));
   }
 
   static Optional<String> shapeToolUnavailable(
@@ -585,13 +593,25 @@ final class ExtensionWorkspace implements AutoCloseable {
   }
 
   /// A range reader bound to one address, or null if its extension contributes no ranges.
-  org.assemblyengine.studio.tools.ToolSession.LevelReach levelReach(
-      String component, org.assemblyengine.studio.api.Jobs.Subject address) {
+  ToolSession.LevelReach levelReach(String component, Jobs.Subject address) {
     for (var module : session.loadedModules()) {
       if (module.name().equals(component) && module.context().hasLevelRanges())
-        return footprint -> module.context().levelRange(address, footprint);
+        return new LevelPicker(module.context(), address);
     }
     return null;
+  }
+
+  private record LevelPicker(ModuleContext context, Jobs.Subject address)
+      implements ToolSession.LevelReach {
+    @Override
+    public Optional<Contributions.ReachableLevels> of(Optional<Contributions.Footprint> footprint) {
+      return context.levelRange(address, footprint);
+    }
+
+    @Override
+    public void cancel(Optional<Contributions.Footprint> footprint) {
+      context.cancelLevelRange(address, footprint);
+    }
   }
 
   List<ExtensionJobs.ReportedStop> stopsFor(String element) {

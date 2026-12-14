@@ -43,8 +43,6 @@ public final class ToolSession implements AutoCloseable {
 
   private static final long BOX_ABOVE_GROUND = 8;
 
-  private static final long LEVEL_CHECK_NANOS = 2_000_000_000L;
-
   public record Notice(String text, String details, String actionId) {}
 
   public interface Host {
@@ -109,9 +107,7 @@ public final class ToolSession implements AutoCloseable {
   private boolean generationsReported;
   private final List<Runnable> subscriptions;
   private final Timer moves;
-  private final Timer levelCheck;
-  private long levelCheckDeadline;
-  private boolean levelCheckExpired;
+  private final LevelRangeCheck levelCheck = new LevelRangeCheck(this::levelChecked);
   private Point pendingLevelPick;
   private final Map<Key, Point> queued = new LinkedHashMap<>();
   // A preview carries no sequence. Keep the latest local intent until its exact acknowledgement.
@@ -163,6 +159,8 @@ public final class ToolSession implements AutoCloseable {
   @FunctionalInterface
   public interface LevelReach {
     Optional<Contributions.ReachableLevels> of(Optional<Contributions.Footprint> footprint);
+
+    default void cancel(Optional<Contributions.Footprint> footprint) {}
   }
 
   public record FootprintLevel(
@@ -291,48 +289,34 @@ public final class ToolSession implements AutoCloseable {
 
   /// What the extension found for the level being picked now, if it says.
   public Optional<Contributions.ReachableLevels> levelRange() {
-    if (hostDraft == null) return Optional.empty();
-    if (hostDraft.pickLevel() && hostDraft.reach() != null)
-      return hostDraft.reach().of(Optional.empty());
-    var level = footprintLevel();
-    if (level == null || level.reach() == null || drawing.size() < 2) return Optional.empty();
+    return levelCheck.range();
+  }
+
+  private void checkFootprintLevel() {
+    if (!footprintLevelStep()) return;
     var first = drawing.getFirst();
     var last = drawing.getLast();
-    return level
-        .reach()
-        .of(
-            Optional.of(
-                new Contributions.Footprint(
-                    Math.min(first.x(), last.x()),
-                    Math.min(first.z(), last.z()),
-                    Math.max(first.x(), last.x()),
-                    Math.max(first.z(), last.z()))));
+    var corners =
+        new Contributions.Footprint(
+            Math.min(first.x(), last.x()), Math.min(first.z(), last.z()),
+            Math.max(first.x(), last.x()), Math.max(first.z(), last.z()));
+    levelCheck.begin(footprintLevel().reach(), Optional.of(corners));
   }
 
   boolean checkingLevelRange() {
-    return levelCheck.isRunning();
+    return levelCheck.checking();
   }
 
   /// Whether this pick is saving without an answer from its registered range provider.
   public boolean levelPickCheckTimedOut() {
-    return levelCheckExpired;
+    return levelCheck.timedOut();
   }
 
-  private void startLevelCheck() {
-    levelCheckDeadline = System.nanoTime() + LEVEL_CHECK_NANOS;
-    levelCheck.start();
-  }
-
-  private void checkLevelRange() {
-    if (!checkingLevelRange()) return;
-    var range = levelRange().orElse(null);
-    if (range == null && System.nanoTime() - levelCheckDeadline < 0) return;
-    levelCheck.stop();
-    levelCheckExpired = range == null;
+  private void levelChecked(Optional<Contributions.ReachableLevels> answer) {
     var point = pendingLevelPick;
     pendingLevelPick = null;
     if (point == null) changed();
-    else submitLevelPick(point, range);
+    else submitLevelPick(point, answer.orElse(null));
   }
 
   /// "Reachable levels: -61 to -59" or "No level is reachable here: …", or null when the extension
@@ -516,7 +500,7 @@ public final class ToolSession implements AutoCloseable {
     phase = Phase.ACTIVE;
     drawingError = null;
     notice = null;
-    if (draft.pickLevel() && draft.reach() != null && levelRange().isEmpty()) startLevelCheck();
+    if (draft.pickLevel()) levelCheck.begin(draft.reach(), Optional.empty());
     changed();
   }
 
@@ -723,17 +707,14 @@ public final class ToolSession implements AutoCloseable {
 
   private void pickDraftLevel(Point point) {
     if (pendingLevelPick != null) return;
-    var range = levelRange().orElse(null);
-    if (range == null && hostDraft.reach() != null && !levelCheckExpired) {
+    var range = levelRange();
+    if (levelCheck.shouldWait(range)) {
       pendingLevelPick = point;
       drawingError = null;
-      if (!checkingLevelRange()) startLevelCheck();
       changed();
       return;
     }
-    levelCheck.stop();
-    if (range != null) levelCheckExpired = false;
-    submitLevelPick(point, range);
+    submitLevelPick(point, range.orElse(null));
   }
 
   public void setHeight(long y, boolean fixed) {
@@ -835,6 +816,7 @@ public final class ToolSession implements AutoCloseable {
       drawing.add(last);
       if (footprintLevelStep() && footprintLevel().initial() == null)
         footprintGround = sampleFootprintGround();
+      checkFootprintLevel();
       drawingError = null;
       changed();
     } else addCell(last);
@@ -884,6 +866,7 @@ public final class ToolSession implements AutoCloseable {
       pickedLevel = null;
       levelPick = null;
       if (footprintLevel().initial() == null) footprintGround = sampleFootprintGround();
+      checkFootprintLevel();
     }
     changed();
     return true;
@@ -903,6 +886,7 @@ public final class ToolSession implements AutoCloseable {
     pickedLevel = null;
     levelPick = null;
     footprintGround = null;
+    levelCheck.clear();
     drawing.removeLast();
     say("Last point removed.");
   }
@@ -1040,7 +1024,6 @@ public final class ToolSession implements AutoCloseable {
     jobs = new JobClient(pinned(jobGeneration));
     moves = new Timer(16, event -> flushMoves());
     moves.setRepeats(false);
-    levelCheck = new Timer(80, event -> checkLevelRange());
     // Each notification comes with the connection it was read from. Ids are per connection, so
     // one from another connection than the tool's or job's is not about them.
     subscriptions =
@@ -1167,12 +1150,7 @@ public final class ToolSession implements AutoCloseable {
             case APPLYING -> "Saving the edit to the design file.";
             default -> null;
           };
-      case "commit" ->
-          placement() != null && drawing.size() < placement().min()
-              ? "Place at least " + placement().min() + " points first."
-              : footprintLevelStep() && levelValue() == null
-                  ? "No ground is loaded at the centre of this footprint."
-                  : unavailableReason("move");
+      case "commit" -> commitUnavailable();
       case "move", "insert", "remove", "pick", "range", "place" ->
           phase == Phase.ACTIVE
               ? null
@@ -1181,6 +1159,17 @@ public final class ToolSession implements AutoCloseable {
                   : "Wait for the tool operation to finish.";
       default -> throw new IllegalArgumentException("Unknown tool operation: " + operation);
     };
+  }
+
+  private String commitUnavailable() {
+    if (footprintLevelStep() && checkingLevelRange()) return "Wait for the level check to finish.";
+    if (placement() != null && drawing.size() < placement().min()) {
+      return "Place at least " + placement().min() + " points first.";
+    }
+    if (footprintLevelStep() && levelValue() == null) {
+      return "No ground is loaded at the centre of this footprint.";
+    }
+    return unavailableReason("move");
   }
 
   public void begin(ToolClient.ToolInfo info, Target target) {
@@ -1923,8 +1912,7 @@ public final class ToolSession implements AutoCloseable {
   private void endTool() {
     ownership++;
     moves.stop();
-    levelCheck.stop();
-    levelCheckExpired = false;
+    levelCheck.clear();
     pendingLevelPick = null;
     queued.clear();
     desired.clear();

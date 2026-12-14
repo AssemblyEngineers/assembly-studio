@@ -405,6 +405,18 @@ public final class ModuleContext implements StudioContext {
         }
       };
 
+  /// The drawing operations and retained inputs for this module's tools.
+  public record ShapeServices(
+      Function<Contributions.ShapeTool, Optional<String>> unavailable,
+      Consumer<Contributions.ShapeTool> start,
+      Function<Jobs.Subject, Optional<Contributions.LevelSettings>> settings) {
+    public ShapeServices {
+      Objects.requireNonNull(unavailable);
+      Objects.requireNonNull(start);
+      Objects.requireNonNull(settings);
+    }
+  }
+
   /// Application services owned by this context, never shared between module identities.
   public record Services(
       String componentId,
@@ -417,8 +429,7 @@ public final class ModuleContext implements StudioContext {
       BiFunction<Path, String, SiteFiles.AppliedReceipt> appliedReceipt,
       Predicate<String> openReceipt,
       Function<Controls.PickRequest, Registration> elementPicker,
-      Function<Contributions.ShapeTool, Optional<String>> shapeToolAvailability,
-      Consumer<Contributions.ShapeTool> startShapeDrawing,
+      ShapeServices shapes,
       Registration owner) {
     public Services {
       Objects.requireNonNull(componentId);
@@ -431,8 +442,7 @@ public final class ModuleContext implements StudioContext {
       Objects.requireNonNull(appliedReceipt);
       Objects.requireNonNull(openReceipt);
       Objects.requireNonNull(elementPicker);
-      Objects.requireNonNull(shapeToolAvailability);
-      Objects.requireNonNull(startShapeDrawing);
+      Objects.requireNonNull(shapes);
       Objects.requireNonNull(owner);
     }
   }
@@ -539,18 +549,18 @@ public final class ModuleContext implements StudioContext {
                 ExtensionCalls.call(
                     componentId,
                     "shape tool availability",
-                    () -> services.shapeToolAvailability().apply(tool),
+                    () -> services.shapes().unavailable().apply(tool),
                     () -> Optional.of("Studio couldn’t tell if this tool is available.")),
             () -> {
               requireActiveEdt();
-              if (shapeToolUnavailable(tool).isEmpty()) services.startShapeDrawing().accept(tool);
+              if (shapeToolUnavailable(tool).isEmpty()) services.shapes().start().accept(tool);
             });
     return action(declaration);
   }
 
   private Optional<String> shapeToolUnavailable(Contributions.ShapeTool tool) {
     requireActiveEdt();
-    return Objects.requireNonNull(services.shapeToolAvailability().apply(tool));
+    return Objects.requireNonNull(services.shapes().unavailable().apply(tool));
   }
 
   @Override
@@ -666,11 +676,26 @@ public final class ModuleContext implements StudioContext {
     var source = levelRanges;
     if (source == null) return Optional.empty();
     try {
-      var range = source.levelRange(address, footprint);
+      var settings = services.shapes().settings().apply(address);
+      var range =
+          settings.isPresent()
+              ? source.levelRange(address, footprint, settings.orElseThrow())
+              : source.levelRange(address, footprint);
       return range == null ? Optional.empty() : range;
     } catch (RuntimeException | LinkageError failure) {
       report(failure);
       return Optional.empty();
+    }
+  }
+
+  public void cancelLevelRange(Jobs.Subject address, Optional<Contributions.Footprint> footprint) {
+    requireEdt();
+    var source = levelRanges;
+    if (source == null) return;
+    try {
+      source.cancelLevelRange(address, footprint);
+    } catch (RuntimeException | LinkageError failure) {
+      report(failure);
     }
   }
 

@@ -24,9 +24,12 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.MemberType;
+import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.ServeError;
@@ -329,6 +332,59 @@ class ToolSessionTest {
       assertNull(session.drawingError());
       session.commit();
       assertEquals(1, kept.size());
+    });
+  }
+
+  @Test
+  void resizingGoingBackAndClosingCancelOnlyTheFootprintBeingChecked() throws Exception {
+    var cancelled = new ArrayList<Contributions.Footprint>();
+    ToolSession.LevelReach waiting =
+        new ToolSession.LevelReach() {
+          @Override
+          public Optional<Contributions.ReachableLevels> of(
+              Optional<Contributions.Footprint> corners) {
+            return Optional.empty();
+          }
+
+          @Override
+          public void cancel(Optional<Contributions.Footprint> corners) {
+            cancelled.add(corners.orElseThrow());
+          }
+        };
+    edt(() -> {
+      var level =
+          new ToolSession.FootprintLevel(
+              "Pad level", MemberType.INTEGER, new MemberValue.IntegerValue(5), waiting);
+      session.beginDrawing(
+          new ToolSession.HostDraft(
+              "Add pad",
+              "",
+              false,
+              new ToolClient.Box(),
+              List.of(),
+              (points, value, done) -> {
+                throw new AssertionError("Level is still being checked");
+              },
+              null,
+              "Add pad",
+              new ToolSession.Footprint(level, null),
+              null));
+      session.addCell(new Point(1, 5, 2));
+      session.oppositeCorner(new Point(3, 5, 4));
+      assertTrue(session.checkingLevelRange());
+      assertEquals("Wait for the level check to finish.", session.unavailableReason("commit"));
+      assertTrue(session.setBoxDimensions(4, 5));
+      session.removeCell();
+      assertFalse(session.checkingLevelRange());
+      session.oppositeCorner(new Point(9, 5, 9));
+      session.cancel();
+      assertFalse(session.checkingLevelRange());
+      assertEquals(
+          List.of(
+              new Contributions.Footprint(1, 2, 3, 4),
+              new Contributions.Footprint(1, 2, 4, 6),
+              new Contributions.Footprint(1, 2, 9, 9)),
+          cancelled);
     });
   }
 

@@ -858,13 +858,11 @@ public final class DrawingPrompt extends StudioPanel {
         side
             ? sidePickInstruction(level)
             : "Click ground to set the " + level + ", or switch to Side for an exact height";
+    String range = session.checkingLevelRange() ? CHECKING_LEVELS : session.levelRangeText();
     compactCopy(
         step(3, 3, "Pick " + level),
         name(session) + (defaultLevel ? " · default " + session.footprintLevelText() : ""),
-        join(
-            session.levelRangeText() == null ? "" : session.levelRangeText(),
-            directions,
-            measurementHints()),
+        join(range == null ? "" : range, directions, measurementHints()),
         failure);
     if (session.needsFootprintLevelPick()) showInstruction(directions);
   }

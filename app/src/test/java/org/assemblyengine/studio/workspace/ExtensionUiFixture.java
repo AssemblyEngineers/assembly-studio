@@ -130,14 +130,8 @@ final class ExtensionUiFixture {
                                 .filter(request.accepts())
                                 .ifPresentOrElse(request.picked(), request.cancelled()),
                         request.cancelled()),
-            tool ->
-                ExtensionWorkspace.shapeToolUnavailable(
-                    tool, navigation.selection(), open.site().lsp()),
-            tool -> {
-              if (ExtensionWorkspace.shapeToolUnavailable(
-                      tool, navigation.selection(), open.site().lsp())
-                  .isEmpty()) owner.startShapeTool(tool.member());
-            },
+            ExtensionWorkspace.shapeServices(
+                owner, componentId, navigation.selection(), open.site().lsp()),
             () -> {
               try {
                 edits.close();

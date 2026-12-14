@@ -24,6 +24,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Queue;
 import java.util.concurrent.AbstractExecutorService;
@@ -215,6 +216,64 @@ class ModuleContextTest {
         assertEquals(List.of(tool), services.shapeDrawings);
         registration.close();
         assertTrue(context.actions().isEmpty());
+      } finally {
+        context.close();
+      }
+      return null;
+    });
+  }
+
+  @Test
+  void pickersReceiveOnlyBoundSettingsAndStopReceivingCancellationsOnUnload() throws Exception {
+    var services = new TestModuleServices();
+    var settings = new Contributions.LevelSettings(Map.of("slope", "1/4"), Map.of());
+    var address =
+        new Jobs.Subject("grade", "pads", java.util.OptionalInt.of(0), Optional.of("level"));
+    var corners = Optional.of(new Contributions.Footprint(-4, 5, 8, 9));
+    var calls = new ArrayList<String>();
+    edt(() -> {
+      var host = new Host();
+      var context =
+          new ModuleContext(root, host.selection, host.camera, services.bindings(), ignored -> {});
+      try {
+        var handle =
+            context.levelRanges(
+                new Contributions.LevelRanges() {
+                  @Override
+                  public Optional<Contributions.ReachableLevels> levelRange(
+                      Jobs.Subject asked, Optional<Contributions.Footprint> footprint) {
+                    calls.add("unbound");
+                    return Optional.empty();
+                  }
+
+                  @Override
+                  public Optional<Contributions.ReachableLevels> levelRange(
+                      Jobs.Subject asked,
+                      Optional<Contributions.Footprint> footprint,
+                      Contributions.LevelSettings supplied) {
+                    assertEquals(address, asked);
+                    assertEquals(corners, footprint);
+                    assertSame(settings, supplied);
+                    calls.add("bound");
+                    return Optional.of(new Contributions.LevelRange(2, 4));
+                  }
+
+                  @Override
+                  public void cancelLevelRange(
+                      Jobs.Subject asked, Optional<Contributions.Footprint> footprint) {
+                    assertEquals(address, asked);
+                    assertEquals(corners, footprint);
+                    calls.add("cancel");
+                  }
+                });
+        assertTrue(context.levelRange(address, corners).isEmpty());
+        services.levelSettings = Optional.of(settings);
+        assertEquals(
+            Optional.of(new Contributions.LevelRange(2, 4)), context.levelRange(address, corners));
+        context.cancelLevelRange(address, corners);
+        handle.close();
+        context.cancelLevelRange(address, corners);
+        assertEquals(List.of("unbound", "bound", "cancel"), calls);
       } finally {
         context.close();
       }

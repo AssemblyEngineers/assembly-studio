@@ -38,6 +38,7 @@ import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.api.Contributions.LevelSettings;
 import org.assemblyengine.studio.api.Contributions.Picture;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -179,6 +180,7 @@ final class ElementInspector extends ToolWindow {
       Ui.row(StudioTheme.px("space-6"), setupSaving, cancelSetupSave);
   private final JPanel siteEditNotice = new StudioPanel(new BorderLayout());
   private final Map<JPanel, Recovery> recoveries = new java.util.HashMap<>();
+  private final LevelSettingsBinding levels = new LevelSettingsBinding();
   private WorkspaceClient.Settings currentSettings;
   private EditSource settingsSource;
   private ReadState settingsRequested;
@@ -563,6 +565,20 @@ final class ElementInspector extends ToolWindow {
   void setSiteBounds(Span bounds) {
     siteBounds = bounds;
     if (elementForm != null) elementForm.setSiteBounds(bounds);
+  }
+
+  Optional<LevelSettings> levelSettings(String component, String element) {
+    if (members == null
+        || currentSettings == null
+        || lsp.checkingDesign()
+        || !editable(memberSource)
+        || !editable(settingsSource)) return Optional.empty();
+    var source = members.members().retained();
+    if (!source.versions().equals(lsp.fileVersions())
+        || lsp.elementsSnapshot().filter(source.snapshot()::equals).isEmpty()) {
+      return Optional.empty();
+    }
+    return levels.resolve(component, element, members.members(), currentSettings);
   }
 
   MemberSelection currentMembers() {
@@ -1125,6 +1141,7 @@ final class ElementInspector extends ToolWindow {
   private void clearMembers() {
     if (members == null) return;
     members = null;
+    levels.clear();
     memberSource = null;
     membersChanged.accept(null);
     addressChanged.run();
@@ -1512,6 +1529,7 @@ final class ElementInspector extends ToolWindow {
     siteForms.values().forEach(siteForm -> siteForm.form().dispose());
     siteForms.clear();
     currentSettings = null;
+    levels.clear();
     settingsSource = null;
   }
 

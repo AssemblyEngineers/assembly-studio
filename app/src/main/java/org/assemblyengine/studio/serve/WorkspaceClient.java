@@ -50,6 +50,14 @@ public final class WorkspaceClient {
       groups = List.copyOf(groups);
     }
 
+    /// The element overrides any inherited setting, which in turn overrides a declared default.
+    /// Inheritance depends on the retained site, so read it from this reply's presentation facts.
+    public Optional<MemberValue> effective(Member member) {
+      var written = member.written().map(Member.Written::value);
+      var facts = presentation.get(member.name());
+      return facts == null ? written : written.or(facts::inheritedValue).or(facts::defaultValue);
+    }
+
     static Members of(Object json) {
       var element = Wire.object(json, "element");
       var declarations = Declarations.of(json);

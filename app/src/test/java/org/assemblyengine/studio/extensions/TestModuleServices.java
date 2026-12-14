@@ -19,6 +19,7 @@ final class TestModuleServices implements Jobs, ProposedEdits, Registration {
   final List<String> checkpointStores = new ArrayList<>();
   final List<Controls.PickRequest> picks = new ArrayList<>();
   final List<Contributions.ShapeTool> shapeDrawings = new ArrayList<>();
+  Optional<Contributions.LevelSettings> levelSettings = Optional.empty();
   Optional<String> shapeToolUnavailable = Optional.empty();
   boolean closed;
 
@@ -45,8 +46,8 @@ final class TestModuleServices implements Jobs, ProposedEdits, Registration {
           picks.add(request);
           return () -> picks.remove(request);
         },
-        tool -> shapeToolUnavailable,
-        shapeDrawings::add,
+        new ModuleContext.ShapeServices(
+            tool -> shapeToolUnavailable, shapeDrawings::add, address -> levelSettings),
         this);
   }
 
