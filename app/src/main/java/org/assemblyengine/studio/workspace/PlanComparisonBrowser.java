@@ -370,14 +370,16 @@ final class PlanComparisonBrowser extends DialogScaffold {
     progress("Loading the two saved plans", this::compareSelected);
     run(
         () -> {
-          var first = backend.inspect(a);
+          var first = new PlanRead(a, backend.inspect(a));
           if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
-          var second = backend.inspect(b);
+          var second = new PlanRead(b, backend.inspect(b));
           String cells =
-              matches(a, first) && matches(b, second) ? backend.cells(a, b, first, second) : null;
+              first.matches() && second.matches()
+                  ? backend.cells(a, b, first.result(), second.result())
+                  : null;
           return new ReadPair(first, second, cells);
         },
-        pair -> publishComparison(a, b, pair),
+        this::publishComparison,
         error -> {
           readControl("Retry", this::compareSelected);
           show(
@@ -386,68 +388,99 @@ final class PlanComparisonBrowser extends DialogScaffold {
         });
   }
 
-  private void publishComparison(String a, String b, ReadPair pair) {
-    var first = pair.first();
-    var second = pair.second();
-    var description =
-        pair.cells() != null ? pair.cells() : PlanComparison.describe(a, first, b, second);
-    if (matches(a, first) && matches(b, second)) {
-      observation =
-          new CompletedComparison(
-              description,
-              "Design fingerprint\n  A: "
-                  + first.manifest().provenance().model()
-                  + "\n  B: "
-                  + second.manifest().provenance().model());
+  private void publishComparison(ReadPair pair) {
+    String description = pair.description();
+    if (pair.matches()) {
+      observation = new CompletedComparison(description, pair.fingerprints());
       readControl("Refresh", this::discover);
-      updateDestination(a.equals(b) ? null : b);
+      updateDestination(pair.second().id());
       show(description, observation.fingerprints());
       return;
     }
-    boolean changedId =
-        (first.manifest() != null && !matches(a, first))
-            || (second.manifest() != null && !matches(b, second));
-    boolean firstNeedsAnother = needsAnotherPlan(first);
-    boolean secondNeedsAnother = needsAnotherPlan(second);
-    boolean choose =
-        !changedId
-            && (firstNeedsAnother && (second.manifest() != null || left.getItemCount() > 3)
-                || secondNeedsAnother && (first.manifest() != null || right.getItemCount() > 3));
-    if (choose) recoveryPicker = firstNeedsAnother ? left : right;
-    boolean retry = changedId || first.readFailed() || second.readFailed();
-    readControl(
-        retry && !choose ? "Retry" : "Refresh",
-        changedId || choose || !retry ? this::discover : this::compareSelected);
+    offerRecovery(pair.recovery(left.getItemCount() > 3, right.getItemCount() > 3));
     updateNext();
-    show(
-        description + earlier(false),
-        withEarlierDetails(
-            "Plan A: "
-                + a
-                + "\n"
-                + readDetail(first)
-                + "\n\nPlan B: "
-                + b
-                + "\n"
-                + readDetail(second)));
+    show(description + earlier(false), withEarlierDetails(pair.diagnostics()));
   }
 
-  private static boolean needsAnotherPlan(PlanInspection.Result result) {
-    return result.manifest() == null && !result.readFailed();
+  private void offerRecovery(Recovery recovery) {
+    switch (recovery) {
+      case CHOOSE_A, CHOOSE_B -> {
+        recoveryPicker = recovery == Recovery.CHOOSE_A ? left : right;
+        readControl("Refresh", this::discover);
+      }
+      case RETRY_PAIR -> readControl("Retry", this::compareSelected);
+      case RETRY_DISCOVERY -> readControl("Retry", this::discover);
+      case REFRESH -> readControl("Refresh", this::discover);
+    }
   }
 
-  private static boolean matches(String id, PlanInspection.Result result) {
-    return result.manifest() != null && id.equals(result.manifest().planId());
+  private enum Recovery {
+    CHOOSE_A,
+    CHOOSE_B,
+    RETRY_PAIR,
+    RETRY_DISCOVERY,
+    REFRESH
   }
 
-  private static String readDetail(PlanInspection.Result result) {
-    return result.manifest() == null
-        ? result.reason()
-        : "Saved manifest plan ID: " + result.manifest().planId() + "\n" + result.reason();
+  private record PlanRead(String id, PlanInspection.Result result) {
+    boolean matches() {
+      return hasManifest() && id.equals(result.manifest().planId());
+    }
+
+    boolean changedId() {
+      return hasManifest() && !matches();
+    }
+
+    boolean hasManifest() {
+      return result.manifest() != null;
+    }
+
+    boolean needsReplacement() {
+      return !hasManifest() && !result.readFailed();
+    }
+
+    String detail() {
+      String manifestId =
+          hasManifest() ? "Saved manifest plan ID: " + result.manifest().planId() + "\n" : "";
+      return id + "\n" + manifestId + result.reason();
+    }
   }
 
-  private record ReadPair(
-      PlanInspection.Result first, PlanInspection.Result second, String cells) {}
+  /// An observation of the exact distinct IDs captured when the read began.
+  private record ReadPair(PlanRead first, PlanRead second, String cells) {
+    boolean matches() {
+      return first.matches() && second.matches();
+    }
+
+    String description() {
+      return cells != null
+          ? cells
+          : PlanComparison.describe(first.id(), first.result(), second.id(), second.result());
+    }
+
+    String fingerprints() {
+      return "Design fingerprint\n  A: "
+          + first.result().manifest().provenance().model()
+          + "\n  B: "
+          + second.result().manifest().provenance().model();
+    }
+
+    String diagnostics() {
+      return "Plan A: " + first.detail() + "\n\nPlan B: " + second.detail();
+    }
+
+    Recovery recovery(boolean alternativesForA, boolean alternativesForB) {
+      // A manifest with a different ID invalidates the listing used to select it.
+      if (first.changedId() || second.changedId()) return Recovery.RETRY_DISCOVERY;
+      boolean replaceA = first.needsReplacement();
+      boolean replaceB = second.needsReplacement();
+      if ((replaceA && (second.hasManifest() || alternativesForA))
+          || (replaceB && (first.hasManifest() || alternativesForB)))
+        return replaceA ? Recovery.CHOOSE_A : Recovery.CHOOSE_B;
+      if (first.result().readFailed() || second.result().readFailed()) return Recovery.RETRY_PAIR;
+      return Recovery.REFRESH;
+    }
+  }
 
   private record CompletedComparison(String text, String fingerprints) {}
 

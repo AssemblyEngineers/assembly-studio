@@ -179,25 +179,7 @@ final class Journey {
       var real = siteIdentity.real();
       if (!Files.getOwner(real, LinkOption.NOFOLLOW_LINKS).getName().equals(currentUser.get())
           || !safelyHeld(real, currentUser.get())) return false;
-      var file = real.resolve(SiteFile.NAME);
-      if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-          || !Files.readString(file).equals(siteText)) return false;
-      var stores = real.resolve(".ae");
-      try (var entries = Files.list(real)) {
-        if (!entries.allMatch(
-            entry ->
-                entry.equals(file)
-                    || (entry.equals(stores)
-                        && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS)))) return false;
-      }
-      if (Files.exists(stores, LinkOption.NOFOLLOW_LINKS)) {
-        try (var entries = Files.list(stores)) {
-          if (!entries.allMatch(
-              entry ->
-                  FETCH_STORES.contains(entry.getFileName().toString())
-                      && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS))) return false;
-        }
-      }
+      if (!hasOnlyWizardFiles(real)) return false;
       preferences
           .setSiteTrustObserved(real, true)
           .exceptionally(failure -> {
@@ -209,6 +191,26 @@ final class Journey {
       return true;
     } catch (IOException | RuntimeException unreadable) {
       return false;
+    }
+  }
+
+  private boolean hasOnlyWizardFiles(Path real) throws IOException {
+    var file = real.resolve(SiteFile.NAME);
+    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+        || !Files.readString(file).equals(siteText)) return false;
+    var stores = real.resolve(".ae");
+    try (var entries = Files.list(real)) {
+      if (!entries.allMatch(
+          entry ->
+              entry.equals(file)
+                  || (entry.equals(stores) && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS))))
+        return false;
+    }
+    if (!Files.exists(stores, LinkOption.NOFOLLOW_LINKS)) return true;
+    try (var entries = Files.list(stores)) {
+      return entries.allMatch(entry ->
+          FETCH_STORES.contains(entry.getFileName().toString())
+              && Files.isDirectory(entry, LinkOption.NOFOLLOW_LINKS));
     }
   }
 

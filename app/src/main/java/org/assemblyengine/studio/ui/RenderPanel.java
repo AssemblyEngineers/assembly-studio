@@ -3,6 +3,7 @@ package org.assemblyengine.studio.ui;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.Graphics;
+import java.awt.GridLayout;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
@@ -47,7 +48,6 @@ public final class RenderPanel extends StudioPanel {
   private final ImageView image;
   private final JButton actualSize = Buttons.secondary("Actual size", Buttons.Height.COMPACT);
   private final JPanel controls;
-  private final JScrollPane viewport;
   private final PreviewTop top;
   private final JButton createPlan;
   public static final String DESIGN_CHANGED = "The design changed since this plan was made.";
@@ -93,22 +93,7 @@ public final class RenderPanel extends StudioPanel {
     this.render = render;
     StudioTheme.bg(this, "surface-panel");
     image = new ImageView();
-    var pickers = new StudioPanel(new java.awt.GridLayout(1, 2, StudioTheme.px("space-6"), 0));
-    pickers.setOpaque(false);
-    views.setName("renderViews");
-    views.getAccessibleContext().setAccessibleName("Render view");
-    images.setName("renderImages");
-    images.getAccessibleContext().setAccessibleName("Render image");
-    views.setMinimumSize(new Dimension(0, 0));
-    images.setMinimumSize(new Dimension(0, 0));
-    views.addActionListener(e -> {
-      if (!updating) selectView(null);
-    });
-    images.addActionListener(e -> {
-      if (!updating) selectImage();
-    });
-    pickers.add(picker("View", views));
-    pickers.add(picker("Image", images));
+    var pickers = renderPickers();
     actualSize.setName("renderImageSize");
     actualSize.addActionListener(e -> setFit(!image.fit));
     createPlan = Buttons.secondary("Create plan…", Buttons.Height.COMPACT);
@@ -130,9 +115,35 @@ public final class RenderPanel extends StudioPanel {
     failureDetails.setName("renderLoadDetails");
     failureDetails.putClientProperty("studio.actionId", DETAILS);
     failureDetails.addActionListener(event -> runRecovery(DETAILS));
+    installImageCards();
+    add(renderFooter(), BorderLayout.SOUTH);
+    clearPlan();
+  }
+
+  private JPanel renderPickers() {
+    var pickers = new StudioPanel(new GridLayout(1, 2, StudioTheme.px("space-6"), 0));
+    pickers.setOpaque(false);
+    views.setName("renderViews");
+    views.getAccessibleContext().setAccessibleName("Render view");
+    images.setName("renderImages");
+    images.getAccessibleContext().setAccessibleName("Render image");
+    views.setMinimumSize(new Dimension(0, 0));
+    images.setMinimumSize(new Dimension(0, 0));
+    views.addActionListener(e -> {
+      if (!updating) selectView(null);
+    });
+    images.addActionListener(e -> {
+      if (!updating) selectImage();
+    });
+    pickers.add(picker("View", views));
+    pickers.add(picker("Image", images));
+    return pickers;
+  }
+
+  private void installImageCards() {
     image.setName("renderImage");
     image.setFit(true);
-    viewport = new JScrollPane(image);
+    var viewport = new JScrollPane(image);
     viewport.setBorder(null);
     viewport.getAccessibleContext().setAccessibleName("Render image viewport");
     viewport.setFocusable(true);
@@ -149,6 +160,9 @@ public final class RenderPanel extends StudioPanel {
       if (emptyStep != null) emptyStep.run();
     });
     add(imageContent, BorderLayout.CENTER);
+  }
+
+  private JPanel renderFooter() {
     details.setName("renderDetails");
     details.setRows(3);
     details.getAccessibleContext().setAccessibleName("Render details");
@@ -172,8 +186,7 @@ public final class RenderPanel extends StudioPanel {
     foot.add(paddedCaption, BorderLayout.NORTH);
     detailsScroll.setVisible(false);
     foot.add(detailsScroll, BorderLayout.CENTER);
-    add(foot, BorderLayout.SOUTH);
-    clearPlan();
+    return foot;
   }
 
   private static JPanel picker(String label, JComponent control) {

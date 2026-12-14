@@ -38,12 +38,33 @@ import org.assemblyengine.studio.ui.Ui;
 /** Only small thumbnails survive decoding. Full sized images belong to the preview. */
 final class PlanRenders extends StudioPanel {
   private record Tile(
-      RenderInspection.Entry entry,
-      ImageIcon icon,
-      RenderImage.Status imageStatus,
-      String detail) {}
+      RenderInspection.Entry entry, ImageIcon icon, RenderImage.Status imageStatus, String detail) {
+    String problemText() {
+      String view = viewName(entry.view());
+      String kind = imageName(entry.image());
+      if (entry instanceof RenderInspection.Failed)
+        return "Render failed: " + view + " (" + kind + ").";
+      return switch (imageStatus) {
+        case ABSENT -> "The " + view + " render image is missing (" + kind + ").";
+        case UNREADABLE -> "Studio couldn't read the " + view + " render (" + kind + ").";
+        default -> "Studio couldn't open the " + view + " render (" + kind + ").";
+      };
+    }
+  }
 
-  private record Scan(List<Tile> tiles, RenderInspection.Status status, String problem) {}
+  private record Scan(List<Tile> tiles, RenderInspection.Status status, String problem) {
+    String listProblem(boolean rendering) {
+      return switch (status) {
+        case ABSENT, UNVERIFIED -> null;
+        case PENDING -> rendering ? null : "The saved renders are not ready to open.";
+        case UNREADABLE -> "Studio couldn't read the saved render list.";
+        case MALFORMED -> "The saved render list is invalid.";
+        case UNSUPPORTED -> "Studio doesn't support this saved render list.";
+        case PARTIAL -> "Some saved render files are missing.";
+        case REFUSED -> "Studio couldn't open the saved render list.";
+      };
+    }
+  }
 
   private final Path site;
   private final Runnable openRenderForm;
@@ -255,6 +276,25 @@ final class PlanRenders extends StudioPanel {
     var focus = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
     String focused =
         focus != null && SwingUtilities.isDescendingFrom(focus, this) ? focus.getName() : null;
+    var expanded = clearPresentation();
+    var active = activeRunForPlan();
+    var activeViews = activeViews(active);
+    for (var tile : scan.tiles()) {
+      if (tile.icon() != null) addThumbnail(tile);
+      else entries.add(problemTile(tile, activeViews.contains(tile.entry().view()), expanded));
+    }
+    if (active != null) entries.add(progress(active, activeViews));
+    String listProblem = scan.listProblem(active != null);
+    if (listProblem != null) entries.add(listProblemRow(scan, listProblem, expanded));
+    gallery.setVisible(gallery.getComponentCount() > 0);
+    entries.setVisible(entries.getComponentCount() > 0);
+    setVisible(gallery.isVisible() || entries.isVisible());
+    revalidate();
+    repaint();
+    restoreFocus(focused);
+  }
+
+  private Set<String> clearPresentation() {
     gallery.removeAll();
     entries.removeAll();
     cache.clear();
@@ -264,74 +304,56 @@ final class PlanRenders extends StudioPanel {
       if (disclosure.toggle().isSelected()) expanded.add(name);
     });
     disclosures.clear();
-    var active = activeRunForPlan();
-    var activeViews = activeViews(active);
-    for (var tile : scan.tiles()) {
-      var entry = tile.entry();
-      String view = viewName(entry.view());
-      String kind = imageName(entry.image());
-      if (tile.icon() != null) {
-        cache.put((RenderInspection.Rendered) entry, tile.icon());
-        // Under its own picture the view's name says enough. "Open isometric render" was cut to
-        // "Open isometri…" in a narrow pane; the tooltip and accessible name keep the whole.
-        var button =
-            previewButton(Character.toUpperCase(view.charAt(0)) + view.substring(1), entry, false);
-        button.setFont(StudioTheme.font("ui-small"));
-        button.setIcon(tile.icon());
-        button.setHorizontalTextPosition(SwingConstants.CENTER);
-        button.setVerticalTextPosition(SwingConstants.BOTTOM);
-        gallery.add(button);
-      } else {
-        boolean failed = entry instanceof RenderInspection.Failed;
-        String headline =
-            failed
-                ? "Render failed: " + view + " (" + kind + ")."
-                : switch (tile.imageStatus()) {
-                  case ABSENT -> "The " + view + " render image is missing (" + kind + ").";
-                  case UNREADABLE -> "Studio couldn't read the " + view + " render (" + kind + ").";
-                  default -> "Studio couldn't open the " + view + " render (" + kind + ").";
-                };
-        var action =
-            canRetryImage(tile.imageStatus())
-                ? rereadButton("renderImageRetry:" + entry.filename())
-                : renderFormButton(entry, activeViews.contains(entry.view()));
-        var preview = previewButton(failed ? "Open render finding" : "Open render", entry, true);
-        var problem = Prose.small(headline, "warning-text");
-        problem.setName("renderTileProblem:" + entry.filename());
-        entries.add(
-            Ui.column(
-                StudioTheme.px("space-4"),
-                problem,
-                Ui.row(StudioTheme.px("space-6"), action, preview),
-                details("renderDetails:" + entry.filename(), tile.detail(), expanded)));
-      }
-    }
-    if (active != null) entries.add(progress(active, activeViews));
-    String listProblem =
-        switch (scan.status()) {
-          case ABSENT, UNVERIFIED -> null;
-          case PENDING -> active == null ? "The saved renders are not ready to open." : null;
-          case UNREADABLE -> "Studio couldn't read the saved render list.";
-          case MALFORMED -> "The saved render list is invalid.";
-          case UNSUPPORTED -> "Studio doesn't support this saved render list.";
-          case PARTIAL -> "Some saved render files are missing.";
-          case REFUSED -> "Studio couldn't open the saved render list.";
-        };
-    if (listProblem != null) {
-      var pending = scan.status() == RenderInspection.Status.PENDING;
-      var problem = Prose.small(listProblem, pending ? "text-secondary" : "warning-text");
-      problem.setName("renderListProblem");
-      var row =
-          Ui.column(
-              StudioTheme.px("space-4"), problem, Ui.row(0, rereadButton("retrySavedRenders")));
-      if (!pending) row.add(details("renderListDetails", scan.problem(), expanded));
-      entries.add(row);
-    }
-    gallery.setVisible(gallery.getComponentCount() > 0);
-    entries.setVisible(entries.getComponentCount() > 0);
-    setVisible(gallery.isVisible() || entries.isVisible());
-    revalidate();
-    repaint();
+    return expanded;
+  }
+
+  private void addThumbnail(Tile tile) {
+    var entry = (RenderInspection.Rendered) tile.entry();
+    cache.put(entry, tile.icon());
+    String view = viewName(entry.view());
+    // The short view name fits below the picture. The tooltip and accessible name keep the action.
+    var button =
+        previewButton(Character.toUpperCase(view.charAt(0)) + view.substring(1), entry, false);
+    button.setFont(StudioTheme.font("ui-small"));
+    button.setIcon(tile.icon());
+    button.setHorizontalTextPosition(SwingConstants.CENTER);
+    button.setVerticalTextPosition(SwingConstants.BOTTOM);
+    gallery.add(button);
+  }
+
+  private JComponent problemTile(Tile tile, boolean viewRunning, Set<String> expanded) {
+    var entry = tile.entry();
+    String headline = tile.problemText();
+    var action =
+        canRetryImage(tile.imageStatus())
+            ? rereadButton("renderImageRetry:" + entry.filename())
+            : renderFormButton(entry, viewRunning);
+    var preview =
+        previewButton(
+            entry instanceof RenderInspection.Failed ? "Open render finding" : "Open render",
+            entry,
+            true);
+    var problem = Prose.small(headline, "warning-text");
+    problem.setName("renderTileProblem:" + entry.filename());
+    return Ui.column(
+        StudioTheme.px("space-4"),
+        problem,
+        Ui.row(StudioTheme.px("space-6"), action, preview),
+        details("renderDetails:" + entry.filename(), tile.detail(), expanded));
+  }
+
+  private JComponent listProblemRow(Scan scan, String text, Set<String> expanded) {
+    boolean pending = scan.status() == RenderInspection.Status.PENDING;
+    var problem = Prose.small(text, pending ? "text-secondary" : "warning-text");
+    problem.setName("renderListProblem");
+    var row =
+        Ui.column(StudioTheme.px("space-4"), problem, Ui.row(0, rereadButton("retrySavedRenders")));
+    if (!pending) row.add(details("renderListDetails", scan.problem(), expanded));
+    return row;
+  }
+
+  private void restoreFocus(String focused) {
+    // Once a list retry succeeds, send focus to the first image if the retry control disappeared.
     AbstractButton restore = focused == null ? null : focusTarget(this, focused);
     if (restore == null && "retrySavedRenders".equals(focused) && gallery.isVisible())
       restore = (AbstractButton) gallery.getComponent(0);

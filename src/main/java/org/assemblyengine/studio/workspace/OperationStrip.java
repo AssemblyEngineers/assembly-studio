@@ -6,7 +6,7 @@ import static org.assemblyengine.studio.workspace.StudioKit.command;
 
 import java.awt.BorderLayout;
 import java.util.ArrayList;
-import java.util.Objects;
+import java.util.List;
 import javax.swing.DefaultListModel;
 import javax.swing.JComboBox;
 import javax.swing.JList;
@@ -28,7 +28,7 @@ final class OperationStrip extends StudioPanel {
   private final Prose title = Prose.small("", "text-primary");
   private final Command retry, details;
   private OperationFollowThrough.State current;
-  private final java.util.List<OperationFollowThrough.State> history = new ArrayList<>();
+  private final List<OperationFollowThrough.State> history = new ArrayList<>();
 
   OperationStrip(WorkspaceView owner) {
     super(new BorderLayout());
@@ -76,16 +76,10 @@ final class OperationStrip extends StudioPanel {
 
   private void results() {
     if (history.isEmpty()) return;
-    var saved = java.util.List.copyOf(history);
+    var saved = List.copyOf(history);
     var results = new DefaultListModel<String>();
     for (var state : saved)
-      results.addElement(
-          Html.literal(
-              (state.operation().apply() ? "Apply" : "Roll back")
-                  + " · "
-                  + state.operation().server()
-                  + " · "
-                  + Objects.toString(state.operation().plan(), "Saved receipts")));
+      results.addElement(Html.literal(OperationResultText.label(state.operation())));
     var pick = new JList<>(results);
     pick.getAccessibleContext().setAccessibleName("World operations, newest first");
     pick.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -96,32 +90,11 @@ final class OperationStrip extends StudioPanel {
     text.setWrapStyleWord(true);
     text.getAccessibleContext().setAccessibleName("Verification result");
     var receipt = new JComboBox<String>();
-    Runnable fill =
-        () -> {
-          int at = pick.getSelectedIndex();
-          if (at < 0) return;
-          var record = saved.get(at);
-          var op = record.operation();
-          receipt.removeAllItems();
-          var report = new StringBuilder(record.text());
-          if (record.snapshot() != null)
-            report.append("\n\nWorld snapshot\n").append(record.snapshot());
-          if (!op.receipts().isEmpty()) report.append("\n\nReceipts");
-          for (String id : op.receipts()) {
-            receipt.addItem(id);
-            report.append("\n").append(id);
-            if (!op.apply()) report.append("  Roll back");
-            else if (record.differences().contains(id)) report.append("  Differences");
-            else if (record.unchecked().contains(id) || record.snapshot() == null)
-              report.append("  Not checked");
-            else report.append("  Matches snapshot");
-          }
-          text.setText(report.toString());
-          text.setCaretPosition(0);
-        };
     receipt.getAccessibleContext().setAccessibleName("Receipt to open");
     pick.addListSelectionListener(event -> {
-      if (!event.getValueIsAdjusting()) fill.run();
+      if (event.getValueIsAdjusting()) return;
+      int at = pick.getSelectedIndex();
+      if (at >= 0) showResult(saved.get(at), receipt, text);
     });
     pick.setSelectedIndex(0);
     var body = Ui.stack(px("space-8"), new JScrollPane(pick), new JScrollPane(text), receipt);
@@ -146,5 +119,14 @@ final class OperationStrip extends StudioPanel {
       else owner.status("No saved receipt is available for this operation.");
     });
     dialog.showModal(owner, "World operation results");
+  }
+
+  private static void showResult(
+      OperationFollowThrough.State state, JComboBox<String> receipt, JTextArea text) {
+    receipt.removeAllItems();
+    String report = OperationResultText.verification(state);
+    state.operation().receipts().forEach(receipt::addItem);
+    text.setText(report);
+    text.setCaretPosition(0);
   }
 }

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
 import java.nio.file.Path;
+import java.util.Locale;
 import java.util.concurrent.ExecutionException;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -13,6 +14,8 @@ import javax.swing.ScrollPaneConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.MutationEvents;
+import org.assemblyengine.studio.cli.MutationEvidence;
 import org.assemblyengine.studio.cli.MutationOutcome;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.RecoveryInspection;
@@ -171,70 +174,84 @@ final class RecoveryPanel extends DialogScaffold {
         .append(review.server().name())
         .append("\nPlan or receipt: ")
         .append(review.artifact());
-    if (run.running()) {
-      text.append(
-          run.collectingEvidence()
-              ? "\nReading saved receipts and the ownership index."
-              : "\nRunning. The result will appear when the command finishes.");
-      if (run.cancellationRequested()) text.append("\nCancellation was requested.");
-      if (run.deadlineReached()) text.append("\nThe local time limit was reached.");
-    } else {
-      var observation = run.observation().orElseThrow();
-      var result =
-          MutationOutcome.interpret(
-              observation, review.mode(), review.artifact(), review.server().name());
-      text.append("\nStatus: ")
-          .append(historyStatus(result.status()))
-          .append(" (events: ")
-          .append(result.completeness().name().toLowerCase(java.util.Locale.ROOT).replace('_', ' '))
-          .append(")\n")
-          .append(result.summary());
-      if (observation.cancellationRequested()) text.append("\nCancellation was requested.");
-      if (observation.deadlineReached()) text.append("\nThe local time limit was reached.");
-      var events = result.reportedEvents();
-      if (events != null) {
-        for (var stage : events.reportedStages().stream().limit(DISPLAY_LIMIT).toList())
-          text.append("\nReported stage ")
-              .append(stage.stage())
-              .append(": receipt ")
-              .append(stage.receiptId())
-              .append(", cells ")
-              .append(stage.cells());
-        if (events.reportedStages().size() > DISPLAY_LIMIT)
-          text.append("\nAdditional reported stages omitted.");
-        MutationEventDisplay.appendTerminal(text, events.reportedTerminal());
-      }
-      run.evidence()
-          .ifPresent(e -> {
-            text.append("\n\nSaved local results read at ")
-                .append(e.observedAt())
-                .append(": ")
-                .append(e.status())
-                .append("\n")
-                .append(e.reason());
-            if (e.store() != null) text.append("\nReceipt store: ").append(e.store().status());
-            if (e.index() != null) text.append("\nOwnership index: ").append(e.index().status());
-            for (var match : e.events().stream().limit(DISPLAY_LIMIT).toList())
-              text.append("\n")
-                  .append(match.receiptId())
-                  .append(": ")
-                  .append(match.status())
-                  .append("; ")
-                  .append(match.reason());
-            if (e.events().size() > DISPLAY_LIMIT) text.append("\nAdditional matches omitted.");
-            text.append("\nNew receipt IDs (origin unknown): ")
-                .append(e.newReceipts().stream().limit(DISPLAY_LIMIT).toList());
-            text.append("\nChanged receipt IDs (origin unknown): ")
-                .append(e.changedReceipts().stream().limit(DISPLAY_LIMIT).toList());
-            if (e.newReceipts().size() > DISPLAY_LIMIT
-                || e.changedReceipts().size() > DISPLAY_LIMIT)
-              text.append("\nAdditional receipt IDs omitted.");
-          });
-    }
+    if (run.running()) appendRunning(text, run);
+    else appendFinished(text, run);
     text.append(
         "\n\nProcess reports and local records do not prove the current world state. Fetch a new world snapshot to check a receipt. If a command may still be running, check and stop it and its child processes before trying again.");
     runDetails.setText(text.toString());
     runDetails.setCaretPosition(0);
+  }
+
+  private static void appendRunning(StringBuilder text, MutationRuns.Run run) {
+    text.append(
+        run.collectingEvidence()
+            ? "\nReading saved receipts and the ownership index."
+            : "\nRunning. The result will appear when the command finishes.");
+    appendProcessFlags(text, run.cancellationRequested(), run.deadlineReached());
+  }
+
+  private static void appendFinished(StringBuilder text, MutationRuns.Run run) {
+    var review = run.review();
+    var observation = run.observation().orElseThrow();
+    var result =
+        MutationOutcome.interpret(
+            observation, review.mode(), review.artifact(), review.server().name());
+    text.append("\nStatus: ")
+        .append(historyStatus(result.status()))
+        .append(" (events: ")
+        .append(result.completeness().name().toLowerCase(Locale.ROOT).replace('_', ' '))
+        .append(")\n")
+        .append(result.summary());
+    appendProcessFlags(text, observation.cancellationRequested(), observation.deadlineReached());
+    if (result.reportedEvents() != null) appendReportedEvents(text, result.reportedEvents());
+    run.evidence().ifPresent(evidence -> appendLocalEvidence(text, evidence));
+  }
+
+  private static void appendProcessFlags(
+      StringBuilder text, boolean cancellationRequested, boolean deadlineReached) {
+    if (cancellationRequested) text.append("\nCancellation was requested.");
+    if (deadlineReached) text.append("\nThe local time limit was reached.");
+  }
+
+  private static void appendReportedEvents(StringBuilder text, MutationEvents.Evidence events) {
+    for (var stage : events.reportedStages().stream().limit(DISPLAY_LIMIT).toList())
+      text.append("\nReported stage ")
+          .append(stage.stage())
+          .append(": receipt ")
+          .append(stage.receiptId())
+          .append(", cells ")
+          .append(stage.cells());
+    if (events.reportedStages().size() > DISPLAY_LIMIT)
+      text.append("\nAdditional reported stages omitted.");
+    MutationEventDisplay.appendTerminal(text, events.reportedTerminal());
+  }
+
+  private static void appendLocalEvidence(StringBuilder text, MutationEvidence.Result evidence) {
+    text.append("\n\nSaved local results read at ")
+        .append(evidence.observedAt())
+        .append(": ")
+        .append(evidence.status())
+        .append('\n')
+        .append(evidence.reason());
+    if (evidence.store() != null)
+      text.append("\nReceipt store: ").append(evidence.store().status());
+    if (evidence.index() != null)
+      text.append("\nOwnership index: ").append(evidence.index().status());
+    for (var match : evidence.events().stream().limit(DISPLAY_LIMIT).toList())
+      text.append('\n')
+          .append(match.receiptId())
+          .append(": ")
+          .append(match.status())
+          .append("; ")
+          .append(match.reason());
+    if (evidence.events().size() > DISPLAY_LIMIT) text.append("\nAdditional matches omitted.");
+    text.append("\nNew receipt IDs (origin unknown): ")
+        .append(evidence.newReceipts().stream().limit(DISPLAY_LIMIT).toList());
+    text.append("\nChanged receipt IDs (origin unknown): ")
+        .append(evidence.changedReceipts().stream().limit(DISPLAY_LIMIT).toList());
+    if (evidence.newReceipts().size() > DISPLAY_LIMIT
+        || evidence.changedReceipts().size() > DISPLAY_LIMIT)
+      text.append("\nAdditional receipt IDs omitted.");
   }
 
   private void inspectRecords() {

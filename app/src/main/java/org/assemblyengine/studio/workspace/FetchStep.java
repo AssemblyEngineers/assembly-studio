@@ -2,8 +2,11 @@ package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.stream.Collectors;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -247,7 +250,7 @@ final class FetchStep implements WizardStep {
       progress.setValue(1);
       progressText.setText("Done");
       stop.setVisible(false);
-      putAway();
+      finishFetchSetup();
       done = true;
       journey.changed.run();
       return;
@@ -269,14 +272,19 @@ final class FetchStep implements WizardStep {
   }
 
   /// Does what the finished fetch lets Studio do for the site it made, and says what it did.
-  private void putAway() {
-    var notes = new ArrayList<String>();
-    var failures = new ArrayList<String>();
-    var details = new ArrayList<String>();
-    // Whether site.ae is the file Studio wrote for this region, so the site is finished.
-    siteFinished = true;
+  private void finishFetchSetup() {
+    var report = new SetupReport();
     var region = journey.region;
     var site = journey.siteFolder;
+    // Trust and the starter design both require the site file Studio wrote for this region.
+    siteFinished = writeFetchedRegion(site, region, report);
+    rememberRegion(site, region);
+    rememberArchive(site, report);
+    boolean trusted = siteFinished && journey.trustMadeSite();
+    showSetupResult(site, trusted, report);
+  }
+
+  private boolean writeFetchedRegion(Path site, SiteState.Region region, SetupReport report) {
     try {
       var real = site.toRealPath();
       var dimension = journey.dimension;
@@ -291,56 +299,61 @@ final class FetchStep implements WizardStep {
               region.chunkZ(),
               region.countX(),
               region.countZ());
-      if (Files.readString(file).equals(journey.siteText)) {
-        SiteFile.replace(file, wanted);
-        journey.siteText = wanted;
-        notes.add("site.ae now has the dimension and the bounds of the region.");
-      } else {
-        notes.add("site.ae was changed since Studio made it, so Studio left it as it is.");
-        siteFinished = false;
+      if (!Files.readString(file).equals(journey.siteText)) {
+        report.notes.add("site.ae was changed since Studio made it, so Studio left it as it is.");
+        return false;
       }
+      SiteFile.replace(file, wanted);
+      journey.siteText = wanted;
+      report.notes.add("site.ae now has the dimension and the bounds of the region.");
+      return true;
     } catch (IOException | RuntimeException failure) {
-      failures.add("Studio could not update site.ae with the fetched region.");
-      details.add(failure.toString());
-      siteFinished = false;
+      report.failed("Studio could not update site.ae with the fetched region.", failure);
+      return false;
     }
-    if (journey.memory != null) {
-      var memory = journey.memory;
-      var name = journey.serverName;
-      var saved = new java.util.LinkedHashMap<>(journey.saved);
-      var servers = journey.serversPath;
-      var entry = journey.server();
-      // What the file says of the server now, so a later change to it is noticed. Not the key.
-      var facts = entry == null ? null : new SiteState.ServerFacts(entry.sandbox(), entry.port());
-      // The site step refuses a site that would hold the servers file. Checked again here, where
-      // the file is remembered, so nothing that got past it leaves the site pointing at its own.
-      boolean outside = !CommandDefaults.inSite(site, servers);
-      memory.update(state ->
-          (outside ? state.withServers(servers, name, facts) : state)
-              .withRegion(region)
-              .withRegions(saved));
-      // The optional example can still add the initial tabs and camera before the wizard closes.
-      memory.save();
-    }
+  }
+
+  private void rememberRegion(Path site, SiteState.Region region) {
+    if (journey.memory == null) return;
+    var memory = journey.memory;
+    var name = journey.serverName;
+    var saved = new LinkedHashMap<>(journey.saved);
+    var servers = journey.serversPath;
+    var entry = journey.server();
+    // Save only the sandbox and port so a later change to the server is noticed.
+    var facts = entry == null ? null : new SiteState.ServerFacts(entry.sandbox(), entry.port());
+    // Recheck containment before remembering the server, even after the site step checked it.
+    boolean outside = !CommandDefaults.inSite(site, servers);
+    memory.update(state ->
+        (outside ? state.withServers(servers, name, facts) : state)
+            .withRegion(region)
+            .withRegions(saved));
+    // The optional example can still add the initial tabs and camera before the wizard closes.
+    memory.save();
+  }
+
+  private void rememberArchive(Path site, SetupReport report) {
     try {
       var real = site.toRealPath();
       if (journey.archive != null) {
         AssetArchiveStore.forSite(journey.preferences, real, real.getFileName().toString())
             .save(journey.archive);
         journey.games.remember(journey.info.game(), journey.archive);
-        notes.add("The asset archive is remembered for this site.");
+        report.notes.add("The asset archive is remembered for this site.");
       }
     } catch (IOException | RuntimeException failure) {
-      failures.add("Studio could not save the fetch settings for this site.");
-      details.add(failure.toString());
+      report.failed("Studio could not save the fetch settings for this site.", failure);
     }
-    boolean trusted = siteFinished && journey.trustMadeSite();
-    var done =
+  }
+
+  private void showSetupResult(Path site, boolean trusted, SetupReport report) {
+    var summary =
         "Fetched the region into "
             + site
             + ". Open the site to see it in the 3D view."
             + (trusted ? "" : " Studio asks whether to run the engine first.");
-    result.setText(done + (notes.isEmpty() ? "" : "\n" + String.join("\n", notes)));
+    result.setText(
+        summary + (report.notes.isEmpty() ? "" : "\n" + String.join("\n", report.notes)));
     var exampleProblem = StarterExample.problem(journey.region, journey.dimension);
     if (siteFinished && exampleProblem == null) {
       exampleNote.setText(
@@ -353,8 +366,27 @@ final class FetchStep implements WizardStep {
               ? exampleProblem
               : "Open the site and check site.ae before adding a design.");
     }
-    problem.setText(String.join("\n", failures));
-    StartProblems.showDetails(problemDetails, "startFetchDetails", String.join("\n", details));
+    problem.setText(report.failureSummary());
+    StartProblems.showDetails(problemDetails, "startFetchDetails", report.failureDetails());
+  }
+
+  private record SetupFailure(String message, String detail) {}
+
+  private static final class SetupReport {
+    private final List<String> notes = new ArrayList<>();
+    private final List<SetupFailure> failures = new ArrayList<>();
+
+    void failed(String message, Exception cause) {
+      failures.add(new SetupFailure(message, cause.toString()));
+    }
+
+    String failureSummary() {
+      return failures.stream().map(SetupFailure::message).collect(Collectors.joining("\n"));
+    }
+
+    String failureDetails() {
+      return failures.stream().map(SetupFailure::detail).collect(Collectors.joining("\n"));
+    }
   }
 
   private void addExample() {
