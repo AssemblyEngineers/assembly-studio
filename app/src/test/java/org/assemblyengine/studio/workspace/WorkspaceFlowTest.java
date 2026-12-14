@@ -150,6 +150,7 @@ class WorkspaceFlowTest {
       assertEquals(applied, find(view, "applyPlan").getToolTipText());
       // Apply by the menu is refused with the same words.
       view.configureMutationReview((root, prefs, owner, mode, id) -> {
+        assertEquals("r-000000000001", id, "Rollback targets the receipt of the selected plan");
         reviewed.set(mode);
         return () -> {};
       });
@@ -163,8 +164,10 @@ class WorkspaceFlowTest {
     });
     await(() -> reviewed.get() != null);
     assertEquals(MutationReview.Mode.ROLLBACK, reviewed.get());
-    // Of the receipt of the Apply that holds the plan.
-    SwingUtilities.invokeAndWait(() -> assertEquals("r-000000000001", view.selectedReceiptId()));
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(view.selectedReceiptId(), "Review does not navigate the Plan tab");
+      assertEquals(APPLICABLE, view.selectedPlanId());
+    });
   }
 
   @Test

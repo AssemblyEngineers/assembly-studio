@@ -44,6 +44,9 @@ record CommandDefaults(
     String receipt,
     Map<String, String> labels,
     Map<String, String> receiptKinds) {
+  static final String NOT_CHECKABLE =
+      "Check takes an Apply receipt. To see whether this rollback restored the blocks, fetch the"
+          + " world and compare it with the snapshot from before the Apply.";
   static final String APPLY_RECORDED = "Apply recorded";
   static final String NO_COMPLETED_APPLY = "No completed Apply receipt found";
 

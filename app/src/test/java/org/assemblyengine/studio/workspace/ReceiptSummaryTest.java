@@ -129,7 +129,7 @@ class ReceiptSummaryTest {
     assertEquals("Kind in the receipt: rollback", label(summary, "receiptKind").getToolTipText());
     assertFalse(rollback.isEnabled());
     assertFalse(check.isEnabled());
-    assertEquals(ReceiptSummary.NOT_CHECKABLE, check.getToolTipText());
+    assertEquals(CommandDefaults.NOT_CHECKABLE, check.getToolTipText());
     rollback.doClick(0);
     check.doClick(0);
 

@@ -25,7 +25,6 @@ import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
@@ -48,7 +47,6 @@ import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
-import javax.swing.SwingWorker;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPalette;
@@ -181,68 +179,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private SiteState.Selection siteSelectionToRestore;
   private SiteState.OpenTab siteCaretToRestore;
 
-  interface MutationReviewOpener {
-    Runnable open(
-        Path site,
-        StudioPreferences preferences,
-        MutationRuns runs,
-        MutationReview.Mode mode,
-        String plan);
-  }
-
-  private MutationReviewOpener mutationReviewOpener =
-      (site, preferences, runs, mode, plan) -> {
-        var pending =
-            new Runnable() {
-              private JDialog dialog;
-              private boolean closed;
-
-              void open(CommandDefaults defaults) {
-                if (closed || disposed) return;
-                if (mode == MutationReview.Mode.APPLY
-                    && plan != null
-                    && !plan.equals(defaults.plan())) {
-                  planUnavailable(defaults);
-                  return;
-                }
-                dialog =
-                    MutationPanel.show(
-                        WorkspaceView.this, site, preferences, runs, mode, engines(), defaults);
-                mutationDialog = dialog;
-                mutationForm = (MutationPanel) dialog.getContentPane();
-                // The form's own Close ends it too, and a closed form is not kept or told of
-                // anything.
-                var opened = dialog;
-                dialog.addWindowListener(
-                    new java.awt.event.WindowAdapter() {
-                      @Override
-                      public void windowClosed(java.awt.event.WindowEvent event) {
-                        if (mutationDialog != opened) return;
-                        mutationDialog = null;
-                        mutationForm = null;
-                      }
-                    });
-              }
-
-              @Override
-              public void run() {
-                closed = true;
-                if (dialog == null) return;
-                ((MutationPanel) dialog.getContentPane()).close();
-                dialog.dispose();
-                if (mutationDialog == dialog) {
-                  mutationDialog = null;
-                  mutationForm = null;
-                }
-              }
-            };
-        loadDefaults(plan, pending::open);
-        return pending;
-      };
-  private Runnable closeMutationReview = () -> {};
-  private JDialog mutationDialog;
-  // The form in that dialog, which is told when the site's files change. A closed one ignores it.
-  private MutationPanel mutationForm;
+  private final CommandForms commandForms;
   // The engine every command of this window runs with. A demo site has none and looks for none.
   private final WorkspaceEngine engines;
   private final LocalCommandRuns localCommandRuns;
@@ -375,17 +312,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final DockHost dock;
   private JDialog standalonePlanDialog;
   private JDialog comparisonDialog;
-  private long renderRequest;
   private JDialog formatCheckDialog;
   private JDialog formatRewriteDialog;
-  private JDialog checkEvidenceDialog;
   private JDialog serversDialog;
   private JDialog recoveryDialog;
-  private JDialog fetchWorldDialog;
-  private JDialog applyDryRunDialog;
-  private JDialog planGenerationDialog;
-  private JDialog renderAllDialog;
-  private JDialog receiptNoteDialog;
   private JDialog elementDialog;
 
   public WorkspaceView(DemoSite site) {
@@ -542,6 +472,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     this.changeTheme = changeTheme;
     this.appQuit = appQuit;
     this.site = site;
+    commandForms = new CommandForms(this, site, preferences, mutationRuns);
     this.files = new SiteFileMonitor(site);
     this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns);
     this.lsp = site.lsp();
@@ -796,7 +727,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               view3d.setMode(ViewMode.RENDER);
               view3d.renders().selectRender(view, image);
             }));
-    planPane.onApply(id -> planCommand(id, "server.apply"));
+    planPane.onApply(id -> run("server.apply", id));
     planPane.applied(id -> PlanHistory.applyOf(siteArtifacts, id));
     planPane.stoppedPartway(id -> PlanHistory.stoppedPartway(siteArtifacts, id));
     planPane.onRollBack(id -> {
@@ -2594,8 +2525,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     messages.refresh();
     fillStatus();
     // A fetch's status line says whether the site uses the snapshot it saved.
-    if (fetchWorldDialog != null && fetchWorldDialog.isDisplayable())
-      ((LocalCommandPanel) fetchWorldDialog.getContentPane()).refreshSummary();
+    commandForms.refreshFetchSummary();
     proposals.languageChanged();
     refreshCommandAvailability();
     revalidate();
@@ -3383,7 +3313,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void showPlanSnapshot() {
     // Every change of what the site uses comes through here, and an Apply review made before it
     // says what was so then.
-    if (mutationForm != null) mutationForm.siteInputsMayHaveChanged();
+    if (commandForms.mutation() != null) commandForms.mutation().siteInputsMayHaveChanged();
     // What the site uses decides which plans are out of date, and the rows say so.
     planPane.records.refreshStatus();
     var recorded = planSnapshot;
@@ -3644,14 +3574,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     renders.planOutOfDate(changed, changed == null ? null : unavailableReason("plan.again"));
   }
 
-  private void planCommand(String id, String action) {
-    selectedPlanId = id;
-    run(action);
-  }
-
   private void receiptCommand(String id, String action) {
-    selectedReceiptId = id;
-    run(action);
+    dispatch(action, null, id);
   }
 
   private void commandsChanged() {
@@ -3699,7 +3623,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// @param paths what changed, or null when that is not known
   private void siteFilesChanged(List<Path> paths) {
     if (disposed) return;
-    var form = mutationForm;
+    var form = commandForms.mutation();
     if (form != null) form.siteFilesMayHaveChanged(paths);
     editor.followDisk();
     refreshArtifacts();
@@ -3712,7 +3636,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   ///
   /// @param known whether a file is known to have changed, or only may have
   private void reviewedSiteChanged(boolean known) {
-    var form = mutationForm;
+    var form = commandForms.mutation();
     if (form == null) return;
     if (known) form.siteFileChanged();
     else form.siteFilesMayHaveChanged(null);
@@ -3720,8 +3644,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Stands in for opening Apply, which needs a window.
   void mutationFormForTest(MutationPanel form) {
-    mutationForm = form;
-    form.siteUses(this::siteUses);
+    commandForms.mutationForTest(form);
   }
 
   private void refreshArtifacts() {
@@ -3795,7 +3718,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         && !planPane.isReceiptShowing()
         && !inspectingPlan) showDefaultPlan(newest);
     refreshCommandAvailability();
-    refreshOpenForms();
+    commandForms.refresh();
   }
 
   /// A default plan supplies the saved summary and render without overriding the 3D or Top mode.
@@ -3856,9 +3779,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void renderPlan(String id) {
-
-    selectedPlanId = id;
-    run("plan.render");
+    run("plan.render", id);
   }
 
   /// Whether the run that made a plan said every cell of its elements was in place: a run of this
@@ -4469,8 +4390,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     stateChanged.run();
   }
 
-  void configureMutationReview(MutationReviewOpener opener) {
-    mutationReviewOpener = opener;
+  void configureMutationReview(CommandForms.ReviewOpener opener) {
+    commandForms.reviewOpener(opener);
   }
 
   /// Opens the diagnostic's file with the caret on the start of its range.
@@ -4875,10 +4796,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   @Override
   public void run(String id) {
-    run(id, selectedPlanId);
+    dispatch(id, selectedPlanId, selectedReceiptId);
   }
 
   private void run(String id, String plan) {
+    dispatch(id, plan, null);
+  }
+
+  private void dispatch(String id, String plan, String receipt) {
     if (disposed) return;
     if (siteActions.has(id)) {
       var reason = siteActions.unavailableReason(id);
@@ -4886,7 +4811,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       else status.message(reason);
       return;
     }
-    var reason = commands.dispatch(id, plan);
+    var reason = commands.dispatch(id, plan, receipt);
     if (reason != null) explainRefusal(id, reason);
   }
 
@@ -5440,33 +5365,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "plan.again",
         () -> {
           if (hasPendingSolve()) showPlanSolveStep();
-          else openForm(planGenerationDialog, this::openPlanForm);
+          else commandForms.open(CommandForm.PLAN, null);
         },
         this::createPlanReason);
     commands.bind("plan.repeat", this::repeatPlan, () -> unavailableReason("plan.again"));
     commands.bindPlan(
         "plan.render",
-        plan ->
-            openForm(
-                renderAllDialog,
-                plan,
-                defaults ->
-                    renderAllDialog =
-                        RenderAllPanel.show(
-                            this, site.root(), localCommandRuns, engines, defaults)),
+        plan -> commandForms.open(CommandForm.RENDER, plan),
         () ->
             site.isDemo()
                 ? "Studio shows saved renders in the demo. Open a local site to create new renders."
                 : null);
-    commands.bind(
+    commands.bindPlan(
         "plan.note",
-        () ->
-            openForm(
-                receiptNoteDialog,
-                defaults ->
-                    receiptNoteDialog =
-                        ReceiptNotePanel.show(
-                            this, site.root(), localCommandRuns, engines, defaults)),
+        plan -> commandForms.open(CommandForm.NOTE, plan),
         () -> site.isDemo() ? "Adding a receipt note requires a local site." : null);
   }
 
@@ -5530,40 +5442,28 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void bindServerCommands() {
     commands.bindPlan(
         "server.apply",
-        plan -> openMutationReview(MutationReview.Mode.APPLY, plan),
+        plan -> commandForms.review(MutationReview.Mode.APPLY, plan),
         () -> worldChangeReason(MutationReview.Mode.APPLY),
         this::planApplyReason);
-    commands.bindPlan(
+    commands.bindReceipt(
         "server.rollback",
-        plan -> openMutationReview(MutationReview.Mode.ROLLBACK, plan),
+        receipt -> commandForms.review(MutationReview.Mode.ROLLBACK, receipt),
         () -> worldChangeReason(MutationReview.Mode.ROLLBACK));
-    commands.bind(
+    commands.bindPlan(
         "server.apply-dry-run",
-        () ->
-            openForm(
-                applyDryRunDialog,
-                defaults ->
-                    applyDryRunDialog =
-                        ApplyDryRunPanel.show(
-                            this, site.root(), preferences, localCommandRuns, engines, defaults)),
+        plan -> commandForms.open(CommandForm.DRY_RUN, plan),
         () -> site.isDemo() ? "Apply dry run requires a local site." : null);
     commands.bind(
         "server.fetch-world",
-        () -> openForm(fetchWorldDialog, this::openFetch),
+        () -> commandForms.open(CommandForm.FETCH, null),
         () -> site.isDemo() ? "Fetching a world requires a local site." : null);
     commands.bind(
         "server.recovery",
         this::openRecovery,
         () -> site.isDemo() ? "Open a local site to inspect an interrupted world command." : null);
-    commands.bind(
+    commands.bindReceipt(
         "server.check",
-        () ->
-            openForm(
-                checkEvidenceDialog,
-                defaults ->
-                    checkEvidenceDialog =
-                        CheckEvidencePanel.show(
-                            this, site.root(), localCommandRuns, engines, defaults)),
+        receipt -> commandForms.open(CommandForm.CHECK, receipt),
         () -> site.isDemo() ? "Checking a receipt requires a site folder." : null);
     commands.bind("server.servers", this::openServers);
     bindServerEditor("servers.add-server", ServerEditPanel.Mode.ADD_SERVER);
@@ -5581,14 +5481,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () -> site.isDemo() ? "Changing servers.json requires a local site." : null);
   }
 
-  private JDialog openFetch(CommandDefaults defaults) {
-    fetchWorldDialog =
-        FetchWorldPanel.show(
-            this, site.root(), preferences, localCommandRuns, memory, engines, defaults);
-    ((LocalCommandPanel) fetchWorldDialog.getContentPane()).snapshotInUse(this::usesSnapshot);
-    return fetchWorldDialog;
-  }
-
   private void openServers() {
     if (serversDialog != null && serversDialog.isDisplayable()) serversDialog.toFront();
     else
@@ -5601,19 +5493,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     else recoveryDialog = RecoveryPanel.show(this, site.root(), mutationRuns);
   }
 
-  private void openMutationReview(MutationReview.Mode mode, String plan) {
-    if (mutationDialog != null
-        && mutationDialog.isDisplayable()
-        && ((MutationPanel) mutationDialog.getContentPane()).busyDialog()) {
-      mutationDialog.toFront();
-      return;
-    }
-    closeMutationReview.run();
-    closeMutationReview = () -> {};
-    closeMutationReview =
-        mutationReviewOpener.open(site.root(), preferences, mutationRuns, mode, plan);
-  }
-
   private String worldChangeReason(MutationReview.Mode mode) {
     if (site.isDemo()) return "Reviewing a world change requires a local site.";
     if (engines.current().isPresent()) return null;
@@ -5621,36 +5500,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return mode == MutationReview.Mode.ROLLBACK
         ? "Choose an engine before rolling back changes."
         : "Choose an engine before applying changes.";
-  }
-
-  private void refreshOpenForms() {
-    var forms = new ArrayList<JDialog>();
-    for (var dialog :
-        java.util.Arrays.asList(
-            planGenerationDialog,
-            renderAllDialog,
-            receiptNoteDialog,
-            fetchWorldDialog,
-            applyDryRunDialog,
-            checkEvidenceDialog,
-            mutationDialog)) if (dialog != null && dialog.isDisplayable()) forms.add(dialog);
-    if (forms.isEmpty()) return;
-    loadDefaults(defaults -> {
-      for (var dialog : forms) {
-        if (!dialog.isDisplayable()) continue;
-        if (dialog.getContentPane() instanceof LocalCommandPanel local)
-          local.refreshDefaults(defaults);
-        else if (dialog.getContentPane() instanceof MutationPanel mutation)
-          mutation.refreshDefaults(defaults);
-      }
-    });
-  }
-
-  private void bindCommandResults() {
-    if (planGenerationDialog != null)
-      LocalCommandPanel.bindResultAction(planGenerationDialog, this::commandResultAction);
-    if (renderAllDialog != null)
-      LocalCommandPanel.bindResultAction(renderAllDialog, this::commandResultAction);
   }
 
   void commandResultAction(LocalCommandRuns.Entry entry) {
@@ -5785,41 +5634,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return memory;
   }
 
-  /// Loads the site's choices off the event thread, then opens the confirmation with them, so a
-  /// field is a picker over what is on disk and the form never waits on the file system.
-  private void openForm(JDialog existing, Function<CommandDefaults, JDialog> open) {
-    openForm(existing, null, open);
-  }
-
-  private void openForm(JDialog existing, String plan, Function<CommandDefaults, JDialog> open) {
-    long request = plan == null ? 0 : ++renderRequest;
-    if (existing != null && existing.isDisplayable()) {
-      if (plan != null && existing.getContentPane() instanceof RenderAllPanel render) {
-        loadDefaults(
-            plan,
-            defaults -> {
-              if (request == renderRequest && existing.isDisplayable())
-                render.choosePlan(plan, defaults);
-            });
-      }
-      existing.toFront();
-      return;
-    }
-    loadDefaults(
-        plan == null ? selectedPlanId : plan,
-        defaults -> {
-          if (plan != null && request != renderRequest) return;
-          if (plan != null && !plan.equals(defaults.plan())) {
-            planUnavailable(defaults);
-            return;
-          }
-          var dialog = open.apply(defaults);
-          if (dialog != null) LocalCommandPanel.attachActions(dialog, this);
-          bindCommandResults();
-        });
-  }
-
-  private void planUnavailable(CommandDefaults defaults) {
+  void planUnavailable(CommandDefaults defaults) {
     status.clearProblem("plan-unavailable");
     String text = "The selected plan is no longer available.";
     // Use the fresh list rather than the older Plan pane list that led here.
@@ -5834,44 +5649,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             status.clearProblem("plan-unavailable");
             selectStoredPlan(defaults.plans().getFirst());
           });
-  }
-
-  private void loadDefaults(Consumer<CommandDefaults> use) {
-    loadDefaults(selectedPlanId, use);
-  }
-
-  private void loadDefaults(String plan, Consumer<CommandDefaults> use) {
-    loadDefaults(plan, selectedReceiptId, use);
-  }
-
-  private void loadDefaults(String plan, String receipt, Consumer<CommandDefaults> use) {
-    var accepted = lsp.context().orElse(null);
-    var state = memory == null ? null : memory.state();
-    new SwingWorker<CommandDefaults, Void>() {
-      @Override
-      protected CommandDefaults doInBackground() throws Exception {
-        return CommandDefaults.load(site.root(), preferences, accepted, plan, receipt, state);
-      }
-
-      @Override
-      protected void done() {
-        if (disposed) return;
-        try {
-          var defaults = get();
-          status.clearProblem("stored-files");
-          use.accept(defaults);
-        } catch (InterruptedException failure) {
-          Thread.currentThread().interrupt();
-        } catch (ExecutionException failure) {
-          showWorkspaceProblem(
-              "stored-files",
-              "Read saved site files",
-              "Studio couldn’t read saved files for " + site.name() + ".",
-              failure.getCause(),
-              () -> loadDefaults(plan, receipt, use));
-        }
-      }
-    }.execute();
   }
 
   @Override
@@ -5932,11 +5709,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         running
             ? "A world command is still running, so this site can’t close yet."
             : "Studio can’t close this site until it can confirm the world command has stopped.";
-    if (running
-        && mutationDialog != null
-        && mutationDialog.isDisplayable()
-        && ((MutationPanel) mutationDialog.getContentPane()).busyDialog()) {
-      var dialog = mutationDialog;
+    var dialog = commandForms.busyReview();
+    if (running && dialog != null) {
       status.problem("close-world", text, "status.retry", "Show running command", dialog::toFront);
     } else {
       status.problem(
@@ -6042,69 +5816,24 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (focused && shown) dock.focusPane("inspector");
   }
 
-  /// A plan made from this window, for Save and plan with last settings.
-  private record MadePlan(PlanGenerationPanel.Settings settings, LocalCommandRuns.Entry run) {}
-
-  private MadePlan lastPlan;
-
-  private JDialog openPlanForm(CommandDefaults defaults) {
-    planGenerationDialog =
-        PlanGenerationPanel.show(this, site.root(), localCommandRuns, engines, defaults);
-    if (planGenerationDialog != null
-        && planGenerationDialog.getContentPane() instanceof PlanGenerationPanel form)
-      form.onSubmitted((settings, run) -> lastPlan = new MadePlan(settings, run));
-    return planGenerationDialog;
-  }
-
-  /// Saves the design and makes a plan with the settings of the last plan that succeeded here.
-  /// Anything that makes those settings doubtful opens the ordinary form instead, so nothing is
-  /// planned from inputs the builder has not seen. It never reaches a server.
+  /// Save first. If the design changed during the save, let the builder check the inputs.
   private void repeatPlan() {
-    var last = lastPlan;
-    if (last == null || !last.run().succeeded()) {
+    if (commandForms.showOpenPlan()) return;
+    var settings = commandForms.previousPlan();
+    if (settings == null) {
       run("plan.again");
-      status("Make a plan here once; later plans can reuse its settings.");
-      return;
+      status("Make a plan here once. Later plans can reuse its settings.");
+    } else if (!editor.hasUnsavedDesignFiles()) {
+      commandForms.repeatPlan(settings);
+    } else {
+      editor.saveDesignFiles(outcome -> {
+        if (disposed) return;
+        if (editor.hasUnsavedDesignFiles()) {
+          run("plan.again");
+          status("A design file was not saved, so check the plan in the form.");
+        } else commandForms.repeatPlan(settings);
+      });
     }
-    if (planGenerationDialog != null && planGenerationDialog.isDisplayable()) {
-      planGenerationDialog.toFront();
-      return;
-    }
-    if (!editor.hasUnsavedDesignFiles()) {
-      planWith(last.settings());
-      return;
-    }
-    editor.saveDesignFiles(outcome -> {
-      if (disposed) return;
-      if (editor.hasUnsavedDesignFiles()) {
-        run("plan.again");
-        status("A design file was not saved, so check the plan in the form.");
-      } else planWith(last.settings());
-    });
-  }
-
-  private void planWith(PlanGenerationPanel.Settings settings) {
-    var why = unavailableReason("plan.again");
-    if (why != null) {
-      status(why);
-      return;
-    }
-    loadDefaults(defaults -> {
-      if (disposed) return;
-      boolean sameWorld =
-          (defaults.snapshot() == null || defaults.snapshot().equals(settings.snapshot()))
-              && (defaults.registry() == null || defaults.registry().equals(settings.registry()));
-      var dialog = openPlanForm(defaults);
-      if (dialog == null) return;
-      LocalCommandPanel.attachActions(dialog, this);
-      bindCommandResults();
-      if (!sameWorld) {
-        status("The world data changed since the last plan, so check it before planning.");
-        return;
-      }
-      if (dialog.getContentPane() instanceof PlanGenerationPanel form && !form.repeat(settings))
-        status("Check the plan settings in the form.");
-    });
   }
 
   /// The keyboard resize in progress, or null.
@@ -6207,28 +5936,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void closeCommandDialogs() {
-    if (planGenerationDialog != null) {
-      ((PlanGenerationPanel) planGenerationDialog.getContentPane()).close();
-      planGenerationDialog.dispose();
-    }
-    if (renderAllDialog != null) {
-      ((RenderAllPanel) renderAllDialog.getContentPane()).close();
-      renderAllDialog.dispose();
-    }
-    if (receiptNoteDialog != null) {
-      ((ReceiptNotePanel) receiptNoteDialog.getContentPane()).close();
-      receiptNoteDialog.dispose();
-    }
-    closeMutationReview.run();
-    closeMutationReview = () -> {};
-    if (applyDryRunDialog != null) {
-      ((ApplyDryRunPanel) applyDryRunDialog.getContentPane()).close();
-      applyDryRunDialog.dispose();
-    }
-    if (fetchWorldDialog != null) {
-      ((FetchWorldPanel) fetchWorldDialog.getContentPane()).close();
-      fetchWorldDialog.dispose();
-    }
+    commandForms.close();
     if (recoveryDialog != null) {
       ((RecoveryPanel) recoveryDialog.getContentPane()).close();
       recoveryDialog.dispose();
@@ -6236,10 +5944,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (serversDialog != null) {
       ((ServerConfigurationPanel) serversDialog.getContentPane()).close();
       serversDialog.dispose();
-    }
-    if (checkEvidenceDialog != null) {
-      ((CheckEvidencePanel) checkEvidenceDialog.getContentPane()).close();
-      checkEvidenceDialog.dispose();
     }
     if (formatCheckDialog != null) {
       ((FormatCheckPanel) formatCheckDialog.getContentPane()).close();

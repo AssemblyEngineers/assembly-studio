@@ -339,6 +339,25 @@ class CheckEvidencePanelTest {
     if (interrupted) Thread.currentThread().interrupt();
   }
 
+  @Test
+  void openingAnotherReceiptRespectsANewerChoiceInsideTheForm() throws Exception {
+    var defaults = CommandDefaultsTest.defaults(temporary, java.util.Map.of());
+    SwingUtilities.invokeAndWait(() -> {
+      var panel = new CheckEvidencePanel(temporary, () -> null, () -> {});
+      try {
+        LocalCommandPanel.withDefaults(panel, defaults);
+        var first = panel.selectedTarget();
+        var other = defaults.receipts().getLast();
+        assertTrue(panel.chooseTarget(first, other, defaults));
+        assertEquals(other, field(panel, "Receipt").getText());
+        assertFalse(panel.chooseTarget(first, first, defaults));
+        assertEquals(other, field(panel, "Receipt").getText());
+      } finally {
+        panel.close();
+      }
+    });
+  }
+
   /// The engine's Check refuses a rollback receipt, so the form offers an Apply receipt first and
   /// says why a chosen rollback receipt cannot run, naming the comparison to make instead.
   @Test

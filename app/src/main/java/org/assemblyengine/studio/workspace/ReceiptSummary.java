@@ -273,10 +273,6 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
     }
   }
 
-  static final String NOT_CHECKABLE =
-      "Check takes an Apply receipt. To see whether this rollback restored the blocks, fetch the"
-          + " world and compare it with the snapshot from before the Apply.";
-
   private void showState(String text, Chip.Kind kind) {
     state.removeAll();
     state.add(named("receiptState", new Chip(text, kind)));
@@ -308,7 +304,7 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
   /// target.
   private record ReceiptActions(String receiptId, String rollbackRefusal, String checkRefusal) {
     static ReceiptActions of(ReceiptInspection.Receipt receipt) {
-      var checkRefusal = receipt.kind().equals("apply") ? null : NOT_CHECKABLE;
+      var checkRefusal = receipt.kind().equals("apply") ? null : CommandDefaults.NOT_CHECKABLE;
       return new ReceiptActions(receipt.receiptId(), rollbackRefusal(receipt), checkRefusal);
     }
 

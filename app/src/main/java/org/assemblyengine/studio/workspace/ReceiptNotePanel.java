@@ -153,7 +153,7 @@ final class ReceiptNotePanel extends LocalCommandPanel {
   @Override
   protected void applyDefaults(CommandDefaults defaults) {
     this.defaults = defaults;
-    pick(plan, defaults.plans(), defaults.plan());
+    targetPicker(plan, defaults.plans(), defaults.plan());
     var name = defaults.inspector().read();
     if (name.isBlank()) name = System.getProperty("user.name", "");
     if (by.getText().isBlank()) by.setText(name);

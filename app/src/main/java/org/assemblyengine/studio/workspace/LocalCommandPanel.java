@@ -87,6 +87,7 @@ abstract class LocalCommandPanel extends DialogScaffold {
   private List<Invocation> displayed;
   private boolean defaultsAttached;
   private CommandDefaults choices;
+  private JTextField target;
   private ServerInputs serverInputs;
   private SiteMemory memory;
   private StudioPreferences preferences;
@@ -132,10 +133,6 @@ abstract class LocalCommandPanel extends DialogScaffold {
     if (defaults == null) return panel;
     panel.refreshDefaults(defaults);
     return panel;
-  }
-
-  static void bindResultAction(JDialog dialog, Consumer<LocalCommandRuns.Entry> callback) {
-    ((LocalCommandPanel) dialog.getContentPane()).bindResultAction(callback);
   }
 
   final void bindResultAction(Consumer<LocalCommandRuns.Entry> callback) {
@@ -195,6 +192,30 @@ abstract class LocalCommandPanel extends DialogScaffold {
 
   protected final void registerControl(JComponent input) {
     if (!inputs.contains(input)) inputs.add(input);
+  }
+
+  /// The plan or receipt another surface can explicitly request in this window.
+  protected final void targetPicker(JTextField field, List<String> values, String preferred) {
+    target = field;
+    pick(field, values, preferred);
+  }
+
+  final String selectedTarget() {
+    return target == null ? null : target.getText();
+  }
+
+  /// A choice made in the form while the site was being read wins over the earlier request.
+  final boolean chooseTarget(String previous, String id, CommandDefaults defaults) {
+    if (closed
+        || preparing
+        || active != null
+        || target == null
+        || !Objects.equals(previous, selectedTarget())
+        || !(target.getClientProperty("commandPicker") instanceof JComboBox<?> picker)
+        || !picker.isEnabled()) return false;
+    refreshDefaults(defaults);
+    picker.setSelectedItem(id);
+    return id.equals(selectedTarget());
   }
 
   protected final void pick(JTextField field, List<String> values) {

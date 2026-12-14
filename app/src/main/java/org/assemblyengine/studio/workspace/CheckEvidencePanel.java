@@ -84,7 +84,7 @@ final class CheckEvidencePanel extends LocalCommandPanel {
         defaults.receipt() != null && defaults.checkable(defaults.receipt())
             ? defaults.receipt()
             : ordered.stream().filter(defaults::checkable).findFirst().orElse(defaults.receipt());
-    pick(receipt, ordered, preferred);
+    targetPicker(receipt, ordered, preferred);
     pick(snapshot, defaults.snapshots(), defaults.snapshot());
   }
 
@@ -95,7 +95,7 @@ final class CheckEvidencePanel extends LocalCommandPanel {
     if (chosen.isEmpty() || defaults.checkable(chosen)) return null;
     return CommandDefaults.shortId(chosen)
         + " is a rollback receipt. "
-        + ReceiptSummary.NOT_CHECKABLE;
+        + CommandDefaults.NOT_CHECKABLE;
   }
 
   @Override

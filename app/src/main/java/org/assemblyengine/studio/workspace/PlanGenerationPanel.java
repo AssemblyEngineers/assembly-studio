@@ -20,7 +20,11 @@ final class PlanGenerationPanel extends LocalCommandPanel {
   /// @param snapshot the world snapshot's digest
   /// @param registry the block list's digest
   /// @param stage the maximum cells per stage, or blank for one stage
-  record Settings(String snapshot, String registry, String stage) {}
+  record Settings(String snapshot, String registry, String stage) {
+    boolean matches(CommandDefaults available) {
+      return snapshot.equals(available.snapshot()) && registry.equals(available.registry());
+    }
+  }
 
   private java.util.function.BiConsumer<Settings, LocalCommandRuns.Entry> submitted =
       (settings, entry) -> {};

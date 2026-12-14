@@ -4,9 +4,11 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.event.KeyEvent;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
@@ -33,6 +35,11 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 
 final class RenderAllPanel extends LocalCommandPanel {
+  private static final Pattern PLAN_ID = Pattern.compile("p-[0-9a-f]{16}");
+  private static final String ALL_VIEWS = "All views";
+  // Each saved view contributes one command to a batch.
+  private static final int MAX_SAVED_VIEWS = 64;
+
   private JTextField plan, assets;
   private JComboBox<String> image;
   private JComboBox<String> view;
@@ -113,7 +120,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     form.field("Asset archive", CommandPickers.fileField(assets), "");
     archiveHint = form.hintAt(1, 0);
     archiveHint.setName("renderAllArchiveHint");
-    view = new JComboBox<>(new String[] {"All views"});
+    view = new JComboBox<>(new String[] {ALL_VIEWS});
     view.setName("renderAllView");
     registerInput(view);
     load = Buttons.secondary("Refresh views");
@@ -159,14 +166,14 @@ final class RenderAllPanel extends LocalCommandPanel {
     selectionChanged();
     if (autoLoad)
       SwingUtilities.invokeLater(() -> {
-        if (!disposed && plan.getText().matches("p-[0-9a-f]{16}")) loadViews();
+        if (!disposed && hasPlanId(plan.getText())) loadViews();
       });
   }
 
   private void loadViews() {
     if (disposed || !load.isEnabled()) return;
     String selected = plan.getText();
-    if (!selected.matches("p-[0-9a-f]{16}")) {
+    if (!hasPlanId(selected)) {
       invalidateViews();
       discovery.setText("Choose a saved plan.");
       return;
@@ -179,46 +186,62 @@ final class RenderAllPanel extends LocalCommandPanel {
     Thread.ofVirtual()
         .name("studio-render-views")
         .start(() -> {
-          PlanInspection.Result observation;
-          try {
-            observation = inspect.apply(site(), selected);
-          } catch (RuntimeException failure) {
-            observation =
-                new PlanInspection.Result(
-                    PlanInspection.Status.UNREADABLE, "Could not inspect saved views.", null);
-          }
-          var result = observation;
-          SwingUtilities.invokeLater(() -> {
-            if (disposed) return;
-            load.setEnabled(true);
-            if (generation != request || !plan.getText().equals(selected)) {
-              if (autoLoad && plan.getText().matches("p-[0-9a-f]{16}")) loadViews();
-              return;
-            }
-            if (result != null
-                && result.status() == PlanInspection.Status.UNVERIFIED
-                && result.manifest().planId().equals(selected)
-                && !result.manifest().views().isEmpty()
-                && result.manifest().views().size() <= 64) {
-              prepared = result.manifest();
-              var selectedView = view.getSelectedItem();
-              var choices = new java.util.ArrayList<String>();
-              choices.add("All views");
-              choices.addAll(prepared.views());
-              view.setModel(new DefaultComboBoxModel<>(choices.toArray(String[]::new)));
-              if (choices.contains(selectedView)) view.setSelectedItem(selectedView);
-              discovery.setText(prepared.views().size() + " saved views.");
-            } else {
-              discovery.setText(
-                  result != null
-                          && result.manifest() != null
-                          && result.manifest().views().size() > 64
-                      ? "More than 64 views; use Render view for individual renders."
-                      : "Views unavailable. Inspect the plan before retrying.");
-            }
-            selectionChanged();
-          });
+          var result = inspectViews(selected);
+          SwingUtilities.invokeLater(() -> publishViews(request, selected, result));
         });
+  }
+
+  private PlanInspection.Result inspectViews(String selected) {
+    try {
+      return inspect.apply(site(), selected);
+    } catch (RuntimeException failure) {
+      return new PlanInspection.Result(
+          PlanInspection.Status.UNREADABLE, "Could not inspect saved views.", null);
+    }
+  }
+
+  private void publishViews(long request, String selected, PlanInspection.Result result) {
+    if (disposed) return;
+    // A changed selection can start a new read only after the previous one releases the loader.
+    load.setEnabled(true);
+    if (generation != request || !plan.getText().equals(selected)) {
+      if (autoLoad && hasPlanId(plan.getText())) loadViews();
+      return;
+    }
+    // PlanInspection only supplies a manifest when the saved plan was readable.
+    var manifest = result == null ? null : result.manifest();
+    if (hasUsableViews(selected, manifest)) showViewChoices(manifest);
+    else discovery.setText(unavailableViews(manifest));
+    selectionChanged();
+  }
+
+  private static boolean hasPlanId(String text) {
+    return PLAN_ID.matcher(text).matches();
+  }
+
+  private static boolean hasUsableViews(String selected, PlanInspection.Manifest manifest) {
+    return manifest != null
+        && manifest.planId().equals(selected)
+        && !manifest.views().isEmpty()
+        && manifest.views().size() <= MAX_SAVED_VIEWS;
+  }
+
+  private static String unavailableViews(PlanInspection.Manifest manifest) {
+    return manifest != null && manifest.views().size() > MAX_SAVED_VIEWS
+        ? "More than " + MAX_SAVED_VIEWS + " views; use Render view for individual renders."
+        : "Views unavailable. Inspect the plan before retrying.";
+  }
+
+  private void showViewChoices(PlanInspection.Manifest manifest) {
+    // The picker can notify listeners as its model changes, so commands must see the new manifest.
+    prepared = manifest;
+    var selectedView = view.getSelectedItem();
+    var choices = new ArrayList<String>();
+    choices.add(ALL_VIEWS);
+    choices.addAll(manifest.views());
+    view.setModel(new DefaultComboBoxModel<>(choices.toArray(String[]::new)));
+    if (choices.contains(selectedView)) view.setSelectedItem(selectedView);
+    discovery.setText(manifest.views().size() + " saved views.");
   }
 
   @Override
@@ -271,7 +294,7 @@ final class RenderAllPanel extends LocalCommandPanel {
     var frozen =
         prepared.views().stream()
             .filter(name ->
-                "All views".equals(view.getSelectedItem()) || name.equals(view.getSelectedItem()))
+                ALL_VIEWS.equals(view.getSelectedItem()) || name.equals(view.getSelectedItem()))
             .map(view ->
                 RenderGeneration.invocation(
                     executablePath(),
@@ -377,19 +400,10 @@ final class RenderAllPanel extends LocalCommandPanel {
     super.close();
   }
 
-  void choosePlan(String id, CommandDefaults defaults) {
-    if (defaults.plans().contains(id)
-        && plan.getClientProperty("commandPicker") instanceof JComboBox<?> picker
-        && picker.isEnabled()) {
-      refreshDefaults(defaults);
-      picker.setSelectedItem(id);
-    }
-  }
-
   @Override
   protected void applyDefaults(CommandDefaults defaults) {
     this.defaults = defaults;
-    pick(plan, defaults.plans(), defaults.plan());
+    targetPicker(plan, defaults.plans(), defaults.plan());
     if (assets.getText().isBlank()) assets.setText(defaults.archive());
     if (!archivePickerInstalled) {
       archivePickerInstalled = true;
@@ -409,6 +423,6 @@ final class RenderAllPanel extends LocalCommandPanel {
                 }
               }));
     }
-    if (prepared == null && plan.getText().matches("p-[0-9a-f]{16}")) loadViews();
+    if (prepared == null && hasPlanId(plan.getText())) loadViews();
   }
 }
