@@ -46,18 +46,20 @@ final class DockActions {
   private final LayoutStore layouts;
   private final Consumer<String> status;
   private final Runnable arranged;
-  private SiteActions layer;
+  private final SiteActions layer;
   private boolean savedLayout;
   private boolean checkingLayout;
   private long layoutVersion;
   private boolean restoring;
 
   private DockActions(
+      SiteActions layer,
       PaneRegistry registry,
       DockHost dock,
       LayoutStore layouts,
       Consumer<String> status,
       Runnable arranged) {
+    this.layer = layer;
     this.registry = registry;
     this.dock = dock;
     this.layouts = layouts;
@@ -86,11 +88,18 @@ final class DockActions {
       LayoutStore layouts,
       Consumer<String> status,
       Runnable arranged) {
-    new DockActions(registry, dock, layouts, status, arranged).registerAll(layer);
+    new DockActions(layer, registry, dock, layouts, status, arranged).registerAll();
   }
 
-  private void registerAll(SiteActions layer) {
-    this.layer = layer;
+  private void registerAll() {
+    registerFocusActions();
+    registerMoveActions();
+    registerPaneActions();
+    registerLayoutActions();
+    checkSavedLayout();
+  }
+
+  private void registerFocusActions() {
     var panes = registry.panes();
     for (int i = 0; i < panes.size(); i++) {
       var spec = panes.get(i);
@@ -126,7 +135,9 @@ final class DockActions {
             GO,
             () -> cycle(-1),
             () -> openPanes().size() < 2 ? "Fewer than two panes are open." : null));
+  }
 
+  private void registerMoveActions() {
     for (var region : PaneRegion.values()) {
       var arrow =
           switch (region) {
@@ -145,33 +156,12 @@ final class DockActions {
               () -> arrange(id -> dock.movePane(id, region), () -> movable("moved")),
               () -> movable("moved")));
     }
-    layer.register(
-        new SiteAction(
-            FLOAT,
-            "Float pane",
-            "ctrl alt F",
-            "ctrl shift F",
-            VIEW,
-            () -> arrange(dock::floatPane, this::floatable),
-            this::floatable));
-    layer.register(
-        new SiteAction(
-            DOCK,
-            "Dock pane",
-            "ctrl alt D",
-            "ctrl shift D",
-            VIEW,
-            () -> arrange(dock::dockPane, this::dockable),
-            this::dockable));
-    layer.register(
-        new SiteAction(
-            CLOSE,
-            "Close pane",
-            "ctrl alt W",
-            "ctrl shift W",
-            VIEW,
-            () -> arrange(dock::closePane, this::closable),
-            this::closable));
+  }
+
+  private void registerPaneActions() {
+    registerFocusedArrangement(FLOAT, "Float pane", "F", id -> dock.floatPane(id), this::floatable);
+    registerFocusedArrangement(DOCK, "Dock pane", "D", id -> dock.dockPane(id), this::dockable);
+    registerFocusedArrangement(CLOSE, "Close pane", "W", id -> dock.closePane(id), this::closable);
     layer.register(
         new SiteAction(
             REOPEN,
@@ -187,15 +177,8 @@ final class DockActions {
               }
             },
             this::reopenable));
-    layer.register(
-        new SiteAction(
-            MAXIMIZE,
-            "Maximize pane",
-            "ctrl alt M",
-            "ctrl shift M",
-            VIEW,
-            () -> arrange(dock::maximizePane, this::maximizable),
-            this::maximizable));
+    registerFocusedArrangement(
+        MAXIMIZE, "Maximize pane", "M", id -> dock.maximizePane(id), this::maximizable);
     layer.register(
         new SiteAction(
             RESTORE,
@@ -211,6 +194,22 @@ final class DockActions {
               }
             },
             this::restorable));
+  }
+
+  private void registerFocusedArrangement(
+      String id, String name, String key, Consumer<String> change, Supplier<String> unavailable) {
+    layer.register(
+        new SiteAction(
+            id,
+            name,
+            "ctrl alt " + key,
+            "ctrl shift " + key,
+            VIEW,
+            () -> arrange(change, unavailable),
+            unavailable));
+  }
+
+  private void registerLayoutActions() {
     layer.register(
         new SiteAction(
             SAVE_LAYOUT,
@@ -229,7 +228,6 @@ final class DockActions {
             VIEW,
             this::restoreLayout,
             this::restorableLayout));
-    checkSavedLayout();
   }
 
   /// The panes in a window now, in registration order.

@@ -2,24 +2,32 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.JSplitPane;
 import javax.swing.JTabbedPane;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -35,35 +43,9 @@ class DockAreaTest {
   @Test
   void paneDigitsOpenFocusAndHideTheirPaneThenReturnToSource() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var original = java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager();
-      class Focus extends java.awt.DefaultKeyboardFocusManager {
-        void give(Component component) {
-          setGlobalFocusOwner(component);
-        }
-      }
-      var focus = new Focus();
-      var fields = new java.util.HashMap<String, javax.swing.JTextField>();
-      for (var id :
-          List.of(
-              "site",
-              "editor",
-              "run",
-              "inspector",
-              "agent",
-              "view3d",
-              "review",
-              "plan",
-              "annotations")) {
-        fields.put(
-            id,
-            new javax.swing.JTextField() {
-              @Override
-              public boolean requestFocusInWindow() {
-                focus.give(this);
-                return true;
-              }
-            });
-      }
+      var original = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      var focus = new PaneFocusManager();
+      var fields = paneFocusFields(focus);
       var registry = new PaneRegistry();
       WorkspacePanes.register(
           registry,
@@ -76,59 +58,108 @@ class DockAreaTest {
           fields.get("review"),
           fields.get("plan"),
           fields.get("annotations"),
-          fields.get("findings"));
-      var dock = new DockArea[1];
-      ActionContext context =
-          new ActionContext() {
-            public void run(String id) {
-              registry.panes().stream()
-                  .filter(spec -> id.equals(spec.viewAction()))
-                  .findFirst()
-                  .ifPresent(spec -> dock[0].togglePane(spec.id()));
-            }
-
-            public String commandLine(String id) {
-              return null;
-            }
-
-            public void status(String text) {}
-          };
-      dock[0] = new DockArea(registry, context);
-      java.awt.KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+          null);
+      var context = new PaneDigitActions(registry);
+      var dock = new DockArea(registry, context);
+      context.dock = dock;
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
       try {
-        org.assemblyengine.studio.actions.KeyBindings.install(
-            dock[0], JPanel.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, context);
-        var ids = List.of("site", "inspector", "review", "plan", "agent", "annotations", "view3d");
-        int modifier =
-            org.assemblyengine.studio.actions.StudioAction.MAC
-                ? KeyEvent.META_DOWN_MASK
-                : KeyEvent.ALT_DOWN_MASK;
-        for (int width : List.of(1440, 1100)) {
-          resize(dock[0], width);
-          focus.give(fields.get("editor"));
-          for (int i = 0; i < ids.size(); i++) {
-            var id = ids.get(i);
-            int digit = KeyEvent.VK_1 + i;
-            char display = (char) ('1' + i);
-            assertTrue(
-                SwingUtilities.processKeyBindings(
-                    new KeyEvent(
-                        fields.get("editor"), KeyEvent.KEY_PRESSED, 1, modifier, digit, display)));
-            assertEquals(id, dock[0].focusedPane());
-            assertTrue(dock[0].isOpen(id), id);
-            assertTrue(
-                SwingUtilities.processKeyBindings(
-                    new KeyEvent(
-                        fields.get(id), KeyEvent.KEY_PRESSED, 2, modifier, digit, display)));
-            assertEquals("editor", dock[0].focusedPane());
-            assertFalse(dock[0].isOpen(id), id);
+        var unbind = KeyBindings.install(dock, JPanel.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, context);
+        try {
+          for (int width : List.of(1440, 1100)) {
+            resize(dock, width);
+            focus.give(fields.get("editor"));
+            assertPaneDigits(dock, fields);
           }
+        } finally {
+          unbind.run();
         }
       } finally {
-        dock[0].dispose();
-        java.awt.KeyboardFocusManager.setCurrentKeyboardFocusManager(original);
+        try {
+          dock.dispose();
+        } finally {
+          KeyboardFocusManager.setCurrentKeyboardFocusManager(original);
+        }
       }
     });
+  }
+
+  private static Map<String, JTextField> paneFocusFields(PaneFocusManager focus) {
+    var fields = new HashMap<String, JTextField>();
+    for (var id :
+        List.of(
+            "site",
+            "editor",
+            "run",
+            "inspector",
+            "agent",
+            "view3d",
+            "review",
+            "plan",
+            "annotations")) {
+      fields.put(
+          id,
+          new JTextField() {
+            @Override
+            public boolean requestFocusInWindow() {
+              focus.give(this);
+              return true;
+            }
+          });
+    }
+    return fields;
+  }
+
+  private static void assertPaneDigits(DockArea dock, Map<String, JTextField> fields) {
+    var ids = List.of("site", "inspector", "review", "plan", "agent", "annotations", "view3d");
+    int modifier = StudioAction.MAC ? KeyEvent.META_DOWN_MASK : KeyEvent.ALT_DOWN_MASK;
+    for (int i = 0; i < ids.size(); i++) {
+      var id = ids.get(i);
+      int digit = KeyEvent.VK_1 + i;
+      char display = (char) ('1' + i);
+      assertTrue(
+          SwingUtilities.processKeyBindings(
+              new KeyEvent(
+                  fields.get("editor"), KeyEvent.KEY_PRESSED, 1, modifier, digit, display)));
+      assertEquals(id, dock.focusedPane());
+      assertTrue(dock.isOpen(id), id);
+      assertTrue(
+          SwingUtilities.processKeyBindings(
+              new KeyEvent(fields.get(id), KeyEvent.KEY_PRESSED, 2, modifier, digit, display)));
+      assertEquals("editor", dock.focusedPane());
+      assertFalse(dock.isOpen(id), id);
+    }
+  }
+
+  private static final class PaneFocusManager extends DefaultKeyboardFocusManager {
+    void give(Component component) {
+      setGlobalFocusOwner(component);
+    }
+  }
+
+  private static final class PaneDigitActions implements ActionContext {
+    private final PaneRegistry registry;
+    private DockArea dock;
+
+    PaneDigitActions(PaneRegistry registry) {
+      this.registry = registry;
+    }
+
+    @Override
+    public void run(String id) {
+      registry.panes().stream()
+          .filter(spec -> id.equals(spec.viewAction()))
+          .findFirst()
+          .ifPresent(spec -> dock.togglePane(spec.id()));
+    }
+
+    @Override
+    public String commandLine(String id) {
+      return null;
+    }
+
+    @Override
+    public void status(String text) {}
   }
 
   @Test
@@ -452,6 +483,64 @@ class DockAreaTest {
       area.resetLayout();
       assertTrue(Math.abs(initial - split.getDividerLocation()) <= 1);
     });
+  }
+
+  @Test
+  void keyboardResizeKeepsThePreviewSplitAcrossStackingAndEscapeRestoresIt() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new FakeContext();
+      var area = area(context, new ToolWindow("site", "Site", "folder"));
+      try {
+        resize(area, 1440);
+        var split = ancestorSplit(find(area, "Editor"), JSplitPane.HORIZONTAL_SPLIT);
+        assertTrue(SwingUtilities.isDescendingFrom(find(area, "3D view"), split));
+        int initial = split.getDividerLocation();
+        resizePreviewByKeyboard(area, split, KeyEvent.VK_ENTER);
+        int kept = split.getDividerLocation();
+        assertEquals(initial - StudioTheme.px("divider-key-step"), kept);
+
+        resize(area, 700);
+        assertEquals(JSplitPane.VERTICAL_SPLIT, split.getOrientation());
+        resize(area, 1440);
+        assertEquals(JSplitPane.HORIZONTAL_SPLIT, split.getOrientation());
+        assertEquals(kept, split.getDividerLocation(), 1);
+
+        int beforeCancel = split.getDividerLocation();
+        resizePreviewByKeyboard(area, split, KeyEvent.VK_ESCAPE);
+        assertEquals(beforeCancel, split.getDividerLocation());
+        resize(area, 700);
+        resize(area, 1440);
+        assertEquals(beforeCancel, split.getDividerLocation(), 1);
+      } finally {
+        area.dispose();
+        context.siteActions().close();
+      }
+    });
+  }
+
+  private static void resizePreviewByKeyboard(DockArea area, JSplitPane split, int finishKey) {
+    var mode = PaneResize.start(area, ignored -> {}, () -> {});
+    assertNotNull(mode);
+    try {
+      int dividers = PaneResize.dividers(area).size();
+      for (int i = 0; i < dividers && mode.current() != split; i++)
+        pressResizeKey(mode, area, KeyEvent.VK_TAB);
+      assertSame(split, mode.current());
+      int before = split.getDividerLocation();
+      pressResizeKey(mode, area, KeyEvent.VK_LEFT);
+      assertTrue(split.getDividerLocation() < before);
+      pressResizeKey(mode, area, finishKey);
+      assertFalse(mode.active());
+    } finally {
+      mode.finish(false);
+    }
+  }
+
+  private static void pressResizeKey(PaneResize mode, DockArea area, int code) {
+    assertTrue(
+        mode.dispatchKeyEvent(
+            new KeyEvent(area, KeyEvent.KEY_PRESSED, 0, 0, code, KeyEvent.CHAR_UNDEFINED)));
+    layoutTree(area);
   }
 
   @Test

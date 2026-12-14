@@ -231,38 +231,42 @@ public class FloatUtilsFrame extends JFrame
       return;
     }
 
-    Dockable dockable =
+    Dockable target =
         DockingComponentUtils.findDockableAtScreenPos(mousePosOnScreen, referenceDockingWindow);
-
-    Dockable floatingDockable = null;
-
-    if (floatListener instanceof DisplayPanelFloatListener) {
-      floatingDockable = ((DisplayPanelFloatListener) floatListener).getDockable();
+    // A whole-window drag cannot target a tab. Keep the drag kind even if its dockable is null.
+    var panelDrag = floatListener instanceof DisplayPanelFloatListener listener ? listener : null;
+    Dockable floatingDockable = panelDrag == null ? null : panelDrag.getDockable();
+    updateDockableHandles(target, panelDrag != null, floatingDockable);
+    updateOverlay(mousePosOnScreen, panelDrag != null, floatingDockable);
+    repaint();
+    if (overlay.requiresRedraw() || prevVisible != overlay.isVisible()) {
+      repaint();
+      overlay.clearRedraw();
     }
+  }
 
-    if (dockable != currentDockable) {
-      if (dockable == null) {
-        dockableHandles = null;
-      } else if (floatListener instanceof DisplayPanelFloatListener) {
-        dockableHandles = new DockableHandles(this, dockable, floatingDockable);
-      } else {
-        dockableHandles = new DockableHandles(this, dockable);
-      }
-    }
-    currentDockable = dockable;
+  private void updateDockableHandles(
+      Dockable target, boolean panelDrag, Dockable floatingDockable) {
+    if (target == currentDockable) return;
+    dockableHandles =
+        target == null
+            ? null
+            : panelDrag
+                ? new DockableHandles(this, target, floatingDockable)
+                : new DockableHandles(this, target);
+    currentDockable = target;
+  }
 
+  private void updateOverlay(Point mousePosOnScreen, boolean panelDrag, Dockable floatingDockable) {
+    // Root handles take precedence over pane handles and tabs at the same screen position.
     if (rootHandles.isOverHandle()) {
-      if (!floatingFrame.isVisible()) {
-        changeVisibility(floatingFrame, true);
-      }
+      changeVisibility(floatingFrame, true);
       overlay.updateForRoot(root, rootHandles.getRegion());
     } else if (dockableHandles != null) {
-      if (!floatingFrame.isVisible()) {
-        changeVisibility(floatingFrame, true);
-      }
+      changeVisibility(floatingFrame, true);
       overlay.updateForDockable(
           currentDockable, floatingDockable, mousePosOnScreen, dockableHandles.getRegion());
-    } else if (currentDockable == null && floatListener instanceof DisplayPanelFloatListener) {
+    } else if (currentDockable == null && panelDrag) {
       CustomTabbedPane tabbedPane =
           DockingComponentUtils.findTabbedPaneAtPos(mousePosOnScreen, referenceDockingWindow);
 
@@ -271,13 +275,8 @@ public class FloatUtilsFrame extends JFrame
       if (tabbedPane != null) {
         overlay.updateForTab(tabbedPane, mousePosOnScreen);
       }
-    } else if (!floatingFrame.isVisible()) {
+    } else {
       changeVisibility(floatingFrame, true);
-    }
-    repaint();
-    if (overlay.requiresRedraw() || prevVisible != overlay.isVisible()) {
-      repaint();
-      overlay.clearRedraw();
     }
   }
 

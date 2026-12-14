@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -11,11 +13,13 @@ import java.util.List;
 import java.util.Objects;
 import java.util.TreeSet;
 import java.util.function.Consumer;
+import javax.swing.AbstractAction;
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JMenuItem;
@@ -47,7 +51,7 @@ final class WorkspaceToolbar extends StudioPanel {
   private final JButton solveMenu = Buttons.quiet("", Buttons.Height.COMPACT);
   private final javax.swing.JLabel solveStanding = new javax.swing.JLabel();
   private final JPanel runWidget =
-      new StudioPanel(new java.awt.BorderLayout()) {
+      new StudioPanel(new BorderLayout()) {
         @Override
         public Dimension getMaximumSize() {
           return getPreferredSize();
@@ -64,7 +68,7 @@ final class WorkspaceToolbar extends StudioPanel {
   private final ButtonGroup extensionTools = new ButtonGroup();
   private Runnable drawingToolsChanged = () -> {};
   private boolean drawingTools;
-  private ToolEntry selectEntry;
+  private final ToolEntry selectEntry;
   private final ActionContext context;
   private final JButton siteButton;
   private final JButton snapshot = Buttons.quiet("");
@@ -100,10 +104,6 @@ final class WorkspaceToolbar extends StudioPanel {
   WorkspaceToolbar(String siteName, Mode mode, ActionContext context) {
     this.context = context;
     this.mode = mode;
-    var siteLabel =
-        siteName.codePointCount(0, siteName.length()) <= 24
-            ? siteName
-            : siteName.substring(0, siteName.offsetByCodePoints(0, 23)) + "…";
     setLayout(new BoxLayout(this, BoxLayout.X_AXIS));
     StudioTheme.bg(this, "surface-base");
     setBorder(
@@ -113,14 +113,7 @@ final class WorkspaceToolbar extends StudioPanel {
             StudioTheme.px("space-8"),
             StudioTheme.px("space-12")));
 
-    siteButton = Buttons.quiet(siteLabel);
-    siteButton.setIcon(Icons.get("folder", StudioTheme.px("icon-sm"), "text-secondary"));
-    siteButton.setFocusable(true);
-    StudioTheme.fg(siteButton, "text-secondary");
-    siteButton.setName("workspaceSite");
-    siteButton.setToolTipText(siteName);
-    siteButton.getAccessibleContext().setAccessibleName("Sites: " + siteName);
-    bind(siteButton, "file.choose-recent-site");
+    siteButton = createSiteButton(siteName);
     add(siteButton);
     snapshot.setName("workspaceSnapshot");
     snapshot.setIcon(Icons.get("snapshot"));
@@ -135,78 +128,7 @@ final class WorkspaceToolbar extends StudioPanel {
     select.setToolTipText("Select (Esc)");
     select.setSelected(true);
     extensionArea.add(selectEntry);
-    solve.setName("workspaceSolve");
-    solve.setIcon(Icons.get("solve"));
-    solve.setFocusable(true);
-    solve.setLayout(new java.awt.BorderLayout());
-    solve.setHorizontalAlignment(javax.swing.SwingConstants.LEADING);
-    solveStanding.setIcon(
-        new javax.swing.Icon() {
-          @Override
-          public int getIconWidth() {
-            return StudioTheme.px("space-8");
-          }
-
-          @Override
-          public int getIconHeight() {
-            return getIconWidth();
-          }
-
-          @Override
-          public void paintIcon(
-              java.awt.Component component, java.awt.Graphics graphics, int x, int y) {
-            if (solveStatus == null) return;
-            String token =
-                switch (solveStatus.state()) {
-                  case SOLVED -> "success-text";
-                  case NEEDS_SOLVE -> "warning-text";
-                  case SOLVING -> "accent-text";
-                  case STOPPED, FAILED -> "danger-text";
-                  case UNAVAILABLE -> "text-secondary";
-                };
-            graphics.setColor(StudioTheme.color(token));
-            graphics.fillOval(x, y, getIconWidth(), getIconHeight());
-          }
-        });
-    solveStanding.setVerticalAlignment(javax.swing.SwingConstants.CENTER);
-    solveStanding.setBorder(Ui.pad(0, StudioTheme.px("space-6"), 0, 0));
-    solve.add(solveStanding, java.awt.BorderLayout.LINE_END);
-    // The button runs what it shows: the element's solve, or Cancel solve while one waits.
-    solve.addActionListener(event -> {
-      if (solve.getClientProperty("studio.actionId") instanceof String id)
-        MenuBars.dispatch(context, id);
-    });
-    solveMenu.setFocusable(true);
-    solveMenu.setIcon(Icons.get("chevron-down"));
-    solveMenu.getAccessibleContext().setAccessibleName("Solve options");
-    bind(solveMenu, "solve.options");
-    runWidget.setOpaque(false);
-    int stroke = StudioTheme.px("stroke-hairline");
-    runWidget.setBorder(Ui.line(stroke, stroke, stroke, stroke));
-    var split = new StudioPanel(new java.awt.BorderLayout());
-    split.setOpaque(false);
-    split.setBorder(Ui.line(0, stroke, 0, 0));
-    split.add(solveMenu, java.awt.BorderLayout.CENTER);
-    solveWait.setName("workspaceSolveWait");
-    solveWait.setBorder(Ui.pad(0, StudioTheme.px("space-8"), 0, StudioTheme.px("space-8")));
-    solveWait.setVisible(false);
-    runWidget.add(solveWait, java.awt.BorderLayout.LINE_START);
-    runWidget.add(solve, java.awt.BorderLayout.CENTER);
-    runWidget.add(split, java.awt.BorderLayout.LINE_END);
-    runWidget
-        .getActionMap()
-        .put(
-            CANCEL_SOLVE,
-            new javax.swing.AbstractAction() {
-              @Override
-              public void actionPerformed(java.awt.event.ActionEvent event) {
-                MenuBars.dispatch(context, CANCEL_SOLVE);
-              }
-            });
-    runWidget.setVisible(false);
-    // Solve is disabled the moment a solve starts; a click on it never sends focus down the
-    // toolbar.
-    FocusReturn.install(runWidget);
+    configureRunWidget();
     add(runWidget);
     add(Box.createHorizontalGlue());
     step(CommandFlow.NEW_DESIGN, "workspaceNewDesign", true);
@@ -219,6 +141,97 @@ final class WorkspaceToolbar extends StudioPanel {
     icon("settings", "app.settings");
     refreshAvailability();
     context.onAvailabilityChanged(this::refreshAvailability);
+  }
+
+  private JButton createSiteButton(String siteName) {
+    var label =
+        siteName.codePointCount(0, siteName.length()) <= 24
+            ? siteName
+            : siteName.substring(0, siteName.offsetByCodePoints(0, 23)) + "…";
+    var button = Buttons.quiet(label);
+    button.setIcon(Icons.get("folder", StudioTheme.px("icon-sm"), "text-secondary"));
+    button.setFocusable(true);
+    StudioTheme.fg(button, "text-secondary");
+    button.setName("workspaceSite");
+    button.setToolTipText(siteName);
+    button.getAccessibleContext().setAccessibleName("Sites: " + siteName);
+    bind(button, "file.choose-recent-site");
+    return button;
+  }
+
+  private void configureRunWidget() {
+    solve.setName("workspaceSolve");
+    solve.setIcon(Icons.get("solve"));
+    solve.setFocusable(true);
+    solve.setLayout(new BorderLayout());
+    solve.setHorizontalAlignment(SwingConstants.LEADING);
+    solveStanding.setIcon(new SolveStandingIcon());
+    solveStanding.setVerticalAlignment(SwingConstants.CENTER);
+    solveStanding.setBorder(Ui.pad(0, StudioTheme.px("space-6"), 0, 0));
+    solve.add(solveStanding, BorderLayout.LINE_END);
+    // The button runs what it shows: the element's solve, or Cancel solve while one waits.
+    solve.addActionListener(event -> {
+      if (solve.getClientProperty("studio.actionId") instanceof String id)
+        MenuBars.dispatch(context, id);
+    });
+    solveMenu.setFocusable(true);
+    solveMenu.setIcon(Icons.get("chevron-down"));
+    solveMenu.getAccessibleContext().setAccessibleName("Solve options");
+    bind(solveMenu, "solve.options");
+    runWidget.setOpaque(false);
+    int stroke = StudioTheme.px("stroke-hairline");
+    runWidget.setBorder(Ui.line(stroke, stroke, stroke, stroke));
+    var split = new StudioPanel(new BorderLayout());
+    split.setOpaque(false);
+    split.setBorder(Ui.line(0, stroke, 0, 0));
+    split.add(solveMenu, BorderLayout.CENTER);
+    solveWait.setName("workspaceSolveWait");
+    solveWait.setBorder(Ui.pad(0, StudioTheme.px("space-8"), 0, StudioTheme.px("space-8")));
+    solveWait.setVisible(false);
+    runWidget.add(solveWait, BorderLayout.LINE_START);
+    runWidget.add(solve, BorderLayout.CENTER);
+    runWidget.add(split, BorderLayout.LINE_END);
+    runWidget
+        .getActionMap()
+        .put(
+            CANCEL_SOLVE,
+            new AbstractAction() {
+              @Override
+              public void actionPerformed(java.awt.event.ActionEvent event) {
+                MenuBars.dispatch(context, CANCEL_SOLVE);
+              }
+            });
+    runWidget.setVisible(false);
+    // Solve is disabled the moment a solve starts; a click on it never sends focus down the
+    // toolbar.
+    FocusReturn.install(runWidget);
+  }
+
+  private final class SolveStandingIcon implements Icon {
+    @Override
+    public int getIconWidth() {
+      return StudioTheme.px("space-8");
+    }
+
+    @Override
+    public int getIconHeight() {
+      return getIconWidth();
+    }
+
+    @Override
+    public void paintIcon(Component component, Graphics graphics, int x, int y) {
+      if (solveStatus == null) return;
+      String token =
+          switch (solveStatus.state()) {
+            case SOLVED -> "success-text";
+            case NEEDS_SOLVE -> "warning-text";
+            case SOLVING -> "accent-text";
+            case STOPPED, FAILED -> "danger-text";
+            case UNAVAILABLE -> "text-secondary";
+          };
+      graphics.setColor(StudioTheme.color(token));
+      graphics.fillOval(x, y, getIconWidth(), getIconHeight());
+    }
   }
 
   private void bind(JButton button, String id) {
@@ -468,68 +481,72 @@ final class WorkspaceToolbar extends StudioPanel {
   private void refreshSolve() {
     var current = solveStatus;
     if (current == null && solveBlocked == null && !solveWaiting && solveTarget == null) return;
-    String label =
-        solveWaiting
-            ? Actions.get(CANCEL_SOLVE).name()
-            : current != null
-                ? "Solve " + current.element()
-                : solveTarget != null ? "Solve " + solveTarget : "Solve";
-    if (!label.equals(solve.getText())) {
-      solve.setText(label);
-      int inset = StudioTheme.px("space-8");
-      int width =
-          3 * inset
-              + StudioTheme.px("space-6")
-              + solve.getIcon().getIconWidth()
-              + solve.getIconTextGap()
-              + solve.getFontMetrics(solve.getFont()).stringWidth(label);
-      solve.setPreferredSize(new Dimension(width, solve.getPreferredSize().height));
-      runWidget.revalidate();
-      revalidate();
-    }
+    String label = solveLabel(current);
+    resizeSolveButton(label);
     solveStanding.repaint();
     solveMenu.setEnabled(current != null);
     if (solveWaiting) {
       String reason = context.unavailableReason(CANCEL_SOLVE);
-      solve.putClientProperty("studio.actionId", CANCEL_SOLVE);
-      solve.setEnabled(reason == null);
-      solve.setToolTipText(EditorPanel.SOLVE_ADMISSION_WAIT);
-      solve
-          .getAccessibleContext()
-          .setAccessibleName(label + ". " + EditorPanel.SOLVE_ADMISSION_WAIT);
-      return;
+      String hint = EditorPanel.SOLVE_ADMISSION_WAIT;
+      presentSolve(CANCEL_SOLVE, reason == null, hint, label + ". " + hint);
+    } else if (current != null) {
+      refreshSelectedSolve(current, label);
+    } else {
+      refreshUnselectedSolve(label);
     }
-    if (current == null && solveTarget != null) {
+  }
+
+  private String solveLabel(SolveStatus current) {
+    if (solveWaiting) return Actions.get(CANCEL_SOLVE).name();
+    if (current != null) return "Solve " + current.element();
+    return solveTarget == null ? "Solve" : "Solve " + solveTarget;
+  }
+
+  private void resizeSolveButton(String label) {
+    if (label.equals(solve.getText())) return;
+    solve.setText(label);
+    int inset = StudioTheme.px("space-8");
+    int width =
+        3 * inset
+            + StudioTheme.px("space-6")
+            + solve.getIcon().getIconWidth()
+            + solve.getIconTextGap()
+            + solve.getFontMetrics(solve.getFont()).stringWidth(label);
+    solve.setPreferredSize(new Dimension(width, solve.getPreferredSize().height));
+    runWidget.revalidate();
+    revalidate();
+  }
+
+  private void refreshUnselectedSolve(String label) {
+    if (solveTarget != null) {
       String reason = context.unavailableReason(LAST_SOLVE);
       String hint = reason != null ? reason : "Selects " + solveTarget + " and solves it.";
-      solve.putClientProperty("studio.actionId", LAST_SOLVE);
-      solve.setEnabled(reason == null);
-      solve.setToolTipText(hint);
-      solve.getAccessibleContext().setAccessibleName(label + ". " + hint);
+      presentSolve(LAST_SOLVE, reason == null, hint, label + ". " + hint);
       solveMenu.setToolTipText(context.unavailableReason("solve.options"));
-      return;
-    }
-    if (current == null) {
-      solve.putClientProperty("studio.actionId", null);
-      solve.setEnabled(false);
-      solve.setToolTipText(solveBlocked);
-      solve.getAccessibleContext().setAccessibleName(label + ". " + solveBlocked);
+    } else {
+      presentSolve(null, false, solveBlocked, label + ". " + solveBlocked);
       solveMenu.setToolTipText(solveBlocked);
-      return;
     }
+  }
+
+  private void refreshSelectedSolve(SolveStatus current, String label) {
     var id = current.solveAction().orElse(null);
     String reason = id == null ? null : context.unavailableReason(id);
-    solve.putClientProperty("studio.actionId", id);
-    solve.setEnabled(id != null && reason == null);
     if (id == null && solveBlocked != null) {
-      solve.setToolTipText(solveBlocked);
-      solve.getAccessibleContext().setAccessibleName(solveBlocked);
+      presentSolve(null, false, solveBlocked, solveBlocked);
     } else {
-      solve.setToolTipText(
-          reason == null ? current.state().label() : current.state().label() + ". " + reason);
-      solve.getAccessibleContext().setAccessibleName(label + ". " + current.state().label());
+      var standing = current.state().label();
+      var hint = reason == null ? standing : standing + ". " + reason;
+      presentSolve(id, id != null && reason == null, hint, label + ". " + standing);
     }
     solveMenu.setToolTipText("Solve options for " + current.element());
+  }
+
+  private void presentSolve(String id, boolean enabled, String hint, String accessibleName) {
+    solve.putClientProperty("studio.actionId", id);
+    solve.setEnabled(enabled);
+    solve.setToolTipText(hint);
+    solve.getAccessibleContext().setAccessibleName(accessibleName);
   }
 
   void showSolveMenu() {

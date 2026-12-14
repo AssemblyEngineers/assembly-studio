@@ -41,35 +41,36 @@ record WorkspaceFit(int left, int editor, int preview, int right, int drawer) {
   /// @param requested the width of a task pane the builder opened, or 0 for the mode's default
   static WorkspaceFit of(int width, int height, Mode mode, int requested) {
     boolean pair = mode != Mode.PLAN;
-    int rail = token("stripe-width"), gap = token("pane-gap");
+    int rail = token("stripe-width");
+    int gap = token("pane-gap");
     int right = pair && width >= WIDE && requested == 0 ? token("dock-properties-width") : 0;
-    int left =
-        requested > 0
-            ? requested
-            : mode == Mode.PLAN
-                ? token("layout-plan-width")
-                : right > 0
-                    ? token("layout-site-wide-width")
-                    : width >= ROOMY
-                        ? token("layout-site-width")
-                        : mode == Mode.REVIEW && width >= COMPARE_DOCK
-                            ? token("layout-review-dock-width")
-                            : 0;
+    int left = taskWidth(width, mode, requested, right > 0);
     int dividers = (pair ? 1 : 0) + (left > 0 ? 1 : 0) + (right > 0 ? 1 : 0);
     int center = width - left - right - rail - gap * dividers;
+    int editor = pair ? editorWidth(width, center, mode, right > 0) : 0;
+    return new WorkspaceFit(left, editor, center - editor, right, drawer(height));
+  }
+
+  private static int taskWidth(int width, Mode mode, int requested, boolean hasRightDock) {
+    if (requested > 0) return requested;
+    if (mode == Mode.PLAN) return token("layout-plan-width");
+    if (hasRightDock) return token("layout-site-wide-width");
+    if (width >= ROOMY) return token("layout-site-width");
+    return mode == Mode.REVIEW && width >= COMPARE_DOCK ? token("layout-review-dock-width") : 0;
+  }
+
+  private static int editorWidth(int width, int center, Mode mode, boolean hasRightDock) {
     int desired =
         mode == Mode.REVIEW
             ? (int) Math.round(center * .53)
             : Math.max(
-                token(right > 0 ? "layout-editor-wide-width" : "layout-editor-preferred-width"),
+                token(hasRightDock ? "layout-editor-wide-width" : "layout-editor-preferred-width"),
                 (int) Math.round(center * .46));
     int minPreview =
         mode == Mode.REVIEW || width < ROOMY
             ? token("layout-preview-compact-min-width")
             : token("dock-preview-min-width");
-    int editor = pair ? clamp(desired, token("dock-editor-min-width"), center - minPreview) : 0;
-    int preview = center - editor;
-    return new WorkspaceFit(left, editor, preview, right, drawer(height));
+    return clamp(desired, token("dock-editor-min-width"), center - minPreview);
   }
 
   static WorkspaceFit of(int width, int height) {

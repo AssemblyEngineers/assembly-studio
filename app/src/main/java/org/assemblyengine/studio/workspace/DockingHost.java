@@ -33,6 +33,8 @@ import java.awt.Window;
 import java.awt.dnd.DnDConstants;
 import java.awt.dnd.DragGestureRecognizer;
 import java.awt.dnd.DragSource;
+import java.awt.event.ContainerAdapter;
+import java.awt.event.ContainerEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
 import java.io.ByteArrayOutputStream;
@@ -406,109 +408,124 @@ final class DockingHost extends StudioPanel implements DockHost {
     namingTabs = true;
     SwingUtilities.invokeLater(() -> {
       namingTabs = false;
-      if (!usable()) return;
-      updateColumn();
-      nameDockTabs(window);
-      for (var frame : floatingFrames) nameDockTabs(frame);
-      noteFocus();
-      revalidate();
-      repaint();
+      refreshChrome();
     });
   }
 
   private void nameDockTabs(Component component) {
     if (component instanceof DockedSplitPanel panel) {
-      var split = panel.getSplitPane();
-      StudioTheme.bg(panel, "surface-base");
-      if (split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
-          && panel.getLeft() instanceof DockedTabbedPanel tabs
-          && tabs.getDockables().stream()
-              .anyMatch(wrapper -> wrapper.getDockable().getPersistentID().equals("site"))) {
-        var minimum = tabs.getMinimumSize();
-        int width = DockOverlay.px("dock-navigation-min-width");
-        if (minimum.width != width) tabs.setMinimumSize(new Dimension(width, minimum.height));
-        split.setResizeWeight(0);
-        if (!compact && split.getWidth() > width && split.getDividerLocation() < width)
-          split.setDividerLocation(width);
-      }
-      StudioTheme.bg(split, "surface-base");
-      split.setBorder(NO_BORDER);
-      split.setDividerSize(UIScale.scale(StudioTheme.px("pane-gap")));
-      split.putClientProperty(FlatClientProperties.STYLE, "gripDotCount: 0");
-      if (split.getUI() instanceof BasicSplitPaneUI ui && ui.getDivider() != null) {
-        ui.getDivider().setBorder(NO_BORDER);
-        ui.getDivider().setBackground(StudioTheme.color("surface-base"));
-      }
+      styleSplit(panel);
     } else if (component instanceof DockedTabbedPanel panel) {
-      StudioTheme.bg(panel, "surface-panel");
-      if (panel.getClientProperty(PaneHeader.class) != StudioTheme.current()) {
-        panel.putClientProperty(PaneHeader.class, StudioTheme.current());
-        panel.setBorder(
-            StudioTheme.current() == Theme.HIGH_CONTRAST
-                ? BorderFactory.createLineBorder(
-                    StudioTheme.color("border-strong"),
-                    UIScale.scale(StudioTheme.px("stroke-hairline")))
-                : NO_BORDER);
-      }
+      styleTabbedPanel(panel);
     } else if (component instanceof PaneHeader header) {
       header.update();
     }
-    if (component instanceof JTabbedPane tabs
-        && tabs.getTabCount() > 0
-        && containedPane(tabs.getComponentAt(0)) != null) {
-      styleTabs(tabs);
-      var first = containedPane(tabs.getComponentAt(0));
-      boolean ownHeader =
-          tabs.getTabCount() == 1
-              && (first.spec.component() instanceof EditorPanel
-                  || first.spec.component() instanceof View3dPane);
-      // FlatLaf cannot hide a one-tab strip while its trailing component is present.
-      tabs.putClientProperty(
-          FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT,
-          ownHeader ? null : tabs.getClientProperty(NATIVE_TAB_OPTIONS));
-      Tabs.ownHeader(tabs, ownHeader);
-      if (!ownHeader) Tabs.focusUnderline(tabs, focusedHeader == tabs);
-      if (tabs.getClientProperty(DockingHost.class) != this) {
-        tabs.putClientProperty(DockingHost.class, this);
-        tabs.addContainerListener(
-            new java.awt.event.ContainerAdapter() {
-              @Override
-              public void componentAdded(java.awt.event.ContainerEvent event) {
-                nameTabsLater();
-              }
-
-              @Override
-              public void componentRemoved(java.awt.event.ContainerEvent event) {
-                nameTabsLater();
-              }
-            });
-      }
-      boolean tools = false;
-      for (int i = 0; i < tabs.getTabCount(); i++) {
-        var page = tabs.getComponentAt(i);
-        var pane = containedPane(page);
-        if (pane != null) {
-          tabs.setTitleAt(i, pane.spec.title());
-          tabs.setToolTipTextAt(i, pane.spec.tabTooltip());
-          tabs.setIconAt(i, pane.getIcon());
-          // The task slot holds six panes in a Site's width, so it fits them as the right column
-          // does: the selected label, with icons for the rest when they do not all fit.
-          tools |= layout.right().contains(pane.spec) || layout.left().contains(pane.spec);
-          if (page instanceof JComponent content) {
-            // Close is in Pane options, so inactive icons never spend width on a second action.
-            content.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, false);
-          }
-          if (page instanceof JComponent content) {
-            content.getAccessibleContext().setAccessibleName(pane.spec.title());
-          }
-        }
-      }
-      Tabs.namePages(tabs);
-      if (tools) Tabs.compactPages(tabs);
-    }
+    if (component instanceof JTabbedPane tabs) updatePaneTabs(tabs);
     if (component instanceof Container container) {
       for (var child : container.getComponents()) nameDockTabs(child);
     }
+  }
+
+  private void styleSplit(DockedSplitPanel panel) {
+    var split = panel.getSplitPane();
+    StudioTheme.bg(panel, "surface-base");
+    sizeNavigationSplit(panel);
+    StudioTheme.bg(split, "surface-base");
+    split.setBorder(NO_BORDER);
+    split.setDividerSize(UIScale.scale(StudioTheme.px("pane-gap")));
+    split.putClientProperty(FlatClientProperties.STYLE, "gripDotCount: 0");
+    if (split.getUI() instanceof BasicSplitPaneUI ui && ui.getDivider() != null) {
+      ui.getDivider().setBorder(NO_BORDER);
+      ui.getDivider().setBackground(StudioTheme.color("surface-base"));
+    }
+  }
+
+  private void sizeNavigationSplit(DockedSplitPanel panel) {
+    var split = panel.getSplitPane();
+    if (split.getOrientation() != JSplitPane.HORIZONTAL_SPLIT
+        || !(panel.getLeft() instanceof DockedTabbedPanel tabs)
+        || tabs.getDockables().stream()
+            .noneMatch(wrapper -> wrapper.getDockable().getPersistentID().equals("site"))) return;
+    var minimum = tabs.getMinimumSize();
+    int width = DockOverlay.px("dock-navigation-min-width");
+    if (minimum.width != width) tabs.setMinimumSize(new Dimension(width, minimum.height));
+    split.setResizeWeight(0);
+    if (!compact && split.getWidth() > width && split.getDividerLocation() < width)
+      split.setDividerLocation(width);
+  }
+
+  private static void styleTabbedPanel(DockedTabbedPanel panel) {
+    StudioTheme.bg(panel, "surface-panel");
+    if (panel.getClientProperty(PaneHeader.class) == StudioTheme.current()) return;
+    panel.putClientProperty(PaneHeader.class, StudioTheme.current());
+    panel.setBorder(
+        StudioTheme.current() == Theme.HIGH_CONTRAST
+            ? BorderFactory.createLineBorder(
+                StudioTheme.color("border-strong"),
+                UIScale.scale(StudioTheme.px("stroke-hairline")))
+            : NO_BORDER);
+  }
+
+  private void updatePaneTabs(JTabbedPane tabs) {
+    if (tabs.getTabCount() == 0) return;
+    var first = containedPane(tabs.getComponentAt(0));
+    if (first == null) return;
+    styleTabs(tabs);
+    updateTabStrip(tabs, first.spec);
+    watchTabMembership(tabs);
+    nameTabPages(tabs);
+  }
+
+  private void updateTabStrip(JTabbedPane tabs, PaneSpec first) {
+    boolean ownHeader =
+        tabs.getTabCount() == 1
+            && (first.component() instanceof EditorPanel
+                || first.component() instanceof View3dPane);
+    // FlatLaf cannot hide a one-tab strip while its trailing component is present.
+    tabs.putClientProperty(
+        FlatClientProperties.TABBED_PANE_TRAILING_COMPONENT,
+        ownHeader ? null : tabs.getClientProperty(NATIVE_TAB_OPTIONS));
+    Tabs.ownHeader(tabs, ownHeader);
+    if (!ownHeader) Tabs.focusUnderline(tabs, focusedHeader == tabs);
+  }
+
+  private void watchTabMembership(JTabbedPane tabs) {
+    // Membership changes can arrive between docking events. Each live group needs one listener.
+    if (tabs.getClientProperty(DockingHost.class) == this) return;
+    tabs.putClientProperty(DockingHost.class, this);
+    tabs.addContainerListener(
+        new ContainerAdapter() {
+          @Override
+          public void componentAdded(ContainerEvent event) {
+            nameTabsLater();
+          }
+
+          @Override
+          public void componentRemoved(ContainerEvent event) {
+            nameTabsLater();
+          }
+        });
+  }
+
+  private void nameTabPages(JTabbedPane tabs) {
+    boolean toolTabs = false;
+    for (int i = 0; i < tabs.getTabCount(); i++) {
+      var page = tabs.getComponentAt(i);
+      var pane = containedPane(page);
+      if (pane == null) continue;
+      tabs.setTitleAt(i, pane.spec.title());
+      tabs.setToolTipTextAt(i, pane.spec.tabTooltip());
+      tabs.setIconAt(i, pane.getIcon());
+      toolTabs |= layout.right().contains(pane.spec) || layout.left().contains(pane.spec);
+      if (page instanceof JComponent content) {
+        // Close is in Pane options, so inactive icons never spend width on a second action.
+        content.putClientProperty(FlatClientProperties.TABBED_PANE_TAB_CLOSABLE, false);
+        content.getAccessibleContext().setAccessibleName(pane.spec.title());
+      }
+    }
+    Tabs.namePages(tabs);
+    // The task slot and right column show only the selected label when the labels do not all fit.
+    if (toolTabs) Tabs.compactPages(tabs);
   }
 
   private void refreshChrome() {
@@ -782,21 +799,22 @@ final class DockingHost extends StudioPanel implements DockHost {
         .setMinimumSize(new Dimension(stacked ? 0 : DockOverlay.px("dock-editor-min-width"), 0));
     pane.getRightComponent()
         .setMinimumSize(new Dimension(stacked ? 0 : PaneLayout.minimumPreview(shapeSelected), 0));
-    int extent = (stacked ? pane.getHeight() : pane.getWidth()) - pane.getDividerSize();
-    double fresh =
-        Double.isNaN(editorShare) ? PaneLayout.freshEditorShare(extent, getWidth()) : editorShare;
-    double share = PaneLayout.editorShare(fresh, extent, stacked, shapeSelected);
+    double share =
+        DividerSizing.fitEditor(
+            editorShare, previewExtent(pane), getWidth(), stacked, shapeSelected);
     pane.setResizeWeight(share);
     pair.setDividerLocation(share);
     pane.setDividerLocation(share);
     trackDivider(
         pane,
-        () -> {
-          int available = (stacked ? pane.getHeight() : pane.getWidth()) - pane.getDividerSize();
-          if (available <= 0) return;
-          double custom = pane.getDividerLocation() / (double) available;
-          if (custom > 0 && custom < 1) editorShare = custom;
-        });
+        () ->
+            editorShare =
+                DividerSizing.leadingShare(
+                    pane.getDividerLocation(), previewExtent(pane), editorShare));
+  }
+
+  private int previewExtent(JSplitPane pane) {
+    return (stacked ? pane.getHeight() : pane.getWidth()) - pane.getDividerSize();
   }
 
   /// The right column's width when a pane holds it, which nothing built in does until pinned.
@@ -814,57 +832,73 @@ final class DockingHost extends StudioPanel implements DockHost {
 
   private void updateColumn() {
     if (!placed || !usable() || arranging) return;
-    boolean nextCompact = compactColumn();
-    boolean nextStacked = stackedColumn();
     if (getWidth() == previousWidth && !columnChanged) {
       if (navigationFold != null) navigationFold.install();
       return;
     }
     arranging = true;
     try {
-      if (compact != nextCompact || stacked != nextStacked) overlay.dismiss();
-      compact = nextCompact;
-      stacked = nextStacked;
-      var pair = previewPair();
-      if (pair != null
-          && stacked != (pair.getSplitPane().getOrientation() == JSplitPane.VERTICAL_SPLIT))
-        dockPreview();
+      updateColumnShape();
       var site = group(registry.find("site"));
-      var siteSplit = enclosingSplit(site);
-      boolean foldSite =
-          compact
-              && siteSplit != null
-              && siteSplit.getLeft() == site
-              && siteSplit.getSplitPane().getOrientation() == JSplitPane.HORIZONTAL_SPLIT
-              && site.getDockables().stream()
-                  .allMatch(w ->
-                      w.getDockable() instanceof PaneDockable p
-                          && p.spec.region() == PaneRegion.LEFT);
-      navigationFold = fold(navigationFold, foldSite ? siteSplit : null, true);
+      navigationFold = fold(navigationFold, foldableNavigation(site), true);
       placeDividers();
       stripe.setSelected(DockStripe.SHOW_SITE, site != null && navigationFold == null);
       previousWidth = getWidth();
       columnChanged = false;
-      // The pair's split has its new width only once this layout pass ends. A split the builder
-      // never dragged is fitted then, so it follows the fit policy rather than keeping the
-      // fraction it had at the old width.
-      if (Double.isNaN(editorShare))
-        SwingUtilities.invokeLater(() -> {
-          if (!usable() || !Double.isNaN(editorShare)) return;
-          var fitted = previewPair();
-          if (fitted == null) return;
-          setEditorShare(fitted);
-          layoutTree(fitted);
-        });
+      refitFreshEditorLater();
     } finally {
       arranging = false;
     }
+  }
+
+  private void updateColumnShape() {
+    boolean nextCompact = compactColumn();
+    boolean nextStacked = stackedColumn();
+    if (compact != nextCompact || stacked != nextStacked) overlay.dismiss();
+    compact = nextCompact;
+    stacked = nextStacked;
+    matchPreviewOrientation(previewPair());
+  }
+
+  private void matchPreviewOrientation(DockedSplitPanel pair) {
+    if (pair != null
+        && stacked != (pair.getSplitPane().getOrientation() == JSplitPane.VERTICAL_SPLIT))
+      dockPreview();
+  }
+
+  private DockedSplitPanel foldableNavigation(DockedTabbedPanel site) {
+    if (!compact) return null;
+    var split = enclosingSplit(site);
+    if (split == null
+        || split.getLeft() != site
+        || split.getSplitPane().getOrientation() != JSplitPane.HORIZONTAL_SPLIT) return null;
+    // A tab dragged here from another region must remain visible when the default column folds.
+    return site.getDockables().stream()
+            .allMatch(wrapper ->
+                wrapper.getDockable() instanceof PaneDockable pane
+                    && pane.spec.region() == PaneRegion.LEFT)
+        ? split
+        : null;
+  }
+
+  private void refitFreshEditorLater() {
+    // The new extent settles after layout. Resolve the live pair again because docking can
+    // replace it, and honor a user resize that happened while this pass was queued.
+    if (!Double.isNaN(editorShare)) return;
+    SwingUtilities.invokeLater(() -> {
+      if (!usable() || !Double.isNaN(editorShare)) return;
+      var pair = previewPair();
+      if (pair == null) return;
+      setEditorShare(pair);
+      layoutTree(pair);
+    });
   }
 
   private static void trackDivider(JSplitPane pane, Runnable save) {
     if (pane.getClientProperty(SPLIT_TRACKER) != null) return;
     if (!(pane.getUI() instanceof BasicSplitPaneUI ui) || ui.getDivider() == null) return;
     pane.putClientProperty(SPLIT_TRACKER, Boolean.TRUE);
+    // Keyboard resize commits through the same operation as a mouse release.
     pane.putClientProperty(PaneResize.SAVE, save);
     ui.getDivider()
         .addMouseListener(
@@ -895,53 +929,90 @@ final class DockingHost extends StudioPanel implements DockHost {
     layoutTree(root);
   }
 
-  /// Sets each split's divider, asking the library's panel and the split pane under it.
-  ///
-  /// The panel records the proportion and reapplies it when the window is shown or resized, so a
-  /// proportion it holds the wrong way round shows as an inverted split once the window is real. It
-  /// applies nothing while the window is not showing, so the split pane is set directly as well.
   private void setShares(Component component) {
-    if (component instanceof DockedSplitPanel panel) {
-      var split = panel.getSplitPane();
-      var first = regionsIn(split.getLeftComponent());
-      var second = regionsIn(split.getRightComponent());
-      double share = -1;
-      if (first.equals(EnumSet.of(PaneRegion.LEFT)) && !compact) {
-        int available = Math.max(1, split.getWidth() - split.getDividerSize());
-        var task = selectedTaskPane();
-        if (task != null) navigationWidth = Math.max(navigationWidth, PaneLayout.taskMinimum(task));
-        share = Math.min(0.9, navigationWidth / (double) available);
-        trackDivider(split, () -> navigationWidth = split.getDividerLocation());
-      } else if (split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT
-          && second.equals(EnumSet.of(PaneRegion.RIGHT))) {
-        int available = Math.max(1, split.getWidth() - split.getDividerSize());
-        var tools = split.getRightComponent();
-        tools.setMinimumSize(new Dimension(DockOverlay.px("dock-properties-min-width"), 0));
-        split.setResizeWeight(1);
-        share = Math.max(0.1, 1 - propertiesWidth / (double) available);
-        trackDivider(split, () -> propertiesWidth = tools.getWidth());
-      } else if (first.equals(EnumSet.of(PaneRegion.CENTER))
-          && second.equals(EnumSet.of(PaneRegion.BOTTOM))) {
-        share = 1 - bottomShare;
-        trackDivider(
-            split,
-            () -> {
-              int height = split.getHeight() - split.getDividerSize();
-              if (height > 0) {
-                double proposed = 1 - split.getDividerLocation() / (double) height;
-                if (proposed > 0 && proposed < 1) bottomShare = proposed;
-              }
-            });
-      }
-      if (panel == previewPair()) setEditorShare(panel);
-      if (share > 0) {
-        panel.setDividerLocation(share);
-        split.setDividerLocation(share);
-        layoutTree(panel);
-      }
-    }
+    if (component instanceof DockedSplitPanel panel) placeSplit(panel);
     if (component instanceof Container container) {
       for (var child : container.getComponents()) setShares(child);
+    }
+  }
+
+  private void placeSplit(DockedSplitPanel panel) {
+    var split = panel.getSplitPane();
+    var role =
+        SplitRole.of(
+            regionsIn(split.getLeftComponent()),
+            regionsIn(split.getRightComponent()),
+            split.getOrientation() == JSplitPane.HORIZONTAL_SPLIT,
+            compact);
+    double share =
+        switch (role) {
+          case NAVIGATION -> navigationShare(split);
+          case PROPERTIES -> propertiesShare(split);
+          case DRAWER -> drawerShare(split);
+          case OTHER -> -1;
+        };
+    if (panel == previewPair()) setEditorShare(panel);
+    if (share > 0) {
+      // The panel saves the proportion for the next show or resize, but applies nothing while
+      // the window is hidden. Set the Swing divider as well so hidden windows lay out correctly.
+      panel.setDividerLocation(share);
+      split.setDividerLocation(share);
+      layoutTree(panel);
+    }
+  }
+
+  private double navigationShare(JSplitPane split) {
+    int extent = Math.max(1, split.getWidth() - split.getDividerSize());
+    var task = selectedTaskPane();
+    if (task != null) navigationWidth = Math.max(navigationWidth, PaneLayout.taskMinimum(task));
+    double share = Math.min(0.9, navigationWidth / (double) extent);
+    trackDivider(split, () -> navigationWidth = split.getDividerLocation());
+    return share;
+  }
+
+  private double propertiesShare(JSplitPane split) {
+    int extent = Math.max(1, split.getWidth() - split.getDividerSize());
+    var tools = split.getRightComponent();
+    tools.setMinimumSize(new Dimension(DockOverlay.px("dock-properties-min-width"), 0));
+    split.setResizeWeight(1);
+    double share = Math.max(0.1, 1 - propertiesWidth / (double) extent);
+    trackDivider(split, () -> propertiesWidth = tools.getWidth());
+    return share;
+  }
+
+  private double drawerShare(JSplitPane split) {
+    double share = 1 - bottomShare;
+    trackDivider(
+        split,
+        () ->
+            bottomShare =
+                DividerSizing.trailingShare(
+                    split.getDividerLocation(),
+                    split.getHeight() - split.getDividerSize(),
+                    bottomShare));
+    return share;
+  }
+
+  private enum SplitRole {
+    NAVIGATION,
+    PROPERTIES,
+    DRAWER,
+    OTHER;
+
+    /// Infer the role from the live children so user redocking can leave a custom split alone.
+    static SplitRole of(
+        EnumSet<PaneRegion> first,
+        EnumSet<PaneRegion> second,
+        boolean horizontal,
+        boolean compact) {
+      if (!compact && only(first, PaneRegion.LEFT)) return NAVIGATION;
+      if (horizontal && only(second, PaneRegion.RIGHT)) return PROPERTIES;
+      if (only(first, PaneRegion.CENTER) && only(second, PaneRegion.BOTTOM)) return DRAWER;
+      return OTHER;
+    }
+
+    private static boolean only(EnumSet<PaneRegion> regions, PaneRegion region) {
+      return regions.size() == 1 && regions.contains(region);
     }
   }
 
@@ -1474,11 +1545,10 @@ final class DockingHost extends StudioPanel implements DockHost {
       compact = compactColumn();
       var pair = previewPair();
       if (pair != null) {
-        var pane = pair.getSplitPane();
         double savedShare = pair.getLastRequestedDividerProportion();
         if (savedShare > 0 && savedShare < 1) editorShare = savedShare;
         stacked = stackedColumn();
-        if (stacked != (pane.getOrientation() == JSplitPane.VERTICAL_SPLIT)) dockPreview();
+        matchPreviewOrientation(pair);
       }
       columnChanged = true;
       updateColumn();
