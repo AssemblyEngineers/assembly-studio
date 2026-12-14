@@ -252,8 +252,7 @@ class CheckEvidencePanelTest {
         field(panel.get(), "Receipt").setText("r-123456789012");
       });
       SwingUtilities.invokeAndWait(() -> {
-        SwingUtilities.updateComponentTreeUI(panel.get());
-        recolor(panel.get());
+        StudioTheme.refreshTree(panel.get());
         settle(panel.get());
         assertInside(panel.get(), button(panel.get(), "Run"));
         assertInside(panel.get(), button(panel.get(), "Cancel"));
@@ -428,16 +427,5 @@ class CheckEvidencePanelTest {
     component.doLayout();
     if (component instanceof Container container)
       for (Component child : container.getComponents()) layout(child);
-  }
-
-  private static void recolor(Component component) {
-    if (component instanceof JComponent styled) {
-      if (styled.getClientProperty("studio.fg") instanceof String token)
-        styled.setForeground(StudioTheme.color(token));
-      if (styled.getClientProperty("studio.bg") instanceof String token)
-        styled.setBackground(StudioTheme.color(token));
-    }
-    if (component instanceof Container container)
-      for (Component child : container.getComponents()) recolor(child);
   }
 }

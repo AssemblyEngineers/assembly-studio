@@ -129,6 +129,7 @@ val displayTests = listOf(
     "*DockingHostTest",
     "*MutationPanelTest.frozenReviewTakesFocusOnCancel",
     "*DialogEditAcceleratorsTest",
+    "*CommandWindowTest",
     "*SettingsWindowTest.settingsIsATitledWindowAndNeverASheet",
     "*SheetPlacementTest.aSheetStaysInsideItsWindowWhenItsContentGrows",
     "*SheetPlacementTest.aSheetSendsItsTitleToTheWindowOnceItIsOpen",
@@ -565,9 +566,14 @@ val shellScreenshots = tasks.register<Test>("shellScreenshots") {
     useJUnitPlatform()
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
-    displayTests.forEach { filter.includeTestsMatching(it) }
-    // This test also exercises a useful headless path in the regular test task.
-    filter.includeTestsMatching("*NeedsSolveScreenshotTest.firstSelectionSettlesFromEitherSurface")
+    // This selection test also exercises a useful headless path in the regular test task.
+    val nativeTests = displayTests + "*NeedsSolveScreenshotTest.firstSelectionSettlesFromEitherSurface"
+    // Filter class files before forking. With one JVM per class, a JUnit method filter alone
+    // can launch a worker for every test class, even those without a window.
+    nativeTests.forEach { selector ->
+        include("**/${selector.substringBefore('.')}.class")
+        filter.includeTestsMatching(selector)
+    }
     dependsOn(":studio-api:jar")
     mustRunAfter(tasks.test, ":test")
     maxParallelForks = 1

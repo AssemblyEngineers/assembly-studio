@@ -33,6 +33,7 @@ import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.MutationTestRuns;
 import org.assemblyengine.studio.cli.ProcessLifecycleFixtures;
 import org.assemblyengine.studio.cli.ProcessRunner;
+import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.Test;
@@ -41,9 +42,8 @@ import org.junit.jupiter.api.io.TempDir;
 class MutationPanelTest {
   @org.junit.jupiter.api.BeforeEach
   void installTheme() throws Exception {
-    SwingUtilities.invokeAndWait(() ->
-        org.assemblyengine.studio.theme.StudioTheme.install(
-            org.assemblyengine.studio.theme.Theme.DARK));
+    SwingUtilities.invokeAndWait(
+        () -> StudioTheme.install(org.assemblyengine.studio.theme.Theme.DARK));
   }
 
   private static int compact() {
@@ -1760,7 +1760,7 @@ class MutationPanelTest {
     for (var theme : org.assemblyengine.studio.theme.Theme.values()) {
       var image = new java.awt.image.BufferedImage[1];
       SwingUtilities.invokeAndWait(() -> {
-        org.assemblyengine.studio.theme.StudioTheme.install(theme);
+        StudioTheme.install(theme);
         var panel =
             new MutationPanel(
                 Path.of("/site"),
@@ -1848,9 +1848,8 @@ class MutationPanelTest {
     for (var theme : org.assemblyengine.studio.theme.Theme.values()) {
       var image = new java.awt.image.BufferedImage[1];
       SwingUtilities.invokeAndWait(() -> {
-        org.assemblyengine.studio.theme.StudioTheme.install(theme);
-        SwingUtilities.updateComponentTreeUI(panel);
-        recolor(panel);
+        StudioTheme.install(theme);
+        StudioTheme.refreshTree(panel);
         image[0] = paint(panel);
       });
       javax.imageio.ImageIO.write(
@@ -1867,16 +1866,6 @@ class MutationPanelTest {
                       + ".png")
               .toFile());
     }
-  }
-
-  private static void recolor(Component component) {
-    if (component instanceof javax.swing.JComponent styled) {
-      if (styled.getClientProperty("studio.fg") instanceof String fg)
-        org.assemblyengine.studio.theme.StudioTheme.fg(styled, fg);
-      if (styled.getClientProperty("studio.bg") instanceof String bg)
-        org.assemblyengine.studio.theme.StudioTheme.bg(styled, bg);
-    }
-    if (component instanceof Container c) for (var child : c.getComponents()) recolor(child);
   }
 
   private static void layoutAll(Container parent) {

@@ -585,7 +585,7 @@ class RenderAllPanelTest {
         awaitEnabled(onEdt(() -> button(panel, "renderAllRun")));
         var image =
             onEdt(() -> {
-              SwingUtilities.updateComponentTreeUI(panel);
+              StudioTheme.refreshTree(panel);
               settle(panel);
               assertCompactControls(panel);
               assertCompactPreview(panel);

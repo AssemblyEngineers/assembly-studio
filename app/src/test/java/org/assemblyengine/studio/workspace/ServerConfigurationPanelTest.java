@@ -821,7 +821,7 @@ class ServerConfigurationPanelTest {
       SwingUtilities.invokeAndWait(() -> list(panel.get()).setSelectedIndex(0));
       var image = new AtomicReference<BufferedImage>();
       SwingUtilities.invokeAndWait(() -> {
-        SwingUtilities.updateComponentTreeUI(panel.get());
+        StudioTheme.refreshTree(panel.get());
         assertEquals(StudioTheme.px("dialog-width-wide"), panel.get().getPreferredSize().width);
         var size = new Dimension(panel.get().getPreferredSize());
         panel.get().setSize(size);

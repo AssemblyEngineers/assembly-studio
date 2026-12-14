@@ -399,8 +399,7 @@ class FormatCheckPanelTest {
         });
         SwingUtilities.invokeAndWait(() -> {
           var panel = panelRef.get();
-          SwingUtilities.updateComponentTreeUI(panel);
-          recolor(panel);
+          StudioTheme.refreshTree(panel);
           settle(panel);
           var run = button(panel, "formatCheckRun");
           var cancel = button(panel, "formatCheckCancel");
@@ -582,17 +581,6 @@ class FormatCheckPanelTest {
     component.doLayout();
     if (component instanceof Container container)
       for (Component child : container.getComponents()) layout(child);
-  }
-
-  private static void recolor(Component component) {
-    if (component instanceof JComponent styled) {
-      if (styled.getClientProperty("studio.fg") instanceof String token)
-        styled.setForeground(StudioTheme.color(token));
-      if (styled.getClientProperty("studio.bg") instanceof String token)
-        styled.setBackground(StudioTheme.color(token));
-    }
-    if (component instanceof Container container)
-      for (Component child : container.getComponents()) recolor(child);
   }
 
   private static DocumentListener onChange(Runnable action) {

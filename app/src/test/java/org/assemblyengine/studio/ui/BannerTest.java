@@ -36,7 +36,7 @@ final class BannerTest {
 
       for (var theme : Theme.values()) {
         StudioTheme.install(theme);
-        SwingUtilities.updateComponentTreeUI(banner);
+        StudioTheme.refreshTree(banner);
         banner.preferredSizeForWidth(320);
         assertTrue(headline.getText().contains(StudioTheme.hex("accent-text")), theme.name());
       }

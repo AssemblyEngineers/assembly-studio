@@ -335,8 +335,7 @@ class PlanGenerationPanelTest {
         assertTrue(result.contains("terminal event"));
         assertFalse(button(reopened.get(), "Run").isEnabled());
         assertTrue(result.startsWith("The command may still be running"));
-        SwingUtilities.updateComponentTreeUI(reopened.get());
-        recolor(reopened.get());
+        StudioTheme.refreshTree(reopened.get());
         settle(reopened.get());
         assertInside(reopened.get(), button(reopened.get(), "Run"));
         assertInside(reopened.get(), find(reopened.get(), "planGenerationHistory"));
@@ -476,8 +475,7 @@ class PlanGenerationPanelTest {
         field(panel.get(), "Registry").setText("123456");
       });
       SwingUtilities.invokeAndWait(() -> {
-        SwingUtilities.updateComponentTreeUI(panel.get());
-        recolor(panel.get());
+        StudioTheme.refreshTree(panel.get());
         settle(panel.get());
         assertInside(panel.get(), button(panel.get(), "Run"));
         assertInside(panel.get(), button(panel.get(), "Cancel"));
@@ -536,8 +534,7 @@ class PlanGenerationPanelTest {
     for (Theme theme : Theme.values()) {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
-        SwingUtilities.updateComponentTreeUI(panel.get());
-        recolor(panel.get());
+        StudioTheme.refreshTree(panel.get());
         settle(panel.get());
         assertInside(panel.get(), find(panel.get(), "planGenerationHistory"));
         assertTrue(area(panel.get(), "Result").getText().contains("no longer listed"));
@@ -669,16 +666,5 @@ class PlanGenerationPanelTest {
     component.doLayout();
     if (component instanceof Container container)
       for (Component child : container.getComponents()) layout(child);
-  }
-
-  private static void recolor(Component component) {
-    if (component instanceof JComponent styled) {
-      if (styled.getClientProperty("studio.fg") instanceof String token)
-        styled.setForeground(StudioTheme.color(token));
-      if (styled.getClientProperty("studio.bg") instanceof String token)
-        styled.setBackground(StudioTheme.color(token));
-    }
-    if (component instanceof Container container)
-      for (Component child : container.getComponents()) recolor(child);
   }
 }

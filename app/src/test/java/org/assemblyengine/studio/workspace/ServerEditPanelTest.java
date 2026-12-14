@@ -479,8 +479,7 @@ class ServerEditPanelTest {
   private static void shoot(ServerEditPanel panel, Path png) throws Exception {
     var image = new AtomicReference<BufferedImage>();
     onEdt(() -> {
-      SwingUtilities.updateComponentTreeUI(panel);
-      recolor(panel);
+      StudioTheme.refreshTree(panel);
       assertEquals(StudioTheme.px("dialog-width-wide"), panel.getPreferredSize().width);
       var size = new Dimension(panel.getPreferredSize());
       panel.setSize(size);
@@ -499,17 +498,6 @@ class ServerEditPanelTest {
     if (component instanceof Container container) {
       for (var child : container.getComponents()) layout(child);
     }
-  }
-
-  private static void recolor(Component component) {
-    if (component instanceof JComponent styled) {
-      if (styled.getClientProperty("studio.fg") instanceof String token)
-        styled.setForeground(StudioTheme.color(token));
-      if (styled.getClientProperty("studio.bg") instanceof String token)
-        styled.setBackground(StudioTheme.color(token));
-    }
-    if (component instanceof Container container)
-      for (Component child : container.getComponents()) recolor(child);
   }
 
   private static JTextField field(Container root, String name) {

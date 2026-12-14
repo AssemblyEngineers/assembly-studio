@@ -21,7 +21,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
-import javax.swing.JComponent;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
@@ -648,8 +647,7 @@ class PlanComparisonBrowserTest {
       var image = new java.util.concurrent.atomic.AtomicReference<BufferedImage>();
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
-        SwingUtilities.updateComponentTreeUI(panel);
-        recolor(panel);
+        StudioTheme.refreshTree(panel);
         assertEquals(StudioTheme.px("dialog-width-wide"), panel.getPreferredSize().width);
         var size = panel.getPreferredSize();
         panel.setSize(size);
@@ -670,17 +668,6 @@ class PlanComparisonBrowserTest {
           "png",
           output.resolve("plan-comparison-" + state + "-" + theme.id() + ".png").toFile());
     }
-  }
-
-  private static void recolor(Component component) {
-    if (component instanceof JComponent styled) {
-      if (styled.getClientProperty("studio.fg") instanceof String token)
-        styled.setForeground(StudioTheme.color(token));
-      if (styled.getClientProperty("studio.bg") instanceof String token)
-        styled.setBackground(StudioTheme.color(token));
-    }
-    if (component instanceof Container container)
-      for (var child : container.getComponents()) recolor(child);
   }
 
   private static void layout(Component component) {

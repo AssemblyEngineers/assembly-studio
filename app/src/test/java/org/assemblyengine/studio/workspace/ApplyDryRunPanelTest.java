@@ -375,8 +375,7 @@ class ApplyDryRunPanelTest {
         inputs(panel.get());
       });
       SwingUtilities.invokeAndWait(() -> {
-        SwingUtilities.updateComponentTreeUI(panel.get());
-        recolor(panel.get());
+        StudioTheme.refreshTree(panel.get());
         settle(panel.get());
         for (String name : List.of("Configuration", "Server", "Plan")) {
           assertInside(panel.get(), field(panel.get(), name));
@@ -504,16 +503,5 @@ class ApplyDryRunPanelTest {
     component.doLayout();
     if (component instanceof Container container)
       for (Component child : container.getComponents()) layout(child);
-  }
-
-  private static void recolor(Component component) {
-    if (component instanceof JComponent styled) {
-      if (styled.getClientProperty("studio.fg") instanceof String token)
-        styled.setForeground(StudioTheme.color(token));
-      if (styled.getClientProperty("studio.bg") instanceof String token)
-        styled.setBackground(StudioTheme.color(token));
-    }
-    if (component instanceof Container container)
-      for (Component child : container.getComponents()) recolor(child);
   }
 }

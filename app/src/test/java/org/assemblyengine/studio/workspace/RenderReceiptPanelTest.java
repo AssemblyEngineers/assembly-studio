@@ -224,7 +224,7 @@ class RenderReceiptPanelTest {
       });
       SwingUtilities.invokeAndWait(() -> {
         var p = panel.get();
-        SwingUtilities.updateComponentTreeUI(p);
+        StudioTheme.refreshTree(p);
         settle(p);
         for (String name : List.of("Plan", "By", "AvailableRenders", "Run"))
           assertInside(p, find(p, prefix + name));

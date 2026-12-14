@@ -37,6 +37,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class RecoveryPanelTest {
+  @org.junit.jupiter.api.BeforeEach
+  void installTheme() throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
+  }
+
   private static Component named(Container root, String name) {
     for (var child : root.getComponents()) {
       if (name.equals(child.getName())) return child;
@@ -431,7 +436,11 @@ class RecoveryPanelTest {
       var image = new java.util.concurrent.atomic.AtomicReference<BufferedImage>();
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
-        SwingUtilities.updateComponentTreeUI(panel[0]);
+        StudioTheme.refreshTree(panel[0]);
+        var form =
+            WorkspaceTestSupport.component(
+                panel[0], org.assemblyengine.studio.ui.FormLayout.Form.class);
+        assertEquals(StudioTheme.color("text-secondary"), form.labelAt(2, 0).getForeground());
         var size = panel[0].getPreferredSize();
         panel[0].setSize(size);
         layout(panel[0]);

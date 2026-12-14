@@ -66,7 +66,7 @@ final class WelcomePanelTest {
       var tokens = Tokens.get();
       for (var theme : Theme.values()) {
         StudioTheme.install(theme);
-        SwingUtilities.updateComponentTreeUI(panel);
+        StudioTheme.refreshTree(panel);
         assertEquals(tokens.color("brand-ink", Theme.DARK), brand.getBackground());
         assertEquals(tokens.color("syn-name", Theme.DARK), labels.getFirst().getForeground());
         assertEquals(tokens.color("text-secondary", Theme.DARK), labels.getLast().getForeground());

@@ -378,7 +378,7 @@ class FetchWorldPanelTest {
       });
       SwingUtilities.invokeAndWait(() -> {
         var p = panel.get();
-        SwingUtilities.updateComponentTreeUI(p);
+        StudioTheme.refreshTree(p);
         var size = p.getPreferredSize();
         assertEquals(DialogScaffold.Width.COMPACT.pixels(), size.width);
         p.setSize(size);
