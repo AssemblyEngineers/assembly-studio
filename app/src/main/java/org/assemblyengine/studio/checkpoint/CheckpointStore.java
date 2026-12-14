@@ -21,8 +21,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.assemblyengine.studio.contracts.SitePath;
@@ -53,7 +56,8 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 /// A checkpoint is complete before `state.json` names it, and `state.json` is replaced whole, so a
 /// crash leaves the state as it was and a folder nothing names, which the next open removes. A
 /// restore writes `restore.json` before it changes the site and removes it after, so a crash in
-/// between is finished by [#open] the next time the site is opened.
+/// between can be finished by [#open] the next time the site is opened, if the approved files still
+/// match. A conflict preserves the journal and stops the decision.
 ///
 /// This class writes only inside the store folder and, in a restore, the checkpoint's covered site
 /// files. It never runs an `ae` command and never touches a world. Calls block on disk: make them
@@ -86,6 +90,10 @@ public final class CheckpointStore {
       createFolders = List.copyOf(createFolders);
       removeFolders = List.copyOf(removeFolders);
     }
+
+    List<String> filePaths() {
+      return Stream.concat(written.stream(), deleted.stream()).toList();
+    }
   }
 
   /// The exact accepted versions, and only the paths changed by the acceptance.
@@ -108,6 +116,9 @@ public final class CheckpointStore {
   private static final int LEGACY_FORMAT = 1;
   private static final int FORMAT = 2;
 
+  /// The approved version of a path that had no file when it was reviewed.
+  public static final String MISSING_FILE = "missing";
+
   private final Path site;
   private final Path folder;
   private final Path checkpoints;
@@ -122,7 +133,9 @@ public final class CheckpointStore {
   private Optional<AppliedRestore> recovered = Optional.empty();
   private final java.util.Map<Long, Integer> historyPins = new java.util.HashMap<>();
   private boolean recoveredHistory;
+  private boolean reopenedWithSavedRecovery;
   private boolean staleRestore;
+  private RestoreConflict interruptedRestore;
 
   private CheckpointStore(Path site, Path folder, FileWrites writes) {
     this.site = site;
@@ -176,6 +189,16 @@ public final class CheckpointStore {
 
   public boolean recoveredHistory() {
     return recoveredHistory;
+  }
+
+  /// Whether reopening found a recovery from a saved copy. It did not decide a proposal.
+  public boolean reopenedWithSavedRecovery() {
+    return reopenedWithSavedRecovery;
+  }
+
+  /// The last journaled conflict, until a fresh confirmed restore supersedes it.
+  public synchronized Optional<RestoreConflict> interruptedRestore() {
+    return Optional.ofNullable(interruptedRestore);
   }
 
   /// The checkpoint a restore goes back to, or empty before the first.
@@ -245,9 +268,7 @@ public final class CheckpointStore {
   /// stops naming the unused copy before its storage is deleted; no site file is restored.
   public synchronized void discardTentative() throws IOException {
     if (!tentative) throw new IllegalStateException("There is no tentative checkpoint.");
-    if (Files.exists(folder.resolve(RECORD)))
-      throw new IOException(
-          "Finish the pending checkpoint restore before discarding its checkpoint.");
+    requireNoUnfinishedRestore();
     var unused = current;
     replace(
         folder.resolve(STATE),
@@ -299,16 +320,14 @@ public final class CheckpointStore {
   /// restore can be repeated.
   ///
   /// @throws IllegalStateException if there is no checkpoint
-  /// @throws IOException if a file cannot be written or deleted; the record stays, and the next
-  ///   open finishes the restore
+  /// @throws IOException if the restore stops; the record stays for the next open to check
   public synchronized Restoration restore() throws IOException {
-    var plan = plan();
-    check(current, plan);
-
-    Files.createDirectories(folder);
-    replace(folder.resolve(RECORD), recordText(current.id(), plan));
-    apply(current, plan);
-    return plan;
+    requireNoUnfinishedRestore();
+    var approved = pendingRestore();
+    check(current, approved.plan());
+    return restoreRecorded(
+        current,
+        new RestoreJournal(current.id(), false, null, 0, approved.plan(), approved.found()));
   }
 
   /// Rejected versions are outside the rotating accept/undo pair. Keep them until the builder
@@ -378,14 +397,16 @@ public final class CheckpointStore {
   /// Keep the proposed bytes before restoring. Copying may take time, so verify the reviewed inputs
   /// again before publishing the restore record. Never expand the scope after confirmation.
   public synchronized Restoration reject(Recovery confirmed) throws IOException {
+    requireNoUnfinishedRestore();
     requireCurrent(confirmed);
     var scope = confirmed.plan();
-    saveProposed(scope);
-    var record = recordText(confirmed.id(), scope);
+    check(current, scope);
+    var backup = saveBackup(current, scope);
     requireCurrent(confirmed);
-    replace(folder.resolve(RECORD), record);
-    apply(current, scope);
-    return scope;
+    checkBackup(backup, confirmed.found());
+    return restoreRecorded(
+        current,
+        new RestoreJournal(confirmed.id(), false, null, backup.id(), scope, confirmed.found()));
   }
 
   private void requireCurrent(Recovery confirmed) throws IOException {
@@ -401,31 +422,22 @@ public final class CheckpointStore {
   }
 
   private Map<String, String> found(Restoration plan) throws IOException {
-    var digests = new java.util.TreeMap<String, String>();
-    var paths = new ArrayList<>(plan.written());
-    paths.addAll(plan.deleted());
-    for (var path : paths)
-      digests.put(
-          path,
-          SiteFiles.regularFile(site, SiteFiles.inside(site, path))
-              ? SiteFiles.digest(site, Path.of(path))
-              : "missing");
+    var digests = new TreeMap<String, String>();
+    for (var path : plan.filePaths()) digests.put(path, present(path));
     return digests;
   }
 
   /// Puts saved copy `id` back after keeping the site's files as they are now as a new saved copy,
   /// so a recovery can itself be recovered. Nothing in the site changes unless that copy is
-  /// complete, and nothing changes if the files differ from `expected`, the recovery the builder
-  /// saw.
-  ///
-  /// A recovery writes no restore record: the copy of the files before it is the way back from a
-  /// recovery cut short, and the record's replay would put back the current checkpoint instead.
+  /// complete. The journal names the saved copy as its source, so a restart can recover the same
+  /// versions while keeping the current checkpoint and the backup.
   ///
   /// @return the number of the copy of the files from before the recovery
   /// @throws IOException if the files changed since `expected`, or a file cannot be copied, written
   ///   or deleted
   public synchronized long recover(Recovery expected) throws IOException {
     if (current == null) throw new IllegalStateException("There is no checkpoint to recover to.");
+    requireNoUnfinishedRestore();
     var from = readSaved(expected.id());
     var plan = plan(from);
     if (!from.equals(expected.source())
@@ -433,19 +445,13 @@ public final class CheckpointStore {
         || !found(plan).equals(expected.found()))
       throw new IOException("The files changed since you looked. Review the recovery again.");
     check(from, plan);
-    var backup = snapshot(Optional.empty());
-    long following = backup.id() + 1;
-    replace(
-        folder.resolve(STATE),
-        stateText(current.id(), previous, following, tentative, retainedCurrent, retainedPrevious));
-    next = following;
-    var destination = savedVersions(backup.id()).getParent();
-    Files.createDirectories(destination.getParent());
-    Files.move(backup.directory(), destination, StandardCopyOption.ATOMIC_MOVE);
+    var backup = saveBackup(from, plan);
     // The site remains editable outside Studio while the backup is being made.
     if (!plan(from).equals(plan) || !found(plan).equals(expected.found()))
       throw new IOException("The files changed while saving a copy. Review the recovery again.");
-    apply(from, plan, false);
+    checkBackup(backup, expected.found());
+    restoreRecorded(
+        from, new RestoreJournal(from.id(), true, null, backup.id(), plan, expected.found()));
     return backup.id();
   }
 
@@ -454,17 +460,20 @@ public final class CheckpointStore {
   }
 
   public synchronized long saveProposed(Restoration scope) throws IOException {
+    requireNoUnfinishedRestore();
     check(current, scope);
-    var copy = snapshot(Optional.empty());
-    // A proposal can remove the last reference to a data file while also changing its bytes.
-    for (var path : scope.written()) {
-      var target = SiteFiles.inside(site, path);
-      if (!copy.contains(path) && SiteFiles.regularFile(site, target)) {
-        var saved = SiteFiles.inside(copy.directory().resolve("files"), path);
-        Files.createDirectories(saved.getParent());
-        SiteFiles.required(site, Path.of(path)).read(input -> Files.copy(input, saved));
-      }
+    return saveBackup(current, scope).id();
+  }
+
+  private Checkpoint saveBackup(Checkpoint from, Restoration scope) throws IOException {
+    var paths = scope.filePaths();
+    var directories = new TreeSet<>(storePaths);
+    // Capture the whole store if the restore still covers a declaration removed since the snapshot.
+    for (var path : paths) {
+      var directory = SiteFiles.coveringStore(from.storePaths(), path);
+      if (directory != null) directories.add(directory);
     }
+    var copy = snapshot(Optional.empty(), List.copyOf(directories), paths);
     long following = copy.id() + 1;
     replace(
         folder.resolve(STATE),
@@ -473,17 +482,40 @@ public final class CheckpointStore {
     var destination = savedVersions(copy.id()).getParent();
     Files.createDirectories(destination.getParent());
     Files.move(copy.directory(), destination, StandardCopyOption.ATOMIC_MOVE);
-    return copy.id();
+    return readSaved(copy.id());
+  }
+
+  private static void checkBackup(Checkpoint backup, Map<String, String> approved)
+      throws IOException {
+    for (var entry : approved.entrySet())
+      if (!versionIn(backup, entry.getKey()).equals(entry.getValue()))
+        throw new IOException("The file changed while saving a copy: " + entry.getKey());
   }
 
   /// A single file is replaced atomically. The multi-file journal is used only for the final
   /// decision, so recovering it never closes a partially decided proposal.
   public synchronized Restoration restoreReviewed(Restoration scope, boolean finalDecision)
       throws IOException {
-    if (!finalDecision && scope.written().size() + scope.deleted().size() != 1)
-      throw new IOException("Choose one file to restore.");
-    var paths = new ArrayList<>(scope.written());
-    paths.addAll(scope.deleted());
+    checkReviewedScope(scope, finalDecision);
+    return restoreReviewedFiles(scope, finalDecision, found(scope), 0);
+  }
+
+  /// Applies a file decision with the digests shown in review and the number of its saved copy.
+  public synchronized Restoration restoreReviewed(
+      Restoration scope, boolean finalDecision, Map<String, String> approved, long backup)
+      throws IOException {
+    var versions = Map.copyOf(approved);
+    checkReviewedScope(scope, finalDecision);
+    if (!found(scope).equals(versions))
+      throw new IOException("The files to restore have changed. Review them again.");
+    checkBackup(readSaved(backup), versions);
+    return restoreReviewedFiles(scope, finalDecision, versions, backup);
+  }
+
+  private void checkReviewedScope(Restoration scope, boolean finalDecision) throws IOException {
+    requireNoUnfinishedRestore();
+    var paths = scope.filePaths();
+    if (!finalDecision && paths.size() != 1) throw new IOException("Choose one file to restore.");
     for (var path : paths)
       if (path.startsWith(".ae/"))
         throw new IOException("An extension store must be restored with its checkpoint.");
@@ -492,8 +524,15 @@ public final class CheckpointStore {
         || !pending.deleted().containsAll(scope.deleted()))
       throw new IOException("The files to restore have changed. Review them again.");
     check(current, scope);
-    if (finalDecision) replace(folder.resolve(RECORD), recordText(current.id(), scope));
-    apply(current, scope);
+  }
+
+  private Restoration restoreReviewedFiles(
+      Restoration scope, boolean finalDecision, Map<String, String> approved, long backup)
+      throws IOException {
+    if (finalDecision)
+      return restoreRecorded(
+          current, new RestoreJournal(current.id(), false, null, backup, scope, approved));
+    apply(current, scope, approved, backup, false);
     return scope;
   }
 
@@ -501,6 +540,7 @@ public final class CheckpointStore {
   public synchronized void restorePreviousSolve(List<String> paths) throws IOException {
     if (previous == null || current == null)
       throw new IOException("There is no solve checkpoint to restore.");
+    requireNoUnfinishedRestore();
     var write = new ArrayList<String>();
     var delete = new ArrayList<String>();
     for (var path : paths) {
@@ -516,8 +556,9 @@ public final class CheckpointStore {
     }
     var scope = directoryPlan(previous, write, delete, solveParents(paths)::contains);
     check(previous, scope);
-    replace(folder.resolve(RECORD), recordText(previous.id(), scope));
-    apply(previous, scope);
+    var approved = new LinkedHashMap<String, String>();
+    for (var path : scope.filePaths()) approved.put(path, versionIn(current, path));
+    restoreRecorded(previous, new RestoreJournal(previous.id(), false, null, 0, scope, approved));
   }
 
   /// Retains the versions represented by an acceptance while it remains in Studio's history. A
@@ -534,7 +575,7 @@ public final class CheckpointStore {
     for (var path : selected) {
       String before = previous.digests().get(path);
       String after = current.digests().get(path);
-      if (java.util.Objects.equals(before, after)) continue;
+      if (Objects.equals(before, after)) continue;
       var kind =
           before == null
               ? FileChange.Kind.ADDED
@@ -559,27 +600,20 @@ public final class CheckpointStore {
   }
 
   public synchronized void checkDiscard(Replay decision, Discard discard) throws IOException {
-    if (Files.isRegularFile(folder.resolve(RECORD)))
-      throw new IOException("An earlier restore is still pending. Nothing changed.");
-    decisionScope(decision, false, discard);
+    requireNoUnfinishedRestore();
+    replayJournal(decision, false, discard);
   }
 
   public synchronized Restoration replayDecision(Replay decision, boolean redo, Discard discard)
       throws IOException {
-    if (discard != null && Files.isRegularFile(folder.resolve(RECORD)))
-      throw new IOException("An earlier restore is still pending. Nothing changed.");
-    if (Files.isRegularFile(folder.resolve(RECORD))) finishRestore();
-    var scope = decisionScope(decision, redo, discard);
-    var from = redo ? decision.before() : decision.after();
+    if (discard != null) requireNoUnfinishedRestore();
+    else finishRestore();
+    var journal = replayJournal(decision, redo, discard);
     var to = redo ? decision.after() : decision.before();
-    replace(folder.resolve(RECORD), recordText(to.id(), scope, redo ? from.id() : 0L));
-    apply(to, scope, false);
-    commit(to, redo ? from : null);
-    Files.deleteIfExists(folder.resolve(RECORD));
-    return scope;
+    return restoreRecorded(to, journal);
   }
 
-  private Restoration decisionScope(Replay decision, boolean redo, Discard discard)
+  private RestoreJournal replayJournal(Replay decision, boolean redo, Discard discard)
       throws IOException {
     var from = redo ? decision.before() : decision.after();
     var to = redo ? decision.after() : decision.before();
@@ -596,14 +630,17 @@ public final class CheckpointStore {
 
     var written = new ArrayList<String>();
     var deleted = new ArrayList<String>();
+    var approved = new LinkedHashMap<String, String>();
     for (String path : changed) {
-      if (discard != null && path.equals(discard.file())) checkDiscardedText(discard);
-      else checkDecisionFile(path, from.digests().get(path));
+      String digest = versionIn(from, path);
+      if (discard != null && path.equals(discard.file())) digest = checkDiscardedText(discard);
+      else checkDecisionFile(path, digest);
+      approved.put(path, digest);
       (to.contains(path) ? written : deleted).add(path);
     }
     var scope = directoryPlan(to, written, deleted, solveParents(changed)::contains);
     check(to, scope);
-    return scope;
+    return new RestoreJournal(to.id(), false, redo ? from.id() : 0L, 0, scope, approved);
   }
 
   private void checkDiscardScope(
@@ -620,18 +657,19 @@ public final class CheckpointStore {
     // Even an unchanged companion of the editor step must agree with the saved checkpoint.
     for (String path : discard.stepFiles()) {
       if (!changed.contains(path) && !path.equals(file))
-        checkDecisionFile(path, from.digests().get(path));
+        checkDecisionFile(path, versionIn(from, path));
     }
   }
 
-  private void checkDiscardedText(Discard discard) throws IOException {
+  private String checkDiscardedText(Discard discard) throws IOException {
+    var expected = discard.laterText().getBytes(StandardCharsets.UTF_8);
     var file = SiteFiles.required(site, Path.of(discard.file()));
     file.read(input -> {
-      if (!Arrays.equals(
-          input.readAllBytes(), discard.laterText().getBytes(StandardCharsets.UTF_8)))
+      if (!Arrays.equals(input.readAllBytes(), expected))
         throw new IOException(discard.file() + " changed after it was closed. Nothing changed.");
       return null;
     });
+    return HexFormat.of().formatHex(sha256(expected));
   }
 
   /// For a scoped undo or redo, only folders of the affected solves may be restored.
@@ -646,7 +684,7 @@ public final class CheckpointStore {
   }
 
   private void checkDecisionFile(String path, String expected) throws IOException {
-    if (!java.util.Objects.equals(present(path), expected))
+    if (!present(path).equals(expected))
       throw new IOException(path + " changed since this decision. No files changed.");
   }
 
@@ -780,37 +818,111 @@ public final class CheckpointStore {
     SiteFiles.regularFile(site, target);
   }
 
-  private void apply(Checkpoint from, Restoration plan) throws IOException {
-    apply(from, plan, true);
+  private void apply(
+      Checkpoint from, Restoration plan, Map<String, String> approved, long backup, boolean resumed)
+      throws IOException {
+    var written = new ArrayList<String>();
+    var deleted = new ArrayList<String>();
+    var created = new ArrayList<String>();
+    var removed = new ArrayList<String>();
+    var folders = new LinkedHashSet<Path>();
+    try {
+      for (var path : plan.createFolders()) {
+        checkFolderTarget(path);
+        Files.createDirectories(site.resolve(path));
+        created.add(path);
+      }
+      for (var path : plan.written()) {
+        put(from, path, approved.get(path), resumed);
+        written.add(path);
+        folders.add(site.resolve(path).getParent());
+      }
+      for (var path : plan.deleted()) {
+        delete(from, path, approved.get(path), resumed);
+        deleted.add(path);
+      }
+      for (var path : plan.removeFolders()) {
+        if (checkFolderTarget(path)) removeFolder(path);
+        removed.add(path);
+      }
+    } catch (TargetChanged conflict) {
+      var completed = new Restoration(written, deleted, created, removed);
+      throw new RestoreConflict(conflict.path, from, completed, backup, conflict);
+    }
+    removeTemporaries(from, folders);
   }
 
-  private void apply(Checkpoint from, Restoration plan, boolean retireRecord) throws IOException {
-    var folders = new LinkedHashSet<Path>();
-    for (var path : plan.createFolders()) Files.createDirectories(site.resolve(path));
-    for (var path : plan.written()) {
-      var target = site.resolve(path);
-      var copy = from.stored(path);
-      writes.put(SiteFiles.required(folder, folder.relativize(copy)), target);
-      folders.add(target.getParent());
+  private void put(Checkpoint from, String path, String approved, boolean resumed)
+      throws IOException {
+    if (resumed && versionIn(from, path).equals(approved)) {
+      requireApproved(path, approved);
+      return;
     }
-    var data = site.resolve("data");
-    for (var path : plan.deleted()) {
-      var target = site.resolve(path);
-      writes.delete(target);
-      var store = SiteFiles.coveringStore(from.storePaths(), path);
-      if (!SiteFiles.solveDirectory(site.relativize(target.getParent()).toString()))
-        prune(target.getParent(), store == null ? data : site.resolve(store));
+    // Staging also uses the target's parent. Check its path before creating anything there.
+    try {
+      SitePath.requireWritable(site, Path.of(path));
+      SiteFiles.regularFile(site, site.resolve(path));
+    } catch (IOException changed) {
+      throw new TargetChanged(path, changed);
     }
-    for (var path : plan.removeFolders()) Files.deleteIfExists(site.resolve(path));
-    removeTemporaries(from, folders);
-    if (retireRecord) Files.deleteIfExists(folder.resolve(RECORD));
+    var copy = from.stored(path);
+    writes.put(
+        SiteFiles.required(folder, folder.relativize(copy)),
+        site.resolve(path),
+        () -> requireApproved(path, approved));
+  }
+
+  private void delete(Checkpoint from, String path, String approved, boolean resumed)
+      throws IOException {
+    var target = site.resolve(path);
+    if (resumed && MISSING_FILE.equals(approved)) requireApproved(path, approved);
+    else writes.delete(target, () -> requireApproved(path, approved));
+    var store = SiteFiles.coveringStore(from.storePaths(), path);
+    if (!SiteFiles.solveDirectory(SiteFiles.relative(site, target.getParent())))
+      prune(target.getParent(), site.resolve(store == null ? "data" : store));
+  }
+
+  private void requireApproved(String path, String approved) throws TargetChanged {
+    try {
+      SitePath.requireWritable(site, Path.of(path));
+      if (present(path).equals(approved)) return;
+    } catch (IOException changed) {
+      throw new TargetChanged(path, changed);
+    }
+    throw new TargetChanged(path, null);
+  }
+
+  private boolean checkFolderTarget(String path) throws TargetChanged {
+    try {
+      SitePath.requireWritable(site, Path.of(path));
+      return SiteFiles.directoryExists(site, path);
+    } catch (IOException changed) {
+      throw new TargetChanged(path, changed);
+    }
+  }
+
+  private void removeFolder(String path) throws IOException {
+    try {
+      Files.deleteIfExists(site.resolve(path));
+    } catch (DirectoryNotEmptyException changed) {
+      throw new TargetChanged(path, changed);
+    }
+  }
+
+  private static final class TargetChanged extends IOException {
+    private final String path;
+
+    private TargetChanged(String path, IOException cause) {
+      super(path, cause);
+      this.path = path;
+    }
   }
 
   /// Removes folders left empty, without removing the site, `data`, or a declared store root.
   private void prune(Path from, Path boundary) {
     for (var at = from; !at.equals(site) && !at.equals(boundary); at = at.getParent()) {
       try {
-        Files.delete(at);
+        if (SiteFiles.directoryExists(site, SiteFiles.relative(site, at))) Files.delete(at);
       } catch (NoSuchFileException gone) {
         // Already removed, so the next one up may be empty too.
       } catch (DirectoryNotEmptyException full) {
@@ -839,7 +951,12 @@ public final class CheckpointStore {
   }
 
   private Checkpoint snapshot(Optional<String> designCells) throws IOException {
-    var directories = storePaths;
+    return snapshot(designCells, storePaths, List.of());
+  }
+
+  private Checkpoint snapshot(
+      Optional<String> designCells, List<String> directories, List<String> scopedPaths)
+      throws IOException {
     var id = next;
     var directory = checkpoints.resolve(Long.toString(id));
     deleteTree(directory);
@@ -848,7 +965,7 @@ public final class CheckpointStore {
       Files.createDirectories(files);
       var design = SiteFiles.designFiles(site);
       var present = SiteFiles.dataFiles(site);
-      var data = SiteFiles.namedData(site, design, present);
+      var data = snapshotData(design, present, scopedPaths);
       var stored = SiteFiles.storeFiles(site, directories);
       var digests = new LinkedHashMap<String, String>();
       var paths = new ArrayList<String>(design.size() + data.size() + stored.size());
@@ -892,6 +1009,16 @@ public final class CheckpointStore {
     }
   }
 
+  private List<String> snapshotData(List<String> design, List<String> present, List<String> scope)
+      throws IOException {
+    var data = new TreeSet<>(SiteFiles.namedData(site, design, present));
+    // A reviewed edit can change a data file and remove its last reference in the same decision.
+    var existing = Set.copyOf(present);
+    for (var path : scope)
+      if (SiteFiles.namedDataPath(path) && existing.contains(path)) data.add(path);
+    return List.copyOf(data);
+  }
+
   /// Makes `now` the current checkpoint and `before` the previous one, in the one write that
   /// decides it.
   private void commit(Checkpoint now, Checkpoint before) throws IOException {
@@ -912,10 +1039,13 @@ public final class CheckpointStore {
   private void sweep() {
     if (!Files.isDirectory(checkpoints)) return;
     try (Stream<Path> children = Files.list(checkpoints)) {
+      var journal = readJournal();
       for (var child : children.toList()) {
         var name = child.getFileName().toString();
+        long id = parseCheckpointId(name);
         boolean named =
-            historyPins.containsKey(parseCheckpointId(name))
+            historyPins.containsKey(id)
+                || (journal != null && journal.retains(id))
                 || (current != null && name.equals(Long.toString(current.id())))
                 || (previous != null && name.equals(Long.toString(previous.id())))
                 || (retainedCurrent != null && name.equals(Long.toString(retainedCurrent.id())))
@@ -959,50 +1089,139 @@ public final class CheckpointStore {
       for (var child : children.toList())
         if (child.getFileName().toString().endsWith(".tmp")) Files.deleteIfExists(child);
     }
-    finishRestore();
+    try {
+      finishRestore();
+    } catch (RestoreConflict conflict) {
+      // Opening the site remains possible after an external save interrupted the restore.
+      interruptedRestore = conflict;
+    }
     sweep();
   }
 
-  private void finishRestore() throws IOException {
+  private RestoreJournal readJournal() throws IOException {
     var record = folder.resolve(RECORD);
-    if (!Files.isRegularFile(record)) return;
-    Checkpoint from;
-    Restoration plan;
-    Long previousAfter;
-    java.util.Map<?, ?> was;
-    try {
-      var json = Json.object(Json.read(record));
-      long id = (Long) json.get("checkpoint");
-      previousAfter = (Long) json.get("previous_after");
-      from = current != null && current.id() == id ? current : read(id);
-      plan =
-          new Restoration(
-              strings(json.get("write")),
-              strings(json.get("delete")),
-              strings(json.getOrDefault("mkdir", List.of())),
-              strings(json.getOrDefault("rmdir", List.of())));
-      was = json.get("was") instanceof java.util.Map<?, ?> digests ? digests : null;
-    } catch (RuntimeException unreadable) {
-      throw new IOException("The restore record is unreadable: " + record, unreadable);
-    }
-    // The record is a file a person could have edited, so it is checked like a new plan.
-    check(from, plan);
-    if (!sameSite(from, plan, was)) {
-      // The site is not the one this restore began on, so what it remembers is not written into
-      // it. The checkpoints stay; only the unfinished decision is dropped.
-      Files.deleteIfExists(record);
-      staleRestore = true;
+    return Files.isRegularFile(record) ? RestoreJournal.read(record) : null;
+  }
+
+  private void requireNoUnfinishedRestore() throws IOException {
+    var record = folder.resolve(RECORD);
+    if (Files.notExists(record, LinkOption.NOFOLLOW_LINKS)) return;
+    var journal = readJournal();
+    if (journal == null || journal.conflict() == null)
+      throw new IOException("An earlier restore is still pending. Nothing changed.");
+  }
+
+  private Restoration restoreRecorded(Checkpoint from, RestoreJournal journal) throws IOException {
+    replace(folder.resolve(RECORD), journal.text());
+    interruptedRestore = null;
+    applyRecorded(from, journal, journal.approved(), false);
+    return journal.plan();
+  }
+
+  private void finishRestore() throws IOException {
+    var journal = readJournal();
+    if (journal == null) return;
+    reopenedWithSavedRecovery = journal.fromSaved();
+    if (journal.conflict() != null) {
+      interruptedRestore = journal.conflict();
       return;
     }
-    if (previousAfter == null) apply(from, plan);
-    else {
-      apply(from, plan, false);
-      var before = previousAfter == 0 ? null : read(previousAfter);
-      commit(from, before);
-      Files.deleteIfExists(record);
-      recoveredHistory = true;
+    var from = restoreSource(journal);
+    var plan = journal.plan();
+    // The record is a file a person could have edited, so it is checked like a new plan.
+    check(from, plan);
+    var observed = found(plan);
+    var approved = journal.approved();
+    if (approved == null || !approved.keySet().equals(observed.keySet())) {
+      dropStaleRestore();
+      return;
     }
+    var conflict = changedSinceRestore(from, plan, approved, observed);
+    if (conflict.isPresent()) {
+      var completed = completedBeforeRestart(from, plan, approved, observed);
+      if (completed.empty()) dropStaleRestore();
+      else
+        stopRecorded(
+            journal, new RestoreConflict(conflict.get(), from, completed, journal.backup(), null));
+      return;
+    }
+    verifyJournalBackup(journal);
+    applyRecorded(from, journal, observed, true);
+    recoveredHistory = journal.previousAfter() != null;
     recovered = Optional.of(new AppliedRestore(from, plan));
+  }
+
+  private void dropStaleRestore() throws IOException {
+    Files.deleteIfExists(folder.resolve(RECORD));
+    staleRestore = true;
+  }
+
+  private Checkpoint restoreSource(RestoreJournal journal) throws IOException {
+    long id = journal.checkpoint();
+    if (journal.fromSaved()) return readSaved(id);
+    return current != null && current.id() == id ? current : read(id);
+  }
+
+  private void verifyJournalBackup(RestoreJournal journal) throws IOException {
+    if (journal.backup() == 0) return;
+    var backup = readSaved(journal.backup());
+    checkBackup(backup, journal.approved());
+    // The backup lived on disk between sessions. Confirm its bytes before relying on it again.
+    for (var entry : journal.approved().entrySet()) {
+      if (MISSING_FILE.equals(entry.getValue())) continue;
+      var copy = backup.stored(entry.getKey());
+      if (!SiteFiles.digest(folder, folder.relativize(copy)).equals(entry.getValue()))
+        throw new IOException("The saved copy has changed: " + entry.getKey());
+    }
+  }
+
+  private void applyRecorded(
+      Checkpoint from, RestoreJournal journal, Map<String, String> approved, boolean resumed)
+      throws IOException {
+    var record = folder.resolve(RECORD);
+    var previousAfter = journal.previousAfter();
+    var before = previousAfter == null || previousAfter == 0 ? null : read(previousAfter);
+    try {
+      apply(from, journal.plan(), approved, journal.backup(), resumed);
+    } catch (RestoreConflict conflict) {
+      try {
+        stopRecorded(journal, conflict);
+      } catch (IOException failed) {
+        conflict.addSuppressed(failed);
+      }
+      throw conflict;
+    }
+    if (previousAfter != null) commit(from, before);
+    Files.deleteIfExists(record);
+    if (previousAfter != null) sweep();
+  }
+
+  private void stopRecorded(RestoreJournal journal, RestoreConflict conflict) throws IOException {
+    interruptedRestore = conflict;
+    replace(folder.resolve(RECORD), journal.stoppedAt(conflict).text());
+  }
+
+  /// At startup, every target must be as reviewed or already at the restore version. Apply uses the
+  /// observed versions so a save after this preflight is still detected.
+  private static Optional<String> changedSinceRestore(
+      Checkpoint to, Restoration plan, Map<String, String> approved, Map<String, String> observed) {
+    return plan.filePaths().stream()
+        .filter(path -> !observed.get(path).equals(approved.get(path)))
+        .filter(path -> !observed.get(path).equals(versionIn(to, path)))
+        .findFirst();
+  }
+
+  /// The journal precedes all writes. After a crash, report the paths whose restored versions can
+  /// still be seen in the site.
+  private static Restoration completedBeforeRestart(
+      Checkpoint to, Restoration plan, Map<String, String> approved, Map<String, String> observed) {
+    Predicate<String> completed =
+        path ->
+            !observed.get(path).equals(approved.get(path))
+                && observed.get(path).equals(versionIn(to, path));
+    return new Restoration(
+        plan.written().stream().filter(completed).toList(),
+        plan.deleted().stream().filter(completed).toList());
   }
 
   private static List<String> strings(Object json) {
@@ -1130,67 +1349,13 @@ public final class CheckpointStore {
         + "}\n";
   }
 
-  private String recordText(long checkpoint, Restoration plan) throws IOException {
-    return recordText(checkpoint, plan, null);
-  }
-
-  /// The record of a restore about to start. It holds each file's digest as it is now, so that
-  /// finishing the restore later can tell the site it was started on from a different one.
-  private String recordText(long checkpoint, Restoration plan, Long previousAfter)
-      throws IOException {
-    var was = new StringBuilder("{");
-    for (var path : plan.written())
-      was.append(was.length() > 1 ? "," : "").append(quote(path)).append(':').append(now(path));
-    for (var path : plan.deleted())
-      was.append(was.length() > 1 ? "," : "").append(quote(path)).append(':').append(now(path));
-    was.append('}');
-    return "{\"checkpoint\":"
-        + checkpoint
-        + (previousAfter == null ? "" : ",\"previous_after\":" + previousAfter)
-        + ",\"write\":"
-        + list(plan.written())
-        + ",\"delete\":"
-        + list(plan.deleted())
-        + ",\"mkdir\":"
-        + list(plan.createFolders())
-        + ",\"rmdir\":"
-        + list(plan.removeFolders())
-        + ",\"was\":"
-        + was
-        + "}\n";
-  }
-
-  /// The quoted digest of a site file, or an empty string when the file is absent.
-  private String now(String path) throws IOException {
-    var present = present(path);
-    return quote(present == null ? "" : present);
-  }
-
-  /// Whether every file a recovered restore would touch is still as the restore found it, or
-  /// already as the restore leaves it. A site whose files are anything else was changed since the
-  /// restore began, and the remembered files are not written into it.
-  private boolean sameSite(Checkpoint to, Restoration plan, java.util.Map<?, ?> was)
-      throws IOException {
-    if (was == null) return false;
-    for (var path : plan.written()) {
-      var present = present(path);
-      if (!java.util.Objects.equals(present, emptyToNull(was.get(path)))
-          && !java.util.Objects.equals(present, to.digests().get(path))) return false;
-    }
-    for (var path : plan.deleted()) {
-      var present = present(path);
-      if (present != null && !present.equals(emptyToNull(was.get(path)))) return false;
-    }
-    return true;
-  }
-
   private String present(String path) throws IOException {
     var file = SiteFiles.inside(site, path);
-    return SiteFiles.regularFile(site, file) ? SiteFiles.digest(site, Path.of(path)) : null;
+    return SiteFiles.regularFile(site, file) ? SiteFiles.digest(site, Path.of(path)) : MISSING_FILE;
   }
 
-  private static String emptyToNull(Object digest) {
-    return digest instanceof String text && !text.isEmpty() ? text : null;
+  private static String versionIn(Checkpoint checkpoint, String path) {
+    return checkpoint.digests().getOrDefault(path, MISSING_FILE);
   }
 
   private static String list(List<String> items) {
@@ -1248,11 +1413,13 @@ public final class CheckpointStore {
             .toLowerCase(Locale.ROOT)
             .replaceAll("[^a-z0-9]+", "-")
             .replaceAll("^-|-$", "");
+    var digest = sha256(real.toString().getBytes(StandardCharsets.UTF_8));
+    return (name.isEmpty() ? "site" : name) + "-" + HexFormat.of().formatHex(digest, 0, 16);
+  }
+
+  private static byte[] sha256(byte[] bytes) {
     try {
-      var digest =
-          MessageDigest.getInstance("SHA-256")
-              .digest(real.toString().getBytes(StandardCharsets.UTF_8));
-      return (name.isEmpty() ? "site" : name) + "-" + HexFormat.of().formatHex(digest, 0, 16);
+      return MessageDigest.getInstance("SHA-256").digest(bytes);
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("SHA-256 is part of every Java runtime", e);
     }

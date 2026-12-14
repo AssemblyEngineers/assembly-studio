@@ -13,6 +13,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
@@ -1007,6 +1008,278 @@ class CheckpointStoreTest {
       @Override
       public void delete(Path target) throws IOException {
         if (deleteCount.incrementAndGet() > deletes) throw new IOException("crash");
+        FileWrites.ATOMIC.delete(target);
+      }
+    };
+  }
+
+  @Test
+  void aRejectKeepsALaterSaveAndTheCopyOfTheFirstFile() throws Exception {
+    String first = "floor.ae";
+    String second = "plots/east.ae";
+    var store = CheckpointStore.open(cache, site, savingAfter(first, second, "saved later"));
+    var checkpoint = store.create(Optional.empty());
+    write(site.resolve(first), "reviewed first");
+    write(site.resolve(second), "reviewed second");
+    var confirmed = store.pendingRestore();
+    long backup = store.nextNumber();
+
+    var conflict = assertThrows(RestoreConflict.class, () -> store.reject(confirmed));
+
+    assertEquals(second, conflict.path());
+    assertEquals(new CheckpointStore.Restoration(List.of(first), List.of()), conflict.completed());
+    assertEquals(OptionalLong.of(backup), conflict.backup());
+    assertEquals(checkpoint.text(first), read(first));
+    assertEquals("saved later", read(second));
+    var record = store.directory().resolve("restore.json");
+    assertTrue(Files.isRegularFile(record));
+    var reopened = open();
+    assertEquals("saved later", read(second));
+    var stopped = reopened.interruptedRestore().orElseThrow();
+    assertEquals(checkpoint.text(first), conflict.applied().orElseThrow().source().text(first));
+    assertEquals(conflict.completed(), stopped.completed());
+    assertTrue(stopped.applied().isEmpty(), "Reopening a report never replays old writes");
+    assertEquals(conflict.backup(), stopped.backup());
+    assertTrue(Files.isRegularFile(record));
+
+    var recovery = reopened.pendingRecovery(backup);
+    long next = reopened.recover(recovery);
+    assertEquals("reviewed first", read(first));
+    assertEquals("reviewed second", read(second));
+    assertEquals("saved later", Files.readString(reopened.savedVersions(next).resolve(second)));
+    assertFalse(Files.exists(record));
+    assertTrue(reopened.interruptedRestore().isEmpty());
+  }
+
+  @Test
+  void aRejectDoesNotDeleteAFileSavedAfterTheFirstWrite() throws Exception {
+    String first = "floor.ae";
+    String added = "new.ae";
+    var store = CheckpointStore.open(cache, site, savingAfter(first, added, "saved later"));
+    store.create(Optional.empty());
+    write(site.resolve(first), "reviewed first");
+    write(site.resolve(added), "reviewed addition");
+    var confirmed = store.pendingRestore();
+
+    var conflict = assertThrows(RestoreConflict.class, () -> store.reject(confirmed));
+
+    assertEquals(added, conflict.path());
+    assertEquals(List.of(first), conflict.completed().written());
+    assertTrue(conflict.completed().deleted().isEmpty());
+    assertEquals("saved later", read(added));
+  }
+
+  @Test
+  void recoveryKeepsAFileCreatedWhereTheReviewShowedAnAbsence() throws Exception {
+    String first = "floor.ae";
+    String second = "plots/east.ae";
+    var store = open();
+    var checkpoint = store.create(Optional.empty());
+    write(site.resolve(first), "proposed first");
+    write(site.resolve(second), "proposed second");
+    long proposed = store.nextNumber();
+    store.reject(store.pendingRestore());
+    Files.delete(site.resolve(second));
+    var recovering = CheckpointStore.open(cache, site, savingAfter(first, second, "created later"));
+    var confirmed = recovering.pendingRecovery(proposed);
+    long backup = recovering.nextNumber();
+
+    var conflict = assertThrows(RestoreConflict.class, () -> recovering.recover(confirmed));
+
+    assertEquals(second, conflict.path());
+    assertEquals(OptionalLong.of(backup), conflict.backup());
+    assertEquals("proposed first", read(first));
+    assertEquals("created later", read(second));
+    assertEquals(
+        checkpoint.text(first), Files.readString(store.savedVersions(backup).resolve(first)));
+    assertFalse(Files.exists(store.savedVersions(backup).resolve(second)));
+  }
+
+  @Test
+  void aRestartChecksEachTargetAgainAfterItsPreflight() throws Exception {
+    String first = "floor.ae";
+    String second = "plots/east.ae";
+    var store = CheckpointStore.open(cache, site, failingAfter(0, 0));
+    var checkpoint = store.create(Optional.empty());
+    write(site.resolve(first), "reviewed first");
+    write(site.resolve(second), "reviewed second");
+    assertThrows(IOException.class, () -> store.reject(store.pendingRestore()));
+
+    var reopened =
+        CheckpointStore.open(cache, site, savingAfter(first, second, "saved during restart"));
+
+    var conflict = reopened.interruptedRestore().orElseThrow();
+    assertEquals(second, conflict.path());
+    assertEquals(List.of(first), conflict.completed().written());
+    assertFalse(reopened.staleRestore());
+    assertTrue(reopened.recovered().isEmpty());
+    assertEquals(checkpoint.id(), conflict.applied().orElseThrow().source().id());
+    assertEquals(checkpoint.text(first), read(first));
+    assertEquals("saved during restart", read(second));
+    assertTrue(Files.isRegularFile(store.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void aSaveBetweenAnInterruptionAndReopenPreservesThePartialRestore() throws Exception {
+    String first = "floor.ae";
+    String second = "plots/east.ae";
+    var store = CheckpointStore.open(cache, site, failingAfter(1, 0));
+    var checkpoint = store.create(Optional.empty());
+    write(site.resolve(first), "reviewed first");
+    write(site.resolve(second), "reviewed second");
+    long backup = store.nextNumber();
+    assertThrows(IOException.class, () -> store.reject(store.pendingRestore()));
+    write(site.resolve(second), "saved after the interruption");
+
+    var reopened = open();
+
+    var conflict = reopened.interruptedRestore().orElseThrow();
+    assertEquals(List.of(first), conflict.completed().written());
+    assertEquals(second, conflict.path());
+    assertEquals(OptionalLong.of(backup), conflict.backup());
+    assertEquals(checkpoint.text(first), read(first));
+    assertEquals("saved after the interruption", read(second));
+    assertTrue(Files.isRegularFile(reopened.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void aRestoreDoesNotRemoveAFileThatReplacedAnApprovedEmptyFolder() throws Exception {
+    String first = "floor.ae";
+    String folder = "data/solved";
+    var store =
+        CheckpointStore.open(
+            cache,
+            site,
+            afterWriting(
+                first,
+                () -> {
+                  Files.delete(site.resolve(folder));
+                  write(site.resolve(folder), "external file");
+                }));
+    var checkpoint = store.create(Optional.empty());
+    write(site.resolve(first), "reviewed first");
+    Files.createDirectory(site.resolve(folder));
+
+    var conflict = assertThrows(RestoreConflict.class, () -> store.reject(store.pendingRestore()));
+
+    assertEquals(folder, conflict.path());
+    assertEquals(List.of(first), conflict.completed().written());
+    assertTrue(conflict.completed().removeFolders().isEmpty());
+    assertEquals(checkpoint.text(first), read(first));
+    assertEquals("external file", read(folder));
+  }
+
+  @Test
+  void replayKeepsALaterSaveAndDoesNotMoveTheCheckpointPointers() throws Exception {
+    String first = "floor.ae";
+    String second = "plots/east.ae";
+    var store = CheckpointStore.open(cache, site, savingAfter(first, second, "saved later"));
+    var before = store.create(Optional.empty());
+    write(site.resolve(first), "accepted first");
+    write(site.resolve(second), "accepted second");
+    var after = store.accept(Optional.empty());
+    var decision = store.retainAcceptance(List.of(first, second));
+
+    var conflict = assertThrows(RestoreConflict.class, () -> store.replayDecision(decision, false));
+
+    assertEquals(List.of(first), conflict.completed().written());
+    assertEquals(second, conflict.path());
+    assertEquals(before.text(first), read(first));
+    assertEquals("saved later", read(second));
+    assertEquals(after.id(), store.current().orElseThrow().id());
+    assertEquals("accepted first", after.text(first));
+    var reopened = open();
+    assertEquals(after.id(), reopened.current().orElseThrow().id());
+    assertEquals(before.id(), reopened.previous().orElseThrow().id());
+    assertFalse(reopened.recoveredHistory());
+    assertEquals(second, reopened.interruptedRestore().orElseThrow().path());
+  }
+
+  @Test
+  void aReviewedSubsetChecksItsTargetsWithoutRestoringTheRestOfTheProposal() throws Exception {
+    String first = "floor.ae";
+    String second = "plots/east.ae";
+    var store = CheckpointStore.open(cache, site, savingAfter(first, second, "saved later"));
+    store.create(Optional.empty());
+    write(site.resolve(first), "reviewed first");
+    write(site.resolve(second), "reviewed second");
+    write(site.resolve("site.ae"), "keep this review");
+    var scope = new CheckpointStore.Restoration(List.of(first, second), List.of());
+
+    assertThrows(IOException.class, () -> store.restoreReviewed(scope, true));
+
+    assertEquals("saved later", read(second));
+    assertEquals("keep this review", read("site.ae"));
+  }
+
+  @Test
+  void anInterruptedRecoveryResumesFromTheSavedCopyAfterReopening() throws Exception {
+    String first = "floor.ae";
+    String second = "plots/east.ae";
+    var store = open();
+    var checkpoint = store.create(Optional.empty());
+    write(site.resolve(first), "proposed first");
+    write(site.resolve(second), "proposed second");
+    long proposed = store.nextNumber();
+    store.reject(store.pendingRestore());
+    var recovering = CheckpointStore.open(cache, site, failingAfter(1, 0));
+    long backup = recovering.nextNumber();
+
+    assertThrows(IOException.class, () -> recovering.recover(recovering.pendingRecovery(proposed)));
+
+    assertEquals("proposed first", read(first));
+    assertEquals(checkpoint.text(second), read(second));
+    var reopened = open();
+    assertEquals("proposed first", read(first));
+    assertEquals("proposed second", read(second));
+    assertTrue(reopened.reopenedWithSavedRecovery());
+    assertEquals(checkpoint.id(), reopened.current().orElseThrow().id());
+    assertEquals(
+        checkpoint.text(first), Files.readString(store.savedVersions(backup).resolve(first)));
+    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+  }
+
+  @Test
+  void anInterruptedRecoveryRequiresItsBackupBeforeMakingMoreChanges() throws Exception {
+    String first = "floor.ae";
+    String second = "plots/east.ae";
+    var store = open();
+    var checkpoint = store.create(Optional.empty());
+    write(site.resolve(first), "proposed first");
+    write(site.resolve(second), "proposed second");
+    long proposed = store.nextNumber();
+    store.reject(store.pendingRestore());
+    var recovering = CheckpointStore.open(cache, site, failingAfter(1, 0));
+    long backup = recovering.nextNumber();
+    assertThrows(IOException.class, () -> recovering.recover(recovering.pendingRecovery(proposed)));
+    Files.delete(recovering.savedVersions(backup).resolve(second));
+
+    assertThrows(IOException.class, this::open);
+
+    assertEquals("proposed first", read(first));
+    assertEquals(checkpoint.text(second), read(second));
+    assertTrue(Files.isRegularFile(store.directory().resolve("restore.json")));
+  }
+
+  private FileWrites savingAfter(String first, String second, String text) {
+    return afterWriting(first, () -> write(site.resolve(second), text));
+  }
+
+  @FunctionalInterface
+  private interface Save {
+    void run() throws IOException;
+  }
+
+  private FileWrites afterWriting(String first, Save save) {
+    return new FileWrites() {
+      @Override
+      public void put(SitePath.Observation source, Path target) throws IOException {
+        FileWrites.ATOMIC.put(source, target);
+        if (target.equals(site.toRealPath().resolve(first))) save.run();
+      }
+
+      @Override
+      public void delete(Path target) throws IOException {
         FileWrites.ATOMIC.delete(target);
       }
     };

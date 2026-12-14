@@ -13,6 +13,7 @@ import java.util.function.Function;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.AppliedRestore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Recovery;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
+import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -41,7 +42,15 @@ final class CheckpointReview {
   /// Only cells read from the live engine carry its compile. A reopened review uses saved cells.
   record Read(Review review, Optional<ReviewCompile> compile) {}
 
-  record Restored(AppliedRestore applied, DemoSite.Listing files, long backup) {
+  record Restored(
+      AppliedRestore applied,
+      DemoSite.Listing files,
+      long backup,
+      Optional<RestoreConflict> interruption) {
+    Restored(AppliedRestore applied, DemoSite.Listing files, long backup) {
+      this(applied, files, backup, Optional.empty());
+    }
+
     Restoration restoration() {
       return applied.plan();
     }
@@ -79,7 +88,10 @@ final class CheckpointReview {
           null, "Checkpoints are unavailable: " + failure.getMessage(), DemoSite.Listing.none());
     }
     var listing =
-        proposal.recovered().isPresent() ? listFilesAfterRestore() : DemoSite.Listing.none();
+        proposal.recovered().isPresent()
+                || proposal.interruptedRestore().flatMap(RestoreConflict::applied).isPresent()
+            ? listFilesAfterRestore()
+            : DemoSite.Listing.none();
     return new Opened(proposal, null, listing);
   }
 
@@ -187,6 +199,21 @@ final class CheckpointReview {
     var backup = proposal.recover(confirmed);
     var applied = new AppliedRestore(confirmed.source(), confirmed.plan());
     return new Restored(applied, listFilesAfterRestore(), backup);
+  }
+
+  /// A conflict after the first move has a real site change to publish even though the requested
+  /// decision did not finish.
+  Restored restore(ProposalWork.Operation<Restored> operation)
+      throws IOException, InterruptedException {
+    try {
+      return operation.run();
+    } catch (RestoreConflict stopped) {
+      return new Restored(
+          stopped.applied().orElseThrow(),
+          listFilesAfterRestore(),
+          stopped.backup().orElse(0),
+          Optional.of(stopped));
+    }
   }
 
   private DemoSite.Listing listFilesAfterRestore() {

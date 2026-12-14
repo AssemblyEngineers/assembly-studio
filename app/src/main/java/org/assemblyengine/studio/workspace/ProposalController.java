@@ -26,6 +26,7 @@ import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -223,7 +224,7 @@ final class ProposalController implements AutoCloseable {
   private final ProposalWork work = new ProposalWork(SwingUtilities::invokeLater);
   private final Timer refreshTimer;
   private Confirmation confirmation = this::askReject;
-  private Consumer<String> notice = text -> showNotice("Restore finished", text);
+  private Consumer<String> notice = text -> showNotice("Checkpoint restore", text);
   private JobChoice jobChoice = this::askJob;
   private final JobPreviews previews;
   private boolean changingFiles;
@@ -455,8 +456,15 @@ final class ProposalController implements AutoCloseable {
     if (result != null && result.closedStaleReview())
       status.message(
           "This site's files changed outside Studio; earlier reviews for it were closed.");
-    if (result != null && result.recovered().isPresent())
-      recovered(result.recovered().get(), files);
+    if (result != null) {
+      result.recovered().ifPresent(restore -> recovered(restore, files));
+      result
+          .interruptedRestore()
+          .ifPresent(stopped -> {
+            stopped.applied().ifPresent(restore -> publishStartupFiles(restore, files));
+            reportInterruption(stopped);
+          });
+    }
     if (isOpen() && pane.isShowing()) refreshSoon();
     else showIdleReview();
     links.changed();
@@ -471,8 +479,20 @@ final class ProposalController implements AutoCloseable {
             + count(done.written().size(), "file")
             + " and deleted "
             + count(done.deleted().size(), "file")
-            + " to put the proposal's checkpoint back. The proposal is closed.";
+            + ".";
     status.message("Finished a restore that was cut short.");
+    publishStartupFiles(restore, files);
+    notice.accept(text);
+  }
+
+  private void reportInterruption(RestoreConflict stopped) {
+    var text = RestoreSummary.stopped(stopped);
+    status.message(text);
+    notice.accept(text);
+    if (isOpen()) refreshSoon();
+  }
+
+  private void publishStartupFiles(CheckpointStore.AppliedRestore restore, DemoSite.Listing files) {
     links.sitePublished(files);
     editor.syncAfterStartup(
         RestoredFiles.from(restore),
@@ -482,7 +502,6 @@ final class ProposalController implements AutoCloseable {
                 "The files were restored, but Studio couldn’t reload "
                     + String.join(", ", failures));
         });
-    notice.accept(text);
   }
 
   private void showNotice(String title, String text) {
@@ -2009,7 +2028,7 @@ final class ProposalController implements AutoCloseable {
     }
     changingFiles = true;
     background(
-        operation,
+        () -> checkpoints.restore(operation),
         result -> {
           editor.syncAfterRestore(
               RestoredFiles.from(result.applied()),
@@ -2018,7 +2037,9 @@ final class ProposalController implements AutoCloseable {
               failures -> {
                 finishRestore();
                 links.sitePublished(result.files());
-                complete.accept(result);
+                result
+                    .interruption()
+                    .ifPresentOrElse(this::reportInterruption, () -> complete.accept(result));
                 if (!failures.isEmpty())
                   status.message(
                       "The files were restored, but Studio couldn’t reload "

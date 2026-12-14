@@ -1174,6 +1174,26 @@ class ProposalWorkspaceTest {
   }
 
   @Test
+  void startupShowsTheStoppedFileAndPublishesOnlyTheCompletedRestore() throws Exception {
+    interruptRestore();
+    String later = "# saved outside Studio after the partial restore\n";
+    write("plots/west.ae", later);
+    var told = new ArrayList<String>();
+    SwingUtilities.invokeAndWait(() -> {
+      view =
+          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+      view.proposals().noticeForTest(told::add);
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+    ui(() -> view.extensionSession().ready()).get(5, TimeUnit.SECONDS);
+    assertEquals(1, told.size(), "The builder needs to know where the restore stopped");
+    assertTrue(told.getFirst().contains("plots/west.ae"), told.toString());
+    assertTrue(told.getFirst().contains("1 file"), told.toString());
+    assertEquals(later, read("plots/west.ae"));
+    assertEquals(GATE, read("gate.ae"));
+  }
+
+  @Test
   void aRestoreACrashCutShortIsFinishedAndToldOnceWhenTheSiteOpens() throws Exception {
     interruptRestore();
     var told = new ArrayList<String>();

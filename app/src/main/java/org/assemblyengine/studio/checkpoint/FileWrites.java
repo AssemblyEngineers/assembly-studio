@@ -6,8 +6,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import org.assemblyengine.studio.contracts.SitePath;
 
-/// How a restore changes the files of a site, one file at a time. It is a seam so a test can make
-/// the writing fail partway, as a crash would; nothing else supplies another one.
+/// How a restore changes the files of a site, one file at a time. Tests can interrupt a restore or
+/// simulate a save by another editor between files.
 public interface FileWrites {
   /// The start of the name of a temporary file, so a crash that leaves one can be cleaned up.
   String TEMPORARY_PREFIX = ".studio-restore-";
@@ -18,18 +18,30 @@ public interface FileWrites {
       new FileWrites() {
         @Override
         public void put(SitePath.Observation source, Path target) throws IOException {
+          put(source, target, () -> {});
+        }
+
+        @Override
+        public void put(SitePath.Observation source, Path target, MutationCheck check)
+            throws IOException {
           var folder = target.getParent();
           Files.createDirectories(folder);
           var temporary = Files.createTempFile(folder, TEMPORARY_PREFIX, ".tmp");
           try {
             source.read(input -> Files.copy(input, temporary, StandardCopyOption.REPLACE_EXISTING));
+            check.verify();
             Files.move(
                 temporary,
                 target,
                 StandardCopyOption.ATOMIC_MOVE,
                 StandardCopyOption.REPLACE_EXISTING);
-          } finally {
-            Files.deleteIfExists(temporary);
+          } catch (IOException | RuntimeException | Error failed) {
+            try {
+              Files.deleteIfExists(temporary);
+            } catch (IOException leftover) {
+              failed.addSuppressed(leftover);
+            }
+            throw failed;
           }
         }
 
@@ -44,9 +56,28 @@ public interface FileWrites {
   /// @throws IOException if the file cannot be written
   void put(SitePath.Observation source, Path target) throws IOException;
 
+  /// The target must still match the approved version when the staged copy is ready to replace it.
+  /// The check and the move are separate filesystem operations.
+  default void put(SitePath.Observation source, Path target, MutationCheck check)
+      throws IOException {
+    check.verify();
+    put(source, target);
+  }
+
   /// Removes `target`; a file that is already gone is not an error, since a restore that is
   /// finished after a crash deletes again what the first try removed.
   ///
   /// @throws IOException if the file cannot be removed
   void delete(Path target) throws IOException;
+
+  /// Removes the target only after checking its approved version.
+  default void delete(Path target, MutationCheck check) throws IOException {
+    check.verify();
+    delete(target);
+  }
+
+  @FunctionalInterface
+  interface MutationCheck {
+    void verify() throws IOException;
+  }
 }

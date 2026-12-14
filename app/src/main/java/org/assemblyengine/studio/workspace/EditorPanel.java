@@ -61,6 +61,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction;
@@ -2308,6 +2309,9 @@ final class EditorPanel extends ToolWindow {
       String failure = null;
       try {
         restored = proposal.replayAcceptance(decision, redo, discard);
+      } catch (RestoreConflict stopped) {
+        restored = stopped.completed();
+        failure = RestoreSummary.stopped(stopped);
       } catch (IOException | RuntimeException refused) {
         failure =
             refused.getMessage() == null
@@ -2319,7 +2323,7 @@ final class EditorPanel extends ToolWindow {
       deliver.accept(
           SwingUtilities::invokeLater,
           () -> {
-            if (problem != null) {
+            if (result == null) {
               finishCheckpointReplay();
               done.accept(problem);
               return;
@@ -2338,7 +2342,7 @@ final class EditorPanel extends ToolWindow {
                     reportHistory(
                         "The files were restored, but Studio could not reload "
                             + String.join("; ", failures));
-                  done.accept(null);
+                  done.accept(problem);
                 });
           });
     });

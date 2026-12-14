@@ -12,9 +12,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.checkpoint.FileWrites;
+import org.assemblyengine.studio.checkpoint.RestoreConflict;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoChanges;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
@@ -138,6 +142,146 @@ class ProposalTest {
     assertFalse(open().isOpen());
     assertEquals("Keep me", read("gate.ae"));
     assertFalse(Files.exists(site.resolve("added.ae")));
+  }
+
+  @Test
+  void aBulkUndoRecordsCompletedFilesAndKeepsTheLaterSaveInReview() throws Exception {
+    var proposal =
+        Proposal.open(
+            cache,
+            site,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                FileWrites.ATOMIC.put(source, target);
+                if (target.getFileName().toString().equals("gate.ae"))
+                  write("site.ae", "saved later");
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                FileWrites.ATOMIC.delete(target);
+              }
+            });
+    var checkpoint = proposal.startAgentTurn(Optional.empty());
+    write("plots/east.ae", "keep this");
+    write("gate.ae", "reviewed gate");
+    write("site.ae", "reviewed site");
+    var shown = proposal.review(Optional.empty(), "");
+    var kept = file(shown, "plots/east.ae");
+    proposal.decide(List.of(kept), true, false);
+    var remaining = shown.files().stream().filter(diff -> !diff.equals(kept)).toList();
+
+    var conflict =
+        assertThrows(RestoreConflict.class, () -> proposal.decide(remaining, false, true));
+
+    assertEquals(List.of("gate.ae"), conflict.completed().written());
+    assertEquals("site.ae", conflict.path());
+    assertEquals(checkpoint.text("gate.ae"), read("gate.ae"));
+    assertEquals("saved later", read("site.ae"));
+    var decided =
+        Map.of(
+            "gate.ae", Proposal.FileDecision.UNDONE, "plots/east.ae", Proposal.FileDecision.KEPT);
+    assertEquals(decided, proposal.decidedFiles());
+    var reopened = open();
+    assertTrue(reopened.isOpen());
+    assertEquals(decided, reopened.decidedFiles());
+    assertEquals("site.ae", reopened.interruptedRestore().orElseThrow().path());
+    var refreshed = reopened.review(Optional.empty(), "");
+    assertEquals("reviewed gate", file(refreshed, "gate.ae").after());
+    assertEquals("saved later", file(refreshed, "site.ae").after());
+    reopened.decide(List.of(file(refreshed, "site.ae")), false, true);
+    assertFalse(open().isOpen());
+    assertEquals("keep this", read("plots/east.ae"));
+  }
+
+  @Test
+  void aSingleFileUndoChecksTheReviewedBytesAfterStagingTheCopy() throws Exception {
+    var proposal =
+        Proposal.open(
+            cache,
+            site,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                FileWrites.ATOMIC.put(source, target);
+              }
+
+              @Override
+              public void put(SitePath.Observation source, Path target, MutationCheck check)
+                  throws IOException {
+                FileWrites.ATOMIC.put(
+                    source,
+                    target,
+                    () -> {
+                      write("gate.ae", "saved while staging");
+                      check.verify();
+                    });
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                FileWrites.ATOMIC.delete(target);
+              }
+            });
+    proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "reviewed gate");
+    write("site.ae", "still to review");
+    var selected = file(proposal.review(Optional.empty(), ""), "gate.ae");
+
+    var conflict =
+        assertThrows(RestoreConflict.class, () -> proposal.decide(List.of(selected), false, false));
+
+    assertEquals("gate.ae", conflict.path());
+    assertTrue(conflict.completed().empty());
+    assertEquals("saved while staging", read("gate.ae"));
+    assertTrue(proposal.decidedFiles().isEmpty());
+    assertTrue(open().isOpen());
+    assertEquals(
+        "reviewed gate",
+        Files.readString(
+            proposal.savedVersions(conflict.backup().orElseThrow()).resolve("gate.ae")));
+    try (var files = Files.list(site)) {
+      assertTrue(
+          files.noneMatch(
+              path -> path.getFileName().toString().startsWith(FileWrites.TEMPORARY_PREFIX)));
+    }
+  }
+
+  @Test
+  void reopeningAfterAnInterruptedRecoveryPreservesTheManualCheckpoint() throws Exception {
+    var proposal = open();
+    proposal.start(Optional.empty());
+    write("gate.ae", "proposed gate");
+    write("site.ae", "proposed site");
+    long proposed = proposal.nextNumber();
+    proposal.reject();
+    proposal.saveCheckpoint(Optional.empty());
+    var recovering =
+        Proposal.open(
+            cache,
+            site,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                if (target.getFileName().toString().equals("site.ae"))
+                  throw new IOException("interrupted");
+                FileWrites.ATOMIC.put(source, target);
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                FileWrites.ATOMIC.delete(target);
+              }
+            });
+    assertThrows(IOException.class, () -> recovering.recover(recovering.pendingRecovery(proposed)));
+
+    var reopened = open();
+
+    assertTrue(reopened.recovered().isPresent());
+    assertTrue(reopened.manualCheckpoint());
+    assertEquals("proposed gate", read("gate.ae"));
+    assertEquals("proposed site", read("site.ae"));
   }
 
   @Test
@@ -529,6 +673,12 @@ class ProposalTest {
     assertFalse(proposal.isOpen());
     assertFalse(proposal.canUndoAccept());
     assertFalse(open().isOpen(), "the close is remembered");
+
+    var reopened = open();
+    long proposed = reopened.savedCheckpoints().getFirst().id();
+    reopened.recover(reopened.pendingRecovery(proposed));
+    assertFalse(Files.exists(site.resolve("plots/east.ae")));
+    assertEquals("curve v2\n", read("data/roads/curve.txt"));
   }
 
   @Test

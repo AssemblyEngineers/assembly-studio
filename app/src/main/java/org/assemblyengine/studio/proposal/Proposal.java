@@ -9,6 +9,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +19,8 @@ import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.checkpoint.FileWrites;
+import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.proposal.ProposalState.Decision;
 import org.assemblyengine.studio.proposal.ProposalState.Prior;
 import org.assemblyengine.studio.review.DesignChanges;
@@ -33,8 +36,8 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 ///
 /// Whether a proposal is open outlives the window: it is kept in `proposal.json`, beside the
 /// checkpoints of the site, so a proposal still open when Studio quit is open when the site is
-/// opened again. A restore that a crash cut short is finished when the site is opened, and that
-/// closes the proposal, since the restore was a reject.
+/// opened again. Reopening can finish a reject that a crash cut short and close the proposal. If a
+/// target changed partway through, the proposal stays open with the completed decisions.
 ///
 /// This class touches the site's checkpointed files only through [CheckpointStore#restore], and the
 /// annotations file only through [Annotations]. It never runs an `ae` command and never touches a
@@ -113,14 +116,19 @@ public final class Proposal {
   ///   [org.assemblyengine.studio.settings.StudioPreferences#checkpointsDirectory]
   /// @throws IOException if the store or the state cannot be read
   public static Proposal open(Path root, Path site) throws IOException {
+    return open(root, site, FileWrites.ATOMIC);
+  }
+
+  static Proposal open(Path root, Path site, FileWrites writes) throws IOException {
     new SolverAcceptance(site)
         .recover(before -> {
-          var store = CheckpointStore.open(root, site);
+          var store = CheckpointStore.open(root, site, writes);
           var recovered = new Proposal(store.site(), store);
           recovered.load();
           recovered.checkpointRolledBack(before);
         });
-    var proposal = new Proposal(site.toRealPath(), CheckpointStore.open(root, site));
+    var store = CheckpointStore.open(root, site, writes);
+    var proposal = new Proposal(store.site(), store);
     proposal.load();
     return proposal;
   }
@@ -211,7 +219,7 @@ public final class Proposal {
   }
 
   private void load() throws IOException {
-    if (store.staleRestore()) {
+    if (!store.reopenedWithSavedRecovery() && store.staleRestore()) {
       // A restore the last session left unfinished was begun on other files than these. Nothing
       // remembered is written into this site; the review it belonged to is closed.
       open = false;
@@ -223,7 +231,9 @@ public final class Proposal {
       if (Files.isRegularFile(state)) write();
       return;
     }
-    if (store.recovered().isPresent() && !store.recoveredHistory()) {
+    if (!store.reopenedWithSavedRecovery()
+        && store.recovered().isPresent()
+        && !store.recoveredHistory()) {
       store.keepTentative();
       open = false;
       undoable = false;
@@ -238,7 +248,12 @@ public final class Proposal {
     var recorded = ProposalState.read(state);
     // An interrupted start may have taken a checkpoint without publishing its review.
     if (store.isTentative() && !recorded.reviews(currentId())) store.discardTentative();
-    var resumed = recorded.resume(currentId(), store.previous().isPresent());
+    resumeState(recorded.resume(currentId(), store.previous().isPresent()));
+    var conflict = store.interruptedRestore();
+    if (conflict.isPresent()) reconcileFileDecisions(conflict.get());
+  }
+
+  private void resumeState(ProposalState resumed) {
     open = resumed.open();
     undoable = resumed.undoable();
     prior = resumed.prior();
@@ -258,10 +273,14 @@ public final class Proposal {
     return site;
   }
 
-  /// What the restore a crash cut short did when this proposal was opened, or empty when there was
-  /// none. It is the reject that never reported back.
+  /// The source and paths of a restore that finished while this site opened.
   public Optional<CheckpointStore.AppliedRestore> recovered() {
     return store.recovered();
+  }
+
+  /// The completed paths and saved copy from a restore that stopped at a conflicting file.
+  public Optional<RestoreConflict> interruptedRestore() {
+    return store.interruptedRestore();
   }
 
   /// The copies Studio saved before putting files back, newest first, which can be recovered.
@@ -590,10 +609,14 @@ public final class Proposal {
     var checkpoint = requireOpen();
     boolean last = checkReviewSelection(expected, all);
     var scope = restorationFor(expected);
-    long saved = keep ? 0 : archiveReviewedFiles(expected, scope);
-    if (last) finishFileDecisions(checkpoint, keep, scope);
-    else recordPartialDecision(expected, keep, scope, saved);
-    return keep ? new Restoration(List.of(), List.of()) : scope;
+    if (keep) {
+      if (last) accept(Optional.empty());
+      else rememberFileDecisions(expected, true, 0);
+      return new Restoration(List.of(), List.of());
+    }
+    restoreFileDecisions(expected, scope, last);
+    if (last) closeAfterFileDecisions(checkpoint);
+    return scope;
   }
 
   private boolean checkReviewSelection(List<Review.FileDiff> expected, boolean all)
@@ -637,24 +660,50 @@ public final class Proposal {
     return Files.notExists(path) ? "deleted" : digest(Files.readAllBytes(path));
   }
 
-  private void recordPartialDecision(
-      List<Review.FileDiff> expected, boolean keep, Restoration scope, long saved)
+  private void rememberFileDecisions(List<Review.FileDiff> expected, boolean keep, long saved)
       throws IOException {
     for (var file : expected)
       decisions.put(file.path(), new Decision(keep, file.digest(), file.kind(), saved));
-    // Persist the decision before a partial restore can be interrupted.
     write();
-    if (!keep) store.restoreReviewed(scope, false);
   }
 
-  private void finishFileDecisions(Checkpoint checkpoint, boolean keep, Restoration scope)
+  private void restoreFileDecisions(List<Review.FileDiff> expected, Restoration scope, boolean last)
       throws IOException {
-    if (!keep) store.restoreReviewed(scope, true);
-    manualCheckpoint = false;
-    if (keep) {
-      accept(Optional.empty());
-      return;
+    long saved = archiveReviewedFiles(expected, scope);
+    var digests = new LinkedHashMap<String, String>();
+    for (var file : expected)
+      digests.put(
+          file.path(),
+          file.kind() == FileChange.Kind.DELETED ? CheckpointStore.MISSING_FILE : file.digest());
+    // A restart can reconcile the intended decisions against the completed paths in the journal.
+    rememberFileDecisions(expected, false, saved);
+    try {
+      store.restoreReviewed(scope, last, digests, saved);
+    } catch (RestoreConflict conflict) {
+      try {
+        reconcileFileDecisions(conflict);
+      } catch (IOException failed) {
+        conflict.addSuppressed(failed);
+      }
+      throw conflict;
     }
+  }
+
+  private void reconcileFileDecisions(RestoreConflict conflict) throws IOException {
+    if (conflict.backup().isEmpty()) return;
+    long saved = conflict.backup().getAsLong();
+    var completed = new HashSet<>(conflict.completed().written());
+    completed.addAll(conflict.completed().deleted());
+    boolean removed =
+        decisions
+            .entrySet()
+            .removeIf(
+                entry -> entry.getValue().saved() == saved && !completed.contains(entry.getKey()));
+    if (removed) write();
+  }
+
+  private void closeAfterFileDecisions(Checkpoint checkpoint) throws IOException {
+    manualCheckpoint = false;
     store.keepTentative();
     open = false;
     undoable = false;
