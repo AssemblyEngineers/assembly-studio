@@ -117,10 +117,12 @@ public final class MarkdownPane extends JTextPane {
   }
 
   private void render() {
-    var body = StudioTheme.font("ui-body");
-    var mono = StudioTheme.font("code-small");
-    int gap = StudioTheme.px("space-8");
-    int step = StudioTheme.px("space-12");
+    var style =
+        new ReplyStyle(
+            StudioTheme.font("ui-body"),
+            StudioTheme.font("code-small"),
+            StudioTheme.px("space-8"),
+            StudioTheme.px("space-12"));
     // The document is filled before the pane sees it, so no view is built from half a reply.
     var document = new DefaultStyledDocument();
     var blocks =
@@ -134,46 +136,8 @@ public final class MarkdownPane extends JTextPane {
             : Markdown.read(source);
     try {
       for (int index = 0; index < blocks.size(); index++) {
-        var block = blocks.get(index);
-        boolean last = index == blocks.size() - 1;
-        int start = document.getLength();
-        var paragraph = new SimpleAttributeSet();
-        var next = last ? null : blocks.get(index + 1);
-        // Rows of a table and items of a list sit together. Other blocks stand apart.
-        boolean together =
-            next != null
-                && next.kind() == block.kind()
-                && (block.kind() == Markdown.Kind.ITEM || block.kind() == Markdown.Kind.ROW);
-        StyleConstants.setSpaceBelow(paragraph, last ? 0 : together ? gap / 2f : gap);
-        switch (block.kind()) {
-          case ITEM -> {
-            // A nested item steps in. Its later lines start under its marker: a first line set
-            // back to hang the marker makes the text view paint the line twice.
-            StyleConstants.setLeftIndent(paragraph, block.depth() * step);
-            document.insertString(
-                document.getLength(), block.marker() + " ", run(body, false, false));
-          }
-          case QUOTE, CODE -> StyleConstants.setLeftIndent(paragraph, step);
-          default -> {}
-        }
-        for (var span : block.spans()) {
-          // A heading is bold in the body face, never the face of Studio's own titles: a reply
-          // must not be able to draw a line that reads as Studio speaking, or as the next turn.
-          boolean heading = block.kind() == Markdown.Kind.HEADING;
-          document.insertString(
-              document.getLength(),
-              span.text(),
-              run(span.code() ? mono : body, span.bold() || heading, span.italic()));
-        }
-        if (!last) document.insertString(document.getLength(), "\n", run(body, false, false));
-        document.setParagraphAttributes(start, document.getLength() - start, paragraph, false);
-        // Each line of a code block is a paragraph of its own. Only the last stands apart.
-        int lastLine = start + block.text().lastIndexOf('\n');
-        if (block.kind() == Markdown.Kind.CODE && lastLine > start) {
-          var close = new SimpleAttributeSet();
-          StyleConstants.setSpaceBelow(close, 0);
-          document.setParagraphAttributes(start, lastLine - start + 1, close, false);
-        }
+        var next = index + 1 < blocks.size() ? blocks.get(index + 1) : null;
+        appendBlock(document, blocks.get(index), next, style);
       }
     } catch (BadLocationException impossible) {
       throw new IllegalStateException("Cannot lay out the reply", impossible);
@@ -181,6 +145,55 @@ public final class MarkdownPane extends JTextPane {
     setDocument(document);
     revalidate();
     repaint();
+  }
+
+  private record ReplyStyle(Font body, Font mono, int gap, int step) {}
+
+  private void appendBlock(
+      DefaultStyledDocument document, Markdown.Block block, Markdown.Block next, ReplyStyle style)
+      throws BadLocationException {
+    int start = document.getLength();
+    var paragraph = new SimpleAttributeSet();
+    StyleConstants.setSpaceBelow(paragraph, spaceBelow(block, next, style.gap()));
+    switch (block.kind()) {
+      case ITEM -> {
+        // Indent all lines alike. Hanging the marker makes the text view paint the line twice.
+        StyleConstants.setLeftIndent(paragraph, block.depth() * style.step());
+        document.insertString(start, block.marker() + " ", run(style.body(), false, false));
+      }
+      case QUOTE, CODE -> StyleConstants.setLeftIndent(paragraph, style.step());
+      default -> {}
+    }
+    // Use body bold for headings so a reply cannot imitate Studio's own titles.
+    boolean heading = block.kind() == Markdown.Kind.HEADING;
+    for (var span : block.spans()) {
+      var face = span.code() ? style.mono() : style.body();
+      document.insertString(
+          document.getLength(), span.text(), run(face, span.bold() || heading, span.italic()));
+    }
+    if (next != null)
+      document.insertString(document.getLength(), "\n", run(style.body(), false, false));
+    document.setParagraphAttributes(start, document.getLength() - start, paragraph, false);
+    if (block.kind() == Markdown.Kind.CODE) keepCodeLinesTogether(document, start, block.text());
+  }
+
+  private static float spaceBelow(Markdown.Block block, Markdown.Block next, int gap) {
+    if (next == null) return 0;
+    // Rows of a table and items of a list sit together. Other blocks stand apart.
+    return next.kind() == block.kind()
+            && (block.kind() == Markdown.Kind.ITEM || block.kind() == Markdown.Kind.ROW)
+        ? gap / 2f
+        : gap;
+  }
+
+  private static void keepCodeLinesTogether(
+      DefaultStyledDocument document, int start, String code) {
+    // Each line of a code block is a paragraph of its own. Only the last stands apart.
+    int lastBreak = code.lastIndexOf('\n');
+    if (lastBreak <= 0) return;
+    var paragraph = new SimpleAttributeSet();
+    StyleConstants.setSpaceBelow(paragraph, 0);
+    document.setParagraphAttributes(start, lastBreak + 1, paragraph, false);
   }
 
   private SimpleAttributeSet run(Font face, boolean bold, boolean italic) {

@@ -171,49 +171,85 @@ public final class AgentSaid {
 
   private static String shown(String text, boolean prose, boolean part) {
     StringBuilder out = null;
-    int length = text.length();
-    // Marks kept on the character before, and whether that character can carry one.
-    int marks = 0;
-    boolean base = false;
-    boolean symbol = false;
-    for (int at = 0; at < length; ) {
+    var visibility = new Visibility(prose);
+    for (int at = 0; at < text.length(); ) {
       int point = text.codePointAt(at);
-      int size = Character.charCount(point);
-      boolean crlf = point == '\r' && at + 1 < length && text.charAt(at + 1) == '\n';
-      boolean typedCode =
-          point == '\\'
-              && (at + 1 < length
-                  ? text.charAt(at + 1) == 'u' || text.charAt(at + 1) == 'U'
-                  : part);
-      boolean mark = mark(point);
-      boolean keep;
-      if (crlf || typedCode) keep = false;
-      else if (mark) {
-        boolean emoji = prose && symbol && marks == 0 && point == VARIATION_EMOJI;
-        keep = emoji || base && !blankMark(point) && marks < (prose ? 2 : 1);
-        if (keep) marks++;
+      boolean crlf = point == '\r' && at + 1 < text.length() && text.charAt(at + 1) == '\n';
+      boolean keep = visibility.keeps(point, crlf || typedEscape(text, at, part));
+      if (keep) {
+        if (out != null) out.appendCodePoint(point);
       } else {
-        keep = prose ? proseShows(point) : codeShows(point);
-        marks = 0;
-        base = keep && Character.isLetterOrDigit(point);
-        int type = Character.getType(point);
-        symbol = keep && (type == Character.OTHER_SYMBOL || type == Character.MATH_SYMBOL);
+        if (out == null) out = new StringBuilder(text.length() + 16).append(text, 0, at);
+        if (!crlf) out.append(escapedPoint(point));
       }
-      if (!keep) {
-        if (out == null) out = new StringBuilder(length + 16).append(text, 0, at);
-        if (!crlf)
-          out.append(
-              point > Character.MAX_VALUE
-                  ? String.format("\\u{%X}", point)
-                  : String.format("\\u%04X", point));
-        if (!mark) {
-          base = false;
-          symbol = false;
-        }
-      } else if (out != null) out.appendCodePoint(point);
-      at += size;
+      at += Character.charCount(point);
     }
     return out == null ? text : out.toString();
+  }
+
+  private static boolean typedEscape(String text, int at, boolean part) {
+    if (text.charAt(at) != '\\') return false;
+    if (at + 1 == text.length()) return part;
+    char next = text.charAt(at + 1);
+    return next == 'u' || next == 'U';
+  }
+
+  private static String escapedPoint(int point) {
+    return point > Character.MAX_VALUE
+        ? String.format("\\u{%X}", point)
+        : String.format("\\u%04X", point);
+  }
+
+  /// Combining marks belong to the most recent base. A rejected base ends that run, while a
+  /// rejected mark leaves both the base and its remaining allowance intact.
+  private static final class Visibility {
+    private enum Base {
+      NONE,
+      LETTER_OR_DIGIT,
+      SYMBOL
+    }
+
+    private final boolean prose;
+    private final int markLimit;
+    private Base base = Base.NONE;
+    private int marks;
+
+    Visibility(boolean prose) {
+      this.prose = prose;
+      markLimit = prose ? 2 : 1;
+    }
+
+    boolean keeps(int point, boolean forcedEscape) {
+      if (forcedEscape) {
+        base = Base.NONE;
+        return false;
+      }
+      if (mark(point)) {
+        if (!keepsMark(point)) return false;
+        marks++;
+        return true;
+      }
+      boolean keep = prose ? proseShows(point) : codeShows(point);
+      base = keep ? baseOf(point) : Base.NONE;
+      marks = 0;
+      return keep;
+    }
+
+    private boolean keepsMark(int point) {
+      return switch (base) {
+        case LETTER_OR_DIGIT -> marks < markLimit && !blankMark(point);
+        case SYMBOL -> prose && marks == 0 && point == VARIATION_EMOJI;
+        case NONE -> false;
+      };
+    }
+
+    private static Base baseOf(int point) {
+      if (Character.isLetterOrDigit(point)) return Base.LETTER_OR_DIGIT;
+      int type = Character.getType(point);
+      return type == Character.OTHER_SYMBOL || type == Character.MATH_SYMBOL
+          ? Base.SYMBOL
+          : Base.NONE;
+    }
   }
 
   // The selector that asks for the colored form of a symbol, which prose keeps once on a symbol.

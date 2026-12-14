@@ -636,31 +636,31 @@ final class AgentThread extends StudioPanel {
       subject.setText(row.agents());
       subjectBlock.setVisible(!row.agents().isEmpty());
       boolean expanded = title.isSelected();
-      command.setVisible(expanded && !pending && !command.getText().isBlank());
-      boolean writes = expanded && !pending;
-      if (writes && changesOf != fields) showChanges();
-      changes.setVisible(writes && !changes.isEmpty());
+      boolean showCall = expanded && !pending;
+      command.setVisible(showCall && !command.getText().isBlank());
+      if (showCall && changesOf != fields) showChanges();
+      changes.setVisible(showCall && !changes.isEmpty());
       shedNote.setVisible(expanded && shed);
-      helperNote.setVisible(
-          expanded && !pending && AgentToolText.kind(fields) == AgentToolText.Kind.HELPER);
-      if (expanded) {
-        var diagnostics = new StringBuilder();
-        var said = AgentToolText.title(fields).code();
-        if (!pending && !said.isBlank() && !row.agents().contains(said) && !saysCommand(said))
-          diagnostics.append(said);
-        for (var more :
-            java.util.List.of(AgentToolText.notes(fields), AgentToolText.output(fields))) {
-          if (more.isBlank()) continue;
-          if (!diagnostics.isEmpty()) diagnostics.append('\n');
-          diagnostics.append(more.code());
-        }
-        detail.setText(diagnostics.toString());
-      }
+      helperNote.setVisible(showCall && AgentToolText.kind(fields) == AgentToolText.Kind.HELPER);
+      if (expanded) detail.setText(diagnostics(row.agents(), showCall));
       detail.setVisible(expanded && !detail.getText().isBlank());
-      rawDetails.setVisible(expanded && !pending);
-      if (expanded && !pending && rawDetails.toggle().isSelected())
-        raw.setText(fields.json().code());
+      rawDetails.setVisible(showCall);
+      if (showCall && rawDetails.toggle().isSelected()) raw.setText(fields.json().code());
       revalidate();
+    }
+
+    private String diagnostics(String subject, boolean showTitle) {
+      var text = new StringBuilder();
+      var said = AgentToolText.title(fields).code();
+      if (showTitle && !said.isBlank() && !subject.contains(said) && !saysCommand(said))
+        text.append(said);
+      for (var more :
+          java.util.List.of(AgentToolText.notes(fields), AgentToolText.output(fields))) {
+        if (more.isBlank()) continue;
+        if (!text.isEmpty()) text.append('\n');
+        text.append(more.code());
+      }
+      return text.toString();
     }
 
     /// Whether the agent's title is only the command again, as some agents write it in backticks.

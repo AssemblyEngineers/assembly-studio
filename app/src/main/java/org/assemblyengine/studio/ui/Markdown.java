@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.ui;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 
 /// The common subset of Markdown an agent writes its replies in, read into blocks of styled text.
@@ -72,92 +74,108 @@ public final class Markdown {
 
   /// Reads a reply into its blocks, in order.
   public static List<Block> read(String text) {
-    var blocks = new ArrayList<Block>();
     var lines = text.replace("\r\n", "\n").replace('\r', '\n').split("\n", -1);
-    var paragraph = new StringBuilder();
-    Kind open = null;
-    int depth = 0;
-    String marker = "";
-    for (int i = 0; i < lines.length; i++) {
-      var line = lines[i];
+    return new BlockReader(lines).read();
+  }
+
+  private static final class BlockReader {
+    private final String[] lines;
+    private final List<Block> blocks = new ArrayList<>();
+    private final StringBuilder paragraph = new StringBuilder();
+    private Kind open = Kind.PARAGRAPH;
+    private Item openItem;
+
+    BlockReader(String[] lines) {
+      this.lines = lines;
+    }
+
+    List<Block> read() {
+      for (int at = 0; at < lines.length; ) at = readLine(at);
+      finishParagraph();
+      return List.copyOf(blocks);
+    }
+
+    private int readLine(int at) {
+      var line = lines[at];
       var trimmed = line.strip();
       var fence = fence(trimmed);
       if (fence != null) {
-        open = close(blocks, open, depth, marker, paragraph);
-        var code = new StringBuilder();
-        int end = i + 1;
-        for (; end < lines.length && !lines[end].strip().startsWith(fence); end++) {
-          if (!code.isEmpty()) code.append('\n');
-          code.append(lines[end]);
-        }
-        blocks.add(
-            new Block(Kind.CODE, 0, "", List.of(new Span(code.toString(), false, false, true))));
-        i = end;
-        continue;
+        finishParagraph();
+        return readFence(at + 1, fence);
       }
-      if (trimmed.isEmpty() || rule(trimmed)) {
-        open = close(blocks, open, depth, marker, paragraph);
-        continue;
-      }
-      int hashes = 0;
-      while (hashes < trimmed.length() && trimmed.charAt(hashes) == '#') hashes++;
-      if (hashes >= 1
-          && hashes <= 6
-          && hashes < trimmed.length()
-          && trimmed.charAt(hashes) == ' ') {
-        open = close(blocks, open, depth, marker, paragraph);
-        var words = withoutClosingHashes(trimmed.substring(hashes).strip());
+      int heading = headingPrefix(trimmed);
+      if (trimmed.isEmpty() || rule(trimmed)) finishParagraph();
+      else if (heading > 0) {
+        finishParagraph();
+        var words = withoutClosingHashes(trimmed.substring(heading).strip());
         blocks.add(new Block(Kind.HEADING, 0, "", inline(words)));
-        continue;
+      } else if (trimmed.startsWith("|") && trimmed.length() > 1) {
+        finishParagraph();
+        if (!divider(trimmed)) {
+          boolean tableHeading = at + 1 < lines.length && divider(lines[at + 1].strip());
+          blocks.add(row(trimmed, tableHeading));
+        }
+      } else {
+        readParagraphLine(line, trimmed);
       }
-      if (trimmed.startsWith("|") && trimmed.length() > 1) {
-        open = close(blocks, open, depth, marker, paragraph);
-        // The row over a line of dashes holds the table's headings.
-        boolean heading = i + 1 < lines.length && divider(lines[i + 1].strip());
-        if (!divider(trimmed)) blocks.add(row(trimmed, heading));
-        continue;
+      return at + 1;
+    }
+
+    private int readFence(int at, String fence) {
+      var code = new StringBuilder();
+      for (; at < lines.length && !lines[at].strip().startsWith(fence); at++) {
+        if (!code.isEmpty()) code.append('\n');
+        code.append(lines[at]);
       }
+      blocks.add(
+          new Block(Kind.CODE, 0, "", List.of(new Span(code.toString(), false, false, true))));
+      return at + 1;
+    }
+
+    private void readParagraphLine(String line, String trimmed) {
       var item = item(line);
       if (item != null) {
-        open = close(blocks, open, depth, marker, paragraph);
+        finishParagraph();
         open = Kind.ITEM;
-        depth = item.depth();
-        marker = item.marker();
-        paragraph.append(item.words());
-        continue;
-      }
-      if (trimmed.startsWith(">")) {
-        if (open != Kind.QUOTE) open = close(blocks, open, depth, marker, paragraph);
+        openItem = item;
+        appendWords(item.words());
+      } else if (trimmed.startsWith(">")) {
+        if (open != Kind.QUOTE) finishParagraph();
         open = Kind.QUOTE;
-        if (!paragraph.isEmpty()) paragraph.append(' ');
-        paragraph.append(trimmed.substring(1).strip());
-        continue;
+        appendWords(trimmed.substring(1).strip());
+      } else {
+        // A line that starts nothing new carries on the paragraph, item or quote before it.
+        appendWords(trimmed);
       }
-      // A line that starts nothing new carries on the paragraph, item or quote before it.
-      if (open == null) open = Kind.PARAGRAPH;
-      if (!paragraph.isEmpty()) paragraph.append(' ');
-      paragraph.append(trimmed);
     }
-    close(blocks, open, depth, marker, paragraph);
-    return List.copyOf(blocks);
-  }
 
-  private static Kind close(
-      List<Block> blocks, Kind open, int depth, String marker, StringBuilder words) {
-    if (open != null && !words.isEmpty())
-      blocks.add(
-          new Block(
-              open,
-              open == Kind.ITEM ? depth : 0,
-              open == Kind.ITEM ? marker : "",
-              inline(words.toString())));
-    words.setLength(0);
-    return null;
+    private void appendWords(String words) {
+      if (!paragraph.isEmpty()) paragraph.append(' ');
+      paragraph.append(words);
+    }
+
+    private void finishParagraph() {
+      if (!paragraph.isEmpty()) {
+        int depth = openItem == null ? 0 : openItem.depth();
+        String marker = openItem == null ? "" : openItem.marker();
+        blocks.add(new Block(open, depth, marker, inline(paragraph.toString())));
+      }
+      paragraph.setLength(0);
+      open = Kind.PARAGRAPH;
+      openItem = null;
+    }
   }
 
   /// The fence a line opens a code block with, or null when it opens none.
   private static String fence(String trimmed) {
     return trimmed.startsWith("```") ? "```" : trimmed.startsWith("~~~") ? "~~~" : null;
+  }
+
+  private static int headingPrefix(String line) {
+    int hashes = run(line, 0, line.length(), '#');
+    return hashes >= 1 && hashes <= 6 && hashes < line.length() && line.charAt(hashes) == ' '
+        ? hashes
+        : 0;
   }
 
   /// Whether a line is a rule: three or more of one of `-`, `*` and `_`, with any space between.
@@ -250,9 +268,7 @@ public final class Markdown {
 
   /// Reads the styled runs of one block's words.
   public static List<Span> inline(String words) {
-    var spans = new ArrayList<Span>();
-    new Inline(words).read(0, words.length(), false, false, 0, spans);
-    return join(spans);
+    return join(new Inline(words).read());
   }
 
   /// Neighbours in one style read as one run.
@@ -290,6 +306,7 @@ public final class Markdown {
   /// code without looking for its end again each time.
   private static final class Inline {
     private final String s;
+    private final List<Span> spans = new ArrayList<>();
     // For the first backtick of a run that opens inline code, where the run that closes it starts.
     private final int[] codeClose;
 
@@ -297,11 +314,11 @@ public final class Markdown {
       this.s = s;
       int length = s.length();
       codeClose = new int[length];
-      java.util.Arrays.fill(codeClose, -1);
+      Arrays.fill(codeClose, -1);
       // The next run of the same size after each run, found from the end in one pass.
       var next = new int[length];
-      java.util.Arrays.fill(next, -1);
-      var later = new java.util.HashMap<Integer, Integer>();
+      Arrays.fill(next, -1);
+      var later = new HashMap<Integer, Integer>();
       for (int at = length - 1; at >= 0; at--) {
         if (s.charAt(at) != '`') continue;
         int start = at;
@@ -334,93 +351,127 @@ public final class Markdown {
       return s.charAt(at) == '\\' && at + 1 < to && ESCAPED.indexOf(s.charAt(at + 1)) >= 0;
     }
 
-    void read(int from, int to, boolean bold, boolean italic, int depth, List<Span> out) {
-      var plain = new StringBuilder();
-      int i = from;
-      while (i < to) {
-        char c = s.charAt(i);
-        if (escape(i, to)) {
-          plain.append(s.charAt(i + 1));
-          i += 2;
-          continue;
-        }
-        if (c == '`') {
-          int run = run(s, i, to, '`');
-          int close = codeClose[i];
-          if (close >= 0 && close + run <= to) {
-            flush(plain, bold, italic, out);
-            var code = s.substring(i + run, close);
-            if (code.length() > 2 && code.startsWith(" ") && code.endsWith(" "))
-              code = code.substring(1, code.length() - 1);
-            out.add(new Span(code, bold, italic, true));
-            i = close + run;
-            continue;
-          }
-          plain.append(s, i, i + run);
-          i += run;
-          continue;
-        }
-        if (c == '*' || c == '_') {
-          int whole = run(s, i, to, c);
-          boolean handled = false;
-          // The longest marker that closes wins, so `***` is bold and italic before it is `**`.
-          for (int size = Math.min(3, whole); depth < DEPTH && size >= 1 && !handled; size--) {
-            int close = closingEmphasis(i, size, c, to);
-            if (close < 0) continue;
-            flush(plain, bold, italic, out);
-            read(i + size, close, bold || size >= 2, italic || size != 2, depth + 1, out);
-            i = close + size;
-            handled = true;
-          }
-          if (handled) continue;
-          plain.append(s, i, i + whole);
-          i += whole;
-          continue;
-        }
-        if (c == '[') {
-          int close = -1;
-          int reach = Math.min(to - 1, i + SPAN);
-          for (int at = i + 1; at < reach; at++) {
-            char inside = s.charAt(at);
-            // A bracket inside the label means this one opens no link.
-            if (inside == '[') break;
-            if (inside == ']' && s.charAt(at + 1) == '(') {
-              close = at;
-              break;
-            }
-          }
-          int end = -1;
-          if (close > i)
-            for (int at = close + 2; at < Math.min(to, close + 2 + SPAN); at++)
-              if (s.charAt(at) == ')') {
-                end = at;
-                break;
-              }
-          if (end > close) {
-            flush(plain, bold, italic, out);
-            var label = s.substring(i + 1, close);
-            var address = s.substring(close + 2, end).strip();
-            int title = address.indexOf(' ');
-            if (title > 0) address = address.substring(0, title);
-            read(i + 1, close, bold, italic, depth, out);
-            if (!address.isEmpty() && !address.equals(label.strip()))
-              out.add(new Span(" (" + address + ")", bold, italic, false));
-            i = end + 1;
-            continue;
-          }
-        }
-        if (c == '<') {
-          int close = addressEnd(i + 1, to);
-          if (close > 0) {
-            plain.append(s, i + 1, close);
-            i = close + 1;
-            continue;
-          }
-        }
-        plain.append(c);
-        i++;
+    List<Span> read() {
+      new Run(s.length(), false, false, 0).readFrom(0);
+      return spans;
+    }
+
+    /// A styled range ends at `to`. Its markers may use the shared code index, but cannot consume
+    /// text outside the range. All ranges emit into one list in reading order.
+    private final class Run {
+      private final int to;
+      private final boolean bold;
+      private final boolean italic;
+      private final int depth;
+      private final StringBuilder plain = new StringBuilder();
+
+      Run(int to, boolean bold, boolean italic, int depth) {
+        this.to = to;
+        this.bold = bold;
+        this.italic = italic;
+        this.depth = depth;
       }
-      flush(plain, bold, italic, out);
+
+      void readFrom(int from) {
+        for (int at = from; at < to; ) at = readAt(at);
+        flush();
+      }
+
+      private int readAt(int at) {
+        if (escape(at, to)) {
+          plain.append(s.charAt(at + 1));
+          return at + 2;
+        }
+        char c = s.charAt(at);
+        return switch (c) {
+          case '`' -> code(at);
+          case '*', '_' -> emphasis(at, c);
+          case '[' -> link(at);
+          case '<' -> address(at);
+          default -> {
+            plain.append(c);
+            yield at + 1;
+          }
+        };
+      }
+
+      private int code(int at) {
+        int width = run(s, at, to, '`');
+        int close = codeClose[at];
+        if (close < 0 || close + width > to) return literal(at, at + width);
+        flush();
+        var words = s.substring(at + width, close);
+        if (words.length() > 2 && words.startsWith(" ") && words.endsWith(" "))
+          words = words.substring(1, words.length() - 1);
+        spans.add(new Span(words, bold, italic, true));
+        return close + width;
+      }
+
+      private int emphasis(int at, char mark) {
+        int width = run(s, at, to, mark);
+        // The longest marker that closes wins, so `***` is bold and italic before it is `**`.
+        if (depth < DEPTH) {
+          for (int size = Math.min(3, width); size >= 1; size--) {
+            int close = closingEmphasis(at, size, mark, to);
+            if (close < 0) continue;
+            flush();
+            new Run(close, bold || size >= 2, italic || size != 2, depth + 1).readFrom(at + size);
+            return close + size;
+          }
+        }
+        return literal(at, at + width);
+      }
+
+      private int link(int at) {
+        int labelEnd = linkLabelEnd(at, to);
+        if (labelEnd < 0) return literal(at, at + 1);
+        int end = linkAddressEnd(labelEnd + 2, to);
+        if (end < 0) return literal(at, at + 1);
+        flush();
+        var label = s.substring(at + 1, labelEnd);
+        var address = s.substring(labelEnd + 2, end).strip();
+        int title = address.indexOf(' ');
+        if (title > 0) address = address.substring(0, title);
+        new Run(labelEnd, bold, italic, depth).readFrom(at + 1);
+        if (!address.isEmpty() && !address.equals(label.strip()))
+          spans.add(new Span(" (" + address + ")", bold, italic, false));
+        return end + 1;
+      }
+
+      private int address(int at) {
+        int close = addressEnd(at + 1, to);
+        if (close < 0) return literal(at, at + 1);
+        plain.append(s, at + 1, close);
+        return close + 1;
+      }
+
+      private int literal(int from, int end) {
+        plain.append(s, from, end);
+        return end;
+      }
+
+      private void flush() {
+        if (plain.isEmpty()) return;
+        spans.add(new Span(plain.toString(), bold, italic, false));
+        plain.setLength(0);
+      }
+    }
+
+    private int linkLabelEnd(int open, int to) {
+      int reach = Math.min(to - 1, open + SPAN);
+      for (int at = open + 1; at < reach; at++) {
+        char c = s.charAt(at);
+        // A bracket inside the label means this one opens no link.
+        if (c == '[') break;
+        if (c == ']' && s.charAt(at + 1) == '(') return at;
+      }
+      return -1;
+    }
+
+    private int linkAddressEnd(int from, int to) {
+      int reach = Math.min(to, from + SPAN);
+      for (int at = from; at < reach; at++) if (s.charAt(at) == ')') return at;
+      return -1;
     }
 
     /// Where the `>` is that closes an address written as `<https://…>` from `from`, or -1 when
@@ -441,19 +492,12 @@ public final class Markdown {
       return -1;
     }
 
-    private static void flush(StringBuilder plain, boolean bold, boolean italic, List<Span> out) {
-      if (plain.isEmpty()) return;
-      out.add(new Span(plain.toString(), bold, italic, false));
-      plain.setLength(0);
-    }
-
     /// Where the marker of `size` characters at `open` closes, or -1 when it opens nothing: a
     /// marker opens only before a word and closes only after one, and an underscore inside a word,
     /// as in a name like `platform_east`, is never a marker.
     private int closingEmphasis(int open, int size, char c, int to) {
       int start = open + size;
-      if (start >= to || Character.isWhitespace(s.charAt(start))) return -1;
-      if (c == '_' && open > 0 && Character.isLetterOrDigit(s.charAt(open - 1))) return -1;
+      if (!opensEmphasis(open, start, c, to)) return -1;
       boolean inner = false;
       int reach = Math.min(to, start + SPAN);
       for (int at = start + 1; at + size <= reach; at++) {
@@ -475,13 +519,24 @@ public final class Markdown {
         } else if (afterWord) {
           // Three in a row close an inner run first, so `*a **b***` ends its italics last.
           int close = run == size || !inner ? at : at + run - size;
-          boolean inWord =
-              c == '_' && close + size < to && Character.isLetterOrDigit(s.charAt(close + size));
-          if (!inWord) return close;
+          if (!wordUnderscore(c, close + size, to)) return close;
         }
         at += run - 1;
       }
       return -1;
+    }
+
+    private boolean opensEmphasis(int open, int start, char mark, int to) {
+      return start < to
+          && !Character.isWhitespace(s.charAt(start))
+          && !wordUnderscore(mark, open - 1, to);
+    }
+
+    private boolean wordUnderscore(char mark, int neighbor, int to) {
+      return mark == '_'
+          && neighbor >= 0
+          && neighbor < to
+          && Character.isLetterOrDigit(s.charAt(neighbor));
     }
   }
 }

@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -17,11 +18,18 @@ import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
+import javax.swing.JButton;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
+import javax.swing.Timer;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.text.AbstractDocument;
+import javax.swing.text.AttributeSet;
+import javax.swing.text.BadLocationException;
+import javax.swing.text.DocumentFilter;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.agent.AgentContext;
 import org.assemblyengine.studio.agent.FakeAgent;
@@ -185,9 +193,39 @@ class AgentTurnTest {
       SwingUtilities.invokeAndWait(view::dispose);
       openWindow(theme);
     }
-    var tail = new ArrayList<Map<String, Object>>();
     var messages = List.of("Turn 0", "Turn 1", "Turn 2\nRead site.ae.\nExplain the findings.");
-    for (int turn = 0; turn < 3; turn++) {
+    fixture(streamedTurns(messages));
+    var probe = new StreamProbe();
+    SwingUtilities.invokeAndWait(probe::start);
+    try {
+      openSession();
+      for (int turn = 0; turn < messages.size(); turn++) {
+        send(messages.get(turn));
+        settled();
+        int completed = turn;
+        await(() -> transcript().contains("Reply for turn " + completed));
+        SwingUtilities.invokeAndWait(() -> {
+          assertNull(view.unavailableReason("agent.stop"));
+          assertFalse(view.proposals().isOpen());
+        });
+      }
+      await(() -> transcript().contains("Trailing stream 2/19"));
+      SwingUtilities.invokeAndWait(probe::assertSessionSurvived);
+      SwingUtilities.invokeAndWait(probe::stop);
+      ReviewScreenshotTest.shoot("agent-display-error", theme, pane, new Dimension(440, 760));
+      SwingUtilities.invokeAndWait(() -> {
+        ((JButton) named(pane, "agentShowTranscript")).doClick();
+        assertTrue(area("agentTranscript").isVisible());
+        assertNull(view.unavailableReason("agent.stop"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(probe::stop);
+    }
+  }
+
+  private List<Map<String, Object>> streamedTurns(List<String> messages) {
+    var tail = new ArrayList<Map<String, Object>>();
+    for (int turn = 0; turn < messages.size(); turn++) {
       tail.add(prompt(4 + turn, messages.get(turn)));
       tail.add(checkpoint(BEFORE));
       for (int call = 0; call < 40; call++) {
@@ -201,13 +239,17 @@ class AgentTurnTest {
       for (int late = 0; late < 20; late++)
         tail.add(text("Trailing stream " + turn + "/" + late + "\n"));
     }
-    fixture(tail);
-    var offEdt = new AtomicBoolean();
-    var reentrant = new AtomicBoolean();
-    var viewFailure = new AtomicBoolean();
-    var layouts = new AtomicInteger();
-    var timer = new AtomicReference<javax.swing.Timer>();
-    SwingUtilities.invokeAndWait(() -> {
+    return tail;
+  }
+
+  private final class StreamProbe {
+    private final AtomicBoolean offEdt = new AtomicBoolean();
+    private final AtomicBoolean reentrant = new AtomicBoolean();
+    private final AtomicBoolean viewFailure = new AtomicBoolean();
+    private Timer timer;
+    private int layouts;
+
+    void start() {
       for (var name :
           List.of(
               "agentTranscript",
@@ -216,19 +258,27 @@ class AgentTurnTest {
               "agentReceiptNotice",
               "agentDiscovery",
               "agentLocation")) observeDocumentThread(area(name), offEdt);
+      observeComposerEdits();
+      failTranscriptViewOnce();
+      var image = new BufferedImage(440, 760, BufferedImage.TYPE_INT_RGB);
+      timer = new Timer(1, event -> paintLayout(image));
+      timer.start();
+    }
+
+    private void observeComposerEdits() {
       var composer = area("agentComposer");
       var notifying = new AtomicBoolean();
-      ((javax.swing.text.AbstractDocument) composer.getDocument())
+      ((AbstractDocument) composer.getDocument())
           .setDocumentFilter(
-              new javax.swing.text.DocumentFilter() {
+              new DocumentFilter() {
                 @Override
                 public void replace(
                     FilterBypass bypass,
                     int offset,
                     int length,
                     String text,
-                    javax.swing.text.AttributeSet attributes)
-                    throws javax.swing.text.BadLocationException {
+                    AttributeSet attributes)
+                    throws BadLocationException {
                   notifying.set(true);
                   try {
                     super.replace(bypass, offset, length, text, attributes);
@@ -240,77 +290,56 @@ class AgentTurnTest {
       composer.addPropertyChangeListener(
           "editable",
           event -> {
-            if (notifying.get()) {
-              reentrant.set(true);
-            }
+            if (notifying.get()) reentrant.set(true);
           });
+    }
+
+    private void failTranscriptViewOnce() {
       area("agentTranscript")
           .getDocument()
           .addDocumentListener(
-              new javax.swing.event.DocumentListener() {
-                public void insertUpdate(javax.swing.event.DocumentEvent event) {
+              new DocumentListener() {
+                @Override
+                public void insertUpdate(DocumentEvent event) {
                   if (event.getDocument().getLength() > 12000
                       && viewFailure.compareAndSet(false, true))
                     throw new NullPointerException(
                         "Cannot invoke javax.swing.text.View.getParent() because child is null");
                 }
 
-                public void removeUpdate(javax.swing.event.DocumentEvent event) {}
+                @Override
+                public void removeUpdate(DocumentEvent event) {}
 
-                public void changedUpdate(javax.swing.event.DocumentEvent event) {}
+                @Override
+                public void changedUpdate(DocumentEvent event) {}
               });
-      var image =
-          new java.awt.image.BufferedImage(440, 760, java.awt.image.BufferedImage.TYPE_INT_RGB);
-      timer.set(
-          new javax.swing.Timer(
-              1,
-              event -> {
-                pane.setSize(440 + layouts.get() % 2, 760);
-                layoutTextTree(pane);
-                var graphics = image.createGraphics();
-                try {
-                  pane.printAll(graphics);
-                } finally {
-                  graphics.dispose();
-                }
-                layouts.incrementAndGet();
-              }));
-      timer.get().start();
-    });
-    try {
-      openSession();
-      for (int turn = 0; turn < 3; turn++) {
-        send(messages.get(turn));
-        settled();
-        int completed = turn;
-        await(() -> transcript().contains("Reply for turn " + completed));
-        SwingUtilities.invokeAndWait(() -> {
-          assertNull(view.unavailableReason("agent.stop"));
-          assertFalse(view.proposals().isOpen());
-        });
+    }
+
+    private void paintLayout(BufferedImage image) {
+      pane.setSize(440 + layouts % 2, 760);
+      layoutTextTree(pane);
+      var graphics = image.createGraphics();
+      try {
+        pane.printAll(graphics);
+      } finally {
+        graphics.dispose();
       }
-      await(() -> transcript().contains("Trailing stream 2/19"));
-      SwingUtilities.invokeAndWait(() -> {
-        assertFalse(
-            offEdt.get(), "all text documents mutate on EDT, including checkpoint callbacks");
-        assertFalse(reentrant.get(), "document notifications must not change editor UI state");
-        assertTrue(viewFailure.get(), "the streamed transcript exercised a rendering exception");
-        assertTrue(named(pane, "agentDisplayNotice").isVisible());
-        assertTrue(
-            layouts.get() > 0, "wrapped views laid out while the protocol and checkpoint worked");
-        assertTrue(transcript().contains("Stream 0/0"));
-        assertTrue(transcript().contains("Reply for turn 2"));
-        assertNull(view.unavailableReason("agent.stop"), "the original session is still open");
-      });
-      SwingUtilities.invokeAndWait(() -> timer.get().stop());
-      ReviewScreenshotTest.shoot("agent-display-error", theme, pane, new Dimension(440, 760));
-      SwingUtilities.invokeAndWait(() -> {
-        ((javax.swing.JButton) named(pane, "agentShowTranscript")).doClick();
-        assertTrue(area("agentTranscript").isVisible());
-        assertNull(view.unavailableReason("agent.stop"));
-      });
-    } finally {
-      SwingUtilities.invokeAndWait(() -> timer.get().stop());
+      layouts++;
+    }
+
+    void assertSessionSurvived() {
+      assertFalse(offEdt.get(), "all text documents mutate on EDT, including checkpoint callbacks");
+      assertFalse(reentrant.get(), "document notifications must not change editor UI state");
+      assertTrue(viewFailure.get(), "the streamed transcript exercised a rendering exception");
+      assertTrue(named(pane, "agentDisplayNotice").isVisible());
+      assertTrue(layouts > 0, "wrapped views laid out while the protocol and checkpoint worked");
+      assertTrue(transcript().contains("Stream 0/0"));
+      assertTrue(transcript().contains("Reply for turn 2"));
+      assertNull(view.unavailableReason("agent.stop"), "the original session is still open");
+    }
+
+    void stop() {
+      timer.stop();
     }
   }
 

@@ -114,41 +114,51 @@ public final class AgentDiscovery {
   /// Quoting groups arguments; this is not a shell and performs no expansion or redirection.
   public static List<String> splitCommand(String command) {
     var result = new ArrayList<String>();
-    var token = new StringBuilder();
-    char quote = 0;
-    boolean escaped = false;
-    boolean started = false;
-    for (int i = 0; i < command.length(); i++) {
-      char c = command.charAt(i);
-      if (escaped) {
-        token.append(c);
-        escaped = false;
-        started = true;
-      } else if (c == '\\' && quote != '\'') {
-        escaped = true;
-        started = true;
-      } else if (quote != 0) {
-        if (c == quote) quote = 0;
-        else token.append(c);
-      } else if (c == '\'' || c == '"') {
-        quote = c;
-        started = true;
-      } else if (Character.isWhitespace(c)) {
-        if (started) {
-          result.add(token.toString());
-          token.setLength(0);
-          started = false;
-        }
-      } else {
-        token.append(c);
-        started = true;
-      }
-    }
-    if (quote != 0 || escaped) throw new IllegalArgumentException("Unclosed quote or escape");
-    if (started) result.add(token.toString());
+    var words = new CommandWords(command);
+    String word;
+    while ((word = words.next()) != null) result.add(word);
     if (result.isEmpty() || result.getFirst().isBlank())
       throw new IllegalArgumentException("Empty command");
     return List.copyOf(result);
+  }
+
+  private static final class CommandWords {
+    private static final String UNCLOSED = "Unclosed quote or escape";
+    private final String command;
+    private int at;
+
+    CommandWords(String command) {
+      this.command = command;
+    }
+
+    // End of input is distinct from a quoted empty argument.
+    String next() {
+      while (at < command.length() && Character.isWhitespace(command.charAt(at))) at++;
+      return at == command.length() ? null : readWord();
+    }
+
+    private String readWord() {
+      var word = new StringBuilder();
+      char quote = 0;
+      while (at < command.length()) {
+        char c = command.charAt(at++);
+        if (c == '\\' && quote != '\'') {
+          if (at == command.length()) throw new IllegalArgumentException(UNCLOSED);
+          word.append(command.charAt(at++));
+        } else if (quote != 0) {
+          if (c == quote) quote = 0;
+          else word.append(c);
+        } else if (c == '\'' || c == '"') {
+          quote = c;
+        } else if (Character.isWhitespace(c)) {
+          break;
+        } else {
+          word.append(c);
+        }
+      }
+      if (quote != 0) throw new IllegalArgumentException(UNCLOSED);
+      return word.toString();
+    }
   }
 
   private static Optional<Path> onPath(String name) {

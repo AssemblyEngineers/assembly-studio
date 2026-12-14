@@ -48,34 +48,18 @@ public final class AgentReceipts {
 
   private static Set<String> scan(Path site) throws IOException {
     try {
-      for (Path part = site; part != null; part = part.getParent()) {
-        var attributes =
-            Files.readAttributes(part, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        if (attributes.isSymbolicLink()) throw new IOException("Linked site path");
-        if (!attributes.isDirectory()) throw new IOException("Site path is not a directory");
-      }
+      requireUnlinkedSite(site);
       Path store = site.resolve("receipts");
-      var storeAttributes = attributesIfPresent(store);
+      var storeAttributes = unlinkedAttributes(store, "Linked receipt store");
       var found = new TreeSet<String>();
       if (storeAttributes == null) return found;
-      if (storeAttributes.isSymbolicLink()) throw new IOException("Linked receipt store");
       if (!storeAttributes.isDirectory()) throw new IOException("Receipt store is not a directory");
       int count = 0;
       try (var entries = Files.newDirectoryStream(store)) {
         for (Path entry : entries) {
           if (++count > MAX_ENTRIES) throw new IOException("Receipt store exceeds entry limit");
           String id = entry.getFileName().toString();
-          if (!RECEIPT_ID.matcher(id).matches()) continue;
-          var directory = attributesIfPresent(entry);
-          if (directory == null) continue;
-          if (directory.isSymbolicLink()) throw new IOException("Linked receipt entry");
-          if (!directory.isDirectory()) continue;
-          var receipt = attributesIfPresent(entry.resolve("receipt.json"));
-          if (receipt == null) continue;
-          if (receipt.isSymbolicLink()) throw new IOException("Linked receipt file");
-          if (!receipt.isRegularFile()) continue;
-          if (receipt.size() > MAX_FILE) throw new IOException("Receipt file exceeds size limit");
-          found.add(id);
+          if (RECEIPT_ID.matcher(id).matches() && published(entry)) found.add(id);
         }
       }
       return found;
@@ -86,9 +70,32 @@ public final class AgentReceipts {
     }
   }
 
-  private static BasicFileAttributes attributesIfPresent(Path path) throws IOException {
+  private static void requireUnlinkedSite(Path site) throws IOException {
+    for (Path part = site; part != null; part = part.getParent()) {
+      var attributes =
+          Files.readAttributes(part, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      if (attributes.isSymbolicLink()) throw new IOException("Linked site path");
+      if (!attributes.isDirectory()) throw new IOException("Site path is not a directory");
+    }
+  }
+
+  private static boolean published(Path entry) throws IOException {
+    var directory = unlinkedAttributes(entry, "Linked receipt entry");
+    if (directory == null || !directory.isDirectory()) return false;
+    // The entry can appear before the receipt is published inside it.
+    var receipt = unlinkedAttributes(entry.resolve("receipt.json"), "Linked receipt file");
+    if (receipt == null || !receipt.isRegularFile()) return false;
+    if (receipt.size() > MAX_FILE) throw new IOException("Receipt file exceeds size limit");
+    return true;
+  }
+
+  private static BasicFileAttributes unlinkedAttributes(Path path, String linkError)
+      throws IOException {
     try {
-      return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      var attributes =
+          Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      if (attributes.isSymbolicLink()) throw new IOException(linkError);
+      return attributes;
     } catch (NoSuchFileException absent) {
       return null;
     }

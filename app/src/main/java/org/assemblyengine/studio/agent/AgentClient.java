@@ -38,8 +38,9 @@ import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
 
 /// One ACP process and connection. Closing supersedes all its requests; a new session supersedes
-/// the earlier session. No pipe I/O or UI listener runs on the caller or protocol reader thread.
-/// There is no automatic restart: a crash must not silently repeat a turn or permission decision.
+/// the earlier session. Pipe I/O runs on background threads, and the protocol reader accepts
+/// lifecycle changes before dispatching updates or completing requests elsewhere. There is no
+/// automatic restart: a crash must not silently repeat a turn or permission decision.
 public final class AgentClient implements AutoCloseable {
   private static final int MAX_LINE = 8 * 1024 * 1024;
   private static final int QUEUE_LIMIT = 1024;
@@ -306,45 +307,56 @@ public final class AgentClient implements AutoCloseable {
   private void route(Map<String, Object> message) {
     if (!"2.0".equals(message.get("jsonrpc")))
       throw new IllegalArgumentException("Invalid ACP JSON-RPC version");
-    var method = message.get("method");
-    if (method != null) {
+    if (message.get("method") == null) {
+      receiveResponse(message);
+    } else {
       var name = string(message, "method");
-      if (message.containsKey("id")) inbound(message.get("id"), name, message.get("params"));
+      var params = message.get("params");
+      if (message.containsKey("id")) inbound(message.get("id"), name, params);
       else if (name.equals("session/update")) {
-        var update = AgentProtocol.update(message.get("params"));
-        dispatch(() -> {
-          synchronized (this) {
-            if (!current(update.sessionId())) return;
-          }
-          for (var listener : listeners) {
-            try {
-              listener.accept(update);
-            } catch (RuntimeException ignored) {
-              /* One disposed view must not stop other listeners. */
-            }
-          }
-        });
+        var update = AgentProtocol.update(params);
+        dispatch(() -> publish(update));
       }
-      return;
     }
+  }
+
+  private void publish(Update update) {
+    synchronized (this) {
+      if (!current(update.sessionId())) return;
+    }
+    for (var listener : listeners) {
+      try {
+        listener.accept(update);
+      } catch (RuntimeException ignored) {
+        /* One disposed view must not stop other listeners. */
+      }
+    }
+  }
+
+  private void receiveResponse(Map<String, Object> message) {
     if (!(message.get("id") instanceof Long id))
       throw new IllegalArgumentException("Invalid ACP response id");
     if (message.containsKey("result") == message.containsKey("error"))
       throw new IllegalArgumentException("ACP response must have one result or error");
-    Throwable failure = null;
-    if (message.containsKey("error")) {
-      var error = object(message.get("error"));
-      if (!(error.get("code") instanceof Long code))
-        throw new IllegalArgumentException("Invalid ACP error code");
-      failure = new Refusal(code, string(error, "message"), error.get("data"));
-    }
+    // Validate the response envelope even for a request that is no longer pending.
+    var failure = message.containsKey("error") ? refusal(message.get("error")) : null;
     synchronized (this) {
       var call = pending.get(id);
-      if (call == null
-          || closed
-          || call.sessionGeneration() != 0 && call.sessionGeneration() != generation) return;
+      if (call == null || superseded(call)) return;
       deliver(id, call, message.get("result"), failure);
     }
+  }
+
+  private static Refusal refusal(Object raw) {
+    var error = object(raw);
+    if (!(error.get("code") instanceof Long code))
+      throw new IllegalArgumentException("Invalid ACP error code");
+    return new Refusal(code, string(error, "message"), error.get("data"));
+  }
+
+  // Called under the connection lock, both on the reader and at asynchronous completion.
+  private boolean superseded(Pending<?> call) {
+    return closed || call.sessionGeneration() != 0 && call.sessionGeneration() != generation;
   }
 
   /// Decode and accept lifecycle transitions before reading the next notification. Completion
@@ -365,7 +377,7 @@ public final class AgentClient implements AutoCloseable {
       boolean stale;
       synchronized (this) {
         if (pending.remove(id) != call) return;
-        stale = closed || call.sessionGeneration() != 0 && call.sessionGeneration() != generation;
+        stale = superseded(call);
       }
       if (stale) call.result().completeExceptionally(new IOException("Agent request superseded"));
       else if (refusal != null) call.result().completeExceptionally(refusal);
