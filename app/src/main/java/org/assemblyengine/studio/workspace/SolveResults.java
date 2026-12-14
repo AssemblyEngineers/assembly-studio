@@ -1,0 +1,322 @@
+package org.assemblyengine.studio.workspace;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import org.assemblyengine.studio.api.Jobs;
+import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.StaleSolve;
+import org.assemblyengine.studio.extensions.ExtensionCalls;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.SolverAcceptance;
+import org.assemblyengine.studio.proposal.SolverOffer;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.MalformedReply;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.StaleSolveEvents;
+import org.assemblyengine.studio.serve.WorkspaceClient;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+
+/// Reads, checks and retires job results. Each fetch keeps its original connection and job owner
+/// through preparation on the worker and publication on the event thread.
+final class SolveResults {
+  private static final int JOB_WAIT_SECONDS = 120;
+  private static final int DISCARD_WAIT_SECONDS = 30;
+  static final int SHORT_JOB = 12;
+
+  record JobQuery(
+      String id,
+      long connection,
+      JobPreviews.Origin origin,
+      Instant received,
+      Callable<Jobs.Preview> preparation) {}
+
+  record Fetched(JobReport report, WorkspaceEdit edit, SolveReviews.Single store) {}
+
+  record PreviewResult(Fetched fetched, Jobs.Preview preview, boolean previewFailed) {}
+
+  record Run(StaleSolve command, long designGeneration, long started) {}
+
+  record PreparedSet(StaleSolveEvents.Outcome outcome, List<SolveReviews.Member> members) {
+    PreparedSet {
+      members = List.copyOf(members);
+    }
+
+    /// A cancel after the command ends still retires the set, including while binding its jobs.
+    PreparedSet afterCancellation(Run run) {
+      if (run.command().cancelled() && outcome instanceof StaleSolveEvents.ReviewSet set)
+        return new PreparedSet(new StaleSolveEvents.Cancelled(set.jobs(), true), List.of());
+      return this;
+    }
+  }
+
+  private final Path site;
+  private final LanguageServer lsp;
+  private final JobPreviews previews;
+  private JobClient jobs;
+  private Runnable unsubscribeProgress = () -> {};
+  private volatile String lastJob = "";
+  private Run running;
+  private Function<Invocation, StaleSolveEvents.Outcome> staleRunner;
+  private Function<String, JobClient.Binding> setBindings;
+
+  SolveResults(Path site, LanguageServer lsp) {
+    this.site = site;
+    this.lsp = lsp;
+    previews = new JobPreviews(site);
+  }
+
+  JobPreviews previews() {
+    return previews;
+  }
+
+  void connect() {
+    jobs = new JobClient(ServeChannel.over(lsp));
+    try {
+      // Progress supplies the suggested job. If unavailable, the builder enters the id.
+      unsubscribeProgress =
+          jobs.subscribeProgress(progress -> lastJob = progress.job(), malformed -> {});
+    } catch (RuntimeException unavailable) {
+      // The service has nothing to subscribe to.
+    }
+  }
+
+  void unsubscribeProgress() {
+    unsubscribeProgress.run();
+  }
+
+  String lastJob() {
+    return lastJob;
+  }
+
+  void suggest(String job) {
+    lastJob = job;
+  }
+
+  JobQuery query(String id) {
+    suggest(id);
+    long connection = lsp.connectionGeneration();
+    var origin = previews.origin(id, connection);
+    return new JobQuery(
+        id,
+        connection,
+        origin,
+        previews.received(id, connection),
+        previews.preparation(id, origin));
+  }
+
+  boolean current(JobQuery query) {
+    return query.connection() == lsp.connectionGeneration()
+        && previews.origin(query.id(), query.connection()) == query.origin();
+  }
+
+  boolean owns(SolveReviews.Single review) {
+    return previews.origin(review.offer().job(), lsp.connectionGeneration()) == review.origin();
+  }
+
+  PreviewResult prepare(Proposal proposal, JobQuery query)
+      throws IOException, InterruptedException {
+    var fetched = fetch(proposal, query);
+    if (fetched.store() == null || query.preparation() == null)
+      return new PreviewResult(fetched, null, false);
+    var preview =
+        ExtensionCalls.call(
+            fetched.store().origin().component(),
+            "prepare solve preview",
+            query.preparation(),
+            () -> null);
+    return new PreviewResult(fetched, preview, preview == null);
+  }
+
+  private JobClient jobClient() throws IOException {
+    if (jobs == null)
+      throw new IOException(
+          "Studio is not connected to the engine. Open Engine settings to connect.");
+    return jobs;
+  }
+
+  /// Reject waits for the engine to discard this undecided result.
+  void reject(String job) throws IOException {
+    jobClient().discard(job).join();
+  }
+
+  /// Gets the result and, when it has an edit, starts the proposal that previews it. Runs off the
+  /// event thread.
+  private Fetched fetch(Proposal proposal, JobQuery query)
+      throws IOException, InterruptedException {
+    var id = query.id();
+    var origin = query.origin();
+    JobClient.Result result;
+    try {
+      result = jobClient().result(id).get(JOB_WAIT_SECONDS, TimeUnit.SECONDS);
+    } catch (ExecutionException | TimeoutException e) {
+      var cause = e.getCause() == null ? e : e.getCause();
+      if (cause instanceof MalformedReply) result = null;
+      else if (cause instanceof IOException io) throw io;
+      else throw new IOException("The engine did not return the job result.", cause);
+    }
+    var at = query.received() == null ? Instant.now() : query.received();
+    if (result != null && result.edit().isEmpty()) {
+      if (!result.job().equals(id))
+        throw new IOException("The engine returned a different job's result.");
+      return new Fetched(JobReport.of(result, at), null, null);
+    }
+    var request =
+        new SolverOffer.Request(
+            id,
+            origin == null ? null : origin.component(),
+            origin == null ? null : origin.binding(),
+            result);
+    var acceptance = new SolverAcceptance(site);
+    var offer =
+        acceptance.inspect(
+            request, () -> origin != null && current(query), proposal::checkpointRolledBack);
+    var files = acceptance.preview(offer);
+    return new Fetched(
+        JobReport.of(result, at),
+        result.edit().orElseThrow(),
+        new SolveReviews.Single(request, offer, origin, files));
+  }
+
+  Run startRun(long designGeneration, long started) {
+    running = new Run(new StaleSolve(), designGeneration, started);
+    return running;
+  }
+
+  Run running() {
+    return running;
+  }
+
+  boolean finishRun(Run run) {
+    if (running != run) return false;
+    running = null;
+    return true;
+  }
+
+  boolean canRun(boolean engineReady) {
+    return engineReady || staleRunner != null;
+  }
+
+  PreparedSet prepareSet(
+      Proposal proposal,
+      Run run,
+      Invocation invocation,
+      Consumer<StaleSolveEvents.Progress> progress)
+      throws IOException, InterruptedException {
+    var outcome =
+        staleRunner != null
+            ? staleRunner.apply(invocation)
+            : run.command().run(invocation, progress);
+    return prepareSet(proposal, run, outcome);
+  }
+
+  /// Binds each result to its element and reads what accepting it would save. Runs off the event
+  /// thread. Every offer is checked as it would be on Accept, so a set Studio could never accept
+  /// does not open.
+  private PreparedSet prepareSet(Proposal proposal, Run run, StaleSolveEvents.Outcome outcome)
+      throws IOException, InterruptedException {
+    if (!(outcome instanceof StaleSolveEvents.ReviewSet set) || set.jobs().isEmpty())
+      return new PreparedSet(outcome, List.of());
+    var acceptance = new SolverAcceptance(site);
+    var members = new ArrayList<SolveReviews.Member>();
+    var received = Instant.now();
+    for (var job : set.jobs()) {
+      // Matching asks the engine once per element; a cancel stops it here rather than at the end.
+      if (run.command().cancelled()) return new PreparedSet(outcome, List.of());
+      var result = job.result().orElseThrow();
+      var bound = setBindings != null ? setBindings.apply(job.element()) : binding(job.element());
+      var request = new SolverOffer.Request(job.id(), job.component(), bound, result);
+      var offer = acceptance.inspect(request, () -> true, proposal::checkpointRolledBack);
+      members.add(
+          new SolveReviews.Member(
+              job, request, offer, acceptance.preview(offer), JobReport.of(result, received)));
+    }
+    return new PreparedSet(outcome, members);
+  }
+
+  /// The element's design file and solved members as the engine has them now, read apart from the
+  /// result, so a result cannot name its own destination.
+  private JobClient.Binding binding(String element) throws IOException, InterruptedException {
+    if (jobs == null)
+      throw new IOException(
+          "Studio is not connected to the engine. Open Engine settings to connect.");
+    var declared =
+        lsp.elements().stream()
+            .filter(e -> e.name().equals(element))
+            .findFirst()
+            .orElseThrow(() -> new IOException("The design has no element " + element + " now."));
+    try {
+      var members =
+          new WorkspaceClient(ServeChannel.over(lsp))
+              .members(
+                  declared.path(),
+                  new WorkspaceEdit.Position(declared.first(), declared.firstCharacter()))
+              .get(JOB_WAIT_SECONDS, TimeUnit.SECONDS);
+      return new JobClient.Binding(
+          declared.path(), members.element().name(), members.solved().keySet());
+    } catch (ExecutionException | TimeoutException e) {
+      throw new IOException("The engine did not describe " + element + ".", e);
+    }
+  }
+
+  /// Tells the Engine the job is applied, so it removes the job's directory. Says in words,
+  /// starting with a space, how that went.
+  String discard(String job) {
+    try {
+      discardJob(job).get();
+      return "";
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return " The engine was not asked to discard job " + job.substring(0, SHORT_JOB) + ".";
+    } catch (ExecutionException e) {
+      return discardFailure(job, e);
+    }
+  }
+
+  CompletableFuture<Void> discardJob(String job) {
+    try {
+      return jobClient().discard(job).orTimeout(DISCARD_WAIT_SECONDS, TimeUnit.SECONDS);
+    } catch (IOException | RuntimeException e) {
+      return CompletableFuture.failedFuture(e);
+    }
+  }
+
+  static String discardFailure(String job, Throwable failure) {
+    var cause = failure.getCause() == null ? failure : failure.getCause();
+    return " The engine did not discard job "
+        + job.substring(0, SHORT_JOB)
+        + ": "
+        + words(cause)
+        + ". The accept stands, and the job's directory stays until the session ends.";
+  }
+
+  /// What a failure says, without a final period, for a sentence that goes on.
+  private static String words(Throwable cause) {
+    var text =
+        (cause.getMessage() == null ? cause.toString() : cause.getMessage())
+            .replace("ae serve", "the engine");
+    return text.endsWith(".") ? text.substring(0, text.length() - 1) : text;
+  }
+
+  void jobsForTest(JobClient client) {
+    jobs = client;
+  }
+
+  void staleSolveForTest(Function<Invocation, StaleSolveEvents.Outcome> runner) {
+    staleRunner = runner;
+  }
+
+  void setBindingsForTest(Function<String, JobClient.Binding> bindings) {
+    setBindings = bindings;
+  }
+}

@@ -1,0 +1,187 @@
+package org.assemblyengine.studio.workspace;
+
+import java.nio.file.Path;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.function.Consumer;
+import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Proposal;
+
+/// A durable acceptance occupies one shared editor history step across all affected files. The step
+/// owns its checkpoint lease and the review evidence that Undo may reopen.
+final class ProposalHistory {
+  interface ReplayPresentation {
+    void replayStarted();
+
+    void replayFinished(Proposal.Acceptance decision, boolean redo, String problem);
+  }
+
+  private record Draft(long checkpoint, Map<Path, Object> boundaries) {}
+
+  private final EditorPanel editor;
+  private final LanguageServer lsp;
+  private final ReviewSession review;
+  private final ReviewAddresses addresses;
+  private final ReplayPresentation presentation;
+  private final Map<DesignHistory.Step, ReviewSolveStanding.Saved> standings = new WeakHashMap<>();
+  private Draft draft;
+  private DesignHistory.Step last;
+  private DesignHistory.Step reopened;
+  private boolean closed;
+
+  ProposalHistory(
+      EditorPanel editor,
+      LanguageServer lsp,
+      ReviewSession review,
+      ReviewAddresses addresses,
+      ReplayPresentation presentation) {
+    this.editor = editor;
+    this.lsp = lsp;
+    this.review = review;
+    this.addresses = addresses;
+    this.presentation = presentation;
+  }
+
+  DesignHistory.Step last() {
+    return last;
+  }
+
+  DesignHistory.Step reopened() {
+    return reopened;
+  }
+
+  ReviewSolveStanding.Saved reopenedStanding() {
+    return standings.get(reopened);
+  }
+
+  void markDraft(long checkpoint, Map<Path, Object> boundaries) {
+    draft = new Draft(checkpoint, boundaries);
+  }
+
+  void remember(Proposal owner, Proposal.Acceptance decision, List<Path> designFiles) {
+    var files = new LinkedHashSet<>(designFiles);
+    for (var file : decision.files().changes()) files.add(Path.of(file.path()));
+    if (files.isEmpty()) {
+      owner.releaseAcceptance(decision);
+      return;
+    }
+    if (!decision.solve()
+        && draft != null
+        && decision.files().before().id() == draft.checkpoint()) {
+      editor.coalesceAcceptedDraft(files, draft.boundaries());
+      draft = null;
+    }
+
+    var step = new RetainedAcceptance(owner, decision, files).remember();
+    last = step;
+    review.keep(step, addresses::snapshot);
+    if (!decision.solve() && !decision.agent() && review.review() != null && lsp.designCurrent())
+      standings.put(step, ReviewSolveStanding.capture(lsp));
+  }
+
+  private final class RetainedAcceptance {
+    private final Proposal owner;
+    private final Proposal.Acceptance decision;
+    private final Set<Path> files;
+    private DesignHistory.Step step;
+
+    RetainedAcceptance(Proposal owner, Proposal.Acceptance decision, Set<Path> files) {
+      this.owner = owner;
+      this.decision = decision;
+      this.files = files;
+    }
+
+    DesignHistory.Step remember() {
+      // Editor history creates the step before it can replay or release this acceptance.
+      String title =
+          decision.solve()
+              ? "Accept solve"
+              : decision.agent() ? "Keep agent changes" : "Accept proposal";
+      step =
+          editor.rememberHistory(
+              title,
+              files,
+              this::replay,
+              this::release,
+              discard -> owner.checkAcceptanceDiscard(decision, checkpointDiscard(files, discard)));
+      return step;
+    }
+
+    private void replay(boolean redo, DesignHistory.Discard discard, Consumer<String> done) {
+      presentation.replayStarted();
+      editor.replayCheckpoint(
+          owner,
+          decision,
+          redo,
+          checkpointDiscard(files, discard),
+          problem -> {
+            finishReplay(step, decision, redo, problem);
+            done.accept(problem);
+          });
+    }
+
+    private void release() {
+      owner.releaseAcceptance(decision);
+      forget(step);
+    }
+  }
+
+  /// Checkpoints remember the latest decision across windows. Adopt it into the same history that
+  /// handles a decision made in this window before running Undo.
+  void adoptLast(Proposal owner) {
+    if (last != null) return;
+    var prior = owner.lastAcceptedSolve();
+    if (prior.isEmpty()) {
+      remember(owner, owner.keepAcceptedProposal(), List.of());
+      return;
+    }
+    var element = prior.orElseThrow().element();
+    var design =
+        lsp.elements().stream()
+            .filter(declared -> declared.name().equals(element))
+            .map(declared -> Path.of(declared.path()))
+            .toList();
+    remember(owner, owner.keepAcceptedSolve(), design);
+  }
+
+  private void finishReplay(
+      DesignHistory.Step step, Proposal.Acceptance decision, boolean redo, String problem) {
+    if (!closed && problem == null) {
+      if (redo) last = step;
+      if (!decision.solve()) {
+        reopened = redo ? null : step;
+        if (!redo) review.reopen(step);
+      }
+    }
+    presentation.replayFinished(decision, redo, problem);
+  }
+
+  boolean dropReopened() {
+    if (reopened == null) return false;
+    editor.dropHistory(reopened);
+    reopened = null;
+    return true;
+  }
+
+  private void forget(DesignHistory.Step step) {
+    review.forget(step);
+    standings.remove(step);
+  }
+
+  private static CheckpointStore.Discard checkpointDiscard(
+      Set<Path> files, DesignHistory.Discard discard) {
+    if (discard == null) return null;
+    return new CheckpointStore.Discard(
+        discard.file().toString().replace('\\', '/'),
+        discard.laterText(),
+        files.stream().map(path -> path.toString().replace('\\', '/')).toList());
+  }
+
+  void close() {
+    closed = true;
+  }
+}
