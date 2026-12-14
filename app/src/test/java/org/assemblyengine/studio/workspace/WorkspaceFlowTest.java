@@ -67,12 +67,7 @@ class WorkspaceFlowTest {
       await(() -> APPLICABLE.equals(view.selectedPlanId()));
       assertToolbarReviewsPlanWithoutNavigating(view, plan);
 
-      var receipt = Files.createDirectories(site.resolve("receipts/r-000000000001"));
-      Files.writeString(
-          receipt.resolve("receipt.json"),
-          "{\"dimension\":\"minecraft:overworld\",\"kind\":\"apply\",\"plan_id\":\""
-              + APPLICABLE
-              + "\",\"receipt_id\":\"r-000000000001\",\"server\":\"sandbox\",\"state\":\"done\"}");
+      new ApplyReceiptFixture("r-000000000001", APPLICABLE, "sandbox").save(site);
       assertAppliedPlanOffersRollback(view);
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);

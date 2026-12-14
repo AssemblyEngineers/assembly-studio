@@ -32,10 +32,7 @@ class ArtifactWatcherTest {
       assertEquals(Boolean.TRUE, changes.poll(5, TimeUnit.SECONDS));
       var plan = Files.createDirectories(site.resolve(".ae/plans/p-0000000000000000"));
       Files.writeString(plan.resolve("manifest.json"), "{}");
-      var receipt = Files.createDirectories(site.resolve("receipts/r-000000000001"));
-      Files.writeString(
-          receipt.resolve("receipt.json"),
-          "{\"dimension\":\"minecraft:overworld\",\"kind\":\"apply\",\"plan_id\":\"p-0000000000000000\",\"receipt_id\":\"r-000000000001\",\"server\":\"sandbox\",\"state\":\"done\"}");
+      new ApplyReceiptFixture("r-000000000001", "p-0000000000000000", "sandbox").save(site);
       assertEquals(Boolean.TRUE, changes.poll(5, TimeUnit.SECONDS));
       var snapshot = SiteArtifacts.read(site);
       assertEquals(1, snapshot.plans().size());

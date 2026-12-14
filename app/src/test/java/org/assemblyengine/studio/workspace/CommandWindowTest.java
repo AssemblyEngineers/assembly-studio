@@ -40,14 +40,7 @@ class CommandWindowTest {
   void open() throws Exception {
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
     for (var receipt : java.util.List.of(FIRST, SECOND)) {
-      var directory = Files.createDirectories(site.resolve("receipts").resolve(receipt));
-      Files.writeString(
-          directory.resolve("receipt.json"),
-          """
-          {"dimension":"minecraft:overworld","kind":"apply","plan_id":"p-aaaaaaaaaaaaaaaa",
-           "receipt_id":"%s","server":"sandbox","state":"done"}
-          """
-              .formatted(receipt));
+      new ApplyReceiptFixture(receipt, CommandFixture.PLAN_A, "sandbox").save(site);
     }
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -105,6 +98,17 @@ class CommandWindowTest {
   private void check(String receipt) {
     workspace.openReceipt(receipt);
     workspace.run("server.check");
+  }
+
+  @Test
+  void checkRefusesAnInvalidReceiptBeforeOpeningTheWindow() throws Exception {
+    var file = site.resolve("receipts").resolve(SECOND).resolve("receipt.json");
+    Files.writeString(file, Files.readString(file) + "\n");
+    SwingUtilities.invokeAndWait(() -> check(SECOND));
+    awaitState(
+        () -> workspace.statusBar().message().startsWith("The receipt file is not valid."),
+        "the refusal for a noncanonical receipt");
+    SwingUtilities.invokeAndWait(() -> assertFalse(showing(CheckEvidencePanel.class)));
   }
 
   @Test

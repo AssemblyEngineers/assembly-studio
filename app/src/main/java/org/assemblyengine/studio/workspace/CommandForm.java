@@ -48,7 +48,7 @@ enum CommandForm {
   private String missing(String id, CommandDefaults available) {
     if (usesPlan()) return available.plans().ids().contains(id) ? null : PLAN_MISSING;
     if (this != CHECK && this != ROLLBACK)
-      throw new IllegalArgumentException(this + " takes no saved artifact");
+      throw new IllegalArgumentException(this + " does not take a plan or receipt.");
     return available.receipts().all().ids().contains(id) ? null : RECEIPT_MISSING;
   }
 

@@ -222,14 +222,7 @@ class CommandFormReadsTest {
   }
 
   private Path saveReceipt(String server) throws IOException {
-    var directory = Files.createDirectories(site.resolve("receipts").resolve(APPLY));
-    return Files.writeString(
-        directory.resolve("receipt.json"),
-        """
-        {"dimension":"minecraft:overworld","kind":"apply","plan_id":"p-0000000000000000","receipt_id":"%s","server":"%s","state":"done"}
-        """
-            .strip()
-            .formatted(APPLY, server));
+    return new ApplyReceiptFixture(APPLY, "p-0000000000000000", server).save(site);
   }
 
   @Test
