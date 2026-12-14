@@ -203,15 +203,15 @@ class PlanWorldTest {
         "{\"dimension\":\"minecraft:overworld\",\"height\":384,\"min_y\":-64,\"tick\":2577096,"
             + "\"tiles\":[]}");
     var stored = new StoredInputs.Stored(MADE, "manifest", AT);
-    var ticks = WorkspaceView.snapshotTicks(site, receipts(), null, List.of(stored), null);
+    var ticks = SiteArtifactReads.snapshotTicks(site, receipts(), null, List.of(stored), null);
     assertEquals(at(2_577_096L), ticks.get(MADE));
     // A tile of the same fetch is not read for the chooser's sake.
     var tile = List.of(new StoredInputs.Stored(MADE, "snapshot", AT, true));
-    assertEquals(Map.of(), WorkspaceView.snapshotTicks(site, receipts(), null, tile, null));
+    assertEquals(Map.of(), SiteArtifactReads.snapshotTicks(site, receipts(), null, tile, null));
     // The Inspector needs the selected tile’s tick to compare it with a later run.
     assertEquals(
         Map.of(MADE, at(2_577_096L)),
-        WorkspaceView.snapshotTicks(site, receipts(), null, tile, MADE));
+        SiteArtifactReads.snapshotTicks(site, receipts(), null, tile, MADE));
 
     var used = new CommandFlow.Inputs(MADE, null);
     var rollback = receipt("r-000000000002", "rollback", 2_579_397L);

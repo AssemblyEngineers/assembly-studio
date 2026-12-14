@@ -10,8 +10,6 @@ import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -64,9 +62,7 @@ import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.SiteFiles;
 import org.assemblyengine.studio.api.Viewport;
-import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
 import org.assemblyengine.studio.artifacts.PlanInspection;
-import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.cli.CommandReport;
@@ -78,13 +74,11 @@ import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.contracts.DesignFiles;
 import org.assemblyengine.studio.contracts.EngineFinding;
 import org.assemblyengine.studio.contracts.ServerConfiguration;
-import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoScene;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.documents.NewDesignFile;
-import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor.FindingMark;
 import org.assemblyengine.studio.extensions.ExtensionSession;
@@ -113,7 +107,6 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
-import org.assemblyengine.studio.ui.Disclosure;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.FocusReturn;
 import org.assemblyengine.studio.ui.FormLayout;
@@ -275,40 +268,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final SiteActions siteActions = new SiteActions();
 
   private JDialog languageDialog;
-  private final List<CloseRequest> pendingCloseRequests = new ArrayList<>();
-
-  private final class CloseRequest {
-    private final Runnable accepted;
-    private final Runnable cancelled;
-    private boolean finished;
-
-    private CloseRequest(Runnable accepted, Runnable cancelled) {
-      this.accepted = accepted;
-      this.cancelled = cancelled;
-    }
-
-    private void finish(boolean accept) {
-      if (finished) return;
-      finished = true;
-      pendingCloseRequests.remove(this);
-      (accept ? accepted : cancelled).run();
-    }
-  }
-
-  private SwingWorker<DemoSite.Listing, Void> fileRefresh;
-  private long fileRefreshGeneration;
-  private Supplier<DemoSite.Listing> fileDiscovery;
-  private Runnable fileRefreshFinished = () -> {};
-  private ToIntFunction<Path> reloadDecision = this::askReloadDecision;
-  private ToIntFunction<Path> conflictDecision = this::askConflictDecision;
+  private final DocumentDialogs dialogs = new DocumentDialogs(this);
+  private final DocumentActions documents;
+  private final WorkspaceClosing closing;
   private IntSupplier closeDecision;
-  private java.util.function.BiConsumer<EditorPanel.SaveOutcome, Boolean> saveFailureReporter =
-      this::showSaveFailure;
-  private Consumer<EditorPanel.SaveOutcome> reloadFailureReporter = this::showReloadFailure;
-  private Consumer<Runnable> reloadSaveContinuation = Runnable::run;
+  private final SiteFileMonitor files;
+  private final SiteArtifactReads artifactReads;
   private final Runnable unsubscribe;
   private final Runnable unsubscribeEngine;
   private final StatusBar status = new StatusBar();
+  private final WorkspaceProblems problems = new WorkspaceProblems(this, status, () -> disposed);
   private final ServerStatus serverStatus = new ServerStatus(this);
   private final TasksPopover tasks;
   private final EditorPanel editor;
@@ -338,13 +307,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final Set<String> verifiedExtensionReceipts = ConcurrentHashMap.newKeySet();
   private Map<String, ArtifactDate> artifactDates = Map.of();
   private Map<String, SiteArtifacts.SnapshotFacts> snapshotTicks = Map.of();
-  private ArtifactWatcher artifactWatcher;
-  private Runnable unsubscribeArtifacts = () -> {};
   private Runnable unsubscribeMutations = () -> {};
   private Runnable unsubscribeOperations = () -> {};
   private final Runnable localHistoryChanged = this::commandsChanged;
-  private SwingWorker<ArtifactState, Void> artifactRefresh;
-  private long artifactGeneration;
 
   /// The plan the status bar's kept result names, so the result is taken back once the plan is
   /// deleted or replaced.
@@ -360,29 +325,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private PlanResult planResult;
-  private SwingWorker<PlanDisplay, Void> planRefresh;
-  private SwingWorker<ReceiptInspection.Result, Void> receiptRefresh;
-  private long planGeneration;
-  private long receiptGeneration;
-
-  private record PlanDisplay(PlanInspection.Result plan, Instant modified, String record) {}
 
   /// What the manifest of the plan in the Plan pane records it was made from.
   private record PlanSnapshot(String plan, Instant modified, String snapshot, String registry) {}
 
   private PlanSnapshot planSnapshot;
-
-  private record ArtifactState(
-      SiteArtifacts.Snapshot artifacts,
-      Map<String, ArtifactDate> dates,
-      CommandFlow.Facts facts,
-      DemoSite.Listing designs,
-      List<String> components,
-      Optional<SnapshotExtent.SiteBounds> bounds,
-      // The dates to save, worked out here since a receipt's identity reads its request file.
-      Map<String, SiteState.Dated> remember,
-      // The game tick of each world snapshot a plan was made from, by its digest.
-      Map<String, SiteArtifacts.SnapshotFacts> ticks) {}
 
   private final View3dPane view3d;
   private final HandleLayer handles;
@@ -593,7 +540,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     this.changeTheme = changeTheme;
     this.appQuit = appQuit;
     this.site = site;
-    this.fileDiscovery = site::discoverEditorFiles;
+    this.files = new SiteFileMonitor(site);
+    this.artifactReads = new SiteArtifactReads(site, localCommandRuns, mutationRuns);
     this.lsp = site.lsp();
     tasks = createTasksPopover();
     status.setEngine(serverStatus.control());
@@ -607,6 +555,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     banners = new ServerBanners(lsp, this::goTo, site.isDemo(), startup, this);
     editor = new EditorPanel(site, status::right, banners::bannerFor, operations);
+    documents = createDocumentActions();
+    closing = createClosing();
     configureEditorActions();
     var mode = site.isDemo() ? WorkspaceToolbar.Mode.RECORDED_DEMO : WorkspaceToolbar.Mode.LOCAL;
     tree = createSiteTree(mode);
@@ -630,8 +580,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector = createInspector();
     configureInspectorEdits();
     handles = createDesignHandles();
-    handles.onOpenDesignFile(editor::open);
-    editor.onExternalReload(handles::externalReload);
     tools = createDrawingTools();
     bindDrawingFiles();
     shapeDrawing =
@@ -649,9 +597,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     registerWorkspacePanes();
     if (site.isDemo()) replayRecordedFetch();
     dock = hostFactory.apply(panes, this);
-    bindDockEvents();
-    connectAgentStatus();
-    restoreLayoutAndBindWindowActions();
+    connectDock();
 
     toolbar = new WorkspaceToolbar(site.name(), mode, this);
     assembleWorkspaceChrome();
@@ -664,6 +610,29 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     extensions = createLocalExtensions();
     recoverCheckpointsThenStartExtensions();
     watchWorkspaceInputs();
+  }
+
+  private DocumentActions createDocumentActions() {
+    return new DocumentActions(
+        site.root(),
+        editor,
+        dialogs,
+        problems,
+        status,
+        this::run,
+        () -> reviewedSiteChanged(false));
+  }
+
+  private WorkspaceClosing createClosing() {
+    return new WorkspaceClosing(
+        documents,
+        editor,
+        () -> kitPanes,
+        operations,
+        this::closePolicy,
+        status,
+        this::showWorldCloseBlock,
+        () -> run("app.quit"));
   }
 
   private TasksPopover createTasksPopover() {
@@ -948,14 +917,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private HandleLayer createDesignHandles() {
-    return new HandleLayer(
-        view3d,
-        shapes,
-        path ->
-            Path.of(path).equals(editor.currentFile()) && !editor.isBusy()
-                ? editor.currentText()
-                : null,
-        inspector::commit);
+    var handles =
+        new HandleLayer(
+            view3d,
+            shapes,
+            path ->
+                Path.of(path).equals(editor.currentFile()) && !editor.isBusy()
+                    ? editor.currentText()
+                    : null,
+            inspector::commit);
+    handles.onOpenDesignFile(editor::open);
+    editor.onExternalReload(handles::externalReload);
+    return handles;
   }
 
   private ToolPanel createDrawingTools() {
@@ -1107,7 +1080,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this,
         preferences,
         site.root(),
-        this::saveForAgent,
+        documents::saveForAgent,
         this::agentContext,
         () -> this.engines.current().map(engine -> engine.executable()),
         proposals);
@@ -1135,6 +1108,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         planPane,
         annotations,
         findings.pane(this::revealFindings));
+  }
+
+  private void connectDock() {
+    bindDockEvents();
+    connectAgentStatus();
+    restoreLayoutAndBindWindowActions();
   }
 
   private void bindDockEvents() {
@@ -1262,35 +1241,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           proposals.fileOperationsChanged();
           for (var listener : List.copyOf(availabilityListeners)) listener.run();
         });
-    if (!site.isDemo()) startArtifactWatcher();
+    files.watch(proposals::designFileChanged, this::siteFilesChanged, this::artifactWatchFailed);
     refreshArtifacts();
-  }
-
-  private void startArtifactWatcher() {
-    var failed = new boolean[1];
-    Thread.ofVirtual()
-        .name("open-artifact-watcher")
-        .start(() -> {
-          try {
-            var opened =
-                new ArtifactWatcher(
-                    site.root(),
-                    failure -> {
-                      failed[0] = true;
-                      artifactWatchFailed(failure);
-                    });
-            SwingUtilities.invokeLater(() -> {
-              if (disposed || failed[0] || siteWatchingOff) opened.close();
-              else {
-                artifactWatcher = opened;
-                opened.onDesignChange(proposals::designFileChanged);
-                unsubscribeArtifacts = opened.onChange(this::siteFilesChanged);
-              }
-            });
-          } catch (IOException failure) {
-            SwingUtilities.invokeLater(() -> artifactWatchFailed(failure));
-          }
-        });
   }
 
   Jobs.OwnedJob startExtensionJob(ExtensionJobs jobs, Jobs.Request request) {
@@ -1299,35 +1251,22 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return started;
   }
 
-  private boolean siteWatchingOff;
-
-  /// Stops the watcher, so a test sees what Studio does about a file it wrote without the watcher's
-  /// later word on the same file.
   void stopWatchingSiteForTest() {
-    siteWatchingOff = true;
-    if (artifactWatcher == null) return;
-    unsubscribeArtifacts.run();
-    artifactWatcher.close();
-    artifactWatcher = null;
+    files.stopWatching();
   }
 
   private void artifactWatchFailed(Exception failure) {
     if (disposed) return;
-    if (artifactWatcher != null) {
-      unsubscribeArtifacts.run();
-      artifactWatcher.close();
-      artifactWatcher = null;
-    }
     String text = "Studio can’t watch for changes to site files.";
     status.persistentProblem(
         text,
         "status.details",
         "Details",
         () ->
-            showWorkspaceDetails(
+            problems.details(
                 "Site file watching",
                 text,
-                failureText(failure),
+                WorkspaceProblems.failureText(failure),
                 "file.refresh-site",
                 "Refresh site files",
                 () -> run("file.refresh-site")));
@@ -2881,7 +2820,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Whether a read of the plan's files is under way, and none of them has been read whole yet.
   private boolean readingPlan(String id) {
     return id != null
-        && planRefresh != null
+        && artifactReads.readingPlan()
         && id.equals(selectedPlanId)
         && !planPane.readWhole(id);
   }
@@ -3802,8 +3741,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       if (startup != null && entry.batchReport() != null) startup.fetched(entry.batchReport());
     }
     rememberFinishedPlans();
-    if (artifactWatcher != null) artifactWatcher.refresh();
-    else refreshArtifacts();
+    files.commandFinished(this::refreshArtifacts);
   }
 
   private void rememberFinishedPlans() {
@@ -3858,78 +3796,27 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
     if (disposed) return;
     if (extensions != null && lsp instanceof LanguageServerSession session) session.designChanged();
-    long generation = ++artifactGeneration;
-    if (artifactRefresh != null) artifactRefresh.cancel(true);
-    var confirmed = confirmedPlan;
-    var discovery = fileDiscovery;
-    var remembered = memory == null ? Map.<String, SiteState.Dated>of() : memory.state().dates();
-    // Whether a plan is applied is a fact of the server Apply goes to: the one this
-    // site's Apply review starts with.
-    var server = memory == null ? null : memory.state().server();
-    // The site's own snapshot may be a tile no plan was made from and no chooser lists, so it is
-    // named here for its tick to be read.
-    var usedSnapshot = usedInputs().snapshot();
-    artifactRefresh =
-        new SwingWorker<>() {
-          @Override
-          protected ArtifactState doInBackground() throws Exception {
-            if (site.isDemo()) {
-              return new ArtifactState(
-                  SiteArtifacts.read(site.root()),
-                  Map.of(),
-                  CommandFlow.Facts.EMPTY,
-                  DemoSite.Listing.none(),
-                  List.of(),
-                  SnapshotExtent.readSiteBounds(site.root()),
-                  null,
-                  Map.of());
-            }
-            var designs = discovery.get();
-            var artifacts = SiteArtifacts.read(site.root(), server);
-            var dates =
-                ArtifactDate.recorded(
-                    site.root(),
-                    confirmed,
-                    localCommandRuns,
-                    mutationRuns,
-                    artifacts.receipts(),
-                    remembered);
-            var facts = CommandFlowFacts.read(site.root(), designs.files(), artifacts, confirmed);
-            return new ArtifactState(
-                artifacts,
-                dates,
-                facts,
-                designs,
-                SiteComponents.read(site.root()),
-                SnapshotExtent.readSiteBounds(site.root()),
-                ArtifactDate.remember(site.root(), dates, artifacts.receipts(), remembered),
-                snapshotTicks(site.root(), artifacts, confirmed, facts.snapshots(), usedSnapshot));
-          }
-
-          @Override
-          protected void done() {
-            if (disposed || isCancelled() || generation != artifactGeneration) return;
-            artifactRefresh = null;
-            try {
-              publishArtifacts(get(), generation, usedSnapshot);
-            } catch (InterruptedException failure) {
-              Thread.currentThread().interrupt();
-            } catch (ExecutionException failure) {
-              showWorkspaceProblem(
-                  "refresh-artifacts",
-                  "Refresh saved site files",
-                  "Studio couldn’t update this site’s saved files and available commands.",
-                  failure.getCause(),
-                  WorkspaceView.this::refreshArtifacts);
-            }
-            stateChanged.run();
-          }
-        };
-    artifactRefresh.execute();
+    artifactReads.refresh(
+        confirmedPlan,
+        memory == null ? SiteState.empty() : memory.state(),
+        usedInputs().snapshot(),
+        files.discovery(),
+        state -> {
+          publishArtifacts(state);
+          stateChanged.run();
+        },
+        failure -> {
+          showWorkspaceProblem(
+              "refresh-artifacts",
+              "Refresh saved site files",
+              "Studio couldn’t update this site’s saved files and available commands.",
+              failure,
+              this::refreshArtifacts);
+          stateChanged.run();
+        });
   }
 
-  private void publishArtifacts(ArtifactState state, long generation, String usedSnapshot) {
-
+  private void publishArtifacts(SiteArtifactReads.Catalog state) {
     status.clearProblem("refresh-artifacts");
     commandFacts = state.facts();
     siteFilesLoaded = true;
@@ -3939,21 +3826,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector.setSiteBounds(bounds);
     updateToolbarSnapshot();
     siteArtifacts = state.artifacts();
-    followPlanResult(generation);
+    followPlanResult(state.generation());
     artifactDates = state.dates();
     snapshotTicks = state.ticks();
-    ticksReadFor = usedSnapshot;
+    ticksReadFor = state.usedSnapshot();
     followUsedSnapshot();
     // The Inspector says what the site's snapshot can, which a new receipt changes.
     if (messages != null) messages.refresh();
-    if (memory != null && state.remember() != null) {
+    if (memory != null) {
       var keep = state.remember();
       if (!keep.equals(memory.state().dates())) memory.update(saved -> saved.withDates(keep));
     }
     refreshArtifactViews(state);
   }
 
-  private void refreshArtifactViews(ArtifactState state) {
+  private void refreshArtifactViews(SiteArtifactReads.Catalog state) {
     site.publishDesignFiles(state.designs());
     tree.setDeclaredComponents(state.components());
     tree.refresh();
@@ -3987,7 +3874,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void selectStoredPlan(String id, Runnable afterSelection) {
     inspectingPlan = true;
-    cancelReceiptRead();
+    artifactReads.clearDetails();
     selectedReceiptId = null;
     if (planPane.isReceiptShowing()) {
       planPane.clearPlan();
@@ -3997,65 +3884,40 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void loadPlan(String id, boolean focus, Runnable afterSelection) {
     status.clearProblem("read-plan");
-    long generation = ++planGeneration;
-    if (planRefresh != null) planRefresh.cancel(true);
     selectedPlanId = id;
-    planRefresh =
-        new SwingWorker<>() {
-          @Override
-          protected PlanDisplay doInBackground() {
-            var modified = SiteArtifacts.planModified(site.root(), id);
-            var plan = PlanInspection.inspect(site.root(), id);
-            var snapshot = plan.manifest() == null ? null : plan.manifest().provenance().snapshot();
-            var record = InspectionRecordInspection.inspect(site.root(), id, snapshot);
-            return new PlanDisplay(plan, modified, PlanBrowser.formatRecord(record));
+    artifactReads.plan(
+        id,
+        display -> {
+          status.clearProblem("read-plan");
+          if (focus) {
+            showInspectedPlan(id, display.plan(), display.modified());
+            dock.showPane("plan");
+          } else {
+            planPane.showPlan(id, display.plan(), planMetadata(id), display.modified());
+            view3d.renders().showPlan(id);
+            refreshRenderNotice();
           }
-
-          @Override
-          protected void done() {
-            if (disposed || isCancelled() || generation != planGeneration) return;
-            planRefresh = null;
-            try {
-              var display = get();
-              status.clearProblem("read-plan");
-              if (focus) {
-                showInspectedPlan(id, display.plan(), display.modified());
-                dock.showPane("plan");
-              } else {
-                planPane.showPlan(id, display.plan(), planMetadata(id), display.modified());
-                view3d.renders().showPlan(id);
-                refreshRenderNotice();
-              }
-              if (afterSelection != null) afterSelection.run();
-              planPane.showInspectionRecord(id, display.record());
-              var manifest = display.plan().manifest();
-              planSnapshot =
-                  new PlanSnapshot(
-                      id,
-                      display.modified(),
-                      manifest == null
-                          ? null
-                          : SnapshotAge.digest(manifest.provenance().snapshot()),
-                      manifest == null
-                          ? null
-                          : SnapshotAge.digest(manifest.provenance().registry()));
-              showPlanSnapshot();
-              // The toolbar's Apply follows what the plan's files say, now read.
-              refreshCommandAvailability();
-              stateChanged.run();
-            } catch (InterruptedException failure) {
-              Thread.currentThread().interrupt();
-            } catch (ExecutionException failure) {
-              showWorkspaceProblem(
-                  "read-plan",
-                  "Open plan",
-                  "Studio couldn’t open plan " + CommandDefaults.shortId(id) + ".",
-                  failure.getCause(),
-                  () -> loadPlan(id, focus, afterSelection));
-            }
-          }
-        };
-    planRefresh.execute();
+          if (afterSelection != null) afterSelection.run();
+          if (disposed || !id.equals(selectedPlanId) || planPane.isReceiptShowing()) return;
+          planPane.showInspectionRecord(id, PlanBrowser.formatRecord(display.record()));
+          var manifest = display.plan().manifest();
+          planSnapshot =
+              new PlanSnapshot(
+                  id,
+                  display.modified(),
+                  manifest == null ? null : SnapshotAge.digest(manifest.provenance().snapshot()),
+                  manifest == null ? null : SnapshotAge.digest(manifest.provenance().registry()));
+          showPlanSnapshot();
+          refreshCommandAvailability();
+          stateChanged.run();
+        },
+        failure ->
+            showWorkspaceProblem(
+                "read-plan",
+                "Open plan",
+                "Studio couldn’t open plan " + CommandDefaults.shortId(id) + ".",
+                failure,
+                () -> loadPlan(id, focus, afterSelection)));
   }
 
   private void renderPlan(String id) {
@@ -4087,33 +3949,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         usedInputs(),
         made.snapshot() == null ? null : snapshotTicks.get(made.snapshot()),
         memory == null ? null : memory.state().server());
-  }
-
-  /// The tick of each world snapshot a plan was made from, and of each the site could use, read off
-  /// the event thread. The site's own snapshot is among those it could use, so the Inspector can
-  /// tell when a run wrote to the world after it was fetched. A tile of a whole-site fetch is the
-  /// same fetch as its manifest, so only the manifest is read.
-  ///
-  /// @param used the digest of the snapshot the site uses, read even when it is such a tile, or
-  ///   null when Studio does not know it
-  static Map<String, SiteArtifacts.SnapshotFacts> snapshotTicks(
-      Path root,
-      SiteArtifacts.Snapshot artifacts,
-      SiteState.Planned confirmed,
-      List<StoredInputs.Stored> stored,
-      String used) {
-    var digests = new java.util.LinkedHashSet<String>();
-    for (var plan : artifacts.plans())
-      digests.add(CommandFlowFacts.lastMadeFrom(plan, confirmed).snapshot());
-    for (var file : stored) if (!file.partOfFetch()) digests.add(file.digest());
-    digests.add(used);
-    var ticks = new HashMap<String, SiteArtifacts.SnapshotFacts>();
-    for (var digest : digests) {
-      if (digest == null) continue;
-      var tick = SiteArtifacts.snapshotFacts(root, digest);
-      if (tick != null) ticks.put(digest, tick);
-    }
-    return Map.copyOf(ticks);
   }
 
   /// What became of the world after the site's own world snapshot was fetched, by the rule the Plan
@@ -4321,8 +4156,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void openReceipt(String id) {
-    if (planRefresh != null) planRefresh.cancel(true);
-    planRefresh = null;
+    artifactReads.clearDetails();
     selectedReceiptId = id;
     loadReceipt(id, true);
   }
@@ -4375,64 +4209,39 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             .filter(receipt -> receipt.id().equals(id))
             .findFirst()
             .orElse(new SiteArtifacts.Receipt(id, "", "", "unavailable", "", Instant.EPOCH));
-    cancelReceiptRead();
-    long generation = receiptGeneration;
     if (focus) {
       receiptSummary.loading(metadata);
       planPane.showReceipt(receiptSummary);
       planPane.records.highlight(id);
       dock.showPane("plan");
     }
-    receiptRefresh =
-        new SwingWorker<>() {
-          @Override
-          protected ReceiptInspection.Result doInBackground() {
-            return ReceiptInspection.inspect(site.root(), id);
-          }
-
-          @Override
-          protected void done() {
-            if (disposed || isCancelled() || generation != receiptGeneration) return;
-            receiptRefresh = null;
-            try {
-              receiptSummary.showReceipt(metadata, get());
-              status.clearProblem("read-receipt");
-              receiptSummary.recordDate(
-                  ArtifactDate.label(artifactDates, metadata.id(), metadata.modified()));
-              siteArtifacts.plans().stream()
-                  .filter(p -> p.id().equals(metadata.planId()))
-                  .findFirst()
-                  .ifPresent(p ->
-                      receiptSummary.showPlanDate(
-                          p.id(), ArtifactDate.label(artifactDates, p.id(), p.modified())));
-              receiptSummary.availability(
-                  unavailableReason("server.rollback"), unavailableReason("server.check"));
-              stateChanged.run();
-            } catch (InterruptedException failure) {
-              Thread.currentThread().interrupt();
-            } catch (ExecutionException failure) {
-              showWorkspaceProblem(
-                  "read-receipt",
-                  "Open receipt",
-                  "Studio couldn’t open receipt " + CommandDefaults.shortId(id) + ".",
-                  failure.getCause(),
-                  () -> {
-                    if (focus) openReceipt(id);
-                    else if (id.equals(selectedReceiptId)) loadReceipt(id, false);
-                    else openReceipt(id);
-                  });
-            }
-          }
-        };
-    receiptRefresh.execute();
-  }
-
-  private void cancelReceiptRead() {
-    ++receiptGeneration;
-    if (receiptRefresh != null) {
-      receiptRefresh.cancel(true);
-      receiptRefresh = null;
-    }
+    artifactReads.receipt(
+        id,
+        result -> {
+          receiptSummary.showReceipt(metadata, result);
+          status.clearProblem("read-receipt");
+          receiptSummary.recordDate(
+              ArtifactDate.label(artifactDates, metadata.id(), metadata.modified()));
+          siteArtifacts.plans().stream()
+              .filter(p -> p.id().equals(metadata.planId()))
+              .findFirst()
+              .ifPresent(p ->
+                  receiptSummary.showPlanDate(
+                      p.id(), ArtifactDate.label(artifactDates, p.id(), p.modified())));
+          receiptSummary.availability(
+              unavailableReason("server.rollback"), unavailableReason("server.check"));
+          stateChanged.run();
+        },
+        failure ->
+            showWorkspaceProblem(
+                "read-receipt",
+                "Open receipt",
+                "Studio couldn’t open receipt " + CommandDefaults.shortId(id) + ".",
+                failure,
+                () -> {
+                  if (!focus && id.equals(selectedReceiptId)) loadReceipt(id, false);
+                  else openReceipt(id);
+                }));
   }
 
   private ServerStatus.State engineState() {
@@ -4533,7 +4342,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         recover = () -> run(action);
       }
     }
-    showWorkspaceDetails(
+    problems.details(
         "Engine problem details",
         headline,
         problem.details(),
@@ -4707,6 +4516,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void clearInspectedPlan() {
     if (disposed) return;
+    artifactReads.clearDetails();
     marks.clearPlan();
     preview.showLanguage();
     selectedPlanId = null;
@@ -4717,6 +4527,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void showInspectedPlan(String id, PlanInspection.Result result) {
+    artifactReads.clearDetails();
     showInspectedPlan(id, result, null);
   }
 
@@ -5376,13 +5187,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         // Save follows the keyboard: in a kit pane it saves the kit, not the open design file.
         var kit = focusedKit();
         if (kit != null) kitPanes.save(kit);
-        else editor.saveCurrent(outcome -> saved(outcome, () -> {}));
+        else documents.saveCurrent();
       }
-      case "file.save-all" -> saveAll(() -> {});
-      case "file.reload" -> reloadCurrent();
-      case EditorPanel.RELOAD_FROM_DISK -> reloadFromDisk();
-      case EditorPanel.KEEP_MY_VERSION -> keepMyVersion();
-      case "file.close-tab" -> closeTab();
+      case "file.save-all" -> documents.saveAll(() -> {});
+      case "file.reload" -> documents.reloadCurrent();
+      case EditorPanel.RELOAD_FROM_DISK -> documents.reloadFromDisk();
+      case EditorPanel.KEEP_MY_VERSION -> documents.keepMyVersion();
+      case "file.close-tab" -> documents.closeTab();
       case "file.next-tab" -> editor.nextTab();
       default -> showCommandOrExplain(id);
     }
@@ -5390,7 +5201,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private String filesActionReason(String id) {
     return switch (id) {
-      case "file.cancel-refresh" -> fileRefresh == null ? "No site file refresh is running." : null;
+      case "file.cancel-refresh" -> !files.refreshing() ? "No site file refresh is running." : null;
       case "file.start-from-server" ->
           preferences == null
               ? "Studio settings are unavailable, so you can’t start a site from a server."
@@ -6289,7 +6100,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         if (selector == null) return;
         var file = toolbarSnapshot(selector);
         boolean canChange = file == null && unavailableReason("engine.change-snapshot") == null;
-        showWorkspaceDetails(
+        problems.details(
             "World snapshot details",
             file == null
                 ? "The selected world snapshot’s file is unavailable."
@@ -6428,7 +6239,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               ? null
               : "No render can be stopped for the selected plan.";
       case "plan.retry-read" ->
-          planRefresh == null && planPane.retryReadAvailable()
+          !artifactReads.readingPlan() && planPane.retryReadAvailable()
               ? null
               : "There is no plan to read again.";
       case "plan.cancel-materials" ->
@@ -6666,7 +6477,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Keeps a result that names `plan` in the status bar until the builder dismisses it, another
   /// message replaces it, or the plan is deleted or replaced.
   private void planResult(String plan, String text) {
-    planResult = new PlanResult(plan, artifactGeneration, null, null);
+    planResult = new PlanResult(plan, artifactReads.generation(), null, null);
     status.result(planResult.key(), text);
   }
 
@@ -6882,8 +6693,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return editor.isBusy()
         || annotations.loading()
         || tools.loading()
-        || artifactRefresh != null
-        || planRefresh != null;
+        || artifactReads.scanning()
+        || artifactReads.readingPlan();
   }
 
   public void onStateChanged(Runnable listener) {
@@ -6895,105 +6706,28 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   public void requestClose(Runnable close, Runnable cancelled) {
-    requestClose("Close site", close, cancelled);
+    closing.request(() -> decideClose("Close site"), close, cancelled);
   }
 
-  private void requestClose(String title, Runnable close, Runnable cancelled) {
-    status.clearProblem("quit");
-    var request = new CloseRequest(close, cancelled);
-    if (disposed) {
-      request.finish(false);
-      return;
-    }
-    pendingCloseRequests.add(request);
-    if (closeBlocked()) {
-      request.finish(false);
-      return;
-    }
-    boolean kits = kitPanes != null && kitPanes.unsaved();
-    if (!editor.dirty() && !kits) {
-      request.finish(true);
-      return;
-    }
-    var choice =
-        closeDecision == null
-            ? askUnsaved(title, closeQuestion(site.root(), editor.dirtyFiles(), kits), "Save all")
-            : closeDecision.getAsInt();
-    if (choice == 0) saveForClose(request);
-    else request.finish(choice == 1);
+  private int decideClose(String title) {
+    if (closeDecision != null) return closeDecision.getAsInt();
+    return dialogs.askUnsaved(
+        title,
+        DocumentDialogs.closeQuestion(site.root(), editor.dirtyFiles(), closing.unsavedKit()),
+        "Save all");
   }
 
-  private boolean closeBlocked() {
-    if (disposed) return true;
-    if (operations.formatLocked()) {
-      status.message("Wait for formatting and reloading design files before closing.");
-      return true;
-    }
-    if (mutationRuns.active(site.root())) {
-      showWorldCloseBlock();
-      return true;
-    }
-    if (proposals.solveAcceptanceDeferred()) {
-      status.message("Finish accepting the solve before closing, or cancel in Review.");
-      return true;
-    }
-    if (editor.isBusy() || kitPanes != null && kitPanes.saving()) {
-      status.message("Wait for the current file operation before closing.");
-      return true;
-    }
-    return false;
+  private ClosePolicy closePolicy() {
+    return new ClosePolicy(
+        operations.formatLocked(),
+        mutationRuns.active(site.root()),
+        proposals.solveAcceptanceDeferred(),
+        editor.isBusy(),
+        kitPanes != null && kitPanes.saving());
   }
 
-  private void saveForClose(CloseRequest request) {
-    Runnable saveKits =
-        () -> {
-          if (hasNewDesignEdits()) request.finish(false);
-          else if (kitPanes == null) finishSavedClose(request, true);
-          else kitPanes.saveAll(saved -> finishSavedClose(request, saved));
-        };
-    if (editor.dirty()) saveAll(saveKits, () -> request.finish(false));
-    else saveKits.run();
-  }
-
-  private void finishSavedClose(CloseRequest request, boolean kitsSaved) {
-    // The editor stays live while kit files are written. Approve only what Save all covered.
-    if (request.finished) return;
-    if (!kitsSaved || closeBlocked() || hasNewDesignEdits()) {
-      request.finish(false);
-      return;
-    }
-    request.finish(true);
-  }
-
-  private boolean hasNewDesignEdits() {
-    if (!editor.dirty()) return false;
-    newerEditsBeforeSave(null, true);
-    return true;
-  }
-
-  /// Names the site and every file with unsaved edits, so two sites' questions in one Quit cannot
-  /// be told apart only by the window behind them. The folder's full path follows its name, since
-  /// two sites can share a folder name.
   static String closeQuestion(Path root, List<Path> dirty, boolean kits) {
-    var text = new StringBuilder("Save changes in ");
-    text.append(root.getFileName()).append(" before closing it?\n").append(root);
-    int count = dirty.size();
-    if (count > 0) {
-      text.append("\n\n")
-          .append(count == 1 ? "1 file has" : count + " files have")
-          .append(" unsaved changes:");
-      int shown = 0;
-      for (var file : dirty) {
-        if (shown++ == 8) {
-          text.append("\n").append(count - 8).append(" more");
-          break;
-        }
-        var path = file.startsWith(root) ? root.relativize(file) : file;
-        text.append("\n").append(SitePath.slashed(path));
-      }
-    }
-    if (kits) text.append("\n\nA kit has unsaved painting.");
-    return text.toString();
+    return DocumentDialogs.closeQuestion(root, dirty, kits);
   }
 
   private void showWorldCloseBlock() {
@@ -7019,56 +6753,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
   }
 
-  /// Asks what to do with unsaved edits. Cancel keeps editing, so the answers the callers read are
-  /// the old ones: 0 saves, 1 discards and 2 keeps editing.
-  private int askUnsaved(String title, String message, String saveLabel) {
-    var answer = new int[] {-1};
-    unsavedChoice(message, saveLabel, choice -> answer[0] = choice).showModal(this, title);
-    return answer[0] == 1 ? 0 : answer[0] == 0 ? 1 : 2;
-  }
-
-  /// Asks about a kit's unsaved painting before its extension turns off: 0 saves and 1 doesn't.
   int askUnsavedKit(String message) {
-    var answer = new int[] {-1};
-    unsavedKitChoice(message, choice -> answer[0] = choice).showModal(this, "Close kit");
-    return answer[0];
+    return dialogs.askUnsavedKit(message);
   }
 
-  /// The kit closes whatever the answer, so there is nothing to cancel: the question offers only
-  /// Save and Don't save, and Escape or the close box leave it open until one is pressed. Save
-  /// loses nothing, so it stays the default and Return saves.
   static DialogScaffold unsavedKitChoice(String message, IntConsumer choose) {
-    var answered = new boolean[1];
-    var dialog =
-        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.LOCAL_DESTRUCTIVE) {
-          @Override
-          protected boolean canDismiss() {
-            return answered[0];
-          }
-        };
-    dialog.heading(message);
-    dialog.closeButton().setVisible(false);
-    var dontSave = Buttons.secondary("Don't save");
-    dontSave.setName("messageOption0");
-    dontSave.addActionListener(event -> {
-      answered[0] = true;
-      choose.accept(1);
-      dialog.dismiss();
-    });
-    dialog.secondary(dontSave);
-    var save = dialog.safePrimary("Save");
-    save.setName("messageOption1");
-    save.addActionListener(event -> {
-      answered[0] = true;
-      choose.accept(0);
-      dialog.dismiss();
-    });
-    return dialog;
+    return DocumentDialogs.unsavedKitChoice(message, choose);
   }
 
-  /// Save loses nothing, so it stays the default and Return saves; Discard changes is outlined.
   static DialogScaffold unsavedChoice(String message, String saveLabel, IntConsumer choose) {
-    return Messages.safeChoicePanel(message, List.of("Discard changes"), saveLabel, choose);
+    return DocumentDialogs.unsavedChoice(message, saveLabel, choose);
   }
 
   void closeDecisionForTest(IntSupplier decision) {
@@ -7076,41 +6770,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void saveFailureReporterForTest(Consumer<EditorPanel.SaveOutcome> reporter) {
-    saveFailureReporter = (outcome, batch) -> reporter.accept(outcome);
+    documents.saveFailureReporterForTest(reporter);
   }
 
   void reloadFailureReporterForTest(Consumer<EditorPanel.SaveOutcome> reporter) {
-    reloadFailureReporter = reporter;
+    documents.reloadFailureReporterForTest(reporter);
   }
 
   public void prepareQuit(Consumer<QuitCoordinator.PreparedClose> done, Runnable commit) {
-    requestClose(
-        "Quit Assembly Studio",
-        () -> {
-          var snapshot = WorkspaceCloseSnapshot.capture(editor, kitPanes);
-          var prepared = new QuitCoordinator.PreparedClose(() -> canCommitQuit(snapshot), commit);
-          operations.whenIdle(() -> done.accept(prepared));
-        },
-        () -> done.accept(null));
-  }
-
-  private boolean canCommitQuit(WorkspaceCloseSnapshot snapshot) {
-    if (disposed) return false;
-    var reason = quitBlockReason(snapshot);
-    if (reason == null) return true;
-    status.problem("quit", reason, "status.retry", "Retry", () -> run("app.quit"));
-    return false;
-  }
-
-  private String quitBlockReason(WorkspaceCloseSnapshot snapshot) {
-    if (mutationRuns.active(site.root()))
-      return "Studio can’t quit until it can confirm the world command has stopped.";
-    if (editor.isBusy() || proposals.solveAcceptanceDeferred())
-      return "Studio couldn’t quit because a design file operation is in progress.";
-    var current = WorkspaceCloseSnapshot.capture(editor, kitPanes);
-    if (current.savingKit()) return "Studio couldn’t quit because a kit is still saving.";
-    if (!snapshot.equals(current)) return "Studio couldn’t quit because the open files changed.";
-    return null;
+    closing.prepareQuit(() -> decideClose("Quit Assembly Studio"), done, commit);
   }
 
   /// The builder's choice about the Inspector on the right: true to pin it, false for an explicit
@@ -7284,6 +6952,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public void dispose() {
     if (disposed) return;
     disposed = true;
+    closing.close();
+    documents.close();
     KeyboardFocusManager.getCurrentKeyboardFocusManager()
         .removePropertyChangeListener("permanentFocusOwner", noteWorkFocus);
     if (paneResize != null) paneResize.finish(true);
@@ -7306,9 +6976,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     tree.dispose();
     selection.dispose();
     dock.dispose();
-    for (var request : List.copyOf(pendingCloseRequests)) request.finish(false);
-    fileRefreshGeneration++;
-    if (fileRefresh != null) fileRefresh.cancel(true);
     status.clear();
     if (elementDialog != null) elementDialog.dispose();
     if (languageDialog != null) {
@@ -7337,14 +7004,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void stopArtifactUpdates() {
-    unsubscribeArtifacts.run();
+    files.close();
+    artifactReads.close();
     unsubscribeMutations.run();
     unsubscribeOperations.run();
     localCommandRuns.unsubscribeHistory(localHistoryChanged);
-    if (artifactWatcher != null) artifactWatcher.close();
-    if (artifactRefresh != null) artifactRefresh.cancel(true);
-    if (planRefresh != null) planRefresh.cancel(true);
-    cancelReceiptRead();
     planPane.close();
   }
 
@@ -7411,180 +7075,47 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void refreshSiteFiles() {
-    long generation = ++fileRefreshGeneration;
-    if (fileRefresh != null) fileRefresh.cancel(true);
+    if (disposed) return;
     status.progress(
-        "Refreshing site files", "file.cancel-refresh", "Cancel", this::cancelFileRefresh);
-    var discovery = fileDiscovery;
-    fileRefresh =
-        new SwingWorker<>() {
-          @Override
-          protected DemoSite.Listing doInBackground() {
-            return discovery.get();
-          }
-
-          @Override
-          protected void done() {
-            if (disposed || generation != fileRefreshGeneration || isCancelled()) return;
-            fileRefresh = null;
-            try {
-              site.publishDesignFiles(get());
+        "Refreshing site files",
+        "file.cancel-refresh",
+        "Cancel",
+        () ->
+            files.cancel(() -> {
               status.clearProblem("file.refresh-site");
-              tree.refresh();
-              refreshArtifacts();
-              lsp.watchedFilesChanged();
-              status.clearProblem("file.refresh-site");
-            } catch (InterruptedException e) {
-              Thread.currentThread().interrupt();
-              status.problem(
-                  "file.refresh-site",
-                  "Studio couldn’t finish refreshing the site files.",
-                  "status.retry",
-                  "Retry",
-                  WorkspaceView.this::refreshSiteFiles);
-            } catch (ExecutionException e) {
-              showWorkspaceProblem(
-                  "file.refresh-site",
-                  "Refresh site files",
-                  "Studio couldn’t refresh the files in " + site.name() + ".",
-                  e.getCause(),
-                  WorkspaceView.this::refreshSiteFiles);
-            } finally {
               status.progress(null);
-              fileRefreshFinished.run();
-            }
-          }
-        };
-    fileRefresh.execute();
-  }
-
-  private void cancelFileRefresh() {
-    if (fileRefresh == null) return;
-    ++fileRefreshGeneration;
-    fileRefresh.cancel(true);
-    fileRefresh = null;
-    status.clearProblem("file.refresh-site");
-    status.progress(null);
-    fileRefreshFinished.run();
+            }));
+    files.refresh(
+        () -> {
+          status.clearProblem("file.refresh-site");
+          tree.refresh();
+          refreshArtifacts();
+          lsp.watchedFilesChanged();
+        },
+        failure ->
+            showWorkspaceProblem(
+                "file.refresh-site",
+                "Refresh site files",
+                "Studio couldn’t refresh the files in " + site.name() + ".",
+                failure,
+                this::refreshSiteFiles),
+        () -> status.progress(null));
   }
 
   void fileDiscoveryForTest(Supplier<List<Path>> discovery, Runnable finished) {
-    fileDiscovery = () -> site.discoverDesignFiles(discovery);
-    fileRefreshFinished = finished;
-  }
-
-  /// The banner's answer that drops the edits for the file's new text, without asking again: the
-  /// banner already said what changed.
-  private void reloadFromDisk() {
-    if (disposed || editor.isBusy() || !editor.currentChangedOnDisk()) return;
-    status.clearProblem("file.reload");
-    reloadSelected(editor.currentFile(), editor.selectionGeneration(), true);
-  }
-
-  private void keepMyVersion() {
-    if (disposed || editor.isBusy() || !editor.currentChangedOnDisk()) return;
-    var target = editor.currentFile();
-    editor.keepCurrentVersion();
-    status.message(
-        "Kept your version of " + target + ". Saving asks before replacing the file on disk.");
-  }
-
-  private void reloadCurrent() {
-    if (disposed || editor.isBusy() || editor.currentFile() == null) return;
-    var target = editor.currentFile();
-    status.clearProblem("file.reload");
-    long generation = editor.selectionGeneration();
-    if (!editor.currentDirty()) {
-      reloadSelected(target, generation, false);
-      return;
-    }
-    int choice = reloadDecision.applyAsInt(target);
-    if (!reloadTargetCurrent(target, generation)) {
-      showReloadConflict(target);
-      return;
-    }
-    if (choice == 0) {
-      editor.saveCurrent(outcome ->
-          reloadSaveContinuation.accept(() -> {
-            if (!reloadTargetCurrent(target, generation)) {
-              showReloadConflict(target);
-              return;
-            }
-            saved(outcome, () -> reloadSelected(target, generation, false));
-          }));
-    } else if (choice == 1) {
-      reloadSelected(target, generation, true);
-    }
-  }
-
-  private int askReloadDecision(Path target) {
-    return askUnsaved("Reload file", "Save changes before reloading " + target + "?", "Save");
+    files.discoverWith(discovery, finished);
   }
 
   void reloadTestHooks(ToIntFunction<Path> decision, Consumer<Runnable> afterSave) {
-    reloadDecision = decision;
-    reloadSaveContinuation = afterSave;
+    documents.reloadTestHooks(decision, afterSave);
   }
 
-  /// Asks what to do with a local file that changed on disk under unsaved edits, as Save does for a
-  /// design file: 0 overwrites, 1 reloads from disk and 2 keeps editing.
   int decideConflict(Path path) {
-    return conflictDecision.applyAsInt(path);
+    return documents.decideConflict(path);
   }
 
   void conflictTestHook(ToIntFunction<Path> decision) {
-    conflictDecision = decision;
-  }
-
-  private boolean reloadTargetCurrent(Path target, long generation) {
-    return !disposed
-        && target.equals(editor.currentFile())
-        && generation == editor.selectionGeneration();
-  }
-
-  private void reloadSelected(Path target, long generation, boolean discard) {
-    if (!reloadTargetCurrent(target, generation)) return;
-    if (!discard && editor.currentDirty()) {
-      status.problem(
-          "file.reload",
-          target + " changed while Studio was saving.",
-          "status.retry",
-          "Reload file…",
-          () -> retryFileAction("file.reload", target));
-      return;
-    }
-    Consumer<EditorPanel.SaveOutcome> completed =
-        outcome -> {
-          if (disposed) return;
-          if (outcome.error() != null) {
-            reloadFailureReporter.accept(outcome);
-          } else if (outcome.result() == StudioDocument.SaveResult.CONFLICT) {
-            showReloadConflict(target);
-          } else {
-            status.clearProblem("file.reload");
-            status.message("Reloaded " + outcome.path() + ".");
-          }
-        };
-    if (discard) editor.discardAndReloadCurrent(completed);
-    else editor.reloadCurrent(completed);
-  }
-
-  private void retryFileAction(String id, Path target) {
-    if (disposed) return;
-    if (editor.isBusy() || !editor.selectPath(target)) {
-      status.message(
-          editor.isBusy()
-              ? "Wait for the current file operation."
-              : target + " is no longer open.");
-      return;
-    }
-    run(id);
-  }
-
-  private void showReloadConflict(Path target) {
-    String text = "Studio didn’t reload " + target + " because the file or active tab changed.";
-    status.problem(
-        "file.reload", text, "status.retry", "Retry", () -> retryFileAction("file.reload", target));
+    documents.conflictTestHook(decision);
   }
 
   private String lastGoToLine = "";
@@ -7625,192 +7156,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     dialog.showModal(this, "Go to line");
   }
 
-  private void closeTab() {
-    if (editor.closeCurrent() || editor.currentFile() == null || editor.isBusy()) return;
-    var target = editor.currentFile();
-    long generation = editor.selectionGeneration();
-    var choice = askUnsaved("Close tab", "Save changes to " + target + "?", "Save");
-    if (!reloadTargetCurrent(target, generation)) return;
-    if (choice == 0) {
-      editor.saveCurrent(outcome ->
-          saved(
-              outcome,
-              () -> {
-                editor.selectPath(target);
-                editor.closeCurrent();
-              }));
-    } else if (choice == 1) {
-      editor.discardCurrent();
-    }
-  }
-
-  private void saveForAgent(Runnable ready, Consumer<String> refused) {
-    if (editor.isBusy() || editor.opening()) {
-      refused.accept("Studio is still updating your design files.");
-      return;
-    }
-    editor.saveAll(outcome -> {
-      if (outcome.completion() == EditorPanel.SaveCompletion.NEWER_EDITS) {
-        refused.accept("Some design files changed while Studio was saving.");
-      } else if (outcome.error() != null) {
-        refused.accept("Studio couldn’t save " + outcome.path() + ". Your edits are still open.");
-      } else if (outcome.result() == StudioDocument.SaveResult.CONFLICT) {
-        refused.accept(outcome.path() + " changed outside Studio. Your edits are still open.");
-      } else ready.run();
-    });
-  }
-
-  private void saveAll(Runnable afterSave) {
-    saveAll(afterSave, () -> {});
-  }
-
-  private void saveAll(Runnable afterSave, Runnable cancelled) {
-    editor.saveAll(
-        outcome -> saved(outcome, afterSave, () -> saveAll(afterSave, cancelled), cancelled, true));
-  }
-
-  private void saved(EditorPanel.SaveOutcome outcome, Runnable afterSave) {
-    saved(outcome, afterSave, afterSave, () -> {}, false);
-  }
-
-  private void saved(
-      EditorPanel.SaveOutcome outcome,
-      Runnable afterSave,
-      Runnable afterConflict,
-      Runnable cancelled,
-      boolean batch) {
-    if (outcome.completion() == EditorPanel.SaveCompletion.NEWER_EDITS) {
-      newerEditsBeforeSave(outcome.path(), batch);
-      cancelled.run();
-    } else if (outcome.error() != null) {
-      saveFailureReporter.accept(outcome, batch);
-      cancelled.run();
-    } else if (outcome.result() == StudioDocument.SaveResult.CONFLICT) {
-      if (disposed || !editor.selectPath(outcome.path())) {
-        cancelled.run();
-        return;
-      }
-      long generation = editor.selectionGeneration();
-      if (!Objects.equals(outcome.snapshot(), editor.currentText())) {
-        newerEditsBeforeSave(outcome.path(), false);
-        cancelled.run();
-        return;
-      }
-      var choice = conflictDecision.applyAsInt(outcome.path());
-      if (!reloadTargetCurrent(outcome.path(), generation)
-          || !Objects.equals(outcome.snapshot(), editor.currentText())) {
-        cancelled.run();
-        return;
-      }
-      if (choice == 0) {
-        editor.overwriteCurrent(
-            retry -> saved(retry, afterConflict, afterConflict, cancelled, batch));
-      } else if (choice == 1) {
-        editor.discardAndReloadCurrent(retry -> {
-          if (disposed) return;
-          if (retry.error() != null) {
-            reloadFailureReporter.accept(retry);
-            cancelled.run();
-          } else if (retry.result() == StudioDocument.SaveResult.CONFLICT) {
-            showReloadConflict(retry.path());
-            cancelled.run();
-          } else {
-            afterConflict.run();
-            if (!disposed) status.message("Reloaded " + retry.path() + ".");
-          }
-        });
-      } else {
-        cancelled.run();
-      }
-    } else {
-      status.clearProblem("file.save");
-      // A save writes a file the review froze. Checked and not assumed, since this is also
-      // reached when there was nothing to write.
-      reviewedSiteChanged(false);
-      afterSave.run();
-    }
-  }
-
-  private void newerEditsBeforeSave(Path file, boolean batch) {
-    if (batch) {
-      status.problem(
-          "file.save",
-          "Some design files changed while Studio was saving.",
-          "file.save-all",
-          "Save all",
-          () -> run("file.save-all"));
-    } else {
-      status.problem(
-          "file.save",
-          file + " changed while Studio was saving.",
-          "status.retry",
-          "Save",
-          () -> retryFileAction("file.save", file));
-    }
-  }
-
-  private void showSaveFailure(EditorPanel.SaveOutcome outcome, boolean batch) {
-    showWorkspaceDetails(
-        batch ? "Save all" : "Save file",
-        saveFailureText(site.root(), outcome.path(), batch ? editor.dirtyFiles() : List.of()),
-        failureText(outcome.error()),
-        batch ? "file.save-all" : "file.save",
-        batch ? "Save all" : "Save",
-        batch ? () -> run("file.save-all") : () -> retryFileAction("file.save", outcome.path()));
-  }
-
-  /// A04: with several sites open, and two of them perhaps sharing a folder name, the failure says
-  /// which site by its full path, and a Save all says what is still unsaved there, since a close or
-  /// Quit waiting on it does not go ahead.
   static String saveFailureText(Path root, Path failed, List<Path> unsaved) {
-    var text =
-        new StringBuilder("Studio couldn’t save ")
-            .append(shownPath(root, failed))
-            .append(" in ")
-            .append(root.getFileName())
-            .append(". Your edits are still open.\n")
-            .append(root);
-    if (!unsaved.isEmpty()) {
-      text.append("\n\nStill unsaved here:");
-      int shown = 0;
-      for (var file : unsaved) {
-        if (shown++ == 8) {
-          text.append("\n").append(unsaved.size() - 8).append(" more");
-          break;
-        }
-        text.append("\n").append(shownPath(root, file));
-      }
-    }
-    return text.toString();
-  }
-
-  private static String shownPath(Path root, Path file) {
-    var path = file.isAbsolute() && file.startsWith(root) ? root.relativize(file) : file;
-    return SitePath.slashed(path);
-  }
-
-  private void showReloadFailure(EditorPanel.SaveOutcome outcome) {
-    showWorkspaceDetails(
-        "Reload file",
-        "Studio couldn’t reload " + outcome.path() + ". Your edits are still open.",
-        failureText(outcome.error()),
-        "status.retry",
-        "Retry",
-        () -> retryFileAction("file.reload", outcome.path()));
-  }
-
-  private int askConflictDecision(Path path) {
-    var answer = new int[] {-1};
-    saveConflictChoice(path, choice -> answer[0] = choice).showModal(this, "Save file");
-    return answer[0] < 0 ? 2 : answer[0];
+    return DocumentDialogs.saveFailureText(root, failed, unsaved);
   }
 
   static DialogScaffold saveConflictChoice(Path path, IntConsumer choose) {
-    return Messages.choicePanel(
-        path + " changed on disk. Your edits are still open.",
-        List.of("Overwrite disk file", "Reload from disk"),
-        DialogScaffold.Risk.LOCAL_DESTRUCTIVE,
-        choose);
+    return DocumentDialogs.saveConflictChoice(path, choose);
   }
 
   /// One of several items, chosen from a list. [Messages] asks for text or a button, not an item.
@@ -7861,67 +7212,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void showWorkspaceProblem(
       String key, String title, String headline, Throwable failure, Runnable retry) {
-    status.problem(
-        key,
-        headline,
-        "status.details",
-        "Details",
-        () ->
-            showWorkspaceDetails(
-                title, headline, failureText(failure), "status.retry", "Retry", retry));
-  }
-
-  private static String failureText(Throwable failure) {
-    var output = new StringWriter();
-    failure.printStackTrace(new PrintWriter(output));
-    return output.toString();
-  }
-
-  private void showWorkspaceDetails(
-      String title,
-      String headline,
-      String details,
-      String actionId,
-      String actionLabel,
-      Runnable action) {
-    workspaceDetailsDialog(
-            DialogScaffold.Risk.ORDINARY,
-            headline,
-            null,
-            details,
-            actionId,
-            actionLabel,
-            action == null
-                ? null
-                : () -> {
-                  if (!disposed) action.run();
-                })
-        .showModal(this, title);
-  }
-
-  private static DialogScaffold workspaceDetailsDialog(
-      DialogScaffold.Risk risk,
-      String headline,
-      String choice,
-      String details,
-      String actionId,
-      String actionLabel,
-      Runnable action) {
-    var dialog = new DialogScaffold(DialogScaffold.Width.WIDE, risk).heading(headline);
-    if (choice != null) dialog.intro(choice).closeLabel("Cancel").cancelByDefault();
-    var disclosure = (Disclosure) ProblemDetails.disclosure("workspaceDetails", details);
-    disclosure.toggle().setActionCommand("status.details");
-    disclosure.setExpanded(choice == null);
-    dialog.body(disclosure);
-    if (action != null) {
-      var recover = dialog.primary(actionLabel);
-      recover.setActionCommand(actionId);
-      recover.addActionListener(event -> {
-        dialog.dismiss();
-        SwingUtilities.invokeLater(action);
-      });
-    }
-    return dialog;
+    problems.report(key, title, headline, failure, retry);
   }
 
   @Override
@@ -8096,7 +7387,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   static DialogScaffold forgetExtensionDialog(String name, String fingerprint, Runnable forget) {
-    return workspaceDetailsDialog(
+    return WorkspaceProblems.dialog(
         DialogScaffold.Risk.LOCAL_DESTRUCTIVE,
         "Forget the saved permission for " + name + "?",
         "Studio will ask before loading this file the next time you open a site that uses it. "

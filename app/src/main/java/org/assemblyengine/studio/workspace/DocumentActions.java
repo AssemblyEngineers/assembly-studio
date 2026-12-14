@@ -1,0 +1,365 @@
+package org.assemblyengine.studio.workspace;
+
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.ToIntFunction;
+import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.ui.StatusBar;
+
+/// Coordinates saves and reloads against the document for which a choice was made. A save can
+/// finish after a tab switch. A modal conflict prompt can also let another event change the text
+/// without switching tabs.
+final class DocumentActions implements AutoCloseable {
+  private final Path root;
+  private final EditorPanel editor;
+  private final DocumentDialogs dialogs;
+  private final WorkspaceProblems problems;
+  private final StatusBar status;
+  private final Consumer<String> run;
+  private final Runnable savedFilesChanged;
+  private boolean disposed;
+  private ToIntFunction<Path> reloadDecision = this::askReloadDecision;
+  private ToIntFunction<Path> conflictDecision;
+  private BiConsumer<EditorPanel.SaveOutcome, Boolean> saveFailureReporter = this::showSaveFailure;
+  private Consumer<EditorPanel.SaveOutcome> reloadFailureReporter = this::showReloadFailure;
+  private Consumer<Runnable> reloadSaveContinuation = Runnable::run;
+
+  DocumentActions(
+      Path root,
+      EditorPanel editor,
+      DocumentDialogs dialogs,
+      WorkspaceProblems problems,
+      StatusBar status,
+      Consumer<String> run,
+      Runnable savedFilesChanged) {
+    this.root = root;
+    this.editor = editor;
+    this.dialogs = dialogs;
+    this.problems = problems;
+    this.status = status;
+    this.run = run;
+    this.savedFilesChanged = savedFilesChanged;
+    conflictDecision = dialogs::askConflictDecision;
+  }
+
+  @Override
+  public void close() {
+    disposed = true;
+  }
+
+  void saveCurrent() {
+    editor.saveCurrent(outcome -> saved(outcome, () -> {}));
+  }
+
+  /// The banner's answer that drops the edits for the file's new text, without asking again: the
+  /// banner already said what changed.
+  void reloadFromDisk() {
+    if (disposed || editor.isBusy() || !editor.currentChangedOnDisk()) return;
+    status.clearProblem("file.reload");
+    reloadSelected(editor.currentFile(), editor.selectionGeneration(), true);
+  }
+
+  void keepMyVersion() {
+    if (disposed || editor.isBusy() || !editor.currentChangedOnDisk()) return;
+    var target = editor.currentFile();
+    editor.keepCurrentVersion();
+    status.message(
+        "Kept your version of " + target + ". Saving asks before replacing the file on disk.");
+  }
+
+  void reloadCurrent() {
+    if (disposed || editor.isBusy() || editor.currentFile() == null) return;
+    var target = editor.currentFile();
+    status.clearProblem("file.reload");
+    long generation = editor.selectionGeneration();
+    if (!editor.currentDirty()) {
+      reloadSelected(target, generation, false);
+      return;
+    }
+    var prompted = editor.currentText();
+    var choice = DocumentDialogs.Unsaved.from(reloadDecision.applyAsInt(target));
+    if (!reloadTargetCurrent(target, generation)
+        || !Objects.equals(prompted, editor.currentText())) {
+      showReloadConflict(target);
+      return;
+    }
+    if (choice == DocumentDialogs.Unsaved.SAVE) {
+      editor.saveCurrent(outcome ->
+          reloadSaveContinuation.accept(() -> {
+            if (!reloadTargetCurrent(target, generation)) {
+              showReloadConflict(target);
+              return;
+            }
+            saved(outcome, () -> reloadSelected(target, generation, false));
+          }));
+    } else if (choice == DocumentDialogs.Unsaved.DISCARD) {
+      reloadSelected(target, generation, true);
+    }
+  }
+
+  private int askReloadDecision(Path target) {
+    return dialogs.askUnsaved(
+        "Reload file", "Save changes before reloading " + target + "?", "Save");
+  }
+
+  void reloadTestHooks(ToIntFunction<Path> decision, Consumer<Runnable> afterSave) {
+    reloadDecision = decision;
+    reloadSaveContinuation = afterSave;
+  }
+
+  /// Asks what to do with a local file that changed on disk under unsaved edits, as Save does for a
+  /// design file: 0 overwrites, 1 reloads from disk and 2 keeps editing.
+  int decideConflict(Path path) {
+    return conflictDecision.applyAsInt(path);
+  }
+
+  void conflictTestHook(ToIntFunction<Path> decision) {
+    conflictDecision = decision;
+  }
+
+  private boolean reloadTargetCurrent(Path target, long generation) {
+    return !disposed
+        && target.equals(editor.currentFile())
+        && generation == editor.selectionGeneration();
+  }
+
+  private void reloadSelected(Path target, long generation, boolean discard) {
+    if (!reloadTargetCurrent(target, generation)) return;
+    if (!discard && editor.currentDirty()) {
+      status.problem(
+          "file.reload",
+          target + " changed while Studio was saving.",
+          "status.retry",
+          "Reload file…",
+          () -> retryFileAction("file.reload", target));
+      return;
+    }
+    Consumer<EditorPanel.SaveOutcome> completed =
+        outcome -> {
+          if (disposed) return;
+          if (outcome.error() != null) {
+            reloadFailureReporter.accept(outcome);
+          } else if (outcome.result() == StudioDocument.SaveResult.CONFLICT) {
+            showReloadConflict(target);
+          } else {
+            status.clearProblem("file.reload");
+            status.message("Reloaded " + outcome.path() + ".");
+          }
+        };
+    if (discard) editor.discardAndReloadCurrent(completed);
+    else editor.reloadCurrent(completed);
+  }
+
+  private void retryFileAction(String id, Path target) {
+    if (disposed) return;
+    if (editor.isBusy() || !editor.selectPath(target)) {
+      status.message(
+          editor.isBusy()
+              ? "Wait for the current file operation."
+              : target + " is no longer open.");
+      return;
+    }
+    run.accept(id);
+  }
+
+  private void showReloadConflict(Path target) {
+    String text = "Studio didn’t reload " + target + " because the file or active tab changed.";
+    status.problem(
+        "file.reload", text, "status.retry", "Retry", () -> retryFileAction("file.reload", target));
+  }
+
+  void closeTab() {
+    if (editor.closeCurrent() || editor.currentFile() == null || editor.isBusy()) return;
+    var target = editor.currentFile();
+    long generation = editor.selectionGeneration();
+    var prompted = editor.currentText();
+    var choice =
+        DocumentDialogs.Unsaved.from(
+            dialogs.askUnsaved("Close tab", "Save changes to " + target + "?", "Save"));
+    if (!reloadTargetCurrent(target, generation) || !Objects.equals(prompted, editor.currentText()))
+      return;
+    if (choice == DocumentDialogs.Unsaved.SAVE) {
+      editor.saveCurrent(outcome ->
+          saved(
+              outcome,
+              () -> {
+                if (editor.selectPath(target)) editor.closeCurrent();
+              }));
+    } else if (choice == DocumentDialogs.Unsaved.DISCARD) {
+      editor.discardCurrent();
+    }
+  }
+
+  void saveForAgent(Runnable ready, Consumer<String> refused) {
+    if (disposed || editor.isBusy() || editor.opening()) {
+      refused.accept("Studio is still updating your design files.");
+      return;
+    }
+    editor.saveAll(outcome -> {
+      if (disposed) return;
+      if (outcome.completion() == EditorPanel.SaveCompletion.NEWER_EDITS) {
+        refused.accept("Some design files changed while Studio was saving.");
+      } else if (outcome.error() != null) {
+        refused.accept("Studio couldn’t save " + outcome.path() + ". Your edits are still open.");
+      } else if (outcome.result() == StudioDocument.SaveResult.CONFLICT) {
+        refused.accept(outcome.path() + " changed outside Studio. Your edits are still open.");
+      } else ready.run();
+    });
+  }
+
+  void saveAll(Runnable afterSave) {
+    saveAll(afterSave, () -> {});
+  }
+
+  void saveAll(Runnable afterSave, Runnable cancelled) {
+    var request = new SaveRequest(afterSave, cancelled, Scope.ALL);
+    editor.saveAll(outcome -> completeSave(outcome, request));
+  }
+
+  private void saved(EditorPanel.SaveOutcome outcome, Runnable afterSave) {
+    completeSave(outcome, new SaveRequest(afterSave, () -> {}, Scope.ONE));
+  }
+
+  private enum Scope {
+    ONE,
+    ALL,
+    SINGLE_CONFLICT_IN_BATCH
+  }
+
+  private record SaveRequest(Runnable accepted, Runnable cancelled, Scope scope) {
+    boolean batch() {
+      return scope != Scope.ONE;
+    }
+
+    SaveRequest resolvingConflict() {
+      return scope == Scope.ALL
+          ? new SaveRequest(accepted, cancelled, Scope.SINGLE_CONFLICT_IN_BATCH)
+          : this;
+    }
+
+    void cancel() {
+      cancelled.run();
+    }
+  }
+
+  private void completeSave(EditorPanel.SaveOutcome outcome, SaveRequest request) {
+    if (disposed) {
+      request.cancel();
+    } else if (outcome.completion() == EditorPanel.SaveCompletion.NEWER_EDITS) {
+      newerEditsBeforeSave(outcome.path(), request.batch());
+      request.cancel();
+    } else if (outcome.error() != null) {
+      saveFailureReporter.accept(outcome, request.batch());
+      request.cancel();
+    } else if (outcome.result() == StudioDocument.SaveResult.CONFLICT) {
+      resolveConflict(outcome, request);
+    } else {
+      status.clearProblem("file.save");
+      // The save might have been a no-op. Ask an open review to compare the inputs it froze.
+      savedFilesChanged.run();
+      resume(request);
+    }
+  }
+
+  private void resume(SaveRequest request) {
+    if (request.scope() == Scope.SINGLE_CONFLICT_IN_BATCH)
+      saveAll(request.accepted(), request.cancelled());
+    else request.accepted().run();
+  }
+
+  private void resolveConflict(EditorPanel.SaveOutcome outcome, SaveRequest request) {
+    var file = outcome.path();
+    if (!editor.selectPath(file)) {
+      request.cancel();
+      return;
+    }
+    long generation = editor.selectionGeneration();
+    if (!Objects.equals(outcome.snapshot(), editor.currentText())) {
+      newerEditsBeforeSave(file, false);
+      request.cancel();
+      return;
+    }
+    var choice = DocumentDialogs.Conflict.from(decideConflict(file));
+    if (!reloadTargetCurrent(file, generation)
+        || !Objects.equals(outcome.snapshot(), editor.currentText())) {
+      request.cancel();
+      return;
+    }
+    // The first conflict stops the batch. Resume from the remaining dirty files, even
+    // when a second conflict occurs during the overwrite.
+    var remaining = request.resolvingConflict();
+    switch (choice) {
+      case OVERWRITE -> editor.overwriteCurrent(retry -> completeSave(retry, remaining));
+      case RELOAD ->
+          editor.discardAndReloadCurrent(retry -> finishConflictReload(retry, remaining));
+      case CANCEL -> request.cancel();
+    }
+  }
+
+  private void finishConflictReload(EditorPanel.SaveOutcome retry, SaveRequest request) {
+    if (disposed) {
+      request.cancel();
+    } else if (retry.error() != null) {
+      reloadFailureReporter.accept(retry);
+      request.cancel();
+    } else if (retry.result() == StudioDocument.SaveResult.CONFLICT) {
+      showReloadConflict(retry.path());
+      request.cancel();
+    } else {
+      resume(request);
+      if (!disposed) status.message("Reloaded " + retry.path() + ".");
+    }
+  }
+
+  void newerEditsBeforeSave(Path file, boolean batch) {
+    if (batch) {
+      status.problem(
+          "file.save",
+          "Some design files changed while Studio was saving.",
+          "file.save-all",
+          "Save all",
+          () -> run.accept("file.save-all"));
+    } else {
+      status.problem(
+          "file.save",
+          file + " changed while Studio was saving.",
+          "status.retry",
+          "Save",
+          () -> retryFileAction("file.save", file));
+    }
+  }
+
+  private void showSaveFailure(EditorPanel.SaveOutcome outcome, boolean batch) {
+    problems.details(
+        batch ? "Save all" : "Save file",
+        DocumentDialogs.saveFailureText(
+            root, outcome.path(), batch ? editor.dirtyFiles() : List.of()),
+        WorkspaceProblems.failureText(outcome.error()),
+        batch ? "file.save-all" : "file.save",
+        batch ? "Save all" : "Save",
+        batch
+            ? () -> run.accept("file.save-all")
+            : () -> retryFileAction("file.save", outcome.path()));
+  }
+
+  private void showReloadFailure(EditorPanel.SaveOutcome outcome) {
+    problems.details(
+        "Reload file",
+        "Studio couldn’t reload " + outcome.path() + ". Your edits are still open.",
+        WorkspaceProblems.failureText(outcome.error()),
+        "status.retry",
+        "Retry",
+        () -> retryFileAction("file.reload", outcome.path()));
+  }
+
+  void saveFailureReporterForTest(Consumer<EditorPanel.SaveOutcome> reporter) {
+    saveFailureReporter = (outcome, batch) -> reporter.accept(outcome);
+  }
+
+  void reloadFailureReporterForTest(Consumer<EditorPanel.SaveOutcome> reporter) {
+    reloadFailureReporter = reporter;
+  }
+}

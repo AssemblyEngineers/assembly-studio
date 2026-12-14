@@ -40,6 +40,30 @@ class WorkspaceQuitTest {
   @TempDir Path directory;
 
   @Test
+  void discardAppliesOnlyToTheRevisionNamedByThePrompt() throws Exception {
+    Files.writeString(directory.resolve("site.ae"), "original");
+    var view = workspace();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var document = area(view.editorPanel());
+        document.setText("prompted edits");
+        view.closeDecisionForTest(() -> {
+          // A modal prompt runs a nested event loop, so other callbacks can still edit.
+          document.setText("newer edits");
+          return 1;
+        });
+        var cancelled = new AtomicInteger();
+        view.requestClose(() -> fail("discarded a later revision"), cancelled::incrementAndGet);
+        assertEquals(1, cancelled.get());
+        assertEquals("newer edits", document.getText());
+        assertTrue(view.editorPanel().dirty());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
   void cancellationPreservesBothDirtyWorkspacesAndLateEditsCancelCommit() throws Exception {
     Files.writeString(directory.resolve("site.ae"), "original");
     var first = workspace();

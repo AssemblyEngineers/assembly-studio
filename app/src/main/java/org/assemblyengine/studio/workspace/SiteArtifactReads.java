@@ -1,0 +1,172 @@
+package org.assemblyengine.studio.workspace;
+
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
+import org.assemblyengine.studio.artifacts.PlanInspection;
+import org.assemblyengine.studio.artifacts.ReceiptInspection;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.settings.SiteState;
+
+/// Disk reads for one site. The saved artifact list and its detail pane can refresh independently.
+/// Selecting a receipt supersedes a plan read, and vice versa.
+final class SiteArtifactReads implements AutoCloseable {
+  record Catalog(
+      long generation,
+      String usedSnapshot,
+      SiteArtifacts.Snapshot artifacts,
+      Map<String, ArtifactDate> dates,
+      CommandFlow.Facts facts,
+      DemoSite.Listing designs,
+      List<String> components,
+      Optional<SnapshotExtent.SiteBounds> bounds,
+      Map<String, SiteState.Dated> remember,
+      Map<String, SiteArtifacts.SnapshotFacts> ticks) {}
+
+  record PlanDisplay(
+      PlanInspection.Result plan, Instant modified, InspectionRecordInspection.Result record) {}
+
+  private final DemoSite site;
+  private final LocalCommandRuns local;
+  private final MutationRuns mutations;
+  private final LatestRead catalog = new LatestRead();
+  private final LatestRead details = new LatestRead();
+  private long generation;
+  private boolean readingPlan;
+
+  SiteArtifactReads(DemoSite site, LocalCommandRuns local, MutationRuns mutations) {
+    this.site = site;
+    this.local = local;
+    this.mutations = mutations;
+  }
+
+  long generation() {
+    return generation;
+  }
+
+  boolean scanning() {
+    return catalog.pending();
+  }
+
+  boolean readingPlan() {
+    return details.pending() && readingPlan;
+  }
+
+  /// Capture the server, dates and selectors together on the event thread. Even the applied status
+  /// of an otherwise identical plan depends on the selected server.
+  void refresh(
+      SiteState.Planned confirmed,
+      SiteState state,
+      String usedSnapshot,
+      Supplier<DemoSite.Listing> discovery,
+      Consumer<Catalog> publish,
+      Consumer<Throwable> failed) {
+    long request = ++generation;
+    catalog.start(() -> read(request, confirmed, state, usedSnapshot, discovery), publish, failed);
+  }
+
+  private Catalog read(
+      long request,
+      SiteState.Planned confirmed,
+      SiteState state,
+      String usedSnapshot,
+      Supplier<DemoSite.Listing> discovery)
+      throws Exception {
+    var root = site.root();
+    if (site.isDemo()) {
+      return new Catalog(
+          request,
+          usedSnapshot,
+          SiteArtifacts.read(root),
+          Map.of(),
+          CommandFlow.Facts.EMPTY,
+          DemoSite.Listing.none(),
+          List.of(),
+          SnapshotExtent.readSiteBounds(root),
+          Map.of(),
+          Map.of());
+    }
+    var designs = discovery.get();
+    var artifacts = SiteArtifacts.read(root, state.server());
+    var dates =
+        ArtifactDate.recorded(
+            root, confirmed, local, mutations, artifacts.receipts(), state.dates());
+    var facts = CommandFlowFacts.read(root, designs.files(), artifacts, confirmed);
+    // Establishing receipt identity requires reading the request file, even to save a date.
+    return new Catalog(
+        request,
+        usedSnapshot,
+        artifacts,
+        dates,
+        facts,
+        designs,
+        SiteComponents.read(root),
+        SnapshotExtent.readSiteBounds(root),
+        ArtifactDate.remember(root, dates, artifacts.receipts(), state.dates()),
+        snapshotTicks(root, artifacts, confirmed, facts.snapshots(), usedSnapshot));
+  }
+
+  void plan(String id, Consumer<PlanDisplay> publish, Consumer<Throwable> failed) {
+    readingPlan = true;
+    details.start(
+        () -> {
+          var modified = SiteArtifacts.planModified(site.root(), id);
+          var plan = PlanInspection.inspect(site.root(), id);
+          var snapshot = plan.manifest() == null ? null : plan.manifest().provenance().snapshot();
+          var record = InspectionRecordInspection.inspect(site.root(), id, snapshot);
+          return new PlanDisplay(plan, modified, record);
+        },
+        publish,
+        failed);
+  }
+
+  void receipt(String id, Consumer<ReceiptInspection.Result> publish, Consumer<Throwable> failed) {
+    readingPlan = false;
+    details.start(() -> ReceiptInspection.inspect(site.root(), id), publish, failed);
+  }
+
+  void clearDetails() {
+    details.cancel();
+  }
+
+  @Override
+  public void close() {
+    catalog.close();
+    details.close();
+  }
+
+  /// The tick of each world snapshot a plan was made from, and of each the site could use, read off
+  /// the event thread. The site's own snapshot is among those it could use, so the Inspector can
+  /// tell when a run wrote to the world after it was fetched. A tile of a whole-site fetch is the
+  /// same fetch as its manifest, so only the manifest is read.
+  ///
+  /// @param used the digest of the snapshot the site uses, read even when it is such a tile, or
+  ///   null when Studio does not know it
+  static Map<String, SiteArtifacts.SnapshotFacts> snapshotTicks(
+      Path root,
+      SiteArtifacts.Snapshot artifacts,
+      SiteState.Planned confirmed,
+      List<StoredInputs.Stored> stored,
+      String used) {
+    var digests = new java.util.LinkedHashSet<String>();
+    for (var plan : artifacts.plans())
+      digests.add(CommandFlowFacts.lastMadeFrom(plan, confirmed).snapshot());
+    for (var file : stored) if (!file.partOfFetch()) digests.add(file.digest());
+    digests.add(used);
+    var ticks = new HashMap<String, SiteArtifacts.SnapshotFacts>();
+    for (var digest : digests) {
+      if (digest == null) continue;
+      var tick = SiteArtifacts.snapshotFacts(root, digest);
+      if (tick != null) ticks.put(digest, tick);
+    }
+    return Map.copyOf(ticks);
+  }
+}
