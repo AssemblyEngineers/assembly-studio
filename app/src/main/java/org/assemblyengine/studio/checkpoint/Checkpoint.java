@@ -68,10 +68,10 @@ public record Checkpoint(
   /// @throws IOException if the copy cannot be read
   /// @throws IllegalArgumentException if this checkpoint holds no such file
   public String text(String path) throws IOException {
-    return StandardCharsets.UTF_8
-        .newDecoder()
-        .decode(java.nio.ByteBuffer.wrap(observeStored(path).readBytes(Integer.MAX_VALUE)))
-        .toString();
+    var bytes = observeStored(path).readBytes(Integer.MAX_VALUE);
+    if (!SiteFiles.digest(new java.io.ByteArrayInputStream(bytes)).equals(digests.get(path)))
+      throw new IOException("The checkpoint copy of " + path + " changed.");
+    return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString();
   }
 
   SitePath.Observation observeStored(String path) throws IOException {

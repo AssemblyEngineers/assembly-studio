@@ -87,6 +87,51 @@ class EditorSharedHistoryTest {
     }
   }
 
+  @Test
+  void aLaterExternalSaveIsNotTheExtensionsSavedVersion() throws Exception {
+    root = root.toRealPath();
+    Files.writeString(root.resolve("site.ae"), "site sample {}\n");
+    Files.writeString(root.resolve(FIRST), BEFORE);
+    var operations = new SessionOperations();
+    var panel =
+        edt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return new EditorPanel(
+              DemoSite.openLocal(root), ignored -> {}, ignored -> null, operations, server());
+        });
+    try {
+      var first = open(panel, FIRST);
+      idle(operations);
+      String external = "# saved outside Studio after the draft\n";
+      var edit = new WorkspaceEdit(List.of(replace(FIRST, 1L)));
+      var outcome = new CompletableFuture<org.assemblyengine.studio.documents.ReviewDraft>();
+      SwingUtilities.invokeAndWait(() -> {
+        panel.onSiteWritten(() -> {
+          try {
+            Files.writeString(root.resolve(FIRST), external);
+            first.area().append(TYPED);
+          } catch (java.io.IOException failure) {
+            throw new java.io.UncheckedIOException(failure);
+          }
+        });
+        panel.saveReviewDraft(edit, () -> true, outcome::complete);
+      });
+      var draft = outcome.get(5, TimeUnit.SECONDS);
+      assertTrue(draft.refusal().isEmpty(), draft::toString);
+      assertEquals(BEFORE + TYPED, edt(panel::currentText));
+      assertEquals(AFTER, edt(() -> panel.current().buffer.savedText()));
+      assertEquals(external, edt(() -> panel.current().buffer.diskChange()));
+      var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+      SwingUtilities.invokeAndWait(() -> panel.saveCurrent(saved::complete));
+      assertEquals(
+          org.assemblyengine.studio.documents.StudioDocument.SaveResult.CONFLICT,
+          saved.get(5, TimeUnit.SECONDS).result());
+      assertEquals(external, Files.readString(root.resolve(FIRST)));
+    } finally {
+      SwingUtilities.invokeAndWait(panel::dispose);
+    }
+  }
+
   private static LanguageServer server() {
     var versions = Map.of(FIRST.toString(), 1, SECOND.toString(), 1);
     var fallback = new UnavailableLanguageServer();

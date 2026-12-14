@@ -18,15 +18,16 @@ import org.assemblyengine.studio.serve.WorkspaceEdit.LocalFile;
 
 /// The files a local proposal left on disk. A refusal with outstanding changes requires Review: a
 /// later writer may have prevented the transaction from safely rolling back one of its steps.
-public record ReviewDraft(List<Path> written, List<Path> deleted, Optional<Refused> refusal) {
+public record ReviewDraft(
+    Map<Path, String> written, List<Path> deleted, Optional<Refused> refusal) {
   public ReviewDraft {
-    written = List.copyOf(written);
+    written = Map.copyOf(written);
     deleted = List.copyOf(deleted);
     Objects.requireNonNull(refusal);
   }
 
   public static ReviewDraft refused(Refused refusal) {
-    return new ReviewDraft(List.of(), List.of(), Optional.of(refusal));
+    return new ReviewDraft(Map.of(), List.of(), Optional.of(refusal));
   }
 
   public boolean changed() {
@@ -50,10 +51,13 @@ public record ReviewDraft(List<Path> written, List<Path> deleted, Optional<Refus
     }
     if (steps.isEmpty()) return refused(new Refused("The proposal has no changes."));
     var failure = EditTransaction.run(steps, true);
-    var written = new ArrayList<Path>();
+    var written = new java.util.LinkedHashMap<Path, String>();
     var deleted = new ArrayList<Path>();
-    for (var step : steps)
-      if (step.applied) (step.change.text() == null ? deleted : written).add(step.path);
+    for (var step : steps) {
+      if (!step.applied) continue;
+      if (step.change.text() == null) deleted.add(step.path);
+      else written.put(step.path, step.change.text());
+    }
     return new ReviewDraft(written, deleted, failure);
   }
 

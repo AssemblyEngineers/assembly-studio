@@ -1247,8 +1247,7 @@ final class EditorPanel extends ToolWindow {
             return;
           }
           syncAfterRestore(
-              draft.written(),
-              draft.deleted(),
+              RestoredFiles.from(draft),
               revisions,
               true,
               failures -> {
@@ -2235,18 +2234,12 @@ final class EditorPanel extends ToolWindow {
     stateChanged.run();
   }
 
-  /// Reconcile the affected tabs after recovering a site, before editing begins. Subsequent
-  /// asynchronous restores carry the approved revisions from the confirmation instead.
-  void syncAfterRestore(
-      java.util.Collection<Path> written,
-      java.util.Collection<Path> deleted,
-      Consumer<List<String>> done) {
-    syncAfterRestore(written, deleted, TabRevisions.capture(orderedTabs), false, done);
+  void syncAfterStartup(RestoredFiles files, Consumer<List<String>> done) {
+    syncAfterRestore(files, TabRevisions.untouched(orderedTabs), false, done);
   }
 
   void syncAfterRestore(
-      java.util.Collection<Path> written,
-      java.util.Collection<Path> deleted,
+      RestoredFiles files,
       TabRevisions approved,
       boolean keepHistory,
       Consumer<List<String>> done) {
@@ -2254,16 +2247,16 @@ final class EditorPanel extends ToolWindow {
       done.accept(List.of());
       return;
     }
-    if (!written.isEmpty() || !deleted.isEmpty()) siteWritten.run();
+    if (files.changed()) siteWritten.run();
     for (var tab : List.copyOf(openTabs)) {
-      if (!deleted.contains(tab.editor.file())) continue;
+      if (!files.deleted().contains(tab.editor.file())) continue;
       if (approved.includes(tab)) removeTab(tab);
       else {
         tab.buffer.removedDuringEdit();
         refreshTab(tab);
       }
     }
-    fileOperations.reloadRestored(written, approved, keepHistory, done);
+    fileOperations.reloadRestored(files, approved, keepHistory, done);
   }
 
   void showRestored(Tab tab, boolean keepHistory) {
@@ -2296,10 +2289,11 @@ final class EditorPanel extends ToolWindow {
         return;
       }
     }
+    var approved = TabRevisions.capture(orderedTabs);
     busy = true;
     formatEditing(false);
     fileQueue.submit(deliver -> {
-      org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration restored = null;
+      CheckpointStore.Restoration restored = null;
       String failure = null;
       try {
         restored = proposal.replayAcceptance(decision, redo, discard);
@@ -2319,12 +2313,12 @@ final class EditorPanel extends ToolWindow {
               done.accept(problem);
               return;
             }
-            var deleted = result.deleted().stream().map(Path::of).toList();
-            deleted.forEach(file -> designHistory.replayedRevision(file, null));
+            var source = redo ? decision.files().after() : decision.files().before();
+            var files = RestoredFiles.from(new CheckpointStore.AppliedRestore(source, result));
+            files.deleted().forEach(file -> designHistory.replayedRevision(file, null));
             syncAfterRestore(
-                result.written().stream().map(Path::of).toList(),
-                deleted,
-                TabRevisions.capture(orderedTabs),
+                files,
+                approved,
                 true,
                 failures -> {
                   finishCheckpointReplay();
@@ -2573,31 +2567,6 @@ final class EditorPanel extends ToolWindow {
   /// the file, and a later change on disk shows the banner again.
   void keepCurrentVersion() {
     fileOperations.keepVersion(current());
-  }
-
-  private JComponent diskBanner(Tab tab) {
-    var reload = diskBannerAction(RELOAD_FROM_DISK);
-    var keep = diskBannerAction(KEEP_MY_VERSION);
-    var banner =
-        new Banner(
-            Banner.Kind.WARN,
-            fileName(tab.editor.file()) + " changed on disk.",
-            "Your edits are still open.",
-            null,
-            null,
-            reload,
-            keep);
-    banner.setName("editorDiskChanged");
-    return banner;
-  }
-
-  private javax.swing.JButton diskBannerAction(String id) {
-    var button = Buttons.secondary(Actions.get(id).name(), Buttons.Height.COMPACT);
-    button.putClientProperty("studio.actionId", id);
-    button.addActionListener(event -> {
-      if (actionContext != null) MenuBars.dispatch(actionContext, id);
-    });
-    return button;
   }
 
   static final String RELOAD_FROM_DISK = "file.reload-from-disk";
@@ -3392,16 +3361,14 @@ final class EditorPanel extends ToolWindow {
     String text = tab.buffer.text();
     boolean dirty = tab.buffer.dirty();
     editing.updateRecovery(tab.editor.file(), text, dirty);
-    // Edits at risk come before the engine's state, which the status bar also shows.
-    var banner =
-        tab.buffer.diskChange() != null
-            ? diskBanner(tab)
-            : tab.editor.isDesignFile() ? bannerFor.apply(tab.editor.file()) : null;
-    var mounted = tab.bannerSlot.getComponentCount() == 0 ? null : tab.bannerSlot.getComponent(0);
-    if (banner != mounted) {
-      tab.bannerSlot.removeAll();
-      if (banner != null) tab.bannerSlot.add(banner, BorderLayout.CENTER);
-    }
+    tab.bannerSlot.refresh(
+        tab.buffer,
+        fileName(tab.editor.file()),
+        () -> tab.editor.isDesignFile() ? bannerFor.apply(tab.editor.file()) : null,
+        id -> {
+          if (!disposed && current() == tab && actionContext != null)
+            MenuBars.dispatch(actionContext, id);
+        });
     tab.title.mark(
         dirty,
         tab.editor.isDesignFile()
@@ -3471,7 +3438,7 @@ final class EditorPanel extends ToolWindow {
     final SourceChangeMarks changes;
     final EditorBuffer buffer;
     final JLabel crumb = Ui.small("", "text-secondary");
-    final JPanel bannerSlot = new StudioPanel(new BorderLayout());
+    final TabBanners bannerSlot = new TabBanners();
     private final TabTitle title;
 
     void saving(boolean saving) {
@@ -3490,7 +3457,6 @@ final class EditorPanel extends ToolWindow {
       crumbRow.setPreferredSize(new Dimension(10, CRUMB_HEIGHT));
       crumbRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, CRUMB_HEIGHT));
       crumbRow.add(PaneContent.bar(crumb), BorderLayout.CENTER);
-      bannerSlot.setOpaque(false);
 
       changes = new SourceChangeMarks(editor.component(), revealChange, softWrap);
       ((TabLayout) getLayout()).setComponents(crumbRow, bannerSlot, changes);

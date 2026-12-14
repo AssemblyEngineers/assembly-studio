@@ -468,13 +468,18 @@ class FrozenReviewSiteChangeTest {
         // A restore that wrote nothing has nothing to say.
         view[0]
             .editorPanel()
-            .syncAfterRestore(java.util.List.of(), java.util.List.of(), failures -> {});
+            .syncAfterStartup(
+                new RestoredFiles(java.util.Map.of(), java.util.Set.of()), failures -> {});
         assertTrue(reviewing(panel));
         // A checkpoint put site.ae back: the editor is told which files, and says so.
         view[0]
             .editorPanel()
-            .syncAfterRestore(
-                java.util.List.of(Path.of("site.ae")), java.util.List.of(), failures -> {});
+            .syncAfterStartup(
+                new RestoredFiles(
+                    java.util.Map.of(
+                        Path.of("site.ae"), () -> Files.readString(site.resolve("site.ae"))),
+                    java.util.Set.of()),
+                failures -> {});
         assertTrue(ended(panel), "a restore ends the review as it is synced");
       });
       WorkspaceTestSupport.awaitLoaded(view[0]);

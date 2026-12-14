@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -310,7 +309,13 @@ final class EditorFileOperations {
           if (editor.formatDisposed()) return;
           for (var read : staged) {
             var snapshot = read.original();
-            if (snapshot.tab().buffer.document() == changed.get(snapshot)) formatAdopt(read);
+            var tab = snapshot.tab();
+            var document = changed.get(snapshot);
+            if (!stillOpen(tab, document) || read.error() != null) continue;
+            var reviewed = byPath.get(tab.editor.file());
+            // A later save is a separate observation, never part of the reviewed agent turn.
+            if (read.staged().text().equals(reviewed.after())) formatAdopt(read);
+            else if (!document.holds(read.staged())) showDiskChange(tab, read.staged().text());
           }
           done.run();
         });
@@ -324,26 +329,48 @@ final class EditorFileOperations {
   }
 
   void reloadRestored(
-      Collection<Path> written,
+      RestoredFiles files,
       TabRevisions approved,
       boolean keepHistory,
       Consumer<List<String>> done) {
-    var documents =
-        editor.openTabs().stream()
-            .filter(tab -> written.contains(tab.editor.file()))
-            .map(OpenDocument::capture)
-            .toList();
-    if (documents.isEmpty()) {
+    var targets = new ArrayList<RestoredDocument>();
+    for (var tab : editor.openTabs()) {
+      var source = files.written().get(tab.editor.file());
+      if (source != null) targets.add(new RestoredDocument(OpenDocument.capture(tab), source));
+    }
+    if (targets.isEmpty()) {
       done.accept(List.of());
       return;
     }
     queue.submit(
-        () -> documents.stream().map(OpenDocument::read).toList(),
+        () -> targets.stream().map(RestoredDocument::read).toList(),
         reads -> finishRestored(reads, approved, keepHistory, done));
   }
 
+  private record RestoredDocument(OpenDocument target, RestoredFiles.Source source) {
+    RestoredRead read() {
+      try {
+        var written = source.text();
+        var disk = target.read();
+        if (disk.failure() != null) return new RestoredRead(target, null, null, disk.failure());
+        if (written.equals(disk.staged().text()))
+          return new RestoredRead(target, disk.staged(), null, null);
+        return new RestoredRead(
+            target, target.document().writtenSnapshot(written), disk.staged().text(), null);
+      } catch (IOException | RuntimeException failure) {
+        return new RestoredRead(target, null, null, failure);
+      }
+    }
+  }
+
+  private record RestoredRead(
+      OpenDocument target,
+      StudioDocument.ReloadSnapshot written,
+      String later,
+      Exception failure) {}
+
   private void finishRestored(
-      List<DiskRead> reads,
+      List<RestoredRead> reads,
       TabRevisions approved,
       boolean keepHistory,
       Consumer<List<String>> done) {
@@ -352,18 +379,17 @@ final class EditorFileOperations {
     for (var read : reads) {
       var target = read.target();
       var tab = target.tab();
+      if (!stillOpen(tab, target.document())) continue;
       if (read.failure() != null) {
         failures.add(tab.editor.file() + ": " + read.failure().getMessage());
-      } else if (stillOpen(tab, target.document())) {
-        if (approved.includes(tab)) {
-          tab.buffer.publishCheckpoint(read.staged());
-          editor.showRestored(tab, keepHistory);
-        } else {
-          // Advance the saved version without replacing newer typing or its Undo history.
-          tab.buffer.publishReload(read.staged());
-          editor.refreshTab(tab);
-        }
+        continue;
       }
+      // Advance the saved version without replacing newer typing or its Undo history.
+      boolean replace = approved.includes(tab);
+      tab.buffer.publishReload(read.written());
+      if (replace) editor.showRestored(tab, keepHistory);
+      else editor.refreshTab(tab);
+      if (read.later() != null) showDiskChange(tab, read.later());
     }
     editor.notifyStateChanged();
     done.accept(List.copyOf(failures));

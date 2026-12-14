@@ -51,7 +51,7 @@ class ReviewDraftTest {
             });
 
     assertTrue(result.refusal().orElseThrow().message().contains("first.ae"));
-    assertEquals(List.of(Path.of("first.ae")), result.written());
+    assertEquals(java.util.Map.of(Path.of("first.ae"), "proposal"), result.written());
     assertEquals("other writer", Files.readString(first));
     assertFalse(Files.exists(second.getParent()));
     assertEquals("changed during the proposal", Files.readString(third));
@@ -100,7 +100,7 @@ class ReviewDraftTest {
     version.set(1);
     var saved = applier.saveDraft(edit, () -> true);
     assertTrue(saved.refusal().isEmpty());
-    assertEquals(List.of(Path.of("first.ae")), saved.written());
+    assertEquals(java.util.Map.of(Path.of("first.ae"), "after"), saved.written());
     assertEquals("after", Files.readString(first));
   }
 

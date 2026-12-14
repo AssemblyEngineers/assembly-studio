@@ -417,7 +417,7 @@ public final class SiteFiles {
     return file;
   }
 
-  private static String digest(InputStream in) throws IOException {
+  static String digest(InputStream in) throws IOException {
     try {
       var sha = MessageDigest.getInstance("SHA-256");
       var buffer = new byte[64 * 1024];

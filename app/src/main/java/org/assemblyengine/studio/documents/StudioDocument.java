@@ -243,6 +243,11 @@ public final class StudioDocument {
     return new ReloadSnapshot(this, bytes, decode(bytes));
   }
 
+  /// The exact UTF-8 text the completed edit wrote, independent of any later disk observation.
+  public ReloadSnapshot writtenSnapshot(String written) {
+    return new ReloadSnapshot(this, written.getBytes(StandardCharsets.UTF_8), written);
+  }
+
   /// Captures state while this document's serial owner is idle.
   public AdoptionBaseline adoptionBaseline() {
     return new AdoptionBaseline(this);

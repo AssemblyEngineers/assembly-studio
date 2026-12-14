@@ -260,7 +260,7 @@ public final class Proposal {
 
   /// What the restore a crash cut short did when this proposal was opened, or empty when there was
   /// none. It is the reject that never reported back.
-  public Optional<Restoration> recovered() {
+  public Optional<CheckpointStore.AppliedRestore> recovered() {
     return store.recovered();
   }
 

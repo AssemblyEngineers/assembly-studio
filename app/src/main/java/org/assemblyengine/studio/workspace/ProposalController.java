@@ -464,7 +464,8 @@ final class ProposalController implements AutoCloseable {
 
   /// A restore the last run of Studio did not finish was finished now. Saying so once, here, is the
   /// only time the person hears of it.
-  private void recovered(Restoration done, DemoSite.Listing files) {
+  private void recovered(CheckpointStore.AppliedRestore restore, DemoSite.Listing files) {
+    var done = restore.plan();
     var text =
         "Studio finished a restore that was cut short. It wrote "
             + count(done.written().size(), "file")
@@ -473,7 +474,14 @@ final class ProposalController implements AutoCloseable {
             + " to put the proposal's checkpoint back. The proposal is closed.";
     status.message("Finished a restore that was cut short.");
     links.sitePublished(files);
-    editor.syncAfterRestore(paths(done.written()), paths(done.deleted()), failures -> {});
+    editor.syncAfterStartup(
+        RestoredFiles.from(restore),
+        failures -> {
+          if (!failures.isEmpty())
+            status.message(
+                "The files were restored, but Studio couldn’t reload "
+                    + String.join(", ", failures));
+        });
     notice.accept(text);
   }
 
@@ -2003,10 +2011,8 @@ final class ProposalController implements AutoCloseable {
     background(
         operation,
         result -> {
-          var done = result.restoration();
           editor.syncAfterRestore(
-              paths(done.written()),
-              paths(done.deleted()),
+              RestoredFiles.from(result.applied()),
               approval.revisions(),
               false,
               failures -> {
@@ -2825,10 +2831,6 @@ final class ProposalController implements AutoCloseable {
   }
 
   // ---- helpers and test hooks ----
-
-  private static List<Path> paths(List<String> names) {
-    return names.stream().map(Path::of).toList();
-  }
 
   private static String count(int number, String noun) {
     return number + " " + noun + (number == 1 ? "" : "s");

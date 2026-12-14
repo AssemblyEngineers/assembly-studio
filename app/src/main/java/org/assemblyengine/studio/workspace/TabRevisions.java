@@ -15,6 +15,15 @@ final class TabRevisions {
     this.revisions = Map.copyOf(revisions);
   }
 
+  /// Startup recovery may finish after the first tabs have opened. No one has agreed to discard any
+  /// typing, including edits the builder undid and could still redo.
+  static TabRevisions untouched(List<Tab> tabs) {
+    return capture(
+        tabs.stream()
+            .filter(tab -> tab.buffer.editRevision() == 0 && !tab.buffer.dirty())
+            .toList());
+  }
+
   static TabRevisions capture(List<Tab> tabs) {
     var revisions = new HashMap<Tab, Revision>();
     for (var tab : tabs) {

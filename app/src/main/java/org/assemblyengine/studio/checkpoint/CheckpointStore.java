@@ -119,7 +119,7 @@ public final class CheckpointStore {
   private Checkpoint retainedPrevious;
   private boolean tentative;
   private long next = 1;
-  private Optional<Restoration> recovered = Optional.empty();
+  private Optional<AppliedRestore> recovered = Optional.empty();
   private final java.util.Map<Long, Integer> historyPins = new java.util.HashMap<>();
   private boolean recoveredHistory;
   private boolean staleRestore;
@@ -164,7 +164,7 @@ public final class CheckpointStore {
 
   /// What the restore a crash cut short did when this store was opened, or empty when there was
   /// none.
-  public Optional<Restoration> recovered() {
+  public Optional<AppliedRestore> recovered() {
     return recovered;
   }
 
@@ -354,9 +354,16 @@ public final class CheckpointStore {
     return read(id, folder.resolve("saved-checkpoints").resolve(Long.toString(id)));
   }
 
+  /// The source that supplied the restored bytes. The site itself may already have changed again.
+  public record AppliedRestore(Checkpoint source, Restoration plan) {}
+
   /// Pins a proposed restore to a checkpoint and the exact site bytes it would replace. The same
   /// file names with different contents require a new decision.
-  public record Recovery(long id, Restoration plan, Map<String, String> found) {
+  public record Recovery(Checkpoint source, Restoration plan, Map<String, String> found) {
+    public long id() {
+      return source.id();
+    }
+
     public Recovery {
       found = Map.copyOf(found);
     }
@@ -365,7 +372,7 @@ public final class CheckpointStore {
   /// Captures a reject for confirmation. Only the current checkpoint can be rejected.
   public synchronized Recovery pendingRestore() throws IOException {
     var pending = plan();
-    return new Recovery(current.id(), pending, found(pending));
+    return new Recovery(current, pending, found(pending));
   }
 
   /// Keep the proposed bytes before restoring. Copying may take time, so verify the reviewed inputs
@@ -388,8 +395,9 @@ public final class CheckpointStore {
 
   /// What recovering saved copy `id` would write and delete now, without changing anything.
   public synchronized Recovery pendingRecovery(long id) throws IOException {
-    var plan = plan(readSaved(id));
-    return new Recovery(id, plan, found(plan));
+    var source = readSaved(id);
+    var plan = plan(source);
+    return new Recovery(source, plan, found(plan));
   }
 
   private Map<String, String> found(Restoration plan) throws IOException {
@@ -420,7 +428,9 @@ public final class CheckpointStore {
     if (current == null) throw new IllegalStateException("There is no checkpoint to recover to.");
     var from = readSaved(expected.id());
     var plan = plan(from);
-    if (!plan.equals(expected.plan()) || !found(plan).equals(expected.found()))
+    if (!from.equals(expected.source())
+        || !plan.equals(expected.plan())
+        || !found(plan).equals(expected.found()))
       throw new IOException("The files changed since you looked. Review the recovery again.");
     check(from, plan);
     var backup = snapshot(Optional.empty());
@@ -992,7 +1002,7 @@ public final class CheckpointStore {
       Files.deleteIfExists(record);
       recoveredHistory = true;
     }
-    recovered = Optional.of(plan);
+    recovered = Optional.of(new AppliedRestore(from, plan));
   }
 
   private static List<String> strings(Object json) {

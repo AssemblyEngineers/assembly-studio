@@ -721,6 +721,16 @@ class ProposalWorkspaceTest {
   @ParameterizedTest
   @ValueSource(strings = {"proposal.reject", "proposal.reject-file", "checkpoint.recover"})
   void typingAfterConfirmationSurvivesTheRestore(String command) throws Exception {
+    restoreWhileEditing(command, false);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"proposal.reject", "proposal.reject-file", "checkpoint.recover"})
+  void restoreCannotAcknowledgeALaterExternalSave(String command) throws Exception {
+    restoreWhileEditing(command, true);
+  }
+
+  private void restoreWhileEditing(String command, boolean saveAgain) throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
     var proposed = GATE + "\n# Changed by the agent\n";
     boolean recover = command.equals("checkpoint.recover");
@@ -740,6 +750,16 @@ class ProposalWorkspaceTest {
     var editor = openForDecision("gate.ae");
     var before = ui(editor::currentText);
     assertEquals(recover ? GATE : proposed, before);
+    var external = GATE + "# saved outside Studio after the restore\n";
+    if (saveAgain)
+      SwingUtilities.invokeAndWait(() ->
+          editor.onSiteWritten(() -> {
+            try {
+              write("gate.ae", external);
+            } catch (IOException failure) {
+              throw new java.io.UncheckedIOException(failure);
+            }
+          }));
     var release = new CompletableFuture<Void>();
     var confirmed = new CompletableFuture<Void>();
     var addition = "# keep my new typing\n";
@@ -754,13 +774,48 @@ class ProposalWorkspaceTest {
       release.complete(null);
     }
     until(() -> !ui(() -> view.proposals().busy() || editor.isBusy()));
-    assertEquals(recover ? proposed : GATE, read("gate.ae"));
+    String restored = recover ? proposed : GATE;
+    assertEquals(saveAgain ? external : restored, read("gate.ae"));
     assertTrue(ui(() -> editor.selectPath(Path.of("gate.ae"))));
     assertEquals(before + addition, ui(editor::currentText));
-    assertEquals(recover ? proposed : GATE, ui(() -> editor.current().buffer.savedText()));
+    assertEquals(restored, ui(() -> editor.current().buffer.savedText()));
     assertTrue(ui(editor::currentDirty));
+    if (saveAgain) {
+      assertEquals(external, ui(() -> editor.current().buffer.diskChange()));
+      var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+      SwingUtilities.invokeAndWait(() -> editor.saveCurrent(saved::complete));
+      assertEquals(
+          org.assemblyengine.studio.documents.StudioDocument.SaveResult.CONFLICT,
+          saved.get(5, TimeUnit.SECONDS).result());
+      assertEquals(external, read("gate.ae"));
+    }
     SwingUtilities.invokeAndWait(editor::undoCurrent);
     assertEquals(before, ui(editor::currentText), "Undo still belongs to the newer typing");
+  }
+
+  @Test
+  void adoptingAnAgentTurnDoesNotTreatALaterSaveAsTheReviewedText() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var editor = openForDecision("gate.ae");
+    String proposed = GATE + "# agent result\n";
+    String external = GATE + "# outside change\n";
+    var diff =
+        new org.assemblyengine.studio.proposal.Review.FileDiff(
+            "gate.ae",
+            org.assemblyengine.studio.checkpoint.FileChange.Kind.CHANGED,
+            false,
+            true,
+            GATE,
+            proposed);
+    write("gate.ae", external);
+    var done = new CompletableFuture<Void>();
+    SwingUtilities.invokeAndWait(
+        () -> editor.adoptProposed(List.of(diff), () -> done.complete(null)));
+    done.get(5, TimeUnit.SECONDS);
+    assertEquals(GATE, ui(editor::currentText));
+    assertEquals(GATE, ui(() -> editor.current().buffer.savedText()));
+    assertEquals(external, ui(() -> editor.current().buffer.diskChange()));
+    assertEquals(external, read("gate.ae"));
   }
 
   private void holdRestoreAfterConfirmation(
@@ -1059,8 +1114,7 @@ class ProposalWorkspaceTest {
     until(() -> statusText().contains("Proposal open"));
   }
 
-  @Test
-  void aRestoreACrashCutShortIsFinishedAndToldOnceWhenTheSiteOpens() throws Exception {
+  private void interruptRestore() throws Exception {
     // A checkpoint, then a reject that crashes after writing one file and before deleting another.
     SwingUtilities.invokeAndWait(view::dispose);
     var checkpoint = CheckpointStore.open(preferences.checkpointsDirectory(), site);
@@ -1082,12 +1136,46 @@ class ProposalWorkspaceTest {
                 throw new IOException("crash");
               }
             });
-    try {
-      crashing.restore();
-    } catch (IOException expected) {
-      // The record stays, as it would after a crash.
-    }
+    var crash = assertThrows(IOException.class, crashing::restore);
+    assertEquals("crash", crash.getMessage());
     assertTrue(Files.exists(site.resolve("plots/west.ae")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"gate.ae", "plots/west.ae"})
+  void startupRecoveryHasNoApprovalToDiscardNewTyping(String file) throws Exception {
+    interruptRestore();
+    var release = new CompletableFuture<Void>();
+    var recovered = new CompletableFuture<Void>();
+    var addition = "# typed during startup\n";
+    SwingUtilities.invokeAndWait(() -> {
+      view =
+          new WorkspaceView(DemoSite.openLocal(site), path -> {}, theme -> {}, null, preferences);
+      view.proposals().holdWorkerForTest(release);
+      view.proposals().noticeForTest(message -> recovered.complete(null));
+      view.stopWatchingSiteForTest();
+    });
+    var editor = view.editorPanel();
+    var original = read(file);
+    try {
+      openForDecision(file);
+      SwingUtilities.invokeAndWait(() -> editor.selectedEditor().area().append(addition));
+    } finally {
+      release.complete(null);
+    }
+    recovered.get(5, TimeUnit.SECONDS);
+    until(() -> ui(() -> !editor.writes().pending() && !editor.isBusy()));
+    assertTrue(ui(() -> editor.selectPath(Path.of(file))), "The edited tab must stay open");
+    assertEquals(original + addition, ui(editor::currentText));
+    assertTrue(ui(editor::currentDirty));
+    SwingUtilities.invokeAndWait(editor::undoCurrent);
+    assertEquals(original, ui(editor::currentText));
+    assertEquals(file.equals("plots/west.ae"), ui(editor::currentDirty));
+  }
+
+  @Test
+  void aRestoreACrashCutShortIsFinishedAndToldOnceWhenTheSiteOpens() throws Exception {
+    interruptRestore();
     var told = new ArrayList<String>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);

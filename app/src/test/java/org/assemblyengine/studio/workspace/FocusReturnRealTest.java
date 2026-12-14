@@ -668,6 +668,10 @@ class FocusReturnRealTest {
       SwingUtilities.invokeAndWait(() -> {
         window.grant(editor);
         window.grant(tabbed);
+        var panel = view.editorPanel();
+        panel.refreshTab(panel.current());
+        window.settle();
+        assertSame(tabbed, window.getFocusOwner());
         tabbed.doClick(0);
         window.settle();
       });

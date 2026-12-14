@@ -229,6 +229,47 @@ class ChangedOnDiskRealWorkspaceTest {
     }
   }
 
+  @Test
+  void refreshingDiagnosticsKeepsTheConflictButtonsMounted() throws Exception {
+    var view = openEarthworks(Theme.DARK);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var editor = view.editorPanel();
+        var tab = editor.current();
+        tab.buffer.showDiskChange(EXTERNAL);
+        editor.refreshTab(tab);
+        var keep = button(diskBanner(view), "Keep my version");
+        editor.refreshTab(tab);
+        assertSame(keep, button(diskBanner(view), "Keep my version"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void anOldButtonCannotDecideANewerConflict() throws Exception {
+    var view = openEarthworks(Theme.DARK);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var editor = view.editorPanel();
+        var tab = editor.current();
+        tab.buffer.showDiskChange(EXTERNAL);
+        editor.refreshTab(tab);
+        var keep = button(diskBanner(view), "Keep my version");
+        var changedAgain = EXTERNAL + "# another edit\n";
+        tab.buffer.showDiskChange(changedAgain);
+        editor.refreshTab(tab);
+        keep.doClick(0);
+        assertEquals(changedAgain, tab.buffer.diskChange());
+        button(diskBanner(view), "Keep my version").doClick(0);
+        assertNull(tab.buffer.diskChange());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
   /// Reload from disk drops the edits for the file's new text and the banner goes with them.
   @Test
   void reloadFromDiskTakesTheNewTextAndClearsTheBanner() throws Exception {

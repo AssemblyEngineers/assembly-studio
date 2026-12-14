@@ -315,7 +315,7 @@ class CheckpointStoreTest {
 
     var reopened = open();
 
-    var recovered = reopened.recovered().orElseThrow();
+    var recovered = reopened.recovered().orElseThrow().plan();
     assertEquals(3, recovered.written().size());
     assertEquals(List.of("added.ae"), recovered.deleted());
     assertFalse(Files.exists(record));
@@ -358,7 +358,7 @@ class CheckpointStoreTest {
 
     var reopened = open();
 
-    assertEquals(List.of("a.ae", "b.ae"), reopened.recovered().orElseThrow().deleted());
+    assertEquals(List.of("a.ae", "b.ae"), reopened.recovered().orElseThrow().plan().deleted());
     assertEquals(before, tree(site));
   }
 
@@ -389,7 +389,7 @@ class CheckpointStoreTest {
 
     assertEquals(
         new CheckpointStore.Restoration(List.of(changed, missing), List.of(added)),
-        reopened.recovered().orElseThrow());
+        reopened.recovered().orElseThrow().plan());
     assertEquals(List.of(".ae/earthworks"), reopened.current().orElseThrow().storePaths());
     assertEquals("before the turn", read(changed));
     assertEquals("restore me", read(missing));

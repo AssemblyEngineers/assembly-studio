@@ -10,6 +10,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.AppliedRestore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Recovery;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -40,7 +41,11 @@ final class CheckpointReview {
   /// Only cells read from the live engine carry its compile. A reopened review uses saved cells.
   record Read(Review review, Optional<ReviewCompile> compile) {}
 
-  record Restored(Restoration restoration, DemoSite.Listing files, long backup) {}
+  record Restored(AppliedRestore applied, DemoSite.Listing files, long backup) {
+    Restoration restoration() {
+      return applied.plan();
+    }
+  }
 
   private final DemoSite site;
   private final LanguageServer lsp;
@@ -167,17 +172,21 @@ final class CheckpointReview {
   Restored rejectFiles(Proposal proposal, List<Review.FileDiff> scope, boolean all)
       throws IOException {
     var backup = proposal.nextNumber();
-    return new Restored(proposal.decide(scope, false, all), listFilesAfterRestore(), backup);
+    var checkpoint = proposal.checkpoint().orElseThrow();
+    var applied = new AppliedRestore(checkpoint, proposal.decide(scope, false, all));
+    return new Restored(applied, listFilesAfterRestore(), backup);
   }
 
   Restored reject(Proposal proposal, Recovery confirmed) throws IOException {
     var backup = proposal.nextNumber();
-    return new Restored(proposal.reject(confirmed), listFilesAfterRestore(), backup);
+    var applied = new AppliedRestore(confirmed.source(), proposal.reject(confirmed));
+    return new Restored(applied, listFilesAfterRestore(), backup);
   }
 
   Restored recover(Proposal proposal, Recovery confirmed) throws IOException {
     var backup = proposal.recover(confirmed);
-    return new Restored(confirmed.plan(), listFilesAfterRestore(), backup);
+    var applied = new AppliedRestore(confirmed.source(), confirmed.plan());
+    return new Restored(applied, listFilesAfterRestore(), backup);
   }
 
   private DemoSite.Listing listFilesAfterRestore() {

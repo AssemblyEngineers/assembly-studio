@@ -13,7 +13,11 @@ final class EditorBuffer {
   private final Supplier<String> source;
   private StudioDocument document;
   private String savedText;
-  private String diskChange;
+
+  // A new observation after a conflict is settled is a new decision, even for identical bytes.
+  record DiskConflict(String text) {}
+
+  private DiskConflict conflict;
   // Suppress a banner only for the exact text acknowledged by the builder or by Review.
   private String keptOver;
   private long editRevision;
@@ -37,8 +41,7 @@ final class EditorBuffer {
   /// Rename replaces the checked file handle and the saved text together.
   void replaceDocument(StudioDocument replacement) {
     document = replacement;
-    savedText = replacement.text();
-    removed = false;
+    saved(replacement.text());
   }
 
   void publishReload(StudioDocument.ReloadSnapshot staged) {
@@ -46,18 +49,11 @@ final class EditorBuffer {
     saved(document.text());
   }
 
-  // Checkpoint restore retains the banner state until the next disk reconciliation.
-  void publishCheckpoint(StudioDocument.ReloadSnapshot staged) {
-    document.publishReload(staged);
-    savedText = document.text();
-    removed = false;
-  }
-
   /// A restore removed the file after the builder resumed editing. Even undoing that typing cannot
   /// make the old saved text clean while the disk file is absent.
   void removedDuringEdit() {
     removed = true;
-    diskChange = null;
+    conflict = null;
     keptOver = null;
   }
 
@@ -108,17 +104,21 @@ final class EditorBuffer {
   void saved(String snapshot) {
     savedText = snapshot;
     removed = false;
-    diskChange = null;
+    conflict = null;
     keptOver = null;
   }
 
+  DiskConflict conflict() {
+    return conflict;
+  }
+
   String diskChange() {
-    return diskChange;
+    return conflict == null ? null : conflict.text();
   }
 
   boolean showDiskChange(String disk) {
-    if (Objects.equals(diskChange, disk)) return false;
-    diskChange = disk;
+    if (Objects.equals(diskChange(), disk)) return false;
+    conflict = disk == null ? null : new DiskConflict(disk);
     return true;
   }
 
