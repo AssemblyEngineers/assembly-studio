@@ -61,134 +61,153 @@ class PointerReadoutTest {
   @ParameterizedTest
   @EnumSource(Theme.class)
   void pointingAtTheWorldIn3dNamesTheCell(Theme theme) throws Exception {
-    var meshes = ground();
     var picks = new ArrayList<Ray>();
+    var pane = openPickingPane(theme, picks);
+    try {
+      View3dPaneTest.awaitFrame(pane);
+      View3dPaneTest.paint(pane);
+      SwingUtilities.invokeAndWait(() -> assertRestedPointerNamesBlock(pane, picks));
+      View3dPaneTest.write(View3dPaneTest.paint(pane), "view3d-pointer-cell-" + theme.id());
+
+      SwingUtilities.invokeAndWait(() -> {
+        // The default pane is narrow. The coordinates keep their place there.
+        pane.setSize(300, 440);
+        layoutAll(pane);
+        layoutAll(pane);
+        assertTrue(named(pane, "previewPointerCoordinates").isVisible());
+      });
+      // Resizing posts an event. Check the readout on the next EDT turn, after it is dispatched.
+      SwingUtilities.invokeAndWait(() -> assertNarrowPaneNamesBlock(pane, picks));
+      View3dPaneTest.write(View3dPaneTest.paint(pane), "view3d-pointer-cell-narrow-" + theme.id());
+
+      SwingUtilities.invokeAndWait(() -> {
+        pane.setSize(800, 520);
+        layoutAll(pane);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertCameraMovementStalesReadout(pane, picks);
+        assertReadoutTracksPointerTravel(pane);
+        assertReadoutClearsOutsideGround(pane, picks);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
+  }
+
+  private static View3dPane openPickingPane(Theme theme, List<Ray> picks) throws Exception {
+    var meshes = ground();
     var pane = new View3dPane[1];
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      pane[0] = new View3dPane(PickMeshes.scene(meshes), text -> {}, OVER_THE_BLOCK);
-      pane[0].setSize(800, 520);
-      layoutAll(pane[0]);
-      pane[0].startForTest();
-      pane[0].pointerCells(ray -> {
+      var view = new View3dPane(PickMeshes.scene(meshes), text -> {}, OVER_THE_BLOCK);
+      view.setSize(800, 520);
+      layoutAll(view);
+      view.startForTest();
+      view.pointerCells(ray -> {
         picks.add(ray);
-        Integer cut = pane[0].cutLevel();
+        Integer cut = view.cutLevel();
         return cancelled ->
             Optional.ofNullable(WorldCellPick.pick(ray, cut, meshes, cancelled))
                 .map(hit -> new View3dPane.Pointed(hit.cell(), null));
       });
+      pane[0] = view;
     });
-    try {
-      View3dPaneTest.awaitFrame(pane[0]);
-      View3dPaneTest.paint(pane[0]);
-      SwingUtilities.invokeAndWait(() -> {
-        assertTrue(pane[0].readoutText().startsWith("3D X 5.5 Y 2.0 Z 3.5"));
-        assertTrue(pane[0].pointedCell().isEmpty());
-        // A pointer crossing the view costs nothing: no pick is made.
-        for (int x = 300; x <= 400; x += 10) move(pane[0], MouseEvent.MOUSE_MOVED, x, 260);
-        assertEquals(0, picks.size());
-        assertTrue(pane[0].readoutText().startsWith("3D X 5.5"), pane[0].readoutText());
+    return pane[0];
+  }
 
-        // Once it rests, the cell is found from the faces in memory.
-        pane[0].restPointerForTest();
-        assertEquals(1, picks.size());
-        assertTrue(pane[0].readoutText().startsWith("Pointer X 5 Y 1 Z 3"), pane[0].readoutText());
-        // No block is named and nothing is said of the design over the world's own cell.
-        assertFalse(pane[0].readoutText().contains("minecraft:"), pane[0].readoutText());
-        assertFalse(pane[0].readoutText().contains("Design cell"), pane[0].readoutText());
-        assertEquals(Optional.of(new Point(5, 1, 3)), pane[0].pointedCell());
-        layoutAll(pane[0]);
-        assertTrue(named(pane[0], "previewPointerCoordinates").isVisible());
-        assertEquals(
-            pane[0].readoutText(),
-            named(pane[0], "previewPointerCoordinates")
-                .getParent()
-                .getAccessibleContext()
-                .getAccessibleName(),
-            "a screen reader hears the same cell");
-      });
-      View3dPaneTest.write(View3dPaneTest.paint(pane[0]), "view3d-pointer-cell-" + theme.id());
+  private static void assertRestedPointerNamesBlock(View3dPane pane, List<Ray> picks) {
+    assertTrue(pane.readoutText().startsWith("3D X 5.5 Y 2.0 Z 3.5"));
+    assertTrue(pane.pointedCell().isEmpty());
+    // A pointer crossing the view costs nothing: no pick is made.
+    for (int x = 300; x <= 400; x += 10) move(pane, MouseEvent.MOUSE_MOVED, x, 260);
+    assertEquals(0, picks.size());
+    assertTrue(pane.readoutText().startsWith("3D X 5.5"), pane.readoutText());
 
-      SwingUtilities.invokeAndWait(() -> {
-        // The default pane is narrow. The coordinates keep their place there.
-        pane[0].setSize(300, 440);
-        layoutAll(pane[0]);
-        layoutAll(pane[0]);
-        assertTrue(named(pane[0], "previewPointerCoordinates").isVisible());
-      });
-      // The resize ended the readout: the pointer is no longer over the pane, which is narrower
-      // than where it was. In the middle of the narrow pane it is over the block again.
-      SwingUtilities.invokeAndWait(() -> {
-        assertTrue(pane[0].readoutText().startsWith("3D X "), pane[0].readoutText());
-        pane[0].restPointerForTest();
-        assertEquals(1, picks.size());
-        move(pane[0], MouseEvent.MOUSE_MOVED, 150, 220);
-        pane[0].restPointerForTest();
-        assertEquals(2, picks.size());
-        assertTrue(pane[0].readoutText().startsWith("Pointer X 5 Y 1 Z 3"), pane[0].readoutText());
-        layoutAll(pane[0]);
-        assertTrue(named(pane[0], "previewPointerCoordinates").isVisible());
-      });
-      View3dPaneTest.write(
-          View3dPaneTest.paint(pane[0]), "view3d-pointer-cell-narrow-" + theme.id());
+    // Once it rests, the cell is found from the faces in memory.
+    pane.restPointerForTest();
+    assertEquals(1, picks.size());
+    assertTrue(pane.readoutText().startsWith("Pointer X 5 Y 1 Z 3"), pane.readoutText());
+    // No block is named and nothing is said of the design over the world's own cell.
+    assertFalse(pane.readoutText().contains("minecraft:"), pane.readoutText());
+    assertFalse(pane.readoutText().contains("Design cell"), pane.readoutText());
+    assertEquals(Optional.of(new Point(5, 1, 3)), pane.pointedCell());
+    layoutAll(pane);
+    assertTrue(named(pane, "previewPointerCoordinates").isVisible());
+    assertEquals(
+        pane.readoutText(),
+        named(pane, "previewPointerCoordinates")
+            .getParent()
+            .getAccessibleContext()
+            .getAccessibleName(),
+        "a screen reader hears the same cell");
+  }
 
-      SwingUtilities.invokeAndWait(() -> {
-        pane[0].setSize(800, 520);
-        layoutAll(pane[0]);
-      });
-      SwingUtilities.invokeAndWait(() -> {
-        move(pane[0], MouseEvent.MOUSE_MOVED, 400, 260);
-        pane[0].restPointerForTest();
-        assertEquals(3, picks.size());
-        // The camera moved under a pointer that did not: the cell is stale at once and is
-        // found again when the view rests.
-        pane[0].pan(40, 0);
-        assertTrue(pane[0].readoutText().startsWith("3D X "), pane[0].readoutText());
-        pane[0].restPointerForTest();
-        assertEquals(4, picks.size());
-        assertTrue(pane[0].readoutText().startsWith("Pointer X "), pane[0].readoutText());
+  private static void assertNarrowPaneNamesBlock(View3dPane pane, List<Ray> picks) {
+    // The old position is beyond the narrow pane. Its center still points at the block.
+    assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
+    pane.restPointerForTest();
+    assertEquals(1, picks.size());
+    move(pane, MouseEvent.MOUSE_MOVED, 150, 220);
+    pane.restPointerForTest();
+    assertEquals(2, picks.size());
+    assertTrue(pane.readoutText().startsWith("Pointer X 5 Y 1 Z 3"), pane.readoutText());
+    layoutAll(pane);
+    assertTrue(named(pane, "previewPointerCoordinates").isVisible());
+  }
 
-        // A pointer that travels is over another cell, so the row stops naming this one
-        // before the next rest. A tremble of a few pixels keeps it.
-        move(pane[0], MouseEvent.MOUSE_MOVED, 400, 260);
-        pane[0].restPointerForTest();
-        assertTrue(pane[0].readoutText().startsWith("Pointer X "), pane[0].readoutText());
-        int travel = View3dPane.POINTER_TRAVEL_PIXELS;
-        move(pane[0], MouseEvent.MOUSE_MOVED, 400 + travel, 260 - travel);
-        assertTrue(pane[0].readoutText().startsWith("Pointer X "), pane[0].readoutText());
-        move(pane[0], MouseEvent.MOUSE_MOVED, 400 + travel + 1, 260);
-        assertTrue(pane[0].readoutText().startsWith("3D X "), pane[0].readoutText());
-        assertTrue(pane[0].pointedCell().isPresent(), "Copy position keeps the cell");
-        pane[0].restPointerForTest();
-        assertTrue(pane[0].readoutText().startsWith("Pointer X "), pane[0].readoutText());
-        move(pane[0], MouseEvent.MOUSE_MOVED, 400 + travel + 1, 260 + travel + 1);
-        assertTrue(pane[0].readoutText().startsWith("3D X "), pane[0].readoutText());
-        pane[0].restPointerForTest();
-        int picked = picks.size();
+  private static void assertCameraMovementStalesReadout(View3dPane pane, List<Ray> picks) {
+    move(pane, MouseEvent.MOUSE_MOVED, 400, 260);
+    pane.restPointerForTest();
+    assertEquals(3, picks.size());
+    // The camera moved under a pointer that did not: the cell is stale at once and is
+    // found again when the view rests.
+    pane.pan(40, 0);
+    assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
+    pane.restPointerForTest();
+    assertEquals(4, picks.size());
+    assertTrue(pane.readoutText().startsWith("Pointer X "), pane.readoutText());
+  }
 
-        // Leaving the view ends the readout and keeps the cell for Copy position.
-        var last = pane[0].pointedCell();
-        move(pane[0], MouseEvent.MOUSE_EXITED, 900, 260);
-        assertTrue(pane[0].readoutText().startsWith("3D X "), pane[0].readoutText());
-        assertEquals(last, pane[0].pointedCell());
-        pane[0].restPointerForTest();
-        assertEquals(picked, picks.size(), "nothing is picked for a pointer that has left");
+  private static void assertReadoutTracksPointerTravel(View3dPane pane) {
+    // A pointer that travels is over another cell, so the row stops naming this one
+    // before the next rest. A tremble of a few pixels keeps it.
+    move(pane, MouseEvent.MOUSE_MOVED, 400, 260);
+    pane.restPointerForTest();
+    assertTrue(pane.readoutText().startsWith("Pointer X "), pane.readoutText());
+    int travel = View3dPane.POINTER_TRAVEL_PIXELS;
+    move(pane, MouseEvent.MOUSE_MOVED, 400 + travel, 260 - travel);
+    assertTrue(pane.readoutText().startsWith("Pointer X "), pane.readoutText());
+    move(pane, MouseEvent.MOUSE_MOVED, 400 + travel + 1, 260);
+    assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
+    assertTrue(pane.pointedCell().isPresent(), "Copy position keeps the cell");
+    pane.restPointerForTest();
+    assertTrue(pane.readoutText().startsWith("Pointer X "), pane.readoutText());
+    move(pane, MouseEvent.MOUSE_MOVED, 400 + travel + 1, 260 + travel + 1);
+    assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
+    pane.restPointerForTest();
+  }
 
-        // A drag moves the camera, so nothing is read under it.
-        move(pane[0], MouseEvent.MOUSE_MOVED, 400, 260);
-        pane[0].restPointerForTest();
-        assertTrue(pane[0].readoutText().startsWith("Pointer X "));
-        move(pane[0], MouseEvent.MOUSE_DRAGGED, 402, 260);
-        assertTrue(pane[0].readoutText().startsWith("3D X "), pane[0].readoutText());
+  private static void assertReadoutClearsOutsideGround(View3dPane pane, List<Ray> picks) {
+    int picksBeforeExit = picks.size();
+    // Leaving the view ends the readout and keeps the cell for Copy position.
+    var last = pane.pointedCell();
+    move(pane, MouseEvent.MOUSE_EXITED, 900, 260);
+    assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
+    assertEquals(last, pane.pointedCell());
+    pane.restPointerForTest();
+    assertEquals(picksBeforeExit, picks.size(), "nothing is picked for a pointer that has left");
 
-        // Over open sky there is no cell.
-        move(pane[0], MouseEvent.MOUSE_MOVED, 5, 5);
-        pane[0].restPointerForTest();
-        assertTrue(pane[0].readoutText().startsWith("3D X "), pane[0].readoutText());
-      });
-    } finally {
-      SwingUtilities.invokeAndWait(pane[0]::close);
-    }
+    // A drag moves the camera, so nothing is read under it.
+    move(pane, MouseEvent.MOUSE_MOVED, 400, 260);
+    pane.restPointerForTest();
+    assertTrue(pane.readoutText().startsWith("Pointer X "));
+    move(pane, MouseEvent.MOUSE_DRAGGED, 402, 260);
+    assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
+
+    // Over open sky there is no cell.
+    move(pane, MouseEvent.MOUSE_MOVED, 5, 5);
+    pane.restPointerForTest();
+    assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
   }
 
   /// Whether a component is in the pane and neither it nor anything that holds it is hidden.

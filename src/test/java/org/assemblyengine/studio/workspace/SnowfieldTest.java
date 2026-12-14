@@ -10,8 +10,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.HashMap;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JList;
 import javax.swing.SwingUtilities;
@@ -39,7 +44,33 @@ class SnowfieldTest {
   void shorteningThePostRemovesExactlyFourWritesAndReplanningReusesTheDestination(
       @TempDir Path directory) throws Exception {
     var site = directory.toRealPath();
-    var fixture = Path.of(System.getenv("STUDIO_NEXT_SNOWFIELD"));
+    copyCapturedInputs(Path.of(System.getenv("STUDIO_NEXT_SNOWFIELD")), site);
+    var region = new SiteState.Region("minecraft:overworld", 0, 0, 16, 16);
+    StarterExample.create(site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
+
+    var inputs = StoredInputs.list(site);
+    var snapshot = inputs.newestSnapshot().orElseThrow().digest();
+    var registry = inputs.newestRegistry().orElseThrow().digest();
+    var command =
+        PlanGeneration.invocation(
+            Path.of(System.getenv("AE_TEST_RUNTIME"), "ae"), site, snapshot, registry, "10");
+    var post = site.resolve("plots/post.ae");
+    var revised = Files.readString(post);
+    Files.writeString(post, revised.replace("14, 70, 99", "14, 66, 99"));
+    var before = make(command);
+    Files.writeString(post, revised);
+    var after = make(command);
+    assertNotEquals(before, after);
+
+    var renders = renderIfAssetsAvailable(site, after, command.executable());
+    assertReplanReusesDestination(site, after, command, renders);
+    var comparison = assertRemovedPostWrites(site, before, after);
+    assertShortenedPostCells(site, after);
+    writeEvidence(snapshot, registry, comparison, renders);
+    if (!renders.isEmpty()) checkInspection(site, after, command.executable());
+  }
+
+  private static void copyCapturedInputs(Path fixture, Path site) throws Exception {
     Files.copy(fixture.resolve("site.ae"), site.resolve("site.ae"));
     for (var store : List.of("registry", "manifests", "snapshots")) {
       var destination = Files.createDirectories(site.resolve(".ae").resolve(store));
@@ -49,50 +80,40 @@ class SnowfieldTest {
           Files.copy(path, destination.resolve(path.getFileName()));
       }
     }
-    var region = new SiteState.Region("minecraft:overworld", 0, 0, 16, 16);
-    StarterExample.create(site, region, new ServerInfo.Dimension(region.dimension(), -64, 384));
-    var post = site.resolve("plots/post.ae");
-    var revised = Files.readString(post);
-    var inputs = StoredInputs.list(site);
-    var snapshot = inputs.newestSnapshot().orElseThrow().digest();
-    var registry = inputs.newestRegistry().orElseThrow().digest();
-    var command =
-        PlanGeneration.invocation(
-            Path.of(System.getenv("AE_TEST_RUNTIME"), "ae"), site, snapshot, registry, "10");
-    Files.writeString(post, revised.replace("14, 70, 99", "14, 66, 99"));
-    var before = make(command);
-    Files.writeString(post, revised);
-    var after = make(command);
-    assertNotEquals(before, after);
-    var renders = new java.util.LinkedHashMap<Path, byte[]>();
+  }
+
+  private static Map<Path, byte[]> renderIfAssetsAvailable(Path site, String plan, Path executable)
+      throws Exception {
     var assets = System.getenv("STUDIO_NEXT_TEXTURES");
-    if (assets != null && !assets.isBlank()) {
-      for (String view : List.of("top", "iso")) {
-        var render =
-            RenderGeneration.invocation(
-                command.executable(),
-                site,
-                after,
-                Path.of(assets).toAbsolutePath().toString(),
-                view,
-                "change");
-        var result = new RenderGeneration().runOutcome(render);
-        assertTrue(result.rendered(), result.report().summary());
-        var image =
-            site.resolve(".ae/plans")
-                .resolve(after)
-                .resolve("renders")
-                .resolve(view + ".change.png");
-        assertNotNull(javax.imageio.ImageIO.read(image.toFile()));
-        renders.put(image, Files.readAllBytes(image));
-      }
+    if (assets == null || assets.isBlank()) return Map.of();
+    var renders = new LinkedHashMap<Path, byte[]>();
+    for (String view : List.of("top", "iso")) {
+      var render =
+          RenderGeneration.invocation(
+              executable, site, plan, Path.of(assets).toAbsolutePath().toString(), view, "change");
+      var result = new RenderGeneration().runOutcome(render);
+      assertTrue(result.rendered(), result.report().summary());
+      var image =
+          site.resolve(".ae/plans").resolve(plan).resolve("renders").resolve(view + ".change.png");
+      assertNotNull(ImageIO.read(image.toFile()), image.toString());
+      renders.put(image, Files.readAllBytes(image));
     }
-    assertEquals(after, make(command));
+    return renders;
+  }
+
+  private static void assertReplanReusesDestination(
+      Path site, String plan, Invocation command, Map<Path, byte[]> renders) throws Exception {
+    assertEquals(plan, make(command));
     for (var entry : renders.entrySet())
-      assertArrayEquals(entry.getValue(), Files.readAllBytes(entry.getKey()));
+      assertArrayEquals(
+          entry.getValue(), Files.readAllBytes(entry.getKey()), entry.getKey().toString());
     try (var plans = Files.list(site.resolve(".ae/plans"))) {
       assertEquals(2, plans.filter(p -> p.getFileName().toString().startsWith("p-")).count());
     }
+  }
+
+  private static String assertRemovedPostWrites(Path site, String before, String after)
+      throws Exception {
     var comparison = PlanCellComparison.describe(site, before, after);
     assertTrue(comparison.contains("Only in From: 4"), comparison);
     assertTrue(comparison.contains("Only in To: 0"), comparison);
@@ -100,25 +121,35 @@ class SnowfieldTest {
     for (int y = 66; y < 70; y++)
       assertTrue(comparison.contains("(14, " + y + ", 99)"), comparison);
     assertEquals(31, PlanInspection.inspect(site, before).cells().cells().size());
+    return comparison;
+  }
+
+  private static void assertShortenedPostCells(Path site, String plan) throws Exception {
     var expected = new HashMap<List<Integer>, String>();
     for (int y = 70; y < 88; y++) expected.put(List.of(14, y, 99), "minecraft:stone");
     for (int x = 14; x <= 16; x++)
       for (int z = 99; z <= 101; z++) expected.put(List.of(x, 88, z), "minecraft:glass");
-    for (var cell : PlanInspection.inspect(site, after).cells().cells()) {
-      assertEquals(PlanCells.Kind.WRITE, cell.kind());
-      assertEquals("minecraft:air", cell.from().block());
-      assertEquals(expected.remove(List.of(cell.x(), cell.y(), cell.z())), cell.to().block());
+    for (var cell : PlanInspection.inspect(site, plan).cells().cells()) {
+      var position = List.of(cell.x(), cell.y(), cell.z());
+      assertEquals(PlanCells.Kind.WRITE, cell.kind(), position::toString);
+      assertEquals("minecraft:air", cell.from().block(), position::toString);
+      assertEquals(expected.remove(position), cell.to().block(), position::toString);
     }
-    assertTrue(expected.isEmpty());
+    assertTrue(expected.isEmpty(), () -> "Missing writes: " + expected);
+  }
+
+  private static void writeEvidence(
+      String snapshot, String registry, String comparison, Map<Path, byte[]> renders)
+      throws Exception {
     var output = Files.createDirectories(Path.of("app/build/screenshots/workspace"));
     var attachments = new StringBuilder();
     for (var entry : renders.entrySet()) {
-      var digest = java.security.MessageDigest.getInstance("SHA-256").digest(entry.getValue());
+      var digest = MessageDigest.getInstance("SHA-256").digest(entry.getValue());
       attachments
           .append("Unchanged after replanning: ")
           .append(entry.getKey().getFileName())
           .append(" ")
-          .append(java.util.HexFormat.of().formatHex(digest))
+          .append(HexFormat.of().formatHex(digest))
           .append("\n");
     }
     Files.writeString(
@@ -131,7 +162,6 @@ class SnowfieldTest {
             + comparison
             + "\n"
             + attachments);
-    if (!renders.isEmpty()) checkInspection(site, after, command.executable());
   }
 
   private static void checkInspection(Path site, String plan, Path executable) throws Exception {

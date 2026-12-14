@@ -31,8 +31,8 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.EdtBenchmark;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageContext;
-import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.settings.StudioPreferences;
@@ -63,6 +63,26 @@ class WorkspaceResponsivenessTest {
           .getDeclaredMethod("install")
           .invoke(null);
     }
+    var meter = new Meter();
+    var workspace = openWorkspace(meter);
+    var pixels = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
+    try (var focus = new DesignEditUndoTest.Focus()) {
+      prepareGrade(workspace);
+      measureInteractions(workspace, focus, pixels, meter);
+    } finally {
+      onEdt(() -> {
+        try {
+          workspace.view().dispose();
+        } finally {
+          EdtBenchmark.observe(null);
+        }
+      });
+    }
+  }
+
+  private record BenchmarkWorkspace(Path site, WorkspaceView view, LanguageServerSession engine) {}
+
+  private BenchmarkWorkspace openWorkspace(Meter meter) throws Exception {
     var root = Path.of(System.getProperty("studio.root", "."));
     var runtime = TestEngine.earthworksRuntime();
     var fixture =
@@ -80,68 +100,75 @@ class WorkspaceResponsivenessTest {
     preferences.setEnginePath(ae);
     var model = DemoSite.openLocal(site);
     var engine = (LanguageServerSession) model.lsp();
-    var meter = new Meter();
-    edt(() -> {
-      EdtBenchmark.observe(meter::sample);
-      StudioTheme.install(Theme.DARK);
-      return null;
-    });
-    var view = edt(() -> new WorkspaceView(model, ignored -> {}, ignored -> {}, null, preferences));
-    var pixels = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
-    try (var focus = new DesignEditUndoTest.Focus()) {
-      WorkspaceTestSupport.awaitLoaded(view);
-      edt(view::extensionSession).ready().get(30, TimeUnit.SECONDS);
-      await(
-          () ->
-              engine.state() == LanguageServer.State.READY
-                  || engine.state() == LanguageServer.State.PAUSED,
-          "engine ready");
-      engine
-          .setContext(
-              LanguageContext.Change.select(selector(site.resolve(".ae/snapshots"))),
-              LanguageContext.Change.select(selector(site.resolve(".ae/registry"))))
-          .get(60, TimeUnit.SECONDS);
-      await(
-          () -> engine.elements().stream().anyMatch(element -> element.name().equals("grade")),
-          "grade compiled");
+    try {
       onEdt(() -> {
-        view.setSize(WIDTH, HEIGHT);
-        view.reveal("grade");
+        EdtBenchmark.observe(meter::sample);
+        StudioTheme.install(Theme.DARK);
       });
-      await(
-          () ->
-              edt(() ->
-                  view.elementInspector().currentMembers() != null
-                      && view.shapesForTest().contains(PAD)),
-          "Inspector fields and pad grips");
-      var preview = edt(view::view3dPane);
-      var source = edt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()));
-      onEdt(() -> {
-        view.shapesForTest().select(PAD, view);
-        layout(view);
-        paint(view, pixels);
-      });
-      for (var mode : new ViewMode[] {ViewMode.SCENE, ViewMode.PLAN, ViewMode.ELEVATION}) {
-        onEdt(() -> {
-          preview.setMode(mode);
-          if (mode == ViewMode.PLAN) preview.sliceView().setLayerY(-60);
-          if (mode == ViewMode.ELEVATION) preview.sliceView().setSectionZ(7);
-          layout(view);
-          paint(preview, pixels);
-        });
-        gripDrag(view, preview, source, focus, pixels, meter, mode);
-      }
-      switchViews(view, preview, pixels, meter);
-      inspectorEdit(view, source, pixels, meter);
-      solve(view, pixels, meter);
-      scroll(view, pixels, meter);
-      type(preview, source, focus, pixels, meter, engine);
-    } finally {
-      onEdt(() -> {
-        view.dispose();
-        EdtBenchmark.observe(null);
-      });
+      var view =
+          edt(() -> new WorkspaceView(model, ignored -> {}, ignored -> {}, null, preferences));
+      return new BenchmarkWorkspace(site, view, engine);
+    } catch (Exception | Error failure) {
+      onEdt(() -> EdtBenchmark.observe(null));
+      throw failure;
     }
+  }
+
+  private static void prepareGrade(BenchmarkWorkspace workspace) throws Exception {
+    var view = workspace.view();
+    var engine = workspace.engine();
+    WorkspaceTestSupport.awaitLoaded(view);
+    edt(view::extensionSession).ready().get(30, TimeUnit.SECONDS);
+    EngineWaits.awaitResponsive(engine, 60);
+    engine
+        .setContext(
+            LanguageContext.Change.select(selector(workspace.site().resolve(".ae/snapshots"))),
+            LanguageContext.Change.select(selector(workspace.site().resolve(".ae/registry"))))
+        .get(60, TimeUnit.SECONDS);
+    await(
+        () -> engine.elements().stream().anyMatch(element -> element.name().equals("grade")),
+        "grade compiled");
+    onEdt(() -> {
+      view.setSize(WIDTH, HEIGHT);
+      view.reveal("grade");
+    });
+    await(
+        () ->
+            edt(() ->
+                view.elementInspector().currentMembers() != null
+                    && view.shapesForTest().contains(PAD)),
+        "Inspector fields and pad grips");
+  }
+
+  private static void measureInteractions(
+      BenchmarkWorkspace workspace,
+      DesignEditUndoTest.Focus focus,
+      BufferedImage pixels,
+      Meter meter)
+      throws Exception {
+    var view = workspace.view();
+    var preview = edt(view::view3dPane);
+    var source = edt(() -> ExtensionUiFixture.currentEditor(view.editorPanel()));
+    onEdt(() -> {
+      view.shapesForTest().select(PAD, view);
+      layout(view);
+      paint(view, pixels);
+    });
+    for (var mode : new ViewMode[] {ViewMode.SCENE, ViewMode.PLAN, ViewMode.ELEVATION}) {
+      onEdt(() -> {
+        preview.setMode(mode);
+        if (mode == ViewMode.PLAN) preview.sliceView().setLayerY(-60);
+        if (mode == ViewMode.ELEVATION) preview.sliceView().setSectionZ(7);
+        layout(view);
+        paint(preview, pixels);
+      });
+      gripDrag(view, preview, source, focus, pixels, meter, mode);
+    }
+    switchViews(view, preview, pixels, meter);
+    inspectorEdit(view, source, pixels, meter);
+    solve(view, pixels, meter);
+    scroll(view, pixels, meter);
+    type(preview, source, focus, pixels, meter, workspace.engine());
   }
 
   private static void gripDrag(

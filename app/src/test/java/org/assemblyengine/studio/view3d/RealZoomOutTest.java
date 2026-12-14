@@ -15,6 +15,7 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.BitSet;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -30,7 +31,7 @@ import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.LinkSite;
 import org.assemblyengine.studio.RealTerrainFixture;
-import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.SceneClient;
 import org.assemblyengine.studio.serve.ServeChannel;
@@ -104,11 +105,7 @@ class RealZoomOutTest {
 
     session = new LanguageServerSession();
     session.connect(List.of(AE.toString(), "serve"), site);
-    await(
-        "the engine is ready",
-        () ->
-            session.state() == LanguageServer.State.READY
-                || session.state() == LanguageServer.State.PAUSED);
+    EngineWaits.awaitResponsive(session, 300);
   }
 
   @AfterEach
@@ -243,81 +240,122 @@ class RealZoomOutTest {
   /// under the leaves of a tree at the side is not counted, and neither is the air under an
   /// overhang.
   private int openSides(List<TileMesh> meshes, AtlasBuilder atlas) {
-    // The sides at the lowest x and the highest, by block along z, and the same for z. For each
-    // column of a side, the cells with a face and the cells with a face that hides.
-    int[] lengths = {sizeZ, sizeZ, sizeX, sizeX};
-    var covered = new BitSet[4][];
-    var hidden = new BitSet[4][];
-    int rows = 0;
-    for (int side = 0; side < 4; side++) {
-      covered[side] = new BitSet[lengths[side]];
-      hidden[side] = new BitSet[lengths[side]];
-      for (int along = 0; along < lengths[side]; along++) {
-        covered[side][along] = new BitSet();
-        hidden[side][along] = new BitSet();
-      }
-    }
+    // Lowest and highest x, then lowest and highest z, in the same order as the diagnostics.
+    var sides =
+        new SideFaces[] {
+          new SideFaces(sizeZ), new SideFaces(sizeZ), new SideFaces(sizeX), new SideFaces(sizeX)
+        };
     for (var mesh : meshes) {
       for (var quad : quads(mesh, atlas)) {
-        if (quad.translucent() || quad.minY() == quad.maxY()) continue;
-        int side;
-        int from;
-        int to;
-        if (quad.minX() == quad.maxX()) {
-          side = quad.minX() == minX * UNITS ? 0 : quad.minX() == (minX + sizeX) * UNITS ? 1 : -1;
-          from = Math.floorDiv(quad.minZ(), UNITS) - minZ;
-          to = Math.floorDiv(quad.maxZ() - 1, UNITS) - minZ;
-        } else if (quad.minZ() == quad.maxZ()) {
-          side = quad.minZ() == minZ * UNITS ? 2 : quad.minZ() == (minZ + sizeZ) * UNITS ? 3 : -1;
-          from = Math.floorDiv(quad.minX(), UNITS) - minX;
-          to = Math.floorDiv(quad.maxX() - 1, UNITS) - minX;
-        } else {
-          continue;
-        }
-        if (side < 0) continue;
-        int low = Math.floorDiv(quad.minY() - WORLD_BOTTOM, UNITS);
-        int high = Math.floorDiv(quad.maxY() - 1 - WORLD_BOTTOM, UNITS);
-        rows = Math.max(rows, high + 2);
-        for (int along = Math.max(from, 0); along <= Math.min(to, lengths[side] - 1); along++) {
-          covered[side][along].set(low, high + 1);
-          if (atlas.hides(quad.slot())) hidden[side][along].set(low, high + 1);
-        }
+        var wall = boundaryWall(quad);
+        if (wall != null) sides[wall.side()].add(wall, atlas.hides(quad.slot()));
       }
     }
-    int open = 0;
-    for (int side = 0; side < 4; side++) {
-      int length = lengths[side];
-      // The sky is over the highest hiding face of each column, and goes where nothing hides.
-      var sky = new boolean[length][rows];
-      var reached = new ArrayDeque<int[]>();
-      for (int along = 0; along < length; along++) {
-        // A column with no face on the side at all has nothing where the bottom of the world is.
-        if (covered[side][along].isEmpty()) open++;
-        for (int cell = hidden[side][along].length(); cell < rows; cell++) {
-          sky[along][cell] = true;
-          reached.add(new int[] {along, cell});
+    int openings = 0;
+    for (int side = 0; side < sides.length; side++) openings += sides[side].openings(side);
+    return openings;
+  }
+
+  private record BoundaryWall(int side, int from, int to, int low, int high) {}
+
+  private BoundaryWall boundaryWall(Quad quad) {
+    if (quad.translucent() || quad.minY() == quad.maxY()) return null;
+    if (quad.minX() == quad.maxX()) {
+      return boundaryWall(
+          quad, boundarySide(quad.minX(), minX, sizeX, 0), quad.minZ(), quad.maxZ(), minZ);
+    }
+    if (quad.minZ() == quad.maxZ()) {
+      return boundaryWall(
+          quad, boundarySide(quad.minZ(), minZ, sizeZ, 2), quad.minX(), quad.maxX(), minX);
+    }
+    return null;
+  }
+
+  private static int boundarySide(int at, int origin, int length, int firstSide) {
+    if (at == origin * UNITS) return firstSide;
+    if (at == (origin + length) * UNITS) return firstSide + 1;
+    return -1;
+  }
+
+  private static BoundaryWall boundaryWall(Quad quad, int side, int from, int to, int origin) {
+    if (side < 0) return null;
+    // Mesh bounds are half-open. Record the last block touched, even on a negative coordinate.
+    return new BoundaryWall(
+        side,
+        Math.floorDiv(from, UNITS) - origin,
+        Math.floorDiv(to - 1, UNITS) - origin,
+        Math.floorDiv(quad.minY() - WORLD_BOTTOM, UNITS),
+        Math.floorDiv(quad.maxY() - 1 - WORLD_BOTTOM, UNITS));
+  }
+
+  private static final class SideFaces {
+    private record Cell(int column, int height) {}
+
+    private final BitSet[] covered;
+    private final BitSet[] hidden;
+    private int rows = 1;
+
+    SideFaces(int length) {
+      covered = columns(length);
+      hidden = columns(length);
+    }
+
+    private static BitSet[] columns(int length) {
+      var cells = new BitSet[length];
+      Arrays.setAll(cells, unused -> new BitSet());
+      return cells;
+    }
+
+    void add(BoundaryWall wall, boolean hides) {
+      rows = Math.max(rows, wall.high() + 2);
+      for (int along = Math.max(wall.from(), 0);
+          along <= Math.min(wall.to(), covered.length - 1);
+          along++) {
+        covered[along].set(wall.low(), wall.high() + 1);
+        if (hides) hidden[along].set(wall.low(), wall.high() + 1);
+      }
+    }
+
+    int openings(int side) {
+      var sky = skyReach();
+      int open = 0;
+      for (int column = 0; column < covered.length; column++) {
+        // An entirely bare column has no wall at the bottom of the world.
+        if (covered[column].isEmpty()) open++;
+        for (int height = 0; height < rows; height++) {
+          if (sky[column].get(height) || covered[column].get(height)) continue;
+          open++;
+          System.out.println("open: side " + side + ", column " + column + ", cell " + height);
+        }
+      }
+      return open;
+    }
+
+    private BitSet[] skyReach() {
+      var sky = columns(covered.length);
+      var reached = new ArrayDeque<Cell>();
+      // Above every column's highest hiding face, the side is already open to the sky.
+      for (int column = 0; column < covered.length; column++) {
+        for (int height = hidden[column].length(); height < rows; height++) {
+          visitSky(column, height, sky, reached);
         }
       }
       while (!reached.isEmpty()) {
-        int[] at = reached.poll();
-        int[][] beside = {
-          {at[0], at[1] - 1}, {at[0], at[1] + 1}, {at[0] - 1, at[1]}, {at[0] + 1, at[1]}
-        };
-        for (int[] to : beside) {
-          if (to[0] < 0 || to[0] >= length || to[1] < 0 || to[1] >= rows) continue;
-          if (sky[to[0]][to[1]] || hidden[side][to[0]].get(to[1])) continue;
-          sky[to[0]][to[1]] = true;
-          reached.add(to);
-        }
+        var cell = reached.remove();
+        visitSky(cell.column(), cell.height() - 1, sky, reached);
+        visitSky(cell.column(), cell.height() + 1, sky, reached);
+        visitSky(cell.column() - 1, cell.height(), sky, reached);
+        visitSky(cell.column() + 1, cell.height(), sky, reached);
       }
-      for (int along = 0; along < length; along++)
-        for (int cell = 0; cell < rows; cell++)
-          if (!sky[along][cell] && !covered[side][along].get(cell)) {
-            open++;
-            System.out.println("open: side " + side + ", column " + along + ", cell " + cell);
-          }
+      return sky;
     }
-    return open;
+
+    private void visitSky(int column, int height, BitSet[] sky, ArrayDeque<Cell> reached) {
+      if (column < 0 || column >= covered.length || height < 0 || height >= rows) return;
+      if (sky[column].get(height) || hidden[column].get(height)) return;
+      sky[column].set(height);
+      reached.add(new Cell(column, height));
+    }
   }
 
   /// Counts the holes in pictures of the snapshot made in each theme from one camera.
@@ -348,40 +386,14 @@ class RealZoomOutTest {
         dark = image;
         darkFloor = floor;
       }
-      // The toolbar over the view and the readout under it are left out.
-      int top = 40;
-      int bottom = image.getHeight() - 40;
-      int width = image.getWidth();
-      var outside = new boolean[image.getHeight()][width];
-      var reached = new ArrayDeque<int[]>();
-      for (int y = top; y < bottom; y++) {
-        for (int x = 0; x < width; x++) {
-          boolean edge = y == top || y == bottom - 1 || x == 0 || x == width - 1;
-          if (edge && (image.getRGB(x, y) & 0xffffff) == canvas) {
-            outside[y][x] = true;
-            reached.add(new int[] {x, y});
-          }
-        }
-      }
-      while (!reached.isEmpty()) {
-        int[] at = reached.poll();
-        for (int dy = -1; dy <= 1; dy++) {
-          for (int dx = -1; dx <= 1; dx++) {
-            int x = at[0] + dx;
-            int y = at[1] + dy;
-            if (x < 0 || x >= width || y < top || y >= bottom || outside[y][x]) continue;
-            if ((image.getRGB(x, y) & 0xffffff) != canvas) continue;
-            outside[y][x] = true;
-            reached.add(new int[] {x, y});
-          }
-        }
-      }
+      var region = new CanvasRegion(image, canvas);
+      var outside = region.outside();
       int holes = 0;
-      for (int y = top; y < bottom; y++) {
-        for (int x = 0; x < width; x++) {
-          if (outside[y][x] || (image.getRGB(x, y) & 0xffffff) != canvas) continue;
-          if (floor == canvas && (dark.getRGB(x, y) & 0xffffff) == darkFloor) continue;
-          if (comesDownInside(x, y, width, image.getHeight())) holes++;
+      for (int y = region.top(); y < region.bottom(); y++) {
+        for (int x = 0; x < image.getWidth(); x++) {
+          if (outside[y][x] || !region.isCanvas(x, y)) continue;
+          if (floor == canvas && rgb(dark, x, y) == darkFloor) continue;
+          if (comesDownInside(x, y, image.getWidth(), image.getHeight())) holes++;
         }
       }
       return holes;
@@ -398,6 +410,55 @@ class RealZoomOutTest {
       double atX = ray.origin()[0] + along * ray.direction()[0];
       double atZ = ray.origin()[2] + along * ray.direction()[2];
       return atX >= minX && atX < minX + sizeX && atZ >= minZ && atZ < minZ + sizeZ;
+    }
+  }
+
+  private static int rgb(BufferedImage image, int x, int y) {
+    return image.getRGB(x, y) & 0xffffff;
+  }
+
+  private record CanvasRegion(BufferedImage image, int canvas) {
+    private record Pixel(int x, int y) {}
+
+    // The toolbar over the view and the readout under it are outside the measured region.
+    int top() {
+      return 40;
+    }
+
+    int bottom() {
+      return image.getHeight() - 40;
+    }
+
+    boolean isCanvas(int x, int y) {
+      return rgb(image, x, y) == canvas;
+    }
+
+    boolean[][] outside() {
+      int width = image.getWidth();
+      var outside = new boolean[image.getHeight()][width];
+      var reached = new ArrayDeque<Pixel>();
+      for (int x = 0; x < width; x++) {
+        visit(x, top(), outside, reached);
+        visit(x, bottom() - 1, outside, reached);
+      }
+      for (int y = top() + 1; y < bottom() - 1; y++) {
+        visit(0, y, outside, reached);
+        visit(width - 1, y, outside, reached);
+      }
+      // Diagonally touching canvas pixels also connect to the outside.
+      while (!reached.isEmpty()) {
+        var pixel = reached.remove();
+        for (int dy = -1; dy <= 1; dy++)
+          for (int dx = -1; dx <= 1; dx++) visit(pixel.x() + dx, pixel.y() + dy, outside, reached);
+      }
+      return outside;
+    }
+
+    private void visit(int x, int y, boolean[][] outside, ArrayDeque<Pixel> reached) {
+      if (x < 0 || x >= image.getWidth() || y < top() || y >= bottom()) return;
+      if (outside[y][x] || !isCanvas(x, y)) return;
+      outside[y][x] = true;
+      reached.add(new Pixel(x, y));
     }
   }
 
@@ -477,7 +538,7 @@ class RealZoomOutTest {
       });
       try {
         View3dPaneTest.awaitFrame(pane[0]);
-        awaitStill(pane[0]);
+        awaitRenderedTerrain(pane[0]);
         var image = View3dPaneTest.paint(pane[0]);
         View3dPaneTest.write(
             image, "view3d-real-zoomed-out-" + theme.name().toLowerCase(Locale.ROOT));
@@ -501,7 +562,7 @@ class RealZoomOutTest {
     });
     try {
       View3dPaneTest.awaitFrame(pane[0]);
-      awaitStill(pane[0]);
+      awaitRenderedTerrain(pane[0]);
       return View3dPaneTest.paint(pane[0]);
     } finally {
       SwingUtilities.invokeAndWait(pane[0]::close);
@@ -634,22 +695,9 @@ class RealZoomOutTest {
     }
   }
 
-  /// Waits for the render thread to stop drawing, which it does once every tile has been sent to
-  /// the graphics card and drawn. The picture is for looking at and nothing is asserted of it but
-  /// that it has terrain.
-  private static void awaitStill(View3dPane pane) throws Exception {
-    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(120);
-    long frames = -1;
-    long since = System.nanoTime();
-    while (System.nanoTime() - since < 1_000_000_000L) {
-      assertTrue(System.nanoTime() < deadline, "The render thread never came to rest");
-      long now = pane.framesDrawn();
-      if (now != frames) {
-        frames = now;
-        since = System.nanoTime();
-      }
-      Thread.sleep(20);
-    }
+  private static void awaitRenderedTerrain(View3dPane pane) throws InterruptedException {
+    // A first frame can arrive while more cached meshes are still being uploaded.
+    assertTrue(pane.awaitRest(120_000), "The render thread did not finish drawing the terrain");
   }
 
   @Test
@@ -676,98 +724,144 @@ class RealZoomOutTest {
     var meshes = inSnapshot(streamer);
     assertEquals((sizeX / 64) * (sizeZ / 64), meshes.size());
 
-    // The top of each cell of two by two blocks, and the walls by the edge of a cell they stand
-    // on: `x` for one along z at that x, and the same for `z`.
-    int cell = 2 * UNITS;
-    int cellsX = sizeX / 2;
-    int cellsZ = sizeZ / 2;
-    var top = new int[cellsZ][cellsX];
-    for (var row : top) Arrays.fill(row, Integer.MIN_VALUE);
-    var walls = new HashMap<String, List<Quad>>();
-    long quadsInAll = 0;
-    int most = 0;
-    for (var mesh : meshes.values()) {
-      assertEquals(TilePlan.SKIN, mesh.detail());
-      quadsInAll += mesh.quadCount();
-      most = Math.max(most, mesh.quadCount());
-      for (var quad : quads(mesh)) {
-        if (quad.translucent()) continue;
-        if (quad.minY() == quad.maxY()) {
-          int cx = Math.floorDiv(quad.minX(), cell) - minX / 2;
-          int cz = Math.floorDiv(quad.minZ(), cell) - minZ / 2;
-          assertEquals(cell, quad.maxX() - quad.minX(), "a top fills its cell");
-          assertEquals(cell, quad.maxZ() - quad.minZ(), "a top fills its cell");
-          assertEquals(Integer.MIN_VALUE, top[cz][cx], "one top a cell");
-          top[cz][cx] = quad.minY();
-        } else if (quad.minX() == quad.maxX()) {
-          walls
-              .computeIfAbsent("x" + quad.minX() + "," + quad.minZ(), k -> new ArrayList<>())
-              .add(quad);
-        } else {
-          assertEquals(quad.minZ(), quad.maxZ(), "a wall stands along x or along z");
-          walls
-              .computeIfAbsent("z" + quad.minZ() + "," + quad.minX(), k -> new ArrayList<>())
-              .add(quad);
+    var ground = new SkinGround();
+    ground.addMeshes(meshes.values());
+    ground.assertClosed();
+    assertTrue(details.stream().allMatch(detail -> detail == 0), "details asked for: " + details);
+  }
+
+  private enum Direction {
+    WEST(-1, 0),
+    EAST(1, 0),
+    NORTH(0, -1),
+    SOUTH(0, 1);
+
+    private final int dx;
+    private final int dz;
+
+    Direction(int dx, int dz) {
+      this.dx = dx;
+      this.dz = dz;
+    }
+
+    SkinEdge edgeOf(int x, int z, int span) {
+      if (dx != 0) return new SkinEdge(true, x + (dx > 0 ? span : 0), z);
+      return new SkinEdge(false, z + (dz > 0 ? span : 0), x);
+    }
+  }
+
+  /// An edge is keyed by its fixed coordinate and where it starts along the other axis.
+  private record SkinEdge(boolean alongZ, int fixed, int start) {}
+
+  /// One top per two-by-two block cell, and wall bands on the edges of those cells.
+  private final class SkinGround {
+    private static final int CELL = 2 * UNITS;
+    private static final int MISSING = Integer.MIN_VALUE;
+    private static final List<Direction> DIRECTIONS = List.of(Direction.values());
+    private final int cellsX = sizeX / 2;
+    private final int cellsZ = sizeZ / 2;
+    private final int[][] tops = new int[cellsZ][cellsX];
+    private final Map<SkinEdge, List<Quad>> walls = new HashMap<>();
+
+    SkinGround() {
+      for (var row : tops) Arrays.fill(row, MISSING);
+    }
+
+    void addMeshes(Collection<TileMesh> meshes) {
+      long quadsInAll = 0;
+      int most = 0;
+      for (var mesh : meshes) {
+        assertEquals(TilePlan.SKIN, mesh.detail());
+        quadsInAll += mesh.quadCount();
+        most = Math.max(most, mesh.quadCount());
+        for (var quad : quads(mesh)) {
+          if (!quad.translucent()) add(quad);
         }
       }
+      System.out.printf(
+          "real skins: %d tiles, %d quads, %d in the largest%n", meshes.size(), quadsInAll, most);
+      // The skins of 16 tiles share buffers with room for 4,096 quads a tile.
+      long average = quadsInAll / meshes.size();
+      assertTrue(average < 4096, "quads a skin: " + average);
     }
-    System.out.printf(
-        "real skins: %d tiles, %d quads, %d in the largest%n", meshes.size(), quadsInAll, most);
-    // A skin is a small part of its tile, which is tens of thousands of quads, and the skins of a
-    // block of 16 tiles share buffers with room for 4,096 quads each.
-    assertTrue(quadsInAll / meshes.size() < 4096, "quads a skin: " + quadsInAll / meshes.size());
 
-    int open = 0;
-    String first = null;
-    for (int cz = 0; cz < cellsZ; cz++) {
-      for (int cx = 0; cx < cellsX; cx++) {
-        assertTrue(top[cz][cx] != Integer.MIN_VALUE, "no ground over cell " + cx + "," + cz);
-        int x = (cx + minX / 2) * cell;
-        int z = (cz + minZ / 2) * cell;
-        int[][] sides = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
-        for (int[] side : sides) {
-          int nx = cx + side[0];
-          int nz = cz + side[1];
-          boolean outside = nx < 0 || nx >= cellsX || nz < 0 || nz >= cellsZ;
-          // Beside lower ground the wall must reach it. At the edge of the snapshot it must reach
-          // the bottom of the world, as the side of a whole tile does.
-          int foot = outside ? WORLD_BOTTOM : top[nz][nx];
-          if (foot == Integer.MIN_VALUE || foot >= top[cz][cx]) continue;
-          String edge =
-              side[0] != 0
-                  ? "x" + (side[0] > 0 ? x + cell : x) + "," + z
-                  : "z" + (side[1] > 0 ? z + cell : z) + "," + x;
-          int height = top[cz][cx];
-          // A tall wall is drawn in bands, one over another, and they leave nothing between them.
-          var bands = new ArrayList<>(walls.getOrDefault(edge, List.of()));
-          bands.sort(Comparator.comparingInt(Quad::minY));
-          int reached = foot;
-          for (var band : bands)
-            if (band.minY() <= reached) reached = Math.max(reached, band.maxY());
-          boolean closed = !bands.isEmpty() && bands.get(0).minY() <= foot && reached >= height;
-          if (!closed) {
+    private void add(Quad quad) {
+      if (quad.minY() == quad.maxY()) {
+        addTop(quad);
+        return;
+      }
+      walls.computeIfAbsent(edgeOfWall(quad), unused -> new ArrayList<>()).add(quad);
+    }
+
+    private void addTop(Quad quad) {
+      int cx = Math.floorDiv(quad.minX(), CELL) - minX / 2;
+      int cz = Math.floorDiv(quad.minZ(), CELL) - minZ / 2;
+      assertEquals(CELL, quad.maxX() - quad.minX(), "a top fills its cell");
+      assertEquals(CELL, quad.maxZ() - quad.minZ(), "a top fills its cell");
+      assertEquals(MISSING, tops[cz][cx], "one top a cell");
+      tops[cz][cx] = quad.minY();
+    }
+
+    private static SkinEdge edgeOfWall(Quad quad) {
+      if (quad.minX() == quad.maxX()) return new SkinEdge(true, quad.minX(), quad.minZ());
+      assertEquals(quad.minZ(), quad.maxZ(), "a wall stands along x or along z");
+      return new SkinEdge(false, quad.minZ(), quad.minX());
+    }
+
+    void assertClosed() {
+      int open = 0;
+      String first = null;
+      for (int cz = 0; cz < cellsZ; cz++) {
+        for (int cx = 0; cx < cellsX; cx++) {
+          int height = tops[cz][cx];
+          assertTrue(height != MISSING, "no ground over cell " + cx + "," + cz);
+          int x = (cx + minX / 2) * CELL;
+          int z = (cz + minZ / 2) * CELL;
+          for (var side : DIRECTIONS) {
+            int foot = adjacentHeight(cx + side.dx, cz + side.dz);
+            if (foot == MISSING || foot >= height) continue;
+            var bands = walls.getOrDefault(side.edgeOf(x, z, CELL), List.of());
+            if (reaches(bands, foot, height)) continue;
             open++;
-            if (first == null)
+            if (first == null) {
               first =
                   "cell "
                       + cx
                       + ","
                       + cz
                       + " toward "
-                      + side[0]
+                      + side.dx
                       + ","
-                      + side[1]
+                      + side.dz
                       + ", from "
                       + height
                       + " down to "
                       + foot
                       + ", with "
-                      + walls.getOrDefault(edge, List.of());
+                      + bands;
+            }
           }
         }
       }
+      assertEquals(0, open, "steps with no wall, the first at " + first);
     }
-    assertEquals(0, open, "steps with no wall, the first at " + first);
-    assertTrue(details.stream().allMatch(detail -> detail == 0), "details asked for: " + details);
+
+    private int adjacentHeight(int x, int z) {
+      // An interior wall reaches the lower ground. At the capture edge it reaches world bottom.
+      if (x < 0 || x >= cellsX || z < 0 || z >= cellsZ) return WORLD_BOTTOM;
+      return tops[z][x];
+    }
+
+    private static boolean reaches(List<Quad> bands, int foot, int height) {
+      // A tall wall can have several bands. Only contiguous bands extend the covered interval.
+      var sorted = new ArrayList<>(bands);
+      sorted.sort(Comparator.comparingInt(Quad::minY));
+      int reached = foot;
+      for (var band : sorted) {
+        if (band.minY() > reached) break;
+        reached = Math.max(reached, band.maxY());
+      }
+      return reached >= height;
+    }
   }
 }

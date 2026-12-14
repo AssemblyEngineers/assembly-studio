@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
@@ -270,13 +272,16 @@ class RealRegionTest {
       if (left > 0) LockSupport.parkNanos(left);
     }
     peakDirect = Math.max(peakDirect, direct());
-    int shown = 0;
-    for (var mesh : streamer.meshes()) {
-      int tx = Math.floorDiv(mesh.bounds().ox(), 64);
-      int tz = Math.floorDiv(mesh.bounds().oz(), 64);
-      if (tx >= 0 && tx < GRID && tz >= 0 && tz < GRID) shown++;
-    }
+    int shown = (int) streamer.meshes().stream().filter(RealRegionTest::inRegion).count();
     return looked(shown, fill, times.stream().skip(WARMUP_FRAMES).toList(), peakDirect);
+  }
+
+  private static boolean inRegion(TileMesh mesh) {
+    return inRegion(Math.floorDiv(mesh.bounds().ox(), 64), Math.floorDiv(mesh.bounds().oz(), 64));
+  }
+
+  private static boolean inRegion(long tx, long tz) {
+    return tx >= 0 && tx < GRID && tz >= 0 && tz < GRID;
   }
 
   private static Look looked(int shown, double fill, List<FrameWork> samples, long peakDirect) {
@@ -306,26 +311,101 @@ class RealRegionTest {
     return best;
   }
 
+  private record RegionFixture(Map<String, Stored> store, long detail0) {
+    static RegionFixture load() throws IOException {
+      // The build prepares the tile store. A missing store is an error even when the capture
+      // exists.
+      RealTerrainFixture.requireRegionCapture();
+      requireFixture(Files.isDirectory(SITE.resolve(".ae/scene/tiles")), "no tiles at " + SITE);
+      requireFixture(Files.isRegularFile(ARCHIVE), "no asset archive at " + ARCHIVE);
+      var store = index();
+      long detail0 =
+          store.values().stream().filter(tile -> tile.detail() == TilePlan.ENGINE_DETAIL).count();
+      requireFixture(detail0 >= GRID * GRID, "the store holds " + detail0 + " tiles at detail 0");
+      return new RegionFixture(store, detail0);
+    }
+  }
+
+  private static TileStreamer.Config regionConfig() {
+    return TileStreamer.Config.world(SITE, Optional.of(ARCHIVE.toString()), "real");
+  }
+
+  private static final class RegionRenderer implements RenderThread.Sink {
+    private final TileStreamer streamer;
+    private final List<Throwable> failures = new CopyOnWriteArrayList<>();
+    private volatile RenderThread thread;
+
+    RegionRenderer(Map<String, Stored> store, TileStreamer.Config config, Camera initial) {
+      streamer = new TileStreamer(new SceneClient(engine(store)), config);
+      streamer.onFailure(failures::add);
+      thread = new RenderThread(streamer, params(initial), this);
+      streamer.onChange(thread::sceneChanged);
+    }
+
+    @Override
+    public void frame(RenderThread.Frame frame) {
+      var running = thread;
+      // The first delivery can race publication of the renderer that owns the frame.
+      if (running != null) running.release(frame);
+    }
+
+    @Override
+    public void failed(Throwable cause) {
+      failures.add(cause);
+    }
+
+    void awaitFrameDelivery() throws InterruptedException {
+      if (thread.awaitRest(60_000)) return;
+      if (!failures.isEmpty()) {
+        throw new AssertionError("Render frame delivery failed: " + failures, failures.getFirst());
+      }
+      throw new AssertionError("Timed out waiting for render frame delivery");
+    }
+
+    void stop() throws Exception {
+      thread.timing(null);
+      var stopped = thread.requestStop();
+      streamer.close();
+      stopped.get(30, TimeUnit.SECONDS);
+      assertTrue(streamer.awaitStopped(30), "Tile streamer did not stop");
+    }
+  }
+
   @Test
   void theWholeRegionIsPlannedAndShownFromTheDistanceThatFramesItWithinTheFrameBudget()
       throws Exception {
     requireCpuClock();
-    // A capture that is not on this machine fails the test, or skips it by name when the build was
-    // told the captures are absent. Its tiles are the build's to make, so a store without them is
-    // a failure either way.
-    RealTerrainFixture.requireRegionCapture();
-    requireFixture(Files.isDirectory(SITE.resolve(".ae/scene/tiles")), "no tiles at " + SITE);
-    requireFixture(Files.isRegularFile(ARCHIVE), "no asset archive at " + ARCHIVE);
-    var store = index();
-    long detail0 =
-        store.values().stream().filter(t -> t.detail() == TilePlan.ENGINE_DETAIL).count();
-    requireFixture(detail0 >= GRID * GRID, "the store holds " + detail0 + " tiles at detail 0");
-
-    var config = TileStreamer.Config.world(SITE, Optional.of(ARCHIVE.toString()), "real");
+    var fixture = RegionFixture.load();
+    var config = regionConfig();
     double middle = GRID * 32;
     var framing = new Camera(middle, 70, middle, Math.toRadians(20), Math.toRadians(50), 2800);
+    assertRegionPlanned(framing, config);
 
-    // Planned: every tile of the region, whatever else is wanted.
+    long directBefore = direct();
+    var render = new RegionRenderer(fixture.store(), config, framing);
+    try {
+      var timing = new ViewTiming();
+      render.thread.timing(timing);
+      var wide = timing.measure(render, framing, directBefore);
+      assertTrue(render.streamer.allSkins(), "from 2800 blocks every tile is a skin");
+      var closerCamera =
+          new Camera(middle, 70, middle, Math.toRadians(20), Math.toRadians(45), 500);
+      var closer = timing.measure(render, closerCamera, directBefore);
+      printFraming(fixture.detail0(), wide, closer);
+
+      assertEquals(List.of(), render.failures);
+      assertEquals(GRID * GRID, wide.look().shown(), "every tile of the region is shown");
+      for (var view : List.of(wide, closer)) {
+        var result = view.look();
+        assertTrue(result.p(0.95) < FRAME_BUDGET_P95_MS, "p95 " + result.p(0.95) + " ms");
+        assertTrue(result.worst() < WIDE_BUDGET_MAX_MS, "worst frame " + result.worst() + " ms");
+      }
+    } finally {
+      render.stop();
+    }
+  }
+
+  private static void assertRegionPlanned(Camera framing, TileStreamer.Config config) {
     var wanted =
         TilePlan.wanted(
             framing.x(),
@@ -334,114 +414,79 @@ class RealRegionTest {
             config.near(),
             config.maxTiles(),
             List.of(SceneTile.Layer.WORLD));
-    int planned = 0;
-    for (var w : wanted)
-      if (w.id().tx() >= 0 && w.id().tx() < GRID && w.id().tz() >= 0 && w.id().tz() < GRID)
-        planned++;
+    long planned = wanted.stream().filter(tile -> inRegion(tile.id().tx(), tile.id().tz())).count();
     assertEquals(GRID * GRID, planned, "the plan holds every tile of the region");
+  }
 
-    long directBefore = direct();
-    var streamer = new TileStreamer(new SceneClient(engine(store)), config);
-    var failures = new CopyOnWriteArrayList<Throwable>();
-    streamer.onFailure(failures::add);
-    var times = new CopyOnWriteArrayList<FrameWork>();
-    var holder = new RenderThread[1];
-    var thread =
-        new RenderThread(
-            streamer,
-            params(framing),
-            new RenderThread.Sink() {
-              @Override
-              public void frame(RenderThread.Frame frame) {
-                var running = holder[0];
-                if (running != null) running.release(frame);
-              }
+  private record FramingLook(Look look, long direct, long cache, long skinBuffers, long quads) {}
 
-              @Override
-              public void failed(Throwable cause) {
-                failures.add(cause);
-              }
-            });
-    holder[0] = thread;
-    try {
-      streamer.onChange(thread::sceneChanged);
-      var skinBuffers = new AtomicLong();
-      var quadsDrawn = new AtomicLong();
-      thread.timing(
-          new WorkTiming() {
-            @Override
-            void record(long sync, FrameWork work, RenderThread.Parts parts) {
-              times.add(work);
-              skinBuffers.accumulateAndGet(parts.skinBufferBytes(), Math::max);
-              quadsDrawn.set(parts.opaqueQuads() + parts.translucentQuads());
-            }
-          });
+  private static final class ViewTiming extends WorkTiming {
+    private final List<FrameWork> times = new CopyOnWriteArrayList<>();
+    private final AtomicLong skinBuffers = new AtomicLong();
+    private final AtomicLong quadsDrawn = new AtomicLong();
 
-      // The whole region from far above, where a block is a quarter of a pixel and every tile is
-      // a skin, then closer, where the tiles round the point the camera looks at are whole.
-      var wideCamera = framing;
-      var wide = look(streamer, thread, times, wideCamera);
-      wide = retried(wide, thread, times, wideCamera);
-      long directWide = direct() - directBefore;
-      long wideSkinBuffers = skinBuffers.get();
-      long wideQuads = quadsDrawn.get();
-      long wideCache = streamer.cachedBytes();
-      assertTrue(streamer.allSkins(), "from 2800 blocks every tile is a skin");
-      var closerCamera =
-          new Camera(middle, 70, middle, Math.toRadians(20), Math.toRadians(45), 500);
-      var closer = look(streamer, thread, times, closerCamera);
-      closer = retried(closer, thread, times, closerCamera);
-      System.out.printf(
-          "Real region, %d tiles at detail 0 in the store%n"
-              + "  from 2800 blocks: %d of %d tiles shown, filled in %.1f s, direct %.0f MiB"
-              + " (peak %.0f), frames p50 %.1f p95 %.1f p99 %.1f max %.1f ms%n"
-              + "  from 500 blocks: %d of %d tiles shown, filled in %.1f s, direct peak %.0f MiB,"
-              + " frames p50 %.1f p95 %.1f p99 %.1f max %.1f ms%n"
-              + "  cache %.0f MiB, and %.0f MiB from 2800 blocks%n"
-              + "  skin buffers on the graphics card %.0f MiB from 2800 blocks and %.0f MiB at"
-              + " most; %d quads drawn from 2800 blocks and %d from 500%n",
-          detail0,
-          wide.shown(),
-          GRID * GRID,
-          wide.fillSeconds(),
-          directWide / 1048576.0,
-          wide.peakDirect() / 1048576.0,
-          wide.p(0.5),
-          wide.p(0.95),
-          wide.p(0.99),
-          wide.worst(),
-          closer.shown(),
-          GRID * GRID,
-          closer.fillSeconds(),
-          closer.peakDirect() / 1048576.0,
-          closer.p(0.5),
-          closer.p(0.95),
-          closer.p(0.99),
-          closer.worst(),
-          streamer.cachedBytes() / 1048576.0,
-          wideCache / 1048576.0,
-          wideSkinBuffers / 1048576.0,
-          skinBuffers.get() / 1048576.0,
-          wideQuads,
-          quadsDrawn.get());
-      System.out.printf(
-          Locale.ROOT,
-          "  budget basis %s; raw wall maxima %.1f ms (wide), %.1f ms (near)%n",
-          STRICT_WALL_CLOCK ? "wall clock" : "max(render CPU, measured GPU)",
-          wide.wall()[wide.wall().length - 1] / 1e6,
-          closer.wall()[closer.wall().length - 1] / 1e6);
-
-      assertEquals(List.of(), failures);
-      assertEquals(GRID * GRID, wide.shown(), "every tile of the region is shown");
-      for (var one : List.of(wide, closer)) {
-        assertTrue(one.p(0.95) < FRAME_BUDGET_P95_MS, "p95 " + one.p(0.95) + " ms");
-        assertTrue(one.worst() < WIDE_BUDGET_MAX_MS, "worst frame " + one.worst() + " ms");
-      }
-    } finally {
-      thread.timing(null);
-      thread.close();
-      streamer.close();
+    @Override
+    void record(long sync, FrameWork work, RenderThread.Parts parts) {
+      times.add(work);
+      skinBuffers.accumulateAndGet(parts.skinBufferBytes(), Math::max);
+      quadsDrawn.set(parts.opaqueQuads() + parts.translucentQuads());
     }
+
+    FramingLook measure(RegionRenderer render, Camera camera, long directBefore)
+        throws InterruptedException {
+      var first = look(render.streamer, render.thread, times, camera);
+      var measured = retried(first, render.thread, times, camera);
+      return new FramingLook(
+          measured,
+          direct() - directBefore,
+          render.streamer.cachedBytes(),
+          skinBuffers.get(),
+          quadsDrawn.get());
+    }
+  }
+
+  private static void printFraming(long detail0, FramingLook wideView, FramingLook closerView) {
+    var wide = wideView.look();
+    var closer = closerView.look();
+    System.out.printf(
+        "Real region, %d tiles at detail 0 in the store%n"
+            + "  from 2800 blocks: %d of %d tiles shown, filled in %.1f s, direct %.0f MiB"
+            + " (peak %.0f), frames p50 %.1f p95 %.1f p99 %.1f max %.1f ms%n"
+            + "  from 500 blocks: %d of %d tiles shown, filled in %.1f s, direct peak %.0f MiB,"
+            + " frames p50 %.1f p95 %.1f p99 %.1f max %.1f ms%n"
+            + "  cache %.0f MiB, and %.0f MiB from 2800 blocks%n"
+            + "  skin buffers on the graphics card %.0f MiB from 2800 blocks and %.0f MiB at"
+            + " most; %d quads drawn from 2800 blocks and %d from 500%n",
+        detail0,
+        wide.shown(),
+        GRID * GRID,
+        wide.fillSeconds(),
+        wideView.direct() / 1048576.0,
+        wide.peakDirect() / 1048576.0,
+        wide.p(0.5),
+        wide.p(0.95),
+        wide.p(0.99),
+        wide.worst(),
+        closer.shown(),
+        GRID * GRID,
+        closer.fillSeconds(),
+        closer.peakDirect() / 1048576.0,
+        closer.p(0.5),
+        closer.p(0.95),
+        closer.p(0.99),
+        closer.worst(),
+        closerView.cache() / 1048576.0,
+        wideView.cache() / 1048576.0,
+        wideView.skinBuffers() / 1048576.0,
+        closerView.skinBuffers() / 1048576.0,
+        wideView.quads(),
+        closerView.quads());
+    System.out.printf(
+        Locale.ROOT,
+        "  budget basis %s; raw wall maxima %.1f ms (wide), %.1f ms (near)%n",
+        STRICT_WALL_CLOCK ? "wall clock" : "max(render CPU, measured GPU)",
+        wide.wall()[wide.wall().length - 1] / 1e6,
+        closer.wall()[closer.wall().length - 1] / 1e6);
   }
 
   // ---- every phase of use, loading included ----
@@ -526,190 +571,195 @@ class RealRegionTest {
   @Test
   void everyPhaseOfUseIncludingLoadingStaysWithinTheFrameBudget() throws Exception {
     requireCpuClock();
-    // A capture that is not on this machine fails the test, or skips it by name when the build was
-    // told the captures are absent. Its tiles are the build's to make, so a store without them is
-    // a failure either way.
-    RealTerrainFixture.requireRegionCapture();
-    requireFixture(Files.isDirectory(SITE.resolve(".ae/scene/tiles")), "no tiles at " + SITE);
-    requireFixture(Files.isRegularFile(ARCHIVE), "no asset archive at " + ARCHIVE);
-    var store = index();
-    long detail0 =
-        store.values().stream().filter(t -> t.detail() == TilePlan.ENGINE_DETAIL).count();
-    requireFixture(detail0 >= GRID * GRID, "the store holds " + detail0 + " tiles at detail 0");
+    var fixture = RegionFixture.load();
 
     List<String> failed = List.of();
     for (int run = 1; run <= 3; run++) {
       System.out.println("Run " + run + " of the script");
-      failed = runScript(store);
+      failed = runScript(fixture.store());
       if (failed.isEmpty()) break;
     }
     assertEquals(List.of(), failed, "frames over the budget in every run");
   }
 
-  private List<String> runScript(Map<String, Stored> store) throws Exception {
-    var config = TileStreamer.Config.world(SITE, Optional.of(ARCHIVE.toString()), "real");
-    var streamer = new TileStreamer(new SceneClient(engine(store)), config);
-    var failures = new CopyOnWriteArrayList<Throwable>();
-    streamer.onFailure(failures::add);
+  private static List<String> runScript(Map<String, Stored> store) throws Exception {
     var script = phases();
-    var frames = new CopyOnWriteArrayList<Frame>();
-    var deliveries = new CopyOnWriteArrayList<Frame>();
-    var phase = new String[] {"Start"};
-    var holder = new RenderThread[1];
-    var thread =
-        new RenderThread(
-            streamer,
-            params(script.get(0).camera().apply(0)),
-            new RenderThread.Sink() {
-              @Override
-              public void frame(RenderThread.Frame frame) {
-                var running = holder[0];
-                if (running != null) running.release(frame);
-              }
-
-              @Override
-              public void failed(Throwable cause) {
-                failures.add(cause);
-              }
-            });
-    holder[0] = thread;
+    var initial = script.getFirst().camera().apply(0);
+    var render = new RegionRenderer(store, regionConfig(), initial);
     try {
-      streamer.onChange(thread::sceneChanged);
-      thread.timing(
-          new WorkTiming() {
-            @Override
-            void record(long sync, FrameWork work, RenderThread.Parts parts) {
-              frames.add(new Frame(phase[0], sync, work, parts));
-            }
+      var timing = new ScriptTiming();
+      render.thread.timing(timing);
+      warmUp(render, initial);
+      timing.frames.clear();
 
-            @Override
-            public void delivered(long latencyNanos) {
-              deliveries.add(new Frame(phase[0], 0, new FrameWork(latencyNanos, 0, 0), null));
-            }
-          });
-      // The context and shaders of a window are made when it opens, before anyone moves.
-      while (thread.frames() < 1) Thread.sleep(5);
-      for (int i = 1; i <= WARMUP_FRAMES; i++) {
-        long before = thread.frames();
-        thread.update(params(script.get(0).camera().apply(0).orbit(0.001 * i, 0)));
-        while (thread.frames() == before) Thread.sleep(5);
-      }
-      frames.clear();
-      boolean skins = streamer.allSkins();
       var switches = new ArrayList<String>();
-      for (var one : script) {
-        phase[0] = one.name();
-        for (int f = 0; f < one.frames(); f++) {
-          long begun = System.nanoTime();
-          var camera = one.camera().apply(f);
-          // The view is driven as the pane drives it, with the size of a block in the pane, so the
-          // tiles all become skins and whole again as the camera goes out and in while they load.
-          if (f % 10 == 0) {
-            streamer.view(
-                camera.x(),
-                camera.z(),
-                2 * camera.distance(),
-                Camera.blockPixels(PANE_HEIGHT, camera.distance()));
-            if (streamer.allSkins() != skins) {
-              skins = !skins;
-              switches.add(
-                  String.format(
-                      Locale.ROOT,
-                      "%s frame %d, %.0f blocks off: %s",
-                      one.name(),
-                      f,
-                      camera.distance(),
-                      skins ? "all skins" : "whole tiles near"));
-            }
-          }
-          thread.update(params(camera));
-          long left = FRAME_NANOS - (System.nanoTime() - begun);
-          if (left > 0) LockSupport.parkNanos(left);
-        }
+      boolean skins = render.streamer.allSkins();
+      for (var phase : script) {
+        timing.phase = phase.name();
+        skins = drivePhase(render, phase, skins, switches);
       }
-      phase[0] = "Rest";
-      Thread.sleep(500);
-      thread.timing(null);
+      timing.phase = "Rest";
+      render.awaitFrameDelivery();
+      render.thread.timing(null);
 
-      var table = new StringBuilder();
-      table.append(
-          "| Phase | Frames | Wall p50 | Wall p95 | Wall p99 | Wall max | Wall >33 ms | Budget p95 | Budget max | Worst wall frame went to |\n"
-              + "|---|---|---|---|---|---|---|---|---|---|\n");
-      var failed = new ArrayList<String>();
-      var every = new ArrayList<Frame>();
-      for (var one : script) {
-        var mine = frames.stream().filter(fr -> fr.phase().equals(one.name())).toList();
-        every.addAll(mine);
-        long[] totals = mine.stream().mapToLong(Frame::total).sorted().toArray();
-        long[] scored = mine.stream().mapToLong(fr -> fr.work().budgetTime()).sorted().toArray();
-        var worst =
-            mine.stream().max(java.util.Comparator.comparingLong(Frame::total)).orElseThrow();
-        long over = mine.stream().filter(fr -> fr.total() > 33_000_000L).count();
-        table.append(
-            String.format(
-                Locale.ROOT,
-                "| %s | %d | %.1f ms | %.1f ms | %.1f ms | %.1f ms | %d | %.1f ms | %.1f ms | %s |%n",
-                one.name(),
-                totals.length,
-                percentile(totals, 0.5),
-                percentile(totals, 0.95),
-                percentile(totals, 0.99),
-                totals[totals.length - 1] / 1e6,
-                over,
-                percentile(scored, 0.95),
-                scored[scored.length - 1] / 1e6,
-                parts(worst)));
-        if (percentile(scored, 0.95) >= FRAME_BUDGET_P95_MS)
-          failed.add(one.name() + " p95 " + percentile(scored, 0.95));
-        if (scored[scored.length - 1] / 1e6 >= FRAME_BUDGET_MAX_MS)
-          failed.add(one.name() + " max " + scored[scored.length - 1] / 1e6);
-      }
-      System.out.println("Per phase, real region, loading included:\n" + table);
-      System.out.println("Switches between whole tiles and all skins: " + switches);
-      assertTrue(switches.size() >= 2, "the script goes through the switch both ways: " + switches);
-      System.out.println(
-          "Budget basis: " + (STRICT_WALL_CLOCK ? "wall clock" : "max(render CPU, measured GPU)"));
-      // The turn above is the render thread's. A frame reaches the pane when the GPU has finished
-      // it, so what a person waits for is this: the start of the turn to the delivery.
-      var latency = new StringBuilder("Delivery, start of the turn to the sink:\n");
-      for (var one : script) {
-        long[] sorted =
-            deliveries.stream()
-                .filter(fr -> fr.phase().equals(one.name()))
-                .mapToLong(Frame::total)
-                .sorted()
-                .toArray();
-        if (sorted.length == 0) continue;
-        latency.append(
-            String.format(
-                Locale.ROOT,
-                "  %s: %d frames, p50 %.1f ms, p95 %.1f ms, max %.1f ms%n",
-                one.name(),
-                sorted.length,
-                percentile(sorted, 0.5),
-                percentile(sorted, 0.95),
-                sorted[sorted.length - 1] / 1e6));
-      }
-      System.out.print(latency);
-      var spikes =
-          every.stream()
-              .sorted(java.util.Comparator.comparingLong(Frame::total).reversed())
-              .limit(8)
-              .toList();
-      for (var spike : spikes)
-        System.out.printf(
-            Locale.ROOT,
-            "  spike %s %.1f ms (sync %.1f): %s%n",
-            spike.phase(),
-            spike.total() / 1e6,
-            spike.sync() / 1e6,
-            parts(spike));
-      assertEquals(List.of(), failures);
+      var failed = reportScript(script, timing, switches);
+      assertEquals(List.of(), render.failures);
       return failed;
     } finally {
-      thread.timing(null);
-      thread.close();
-      streamer.close();
+      render.stop();
     }
+  }
+
+  private record Delivery(String phase, long nanos) {}
+
+  private static final class ScriptTiming extends WorkTiming {
+    private final List<Frame> frames = new CopyOnWriteArrayList<>();
+    private final List<Delivery> deliveries = new CopyOnWriteArrayList<>();
+    // The script moves on the test thread. Both callbacks label samples on the render thread.
+    private volatile String phase = "Start";
+
+    @Override
+    void record(long sync, FrameWork work, RenderThread.Parts parts) {
+      frames.add(new Frame(phase, sync, work, parts));
+    }
+
+    @Override
+    public void delivered(long latencyNanos) {
+      deliveries.add(new Delivery(phase, latencyNanos));
+    }
+  }
+
+  private static void warmUp(RegionRenderer render, Camera initial) throws InterruptedException {
+    // A preview makes the context and shaders before anyone moves.
+    render.awaitFrameDelivery();
+    assertTrue(render.thread.frames() > 0, "No initial frame reached the sink");
+    for (int i = 1; i <= WARMUP_FRAMES; i++) {
+      long before = render.thread.frames();
+      render.thread.update(params(initial.orbit(0.001 * i, 0)));
+      render.awaitFrameDelivery();
+      assertTrue(render.thread.frames() > before, "No warmup frame reached the sink at step " + i);
+    }
+  }
+
+  private static boolean drivePhase(
+      RegionRenderer render, Phase phase, boolean skins, List<String> switches) {
+    for (int frame = 0; frame < phase.frames(); frame++) {
+      long begun = System.nanoTime();
+      var camera = phase.camera().apply(frame);
+      // The pane tells the streamer how large a block looks, so the script crosses the threshold
+      // between whole tiles and skins while tiles are loading.
+      if (frame % 10 == 0) {
+        render.streamer.view(
+            camera.x(),
+            camera.z(),
+            2 * camera.distance(),
+            Camera.blockPixels(PANE_HEIGHT, camera.distance()));
+        boolean next = render.streamer.allSkins();
+        if (next != skins) {
+          skins = next;
+          switches.add(
+              String.format(
+                  Locale.ROOT,
+                  "%s frame %d, %.0f blocks off: %s",
+                  phase.name(),
+                  frame,
+                  camera.distance(),
+                  skins ? "all skins" : "whole tiles near"));
+        }
+      }
+      render.thread.update(params(camera));
+      long left = FRAME_NANOS - (System.nanoTime() - begun);
+      if (left > 0) LockSupport.parkNanos(left);
+    }
+    return skins;
+  }
+
+  private static List<String> reportScript(
+      List<Phase> script, ScriptTiming timing, List<String> switches) {
+    var table =
+        new StringBuilder(
+            "| Phase | Frames | Wall p50 | Wall p95 | Wall p99 | Wall max | Wall >33 ms | Budget p95 | Budget max | Worst wall frame went to |\n"
+                + "|---|---|---|---|---|---|---|---|---|---|\n");
+    var failed = new ArrayList<String>();
+    var every = new ArrayList<Frame>();
+    for (var phase : script) {
+      var samples =
+          timing.frames.stream().filter(frame -> frame.phase().equals(phase.name())).toList();
+      every.addAll(samples);
+      appendPhase(phase.name(), samples, table, failed);
+    }
+    System.out.println("Per phase, real region, loading included:\n" + table);
+    System.out.println("Switches between whole tiles and all skins: " + switches);
+    assertTrue(switches.size() >= 2, "the script goes through the switch both ways: " + switches);
+    System.out.println(
+        "Budget basis: " + (STRICT_WALL_CLOCK ? "wall clock" : "max(render CPU, measured GPU)"));
+    printDeliveryLatency(script, timing.deliveries);
+    printSpikes(every);
+    return failed;
+  }
+
+  private static void appendPhase(
+      String name, List<Frame> samples, StringBuilder table, List<String> failed) {
+    assertTrue(!samples.isEmpty(), "No frames recorded for " + name);
+    long[] totals = samples.stream().mapToLong(Frame::total).sorted().toArray();
+    long[] scored =
+        samples.stream().mapToLong(frame -> frame.work().budgetTime()).sorted().toArray();
+    var worst = samples.stream().max(Comparator.comparingLong(Frame::total)).orElseThrow();
+    long over = samples.stream().filter(frame -> frame.total() > 33_000_000L).count();
+    double budgetP95 = percentile(scored, 0.95);
+    double budgetMax = scored[scored.length - 1] / 1e6;
+    table.append(
+        String.format(
+            Locale.ROOT,
+            "| %s | %d | %.1f ms | %.1f ms | %.1f ms | %.1f ms | %d | %.1f ms | %.1f ms | %s |%n",
+            name,
+            totals.length,
+            percentile(totals, 0.5),
+            percentile(totals, 0.95),
+            percentile(totals, 0.99),
+            totals[totals.length - 1] / 1e6,
+            over,
+            budgetP95,
+            budgetMax,
+            parts(worst)));
+    if (budgetP95 >= FRAME_BUDGET_P95_MS) failed.add(name + " p95 " + budgetP95);
+    if (budgetMax >= FRAME_BUDGET_MAX_MS) failed.add(name + " max " + budgetMax);
+  }
+
+  private static void printDeliveryLatency(List<Phase> script, List<Delivery> deliveries) {
+    // CPU work ends before the GPU finishes the image a builder can see.
+    var latency = new StringBuilder("Delivery, start of the turn to the sink:\n");
+    for (var phase : script) {
+      long[] sorted =
+          deliveries.stream()
+              .filter(frame -> frame.phase().equals(phase.name()))
+              .mapToLong(Delivery::nanos)
+              .sorted()
+              .toArray();
+      if (sorted.length == 0) continue;
+      latency.append(
+          String.format(
+              Locale.ROOT,
+              "  %s: %d frames, p50 %.1f ms, p95 %.1f ms, max %.1f ms%n",
+              phase.name(),
+              sorted.length,
+              percentile(sorted, 0.5),
+              percentile(sorted, 0.95),
+              sorted[sorted.length - 1] / 1e6));
+    }
+    System.out.print(latency);
+  }
+
+  private static void printSpikes(List<Frame> frames) {
+    var spikes =
+        frames.stream().sorted(Comparator.comparingLong(Frame::total).reversed()).limit(8).toList();
+    for (var spike : spikes)
+      System.out.printf(
+          Locale.ROOT,
+          "  spike %s %.1f ms (sync %.1f): %s%n",
+          spike.phase(),
+          spike.total() / 1e6,
+          spike.sync() / 1e6,
+          parts(spike));
   }
 }

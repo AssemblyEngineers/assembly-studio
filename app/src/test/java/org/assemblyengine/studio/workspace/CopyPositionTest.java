@@ -11,6 +11,7 @@ import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JLabel;
@@ -30,14 +31,42 @@ import org.junit.jupiter.api.io.TempDir;
 /// Copy position puts the cell the pointer was last over on the clipboard as a design file writes a
 /// position, from its key, the View menu and the palette.
 final class CopyPositionTest {
+  private static final String COPY_POSITION = "view.copy-position";
+  private static final String COPIED_POSITION = "[-14, 70, 99]";
+
   @TempDir Path temporaryDirectory;
 
   @Test
   void thePointedCellIsCopiedInTheDesignLanguagesFormAndTheStatusSaysWhichCell() throws Exception {
+    var copied = new ArrayList<String>();
+    var view = openWorkspace(copied);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> {
+        var action = Actions.get(COPY_POSITION);
+        assertEquals("Copy position", action.name());
+        assertNotNull(action.keyStroke(), "a command with no keyboard path is unfinished");
+        assertEquals(
+            "Point at a cell in the 3D, Top or Side view first.",
+            view.unavailableReason(COPY_POSITION));
+        view.run(COPY_POSITION);
+        assertEquals(List.of(), copied);
+
+        var pane = view.view3dPane();
+        pane.setSize(800, 520);
+        pointAt(pane, 400, new View3dPane.Pointed(new Point(-14, 70, 99), null));
+        assertCopyFromMenu(view, copied);
+        assertFarGroundCannotReplaceCopiedCell(view, copied);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private WorkspaceView openWorkspace(List<String> copied) throws Exception {
     Files.writeString(temporaryDirectory.resolve("site.ae"), "site = {}\n");
     var site = DemoSite.openLocal(temporaryDirectory);
     var runs = new MutationRuns();
-    var copied = new ArrayList<String>();
     var viewRef = new AtomicReference<WorkspaceView>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -56,83 +85,40 @@ final class CopyPositionTest {
       view.clipboard(copied::add);
       viewRef.set(view);
     });
-    var view = viewRef.get();
-    try {
-      WorkspaceTestSupport.awaitLoaded(view);
-      SwingUtilities.invokeAndWait(() -> {
-        var action = Actions.get("view.copy-position");
-        assertEquals("Copy position", action.name());
-        assertNotNull(action.keyStroke(), "a command with no keyboard path is unfinished");
+    return viewRef.get();
+  }
 
-        // Before the pointer has been over a cell there is nothing to copy, and it says so.
-        assertEquals(
-            "Point at a cell in the 3D, Top or Side view first.",
-            view.unavailableReason("view.copy-position"));
-        view.run("view.copy-position");
-        assertEquals(java.util.List.of(), copied);
+  private static void assertCopyFromMenu(WorkspaceView view, List<String> copied) {
+    // The pointer leaves the view to reach the menu, so the last pointed cell must be retained.
+    pointerEvent(view.view3dPane(), MouseEvent.MOUSE_EXITED, 900);
+    assertNull(view.unavailableReason(COPY_POSITION));
+    MenuBars.dispatch(view, COPY_POSITION);
+    assertEquals(List.of(COPIED_POSITION), copied);
 
-        var pane = view.view3dPane();
-        pane.setSize(800, 520);
-        pane.pointerCells(
-            ray -> cancelled -> Optional.of(new View3dPane.Pointed(new Point(-14, 70, 99), null)));
-        pane.dispatchEvent(
-            new MouseEvent(
-                pane,
-                MouseEvent.MOUSE_MOVED,
-                System.currentTimeMillis(),
-                0,
-                400,
-                260,
-                0,
-                false,
-                0));
-        pane.restPointerForTest();
-        // The pointer leaves the view to reach a menu or the palette, and the cell is kept.
-        pane.dispatchEvent(
-            new MouseEvent(
-                pane,
-                MouseEvent.MOUSE_EXITED,
-                System.currentTimeMillis(),
-                0,
-                900,
-                260,
-                0,
-                false,
-                0));
-        assertNull(view.unavailableReason("view.copy-position"));
+    var status = new StringBuilder();
+    texts(view.statusBar(), status);
+    assertTrue(status.toString().contains("Copied " + COPIED_POSITION + "."), status.toString());
+  }
 
-        MenuBars.dispatch(view, "view.copy-position");
-        assertEquals(java.util.List.of("[-14, 70, 99]"), copied);
+  private static void assertFarGroundCannotReplaceCopiedCell(
+      WorkspaceView view, List<String> copied) {
+    pointAt(view.view3dPane(), 410, new View3dPane.Pointed(new Point(3, 200, 4), null, false));
+    assertEquals(
+        "Point at nearer ground to copy a position. Far ground is drawn without its height.",
+        view.unavailableReason(COPY_POSITION));
+    view.run(COPY_POSITION);
+    assertEquals(List.of(COPIED_POSITION), copied);
+  }
 
-        var status = new StringBuilder();
-        texts(view.statusBar(), status);
-        assertTrue(status.toString().contains("Copied [-14, 70, 99]."), status.toString());
+  private static void pointAt(View3dPane pane, int x, View3dPane.Pointed hit) {
+    pane.pointerCells(ray -> cancelled -> Optional.of(hit));
+    pointerEvent(pane, MouseEvent.MOUSE_MOVED, x);
+    pane.restPointerForTest();
+  }
 
-        // Far ground has no level to copy, and the command says so in place of an older cell.
-        pane.pointerCells(ray ->
-            cancelled -> Optional.of(new View3dPane.Pointed(new Point(3, 200, 4), null, false)));
-        pane.dispatchEvent(
-            new MouseEvent(
-                pane,
-                MouseEvent.MOUSE_MOVED,
-                System.currentTimeMillis(),
-                0,
-                410,
-                260,
-                0,
-                false,
-                0));
-        pane.restPointerForTest();
-        assertEquals(
-            "Point at nearer ground to copy a position. Far ground is drawn without its"
-                + " height.",
-            view.unavailableReason("view.copy-position"));
-        view.run("view.copy-position");
-        assertEquals(java.util.List.of("[-14, 70, 99]"), copied);
-      });
-    } finally {
-      SwingUtilities.invokeAndWait(view::dispose);
-    }
+  private static void pointerEvent(View3dPane pane, int type, int x) {
+    pane.dispatchEvent(
+        new MouseEvent(pane, type, System.currentTimeMillis(), 0, x, 260, 0, false, 0));
   }
 
   private static void texts(Component root, StringBuilder text) {

@@ -21,12 +21,16 @@ import java.awt.event.MouseEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JTabbedPane;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.TestEngine;
@@ -42,6 +46,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.kit.ValueSource;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -428,85 +433,81 @@ class LiveSelectionTest {
     var view = live.view();
     try {
       var inspector = view.elementInspector();
-      var tabs = (javax.swing.JTabbedPane) edt(() -> named(inspector, "inspectorTabs"));
+      var tabs = (JTabbedPane) edt(() -> named(inspector, "inspectorTabs"));
       var element = edt(() -> tabs.getComponentAt(0));
       var settings = edt(() -> tabs.getComponentAt(1));
       await(
-          () ->
-              edt(() ->
-                  named(element, "field-cut_slope") instanceof javax.swing.JTextField field
-                      && !field.getText().isBlank()
-                      && named(element, "source-cut_slope--1-null")
-                          instanceof org.assemblyengine.studio.ui.kit.ValueSource source
-                      && source.source()
-                          == org.assemblyengine.studio.ui.kit.ValueSource.Source.SITE),
+          () -> edt(() -> inheritedCutSlope(element).filter(value -> !value.isBlank()).isPresent()),
           () -> "The Inspector did not show the inherited cut slope");
+
       SwingUtilities.invokeAndWait(() -> tabs.setSelectedIndex(1));
       await(
-          () ->
-              edt(() -> tabs.getSelectedIndex() == 1 && named(settings, "field-cut_slope") != null),
+          () -> edt(() -> tabs.getSelectedIndex() == 1 && cutSlopeField(settings) != null),
           () -> "The site settings tab did not open");
       SwingUtilities.invokeAndWait(() -> {
-        var site = (javax.swing.JTextField) named(settings, "field-cut_slope");
-        site.setText("1/2");
-        site.postActionEvent();
+        editCutSlope(settings, "1/2");
         inspector.showElementTab();
       });
       await(
-          () ->
-              edt(() ->
-                  named(element, "field-cut_slope") instanceof javax.swing.JTextField field
-                      && "1/2".equals(field.getText())
-                      && named(element, "source-cut_slope--1-null")
-                          instanceof org.assemblyengine.studio.ui.kit.ValueSource source
-                      && source.source()
-                          == org.assemblyengine.studio.ui.kit.ValueSource.Source.SITE),
+          () -> edt(() -> inheritedCutSlope(element).equals(Optional.of("1/2"))),
           () -> "The inherited value did not follow the site edit");
       ReviewScreenshotTest.shootEveryTheme("r9-site-value-inherited", view, WINDOW);
-      SwingUtilities.invokeAndWait(() -> {
-        var field = (javax.swing.JTextField) named(element, "field-cut_slope");
-        field.setText("2/3");
-        field.postActionEvent();
-      });
-      await(
-          () ->
-              edt(() ->
-                  named(element, "source-cut_slope--1-null")
-                          instanceof org.assemblyengine.studio.ui.kit.ValueSource source
-                      && source.source() == org.assemblyengine.studio.ui.kit.ValueSource.Source.HERE
-                      && inspector.currentMembers() != null
-                      && inspector.currentMembers().members().members().stream()
-                          .anyMatch(member ->
-                              member.name().equals("cut_slope") && member.written().isPresent())),
-          () -> text(element));
+
+      SwingUtilities.invokeAndWait(() -> editCutSlope(element, "2/3"));
+      await(() -> edt(() -> hasWrittenCutSlope(inspector, element)), () -> text(element));
       ReviewScreenshotTest.shootEveryTheme("r9-site-value-overridden", view, WINDOW);
-      SwingUtilities.invokeAndWait(() -> {
-        var valueSource =
-            (org.assemblyengine.studio.ui.kit.ValueSource)
-                named(element, "source-cut_slope--1-null");
-        var reset =
-            java.util.Arrays.stream(valueSource.getComponents())
-                .filter(JButton.class::isInstance)
-                .map(JButton.class::cast)
-                .findFirst()
-                .orElseThrow();
-        var resetName = reset.getAccessibleContext().getAccessibleName();
-        assertTrue(resetName.startsWith("Reset to site value "), resetName);
-        assertEquals("inspector.resetToSite", reset.getActionCommand());
-        reset.doClick(0);
-      });
+      SwingUtilities.invokeAndWait(() -> resetCutSlope(element));
       await(
-          () ->
-              edt(() ->
-                  named(element, "source-cut_slope--1-null")
-                          instanceof org.assemblyengine.studio.ui.kit.ValueSource source
-                      && source.source() == org.assemblyengine.studio.ui.kit.ValueSource.Source.SITE
-                      && named(element, "field-cut_slope") instanceof javax.swing.JTextField field
-                      && "1/2".equals(field.getText())),
+          () -> edt(() -> inheritedCutSlope(element).equals(Optional.of("1/2"))),
           () -> text(element));
     } finally {
       live.close();
     }
+  }
+
+  private static JTextField cutSlopeField(Component panel) {
+    return named(panel, "field-cut_slope") instanceof JTextField field ? field : null;
+  }
+
+  private static void editCutSlope(Component panel, String value) {
+    var field = cutSlopeField(panel);
+    assertNotNull(field, "cut slope field");
+    field.setText(value);
+    field.postActionEvent();
+  }
+
+  private static Optional<String> inheritedCutSlope(Component element) {
+    var field = cutSlopeField(element);
+    if (field == null || !cutSlopeHasSource(element, ValueSource.Source.SITE))
+      return Optional.empty();
+    return Optional.of(field.getText());
+  }
+
+  private static boolean cutSlopeHasSource(Component element, ValueSource.Source expected) {
+    return named(element, "source-cut_slope--1-null") instanceof ValueSource source
+        && source.source() == expected;
+  }
+
+  private static boolean hasWrittenCutSlope(ElementInspector inspector, Component element) {
+    var members = inspector.currentMembers();
+    return cutSlopeHasSource(element, ValueSource.Source.HERE)
+        && members != null
+        && members.members().members().stream()
+            .anyMatch(member -> member.name().equals("cut_slope") && member.written().isPresent());
+  }
+
+  private static void resetCutSlope(Component element) {
+    var valueSource = (ValueSource) named(element, "source-cut_slope--1-null");
+    var reset =
+        Arrays.stream(valueSource.getComponents())
+            .filter(JButton.class::isInstance)
+            .map(JButton.class::cast)
+            .findFirst()
+            .orElseThrow();
+    var resetName = reset.getAccessibleContext().getAccessibleName();
+    assertTrue(resetName.startsWith("Reset to site value "), resetName);
+    assertEquals("inspector.resetToSite", reset.getActionCommand());
+    reset.doClick(0);
   }
 
   @Test
@@ -866,116 +867,144 @@ class LiveSelectionTest {
   void sideRowsReportAndWriteTheSameLevel(Theme theme, double borderPhase) throws Exception {
     // The sweep edits the pad repeatedly without re-solving. Keep the ground candidate intact
     // so it remains valid for level checks after each edit.
-    var live = open(Theme.DARK, text -> text.replace("  fits = [berm]\n", ""));
+    var live = open(theme, text -> text.replace("  fits = [berm]\n", ""));
     var view = live.view();
-    record RowPixel(int level, int x, int y) {}
     try {
-      var pixels =
-          edt(() -> {
-            view.run("scene.next-shape");
-            view.view3dPane().setMode(ViewMode.ELEVATION);
-            for (int pass = 0; pass < 4; pass++) layout(view);
-            var slice = view.view3dPane().sliceView();
-            int section = slice.sectionZ();
-            double first = slice.shapePixel(6.5, -59, section)[1];
-            // Exercise a fractional row border that the painter rounds to a whole pixel.
-            slice.panBy(0, Math.floor(first) + borderPhase - first);
-            var points = new ArrayList<RowPixel>();
-            for (int level = -64; level <= -56; level++) {
-              var top = slice.shapePixel(6.5, level + 1, section);
-              int start = (int) Math.round(top[1]);
-              int end = (int) Math.round(slice.shapePixel(6.5, level, section)[1]);
-              int x = (int) Math.round(top[0]);
-              for (int y : new int[] {start, start + 1, (start + end) / 2, end - 1}) {
-                assertTrue(slice.drawingBounds().contains(x, y), "The sampled row is visible");
-                points.add(new RowPixel(level, x, y));
-              }
-            }
-            return points;
-          });
+      var pixels = edt(() -> sampleSideRows(view, borderPhase));
       var mismatches = new ArrayList<String>();
       for (var pixel : pixels) {
         awaitReachablePadLevels(view);
         int before = edt(() -> writtenPadLevel(view));
-        int hoverY =
-            edt(() -> {
-              var slice = view.view3dPane().sliceView();
-              var edgeBefore = slice.shapePixel(6.5, pixel.level(), slice.sectionZ());
-              var scaleBefore = slice.cellSize();
-              var originBefore = SwingUtilities.convertPoint(slice, 0, 0, view);
-              view.run("inspector.pickLevel");
-              var prompt = drawingPrompt(view.view3dPane());
-              assertTrue(prompt.isVisible(), "A level pick must be active before moving");
-              slice.dispatchEvent(
-                  new MouseEvent(
-                      slice,
-                      MouseEvent.MOUSE_MOVED,
-                      1,
-                      0,
-                      pixel.x(),
-                      pixel.y(),
-                      0,
-                      false,
-                      MouseEvent.NOBUTTON));
-              var description = prompt.getAccessibleContext().getAccessibleDescription();
-              var level = java.util.regex.Pattern.compile("\\. Y (-?\\d+)\\.").matcher(description);
-              assertTrue(level.find(), description);
-              int reported = Integer.parseInt(level.group(1));
-              var readout = (JLabel) named(view.view3dPane(), "previewPointerY");
-              assertEquals(Integer.toString(reported), readout.getText());
-              var edgeOnHover = slice.shapePixel(6.5, pixel.level(), slice.sectionZ());
-              assertArrayEquals(edgeBefore, edgeOnHover, 0.000001, pixel.toString());
-              for (int pass = 0; pass < 4; pass++) layout(view);
-              var edgeAfter = slice.shapePixel(6.5, pixel.level(), slice.sectionZ());
-              assertArrayEquals(edgeBefore, edgeAfter, 0.000001, pixel.toString());
-              assertEquals(scaleBefore, slice.cellSize(), 0.000001, pixel.toString());
-              assertEquals(originBefore, SwingUtilities.convertPoint(slice, 0, 0, view));
-              assertEquals(
-                  reported,
-                  slice.placementCell(pixel.x(), pixel.y()).y(),
-                  "The click still projects to the hovered level");
-              clickAt(slice, pixel.x(), pixel.y());
-              return reported;
-            });
+        int hoverY = edt(() -> clickReportedLevel(view, pixel));
         if (reachablePadLevel(hoverY)) {
-          await(
-              () -> edt(() -> view.unavailableReason("inspector.pickLevel") == null),
-              () ->
-                  edt(() ->
-                      "The click at "
-                          + pixel
-                          + " did not finish, hover Y "
-                          + hoverY
-                          + ": "
-                          + drawingPrompt(view.view3dPane())
-                              .getAccessibleContext()
-                              .getAccessibleDescription()));
-          int written = edt(() -> writtenPadLevel(view));
-          if (written != hoverY)
+          int written = awaitWrittenLevel(view, pixel, hoverY);
+          if (written != hoverY) {
             mismatches.add(pixel + ": hover Y " + hoverY + ", wrote " + written);
+          }
         } else {
-          String expected = "Level " + hoverY + " can't be reached. Reachable levels: -62 to -60.";
-          // An extension reload can start after the readiness check. Its queued pick must
-          // still refuse the same level, without writing, once the range is available again.
-          await(
-              () ->
-                  edt(() -> {
-                    var prompt = drawingPrompt(view.view3dPane());
-                    var refusal = prompt.getAccessibleContext().getAccessibleDescription();
-                    assertEquals(before, writtenPadLevel(view), () -> pixel + ": " + refusal);
-                    assertTrue(prompt.isVisible(), () -> pixel + ": " + refusal);
-                    return refusal.contains(expected);
-                  }),
-              () -> pixel + " did not refuse hover Y " + hoverY);
-          SwingUtilities.invokeAndWait(() -> view.run("tools.cancel"));
+          assertLevelRefused(view, pixel, before, hoverY);
         }
-        if (hoverY != pixel.level())
+        if (hoverY != pixel.level()) {
           mismatches.add(pixel + ": hover Y " + hoverY + ", painted row Y " + pixel.level());
+        }
       }
-      assertTrue(mismatches.isEmpty(), String.join("\n", mismatches));
+      assertTrue(mismatches.isEmpty(), () -> String.join("\n", mismatches));
     } finally {
       live.close();
     }
+  }
+
+  private record RowPixel(int level, int x, int y) {}
+
+  private static final Pattern PROMPT_LEVEL = Pattern.compile("\\. Y (-?\\d+)\\.");
+
+  private static List<RowPixel> sampleSideRows(WorkspaceView view, double borderPhase) {
+    view.run("scene.next-shape");
+    view.view3dPane().setMode(ViewMode.ELEVATION);
+    for (int pass = 0; pass < 4; pass++) layout(view);
+    var slice = view.view3dPane().sliceView();
+    int section = slice.sectionZ();
+    double first = slice.shapePixel(6.5, -59, section)[1];
+    // Exercise a fractional row border that the painter rounds to a whole pixel.
+    slice.panBy(0, Math.floor(first) + borderPhase - first);
+    var points = new ArrayList<RowPixel>();
+    for (int level = -64; level <= -56; level++) {
+      var top = slice.shapePixel(6.5, level + 1, section);
+      int start = (int) Math.round(top[1]);
+      int end = (int) Math.round(slice.shapePixel(6.5, level, section)[1]);
+      int x = (int) Math.round(top[0]);
+      for (int y : new int[] {start, start + 1, (start + end) / 2, end - 1}) {
+        var pixel = new RowPixel(level, x, y);
+        assertTrue(
+            slice.drawingBounds().contains(x, y),
+            () -> "Sampled row is outside the view: " + pixel);
+        points.add(pixel);
+      }
+    }
+    return points;
+  }
+
+  private static int clickReportedLevel(WorkspaceView view, RowPixel pixel) {
+    var pane = view.view3dPane();
+    var slice = pane.sliceView();
+    var edgeBefore = slice.shapePixel(6.5, pixel.level(), slice.sectionZ());
+    var scaleBefore = slice.cellSize();
+    var originBefore = SwingUtilities.convertPoint(slice, 0, 0, view);
+    view.run("inspector.pickLevel");
+    var prompt = drawingPrompt(pane);
+    assertTrue(prompt.isVisible(), "A level pick must be active before moving");
+    slice.dispatchEvent(
+        new MouseEvent(
+            slice,
+            MouseEvent.MOUSE_MOVED,
+            1,
+            0,
+            pixel.x(),
+            pixel.y(),
+            0,
+            false,
+            MouseEvent.NOBUTTON));
+    var description = prompt.getAccessibleContext().getAccessibleDescription();
+    var level = PROMPT_LEVEL.matcher(description);
+    assertTrue(level.find(), description);
+    int reported = Integer.parseInt(level.group(1));
+    var readout = (JLabel) named(pane, "previewPointerY");
+    assertEquals(Integer.toString(reported), readout.getText());
+    assertArrayEquals(
+        edgeBefore,
+        slice.shapePixel(6.5, pixel.level(), slice.sectionZ()),
+        0.000001,
+        pixel.toString());
+    // The prompt and readout must leave the projection stable through queued layout.
+    for (int pass = 0; pass < 4; pass++) layout(view);
+    assertArrayEquals(
+        edgeBefore,
+        slice.shapePixel(6.5, pixel.level(), slice.sectionZ()),
+        0.000001,
+        pixel.toString());
+    assertEquals(scaleBefore, slice.cellSize(), 0.000001, pixel.toString());
+    assertEquals(originBefore, SwingUtilities.convertPoint(slice, 0, 0, view));
+    assertEquals(
+        reported,
+        slice.placementCell(pixel.x(), pixel.y()).y(),
+        "The click still projects to the hovered level");
+    clickAt(slice, pixel.x(), pixel.y());
+    return reported;
+  }
+
+  private static int awaitWrittenLevel(WorkspaceView view, RowPixel pixel, int hoverY)
+      throws Exception {
+    await(
+        () -> edt(() -> view.unavailableReason("inspector.pickLevel") == null),
+        () ->
+            edt(() ->
+                "The click at "
+                    + pixel
+                    + " did not finish, hover Y "
+                    + hoverY
+                    + ": "
+                    + drawingPrompt(view.view3dPane())
+                        .getAccessibleContext()
+                        .getAccessibleDescription()));
+    return edt(() -> writtenPadLevel(view));
+  }
+
+  private static void assertLevelRefused(WorkspaceView view, RowPixel pixel, int before, int hoverY)
+      throws Exception {
+    String expected = "Level " + hoverY + " can't be reached. Reachable levels: -62 to -60.";
+    // An extension reload can start after the readiness check. A queued pick must still refuse
+    // the level and leave the source unchanged when the range is available again.
+    await(
+        () ->
+            edt(() -> {
+              var prompt = drawingPrompt(view.view3dPane());
+              var refusal = prompt.getAccessibleContext().getAccessibleDescription();
+              assertEquals(before, writtenPadLevel(view), () -> pixel + ": " + refusal);
+              assertTrue(prompt.isVisible(), () -> pixel + ": " + refusal);
+              return refusal.contains(expected);
+            }),
+        () -> pixel + " did not refuse hover Y " + hoverY);
+    SwingUtilities.invokeAndWait(() -> view.run("tools.cancel"));
   }
 
   static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> sidePickCases() {

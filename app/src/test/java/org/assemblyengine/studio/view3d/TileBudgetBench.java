@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.view3d;
 
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import java.io.IOException;
 import java.lang.management.BufferPoolMXBean;
 import java.lang.management.ManagementFactory;
@@ -46,8 +48,6 @@ class TileBudgetBench {
   private static final int WARMUP_FRAMES = 5;
   private static final double TARGET_P95_MILLIS = 16;
   private static final double TARGET_MAX_MILLIS = 50;
-
-  private final List<String> lines = new ArrayList<>();
 
   /// One scripted leg of camera motion.
   private record Leg(String name, int frames, java.util.function.IntFunction<Camera> camera) {}
@@ -182,93 +182,140 @@ class TileBudgetBench {
 
   // ---- frames ----
 
+  private record LegFill(String name, String settles) {}
+
+  private record FrameRun(
+      Frames times,
+      List<LegFill> fills,
+      Sampler sampler,
+      long afterHeap,
+      long cached,
+      int wholeRegion) {}
+
   private String frames(BenchWorld world) throws Exception {
-    var out = new StringBuilder();
     gc();
     var legs = script();
     prime(world, legs);
+    var run = renderScript(world, legs);
+    var out = new StringBuilder();
+    appendFrameTimes(out, run.times(), run.fills());
+    appendMemory(out, world, run);
+    return out.toString();
+  }
 
+  private FrameRun renderScript(BenchWorld world, List<Leg> legs) throws Exception {
     var config = TileStreamer.Config.world(world.site(), Optional.of(world.archiveName()), "bench");
     var streamer = new TileStreamer(new SceneClient(world.channel()), config);
     var failures = new CopyOnWriteArrayList<Throwable>();
-    streamer.onFailure(failures::add);
     var dead = new AtomicBoolean();
-    var thread =
-        new RenderThread(
-            streamer,
-            params(legs.get(0).camera().apply(0)),
-            new RenderThread.Sink() {
-              @Override
-              public void frame(RenderThread.Frame frame) {
-                // The pixels are not painted here, so the frame goes straight back.
-                var running = pending;
-                if (running != null) running.release(frame);
-              }
-
-              @Override
-              public void failed(Throwable cause) {
-                failures.add(cause);
-                dead.set(true);
-              }
-            });
+    streamer.onFailure(failures::add);
+    var thread = startRenderer(streamer, legs.get(0).camera().apply(0), failures, dead);
     pending = thread;
     streamer.onChange(thread::sceneChanged);
-
-    var sink = new Frames();
-    thread.timing(sink);
+    var times = new Frames();
+    thread.timing(times);
     var sampler = new Sampler(streamer);
-    sampler.start();
-
-    int wholeRegion = 0;
-    var phases = new ArrayList<String>();
-    var fills = new ArrayList<String>();
-    for (var leg : legs) {
-      sink.phase(leg.name());
-      phases.add(leg.name());
-      for (int frame = 0; frame < leg.frames() && !dead.get(); frame++) {
-        long begun = System.nanoTime();
-        var camera = leg.camera().apply(frame);
-        if (frame % VIEW_EVERY_FRAMES == 0)
-          streamer.view(camera.x(), camera.z(), viewBlocks(camera.distance()));
-        long before = thread.frames();
-        thread.update(params(camera));
-        while (thread.frames() == before
-            && !dead.get()
-            && System.nanoTime() - begun < 10_000_000_000L) LockSupport.parkNanos(50_000);
-        long left = FRAME_NANOS - (System.nanoTime() - begun);
-        if (left > 0) LockSupport.parkNanos(left);
-      }
-      // The camera rests, and what the last view asked for arrives.
-      long rest = System.nanoTime();
-      var last = leg.camera().apply(leg.frames() - 1);
-      streamer.view(last.x(), last.z(), viewBlocks(last.distance()));
-      long deadline = rest + TimeUnit.SECONDS.toNanos(180);
-      while (!streamer.idle() && System.nanoTime() < deadline && !dead.get())
-        LockSupport.parkNanos(2_000_000);
-      // Idle says the last tile is in the cache; the frame that draws it comes a moment later.
-      fills.add(String.format(Locale.ROOT, "%.2f s", (System.nanoTime() - rest) / 1e9));
-      LockSupport.parkNanos(300_000_000L);
-      if (leg.name().equals("Zoom out")) {
-        for (var mesh : streamer.meshes()) {
-          int tx = Math.floorDiv(mesh.bounds().ox(), 64);
-          int tz = Math.floorDiv(mesh.bounds().oz(), 64);
-          if (tx >= 0 && tx < GRID && tz >= 0 && tz < GRID) wholeRegion++;
+    try {
+      var fills = new ArrayList<LegFill>();
+      sampler.start();
+      try {
+        for (var leg : legs) {
+          times.phase(leg.name());
+          moveCamera(leg, streamer, thread, dead);
+          fills.add(new LegFill(leg.name(), settle(leg, streamer, thread, dead)));
         }
+      } finally {
+        sampler.stop();
       }
-    }
-    sampler.stop();
-    gc();
-    long afterHeap = heap();
-    long cached = streamer.cachedBytes();
-    thread.timing(null);
-    thread.close();
-    streamer.close();
-    if (wholeRegion < GRID * GRID)
-      throw new AssertionError(
+      // The final leg leaves the camera framing the whole region.
+      int wholeRegion = (int) streamer.meshes().stream().filter(TileBudgetBench::inRegion).count();
+      gc();
+      long afterHeap = heap();
+      long cached = streamer.cachedBytes();
+      if (!failures.isEmpty()) {
+        throw new AssertionError("The run failed: " + failures.get(0), failures.get(0));
+      }
+      assertTrue(
+          wholeRegion >= GRID * GRID,
           "Zoomed out, the view showed " + wholeRegion + " of " + GRID * GRID + " tiles");
-    if (!failures.isEmpty())
-      throw new AssertionError("The run failed: " + failures.get(0), failures.get(0));
+      return new FrameRun(times, fills, sampler, afterHeap, cached, wholeRegion);
+    } finally {
+      thread.timing(null);
+      var stopped = thread.requestStop();
+      streamer.close();
+      pending = null;
+      stopped.get(30, TimeUnit.SECONDS);
+      assertTrue(streamer.awaitStopped(30), "Tile streamer did not stop");
+    }
+  }
 
+  private RenderThread startRenderer(
+      TileStreamer streamer, Camera initial, List<Throwable> failures, AtomicBoolean dead) {
+    return new RenderThread(
+        streamer,
+        params(initial),
+        new RenderThread.Sink() {
+          @Override
+          public void frame(RenderThread.Frame frame) {
+            // The pixels are not painted here, so the frame goes straight back.
+            var running = pending;
+            if (running != null) running.release(frame);
+          }
+
+          @Override
+          public void failed(Throwable cause) {
+            failures.add(cause);
+            dead.set(true);
+          }
+        });
+  }
+
+  private static void moveCamera(
+      Leg leg, TileStreamer streamer, RenderThread thread, AtomicBoolean dead) {
+    for (int frame = 0; frame < leg.frames() && !dead.get(); frame++) {
+      long begun = System.nanoTime();
+      var camera = leg.camera().apply(frame);
+      if (frame % VIEW_EVERY_FRAMES == 0) requestView(streamer, camera);
+      long before = thread.frames();
+      thread.update(params(camera));
+      while (thread.frames() == before
+          && !dead.get()
+          && System.nanoTime() - begun < 10_000_000_000L) LockSupport.parkNanos(50_000);
+      long left = FRAME_NANOS - (System.nanoTime() - begun);
+      if (left > 0) LockSupport.parkNanos(left);
+    }
+  }
+
+  private static String settle(
+      Leg leg, TileStreamer streamer, RenderThread thread, AtomicBoolean dead)
+      throws InterruptedException {
+    long rest = System.nanoTime();
+    requestView(streamer, leg.camera().apply(leg.frames() - 1));
+    long deadline = rest + TimeUnit.SECONDS.toNanos(180);
+    while (!streamer.idle() && System.nanoTime() < deadline && !dead.get())
+      LockSupport.parkNanos(2_000_000);
+    var fill = String.format(Locale.ROOT, "%.2f s", (System.nanoTime() - rest) / 1e9);
+    if (!dead.get()) {
+      // Idle describes the cache. Its last notification can still be queued, so explicitly ask
+      // for a draw and keep its upload and readback in this leg's measurements.
+      thread.sceneChanged();
+      boolean rendered = thread.awaitRest(10_000);
+      assertTrue(rendered || dead.get(), "No settled frame for " + leg.name());
+    }
+    return fill;
+  }
+
+  private static void requestView(TileStreamer streamer, Camera camera) {
+    streamer.view(camera.x(), camera.z(), viewBlocks(camera.distance()));
+  }
+
+  private static boolean inRegion(TileMesh mesh) {
+    int tx = Math.floorDiv(mesh.bounds().ox(), 64);
+    int tz = Math.floorDiv(mesh.bounds().oz(), 64);
+    return tx >= 0 && tx < GRID && tz >= 0 && tz < GRID;
+  }
+
+  private static void appendFrameTimes(StringBuilder out, Frames sink, List<LegFill> fills) {
     out.append(
         "### Frame time through the real offscreen path (" + WIDTH + " by " + HEIGHT + ")\n\n");
     out.append(
@@ -276,8 +323,7 @@ class TileBudgetBench {
     out.append(sink.warmup()).append("\n\n");
     out.append(
         "| Leg | Frames | Mean | p50 | p95 | p99 | Max | Worst upload | Settles in |\n|---|---|---|---|---|---|---|---|---|\n");
-    int i = 0;
-    for (var leg : legs) out.append(sink.row(leg.name(), fills.get(i++)));
+    for (var fill : fills) out.append(sink.row(fill.name(), fill.settles()));
     out.append(sink.row(null, ""));
     out.append(
         String.format(
@@ -286,34 +332,41 @@ class TileBudgetBench {
             TARGET_P95_MILLIS,
             TARGET_MAX_MILLIS));
     out.append(sink.verdict(TARGET_P95_MILLIS, TARGET_MAX_MILLIS)).append("\n\n");
+  }
+
+  private static void appendMemory(StringBuilder out, BenchWorld world, FrameRun run) {
     out.append("### Memory during the run\n\n| What | Value |\n|---|---|\n");
     out.append(
         String.format(
-            Locale.ROOT, "| Peak direct memory | %.0f MiB |%n", sampler.peakDirect / 1048576.0));
+            Locale.ROOT,
+            "| Peak direct memory | %.0f MiB |%n",
+            run.sampler().peakDirect / 1048576.0));
     out.append(
         String.format(
             Locale.ROOT,
             "| Peak heap in use, garbage included | %.0f MiB |%n",
-            sampler.peakHeap / 1048576.0));
+            run.sampler().peakHeap / 1048576.0));
     out.append(
         String.format(
             Locale.ROOT,
             "| Heap in use after the run, collected | %.0f MiB |%n",
-            afterHeap / 1048576.0));
+            run.afterHeap() / 1048576.0));
     out.append(
         String.format(
             Locale.ROOT,
             "| Mesh cache at its largest | %.0f MiB |%n",
-            sampler.peakCache / 1048576.0));
+            run.sampler().peakCache / 1048576.0));
     out.append(
-        String.format(Locale.ROOT, "| Mesh cache at the end | %.0f MiB |%n", cached / 1048576.0));
+        String.format(
+            Locale.ROOT, "| Mesh cache at the end | %.0f MiB |%n", run.cached() / 1048576.0));
     out.append(
-        String.format(Locale.ROOT, "| Most tiles drawn in a frame | %d |%n", sampler.peakTiles));
+        String.format(
+            Locale.ROOT, "| Most tiles drawn in a frame | %d |%n", run.sampler().peakTiles));
     out.append(
         String.format(
             Locale.ROOT,
             "| Tiles of the region shown when zoomed out to see all of it | %d of %d |%n",
-            wholeRegion,
+            run.wholeRegion(),
             GRID * GRID));
     out.append(
         String.format(
@@ -321,7 +374,6 @@ class TileBudgetBench {
             "| Requests to the engine | %d, of at most %d tiles |%n%n",
             world.requests().size(),
             world.requests().stream().mapToInt(r -> r[1]).max().orElse(0)));
-    return out.toString();
   }
 
   private volatile RenderThread pending;
@@ -575,6 +627,7 @@ class TileBudgetBench {
   }
 
   private static void gc() throws InterruptedException {
+    // Give the direct-buffer cleaners time to run between collections before reading memory.
     for (int i = 0; i < 3; i++) {
       System.gc();
       Thread.sleep(150);
