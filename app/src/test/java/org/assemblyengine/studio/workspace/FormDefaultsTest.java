@@ -17,6 +17,9 @@ import org.assemblyengine.studio.cli.ApplyDryRun;
 import org.assemblyengine.studio.cli.CheckEvidence;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.PlanGeneration;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,6 +33,11 @@ class FormDefaultsTest {
   @TempDir Path site;
   // A servers file is machine-local and never in the site, so it has a folder of its own.
   @TempDir Path machine;
+
+  @BeforeAll
+  static void theme() throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(Theme.DARK));
+  }
 
   private CommandDefaults defaults() {
     return new CommandFixture(site)

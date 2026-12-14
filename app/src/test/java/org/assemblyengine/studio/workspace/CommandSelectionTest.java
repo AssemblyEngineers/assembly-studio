@@ -7,6 +7,7 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -204,8 +205,10 @@ class CommandSelectionTest {
         choose(panel, "checkEvidenceReceiptPicker", OTHER_RECEIPT);
         run.doClick();
       });
-      awaitCompletion(owner.history(site, "checkEvidence").getFirst());
-      assertEquals(1, calls.get());
+      var retry = owner.history(site, "checkEvidence").getLast();
+      assertNotSame(entry, retry, "The second receipt must start a new check.");
+      awaitCompletion(retry);
+      assertEquals(1, calls.get(), retry.resultText());
       assertEquals(
           List.of("--json", "check", OTHER_RECEIPT, "--snapshot", SNAPSHOT),
           launched.get().arguments());

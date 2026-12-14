@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.workspace.CommandDefaults.Choices;
 import org.assemblyengine.studio.workspace.CommandDefaults.PlanDetails;
@@ -21,7 +22,8 @@ final class CommandFixture {
   private List<String> rollback = List.of();
   private Map<String, String> kinds = Map.of();
   private Map<String, List<String>> views = Map.of();
-  private Map<String, List<String>> renders = Map.of();
+  private Map<String, List<SavedRender>> renders = Map.of();
+  private PlanDetails fromDisk;
   private ServerChoices server;
   private Regions regions = new Regions(null, Map.of());
   private String archive = "";
@@ -87,9 +89,34 @@ final class CommandFixture {
     return this;
   }
 
-  CommandFixture renders(Map<String, List<String>> saved) {
-    renders = saved;
+  CommandFixture savedRenders(String plan) {
+    plans(List.of(plan), plan);
+    fromDisk = PlanDetails.read(site, List.of(plan), null, true);
     return this;
+  }
+
+  CommandFixture renders(Map<String, List<String>> saved) {
+    var index = new java.util.HashMap<String, List<SavedRender>>();
+    saved.forEach(
+        (plan, paths) -> index.put(plan, paths.stream().map(path -> render(plan, path)).toList()));
+    renders = index;
+    return this;
+  }
+
+  private static SavedRender render(String plan, String path) {
+    var parts = Path.of(path).getFileName().toString().split("\\.");
+    var point = new RenderInspection.Position(0, 0, 0);
+    var entry =
+        new RenderInspection.Rendered(
+            parts[0],
+            parts[1],
+            new RenderInspection.Provenance("sha256:" + "0".repeat(64), "0".repeat(16)),
+            new RenderInspection.Frame(point, point),
+            new RenderInspection.Counts(0, 0, 0, 0));
+    return new SavedRender(
+        plan,
+        entry,
+        new SavedRender.FileStamp(null, 0, java.nio.file.attribute.FileTime.fromMillis(0)));
   }
 
   CommandFixture archive(String path) {
@@ -103,11 +130,12 @@ final class CommandFixture {
         snapshots,
         registries,
         plans,
-        new PlanDetails(views, renders, Map.of()),
+        fromDisk != null ? fromDisk : new PlanDetails(views, renders, Map.of()),
         new ReceiptChoices(receipts, rollback, kinds),
         server,
         regions,
-        new CommandDefaults.LocalFiles(AssetArchiveStore.NONE, archive, new InspectorStore(null)),
+        new CommandDefaults.LocalFiles(
+            AssetArchiveStore.NONE, archive, new InspectorStore(null), ""),
         Map.of());
   }
 }

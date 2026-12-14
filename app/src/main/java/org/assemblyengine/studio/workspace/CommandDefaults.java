@@ -17,7 +17,6 @@ import java.util.stream.Collectors;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
-import org.assemblyengine.studio.artifacts.RenderInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.settings.SiteState;
@@ -67,14 +66,15 @@ record CommandDefaults(
     }
   }
 
-  record LocalFiles(AssetArchiveStore archives, String archive, InspectorStore inspector) {
+  record LocalFiles(
+      AssetArchiveStore archives, String archive, InspectorStore inspector, String inspectorName) {
     static LocalFiles read(Path site, StudioPreferences preferences) {
       var store = AssetArchiveStore.forSite(preferences, site, site.getFileName().toString());
-      return new LocalFiles(
-          store,
-          store.read().map(Path::toString).orElse(""),
+      var inspector =
           new InspectorStore(
-              preferences == null ? null : preferences.directory().resolve("inspector.txt")));
+              preferences == null ? null : preferences.directory().resolve("inspector.txt"));
+      return new LocalFiles(
+          store, store.read().map(Path::toString).orElse(""), inspector, inspector.read());
     }
   }
 
@@ -179,7 +179,7 @@ record CommandDefaults(
   /// Reads a plan's picker values and provenance together so labels use the inspected manifest.
   record PlanDetails(
       Map<String, List<String>> views,
-      Map<String, List<String>> renders,
+      Map<String, List<SavedRender>> renders,
       Map<String, CommandFlow.Inputs> made) {
     PlanDetails {
       views = copyLists(views);
@@ -187,7 +187,7 @@ record CommandDefaults(
       made = Map.copyOf(made);
     }
 
-    private static Map<String, List<String>> copyLists(Map<String, List<String>> source) {
+    private static <T> Map<String, List<T>> copyLists(Map<String, List<T>> source) {
       return source.entrySet().stream()
           .collect(
               Collectors.toUnmodifiableMap(
@@ -199,7 +199,7 @@ record CommandDefaults(
     static PlanDetails read(
         Path site, List<String> plans, SiteState.Planned confirmation, boolean includeRenders) {
       var views = new LinkedHashMap<String, List<String>>();
-      var renders = new LinkedHashMap<String, List<String>>();
+      var renders = new LinkedHashMap<String, List<SavedRender>>();
       var made = new LinkedHashMap<String, CommandFlow.Inputs>();
       for (var plan : plans) {
         var manifest = PlanInspection.inspect(site, plan).manifest();
@@ -218,17 +218,9 @@ record CommandDefaults(
                       SiteArtifacts.digest(recorded.registry())),
                   confirmation));
         }
-        if (includeRenders) renders.put(plan, savedRenders(site, plan));
+        if (includeRenders) renders.put(plan, SavedRender.listed(site, plan));
       }
       return new PlanDetails(views, renders, made);
-    }
-
-    private static List<String> savedRenders(Path site, String plan) {
-      return RenderInspection.inspect(site, plan).entries().stream()
-          .filter(RenderInspection.Rendered.class::isInstance)
-          .map(entry -> ".ae/plans/" + plan + "/renders/" + entry.filename())
-          .filter(path -> Files.isRegularFile(site.resolve(path), LinkOption.NOFOLLOW_LINKS))
-          .toList();
     }
   }
 

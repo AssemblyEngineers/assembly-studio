@@ -1,8 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
+import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Set;
 import java.util.function.Supplier;
+import java.util.stream.Collectors;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JCheckBox;
 import javax.swing.JDialog;
@@ -10,6 +14,7 @@ import javax.swing.JList;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.ReceiptNote;
@@ -22,13 +27,10 @@ final class ReceiptNotePanel extends LocalCommandPanel {
 
   private JTextField plan, by;
   private JTextArea renders;
-  private JList<String> available;
+  private JList<SavedRender> available;
   private JCheckBox rollback, rememberBy;
   private CommandDefaults defaults;
 
-  private record ImageVersion(Object key, long size, java.nio.file.attribute.FileTime modified) {}
-
-  private final java.util.Map<String, ImageVersion> seen = new java.util.HashMap<>();
   private String changedRender;
 
   static JDialog show(
@@ -107,8 +109,9 @@ final class ReceiptNotePanel extends LocalCommandPanel {
           public Component getListCellRendererComponent(
               JList<?> list, Object value, int index, boolean selected, boolean focus) {
             super.getListCellRendererComponent(list, value, index, selected, focus);
-            if (value instanceof String path) {
-              setText(Path.of(path).getFileName().toString());
+            if (value instanceof SavedRender choice) {
+              var path = choice.path();
+              setText(choice.entry().filename());
               setToolTipText(path);
               getAccessibleContext().setAccessibleDescription(path);
             }
@@ -117,8 +120,7 @@ final class ReceiptNotePanel extends LocalCommandPanel {
         });
     available.addListSelectionListener(event -> {
       if (!event.getValueIsAdjusting()) {
-        noteSeen();
-        renders.setText(String.join("\n", available.getSelectedValuesList()));
+        refreshSelectedPaths();
       }
     });
     registerControl(available);
@@ -154,7 +156,7 @@ final class ReceiptNotePanel extends LocalCommandPanel {
   protected void applyDefaults(CommandDefaults defaults) {
     this.defaults = defaults;
     targetPicker(plan, defaults.plans());
-    var name = defaults.files().inspector().read();
+    var name = defaults.files().inspectorName();
     if (name.isBlank()) name = System.getProperty("user.name", "");
     if (by.getText().isBlank()) by.setText(name);
     registerControl(
@@ -165,55 +167,37 @@ final class ReceiptNotePanel extends LocalCommandPanel {
 
   private void updateRenders() {
     if (defaults == null || available == null || renders == null) return;
-    var selected = available.getSelectedValuesList();
-    var paths =
-        defaults.planDetails().renders().getOrDefault(plan.getText(), java.util.List.of()).stream()
-            .filter(path -> !rollback.isSelected() || path.endsWith(".before.png"))
+    var inspected = Set.copyOf(available.getSelectedValuesList());
+    var choices =
+        defaults.planDetails().renders().getOrDefault(plan.getText(), List.of()).stream()
+            .filter(choice -> !rollback.isSelected() || choice.entry().image().equals("before"))
             .toList();
-    available.setListData(paths.toArray(String[]::new));
-    var indices =
-        java.util.stream.IntStream.range(0, paths.size())
-            .filter(index -> selected.contains(paths.get(index)))
+    available.setListData(choices.toArray(SavedRender[]::new));
+    // Retain only the inspected versions. A refresh can replace an image under the same path.
+    var keep =
+        java.util.stream.IntStream.range(0, choices.size())
+            .filter(index -> inspected.contains(choices.get(index)))
             .toArray();
-    if (indices.length > 0) available.setSelectedIndices(indices);
-    renders.setText(String.join("\n", available.getSelectedValuesList()));
+    available.setSelectedIndices(keep);
+    refreshSelectedPaths();
   }
 
-  private ImageVersion written(String path) {
-    try {
-      var attributes =
-          java.nio.file.Files.readAttributes(
-              site().resolve(path),
-              java.nio.file.attribute.BasicFileAttributes.class,
-              java.nio.file.LinkOption.NOFOLLOW_LINKS);
-      return attributes.isRegularFile()
-          ? new ImageVersion(attributes.fileKey(), attributes.size(), attributes.lastModifiedTime())
-          : null;
-    } catch (java.io.IOException | RuntimeException gone) {
-      return null;
-    }
+  private void refreshSelectedPaths() {
+    renders.setText(
+        available.getSelectedValuesList().stream()
+            .map(SavedRender::path)
+            .collect(Collectors.joining("\n")));
   }
 
-  private void noteSeen() {
-    var selected = available.getSelectedValuesList();
-    seen.keySet().retainAll(selected);
-    for (var path : selected) if (!seen.containsKey(path)) seen.put(path, written(path));
-  }
-
-  /// Takes a render written since it was selected out of the selection, and says which.
-  private void dropChangedRenders() {
-    var keep = new java.util.ArrayList<Integer>();
-    String changed = null;
-    for (int index : available.getSelectedIndices()) {
-      var path = available.getModel().getElementAt(index);
-      var now = written(path);
-      if (now != null && now.equals(seen.get(path))) keep.add(index);
-      else changed = path;
-    }
-    if (changed == null) return;
-    seen.remove(changed);
-    changedRender = Path.of(changed).getFileName().toString();
-    available.setSelectedIndices(keep.stream().mapToInt(Integer::intValue).toArray());
+  private void removeChanged(List<SavedRender> reviewed, List<SavedRender> invalid) {
+    if (!reviewed.equals(available.getSelectedValuesList())) return;
+    var removed = Set.copyOf(invalid);
+    var keep =
+        java.util.Arrays.stream(available.getSelectedIndices())
+            .filter(index -> !removed.contains(available.getModel().getElementAt(index)))
+            .toArray();
+    changedRender = invalid.getFirst().entry().filename();
+    available.setSelectedIndices(keep);
   }
 
   @Override
@@ -228,34 +212,30 @@ final class ReceiptNotePanel extends LocalCommandPanel {
   }
 
   @Override
-  protected void prepareSubmission(
-      java.util.List<Invocation> frozen,
-      java.util.function.BiConsumer<LocalCommandRuns.Entry, PreparationProblem> done) {
-    // Run uses the frozen command. Files can change without a new selection event or preview.
-    dropChangedRenders();
-    if (changedRender != null) {
-      done.accept(
-          null,
-          new PreparationProblem(
-              changedRender + " changed after you selected it. Look at it again, then select it.",
-              null));
-      return;
-    }
-    super.prepareSubmission(frozen, done);
-  }
-
-  @Override
-  protected LocalCommandRuns.Entry submit(java.util.List<Invocation> frozen) {
-    if (defaults != null && rememberBy.isSelected()) {
-      try {
-        defaults.files().inspector().save(by.getText());
-      } catch (java.io.IOException failure) {
-        throw new IllegalArgumentException(
-            "Could not remember your name. Turn off Remember my name to continue.");
-      }
-    }
+  protected LocalCommandRuns.Entry submit(List<Invocation> frozen) {
     var selected = selectedArtifact();
-    return submit(frozen, () -> CommandForm.NOTE.recheck(selected));
+    var reviewed = List.copyOf(available.getSelectedValuesList());
+    var inspector =
+        defaults != null && rememberBy.isSelected() ? defaults.files().inspector() : null;
+    var name = by.getText();
+    return submit(
+        frozen,
+        () -> {
+          String reason = CommandForm.NOTE.recheck(selected);
+          if (reason != null) return reason;
+          var invalid = SavedRender.changed(selected.site(), selected.id(), reviewed);
+          if (!invalid.isEmpty()) {
+            SwingUtilities.invokeLater(() -> removeChanged(reviewed, invalid));
+            return invalid.getFirst().entry().filename()
+                + " changed after you selected it. Look at it again, then select it.";
+          }
+          try {
+            if (inspector != null) inspector.save(name);
+            return null;
+          } catch (IOException | IllegalArgumentException failure) {
+            return "Could not remember your name. Turn off Remember my name to continue.";
+          }
+        });
   }
 
   @Override

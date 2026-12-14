@@ -25,6 +25,7 @@ import javax.swing.JList;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.RealRenderFixture;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.Invocation;
@@ -162,13 +163,69 @@ class RenderReceiptPanelTest {
   }
 
   @Test
+  void unchangedInspectedRendersPassTheFinalRead() throws Exception {
+    RealRenderFixture.install(site);
+    var chosen = SavedRender.listed(site, RealRenderFixture.PLAN);
+    assertEquals(2, chosen.size());
+    assertTrue(SavedRender.changed(site, RealRenderFixture.PLAN, chosen).isEmpty());
+  }
+
+  @Test
+  void changingPixelsWithTheSameFileSizeAndTimeRequiresASecondLook() throws Exception {
+    var images = RealRenderFixture.install(site);
+    var defaults = new CommandFixture(site).savedRenders(RealRenderFixture.PLAN).build();
+    var calls = new AtomicInteger();
+    var owner = new LocalCommandRuns();
+    var panel =
+        SwingTestSignals.onEdt(() -> {
+          var p =
+              notePanel(
+                  new ReceiptNotePanel.Run() {
+                    public CommandReport run(Invocation invocation) {
+                      calls.incrementAndGet();
+                      return new CommandReport("Noted", "", "");
+                    }
+
+                    public void cancel() {}
+                  });
+          setEngine(p, site.resolve("ae"));
+          LocalCommandPanel.withOwner(p, owner);
+          LocalCommandPanel.withDefaults(p, defaults);
+          field(p, "receiptNoteBy").setText("inspector");
+          ((JList<?>) find(p, "receiptNoteAvailableRenders")).setSelectionInterval(0, 1);
+          return p;
+        });
+    try {
+      var changed = images.resolve("iso.change.png");
+      var time = Files.getLastModifiedTime(changed);
+      var bytes = Files.readAllBytes(changed);
+      bytes[bytes.length / 2] ^= 1;
+      Files.write(changed, bytes);
+      Files.setLastModifiedTime(changed, time);
+      SwingUtilities.invokeAndWait(() -> button(panel, "receiptNoteRun").doClick(0));
+      var noted = owner.history(site, "receiptNote").getFirst();
+      CommandRunTestSignals.awaitCompletion(noted);
+      assertEquals(0, calls.get());
+      assertFalse(noted.launched());
+      assertTrue(noted.resultText().contains("iso.change.png"), noted.resultText());
+      SwingTestSignals.awaitState(
+          () ->
+              ((JTextArea) find(panel, "receiptNoteRenders")).getText().endsWith("top.change.png")
+                  && !((JTextArea) find(panel, "receiptNoteRenders"))
+                      .getText()
+                      .contains("iso.change.png"),
+          "only the unchanged render to remain selected");
+    } finally {
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  @Test
   void losingOneSelectedRenderCannotSubmitTheOtherWithoutAnotherReview() throws Exception {
-    var top = ".ae/plans/" + PLAN + "/renders/top.change.png";
-    var iso = ".ae/plans/" + PLAN + "/renders/iso.change.png";
-    Files.createDirectories(site.resolve(top).getParent());
-    Files.writeString(site.resolve(top), "top");
-    Files.writeString(site.resolve(iso), "iso");
-    var defaults = CommandFixture.recorded(site, java.util.Map.of(PLAN, List.of(top, iso)));
+    RealRenderFixture.install(site);
+    var top = ".ae/plans/" + RealRenderFixture.PLAN + "/renders/top.change.png";
+    var iso = ".ae/plans/" + RealRenderFixture.PLAN + "/renders/iso.change.png";
+    var defaults = new CommandFixture(site).savedRenders(RealRenderFixture.PLAN).build();
     var starts = new AtomicInteger();
     var panel = new AtomicReference<ReceiptNotePanel>();
     SwingUtilities.invokeAndWait(() -> {
@@ -183,20 +240,25 @@ class RenderReceiptPanelTest {
       panel.set(p);
       setEngine(p, site.resolve("ae"));
       LocalCommandPanel.withDefaults(p, defaults);
-      field(p, "receiptNotePlan").setText(PLAN);
+      field(p, "receiptNotePlan").setText(RealRenderFixture.PLAN);
       field(p, "receiptNoteBy").setText("inspector");
       ((JList<?>) find(p, "receiptNoteAvailableRenders")).setSelectionInterval(0, 1);
       assertTrue(button(p, "receiptNoteRun").isEnabled());
     });
     try {
       Files.delete(site.resolve(top));
+      SwingUtilities.invokeAndWait(() -> button(panel.get(), "receiptNoteRun").doClick(0));
+      SwingTestSignals.awaitState(
+          () ->
+              button(panel.get(), "receiptNoteRun").isEnabled()
+                  && ((JTextArea) find(panel.get(), "receiptNoteRenders")).getText().equals(iso),
+          "a fresh command with the one unchanged image, waiting for another review");
       SwingUtilities.invokeAndWait(() -> {
         var p = panel.get();
-        button(p, "receiptNoteRun").doClick(0);
         assertEquals(0, starts.get());
-        assertEquals(
-            List.of(iso),
-            ((JList<?>) find(p, "receiptNoteAvailableRenders")).getSelectedValuesList());
+        var images = (JList<?>) find(p, "receiptNoteAvailableRenders");
+        assertEquals(1, images.getSelectedValuesList().size());
+        assertEquals(iso, ((SavedRender) images.getSelectedValue()).path());
         var preview = ((JTextArea) find(p, "receiptNotePreview")).getText();
         assertTrue(preview.contains(iso), preview);
         assertFalse(preview.contains(top), preview);
@@ -260,7 +322,12 @@ class RenderReceiptPanelTest {
         var available = (JList<?>) find(p, prefix + "AvailableRenders");
         available.setSelectionInterval(0, 1);
         assertEquals(2, available.getModel().getSize());
-        assertEquals(paths, available.getSelectedValuesList());
+        assertEquals(
+            paths,
+            available.getSelectedValuesList().stream()
+                .map(SavedRender.class::cast)
+                .map(SavedRender::path)
+                .toList());
         assertEquals(String.join("\n", paths), ((JTextArea) find(p, prefix + "Renders")).getText());
         assertTrue(find(p, prefix + "Boundary").isVisible());
         assertTrue(button(p, prefix + "Run").isEnabled());
