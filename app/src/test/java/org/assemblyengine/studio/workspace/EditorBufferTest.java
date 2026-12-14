@@ -1,0 +1,107 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicReference;
+import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class EditorBufferTest {
+  @TempDir Path site;
+
+  @Test
+  void completedSaveLeavesNewerTextInTheCloseSnapshot() throws IOException {
+    var file = fixture();
+    file.edit("first edit");
+    var save = file.buffer().captureSave();
+    var approved = file.buffer().snapshot();
+    file.edit("newer edit");
+
+    assertEquals(SaveResult.SAVED, save.write(false));
+    file.buffer().saved(save.text());
+
+    assertEquals("first edit", Files.readString(file.path()));
+    assertTrue(file.buffer().dirty());
+    var current = file.buffer().snapshot();
+    assertEquals("newer edit", current.text());
+    assertEquals("first edit", current.savedText());
+    assertNotEquals(approved, current);
+  }
+
+  @Test
+  void revertingTextDoesNotMakeAStagedReloadCurrentAgain() throws IOException {
+    var file = fixture();
+    var buffer = file.buffer();
+    var guard = buffer.guardReload(7);
+    var clean = buffer.snapshot();
+    Files.writeString(file.path(), "external version");
+    var staged = guard.document().readReload();
+    file.edit("transient edit");
+    file.edit("original");
+
+    assertFalse(buffer.dirty());
+    assertFalse(guard.appliesTo(buffer, 7));
+    assertFalse(buffer.stillClean(clean.revision(), clean.text(), clean.savedText()));
+    assertFalse(buffer.document().holds(staged));
+    assertEquals(SaveResult.CONFLICT, buffer.captureSave().write(false));
+  }
+
+  @Test
+  void selectionChangesAndReplacementDocumentsInvalidateReload() throws IOException {
+    var file = fixture();
+    var buffer = file.buffer();
+    var guard = buffer.guardReload(7);
+
+    buffer.caretMoved();
+    assertTrue(guard.appliesTo(buffer, 7));
+    assertFalse(guard.appliesTo(buffer, 9));
+    assertFalse(guard.appliesTo(null, 7));
+
+    buffer.replaceDocument(StudioDocument.open(file.path()));
+    assertFalse(guard.appliesTo(buffer, 7));
+  }
+
+  @Test
+  void undoOfDiscardRestoresThePreviousConflictBaseline() throws IOException {
+    var file = fixture();
+    var buffer = file.buffer();
+    file.edit("my edits");
+    var kept = buffer.reloadState();
+    Files.writeString(file.path(), "external version");
+    buffer.publishReload(buffer.document().readReload());
+    file.edit("external version");
+    var reloaded = buffer.reloadState();
+
+    assertTrue(buffer.restoreReload(reloaded, kept, reloaded.savedText()));
+    file.edit(kept.text());
+
+    assertEquals("original", buffer.savedText());
+    assertTrue(buffer.dirty());
+    assertTrue(buffer.keptOver("external version"));
+    assertFalse(buffer.keptOver("another external change"));
+    assertEquals(SaveResult.CONFLICT, buffer.captureSave().write(false));
+  }
+
+  private Fixture fixture() throws IOException {
+    var relative = Path.of("site.ae");
+    var path = Files.writeString(site.resolve(relative), "original");
+    var source = new AtomicReference<>("original");
+    var buffer = new EditorBuffer(StudioDocument.openInSite(site, relative), source::get);
+    return new Fixture(path, source, buffer);
+  }
+
+  private record Fixture(Path path, AtomicReference<String> source, EditorBuffer buffer) {
+    void edit(String text) {
+      source.set(text);
+      buffer.edited();
+    }
+  }
+}

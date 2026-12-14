@@ -15,12 +15,12 @@ import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.event.ActionEvent;
 import java.io.IOException;
-import java.io.UncheckedIOException;
 import java.lang.reflect.InvocationTargetException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -29,8 +29,6 @@ import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
@@ -85,6 +83,8 @@ import org.assemblyengine.studio.ui.Progress;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.EditorBuffer.ReloadState;
+import org.assemblyengine.studio.workspace.EditorNavigation.Location;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
 
 /// The editor area: one tab per open design file.
@@ -108,36 +108,21 @@ final class EditorPanel extends ToolWindow {
   private final javax.swing.JButton openDesign =
       Buttons.secondary("Go to file…", Buttons.Height.COMPACT);
   private final EditorSearch search = new EditorSearch(this::searchArea, this::closeSearch);
-  private final ExecutorService io = Executors.newSingleThreadExecutor();
   private final SessionOperations operations;
+  private final EditorFileQueue fileQueue;
+  private final EditorFileOperations fileOperations;
   private boolean disposeRequested;
   private boolean disposed;
   private boolean busy;
   private boolean softWrap;
-  private final Set<Path> loading = new HashSet<>();
+  private final EditorNavigation navigation = new EditorNavigation();
   private Runnable stateChanged = () -> {};
   private Runnable placeChanged = () -> {};
-  private java.util.function.BiConsumer<Path, String> externalReload = (file, text) -> {};
   private boolean restoring;
   private ActionContext actionContext;
   private SourceMenu actionSource;
-  private final List<Location> history = new ArrayList<>();
-  private int historyIndex = -1;
   private Tab selectedTab;
-  private boolean navigating;
-  private long navigationGeneration;
-  // Navigations numbered from firstQuiet to lastQuiet show their place without taking focus.
-  private long firstQuiet = 1;
-  private long lastQuiet;
-  private long designEditGeneration;
-  private static final java.util.regex.Pattern LINE_AND_COLUMN =
-      java.util.regex.Pattern.compile("(\\d+)(?:\\s*:\\s*(\\d*))?");
   private Consumer<Runnable> diagnosticDelivery = SwingUtilities::invokeLater;
-  private Consumer<Runnable> reloadDelivery = SwingUtilities::invokeLater;
-  private Consumer<Runnable> saveDelivery = SwingUtilities::invokeLater;
-  // An agent turn's writes are reported by Review, which compares them with the builder's edits;
-  // a banner here as well would report the same change twice.
-  private java.util.function.BooleanSupplier diskOwnedElsewhere = () -> false;
   private java.awt.Window focusWindow;
   private final java.awt.event.WindowFocusListener followDiskOnFocus =
       new java.awt.event.WindowAdapter() {
@@ -147,25 +132,21 @@ final class EditorPanel extends ToolWindow {
         }
       };
 
-  private record Location(Path file, int line, int column) {}
-
   /// The open files, in the same order as `tabs`, so a tab index is also an index here.
   private final List<Tab> openTabs = new ArrayList<>();
 
+  private final List<Tab> orderedTabs = Collections.unmodifiableList(openTabs);
+
   private final List<Tab> removedTabs = new ArrayList<>();
-  private final Map<Path, org.assemblyengine.studio.extensions.ExtensionRecovery.Copy>
-      recoveryBuffers = new java.util.LinkedHashMap<>();
-  private volatile List<org.assemblyengine.studio.extensions.ExtensionRecovery.Copy>
-      recoverySnapshots = List.of();
+  private final EditorEditingState editing;
 
   List<org.assemblyengine.studio.extensions.ExtensionRecovery.Copy> recoverySnapshots() {
-    return recoverySnapshots;
+    return editing.recoverySnapshots();
   }
 
   private final Consumer<String> caretStatus;
   private final Function<Path, JComponent> bannerFor;
   private Consumer<String> elementAtCaret = name -> {};
-  private boolean replacingWorkspaceText;
   private Consumer<Path> selectedFileChanged = file -> {};
 
   /// The settings files edits made here created, which an edit that empties one removes again.
@@ -318,7 +299,10 @@ final class EditorPanel extends ToolWindow {
       LanguageServer languageServer) {
     super("editor", null, "design-file");
     this.operations = java.util.Objects.requireNonNull(operations);
+    fileQueue = new EditorFileQueue(operations);
+    fileOperations = new EditorFileOperations(this, fileQueue, languageServer);
     this.site = site;
+    editing = new EditorEditingState(site.root());
     this.lsp = languageServer;
     this.caretStatus = caretStatus;
     this.bannerFor = bannerFor;
@@ -336,9 +320,8 @@ final class EditorPanel extends ToolWindow {
           }
         });
     tabs.addChangeListener(e -> {
-      if (!navigating && !disposed) {
-        languageNavigationPending = false;
-        navigationGeneration++;
+      if (!navigation.changingSelection() && !disposed) {
+        navigation.selectTab();
         rememberCurrentPosition(selectedTab);
         selectedTab = current();
         recordLocation(location(selectedTab));
@@ -371,55 +354,13 @@ final class EditorPanel extends ToolWindow {
     OPEN_EDITORS.add(this);
   }
 
-  @FunctionalInterface
-  private interface Delivery {
-    void accept(Consumer<Runnable> dispatcher, Runnable callback);
-  }
-
-  private void dispatchIo(Consumer<Delivery> task) {
-    dispatchIo(false, task);
-  }
-
-  private void dispatchIo(boolean read, Consumer<Delivery> task) {
-    var token = read ? operations.beginRead() : operations.begin();
-    var delivered = new java.util.concurrent.atomic.AtomicBoolean();
-    try {
-      io.execute(() -> {
-        try {
-          task.accept((dispatcher, callback) -> {
-            delivered.set(true);
-            dispatcher.accept(() -> {
-              try {
-                callback.run();
-              } finally {
-                token.published();
-              }
-            });
-          });
-        } finally {
-          SwingUtilities.invokeLater(() -> {
-            token.workerExited();
-            if (!delivered.get()) token.published();
-          });
-        }
-      });
-    } catch (RuntimeException e) {
-      token.workerExited();
-      token.published();
-      throw e;
-    }
-  }
-
   /// Runs work on the site's files on the worker the saves use, one piece at a time, and hands its
   /// result to `done` on the event thread. Closing and quitting wait for it as they do for a save.
   ///
   /// @param work runs off the event thread and must not throw
   /// @throws IllegalStateException if the site's files are locked for formatting
   <T> void siteIo(Supplier<T> work, Consumer<T> done) {
-    dispatchIo(deliver -> {
-      T result = work.get();
-      deliver.accept(SwingUtilities::invokeLater, () -> done.accept(result));
-    });
+    fileQueue.submit(work, done);
   }
 
   enum SaveCompletion {
@@ -439,7 +380,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   void saveDeliveryForTest(Consumer<Runnable> delivery) {
-    saveDelivery = delivery;
+    fileOperations.saveDeliveryForTest(delivery);
   }
 
   void diagnosticDeliveryForTest(Consumer<Runnable> delivery) {
@@ -447,7 +388,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   void reloadDeliveryForTest(Consumer<Runnable> delivery) {
-    reloadDelivery = delivery;
+    fileOperations.reloadDeliveryForTest(delivery);
   }
 
   void onStateChanged(Runnable listener) {
@@ -455,7 +396,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   void onExternalReload(java.util.function.BiConsumer<Path, String> listener) {
-    externalReload = listener;
+    fileOperations.onExternalReload(listener);
   }
 
   /// Calls `listener` whenever the files open, the selected tab or a caret may have changed, which
@@ -476,7 +417,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   void diskOwnedElsewhere(java.util.function.BooleanSupplier owned) {
-    diskOwnedElsewhere = owned;
+    fileOperations.diskOwnedElsewhere(owned);
   }
 
   // Another program may write a file while Studio is in the background without the watcher
@@ -531,7 +472,7 @@ final class EditorPanel extends ToolWindow {
 
   /// Whether a file is being read for a tab that is not open yet.
   boolean opening() {
-    return !loading.isEmpty();
+    return navigation.opening();
   }
 
   /// Opens the files of a remembered window one after another, each with its caret, and selects the
@@ -651,7 +592,7 @@ final class EditorPanel extends ToolWindow {
       this.editor = editor;
       this.offset = offset;
       this.point = point;
-      editGeneration = current().editGeneration;
+      editGeneration = current().buffer.editRevision();
       addPopupMenuListener(this);
       group("edit.undo", "edit.redo");
       group("edit.cut", "edit.copy", "edit.paste", "edit.select-all");
@@ -719,7 +660,7 @@ final class EditorPanel extends ToolWindow {
       return !disposed
           && tab != null
           && tab.editor == editor
-          && tab.editGeneration == editGeneration
+          && tab.buffer.editRevision() == editGeneration
           && lsp.connectionGeneration() == connectionGeneration;
     }
 
@@ -774,7 +715,6 @@ final class EditorPanel extends ToolWindow {
   }
 
   private long languageRequest;
-  private boolean languageNavigationPending;
   private java.util.function.BiConsumer<AeEditor, LanguageServer.Completions> completionDisplay =
       AeEditor::showCompletions;
 
@@ -846,9 +786,9 @@ final class EditorPanel extends ToolWindow {
         tab,
         tab.editor.area().getText(),
         tab.editor.area().getCaretPosition(),
-        navigationGeneration,
-        tab.editGeneration,
-        tab.caretGeneration,
+        navigation.generation(),
+        tab.buffer.editRevision(),
+        tab.buffer.caretRevision(),
         lsp.connectionGeneration(),
         ++languageRequest);
   }
@@ -857,9 +797,9 @@ final class EditorPanel extends ToolWindow {
     return !disposed
         && !isBusy()
         && current() == snapshot.tab()
-        && navigationGeneration == snapshot.generation()
-        && snapshot.tab().editGeneration == snapshot.editGeneration()
-        && snapshot.tab().caretGeneration == snapshot.caretGeneration()
+        && navigation.generation() == snapshot.generation()
+        && snapshot.tab().buffer.editRevision() == snapshot.editGeneration()
+        && snapshot.tab().buffer.caretRevision() == snapshot.caretGeneration()
         && lsp.connectionGeneration() == snapshot.connectionGeneration()
         && languageRequest == snapshot.request()
         && snapshot.tab().editor.area().getCaretPosition() == snapshot.caret()
@@ -1048,8 +988,7 @@ final class EditorPanel extends ToolWindow {
                     id.equals("go.references") ? "Find references" : "Go to definition",
                     destinations.toArray());
     if (selected == null || !current(snapshot)) return;
-    languageNavigationPending = true;
-    navigationGeneration++;
+    navigation.startLanguageJump();
     openLocation(
         new Location(
             selected.file(),
@@ -1066,7 +1005,7 @@ final class EditorPanel extends ToolWindow {
   /// A failed destination may be retried only while the original request still applies.
   private void finishLanguageNavigation(
       String id, RequestSnapshot snapshot, LanguageLocation selected, DiagnosticNavigation result) {
-    languageNavigationPending = false;
+    navigation.finishLanguageJump();
     if (disposed
         || lsp.connectionGeneration() != snapshot.connectionGeneration()
         || result == DiagnosticNavigation.OPENED) return;
@@ -1288,7 +1227,7 @@ final class EditorPanel extends ToolWindow {
             edit.files(),
             (redo, discard, done) -> {
               formatEditing(false);
-              dispatchIo(deliver -> {
+              fileQueue.submit(deliver -> {
                 var result =
                     textOnly ? edit.replayText(redo, title) : redo ? edit.redo() : edit.undo();
                 // An edit that made a file, as Move block does, takes it away again on undo
@@ -1395,7 +1334,7 @@ final class EditorPanel extends ToolWindow {
 
   private String historySavedText(Path path) {
     int index = indexOf(path);
-    return index < 0 ? null : openTabs.get(index).savedText;
+    return index < 0 ? null : openTabs.get(index).buffer.savedText();
   }
 
   void onHistoryConfirmation(Consumer<DialogScaffold> show) {
@@ -1460,7 +1399,7 @@ final class EditorPanel extends ToolWindow {
 
   private void checkHistoryDecision(
       String name, HistoryCheck check, Consumer<String> decision, Runnable show) {
-    dispatchIo(deliver -> {
+    fileQueue.submit(deliver -> {
       String blocker = null;
       try {
         check.run();
@@ -1554,7 +1493,7 @@ final class EditorPanel extends ToolWindow {
     }
     var applier =
         new WorkspaceEditApplier(site.root(), file -> openBuffer(file, group), createdSettings);
-    dispatchIo(deliver -> {
+    fileQueue.submit(deliver -> {
       WorkspaceEditApplier.Outcome outcome;
       try {
         outcome = printed ? applier.applyPrinted(edit) : applier.apply(edit);
@@ -1739,8 +1678,7 @@ final class EditorPanel extends ToolWindow {
     }
     // The move is the latest step: it was remembered as it was applied, just before this.
     var step = designHistory.latest(false);
-    saveNext(
-        0,
+    fileOperations.saveAll(
         unsaved,
         saved -> {
           if (saved.error() != null || saved.result() == StudioDocument.SaveResult.CONFLICT)
@@ -1880,7 +1818,7 @@ final class EditorPanel extends ToolWindow {
 
     @Override
     public WorkspaceEditApplier.DiskCheck checkDisk() {
-      var document = onEventThread(() -> openTabs.contains(tab) ? tab.document : null);
+      var document = onEventThread(() -> openTabs.contains(tab) ? tab.buffer.document() : null);
       if (document == null) return WorkspaceEditApplier.DiskCheck.SAME;
       StudioDocument.ReloadSnapshot disk;
       try {
@@ -1889,8 +1827,7 @@ final class EditorPanel extends ToolWindow {
         // A file that cannot be read is no newer text to lose; saving reports what became of it.
         return WorkspaceEditApplier.DiskCheck.SAME;
       }
-      return onEventThread(() ->
-          tab.document == document ? settleDisk(tab, disk) : WorkspaceEditApplier.DiskCheck.SAME);
+      return onEventThread(() -> fileOperations.settleDisk(tab, document, disk));
     }
 
     @Override
@@ -1909,16 +1846,15 @@ final class EditorPanel extends ToolWindow {
         var caret = (DefaultCaret) area.getCaret();
         int caretPolicy = caret.getUpdatePolicy();
         if (showChange) caret.setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
-        replacingWorkspaceText = true;
         try {
-          tab.editor.withoutHistory(() -> {
-            if (patch == null) replaceChangedMiddle(area, expected, text);
-            else
-              for (var change : patch.reversed())
-                area.replaceRange(change.text(), change.start(), change.end());
-          });
+          editing.replaceText(() ->
+              tab.editor.withoutHistory(() -> {
+                if (patch == null) replaceChangedMiddle(area, expected, text);
+                else
+                  for (var change : patch.reversed())
+                    area.replaceRange(change.text(), change.start(), change.end());
+              }));
         } finally {
-          replacingWorkspaceText = false;
           if (showChange) caret.setUpdatePolicy(caretPolicy);
         }
         if (showChange) tab.changes.mark(patch);
@@ -1932,14 +1868,11 @@ final class EditorPanel extends ToolWindow {
         if (!openTabs.contains(tab) || !editable() || !tab.editor.area().getText().equals(expected))
           return false;
         int index = openTabs.indexOf(tab);
-        navigating = true;
-        try {
+        navigation.changeSelection(() -> {
           openTabs.remove(index);
           tabs.removeTabAt(index);
           removedTabs.add(tab);
-        } finally {
-          navigating = false;
-        }
+        });
         lsp.closeDocument(tab.editor.file());
         stateChanged.run();
         return true;
@@ -2073,7 +2006,7 @@ final class EditorPanel extends ToolWindow {
     var connection = lsp.connectionGeneration();
     var revision = lsp.designCheckRevision();
     var saved = new HashMap<Path, String>();
-    for (var tab : openTabs) saved.put(tab.editor.file(), tab.savedText);
+    for (var tab : openTabs) saved.put(tab.editor.file(), tab.buffer.savedText());
     writeElementRename(
         () -> {
           var edit = ElementRename.prepare(site.root(), lsp, element, name, saved);
@@ -2131,7 +2064,7 @@ final class EditorPanel extends ToolWindow {
     busy = true;
     formatEditing(false);
     stateChanged.run();
-    dispatchIo(deliver -> {
+    fileQueue.submit(deliver -> {
       RenameUndo undo = null;
       Map<Path, StudioDocument> documents = Map.of();
       WorkspaceEditApplier.Refused failure = null;
@@ -2191,13 +2124,13 @@ final class EditorPanel extends ToolWindow {
       var file = tab.editor.file();
       var document = documents.get(file);
       if (document == null) continue;
-      tab.document = document;
-      tab.savedText = document.text();
+      tab.buffer.replaceDocument(document);
       var editor = tab.editor;
       editor.withoutHistory(() ->
-          replaceChangedMiddle(editor.area(), undo.edit().expected(file, forward), tab.savedText));
+          replaceChangedMiddle(
+              editor.area(), undo.edit().expected(file, forward), tab.buffer.savedText()));
       refreshTab(tab);
-      lsp.saveDocument(file, tab.savedText);
+      lsp.saveDocument(file, tab.buffer.savedText());
     }
     if (initial) selectPath(undo.file());
     undo.select().accept(forward ? undo.newName() : undo.oldName(), undo.file());
@@ -2259,43 +2192,18 @@ final class EditorPanel extends ToolWindow {
     }
     if (!written.isEmpty() || !deleted.isEmpty()) siteWritten.run();
     for (var tab : List.copyOf(openTabs)) if (deleted.contains(tab.editor.file())) removeTab(tab);
-    var targets = openTabs.stream().filter(tab -> written.contains(tab.editor.file())).toList();
-    if (targets.isEmpty()) {
-      done.accept(List.of());
-      return;
+    fileOperations.reloadRestored(written, keepHistory, done);
+  }
+
+  void showRestored(Tab tab, boolean keepHistory) {
+    String prior = tab.buffer.liveText();
+    tab.editor.withoutHistory(
+        () -> replaceChangedMiddle(tab.editor.area(), prior, tab.buffer.savedText()));
+    if (!keepHistory) {
+      tab.editor.area().discardAllEdits();
+      designHistory.attach(tab.editor);
     }
-    dispatchIo(deliver -> {
-      var staged = new java.util.LinkedHashMap<Tab, StudioDocument.ReloadSnapshot>();
-      var failures = new ArrayList<String>();
-      for (var tab : targets) {
-        try {
-          staged.put(tab, tab.document.readReload());
-        } catch (IOException e) {
-          failures.add(tab.editor.file() + ": " + e.getMessage());
-        }
-      }
-      deliver.accept(
-          SwingUtilities::invokeLater,
-          () -> {
-            if (disposed) return;
-            for (var entry : staged.entrySet()) {
-              var tab = entry.getKey();
-              if (!openTabs.contains(tab)) continue;
-              String prior = tab.editor.area().getText();
-              tab.document.publishReload(entry.getValue());
-              tab.savedText = tab.document.text();
-              tab.editor.withoutHistory(
-                  () -> replaceChangedMiddle(tab.editor.area(), prior, tab.savedText));
-              if (!keepHistory) {
-                tab.editor.area().discardAllEdits();
-                designHistory.attach(tab.editor);
-              }
-              refreshTab(tab);
-            }
-            stateChanged.run();
-            done.accept(List.copyOf(failures));
-          });
-    });
+    refreshTab(tab);
   }
 
   void replayCheckpoint(
@@ -2319,7 +2227,7 @@ final class EditorPanel extends ToolWindow {
     }
     busy = true;
     formatEditing(false);
-    dispatchIo(deliver -> {
+    fileQueue.submit(deliver -> {
       org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration restored = null;
       String failure = null;
       try {
@@ -2368,8 +2276,10 @@ final class EditorPanel extends ToolWindow {
 
   List<CloseSnapshot> closeSnapshot() {
     return openTabs.stream()
-        .map(
-            tab -> new CloseSnapshot(tab.editor.file(), tab.editor.area().getText(), tab.savedText))
+        .map(tab -> {
+          var buffer = tab.buffer.snapshot();
+          return new CloseSnapshot(tab.editor.file(), buffer.text(), buffer.savedText());
+        })
         .toList();
   }
 
@@ -2382,13 +2292,13 @@ final class EditorPanel extends ToolWindow {
   }
 
   long selectionGeneration() {
-    return navigationGeneration;
+    return navigation.generation();
   }
 
   static final String SOLVE_ADMISSION_WAIT = "Waiting for the design check to finish.";
 
   long designEditGeneration() {
-    return designEditGeneration;
+    return editing.designRevision();
   }
 
   String solverAcceptanceReason() {
@@ -2426,7 +2336,7 @@ final class EditorPanel extends ToolWindow {
           formatEditing(true);
           stateChanged.run();
         };
-    dispatchIo(deliver -> {
+    fileQueue.submit(deliver -> {
       WorkspaceEditApplier.Refused problem = null;
       List<org.assemblyengine.studio.proposal.SolverOffer> accepted = null;
       try {
@@ -2474,7 +2384,31 @@ final class EditorPanel extends ToolWindow {
   }
 
   boolean isBusy() {
-    return operations.formatLocked() || busy || !loading.isEmpty();
+    return operations.formatLocked() || busy || navigation.opening();
+  }
+
+  boolean fileOperationBlocked() {
+    return disposed || busy || operations.formatLocked();
+  }
+
+  void setFileOperationBusy(boolean value) {
+    busy = value;
+  }
+
+  boolean disposalDeferred() {
+    return disposeRequested;
+  }
+
+  List<Tab> openTabs() {
+    return orderedTabs;
+  }
+
+  boolean hasOpenTab(Tab tab) {
+    return openTabs.contains(tab);
+  }
+
+  void notifyStateChanged() {
+    stateChanged.run();
   }
 
   Path formatSite() {
@@ -2510,68 +2444,32 @@ final class EditorPanel extends ToolWindow {
   record FormatRead(FormatTab original, StudioDocument.ReloadSnapshot staged, String error) {}
 
   List<FormatTab> formatSnapshot() {
-    return openTabs.stream()
-        .filter(tab -> tab.editor.isDesignFile())
-        .map(tab ->
-            new FormatTab(
-                tab,
-                tab.editGeneration,
-                tab.editor.area().getText(),
-                tab.savedText,
-                tab.document.adoptionBaseline()))
-        .toList();
+    return fileOperations.formatSnapshot();
   }
 
   static FormatRead formatRead(FormatTab snapshot) {
-    try {
-      return new FormatRead(snapshot, snapshot.tab().document.readReload(), null);
-    } catch (IOException | RuntimeException e) {
-      return new FormatRead(snapshot, null, e.toString());
-    }
+    return EditorFileOperations.formatRead(snapshot);
   }
 
   String formatAdopt(FormatRead read) {
-    var snapshot = read.original();
-    var tab = snapshot.tab();
-    if (read.error() != null) return "Could not read " + tab.editor.file() + ": " + read.error();
-    if (disposed
-        || disposeRequested
-        || !openTabs.contains(tab)
-        || tab.editGeneration != snapshot.generation()
-        || !tab.editor.area().getText().equals(snapshot.text())
-        || !tab.savedText.equals(snapshot.savedText())
-        || !snapshot.text().equals(snapshot.savedText()))
-      return "Studio did not reload "
-          + tab.editor.file()
-          + " because its editor changed or closed.";
-    if (!tab.document.adoptReload(snapshot.baseline(), read.staged()))
-      return "Studio did not reload "
-          + tab.editor.file()
-          + " because the editor's saved version changed.";
-    showReloaded(tab);
-    return "Reloaded " + tab.editor.file() + ".";
+    return fileOperations.formatAdopt(read);
   }
 
   /// Puts the document's newly read text in the tab's editor, keeping the caret where it was.
-  private void showReloaded(Tab tab) {
-    tab.savedText = tab.document.text();
-    tab.diskChanged = null;
-    tab.keptOver = null;
+  void showReloaded(Tab tab) {
     var area = tab.editor.area();
     String previous = area.getText();
-    if (!previous.equals(tab.savedText)) {
+    String reloaded = tab.buffer.savedText();
+    if (!previous.equals(reloaded)) {
       int dot = area.getCaret().getDot();
       int mark = area.getCaret().getMark();
       // A reload is no navigation: the caret crossing the top of the file while the text is
       // replaced would select the element there, refill the Inspector and move the split.
-      replacingWorkspaceText = true;
-      try {
-        replaceChangedMiddle(area, previous, tab.savedText);
+      editing.replaceText(() -> {
+        replaceChangedMiddle(area, previous, reloaded);
         area.setCaretPosition(Math.min(mark, area.getDocument().getLength()));
         area.moveCaretPosition(Math.min(dot, area.getDocument().getLength()));
-      } finally {
-        replacingWorkspaceText = false;
-      }
+      });
     }
     refreshTab(tab);
   }
@@ -2580,139 +2478,23 @@ final class EditorPanel extends ToolWindow {
   /// intervening edits and tell the reviewer when an open overlay is not the file on disk.
   void adoptProposed(
       List<org.assemblyengine.studio.proposal.Review.FileDiff> files, Runnable done) {
-    var byPath = new java.util.HashMap<Path, org.assemblyengine.studio.proposal.Review.FileDiff>();
-    for (var f : files) byPath.put(Path.of(f.path()), f);
-    var changed = new ArrayList<FormatTab>();
-    for (var tab : List.copyOf(openTabs)) {
-      var f = byPath.get(tab.editor.file());
-      if (f == null) continue;
-      if (dirty(tab)) {
-        // Review compares the agent's file with these edits, so the editor takes the change as
-        // known rather than reporting it again.
-        if (f.text() && f.after() != null) {
-          tab.keptOver = f.after();
-          if (f.after().equals(tab.diskChanged)) showDiskChange(tab, null);
-        }
-        continue;
-      }
-      if (f.kind() == org.assemblyengine.studio.checkpoint.FileChange.Kind.DELETED) {
-        removeTab(tab);
-        continue;
-      }
-      if (f.text() && !java.util.Objects.equals(tab.savedText, f.after()))
-        changed.add(
-            new FormatTab(
-                tab,
-                tab.editGeneration,
-                tab.editor.area().getText(),
-                tab.savedText,
-                tab.document.adoptionBaseline()));
-    }
-    if (changed.isEmpty()) {
-      done.run();
-      return;
-    }
-    dispatchIo(deliver -> {
-      var staged = changed.stream().map(EditorPanel::formatRead).toList();
-      deliver.accept(
-          SwingUtilities::invokeLater,
-          () -> {
-            if (disposed) return;
-            for (var item : staged) formatAdopt(item);
-            done.run();
-          });
-    });
+    fileOperations.adoptProposed(files, done);
   }
 
-  /// Brings every tab in line with its file after a change on disk or when the window comes to the
-  /// front. A tab without edits loads the file again, so the editor shows what the engine checks:
-  /// an open file's text, not the disk, is what the engine compiles. A tab with edits keeps them
-  /// and says over the editor that its file changed. While a save, a reload or a format owns the
-  /// buffers this does nothing, since each of those reconciles with the disk itself and a save is
-  /// followed by another disk change.
   void followDisk() {
-    if (disposed || disposeRequested || busy || operations.formatLocked() || openTabs.isEmpty())
-      return;
-    var open = List.copyOf(openTabs);
-    var documents = open.stream().map(tab -> tab.document).toList();
-    // A read, so Undo and Redo do not wait for it. The one IO thread runs any write after this
-    // read, and the write's result comes back after the read's, so the read never sees a step's
-    // write half done or settles over a step that finished after it. Checkpoint and rename steps
-    // also hold busy from before they write until they are published, and this read's result is
-    // dropped while busy, so it cannot settle a tab over one of those either.
-    dispatchIo(
-        true,
-        deliver -> {
-          var reads = new ArrayList<StudioDocument.ReloadSnapshot>(documents.size());
-          for (var document : documents) {
-            try {
-              reads.add(document.readReload());
-            } catch (IOException | RuntimeException unreadable) {
-              // A file that cannot be read now, such as one being deleted, keeps its tab as it
-              // is; a later change or a restore settles it.
-              reads.add(null);
-            }
-          }
-          deliver.accept(
-              SwingUtilities::invokeLater,
-              () -> {
-                if (disposed || busy || operations.formatLocked()) return;
-                boolean reloaded = false;
-                for (int index = 0; index < open.size(); index++) {
-                  var tab = open.get(index);
-                  var disk = reads.get(index);
-                  if (disk == null || tab.document != documents.get(index)) continue;
-                  reloaded |= settleDisk(tab, disk) == WorkspaceEditApplier.DiskCheck.RELOADED;
-                }
-                if (reloaded) stateChanged.run();
-              });
-        });
-  }
-
-  /// Decides what a read of a tab's file means, on the UI thread: nothing when the file holds what
-  /// the tab was loaded from or saved; a reload when the tab has no edits; otherwise the banner,
-  /// unless the builder kept their version of this very text or Review reports it.
-  private WorkspaceEditApplier.DiskCheck settleDisk(Tab tab, StudioDocument.ReloadSnapshot disk) {
-    if (disposed || !openTabs.contains(tab)) return WorkspaceEditApplier.DiskCheck.SAME;
-    if (tab.document.holds(disk)) {
-      showDiskChange(tab, null);
-      return WorkspaceEditApplier.DiskCheck.SAME;
-    }
-    if (!dirty(tab)) {
-      tab.document.publishReload(disk);
-      showReloaded(tab);
-      externalReload.accept(tab.editor.file(), disk.text());
-      return WorkspaceEditApplier.DiskCheck.RELOADED;
-    }
-    if (diskOwnedElsewhere.getAsBoolean()) tab.keptOver = disk.text();
-    if (disk.text().equals(tab.keptOver)) {
-      showDiskChange(tab, null);
-      return WorkspaceEditApplier.DiskCheck.SAME;
-    }
-    showDiskChange(tab, disk.text());
-    return WorkspaceEditApplier.DiskCheck.CHANGED;
-  }
-
-  private void showDiskChange(Tab tab, String disk) {
-    if (java.util.Objects.equals(tab.diskChanged, disk)) return;
-    tab.diskChanged = disk;
-    refreshTab(tab);
-    stateChanged.run();
+    fileOperations.followDisk();
   }
 
   /// Whether the selected tab has edits and its file changed on disk since, which its banner says.
   boolean currentChangedOnDisk() {
     var tab = current();
-    return tab != null && tab.diskChanged != null;
+    return tab != null && tab.buffer.diskChange() != null;
   }
 
   /// Keeps the selected tab's edits over the file's new text. Saving still asks before replacing
   /// the file, and a later change on disk shows the banner again.
   void keepCurrentVersion() {
-    var tab = current();
-    if (tab == null || tab.diskChanged == null) return;
-    tab.keptOver = tab.diskChanged;
-    showDiskChange(tab, null);
+    fileOperations.keepVersion(current());
   }
 
   private JComponent diskBanner(Tab tab) {
@@ -2748,7 +2530,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   private boolean dirty(Tab tab) {
-    return tab.dirty();
+    return tab.buffer.dirty();
   }
 
   void open(Path file) {
@@ -2756,37 +2538,29 @@ final class EditorPanel extends ToolWindow {
   }
 
   void openForDrawing(Path file, Runnable completed) {
-    if (operations.formatLocked() || busy || disposed || loading.contains(file)) return;
-    rememberCurrentPosition(current());
-    navigationGeneration++;
-    openLocation(new Location(file, 1, 1), true, completed);
+    open(new Location(file, 1, 1), completed);
   }
 
   void open(Path file, int line, int column) {
-    if (operations.formatLocked() || busy || disposed || loading.contains(file)) return;
+    open(new Location(file, line, column), () -> {});
+  }
+
+  private void open(Location destination, Runnable completed) {
+    if (operations.formatLocked() || busy || disposed || navigation.loading(destination.file()))
+      return;
     rememberCurrentPosition(current());
-    navigationGeneration++;
-    openLocation(new Location(file, line, column), true, () -> {});
+    navigation.advance();
+    openLocation(destination, true, completed);
   }
 
   /// Runs `navigation`, whose opens show their place while focus stays where the builder is, as a
   /// Site tree row does when it is clicked or reached with the arrow keys.
-  void withoutFocus(Runnable navigation) {
-    firstQuiet = navigationGeneration + 1;
-    lastQuiet = Long.MAX_VALUE;
-    try {
-      navigation.run();
-    } finally {
-      lastQuiet = navigationGeneration;
-    }
-  }
-
-  private boolean takesFocus(long generation) {
-    return generation < firstQuiet || generation > lastQuiet;
+  void withoutFocus(Runnable action) {
+    navigation.withoutFocus(action);
   }
 
   private void pauseForSourceNavigation(long generation) {
-    if (comparing() && takesFocus(generation)) pauseComparison.run();
+    if (comparing() && navigation.takesFocus(generation)) pauseComparison.run();
   }
 
   enum DiagnosticNavigation {
@@ -2796,11 +2570,11 @@ final class EditorPanel extends ToolWindow {
   }
 
   void openDiagnostic(DiagnosticLocation target, Consumer<DiagnosticNavigation> completed) {
-    if (operations.formatLocked() || busy || disposed || loading.contains(target.file())) {
+    if (operations.formatLocked() || busy || disposed || navigation.loading(target.file())) {
       completed.accept(DiagnosticNavigation.UNAVAILABLE);
       return;
     }
-    navigationGeneration++;
+    navigation.advance();
     openLocation(
         new Location(target.file(), target.line(), target.column()),
         true,
@@ -2834,25 +2608,15 @@ final class EditorPanel extends ToolWindow {
       openExistingLocation(at, request);
       return;
     }
-    if (operations.formatLocked() || busy || disposed || !loading.add(file)) return;
-    long generation = navigationGeneration;
+    if (fileOperationBlocked()) return;
+    var pending = navigation.startLoading(file, record && diagnostic == null);
+    if (pending == null) return;
     stateChanged.run();
-    dispatchIo(deliver -> {
-      StudioDocument document = null;
-      IOException failure = null;
-      try {
-        document = StudioDocument.openInSite(site.root(), file);
-      } catch (IOException e) {
-        failure = e;
-      } catch (UncheckedIOException e) {
-        failure = e.getCause();
-      }
-      var loaded = document;
-      var error = failure;
-      deliver.accept(
-          diagnostic != null ? diagnosticDelivery : SwingUtilities::invokeLater,
-          () -> deliverLocation(request, generation, loaded, error));
-    });
+    fileOperations.open(
+        site.root(),
+        file,
+        diagnostic == null ? SwingUtilities::invokeLater : diagnosticDelivery,
+        result -> deliverLocation(request, pending, result));
   }
 
   /// The tab change reports the caret, so it must see the destination before selection changes.
@@ -2863,17 +2627,14 @@ final class EditorPanel extends ToolWindow {
       return;
     }
     if (diagnostic != null) rememberCurrentPosition(current());
-    pauseForSourceNavigation(navigationGeneration);
-    navigating = true;
-    try {
+    pauseForSourceNavigation(navigation.generation());
+    navigation.changeSelection(() -> {
       var area = openTabs.get(index).editor.area();
       var destination = request.destination();
       positionCaret(area, destination.line(), destination.column());
       tabs.setSelectedIndex(index);
-      if (takesFocus(navigationGeneration)) FocusReturn.request(area);
-    } finally {
-      navigating = false;
-    }
+      if (navigation.takesFocus(navigation.generation())) FocusReturn.request(area);
+    });
     if (request.recordHistory()) recordLocation(location(current()));
     completeLocation(request);
     stateChanged.run();
@@ -2881,17 +2642,21 @@ final class EditorPanel extends ToolWindow {
 
   /// A superseded plain open can finish in the background, but a jump cannot move the caret.
   private void deliverLocation(
-      LocationRequest request, long generation, StudioDocument loaded, IOException error) {
+      LocationRequest request,
+      EditorNavigation.PendingOpen pending,
+      EditorFileOperations.OpenResult result) {
     if (disposed) return;
     var destination = request.destination();
     Path file = destination.file();
-    loading.remove(file);
-    boolean superseded = generation != navigationGeneration;
     var diagnostic = request.diagnostic();
-    if (superseded && (!request.recordHistory() || diagnostic != null)) {
+    var disposition = navigation.finishLoading(pending);
+    if (disposition == EditorNavigation.Destination.ABANDON) {
       stateChanged.run();
       return;
     }
+    boolean superseded = disposition == EditorNavigation.Destination.BACKGROUND;
+    var error = result.error();
+    var loaded = result.document();
     if (error != null && diagnostic != null) {
       request.diagnosticDone().accept(DiagnosticNavigation.UNAVAILABLE);
     } else if (error != null) {
@@ -2907,9 +2672,9 @@ final class EditorPanel extends ToolWindow {
       request.diagnosticDone().accept(DiagnosticNavigation.INVALID);
     } else {
       if (diagnostic != null) rememberCurrentPosition(current());
-      if (!superseded) pauseForSourceNavigation(generation);
+      if (!superseded) pauseForSourceNavigation(pending.generation());
       var tab = createLocationTab(destination, loaded, superseded);
-      mountLocationTab(file, tab, generation, superseded);
+      mountLocationTab(file, tab, pending.generation(), superseded);
       if (request.recordHistory() && !superseded) recordLocation(location(current()));
       completeLocation(request);
     }
@@ -2956,12 +2721,9 @@ final class EditorPanel extends ToolWindow {
     tab.editor
         .area()
         .addCaretListener(e -> {
-          tab.caretGeneration++;
+          tab.buffer.caretMoved();
           if (current() != tab) return;
-          if (languageNavigationPending && !navigating) {
-            languageNavigationPending = false;
-            navigationGeneration++;
-          }
+          if (!navigation.changingSelection()) navigation.cancelLanguageJump();
           caretMoved();
         });
     tab.editor
@@ -2982,15 +2744,12 @@ final class EditorPanel extends ToolWindow {
               }
 
               private void changed() {
-                tab.editGeneration++;
+                tab.buffer.edited();
                 refreshTab(tab);
                 if (design) {
-                  designEditGeneration++;
-                  if (languageNavigationPending) {
-                    languageNavigationPending = false;
-                    navigationGeneration++;
-                  }
-                  lsp.changeDocument(tab.editor.file(), tab.bufferText());
+                  editing.designEdited();
+                  navigation.cancelLanguageJump();
+                  lsp.changeDocument(tab.editor.file(), tab.buffer.text());
                 }
                 stateChanged.run();
               }
@@ -2999,18 +2758,15 @@ final class EditorPanel extends ToolWindow {
 
   /// Keeps the tab model and Swing tabs in lockstep before exposing the new selection.
   private void mountLocationTab(Path file, Tab tab, long generation, boolean superseded) {
-    navigating = true;
-    try {
+    navigation.changeSelection(() -> {
       openTabs.add(tab);
       var path = fileName(file);
       tabs.addTab(path, null, tab, path);
       tabs.setTabComponentAt(openTabs.size() - 1, tab.title);
       if (!superseded) tabs.setSelectedIndex(openTabs.size() - 1);
       refreshTab(tab);
-      if (!superseded && takesFocus(generation)) FocusReturn.request(tab.editor.area());
-    } finally {
-      navigating = false;
-    }
+      if (!superseded && navigation.takesFocus(generation)) FocusReturn.request(tab.editor.area());
+    });
   }
 
   private void showEditorProblem(
@@ -3041,11 +2797,11 @@ final class EditorPanel extends ToolWindow {
   }
 
   boolean canGoBack() {
-    return !disposed && !isBusy() && current() != null && historyIndex > 0;
+    return !disposed && !isBusy() && current() != null && navigation.canGoBack();
   }
 
   boolean canGoForward() {
-    return !disposed && !isBusy() && current() != null && historyIndex + 1 < history.size();
+    return !disposed && !isBusy() && current() != null && navigation.canGoForward();
   }
 
   boolean goBack() {
@@ -3059,9 +2815,8 @@ final class EditorPanel extends ToolWindow {
   private boolean navigateHistory(int direction) {
     if (direction < 0 ? !canGoBack() : !canGoForward()) return false;
     rememberCurrentPosition(current());
-    int target = historyIndex + direction;
-    navigationGeneration++;
-    openLocation(history.get(target), false, () -> historyIndex = target);
+    var move = navigation.move(direction);
+    openLocation(move.location(), false, () -> navigation.arrived(move));
     return true;
   }
 
@@ -3076,203 +2831,42 @@ final class EditorPanel extends ToolWindow {
   }
 
   private void rememberCurrentPosition(Tab tab) {
-    Location location = location(tab);
-    if (location != null
-        && historyIndex >= 0
-        && history.get(historyIndex).file().equals(location.file())) {
-      history.set(historyIndex, location);
-    }
+    navigation.remember(location(tab));
   }
 
   private void recordLocation(Location location) {
-    if (location == null || (historyIndex >= 0 && history.get(historyIndex).equals(location)))
-      return;
-    history.subList(historyIndex + 1, history.size()).clear();
-    history.add(location);
-    if (history.size() > 100) history.remove(0);
-    historyIndex = history.size() - 1;
-    stateChanged.run();
+    if (navigation.record(location)) stateChanged.run();
   }
 
   void saveCurrent(Consumer<SaveOutcome> done) {
-    save(current(), false, done);
+    fileOperations.save(current(), false, done);
   }
 
   void overwriteCurrent(Consumer<SaveOutcome> done) {
-    save(current(), true, done);
-  }
-
-  private void save(Tab tab, boolean overwrite, Consumer<SaveOutcome> done) {
-    if (tab == null || operations.formatLocked() || busy || disposed) return;
-    String snapshot = tab.editor.area().getText();
-    tab.document.setText(snapshot);
-    busy = true;
-    tab.title.saving(true);
-    stateChanged.run();
-    dispatchIo(deliver -> {
-      StudioDocument.SaveResult result = null;
-      IOException failure = null;
-      try {
-        if (overwrite) {
-          tab.document.overwrite();
-          result = StudioDocument.SaveResult.SAVED;
-        } else {
-          result = tab.document.save();
-        }
-      } catch (IOException e) {
-        failure = e;
-      }
-      var outcome =
-          new SaveOutcome(tab.editor.file(), result, failure, snapshot, SaveCompletion.COMPLETE);
-      deliver.accept(
-          saveDelivery,
-          () -> {
-            if (disposed) return;
-            busy = false;
-            tab.title.saving(false);
-            if (outcome.result() == StudioDocument.SaveResult.SAVED) {
-              tab.savedText = snapshot;
-              tab.diskChanged = null;
-              tab.keptOver = null;
-              lsp.saveDocument(tab.editor.file(), snapshot);
-            }
-            tab.document.setText(tab.editor.area().getText());
-            refreshTab(tab);
-            stateChanged.run();
-            done.accept(outcome);
-          });
-    });
+    fileOperations.save(current(), true, done);
   }
 
   void saveAll(Consumer<SaveOutcome> done) {
-    saveNext(0, this::dirty, done);
+    fileOperations.saveAll(this::dirty, done);
   }
 
   void saveDesignFiles(Consumer<SaveOutcome> done) {
-    saveNext(0, this::dirtyDesign, done);
-  }
-
-  private void saveNext(int index, Predicate<Tab> needsSave, Consumer<SaveOutcome> done) {
-    int next = index;
-    while (next < openTabs.size() && !needsSave.test(openTabs.get(next))) next++;
-    if (next == openTabs.size()) {
-      boolean newerEdits = openTabs.stream().anyMatch(needsSave);
-      done.accept(
-          new SaveOutcome(
-              null,
-              newerEdits ? null : StudioDocument.SaveResult.SAVED,
-              null,
-              null,
-              newerEdits ? SaveCompletion.NEWER_EDITS : SaveCompletion.COMPLETE));
-      return;
-    }
-    int following = next + 1;
-    save(
-        openTabs.get(next),
-        false,
-        outcome -> {
-          if (outcome.error() != null || outcome.result() == StudioDocument.SaveResult.CONFLICT)
-            done.accept(outcome);
-          else saveNext(following, needsSave, done);
-        });
+    fileOperations.saveAll(this::dirtyDesign, done);
   }
 
   void reloadCurrent(Consumer<SaveOutcome> done) {
-    reload(false, done);
+    fileOperations.reload(current(), false, done);
   }
 
   void discardAndReloadCurrent(Consumer<SaveOutcome> done) {
-    reload(true, done);
-  }
-
-  private void reload(boolean discard, Consumer<SaveOutcome> done) {
-    Tab tab = current();
-    if (tab == null || operations.formatLocked() || busy || disposed) return;
-    if (!discard && dirty(tab)) {
-      done.accept(new SaveOutcome(tab.editor.file(), StudioDocument.SaveResult.CONFLICT, null));
-      return;
-    }
-    busy = true;
-    long editGeneration = tab.editGeneration;
-    long selectionGeneration = navigationGeneration;
-    tab.editor.area().setEditable(false);
-    stateChanged.run();
-    dispatchIo(deliver -> {
-      IOException failure = null;
-      StudioDocument.ReloadSnapshot replacement = null;
-      try {
-        replacement = tab.document.readReload();
-      } catch (IOException e) {
-        failure = e;
-      }
-      var error = failure;
-      var staged = replacement;
-      deliver.accept(
-          reloadDelivery,
-          () -> {
-            if (disposed) return;
-            busy = false;
-            boolean stale =
-                tab.editGeneration != editGeneration
-                    || navigationGeneration != selectionGeneration
-                    || current() != tab;
-            finishReload(tab, discard, staged, error, stale, done);
-          });
-    });
-  }
-
-  /// A superseded reload restores the buffer as the document's source of truth.
-  private void finishReload(
-      Tab tab,
-      boolean discard,
-      StudioDocument.ReloadSnapshot staged,
-      IOException error,
-      boolean stale,
-      Consumer<SaveOutcome> done) {
-    if (error == null && !stale) {
-      publishReload(tab, discard, staged);
-    } else if (stale) {
-      tab.document.setText(tab.editor.area().getText());
-    }
-    tab.editor.area().setEditable(true);
-    refreshTab(tab);
-    stateChanged.run();
-    var result =
-        error != null
-            ? null
-            : stale ? StudioDocument.SaveResult.CONFLICT : StudioDocument.SaveResult.SAVED;
-    done.accept(new SaveOutcome(tab.editor.file(), result, error));
+    fileOperations.reload(current(), true, done);
   }
 
   /// A discarded buffer is one undo step, keeping the earlier history in place.
-  private void publishReload(Tab tab, boolean discard, StudioDocument.ReloadSnapshot staged) {
-    var kept = discard && dirty(tab) ? ReloadState.of(tab) : null;
-    tab.document.publishReload(staged);
-    tab.savedText = tab.document.text();
-    tab.diskChanged = null;
-    tab.keptOver = null;
-    if (kept == null) {
-      showReloaded(tab);
-    } else {
-      tab.editor.withoutHistory(
-          () -> replaceChangedMiddle(tab.editor.area(), kept.text(), tab.savedText));
-      rememberReload(tab, kept, ReloadState.of(tab));
-    }
-  }
-
-  /// What a tab holds on either side of a reload that dropped its edits.
-  private record ReloadState(
-      StudioDocument document,
-      StudioDocument.AdoptionBaseline state,
-      String savedText,
-      String text) {
-    static ReloadState of(Tab tab) {
-      return new ReloadState(
-          tab.document,
-          tab.document.adoptionBaseline(),
-          tab.savedText,
-          tab.editor.area().getText());
-    }
+  void showDiscardedReload(Tab tab, ReloadState kept) {
+    tab.editor.withoutHistory(
+        () -> replaceChangedMiddle(tab.editor.area(), kept.text(), tab.buffer.savedText()));
+    rememberReload(tab, kept, tab.buffer.reloadState());
   }
 
   static final String RELOAD_STEP = "Reload from disk";
@@ -3301,14 +2895,8 @@ final class EditorPanel extends ToolWindow {
     var file = fileName(tab.editor.file());
     if (disposed || !openTabs.contains(tab))
       return file + " was closed after the reload. Your changes are kept.";
-    if (tab.document != from.document()
-        || !tab.savedText.equals(from.savedText())
-        || !tab.editor.area().getText().equals(from.text()))
+    if (!tab.buffer.restoreReload(from, to, keptOver))
       return file + " changed after the reload. Your changes are kept.";
-    tab.document.restore(to.state());
-    tab.savedText = to.savedText();
-    tab.diskChanged = null;
-    tab.keptOver = keptOver;
     tab.editor.withoutHistory(
         () -> replaceChangedMiddle(tab.editor.area(), from.text(), to.text()));
     refreshTab(tab);
@@ -3341,27 +2929,17 @@ final class EditorPanel extends ToolWindow {
   }
 
   /// Closes a tab without asking, whatever it holds.
-  private void removeTab(Tab tab) {
+  void removeTab(Tab tab) {
     int index = openTabs.indexOf(tab);
     if (index < 0) return;
-    designHistory.tabClosed(tab.editor.file(), tab.savedText);
+    designHistory.tabClosed(tab.editor.file(), tab.buffer.savedText());
     rememberCurrentPosition(current());
-    navigating = true;
-    try {
+    navigation.changeSelection(() -> {
       openTabs.remove(index);
-      recoveryBuffers.remove(tab.editor.file());
-      recoverySnapshots = List.copyOf(recoveryBuffers.values());
+      editing.removeRecovery(tab.editor.file());
       tabs.removeTabAt(index);
-    } finally {
-      navigating = false;
-    }
-    var selected = location(current());
-    if (selected != null) {
-      int previous = historyIndex - 1;
-      while (previous >= 0 && !history.get(previous).file().equals(selected.file())) previous--;
-      if (previous >= 0) historyIndex = previous;
-      else recordLocation(selected);
-    }
+    });
+    if (navigation.afterClose(location(current()))) stateChanged.run();
     if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
     tab.editor.dispose();
     stateChanged.run();
@@ -3382,14 +2960,13 @@ final class EditorPanel extends ToolWindow {
     OPEN_EDITORS.remove(this);
     search.disposeSearch();
     comparisonSearch.disposeSearch();
-    io.shutdown();
+    fileQueue.shutdown();
     openTabs.forEach(tab -> {
       if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
       tab.editor.dispose();
     });
     openTabs.clear();
-    recoveryBuffers.clear();
-    recoverySnapshots = List.of();
+    editing.clearRecovery();
     removedTabs.forEach(tab -> tab.editor.dispose());
     designHistory.close();
     removedTabs.clear();
@@ -3602,34 +3179,18 @@ final class EditorPanel extends ToolWindow {
   String goToLine(String text) {
     var tab = current();
     if (disposed || tab == null) return "Open a design file first.";
-    var match = LINE_AND_COLUMN.matcher(text == null ? "" : text.strip());
-    if (!match.matches()) return "Enter a line number, or a line and column such as 12:4.";
     var root = tab.editor.area().getDocument().getDefaultRootElement();
-    int lines = root.getElementCount();
-    var line = match.group(1);
-    if (line.length() > 9 || Integer.parseInt(line) < 1 || Integer.parseInt(line) > lines) {
-      return "Line " + line + " is out of range. Enter a number from 1 to " + lines + ".";
-    }
-    int number = Integer.parseInt(line);
-    var element = root.getElement(number - 1);
-    // One past the last character is where the caret sits at the end of the line.
-    int columns = element.getEndOffset() - element.getStartOffset();
-    var typed = match.group(2);
-    int column = 1;
-    if (typed != null && !typed.isEmpty()) {
-      if (typed.length() > 9 || Integer.parseInt(typed) < 1 || Integer.parseInt(typed) > columns) {
-        return "Column "
-            + typed
-            + " is out of range for line "
-            + number
-            + ". Enter a column from 1 to "
-            + columns
-            + ".";
-      }
-      column = Integer.parseInt(typed);
-    }
+    var target =
+        EditorNavigation.parseLine(
+            text,
+            root.getElementCount(),
+            line -> {
+              var element = root.getElement(line - 1);
+              return element.getEndOffset() - element.getStartOffset();
+            });
+    if (target.problem() != null) return target.problem();
     rememberCurrentPosition(tab);
-    caret(number, column);
+    caret(target.line(), target.column());
     recordLocation(location(tab));
     return null;
   }
@@ -3644,14 +3205,10 @@ final class EditorPanel extends ToolWindow {
   void restoreOpenElement(Path file, int line, int column) {
     int index = indexOf(file);
     if (disposed || index < 0 || line < 1) return;
-    boolean wasNavigating = navigating;
-    navigating = true;
-    try {
+    navigation.changeSelection(() -> {
       tabs.setSelectedIndex(index);
       placeCaret(line, column, false);
-    } finally {
-      navigating = wasNavigating;
-    }
+    });
   }
 
   private void placeCaret(int line, int column, boolean focus) {
@@ -3743,32 +3300,19 @@ final class EditorPanel extends ToolWindow {
     return -1;
   }
 
-  private Tab current() {
+  Tab current() {
     int i = tabs.getSelectedIndex();
     return i < 0 ? null : openTabs.get(i);
   }
 
   /// Puts the banner for the server's state, and the mark for the file's state, on one tab.
-  private void refreshTab(Tab tab) {
-    String text = tab.bufferText();
-    boolean dirty = tab.dirty();
-    var file = tab.editor.file();
-    var recovery = recoveryBuffers.get(file);
-    if (!dirty) {
-      if (recovery != null) {
-        recoveryBuffers.remove(file);
-        recoverySnapshots = List.copyOf(recoveryBuffers.values());
-      }
-    } else if (recovery == null || recovery.text() != text) {
-      recoveryBuffers.put(
-          file,
-          new org.assemblyengine.studio.extensions.ExtensionRecovery.Copy(
-              site.root().resolve(file).normalize(), text));
-      recoverySnapshots = List.copyOf(recoveryBuffers.values());
-    }
+  void refreshTab(Tab tab) {
+    String text = tab.buffer.text();
+    boolean dirty = tab.buffer.dirty();
+    editing.updateRecovery(tab.editor.file(), text, dirty);
     // Edits at risk come before the engine's state, which the status bar also shows.
     var banner =
-        tab.diskChanged != null
+        tab.buffer.diskChange() != null
             ? diskBanner(tab)
             : tab.editor.isDesignFile() ? bannerFor.apply(tab.editor.file()) : null;
     var mounted = tab.bannerSlot.getComponentCount() == 0 ? null : tab.bannerSlot.getComponent(0);
@@ -3817,7 +3361,7 @@ final class EditorPanel extends ToolWindow {
     tab.crumb.setToolTipText(crumb);
     tab.crumb.getAccessibleContext().setAccessibleName(crumb);
     // A design edit translates the source caret along with the text. That is not a navigation.
-    if (select && !replacingWorkspaceText)
+    if (select && !editing.replacingText())
       elementAtCaret.accept(element.map(LanguageServer.Element::name).orElse(null));
   }
 
@@ -3838,52 +3382,24 @@ final class EditorPanel extends ToolWindow {
   }
 
   /// One open file: its editor, breadcrumb and banner slot.
-  private static final class Tab extends StudioPanel {
+  static final class Tab extends StudioPanel {
     private static final int CRUMB_HEIGHT = StudioTheme.px("control-height-compact");
 
     final AeEditor editor;
     final SourceChangeMarks changes;
-    StudioDocument document;
-    String savedText;
-    // The file's text on disk while it differs from what the tab was loaded from or saved and the
-    // tab has edits, which the banner reports; null otherwise.
-    String diskChanged;
-    // The file's text on disk the builder kept their edits over, or Review reports; no banner
-    // repeats a change to exactly this text.
-    String keptOver;
-    long editGeneration;
-    private long textGeneration = -1;
-    private String bufferText;
-    private String comparedWith;
-    private boolean dirty;
-    long caretGeneration;
+    final EditorBuffer buffer;
     final JLabel crumb = Ui.small("", "text-secondary");
     final JPanel bannerSlot = new StudioPanel(new BorderLayout());
-    final TabTitle title;
+    private final TabTitle title;
 
-    String bufferText() {
-      if (textGeneration != editGeneration) {
-        bufferText = editor.area().getText();
-        textGeneration = editGeneration;
-        comparedWith = null;
-      }
-      return bufferText;
-    }
-
-    boolean dirty() {
-      var text = bufferText();
-      if (comparedWith != savedText) {
-        dirty = !text.equals(savedText);
-        comparedWith = savedText;
-      }
-      return dirty;
+    void saving(boolean saving) {
+      title.saving(saving);
     }
 
     Tab(AeEditor editor, StudioDocument document, Runnable revealChange, Runnable softWrap) {
       super(new TabLayout());
       this.editor = editor;
-      this.document = document;
-      savedText = document.text();
+      buffer = new EditorBuffer(document, editor.area()::getText);
       title = new TabTitle(editor.file().getFileName().toString());
 
       var crumbRow = new StudioPanel(new BorderLayout());

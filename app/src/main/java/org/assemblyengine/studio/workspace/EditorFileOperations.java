@@ -1,0 +1,408 @@
+package org.assemblyengine.studio.workspace;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.checkpoint.FileChange;
+import org.assemblyengine.studio.documents.StudioDocument;
+import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier.DiskCheck;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Review;
+import org.assemblyengine.studio.workspace.EditorPanel.FormatRead;
+import org.assemblyengine.studio.workspace.EditorPanel.FormatTab;
+import org.assemblyengine.studio.workspace.EditorPanel.SaveCompletion;
+import org.assemblyengine.studio.workspace.EditorPanel.SaveOutcome;
+import org.assemblyengine.studio.workspace.EditorPanel.Tab;
+
+/// Coordinates local saves and reloads. The worker gets only captured document handles and text.
+/// The event thread decides what a completed operation means for the open buffers.
+final class EditorFileOperations {
+  private final EditorPanel editor;
+  private final EditorFileQueue queue;
+  private final LanguageServer lsp;
+  private Consumer<Runnable> saveDelivery = SwingUtilities::invokeLater;
+  private Consumer<Runnable> reloadDelivery = SwingUtilities::invokeLater;
+  private BiConsumer<Path, String> externalReload = (file, text) -> {};
+  // Review already reports an agent turn's writes against the builder's edits.
+  private BooleanSupplier diskOwnedElsewhere = () -> false;
+
+  EditorFileOperations(EditorPanel editor, EditorFileQueue queue, LanguageServer lsp) {
+    this.editor = editor;
+    this.queue = queue;
+    this.lsp = lsp;
+  }
+
+  void saveDeliveryForTest(Consumer<Runnable> delivery) {
+    saveDelivery = delivery;
+  }
+
+  void reloadDeliveryForTest(Consumer<Runnable> delivery) {
+    reloadDelivery = delivery;
+  }
+
+  void onExternalReload(BiConsumer<Path, String> listener) {
+    externalReload = listener;
+  }
+
+  void diskOwnedElsewhere(BooleanSupplier owned) {
+    diskOwnedElsewhere = owned;
+  }
+
+  record OpenResult(StudioDocument document, IOException error) {}
+
+  void open(Path root, Path file, Consumer<Runnable> dispatcher, Consumer<OpenResult> done) {
+    queue.submit(() -> readOpen(root, file), dispatcher, done);
+  }
+
+  private static OpenResult readOpen(Path root, Path file) {
+    try {
+      return new OpenResult(StudioDocument.openInSite(root, file), null);
+    } catch (IOException error) {
+      return new OpenResult(null, error);
+    } catch (UncheckedIOException error) {
+      return new OpenResult(null, error.getCause());
+    }
+  }
+
+  void save(Tab tab, boolean overwrite, Consumer<SaveOutcome> done) {
+    if (tab == null || editor.fileOperationBlocked()) return;
+    var snapshot = tab.buffer.captureSave();
+    var file = tab.editor.file();
+    editor.setFileOperationBusy(true);
+    tab.saving(true);
+    editor.notifyStateChanged();
+    queue.submit(
+        () -> write(file, snapshot, overwrite),
+        saveDelivery,
+        outcome -> finishSave(tab, snapshot.document(), outcome, done));
+  }
+
+  private static SaveOutcome write(
+      Path file, EditorBuffer.SaveSnapshot snapshot, boolean overwrite) {
+    try {
+      return new SaveOutcome(
+          file, snapshot.write(overwrite), null, snapshot.text(), SaveCompletion.COMPLETE);
+    } catch (IOException error) {
+      return new SaveOutcome(file, null, error, snapshot.text(), SaveCompletion.COMPLETE);
+    }
+  }
+
+  private void finishSave(
+      Tab tab, StudioDocument document, SaveOutcome outcome, Consumer<SaveOutcome> done) {
+    if (editor.formatDisposed()) return;
+    editor.setFileOperationBusy(false);
+    tab.saving(false);
+    if (outcome.result() == SaveResult.SAVED) {
+      tab.buffer.saved(outcome.snapshot());
+      lsp.saveDocument(outcome.path(), outcome.snapshot());
+    }
+    // Save acknowledges the text that reached disk. Typing can continue during the write.
+    document.setText(tab.buffer.liveText());
+    editor.refreshTab(tab);
+    editor.notifyStateChanged();
+    done.accept(outcome);
+  }
+
+  void saveAll(Predicate<Tab> needsSave, Consumer<SaveOutcome> done) {
+    saveNext(0, needsSave, done);
+  }
+
+  private void saveNext(int index, Predicate<Tab> needsSave, Consumer<SaveOutcome> done) {
+    var tabs = editor.openTabs();
+    int next = index;
+    while (next < tabs.size() && !needsSave.test(tabs.get(next))) next++;
+    if (next >= tabs.size()) {
+      // A tab visited earlier may have acquired new edits. Close and quit must stop in that case.
+      boolean unsaved = tabs.stream().anyMatch(needsSave);
+      done.accept(
+          new SaveOutcome(
+              null,
+              unsaved ? null : SaveResult.SAVED,
+              null,
+              null,
+              unsaved ? SaveCompletion.NEWER_EDITS : SaveCompletion.COMPLETE));
+      return;
+    }
+    int following = next + 1;
+    save(
+        tabs.get(next),
+        false,
+        outcome -> {
+          if (outcome.error() != null || outcome.result() == SaveResult.CONFLICT)
+            done.accept(outcome);
+          else saveNext(following, needsSave, done);
+        });
+  }
+
+  void reload(Tab tab, boolean discard, Consumer<SaveOutcome> done) {
+    if (tab == null || editor.fileOperationBlocked()) return;
+    if (!discard && tab.buffer.dirty()) {
+      done.accept(new SaveOutcome(tab.editor.file(), SaveResult.CONFLICT, null));
+      return;
+    }
+    editor.setFileOperationBusy(true);
+    var guard = tab.buffer.guardReload(editor.selectionGeneration());
+    tab.editor.area().setEditable(false);
+    editor.notifyStateChanged();
+    queue.submit(
+        () -> readReload(guard.document()),
+        reloadDelivery,
+        read -> finishReload(tab, discard, guard, read, done));
+  }
+
+  private record ReloadRead(StudioDocument.ReloadSnapshot staged, IOException error) {}
+
+  private static ReloadRead readReload(StudioDocument document) {
+    try {
+      return new ReloadRead(document.readReload(), null);
+    } catch (IOException error) {
+      return new ReloadRead(null, error);
+    }
+  }
+
+  private void finishReload(
+      Tab tab,
+      boolean discard,
+      EditorBuffer.ReloadGuard guard,
+      ReloadRead read,
+      Consumer<SaveOutcome> done) {
+    if (editor.formatDisposed()) return;
+    editor.setFileOperationBusy(false);
+    var selected = editor.current();
+    boolean stale =
+        !guard.appliesTo(selected == null ? null : selected.buffer, editor.selectionGeneration());
+    if (read.error() == null && !stale) {
+      publishReload(tab, discard, read.staged());
+    } else if (stale && tab.buffer.document() == guard.document()) {
+      // The staged read never changed the baseline. The live buffer still owns the text.
+      guard.document().setText(tab.buffer.liveText());
+    }
+    tab.editor.area().setEditable(true);
+    editor.refreshTab(tab);
+    editor.notifyStateChanged();
+    var result = read.error() != null ? null : stale ? SaveResult.CONFLICT : SaveResult.SAVED;
+    done.accept(new SaveOutcome(tab.editor.file(), result, read.error()));
+  }
+
+  private void publishReload(Tab tab, boolean discard, StudioDocument.ReloadSnapshot staged) {
+    var kept = discard && tab.buffer.dirty() ? tab.buffer.reloadState() : null;
+    tab.buffer.publishReload(staged);
+    if (kept == null) editor.showReloaded(tab);
+    else editor.showDiscardedReload(tab, kept);
+  }
+
+  List<FormatTab> formatSnapshot() {
+    return editor.openTabs().stream()
+        .filter(tab -> tab.editor.isDesignFile())
+        .map(EditorFileOperations::formatTab)
+        .toList();
+  }
+
+  private static FormatTab formatTab(Tab tab) {
+    var buffer = tab.buffer.snapshot();
+    return new FormatTab(
+        tab,
+        buffer.revision(),
+        buffer.text(),
+        buffer.savedText(),
+        tab.buffer.document().adoptionBaseline());
+  }
+
+  static FormatRead formatRead(FormatTab snapshot) {
+    // FormatSession holds its reservation through this read, including deferred editor disposal.
+    return formatRead(snapshot, snapshot.tab().buffer.document());
+  }
+
+  private static FormatRead formatRead(FormatTab snapshot, StudioDocument document) {
+    try {
+      return new FormatRead(snapshot, document.readReload(), null);
+    } catch (IOException | RuntimeException error) {
+      return new FormatRead(snapshot, null, error.toString());
+    }
+  }
+
+  String formatAdopt(FormatRead read) {
+    var snapshot = read.original();
+    var tab = snapshot.tab();
+    var file = tab.editor.file();
+    if (read.error() != null) return "Could not read " + file + ": " + read.error();
+    if (editor.formatDisposed()
+        || editor.disposalDeferred()
+        || !editor.hasOpenTab(tab)
+        || !tab.buffer.stillClean(snapshot.generation(), snapshot.text(), snapshot.savedText()))
+      return "Studio did not reload " + file + " because its editor changed or closed.";
+    var document = tab.buffer.document();
+    if (!document.adoptReload(snapshot.baseline(), read.staged()))
+      return "Studio did not reload " + file + " because the editor's saved version changed.";
+    tab.buffer.saved(document.text());
+    editor.showReloaded(tab);
+    return "Reloaded " + file + ".";
+  }
+
+  /// Check the proposed bytes in the language service while keeping any intervening user edits.
+  void adoptProposed(List<Review.FileDiff> files, Runnable done) {
+    var byPath = new HashMap<Path, Review.FileDiff>();
+    for (var file : files) byPath.put(Path.of(file.path()), file);
+    var changed = new LinkedHashMap<FormatTab, StudioDocument>();
+    for (var tab : List.copyOf(editor.openTabs())) {
+      var file = byPath.get(tab.editor.file());
+      if (file == null) continue;
+      if (tab.buffer.dirty()) {
+        acknowledgeProposal(tab, file);
+      } else if (file.kind() == FileChange.Kind.DELETED) {
+        editor.removeTab(tab);
+      } else if (file.text() && !Objects.equals(tab.buffer.savedText(), file.after())) {
+        changed.put(formatTab(tab), tab.buffer.document());
+      }
+    }
+    if (changed.isEmpty()) {
+      done.run();
+      return;
+    }
+    queue.submit(
+        () ->
+            changed.entrySet().stream()
+                .map(entry -> formatRead(entry.getKey(), entry.getValue()))
+                .toList(),
+        staged -> {
+          if (editor.formatDisposed()) return;
+          for (var read : staged) {
+            var snapshot = read.original();
+            if (snapshot.tab().buffer.document() == changed.get(snapshot)) formatAdopt(read);
+          }
+          done.run();
+        });
+  }
+
+  private void acknowledgeProposal(Tab tab, Review.FileDiff file) {
+    if (!file.text() || file.after() == null) return;
+    // Review shows the agent's version against these unsaved edits.
+    tab.buffer.keepOver(file.after());
+    if (file.after().equals(tab.buffer.diskChange())) showDiskChange(tab, null);
+  }
+
+  void reloadRestored(Collection<Path> written, boolean keepHistory, Consumer<List<String>> done) {
+    var documents =
+        editor.openTabs().stream()
+            .filter(tab -> written.contains(tab.editor.file()))
+            .map(OpenDocument::capture)
+            .toList();
+    if (documents.isEmpty()) {
+      done.accept(List.of());
+      return;
+    }
+    queue.submit(
+        () -> documents.stream().map(OpenDocument::read).toList(),
+        reads -> finishRestored(reads, keepHistory, done));
+  }
+
+  private void finishRestored(
+      List<DiskRead> reads, boolean keepHistory, Consumer<List<String>> done) {
+    if (editor.formatDisposed()) return;
+    var failures = new ArrayList<String>();
+    for (var read : reads) {
+      var target = read.target();
+      var tab = target.tab();
+      if (read.failure() != null) {
+        failures.add(tab.editor.file() + ": " + read.failure().getMessage());
+      } else if (stillOpen(tab, target.document())) {
+        tab.buffer.publishCheckpoint(read.staged());
+        editor.showRestored(tab, keepHistory);
+      }
+    }
+    editor.notifyStateChanged();
+    done.accept(List.copyOf(failures));
+  }
+
+  /// A read leaves Undo available. Work on the serial queue reads before a later write starts, and
+  /// publication is skipped while a save, reload, rename, checkpoint or format is reconciling the
+  /// buffers.
+  void followDisk() {
+    if (editor.fileOperationBlocked() || editor.disposalDeferred()) return;
+    var documents = editor.openTabs().stream().map(OpenDocument::capture).toList();
+    if (documents.isEmpty()) return;
+    queue.read(
+        () -> documents.stream().map(OpenDocument::read).toList(), this::finishFollowingDisk);
+  }
+
+  private record OpenDocument(Tab tab, StudioDocument document) {
+    static OpenDocument capture(Tab tab) {
+      return new OpenDocument(tab, tab.buffer.document());
+    }
+
+    DiskRead read() {
+      try {
+        return new DiskRead(this, document.readReload(), null);
+      } catch (IOException | RuntimeException failure) {
+        return new DiskRead(this, null, failure);
+      }
+    }
+  }
+
+  private record DiskRead(
+      OpenDocument target, StudioDocument.ReloadSnapshot staged, Exception failure) {}
+
+  private void finishFollowingDisk(List<DiskRead> reads) {
+    if (editor.fileOperationBlocked()) return;
+    boolean reloaded = false;
+    for (var read : reads) {
+      var target = read.target();
+      // A later change or restore can settle an unreadable file, including a deleted file.
+      if (read.staged() != null)
+        reloaded |=
+            settleDisk(target.tab(), target.document(), read.staged()) == DiskCheck.RELOADED;
+    }
+    if (reloaded) editor.notifyStateChanged();
+  }
+
+  /// A read only applies to the original open document. Dirty text survives and the banner refers
+  /// to the exact version that was observed.
+  DiskCheck settleDisk(Tab tab, StudioDocument document, StudioDocument.ReloadSnapshot disk) {
+    if (editor.formatDisposed() || !stillOpen(tab, document)) return DiskCheck.SAME;
+    if (document.holds(disk)) {
+      showDiskChange(tab, null);
+      return DiskCheck.SAME;
+    }
+    if (!tab.buffer.dirty()) {
+      tab.buffer.publishReload(disk);
+      editor.showReloaded(tab);
+      externalReload.accept(tab.editor.file(), disk.text());
+      return DiskCheck.RELOADED;
+    }
+    if (diskOwnedElsewhere.getAsBoolean()) tab.buffer.keepOver(disk.text());
+    if (tab.buffer.keptOver(disk.text())) {
+      showDiskChange(tab, null);
+      return DiskCheck.SAME;
+    }
+    showDiskChange(tab, disk.text());
+    return DiskCheck.CHANGED;
+  }
+
+  private boolean stillOpen(Tab tab, StudioDocument expected) {
+    return editor.hasOpenTab(tab) && tab.buffer.document() == expected;
+  }
+
+  private void showDiskChange(Tab tab, String disk) {
+    if (!tab.buffer.showDiskChange(disk)) return;
+    editor.refreshTab(tab);
+    editor.notifyStateChanged();
+  }
+
+  void keepVersion(Tab tab) {
+    if (tab == null || tab.buffer.diskChange() == null) return;
+    tab.buffer.keepOver(tab.buffer.diskChange());
+    showDiskChange(tab, null);
+  }
+}
