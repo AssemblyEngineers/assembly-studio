@@ -7,6 +7,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -820,7 +821,7 @@ final class ProposalController implements AutoCloseable {
             refreshSoon();
             if (review() != null) loadAddresses(review());
           });
-      show(finished.review());
+      show(finished.review(), finished.compile());
       if (openNow) showReviewTab(false);
       showComparison();
     } else if (turn.created()) closeReview();
@@ -2232,7 +2233,7 @@ final class ProposalController implements AutoCloseable {
         () -> checkpoints.read(proposal),
         (result, problem) -> {
           if (closed) return;
-          if (problem == null) show(result);
+          if (problem == null) show(result.review(), result.compile());
           else
             reviewProblem(
                 "Studio couldn’t refresh Review.",
@@ -2258,38 +2259,44 @@ final class ProposalController implements AutoCloseable {
         && !addresses.snapshot().equals(reviewSession.snapshotAsked())) loadAddresses(review());
   }
 
-  private void show(Review made) {
-    if (!proposal.agentReview()) {
-      boolean reopened = proposal.reopened();
+  private void show(Review made, Optional<ReviewCompile> cellsCompile) {
+    boolean reopened = proposal.reopened();
+    boolean agentReview = proposal.agentReview();
+    boolean agentFiles =
+        agentReview && made.files().stream().noneMatch(f -> f.path().startsWith(".ae/"));
+    var observed = ProposedFileCheck.observe(lsp, links::findings);
+    var findings = observed.inFiles(made);
+    boolean earlierCells = observed.earlierCells(cellsCompile);
+    made = observed.caution(made, cellsCompile, reopened);
+    if (!agentFiles && earlierCells) {
+      made = made.withDesign(Optional.empty(), made.designNote(), made.after());
+    } else if (!agentReview) {
       made =
           ReviewSolveStanding.project(
               made, reopened, reopened ? history.reopenedStanding() : null, lsp);
     }
-    reviewSession.show(made, proposal.reopened());
-    boolean inFiles = made.files().stream().noneMatch(f -> f.path().startsWith(".ae/"));
+    reviewSession.show(made, reopened);
     if (reviewSession.changes().isEmpty() && !reviewSession.readingSaved())
       pane.proposalFiles.savedAddressesNote("");
-    if (proposal.agentReview() && inFiles) presentAgentReview(made);
-    else presentCheckpointReview(made);
+    if (agentFiles) presentAgentReview(made, observed, findings, earlierCells);
+    else presentCheckpointReview(made, findings);
     loadAddresses(made);
     showComparison();
     updateAgentReviewNotice();
     links.changed();
   }
 
-  private void presentAgentReview(Review made) {
+  private void presentAgentReview(
+      Review made,
+      ProposedFileCheck.Publication observed,
+      List<Finding> findings,
+      boolean earlierCells) {
     boolean reopened = proposal.reopened();
     if (!pane.showingAgent()) scene.clear();
     var decisions = proposal.decidedFiles();
-    var findings = findingsOf(made);
     var conflict = reopened ? null : agentConflict(made);
-    var overlay =
-        made.files().stream()
-            .filter(f -> !"Rejected".equals(decisions.get(f.path())))
-            .anyMatch(
-                f -> lsp.buffer(Path.of(f.path())).filter(s -> !s.equals(f.after())).isPresent());
-    var check = agentCheck(reopened, overlay, findings);
-    boolean cellsPending = check.cellsPending() && conflict == null;
+    var check = agentCheck(made, decisions, observed, findings);
+    boolean cellsPending = check.cellsPending() && conflict == null && !earlierCells;
     agentComparison = check.comparison(made, conflict != null);
     scene.prepareComparison(agentComparison, cellsPending);
     pane.showAgent(
@@ -2302,7 +2309,7 @@ final class ProposalController implements AutoCloseable {
         cellsPending);
     pane.proposalFiles.setFindings(
         findings,
-        ProposedFileCheck.stoppingElsewhere(links.findings(), findings),
+        ProposedFileCheck.stoppingElsewhere(observed.findings(), findings),
         check.standing());
     pane.proposalFiles.reviewNotices(
         conflict,
@@ -2311,37 +2318,33 @@ final class ProposalController implements AutoCloseable {
     pane.setAddresses(reviewSession.changes());
   }
 
-  private ProposedFileCheck agentCheck(boolean reopened, boolean overlay, List<Finding> findings) {
-    if (reopened) return ProposedFileCheck.held();
+  private ProposedFileCheck agentCheck(
+      Review made,
+      Map<String, Proposal.FileDecision> decisions,
+      ProposedFileCheck.Publication observed,
+      List<Finding> findings) {
+    if (proposal.reopened()) return ProposedFileCheck.held();
     if (reviewSession.adopting()) return ProposedFileCheck.adopting();
-    if (overlay) return ProposedFileCheck.openEdits();
-    return ProposedFileCheck.of(lsp, findings);
+    var dirtyDesign =
+        editor.dirtyFiles().stream()
+            .filter(path -> site.designFiles().contains(path) || lsp.buffer(path).isPresent())
+            .toList();
+    return observed.assessFiles(made, decisions, dirtyDesign, lsp::buffer, findings);
   }
 
-  private void presentCheckpointReview(Review made) {
+  private void presentCheckpointReview(Review made, List<Finding> findings) {
     agentComparison = null;
     var fallback = proposal.agentReview() ? ReviewPane.Source.AGENT : ReviewPane.Source.CHECKPOINT;
     pane.showReview(made, reviewSource(proposal.namedSource().orElse(null), fallback));
     view = pane.view();
     scene.show(view, made);
-    pane.setFindings(findingsOf(made));
+    pane.setFindings(findings);
     pane.setAddresses(reviewSession.changes());
   }
 
   private static ReviewPane.Source reviewSource(
       Proposal.NamedSource source, ReviewPane.Source fallback) {
     return source == null ? fallback : new ReviewPane.Source(source.title(), source.extension());
-  }
-
-  private List<Finding> findingsOf(Review made) {
-    var paths = new ArrayList<String>();
-    for (var file : made.files())
-      if (file.kind() != FileChange.Kind.DELETED) paths.add(file.path());
-    var found = new ArrayList<Finding>();
-    for (var finding : links.findings())
-      if (finding.diagnostic() != null && paths.contains(finding.diagnostic().file()))
-        found.add(finding);
-    return found;
   }
 
   // ---- what the pane's rows do ----

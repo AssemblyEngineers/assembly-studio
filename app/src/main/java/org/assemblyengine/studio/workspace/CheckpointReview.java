@@ -34,7 +34,11 @@ final class CheckpointReview {
 
   record Opened(Proposal proposal, String reason, DemoSite.Listing files) {}
 
-  record FinishedTurn(Review review, DemoSite.Listing files, String message) {}
+  record FinishedTurn(
+      Review review, DemoSite.Listing files, String message, Optional<ReviewCompile> compile) {}
+
+  /// Only cells read from the live engine carry its compile. A reopened review uses saved cells.
+  record Read(Review review, Optional<ReviewCompile> compile) {}
 
   record Restored(Restoration restoration, DemoSite.Listing files, long backup) {}
 
@@ -42,9 +46,8 @@ final class CheckpointReview {
   private final LanguageServer lsp;
   private final CheckpointCells checkpointCells;
   private final Runnable cellsRead;
-  private ProposalController.CellsSource cells = this::liveCells;
-  private String askedCompile;
-  private String askedPath;
+  private ProposalController.CellsSource testCells;
+  private CellsPath cachedCells;
   private String parsedPath;
   private DesignCellsFile parsed;
 
@@ -127,22 +130,28 @@ final class CheckpointReview {
               today.file().isPresent()
                   ? "These cells may not include the agent’s changes."
                   : today.note());
-      return new FinishedTurn(made, site.discoverDesignFiles(), "Proposal ready for review.");
+      return new FinishedTurn(
+          made, site.discoverDesignFiles(), "Proposal ready for review.", today.compile());
     }
     if (turn.created()) {
       proposal.discardUnchanged();
       return new FinishedTurn(
-          null, DemoSite.Listing.none(), "No design file changes from this turn.");
+          null,
+          DemoSite.Listing.none(),
+          "No design file changes from this turn.",
+          Optional.empty());
     }
     return new FinishedTurn(
         null,
         DemoSite.Listing.none(),
-        "No new design file changes. The existing proposal stays open.");
+        "No new design file changes. The existing proposal stays open.",
+        Optional.empty());
   }
 
-  Review read(Proposal proposal) throws IOException, InterruptedException {
+  Read read(Proposal proposal) throws IOException, InterruptedException {
     var today = cellsFile();
-    return review(proposal, today, today.note());
+    var compile = proposal.reopened() ? Optional.<ReviewCompile>empty() : today.compile();
+    return new Read(review(proposal, today, today.note()), compile);
   }
 
   Proposal.Acceptance accept(Proposal proposal) throws IOException, InterruptedException {
@@ -182,13 +191,18 @@ final class CheckpointReview {
 
   private record Found(Optional<String> path, String note, Optional<Review.Unread> unread) {}
 
+  private record CellsPath(String path, Optional<ReviewCompile> compile) {}
+
   private record Today(
-      Optional<DesignCellsFile> file, String note, Optional<Review.Unread> unread) {}
+      Optional<DesignCellsFile> file,
+      Optional<ReviewCompile> compile,
+      String note,
+      Optional<Review.Unread> unread) {}
 
   /// The path of today's design cells, or why there is none, in words that end the status line.
   private Found cellsPath() throws InterruptedException {
     try {
-      return new Found(Optional.of(cells.path()), "", Optional.empty());
+      return new Found(Optional.of(cellsLocation().path()), "", Optional.empty());
     } catch (IOException none) {
       var unread = unread(none);
       return new Found(
@@ -222,19 +236,15 @@ final class CheckpointReview {
 
   private Today cellsFile() throws InterruptedException {
     try {
-      var path = cells.path();
-      if (!path.equals(parsedPath)) {
-        parsed = DesignCellsFile.read(site.root(), path);
-        parsedPath = path;
+      var located = cellsLocation();
+      if (!located.path().equals(parsedPath)) {
+        parsed = DesignCellsFile.read(site.root(), located.path());
+        parsedPath = located.path();
       }
-      // The Engine serves the cells of the compile it last bound, so while the current one has
-      // stopped on findings or is still running, the cells do not show the latest edit.
-      return new Today(
-          Optional.of(parsed),
-          !lsp.designCurrent() ? "These cells may not include your latest edits." : "",
-          Optional.empty());
+      return new Today(Optional.of(parsed), located.compile(), "", Optional.empty());
     } catch (IOException none) {
-      return new Today(Optional.empty(), Review.CELLS_UNREAD, Optional.of(unread(none)));
+      return new Today(
+          Optional.empty(), Optional.empty(), Review.CELLS_UNREAD, Optional.of(unread(none)));
     }
   }
 
@@ -256,25 +266,32 @@ final class CheckpointReview {
     return new Review.Unread(reason, detail);
   }
 
-  /// Today's design cells from the language service: the cells of the whole design, from the
-  /// retained compile.
-  private String liveCells() throws IOException, InterruptedException {
-    var compile = lsp.elementsSnapshot();
-    if (compile.isEmpty())
+  private CellsPath cellsLocation() throws IOException, InterruptedException {
+    if (testCells != null) return new CellsPath(testCells.path(), Optional.empty());
+    long connection = lsp.connectionGeneration();
+    var snapshot = lsp.elementsSnapshot();
+    if (snapshot.isEmpty())
       throw new IOException("The engine has not finished checking the design yet.");
-    if (compile.get().equals(askedCompile) && askedPath != null) return askedPath;
+    var compile = Optional.of(new ReviewCompile(connection, snapshot.get()));
+    if (cachedCells != null
+        && compile.equals(cachedCells.compile())
+        && connection == lsp.connectionGeneration()) return cachedCells;
     var everything =
         new Span(
             new Point(-REGION_LIMIT, -REGION_LIMIT, -REGION_LIMIT),
             new Point(REGION_LIMIT, REGION_LIMIT, REGION_LIMIT));
+    // A snapshot names a binding on the connection that issued it. Wait without sampling a newer
+    // check: the publication thread decides what the answer can still establish.
+    var channel = ServeChannel.pinned(ServeChannel.over(lsp), connection, () -> {});
     try {
       var reply =
-          new SceneClient(ServeChannel.over(lsp))
-              .designCells(compile.get(), everything)
+          new SceneClient(channel)
+              .designCells(snapshot.get(), everything)
               .get(CELLS_WAIT_SECONDS, TimeUnit.SECONDS);
-      askedCompile = compile.get();
-      askedPath = reply.path();
-      return reply.path();
+      if (!snapshot.get().equals(reply.compile()))
+        throw new IOException("The engine returned cells for a different design check.");
+      cachedCells = new CellsPath(reply.path(), compile);
+      return cachedCells;
     } catch (ExecutionException | TimeoutException e) {
       var cause = e.getCause() == null ? e : e.getCause();
       throw new IOException(reason(cause, lsp.context()), cause);
@@ -305,6 +322,6 @@ final class CheckpointReview {
   }
 
   void sourceForTest(ProposalController.CellsSource source) {
-    cells = source;
+    testCells = source;
   }
 }

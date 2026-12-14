@@ -84,10 +84,12 @@ class RealAddedCellsReviewTest {
             "the engine's refusal is under Details: " + details);
       }
       assertTrue(edt(() -> named(pane, "reviewCellsRetry").isVisible()), "Retry stays");
-      assertEquals(
+      String unchecked =
           "No findings in the changed files, but their cells were not checked: no block list is"
-              + " chosen.",
-          edt(() -> review.check()));
+              + " chosen.";
+      await(
+          () -> unchecked.equals(edt(review::check)),
+          () -> "The check never reported the missing block list: " + review.state());
 
       // The builder chooses the block list with the review still open.
       var registry = review.site.resolve(".ae/registry");

@@ -355,10 +355,17 @@ public final class Proposal {
     return store.savedVersions(id);
   }
 
-  public synchronized java.util.Map<String, String> decidedFiles() {
-    var labels = new java.util.HashMap<String, String>();
-    decisions.forEach((path, d) -> labels.put(path, d.kept() ? "Accepted" : "Rejected"));
-    return java.util.Map.copyOf(labels);
+  /// A partial decision still applies only while the saved file has its reviewed bytes.
+  public enum FileDecision {
+    KEPT,
+    UNDONE
+  }
+
+  public synchronized Map<String, FileDecision> decidedFiles() {
+    var result = new LinkedHashMap<String, FileDecision>();
+    decisions.forEach((path, decision) ->
+        result.put(path, decision.kept() ? FileDecision.KEPT : FileDecision.UNDONE));
+    return Map.copyOf(result);
   }
 
   /// Starts a proposal by taking a checkpoint of the site as it is now.

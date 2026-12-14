@@ -132,8 +132,8 @@ class ProposalTest {
     proposal = open();
     var reopened = proposal.review(Optional.empty(), "");
     assertEquals("Reject me", file(reopened, "site.ae").after());
-    assertEquals("Rejected", proposal.decidedFiles().get("site.ae"));
-    assertEquals("Accepted", proposal.decidedFiles().get("gate.ae"));
+    assertEquals(Proposal.FileDecision.UNDONE, proposal.decidedFiles().get("site.ae"));
+    assertEquals(Proposal.FileDecision.KEPT, proposal.decidedFiles().get("gate.ae"));
     proposal.decide(List.of(file(reopened, "added.ae")), false, true);
     assertFalse(open().isOpen());
     assertEquals("Keep me", read("gate.ae"));

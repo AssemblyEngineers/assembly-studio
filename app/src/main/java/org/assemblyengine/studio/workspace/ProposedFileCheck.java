@@ -1,12 +1,20 @@
 package org.assemblyengine.studio.workspace;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import java.util.stream.Collectors;
+import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Review;
 
 /// One assessment for the decision, the findings list and the spatial comparison. A successful
@@ -25,6 +33,82 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
   record EngineState(
       boolean running, boolean chosenInputs, boolean current, LanguageServer.CheckStop stop) {}
 
+  /// One observation supplies both the findings and the binding against which cells are judged.
+  record Publication(
+      EngineState engine,
+      Optional<ReviewCompile> retained,
+      List<Finding> findings,
+      String unplaced) {
+    /// Even an unchanged file can supply names the proposed files depend on. The live check
+    /// describes the proposal only when every participating buffer agrees with its saved input.
+    ProposedFileCheck assessFiles(
+        Review review,
+        Map<String, FileDecision> decisions,
+        List<Path> dirtyDesign,
+        Function<Path, Optional<String>> buffer,
+        List<Finding> findingsInFiles) {
+      var proposed = new HashSet<Path>();
+      for (var file : review.files()) {
+        if (decisions.get(file.path()) == FileDecision.UNDONE) continue;
+        var path = Path.of(file.path());
+        if (buffer.apply(path).filter(text -> !text.equals(file.after())).isPresent())
+          return openEdits();
+        proposed.add(path);
+      }
+      if (!proposed.containsAll(dirtyDesign)) return mixedInputs();
+      return assess(findingsInFiles);
+    }
+
+    ProposedFileCheck assess(List<Finding> changedFiles) {
+      var solves =
+          changedFiles.stream().filter(f -> Findings.NEEDS_SOLVE.equals(f.severity())).count();
+      return evaluate(engine, changedFiles.size(), solves, unplaced);
+    }
+
+    List<Finding> inFiles(Review review) {
+      var paths =
+          review.files().stream()
+              .filter(file -> file.kind() != FileChange.Kind.DELETED)
+              .map(Review.FileDiff::path)
+              .collect(Collectors.toSet());
+      return findings.stream()
+          .filter(f -> f.diagnostic() != null && paths.contains(f.diagnostic().file()))
+          .toList();
+    }
+
+    boolean earlierCells(Optional<ReviewCompile> cells) {
+      return cells.isPresent() && !cells.equals(retained);
+    }
+
+    Review caution(Review review, Optional<ReviewCompile> cells, boolean reopened) {
+      if (reopened || review.after().isEmpty() || !review.designNote().isBlank()) return review;
+      if (earlierCells(cells))
+        return review.withDesign(
+            review.design(), "These cells are from an earlier design check.", review.after());
+      if (engine.current()) return review;
+      return review.withDesign(
+          review.design(), "These cells may not include your latest edits.", review.after());
+    }
+  }
+
+  private record CheckStamp(
+      long connection,
+      long revision,
+      Optional<LanguageServer.DesignCheck> completed,
+      Optional<String> retained) {
+    static CheckStamp read(LanguageServer server) {
+      return new CheckStamp(
+          server.connectionGeneration(),
+          server.designCheckRevision(),
+          server.completedDesignCheck(),
+          server.elementsSnapshot());
+    }
+
+    Optional<ReviewCompile> compile() {
+      return retained.map(snapshot -> new ReviewCompile(connection, snapshot));
+    }
+  }
+
   static ProposedFileCheck held() {
     return new ProposedFileCheck(
         Standing.HELD,
@@ -41,19 +125,31 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
     return stale("Open files differ from the proposed files on disk. The check is not current.");
   }
 
+  static ProposedFileCheck mixedInputs() {
+    return stale("Other design files have unsaved edits. Save them to check the proposed files.");
+  }
+
   private static ProposedFileCheck stale(String message) {
     return new ProposedFileCheck(Standing.STALE, message, null, false);
   }
 
-  static ProposedFileCheck of(LanguageServer server, List<Finding> findings) {
+  static Publication observe(LanguageServer server, Supplier<List<Finding>> readFindings) {
+    var stamp = CheckStamp.read(server);
+    var diagnostics = server.diagnostics();
+    var findings = List.copyOf(readFindings.get());
     var engine =
         new EngineState(
             server.checkingDesign(),
             server.checkedWithChosenInputs(),
             server.designCurrent(),
             server.checkStop().orElse(null));
-    var solves = findings.stream().filter(f -> Findings.NEEDS_SOLVE.equals(f.severity())).count();
-    return evaluate(engine, findings.size(), solves, unplaced(server.context()));
+    var unplaced = unplaced(server.context());
+    // Findings and the retained binding can be published on the reader thread during this read.
+    // Wait for the next publication when we cannot attribute this observation to one check.
+    if (!diagnostics.equals(server.diagnostics()) || !stamp.equals(CheckStamp.read(server)))
+      return new Publication(
+          new EngineState(true, false, false, null), Optional.empty(), findings, unplaced);
+    return new Publication(engine, stamp.compile(), findings, unplaced);
   }
 
   static ProposedFileCheck evaluate(

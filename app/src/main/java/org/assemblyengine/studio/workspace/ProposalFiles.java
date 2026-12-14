@@ -25,6 +25,7 @@ import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.AddressList;
 import org.assemblyengine.studio.shapes.AddressChanges;
@@ -92,7 +93,7 @@ final class ProposalFiles extends StudioPanel {
   private final JButton accept, reject, acceptAll, rejectAll;
   private final JPanel comments = new StudioPanel(new BorderLayout());
   private final ActionContext actions;
-  private Map<String, String> decisions = Map.of();
+  private Map<String, FileDecision> decisions = Map.of();
   private boolean changing;
   private Review review;
   private Review.FileDiff diffFile;
@@ -286,7 +287,12 @@ final class ProposalFiles extends StudioPanel {
         boolean focus) {
       selectedRow = selected;
       name.setText(file.path());
-      state.setText(decisions.getOrDefault(file.path(), file.text() ? "" : "Non-text file"));
+      state.setText(
+          switch (decisions.get(file.path())) {
+            case KEPT -> "Kept";
+            case UNDONE -> "Undone";
+            case null -> file.text() ? "" : "Non-text file";
+          });
       var delta = counts.get(file.path());
       plus.setText(delta == null || delta.added() == 0 ? "" : "+" + delta.added());
       minus.setText(delta == null || delta.removed() == 0 ? "" : "−" + delta.removed());
@@ -366,7 +372,7 @@ final class ProposalFiles extends StudioPanel {
   void showReview(
       Review next,
       int saved,
-      Map<String, String> states,
+      Map<String, FileDecision> states,
       String check,
       String checkAction,
       boolean reopened,
@@ -377,9 +383,7 @@ final class ProposalFiles extends StudioPanel {
     if (newReview) diffFile = null;
     boolean filesChanged = newReview || !review.files().equals(next.files());
     review = next;
-    decisions = new java.util.HashMap<>();
-    states.forEach(
-        (name, state) -> decisions.put(name, "Rejected".equals(state) ? "Undone" : "Kept"));
+    decisions = Map.copyOf(states);
     this.reopened = reopened;
     changing = true;
     try {

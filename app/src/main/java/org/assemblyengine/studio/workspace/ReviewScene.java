@@ -161,10 +161,11 @@ final class ReviewScene {
           review.before().isPresent()
               ? "Review: the cells as the checkpoint has them."
               : "Review: the checkpoint kept no cells.";
-      case AFTER ->
-          review.after().isPresent()
-              ? "Review: the cells as they are now."
-              : "Review: today's cells are not known.";
+      case AFTER -> {
+        if (review.after().isEmpty()) yield "Review: today's cells are not known.";
+        if (!review.designNote().isBlank()) yield review.designNote();
+        yield "Review: the cells as they are now.";
+      }
     };
   }
 

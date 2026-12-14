@@ -209,7 +209,7 @@ final class ReviewPane extends ToolWindow {
   void showAgent(
       Review next,
       int saved,
-      Map<String, String> decisions,
+      Map<String, Proposal.FileDecision> decisions,
       String checked,
       String checkAction,
       boolean reopened,
