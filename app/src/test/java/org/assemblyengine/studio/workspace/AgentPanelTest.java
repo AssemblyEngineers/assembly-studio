@@ -1,5 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.ScriptedAgent.expect;
+import static org.assemblyengine.studio.workspace.ScriptedAgent.reply;
+import static org.assemblyengine.studio.workspace.ScriptedAgent.text;
+import static org.assemblyengine.studio.workspace.ScriptedAgent.update;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -35,7 +39,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
-import java.util.stream.Collectors;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -3074,10 +3077,7 @@ class AgentPanelTest {
         AgentPolicy.of(temporary, engine)
             .instructions()
             .contains(engine + ". Run it by that path"));
-    preferences.setAgentCommand(
-        fakeAgentCommand(script).stream()
-            .map(arg -> "\"" + arg + "\"")
-            .collect(Collectors.joining(" ")));
+    preferences.setAgentCommand(ScriptedAgent.commandLine(script));
     return script;
   }
 
@@ -3130,16 +3130,7 @@ class AgentPanelTest {
   private void appendWorkspaceTurn(Path script, String context) throws Exception {
     var turn =
         List.of(
-            expect(
-                4,
-                "session/prompt",
-                Map.of(
-                    "sessionId",
-                    "s",
-                    "prompt",
-                    List.of(
-                        Map.of("type", "text", "text", context),
-                        Map.of("type", "text", "text", "Run tools")))),
+            expect(4, "session/prompt", ScriptedAgent.prompt(context, "Run tools")),
             Map.<String, Object>of(
                 "files",
                 Map.of(
@@ -3247,7 +3238,7 @@ class AgentPanelTest {
       ChildProcesses children)
       throws Exception {
     var holder = new AtomicReference<AgentPanel>();
-    var command = fakeAgentCommand(script);
+    var command = ScriptedAgent.command(script);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
       var actions =
@@ -3286,22 +3277,6 @@ class AgentPanelTest {
     return holder.get();
   }
 
-  private static List<String> fakeAgentCommand(Path script) {
-    return List.of(
-        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-        "-cp",
-        location(FakeAgent.class) + java.io.File.pathSeparator + location(Json.class),
-        FakeAgent.class.getName(),
-        script.toString());
-  }
-
-  private static String location(Class<?> type) {
-    return Path.of(
-            java.net.URI.create(
-                type.getProtectionDomain().getCodeSource().getLocation().toExternalForm()))
-        .toString();
-  }
-
   private static void send(AgentPanel panel) throws Exception {
     SwingUtilities.invokeAndWait(() -> label(panel, "agentComposer").setText("Run tools"));
     await(panel, () -> panel.unavailableReason("agent.send") == null);
@@ -3335,65 +3310,13 @@ class AgentPanelTest {
   /// @param secrets the servers files the session is told to refuse
   private Path script(List<Map<String, Object>> tail, Path engine, List<Path> secrets)
       throws Exception {
-    var entries = new ArrayList<Map<String, Object>>();
-    entries.add(
-        expect(
-            1,
-            "initialize",
-            Map.of(
-                "protocolVersion",
-                1,
-                "clientCapabilities",
-                Map.of(
-                    "fs", Map.of("readTextFile", false, "writeTextFile", false), "terminal", false),
-                "clientInfo",
-                Map.of("name", "assembly-studio", "title", "Assembly Studio", "version", "1"))));
-    entries.add(reply(1, Map.of("protocolVersion", 1)));
-    entries.add(
-        expect(
-            2,
-            "session/new",
-            Map.of(
-                "cwd",
-                temporary.toString(),
-                "mcpServers",
-                List.of(),
-                "_meta",
-                AgentPolicy.of(temporary, engine, secrets).meta())));
-    entries.add(reply(2, Map.of("sessionId", "s")));
-    entries.add(expect(3, "session/set_mode", Map.of("sessionId", "s", "modeId", "default")));
-    entries.add(reply(3, Map.of()));
-    entries.addAll(tail);
     var file = Files.createTempFile(temporary, "agent-", ".jsonl");
-    Files.write(file, entries.stream().map(Json::encode).toList());
+    ScriptedAgent.writeScript(file, AgentPolicy.of(temporary, engine, secrets), tail);
     return file;
   }
 
   private static Map<String, Object> prompt() {
-    return Map.of(
-        "sessionId",
-        "s",
-        "prompt",
-        List.of(
-            Map.of("type", "text", "text", CONTEXT_TEXT),
-            Map.of("type", "text", "text", "Run tools")));
-  }
-
-  private static Map<String, Object> expect(int id, String method, Map<String, Object> params) {
-    return Map.of("expect", Map.of("jsonrpc", "2.0", "id", id, "method", method, "params", params));
-  }
-
-  private static Map<String, Object> reply(int id, Map<String, Object> result) {
-    return Map.of("send", Map.of("jsonrpc", "2.0", "id", id, "result", result));
-  }
-
-  private static Map<String, Object> text(String text) {
-    return update(
-        Map.of(
-            "sessionUpdate",
-            "agent_message_chunk",
-            "content",
-            Map.of("type", "text", "text", text)));
+    return ScriptedAgent.prompt(CONTEXT_TEXT, "Run tools");
   }
 
   private static Map<String, Object> tool(String command, String status) {
@@ -3411,18 +3334,6 @@ class AgentPanelTest {
             Map.of("command", command),
             "status",
             status));
-  }
-
-  private static Map<String, Object> update(Map<String, Object> update) {
-    return Map.of(
-        "send",
-        Map.of(
-            "jsonrpc",
-            "2.0",
-            "method",
-            "session/update",
-            "params",
-            Map.of("sessionId", "s", "update", update)));
   }
 
   private static Map<String, Object> permission(int id) {
