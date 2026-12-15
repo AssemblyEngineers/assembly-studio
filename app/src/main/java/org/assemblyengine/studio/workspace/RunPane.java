@@ -4,7 +4,6 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
-import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
@@ -68,8 +67,6 @@ final class RunPane extends ToolWindow {
 
   /// Keep room for wrapped output before adding the inline command.
   private static final int MIN_INLINE_OUTPUT_ROWS = 3;
-
-  private static final int EVENT_NAME_CHARS = 10;
 
   private final RunLog log;
   private final CardLayout cards = new CardLayout();
@@ -178,7 +175,9 @@ final class RunPane extends ToolWindow {
     eventList.setName("runEvents");
     eventList.getAccessibleContext().setAccessibleName("Events of the selected run");
     eventList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-    eventList.setCellRenderer(new EventRow());
+    eventList.setFont(StudioTheme.font("code-small"));
+    eventList.setCellRenderer(new EventRow(eventsModel.layouts));
+    eventList.addPropertyChangeListener("UI", event -> eventsModel.layouts.invalidate());
     StudioTheme.bg(eventList, "surface-panel");
     eventScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
     eventScroll
@@ -635,12 +634,15 @@ final class RunPane extends ToolWindow {
 
   /// The events of the shown run, replaced as a whole when they change.
   private static final class EventsModel extends AbstractListModel<RunLog.Line> {
+    private final RunEventLayout layouts = new RunEventLayout();
     private List<RunLog.Line> lines = List.of();
 
     void set(List<RunLog.Line> next) {
       if (next.equals(lines)) return;
-      int before = lines.size();
+      var previous = lines;
       lines = List.copyOf(next);
+      layouts.updateHistory(previous, lines);
+      int before = previous.size();
       int after = lines.size();
       if (before > 0) fireContentsChanged(this, 0, Math.min(before, after) - 1);
       if (after > before) fireIntervalAdded(this, before, after - 1);
@@ -735,13 +737,17 @@ final class RunPane extends ToolWindow {
   }
 
   /// Events keep their full text without taking horizontal space away from the narrow workspace.
-  /// Wrap inside each selectable row and remeasure only when the viewport's width changes.
   private static final class EventRow extends JComponent
       implements ListCellRenderer<RunLog.Line>, Accessible {
+    private final RunEventLayout layouts;
+    private JList<? extends RunLog.Line> list;
     private RunLog.Line line;
     private boolean selected;
     private boolean focused;
-    private int width;
+
+    EventRow(RunEventLayout layouts) {
+      this.layouts = layouts;
+    }
 
     // See RunRow: the role is what the accessibility bridge cannot do without.
     @Override
@@ -771,48 +777,25 @@ final class RunPane extends ToolWindow {
         int index,
         boolean isSelected,
         boolean cellHasFocus) {
+      this.list = list;
       line = value;
       selected = isSelected;
       focused = list.hasFocus();
-      width = Math.max(0, list.getFixedCellWidth());
       return this;
     }
 
-    private int nameWidth(FontMetrics metrics) {
-      return EVENT_NAME_CHARS * metrics.charWidth('0');
+    private int width() {
+      return Math.max(0, list.getFixedCellWidth());
+    }
+
+    private RunEventLayout.Row rowLayout() {
+      // The list supplies the metrics for both sizing and painting, including its screen scale.
+      return layouts.row(line, width(), list.getFontMetrics(list.getFont()));
     }
 
     @Override
     public Dimension getPreferredSize() {
-      var metrics = getFontMetrics(StudioTheme.font("code-small"));
-      int textWidth = textWidth(metrics, width);
-      int height = StudioTheme.px("row-height-compact");
-      String text = line.text();
-      for (int end = lineEnd(text, 0, textWidth, metrics); end < text.length(); ) {
-        height += metrics.getHeight();
-        end = lineEnd(text, end, textWidth, metrics);
-      }
-      return new Dimension(width, height);
-    }
-
-    private int textWidth(FontMetrics metrics, int width) {
-      int inset = StudioTheme.px("space-8");
-      int name = line.name() == null ? 0 : nameWidth(metrics) + inset;
-      return width == 0 ? Integer.MAX_VALUE : Math.max(1, width - 2 * inset - name);
-    }
-
-    private static int lineEnd(String text, int start, int width, FontMetrics metrics) {
-      int at = start;
-      int space = start;
-      while (at < text.length()) {
-        int point = text.codePointAt(at);
-        int advance = metrics.charWidth(point);
-        if (advance > width && at > start) return space > start ? space : at;
-        width -= advance;
-        at += Character.charCount(point);
-        if (Character.isWhitespace(point)) space = at;
-      }
-      return at;
+      return new Dimension(width(), rowLayout().height());
     }
 
     @Override
@@ -822,26 +805,20 @@ final class RunPane extends ToolWindow {
         g2.setRenderingHint(
             RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
         if (selected) ListRows.paintSelection(g2, getWidth(), getHeight(), focused);
-        g2.setFont(StudioTheme.font("code-small"));
-        var metrics = g2.getFontMetrics();
-        int inset = StudioTheme.px("space-8");
-        int baseline =
-            (StudioTheme.px("row-height-compact") - metrics.getHeight()) / 2 + metrics.getAscent();
-        int x = inset;
+        var layout = rowLayout();
+        g2.setFont(list.getFont());
         if (line.name() != null) {
           g2.setColor(StudioTheme.color("accent-text"));
-          g2.drawString(line.name(), x, baseline);
-          x += nameWidth(metrics) + inset;
+          g2.drawString(line.name(), layout.nameX(), layout.baseline(0));
         }
         // A line that is not an event is shown as the Engine wrote it, in a quieter color.
         g2.setColor(StudioTheme.color(line.name() != null ? "text-primary" : "text-muted"));
         String text = line.text();
-        int available = textWidth(metrics, getWidth());
-        for (int start = 0; start < text.length(); ) {
-          int end = lineEnd(text, start, available, metrics);
-          g2.drawString(text.substring(start, end), x, baseline);
+        int start = 0;
+        for (int index = 0; index < layout.lineCount(); index++) {
+          int end = layout.lineEnd(index);
+          g2.drawString(text.substring(start, end), layout.textX(), layout.baseline(index));
           start = end;
-          baseline += metrics.getHeight();
         }
       } finally {
         g2.dispose();
