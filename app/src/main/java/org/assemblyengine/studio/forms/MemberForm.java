@@ -455,20 +455,12 @@ public final class MemberForm extends StudioPanel {
     for (int i = 0; i < declarations.size(); i++) {
       var old = members.get(i);
       var current = declarations.get(i);
-      if (!sameDeclaration(old, current)
+      if (!old.sameDeclarationAs(current)
           || !Objects.equals(
               values.get(old.name()), current.written().map(Member.Written::value).orElse(null)))
         return false;
     }
     return true;
-  }
-
-  private static boolean sameDeclaration(Member old, Member current) {
-    return old.name().equals(current.name())
-        && old.type() == current.type()
-        && old.required() == current.required()
-        && old.words().equals(current.words())
-        && old.fields().equals(current.fields());
   }
 
   public static MemberForm siteSettings(
@@ -3131,10 +3123,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private Member matchingMember(Member previous) {
-    return members.stream()
-        .filter(member -> sameDeclaration(previous, member))
-        .findFirst()
-        .orElse(null);
+    return members.stream().filter(previous::sameDeclarationAs).findFirst().orElse(null);
   }
 
   private static Component focusOwner() {
@@ -3157,7 +3146,7 @@ public final class MemberForm extends StudioPanel {
     boolean matches(TextBinding next) {
       // Row indexes are positional. A row edit depends on the complete written list.
       return next != null
-          && sameDeclaration(member, next.member)
+          && member.sameDeclarationAs(next.member)
           && presentation.equals(next.presentation)
           && Objects.equals(written, next.written)
           && siteDefault.equals(next.siteDefault);

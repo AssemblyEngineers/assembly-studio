@@ -526,11 +526,7 @@ final class SiteSettingsPage extends StudioPanel {
       for (int i = 0; i < next.members().size(); i++) {
         var before = group.members().get(i);
         var after = next.members().get(i);
-        if (!before.name().equals(after.name())
-            || before.type() != after.type()
-            || before.required() != after.required()
-            || !before.words().equals(after.words())
-            || !before.fields().equals(after.fields())) return false;
+        if (!before.sameDeclarationAs(after)) return false;
       }
       return true;
     }

@@ -5,20 +5,24 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.KeyboardFocusManager;
+import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JSplitPane;
@@ -27,8 +31,10 @@ import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.Member;
+import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -36,6 +42,8 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class HandleLayerTest {
   private static final WorkspaceClient.ElementTarget TARGET =
@@ -719,6 +727,246 @@ class HandleLayerTest {
         pane.close();
       }
     });
+  }
+
+  @Test
+  void inspectionBeforeSaveCompletionKeepsTheOriginalGripAndBlocksOtherInput() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try (var fixture = new PointGripFixture()) {
+        fixture.start();
+        fixture.layer.show(null, null, true);
+        fixture.text = "points after the move";
+        fixture.show(2, PointGripFixture.MOVED);
+        fixture.layer.focusAccessibleHandle(2);
+        var third = PointGripFixture.MOVED.getLast();
+        var at = pixel(fixture.pane, third.x(), third.y(), third.z());
+        mouse(fixture.pane, MouseEvent.MOUSE_PRESSED, at[0], at[1], 0);
+        mouse(fixture.pane, MouseEvent.MOUSE_RELEASED, at[0], at[1], 0);
+        fixture.layer.run("handles.next");
+        fixture.layer.run("handles.right");
+        assertEquals(1, fixture.prints.size());
+        assertEquals(PointGripFixture.SECOND, fixture.shapes.current().orElseThrow());
+        fixture.complete();
+        assertTrue(fixture.layer.accessibleHandleFocused(1));
+        fixture.layer.run("handles.right");
+        assertEquals(
+            new MemberValue.PositionsValue(List.of(new Point(2, 3, 4), new Point(7, 3, 6), third)),
+            fixture.prints.getLast());
+      }
+    });
+  }
+
+  @Test
+  void completedWriteLeavesNoBusyGripWhileDiagnosticsReplaceTheInspection() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try (var fixture = new PointGripFixture()) {
+        fixture.start();
+        fixture.layer.run("handles.right");
+        fixture.text = "points after the move";
+        fixture.complete();
+        assertEquals(
+            "Select an editable box or point list.", fixture.pane.previewGripUnavailable());
+        fixture.layer.run("handles.right");
+
+        fixture.layer.show(TARGET, fixture.reply(1, "route", PointGripFixture.ORIGINAL), true);
+        assertEquals(
+            "Fix the findings before editing these out-of-date shapes.",
+            fixture.pane.previewGripUnavailable());
+        fixture.layer.run("handles.right");
+        fixture.layer.show(null, null, true);
+        fixture.layer.run("handles.right");
+        assertEquals(1, fixture.prints.size());
+
+        fixture.show(2, PointGripFixture.MOVED);
+        assertTrue(fixture.layer.accessibleHandleFocused(1));
+      }
+    });
+  }
+
+  @Test
+  void aLateInspectionCannotRearmAGripAfterFocusHasLeftTheCanvas() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try (var fixture = new PointGripFixture()) {
+        fixture.start();
+        fixture.text = "points after the move";
+        fixture.complete();
+        var field = new JTextField();
+        fixture.focus.give(field);
+        var lost = new FocusEvent(fixture.pane, FocusEvent.FOCUS_LOST, false, field);
+        for (var listener : fixture.pane.getFocusListeners()) listener.focusLost(lost);
+        fixture.show(2, PointGripFixture.MOVED);
+        assertTrue(field.isFocusOwner());
+
+        fixture.focus.give(fixture.pane);
+        var gained = new FocusEvent(fixture.pane, FocusEvent.FOCUS_GAINED, false, field);
+        for (var listener : fixture.pane.getFocusListeners()) listener.focusGained(gained);
+        fixture.layer.run("handles.right");
+        assertEquals(1, fixture.prints.size(), "returning to the canvas does not resume the edit");
+        fixture.layer.focusAccessibleHandle(2);
+        fixture.layer.run("handles.right");
+        assertEquals(
+            new MemberValue.PositionsValue(
+                List.of(
+                    PointGripFixture.MOVED.getFirst(),
+                    PointGripFixture.MOVED.get(1),
+                    new Point(9, 3, 8))),
+            fixture.prints.getLast());
+      }
+    });
+  }
+
+  @Test
+  void choosingAnotherPointRetiresThePreviousPointsRetry() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try (var fixture = new PointGripFixture()) {
+        fixture.start();
+        fixture.done.accept("The design edit could not be saved.");
+        assertNull(fixture.pane.editRetryUnavailable());
+        fixture.layer.focusAccessibleHandle(2);
+        assertNotNull(fixture.pane.editRetryUnavailable());
+        fixture.pane.retryEdit();
+        assertEquals(1, fixture.prints.size());
+        assertTrue(fixture.layer.accessibleHandleFocused(2));
+      }
+    });
+  }
+
+  private enum Interruption {
+    DECLARATION,
+    ELEMENT,
+    MEMBER_DECLARATION,
+    REMOVED,
+    REORDERED,
+    SELECTION,
+    SITE_SELECTION_CLEARED,
+    SOURCE_CHANGED_AGAIN
+  }
+
+  @ParameterizedTest
+  @EnumSource(Interruption.class)
+  void unrelatedChangesLeaveNoGripArmed(Interruption interruption) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try (var fixture = new PointGripFixture()) {
+        fixture.start();
+        fixture.layer.show(null, null, true);
+        fixture.text = "points after the move";
+        fixture.complete();
+        var moved = PointGripFixture.MOVED;
+        switch (interruption) {
+          case DECLARATION ->
+              fixture.layer.show(
+                  new WorkspaceClient.ElementTarget(
+                      TARGET.path(), new WorkspaceEdit.Position(1, 0)),
+                  fixture.reply(2, "route", moved),
+                  false);
+          case ELEMENT -> fixture.layer.show(TARGET, fixture.reply(2, "other", moved), false);
+          case MEMBER_DECLARATION ->
+              fixture.layer.show(TARGET, fixture.reply(2, "route", moved, false), false);
+          case REMOVED -> fixture.show(2, List.of(moved.getFirst(), moved.getLast()));
+          case REORDERED ->
+              fixture.show(2, List.of(moved.getLast(), moved.get(1), moved.getFirst()));
+          case SELECTION -> {
+            var last = new ElementShapes.ShapeId("points", 2, null);
+            fixture.shapes.select(last, this);
+            fixture.show(2, moved);
+            assertEquals(last, fixture.shapes.current().orElseThrow());
+          }
+          case SITE_SELECTION_CLEARED -> {
+            fixture.shapes.clear();
+            fixture.show(2, moved);
+          }
+          case SOURCE_CHANGED_AGAIN -> {
+            fixture.text = "another change after acknowledgement";
+            fixture.show(3, moved);
+          }
+        }
+        assertEquals(
+            "Focus a grip in the preview first.", fixture.layer.unavailableReason("handles.right"));
+        fixture.layer.run("handles.right");
+        assertEquals(1, fixture.prints.size());
+      }
+    });
+  }
+
+  private static final class PointGripFixture implements AutoCloseable {
+    private static final ElementShapes.ShapeId SECOND =
+        new ElementShapes.ShapeId("points", 1, null);
+    private static final List<Point> ORIGINAL =
+        List.of(new Point(2, 3, 4), new Point(5, 3, 6), new Point(8, 3, 8));
+    private static final List<Point> MOVED =
+        List.of(ORIGINAL.getFirst(), new Point(6, 3, 6), ORIGINAL.getLast());
+
+    final KeyboardFocusManager previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    final Focus focus = new Focus();
+    final View3dPane pane;
+    final ElementShapes shapes = new ElementShapes();
+    final HandleLayer layer;
+    final List<MemberValue> prints = new ArrayList<>();
+    String text = "points before the move";
+    Consumer<String> done;
+
+    PointGripFixture() {
+      StudioTheme.install(Theme.DARK);
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+      pane = pane();
+      layer =
+          new HandleLayer(
+              pane,
+              shapes,
+              path -> text,
+              (member, value, unchanged, callback) -> {
+                assertEquals("points", member);
+                assertTrue(unchanged.getAsBoolean());
+                prints.add(value);
+                done = callback;
+              });
+    }
+
+    void start() {
+      show(1, ORIGINAL);
+      focus.give(pane);
+      layer.focusAccessibleHandle(1);
+      assertEquals(SECOND, shapes.current().orElseThrow());
+      layer.run("handles.right");
+      assertEquals(List.of(new MemberValue.PositionsValue(MOVED)), prints);
+    }
+
+    void complete() {
+      done.accept(null);
+    }
+
+    void show(int version, List<Point> points) {
+      layer.show(TARGET, reply(version, "route", points), false);
+    }
+
+    WorkspaceClient.Members reply(int version, String element, List<Point> points) {
+      return reply(version, element, points, true);
+    }
+
+    WorkspaceClient.Members reply(
+        int version, String element, List<Point> points, boolean required) {
+      var range =
+          new WorkspaceEdit.Range(
+              new WorkspaceEdit.Position(1, 10), new WorkspaceEdit.Position(1, 42));
+      var value = new Member.Written(new MemberValue.PositionsValue(points), range);
+      var member =
+          new Member(
+              "points", MemberType.POSITIONS, required, List.of(), List.of(), Optional.of(value));
+      return new WorkspaceClient.Members(
+          new Retained(version, "binding-" + version, Map.of(TARGET.path(), version), false),
+          new WorkspaceClient.ElementRef(element, "path", "example"),
+          List.of(member),
+          Map.of(),
+          Map.of(),
+          List.of());
+    }
+
+    @Override
+    public void close() {
+      pane.close();
+      focus.give(null);
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+    }
   }
 
   @Test

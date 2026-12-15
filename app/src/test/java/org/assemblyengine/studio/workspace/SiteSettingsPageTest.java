@@ -26,12 +26,14 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions.LevelSettings;
 import org.assemblyengine.studio.api.Jobs.Box;
 import org.assemblyengine.studio.api.Jobs.Cell;
+import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.DesignCheck;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -229,6 +231,28 @@ class SiteSettingsPageTest {
   }
 
   @Test
+  void aChangedDeclarationDoesNotRestoreStagedSiteSettings() throws Exception {
+    try (var fixture = onEdt(Fixture::new)) {
+      SwingUtilities.invokeAndWait(() -> fixture.deliverRequiredWidth(MemberType.INTEGER));
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.openSiteSettings();
+        var form = fixture.widthSetup();
+        form.runAction("inspector.addSiteSetting");
+        fixture.field("width").setText("12");
+        assertTrue(form.canRunAction("inspector.saveRequiredSiteSettings"));
+        fixture.recheck();
+        fixture.deliverRequiredWidth(MemberType.NUMBER);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(named(fixture.siteTab(), "field-width"));
+        fixture.widthSetup().runAction("inspector.addSiteSetting");
+        assertEquals("", fixture.field("width").getText());
+        assertEquals(0, fixture.prints.size());
+      });
+    }
+  }
+
+  @Test
   void aSupersededHiddenSaveOffersRecoveryAfterTheNextReply() throws Exception {
     try (var fixture = onEdt(Fixture::new)) {
       SwingUtilities.invokeAndWait(() -> fixture.deliver(3));
@@ -381,6 +405,10 @@ class SiteSettingsPageTest {
       return assertInstanceOf(JTextField.class, named(siteTab(), "field-" + member));
     }
 
+    MemberForm widthSetup() {
+      return assertInstanceOf(MemberForm.class, named(siteTab(), "memberForm"));
+    }
+
     void assertHiddenFacts(String element, String interval) {
       assertEquals(0, tabs().getSelectedIndex());
       assertNull(named(siteTab(), "memberForm"));
@@ -450,20 +478,41 @@ class SiteSettingsPageTest {
     }
 
     private void deliverInterval(String effective, String protections) {
+      deliverSettings(
+          """
+          {"name":"interval","type":"INTEGER","presence":"optional","words":null,
+           "fields":null,"value":null,"range":null%s}
+          """
+              .formatted(effective),
+          protections,
+          """
+          {"name":"width","type":"INTEGER","presence":"optional","words":null,
+           "fields":null,"value":null,"range":null,
+           "default":4,"effectiveValue":4,"valueSource":"default"}
+          """);
+    }
+
+    void deliverRequiredWidth(MemberType type) {
+      deliverSettings(
+          "",
+          "",
+          """
+          {"name":"width","type":"%s","presence":"required","words":null,
+           "fields":null,"value":null,"range":null,"effectiveValue":null,"valueSource":"unset"}
+          """
+              .formatted(type));
+    }
+
+    private void deliverSettings(String interval, String protections, String width) {
       var settings =
           Json.parse(
               """
               {"compile":%d,"snapshot":"%s","versions":{},"stale":%b,
                "groups":[
-                 {"group":"grading","component":"terrain","block":null,"members":[
-                   {"name":"interval","type":"INTEGER","presence":"optional","words":null,
-                    "fields":null,"value":null,"range":null%s}]},
-                 {"group":"layout","component":"terrain","block":null,"members":[
-                   {"name":"width","type":"INTEGER","presence":"optional","words":null,
-                    "fields":null,"value":null,"range":null,
-                    "default":4,"effectiveValue":4,"valueSource":"default"}]}]%s}
+                 {"group":"grading","component":"terrain","block":null,"members":[%s]},
+                 {"group":"layout","component":"terrain","block":null,"members":[%s]}]%s}
               """
-                  .formatted(revision, snapshot(), stale, effective, protections));
+                  .formatted(revision, snapshot(), stale, interval, width, protections));
       assertTrue(loads.getLast().complete(settings));
     }
 

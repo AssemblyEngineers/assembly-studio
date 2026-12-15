@@ -90,6 +90,25 @@ final class MemberFormRestorationTest {
   }
 
   @Test
+  void changingTheDeclarationDiscardsTheDraftEvenWhenTheWrittenValueMatches() throws Exception {
+    onEdt(focus -> {
+      var required = slope("1/3");
+      var first = form(required, focus, null);
+      try {
+        editSlope(first, focus, "2/6");
+        var optional =
+            new Member(
+                required.name(), required.type(), false, List.of(), List.of(), required.written());
+        var replacement = form(optional, focus, first);
+        focus.afterCheck = replacement::dispose;
+        assertEquals("1/3", named(replacement, SLOPE, JTextField.class).getText());
+      } finally {
+        first.dispose();
+      }
+    });
+  }
+
+  @Test
   void aSameNamedControlAtAnotherAddressDoesNotReceiveFocusOrText() throws Exception {
     onEdt(focus -> {
       var first = form(rowsWithSlope(4), focus, null);

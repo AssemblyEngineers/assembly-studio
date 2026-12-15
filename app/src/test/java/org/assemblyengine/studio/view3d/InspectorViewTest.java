@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import javax.swing.AbstractButton;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
@@ -33,6 +34,7 @@ import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Retained;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.shapes.ElementShapes;
@@ -261,8 +263,11 @@ public class InspectorViewTest {
         focus.give(view);
         fixture.reload();
         layout(fixture.pane);
-        // Eight visible box grips precede the level readout in the same tab traversal.
-        for (int i = 0; i < 8; i++) focus.key(view, KeyEvent.VK_TAB, 0);
+        // Selecting the box address leaves the canvas unarmed. Tab enters the eight box grips
+        // and then the level.
+        focus.key(view, KeyEvent.VK_RIGHT, 0);
+        assertEquals(2, fixture.printed.size());
+        for (int i = 0; i < 9; i++) focus.key(view, KeyEvent.VK_TAB, 0);
         assertStatus(fixture.pane, "Pad 1, Pad level -60. Shift Up and Down move Y.");
         focus.key(view, KeyEvent.VK_UP, 0);
         assertEquals(2, fixture.printed.size());
@@ -290,27 +295,8 @@ public class InspectorViewTest {
   @Test
   void anElementLevelUsesTheCurrentFootprintWithoutReplacingItsGeometryMember() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var reply = fixtureMembers();
-      var scalar =
-          new Member(
-              "crest",
-              org.assemblyengine.studio.serve.MemberType.NUMBER,
-              false,
-              List.of(),
-              List.of(),
-              Optional.of(
-                  new Member.Written(
-                      new MemberValue.NumberValue("1/2"),
-                      reply.members().getFirst().written().orElseThrow().range())));
       var shapes = new ElementShapes();
-      var withCrest =
-          new WorkspaceClient.Members(
-              reply.retained(),
-              reply.element(),
-              List.of(reply.members().getFirst(), reply.members().getLast(), scalar),
-              reply.solved(),
-              Map.of("crest", facts("Crest level", "y", Map.of())),
-              reply.groups());
+      var withCrest = withCrestLevel(fixtureMembers());
       shapes.rebuild(
           withCrest,
           null,
@@ -322,6 +308,50 @@ public class InspectorViewTest {
           shapes.withLevel(
               level.id(), ElementShapes.Level.shifted(level.value().orElseThrow(), 1)));
     });
+  }
+
+  @Test
+  void editWithKeysFindsTheOnlyEditableLevelOutsideTheSlice() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      try (var focus = new Focus();
+          var fixture = new Fixture()) {
+        fixture.handles.show(
+            fixture.target, withCrestLevel(fixture.reply), false, Set.of("areas", "pads"));
+        fixture.selectPad(ViewMode.ELEVATION);
+        var slice = fixture.pane.sliceView();
+        slice.setSectionZ(4);
+        assertEquals(0, fixture.handles.accessibleHandleCount());
+        assertNull(fixture.pane.previewGripUnavailable());
+        focus.give(slice);
+        fixture.pane.focusFirstGrip();
+        assertEquals(5, slice.sectionZ());
+        assertEquals(1, fixture.handles.accessibleHandleCount());
+        assertTrue(
+            fixture.handles.accessibleHandleFocused(fixture.handles.accessibleHandleIndex(0)));
+      }
+    });
+  }
+
+  private static WorkspaceClient.Members withCrestLevel(WorkspaceClient.Members reply) {
+    var scalar =
+        new Member(
+            "crest",
+            MemberType.NUMBER,
+            false,
+            List.of(),
+            List.of(),
+            Optional.of(
+                new Member.Written(
+                    new MemberValue.NumberValue("1/2"),
+                    reply.members().getFirst().written().orElseThrow().range())));
+    return new WorkspaceClient.Members(
+        reply.retained(),
+        reply.element(),
+        List.of(reply.members().getFirst(), reply.members().getLast(), scalar),
+        reply.solved(),
+        Map.of("crest", facts("Crest level", "y", Map.of())),
+        reply.groups());
   }
 
   @ParameterizedTest
@@ -1005,6 +1035,7 @@ public class InspectorViewTest {
     private final HandleLayer handles;
     private final List<MemberValue> printed = new ArrayList<>();
     private WorkspaceClient.Members reply = fixtureMembers();
+    private String source = "design";
 
     Fixture() {
       pane.setSize(WIDTH, HEIGHT);
@@ -1013,7 +1044,7 @@ public class InspectorViewTest {
       target =
           new WorkspaceClient.ElementTarget(
               "ground.ae", reply.members().getFirst().written().orElseThrow().range().start());
-      handles = new HandleLayer(pane, shapes, ignored -> "design", this::print);
+      handles = new HandleLayer(pane, shapes, ignored -> source, this::print);
       reload();
     }
 
@@ -1025,9 +1056,13 @@ public class InspectorViewTest {
       assertEquals("pads", member);
       assertTrue(guard.getAsBoolean());
       printed.add(value);
+      var previous = reply.retained();
+      int version = previous.versions().get(target.path()) + 1;
+      source = value.toJson().toString();
       reply =
           new WorkspaceClient.Members(
-              reply.retained(),
+              new Retained(
+                  previous.compile() + 1, "pad-" + version, Map.of(target.path(), version), false),
               reply.element(),
               List.of(reply.members().getFirst(), replace(reply.members().getLast(), value)),
               reply.solved(),

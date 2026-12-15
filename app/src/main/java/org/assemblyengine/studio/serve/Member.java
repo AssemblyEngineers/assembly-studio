@@ -23,6 +23,16 @@ public record Member(
     fields = List.copyOf(fields);
   }
 
+  /// A declaration can survive a change to the written value or its source range. Callers restoring
+  /// an edit or selection must validate that written binding separately.
+  public boolean sameDeclarationAs(Member other) {
+    return name.equals(other.name)
+        && type == other.type
+        && required == other.required
+        && words.equals(other.words)
+        && fields.equals(other.fields);
+  }
+
   /// A field of a `RECORDS` member. A descriptor without `presence` is required.
   public record Field(String name, MemberType type, boolean required, List<String> words) {
     public Field {

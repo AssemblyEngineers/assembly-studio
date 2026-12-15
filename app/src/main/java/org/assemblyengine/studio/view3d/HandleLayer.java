@@ -33,6 +33,7 @@ import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.view3d.GripInspection.Match;
 
 /// An EDT-owned, screen-space overlay. A gesture previews movement until the Engine's printed edit
 /// lands. A horizontal path projects the preview onto saved ground and edits only X and Z.
@@ -46,6 +47,51 @@ public final class HandleLayer {
   }
 
   private record PointerSample(int x, int y, boolean shift) {}
+
+  private record Grip(
+      ElementShapes.ShapeId shape,
+      ElementShapes.ShapeId selection,
+      TypedHandles.Handle handle,
+      ElementShapes.LevelId level) {}
+
+  /// The writer can finish before or after the Inspector delivers the new binding. Only the writer
+  /// owns the busy state, since a check with findings may never return members.
+  private final class GripEdit {
+    final long request = generation;
+    final GripInspection inspection;
+    final Grip grip;
+    final String before;
+    final String label;
+    final int index;
+    boolean follow = true;
+    String savedText;
+    Match match = Match.ORIGINAL;
+
+    GripEdit(TypedHandles.Change change, String before, String label, int index) {
+      inspection = new GripInspection(shownTarget, shownMembers, change);
+      this.before = before;
+      this.label = label;
+      this.index = index;
+      grip = gripAt(index);
+    }
+
+    boolean unchanged() {
+      return request == generation && before.equals(text.apply(file()));
+    }
+
+    String file() {
+      return inspection.target().path();
+    }
+
+    void inspect(WorkspaceClient.ElementTarget target, WorkspaceClient.Members members) {
+      match = inspection.compare(target, members);
+      if (match == Match.UNRELATED) follow = false;
+    }
+
+    boolean awaitingInspection() {
+      return savedText != null && (match == Match.ORIGINAL || match == Match.WITHDRAWN);
+    }
+  }
 
   private final View3dPane pane;
   private final Function<String, String> text;
@@ -63,6 +109,7 @@ public final class HandleLayer {
   private String path;
   private WorkspaceClient.ElementTarget shownTarget;
   private WorkspaceClient.Members shownMembers;
+  private ElementShapes.ShapeId selectedAddress;
   private Consumer<Path> openDesignFile;
   private String fileToOpen;
   private int focused = -1;
@@ -76,7 +123,7 @@ public final class HandleLayer {
   private String expected;
   private String cancelledFile;
   private String cancelledText;
-  private boolean pending;
+  private GripEdit gripEdit;
   private int refusedIndex = -1;
   private String refusedMessage;
   private long generation;
@@ -105,18 +152,16 @@ public final class HandleLayer {
     this.commit = commit;
     pane.handles(this);
     pane.bindShapes(shapes);
-    unsubscribe =
-        shapes.listen((state, source) -> {
-          var next = state.currentShape().orElse(null);
-          if (active != next || source == shapes) resetModel(next);
-        });
+    unsubscribe = shapes.listen(this::shapesChanged);
     bindKeys(pane);
     bindKeys(pane.sliceView());
     pane.sliceView().onViewChange(this::cancelDragOnCutChange);
     pane.onModeChange(() -> {
       cancel();
-      waitForTab = false;
-      focused = hasEditableHandles() && canvas().isFocusOwner() ? firstVisible() : -1;
+      boolean editing = gripEdit != null;
+      retireGripEdit();
+      waitForTab = editing;
+      focused = focusAfterRefresh(null);
       pane.refreshHandleTraversal();
       pane.handleReadoutChanged();
     });
@@ -143,13 +188,15 @@ public final class HandleLayer {
                   if (id.equals("handles.cancel")
                       && !pane.hasToolSession()
                       && !pane.slicePane().isPlanShowing()
-                      && !pending
+                      && !pending()
                       && dragging < 0
                       && shapes.current().isPresent()) {
                     shapes.select(null, HandleLayer.this);
                     return;
                   }
-                  if (canvas == pane.sliceView() && (!editableSlice() || !hasEditableHandles())) {
+                  if (canvas == pane.sliceView()
+                      && !pending()
+                      && (!editableSlice() || !hasEditableHandles())) {
                     if (previous != null) previous.actionPerformed(event);
                   } else run(id);
                 }
@@ -159,7 +206,7 @@ public final class HandleLayer {
         new FocusAdapter() {
           @Override
           public void focusGained(FocusEvent event) {
-            if (!waitForTab && hasEditableHandles() && focused < 0) focused = firstVisible();
+            if (focused < 0) focused = focusAfterRefresh(null);
             pane.handleReadoutChanged();
             pane.repaint();
           }
@@ -168,7 +215,10 @@ public final class HandleLayer {
           public void focusLost(FocusEvent event) {
             cancel();
             focused = -1;
-            if (event.getComponent() == canvas()) waitForTab = false;
+            if (event.getComponent() == canvas()) {
+              waitForTab = gripEdit != null;
+              retireGripEdit();
+            }
             pane.handleReadoutChanged();
             pane.repaint();
           }
@@ -189,24 +239,17 @@ public final class HandleLayer {
       Set<String> uneditableMembers) {
     boolean locked =
         readOnly || target == null || target.path().replace('\\', '/').startsWith(".ae/libraries/");
-    // Solved facts may refresh while the engine is printing the same unchanged design. Work the
-    // builder started owns the preview until it answers, so the overlay keeps drawing what it
-    // draws. Without that work, the same design rebuilds the overlay, so the focused grip and the
-    // geometry follow the members again.
-    if (previewWorkInFlight()
-        && members != null
-        && shownMembers != null
-        && Objects.equals(target, shownTarget)
-        && members.retained().snapshot().equals(shownMembers.retained().snapshot())
-        && members.members().equals(shownMembers.members())
-        && members.presentation().equals(shownMembers.presentation())
-        && locked == this.readOnly
-        && this.uneditableMembers.equals(uneditableMembers)) return;
+    boolean sameBinding = sameBinding(target, members);
+    if (sameBinding && keepsPreview(members, locked, uneditableMembers)) return;
+    if (gripEdit != null) gripEdit.inspect(target, members);
+    if (focused >= 0 && (locked || !sameBinding)) {
+      focused = -1;
+      waitForTab = true;
+    }
     shownTarget = target;
     shownMembers = members;
     cancel();
     generation++;
-    pending = false;
     path = target == null ? null : target.path();
     pane.clearObsoleteEditRetry();
     this.readOnly = locked;
@@ -217,6 +260,26 @@ public final class HandleLayer {
     } else resetModel(null);
   }
 
+  private boolean sameBinding(
+      WorkspaceClient.ElementTarget target, WorkspaceClient.Members members) {
+    return members != null
+        && shownMembers != null
+        && Objects.equals(target, shownTarget)
+        && members.element().equals(shownMembers.element())
+        && members.retained().versions().equals(shownMembers.retained().versions())
+        && members.members().equals(shownMembers.members())
+        && members.presentation().equals(shownMembers.presentation());
+  }
+
+  /// Changes to solved facts can leave the current preview and its write guard in place.
+  private boolean keepsPreview(
+      WorkspaceClient.Members members, boolean locked, Set<String> uneditableMembers) {
+    return previewWorkInFlight()
+        && members.retained().snapshot().equals(shownMembers.retained().snapshot())
+        && locked == readOnly
+        && this.uneditableMembers.equals(uneditableMembers);
+  }
+
   public void onOpenDesignFile(Consumer<Path> action) {
     openDesignFile = action;
   }
@@ -224,7 +287,11 @@ public final class HandleLayer {
   /// Whether the builder has work in the preview: a print the engine has not answered, a drag under
   /// the pointer, or an edit the engine refused and the builder may retry.
   private boolean previewWorkInFlight() {
-    return pending || dragging >= 0 || pane.editRetryUnavailable() == null;
+    return pending() || dragging >= 0 || pane.editRetryUnavailable() == null;
+  }
+
+  private boolean pending() {
+    return gripEdit != null && gripEdit.savedText == null;
   }
 
   public String openDesignFileUnavailable() {
@@ -246,24 +313,57 @@ public final class HandleLayer {
     pane.clearNoticeAction(OPEN_FILE);
   }
 
+  private void shapesChanged(ElementShapes state, Object source) {
+    var next = state.currentShape().orElse(null);
+    var address = state.current().orElse(null);
+    boolean selected =
+        source != state
+            && (!Objects.equals(address, selectedAddress)
+                || source == ElementShapes.SelectionOrigin.CANVAS);
+    selectedAddress = address;
+    if (source == state) {
+      // A site selection clears the shared shapes. Withdrawing an inspection goes through show.
+      if (state.shapes().isEmpty()) clearGripFocus();
+    } else if (selected) {
+      generation++;
+      clearGripFocus();
+      cancel();
+      pane.clearObsoleteEditRetry();
+    }
+    if (active != next || source == state) resetModel(next);
+    else if (selected) pane.handleReadoutChanged();
+  }
+
+  private void clearGripFocus() {
+    if (focused >= 0 || gripEdit != null) waitForTab = true;
+    focused = -1;
+    retireGripEdit();
+  }
+
+  private void retireGripEdit() {
+    if (gripEdit != null) gripEdit.follow = false;
+  }
+
   private void resetModel(ElementShapes.Shape next) {
-    boolean sameShape = active != null && next != null && active.id().equals(next.id());
-    int previous = focused;
-    var previousLevel = levelGrip(previous);
+    var previous = gripAt(focused);
     cancel();
     clearFileNotice();
     pane.showPreviewProblem(MOVE_PROBLEM, null);
     generation++;
-    pending = false;
     pane.clearObsoleteEditRetry();
     active = next;
     hovered = -1;
     refusedIndex = -1;
     refusedMessage = null;
-    model = next == null ? null : new TypedHandles(shapes, false);
-    levels = shownLevels();
+    model =
+        next == null || awaitingGripInspection() && !readOnly
+            ? null
+            : new TypedHandles(shapes, false);
+    levels = model == null ? List.of() : shownLevels();
     footprint = model == null ? null : LevelGrip.Footprint.of(model.value());
-    focused = focusAfterRefresh(sameShape, previous, previousLevel);
+    focused = focusAfterRefresh(previous);
+    if (previous != null && focused < 0) waitForTab = true;
+    resumeGripEdit();
     pane.refreshHandleTraversal();
     pane.handleReadoutChanged();
     pane.repaint();
@@ -280,19 +380,30 @@ public final class HandleLayer {
             .toList();
   }
 
-  private int focusAfterRefresh(boolean sameShape, int previous, LevelGrip previousLevel) {
-    if (!hasEditableHandles() || !canvas().isFocusOwner()) return -1;
-    if (sameShape && previous >= 0) {
-      if (previousLevel == null && previous < gripCount() && visible(previous)) return previous;
-      if (previousLevel != null) {
-        for (int i = 0; i < levels.size(); i++) {
-          int index = gripCount() + i;
-          if (levels.get(i).level.id().equals(previousLevel.level.id()) && visible(index))
-            return index;
-        }
-      }
-    }
+  private int focusAfterRefresh(Grip previous) {
+    if (pending() || !hasEditableHandles() || !canvas().isFocusOwner()) return -1;
+    if (previous != null) return findGrip(previous);
     return waitForTab ? -1 : firstVisible();
+  }
+
+  private Grip gripAt(int index) {
+    if (index < 0 || index >= count()) return null;
+    var level = levelGrip(index);
+    return level == null
+        ? new Grip(active.id(), selectedAddress, model.handles().get(index), null)
+        : new Grip(active.id(), selectedAddress, null, level.level.id());
+  }
+
+  private int findGrip(Grip grip) {
+    if (grip == null
+        || active == null
+        || !grip.shape().equals(active.id())
+        || !Objects.equals(grip.selection(), selectedAddress)) return -1;
+    if (grip.level() == null)
+      return showsGeometryGrips() ? model.handles().indexOf(grip.handle()) : -1;
+    for (int i = gripCount(); i < count(); i++)
+      if (grip.level().equals(levelGrip(i).level.id())) return i;
+    return -1;
   }
 
   boolean hasEditableHandles() {
@@ -308,7 +419,7 @@ public final class HandleLayer {
   }
 
   boolean hasVisibleHandles() {
-    return !readOnly && !pending && firstVisible() >= 0;
+    return !readOnly && !pending() && firstVisible() >= 0;
   }
 
   private int count() {
@@ -360,6 +471,7 @@ public final class HandleLayer {
   }
 
   void enterCanvasFromOutline() {
+    retireGripEdit();
     waitForTab = true;
     focused = -1;
     canvas().requestFocusInWindow();
@@ -370,7 +482,7 @@ public final class HandleLayer {
   String focusGripsUnavailable() {
     if (pane.hasToolSession()) return "Finish or cancel the edit already in the preview.";
     if (pane.slicePane().isPlanShowing()) return "Switch back to the design to edit grips.";
-    if (pending) return "Wait for this edit to finish.";
+    if (pending()) return "Wait for this edit to finish.";
     return selectedGripUnavailable();
   }
 
@@ -381,12 +493,12 @@ public final class HandleLayer {
 
   void focusFirstGrip() {
     if (!hasEditableHandles() || focusGripsUnavailable() != null) return;
+    retireGripEdit();
     if (!slice() && pane.mode() != ViewMode.SCENE) pane.setMode(ViewMode.SCENE);
     int first = firstVisible();
     if (slice()
         && !horizontalPath()
-        && showsGeometryGrips()
-        && (first < 0 || first >= gripCount())) {
+        && (first < 0 || showsGeometryGrips() && first >= gripCount())) {
       bringGripsIntoSlice();
       first = firstVisible();
     }
@@ -398,7 +510,7 @@ public final class HandleLayer {
     pane.repaint();
   }
 
-  /// Moves the slice only when it has no visible position grip to focus.
+  /// A slice with no editable grip can still have a footprint to bring into view.
   private void bringGripsIntoSlice() {
     var view = pane.sliceView();
     boolean top = pane.mode() == ViewMode.PLAN;
@@ -495,7 +607,7 @@ public final class HandleLayer {
     if (pathReason != null) return pathReason;
     if (pane.mode() != ViewMode.SCENE && !editableSlice())
       return "Switch to 3D, Top or Side to edit grips.";
-    if (pending) return "Wait for this edit to finish.";
+    if (pending()) return "Wait for this edit to finish.";
     if (dragging >= 0 && !id.equals("handles.cancel"))
       return "Finish or cancel the current drag first.";
     return null;
@@ -565,7 +677,7 @@ public final class HandleLayer {
 
   private void traverse(int direction) {
     cancel();
-    waitForTab = false;
+    retireGripEdit();
     int next = focused < 0 && direction < 0 ? count() - 1 : focused + direction;
     while (next >= 0 && next < count() && !visible(next)) next += direction;
     if (next < 0 || next >= count()) {
@@ -573,8 +685,9 @@ public final class HandleLayer {
       else canvas().transferFocus();
       focused = -1;
     } else {
-      focused = next;
       shapes.selectInCanvas(gripAddress(next));
+      waitForTab = false;
+      focused = next;
     }
     pane.handleReadoutChanged();
     pane.repaint();
@@ -605,7 +718,7 @@ public final class HandleLayer {
   }
 
   private boolean begin(int index) {
-    if (readOnly || pending || path == null || index < 0 || index >= count() || !visible(index))
+    if (readOnly || pending() || path == null || index < 0 || index >= count() || !visible(index))
       return false;
     pane.showPreviewProblem(MOVE_PROBLEM, null);
     cancelledFile = null;
@@ -658,7 +771,6 @@ public final class HandleLayer {
     if (change == null) return;
     String before = expected;
     String file = path;
-    long request = generation;
     var current = text.apply(file);
     if (!before.equals(current)) {
       if (current == null)
@@ -667,49 +779,82 @@ public final class HandleLayer {
       clearPreview();
       return;
     }
-    submit(change, label, file, before, request, target);
+    submit(new GripEdit(change, before, label, target));
   }
 
-  private void submit(
-      TypedHandles.Change change,
-      String label,
-      String file,
-      String before,
-      long request,
-      int target) {
-    BooleanSupplier unchanged = () -> request == generation && before.equals(text.apply(file));
-    pending = true;
+  private void submit(GripEdit edit) {
+    edit.follow =
+        edit.follow && canvas().isFocusOwner() && Objects.equals(edit.grip, gripAt(focused));
+    gripEdit = edit;
     refusedIndex = -1;
     refusedMessage = null;
+    var change = edit.inspection.change();
     commit.apply(
-        change.member(),
-        change.value(),
-        unchanged,
-        refusal -> {
-          var now = text.apply(file);
-          boolean fileChanged = refusal != null && now != null && !now.equals(before);
-          if (request != generation) {
-            if (fileChanged) pane.leadingNotice(changedWhileDragging(file));
-            return;
-          }
-          pending = false;
-          if (refusal != null && unchanged.getAsBoolean()) {
-            restoreAcceptedPreview(target, refusal);
-            pane.editSaveNotice(
-                refusal, unchanged, () -> submit(change, label, file, before, request, target));
-          } else if (refusal != null) {
-            clearPreview();
-            if (fileChanged) pane.leadingNotice(changedWhileDragging(file));
-            else
-              pane.showPreviewProblem(
-                  MOVE_PROBLEM,
-                  new TileStreamer.PreviewProgress(
-                      "Could not move " + label + ".", 0, 0, refusal, null, null));
-          }
-          pane.handleReadoutChanged();
-          pane.repaint();
-        });
+        change.member(), change.value(), edit::unchanged, refusal -> finishWrite(edit, refusal));
     pane.repaint();
+  }
+
+  private void finishWrite(GripEdit edit, String refusal) {
+    String now = text.apply(edit.file());
+    if (gripEdit == edit) {
+      if (refusal != null || edit.before.equals(now)) gripEdit = null;
+      else acceptGripWrite(edit, now);
+    }
+    if (refusal != null) handleRefusal(edit, refusal, now);
+    pane.handleReadoutChanged();
+    pane.repaint();
+  }
+
+  private void acceptGripWrite(GripEdit edit, String now) {
+    edit.savedText = now;
+    if (edit.match == Match.ORIGINAL) {
+      // The old interpretation is unusable as soon as the writer changes the buffer.
+      waitForTab = true;
+      clearPreview();
+    }
+    if (now == null) gripEdit = null;
+    else resumeGripEdit();
+  }
+
+  private boolean awaitingGripInspection() {
+    return gripEdit != null && gripEdit.awaitingInspection();
+  }
+
+  private void resumeGripEdit() {
+    var edit = gripEdit;
+    if (edit == null || pending() || edit.awaitingInspection()) return;
+    gripEdit = null;
+    if (!edit.follow
+        || edit.match != Match.EDITED
+        || !edit.savedText.equals(text.apply(edit.file()))
+        || readOnly
+        || pane.hasToolSession()
+        || pane.slicePane().isPlanShowing()
+        || !canvas().isFocusOwner()) return;
+    // The Inspector owns its address bookkeeping. The preview only re-arms its own grip.
+    focused = findGrip(edit.grip);
+    waitForTab = focused < 0;
+  }
+
+  private void handleRefusal(GripEdit edit, String refusal, String now) {
+    String file = edit.file();
+    boolean fileChanged = now != null && !now.equals(edit.before);
+    if (edit.request != generation) {
+      if (fileChanged) pane.leadingNotice(changedWhileDragging(file));
+      return;
+    }
+    if (edit.unchanged()) {
+      restoreAcceptedPreview(edit.index, refusal);
+      pane.editSaveNotice(refusal, edit::unchanged, () -> submit(edit));
+    } else {
+      clearPreview();
+      if (fileChanged) pane.leadingNotice(changedWhileDragging(file));
+      else
+        pane.showPreviewProblem(
+            MOVE_PROBLEM,
+            new TileStreamer.PreviewProgress(
+                "Could not move " + edit.label + ".", 0, 0, refusal, null, null));
+    }
   }
 
   private void restoreAcceptedPreview(int target, String refusal) {
@@ -764,12 +909,10 @@ public final class HandleLayer {
 
   void groundPathChanged() {
     if (!horizontalPath()) return;
-    // The sampler withdraws a retired plane before publishing its replacement, even at the
-    // same elevation. The release still belongs to the original press after cancellation.
+    // A retired plane cancels its gesture. Grip keys remain unavailable until a plane returns.
     if (pane.mode() == ViewMode.SCENE && pane.footprintHeight(active).isEmpty()) {
       cancelPathDrag();
       hovered = -1;
-      focused = -1;
     }
     pane.refreshHandleTraversal();
     pane.handleReadoutChanged();
@@ -777,6 +920,7 @@ public final class HandleLayer {
 
   /// An outside reload can clear members before the editor publishes its replacement text.
   public void externalReload(Path file, String replacement) {
+    if (gripEdit != null && Path.of(gripEdit.file()).equals(file)) clearGripFocus();
     if (pointerOwned
         && cancelledFile != null
         && Path.of(cancelledFile).equals(file)
@@ -797,6 +941,7 @@ public final class HandleLayer {
   /// Invalidates pending callbacks when the owning workspace closes.
   void close() {
     unsubscribe.run();
+    gripEdit = null;
     show(null, null, true);
   }
 
@@ -866,7 +1011,9 @@ public final class HandleLayer {
 
   private boolean pressGrip(MouseEvent event) {
     int hit = hit(event.getX(), event.getY());
+    if (pending()) return hit >= 0;
     if (hit < 0) {
+      retireGripEdit();
       waitForTab = true;
       focused = -1;
       hovered = -1;
@@ -1059,7 +1206,7 @@ public final class HandleLayer {
     if (index < 0 || index >= count() || !visible(index))
       return "This handle is not visible in the current view.";
     if (readOnly) return readOnlyReason();
-    if (pending) return "Wait for this edit to finish.";
+    if (pending()) return "Wait for this edit to finish.";
     if (dragging >= 0 && dragging != index) return "Finish or cancel the current drag first.";
     return null;
   }
@@ -1070,10 +1217,10 @@ public final class HandleLayer {
 
   void focusAccessibleHandle(int index) {
     if (accessibleHandleUnavailableReason(index) != null) return;
+    shapes.selectInCanvas(gripAddress(index));
     waitForTab = false;
     focused = index;
     hovered = -1;
-    shapes.selectInCanvas(gripAddress(index));
     canvas().requestFocusInWindow();
     pane.handleReadoutChanged();
     pane.repaint();
@@ -1294,7 +1441,7 @@ public final class HandleLayer {
     boolean focus = index == focused && canvas().isFocusOwner();
     boolean hover = index == hovered;
     boolean activeDrag = index == dragging;
-    boolean unavailable = readOnly || pending;
+    boolean unavailable = readOnly || pending();
     boolean refused = index == refusedIndex && refusedMessage != null;
     var appearance = new GripAppearance(focus, hover, activeDrag, unavailable, refused);
     int reach = radius + appearance.ringReach(ring);
@@ -1355,7 +1502,7 @@ public final class HandleLayer {
       boolean hover = hovered == gripCount() + index;
       boolean activeDrag = dragging == gripCount() + index;
       boolean refused = refusedIndex == gripCount() + index && refusedMessage != null;
-      levels.get(index).paint(g, mark, focus, hover, activeDrag, readOnly || pending, refused);
+      levels.get(index).paint(g, mark, focus, hover, activeDrag, readOnly || pending(), refused);
     }
   }
 
