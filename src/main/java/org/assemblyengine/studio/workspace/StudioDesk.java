@@ -16,6 +16,8 @@ import java.awt.EventQueue;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.MouseEvent;
+import java.beans.PropertyChangeEvent;
+import java.beans.PropertyChangeListener;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -103,6 +105,9 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private final JPanel restoreBar;
   private final JPanel surfaces;
   private final Command editHere, previewHere;
+  private final KeyboardFocusManager keyboard =
+      KeyboardFocusManager.getCurrentKeyboardFocusManager();
+  private final PropertyChangeListener workFocus = this::rememberWorkFocus;
   private String maximized, lastFocus, lastSurface = "editor";
   private boolean automatic = true, previewOpen = true, previewOnly;
   private VisiblePanes shown;
@@ -166,6 +171,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     for (var split : List.of(body, tools, work, pair)) trackDivider(split);
     rebuildRail();
     sync();
+    keyboard.addPropertyChangeListener("permanentFocusOwner", workFocus);
     layouts.reopen();
     scheduleRefresh();
   }
@@ -683,6 +689,16 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
 
   private void updateRailSelection() {
     for (var entry : nav.entrySet()) entry.getValue().setSelected(isOpen(entry.getKey()));
+  }
+
+  private void rememberWorkFocus(PropertyChangeEvent event) {
+    // Focus in the visible pair updates the next compact choice without moving the split.
+    // Once collapsed, focus transfers caused by a switch must leave that choice intact.
+    var main = shown.surfaces();
+    if (!main.source() || !main.preview() || !(event.getNewValue() instanceof Component focus))
+      return;
+    if (SwingUtilities.isDescendingFrom(focus, source)) lastSurface = document;
+    else if (SwingUtilities.isDescendingFrom(focus, sceneDeck)) lastSurface = "view3d";
   }
 
   private WorkSurfaces workSurfaces(int width, boolean focused) {
@@ -1271,6 +1287,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   public void dispose() {
     if (disposed) return;
     disposed = true;
+    keyboard.removePropertyChangeListener("permanentFocusOwner", workFocus);
     layouts.close();
     for (var detached : floating.values()) detached.window.dispose();
     floating.clear();

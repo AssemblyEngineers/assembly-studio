@@ -11,7 +11,12 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
 import java.awt.Dimension;
+import java.awt.GraphicsEnvironment;
+import java.awt.KeyboardFocusManager;
+import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -1033,16 +1038,24 @@ class StudioDeskTest {
 
   @Test
   void testExtension(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
-    verifyTools(Path.of("fixtures/test-extension/site"), "fixture.test", directory);
+    verifyTools(Path.of("fixtures/test-extension/site"), "fixture.test", directory, null);
   }
 
   @Test
   @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
   void terrainTools(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
-    verifyTools(Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS")), "earthworks", directory);
+    var fixture = Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS"));
+    var focus =
+        GraphicsEnvironment.isHeadless() ? CellEditorWorkspaceTest.onEdt(DeskFocus::new) : null;
+    try {
+      verifyTools(fixture, "earthworks", directory, focus);
+    } finally {
+      if (focus != null) SwingUtilities.invokeAndWait(focus::restore);
+    }
   }
 
-  private static void verifyTools(Path fixture, String component, Path directory) throws Exception {
+  private static void verifyTools(Path fixture, String component, Path directory, DeskFocus focus)
+      throws Exception {
     var site = directory.toRealPath().resolve("site");
     copySiteFixture(fixture, site);
     var settings = directory.resolve("state");
@@ -1072,7 +1085,7 @@ class StudioDeskTest {
     try {
       verifyExploreTools(owner, component);
       if (live) {
-        verifyLiveTerrainTools(owner, (LanguageServerSession) model.lsp(), engine);
+        verifyLiveTerrainTools(owner, (LanguageServerSession) model.lsp(), engine, focus);
         preferences.flushWrites().get(5, TimeUnit.SECONDS);
         var saved = new StudioPreferences(settings.resolve("preferences.properties"));
         assertTrue(saved.sidebarLabels().workspace());
@@ -1148,7 +1161,8 @@ class StudioDeskTest {
   }
 
   private static void verifyLiveTerrainTools(
-      WorkspaceView owner, LanguageServerSession session, Path engine) throws Exception {
+      WorkspaceView owner, LanguageServerSession session, Path engine, DeskFocus focus)
+      throws Exception {
     await("workspace loaded", () -> !owner.loading());
     await(
         "Earthworks design bound",
@@ -1167,7 +1181,7 @@ class StudioDeskTest {
           return find(explore, JButton.class, "extension.earthworks.action.solve").isEnabled()
               && find(explore, JButton.class, "extension.earthworks.action.pad").isEnabled();
         });
-    exerciseTerrain(owner);
+    exerciseTerrain(owner, focus);
   }
 
   @Test
@@ -1235,7 +1249,7 @@ class StudioDeskTest {
     assertTrue(prefs.sidebarLabels().preview());
   }
 
-  private static void exerciseTerrain(WorkspaceView owner) throws Exception {
+  private static void exerciseTerrain(WorkspaceView owner, DeskFocus focus) throws Exception {
     String area = "extension.earthworks.action.grade-area";
     SwingUtilities.invokeAndWait(() -> {
       owner.dockHost().focusPane("inspector");
@@ -1263,6 +1277,7 @@ class StudioDeskTest {
       StudioTheme.switchTo(Theme.DARK);
       SwingUtilities.updateComponentTreeUI(owner);
       owner.dockHost().focusPane("explore");
+      if (focus != null) owner.toolsForTest().focusRequest(focus::grant);
       paint(owner, "earthworks-tools", 1440, 900);
       var explore = find(owner, Explore.class, null);
       var description = find(explore, JTextArea.class, area + ".description");
@@ -1285,6 +1300,7 @@ class StudioDeskTest {
           return guide != null && guide.getText().contains("First corner");
         });
     SwingUtilities.invokeAndWait(() -> {
+      if (focus != null) verifyAreaResize(owner, focus);
       var explore = find(owner, Explore.class, null);
       assertTrue(find(explore, JButton.class, area).isSelected());
       paint(owner, "earthworks-drawing", 1440, 900);
@@ -1292,6 +1308,117 @@ class StudioDeskTest {
     });
     await("drawing cancelled", () -> find(owner, JTextArea.class, "drawingGuide") == null);
     SwingUtilities.invokeAndWait(() -> owner.run("view.preview-labels"));
+  }
+
+  private static void verifyAreaResize(WorkspaceView view, DeskFocus focus) {
+    assertTrue(view.dockHost().isOpen("editor"));
+    assertTrue(view.dockHost().isOpen("view3d"));
+    assertSame(view.view3dPane(), focus.getPermanentFocusOwner());
+    // With no native window the tool's mode command always reveals Preview. Reestablish
+    // Source as the last choice, then return focus to the already visible canvas.
+    view.run("view.editor");
+    focus.grant(areaSource(view));
+    focus.grant(view.view3dPane());
+    focus.type('7');
+    resizeDesk(view, 1440, 900);
+    var field = find(view.view3dPane(), ToolDrawingEditor.class, null);
+    assertNotNull(field);
+    focus.press(KeyEvent.VK_ENTER, '\n');
+    String error = "Enter whole numbers for X, Y and Z within the coordinate range.";
+    assertEquals(error, field.getAccessibleContext().getAccessibleDescription());
+    assertEquals("7", field.getSelectedText());
+    var sizes = view.dockHost().sizes();
+    int editorWidth = view.editorPanel().getWidth();
+
+    resizeDesk(view, 960, 640);
+    assertTrue(view.dockHost().isOpen("view3d"));
+    assertFalse(view.dockHost().isOpen("editor"));
+    assertSame(field, find(view, ToolDrawingEditor.class, null));
+    assertSame(field, focus.getPermanentFocusOwner());
+    assertEquals("7", field.getSelectedText());
+    assertEquals(error, field.getAccessibleContext().getAccessibleDescription());
+    paint(view, "earthworks-area-compact", 960, 640);
+    focus.type('8');
+    assertEquals("8", field.getText());
+
+    chooseSurface(view, "view.editor");
+    assertNull(find(view, ToolDrawingEditor.class, null));
+    assertTrue(view.dockHost().isOpen("editor"));
+    chooseSurface(view, DockActions.focusId("view3d"));
+    assertSame(field, find(view, ToolDrawingEditor.class, null));
+    assertEquals("8", field.getText());
+
+    resizeDesk(view, 1440, 900);
+    assertEquals(editorWidth, view.editorPanel().getWidth());
+    assertEquals(sizes, view.dockHost().sizes());
+    var source = areaSource(view);
+    focus.grant(source);
+    String original = source.getText();
+    source.setCaretPosition(0);
+    focus.type(' ');
+    resizeDesk(view, 960, 640);
+    assertTrue(view.dockHost().isOpen("editor"));
+    assertSame(source, focus.getPermanentFocusOwner());
+    assertEquals(1, source.getCaretPosition());
+    assertEquals(" " + original, source.getText());
+    assertFalse(view.dockHost().isOpen("view3d"));
+    focus.press(KeyEvent.VK_BACK_SPACE, '\b');
+    assertEquals(original, source.getText());
+    resizeDesk(view, 1440, 900);
+    assertSame(source, focus.getPermanentFocusOwner());
+    assertEquals(editorWidth, view.editorPanel().getWidth());
+  }
+
+  private static void chooseSurface(WorkspaceView view, String id) {
+    find(view, AbstractButton.class, id).doClick(0);
+    layout(view);
+  }
+
+  private static JTextArea areaSource(WorkspaceView view) {
+    var source = (JTextArea) view.editorPanel().revealDiagnosticCaret();
+    assertEquals("Design file grade.ae", source.getAccessibleContext().getAccessibleName());
+    return source;
+  }
+
+  private static void resizeDesk(WorkspaceView view, int width, int height) {
+    view.setSize(width, height);
+    layout(view);
+  }
+
+  private static final class DeskFocus extends DefaultKeyboardFocusManager {
+    private final KeyboardFocusManager previous = getCurrentKeyboardFocusManager();
+
+    DeskFocus() {
+      setCurrentKeyboardFocusManager(this);
+    }
+
+    void grant(Component target) {
+      var prior = getPermanentFocusOwner();
+      if (prior == target) return;
+      setGlobalFocusOwner(target);
+      setGlobalPermanentFocusOwner(target);
+      if (prior != null)
+        redispatchEvent(prior, new FocusEvent(prior, FocusEvent.FOCUS_LOST, false, target));
+      redispatchEvent(target, new FocusEvent(target, FocusEvent.FOCUS_GAINED, false, prior));
+    }
+
+    void type(char value) {
+      var target = getFocusOwner();
+      redispatchEvent(
+          target, new KeyEvent(target, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, value));
+    }
+
+    void press(int code, char value) {
+      var target = getFocusOwner();
+      redispatchEvent(target, new KeyEvent(target, KeyEvent.KEY_PRESSED, 0, 0, code, value));
+      redispatchEvent(target, new KeyEvent(target, KeyEvent.KEY_RELEASED, 0, 0, code, value));
+    }
+
+    void restore() {
+      setGlobalFocusOwner(null);
+      setGlobalPermanentFocusOwner(null);
+      setCurrentKeyboardFocusManager(previous);
+    }
   }
 
   @Test
