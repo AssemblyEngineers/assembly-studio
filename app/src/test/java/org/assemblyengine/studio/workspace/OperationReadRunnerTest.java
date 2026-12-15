@@ -31,6 +31,7 @@ import javax.swing.JButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.ManualEngineTimer;
 import org.assemblyengine.studio.cli.CheckEvents;
+import org.assemblyengine.studio.cli.CheckEvidence;
 import org.assemblyengine.studio.cli.CommandReport;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.FetchWorld;
@@ -52,6 +53,7 @@ import org.assemblyengine.studio.workspace.DocumentDialogs.VerificationClose;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.ReadResult;
+import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -97,6 +99,96 @@ final class OperationReadRunnerTest {
         List.of("snapshot", "registry", "registry"), Files.readAllLines(site.resolve("calls")));
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "CHECK_FAILED, true",
+    "VERIFYING, true",
+    "INCOMPLETE, true",
+    "READ_FAILED, false",
+    "REFRESHING, false"
+  })
+  void aLegacyApplyKeepsSavedEvidenceWithoutRetryingTheOldExecutable(
+      Phase phase, boolean comparedReceipt, @TempDir Path folder) throws Exception {
+    var site = Files.createDirectory(folder.toRealPath().resolve("site"));
+    var fixture =
+        new Fixture(new Engine(folder.resolve("old-ae")), site, folder.resolve("servers.json"));
+    var unchecked = List.of("r-000000000003", "r-000000000004");
+    var differences = comparedReceipt ? List.of(ORIGINAL) : List.<String>of();
+    var operation =
+        new Operation(
+            true,
+            "main",
+            fixture.reads(),
+            List.of(ORIGINAL, unchecked.getFirst(), unchecked.getLast()),
+            fixture.engine().executable(),
+            site,
+            PLAN,
+            REGISTRY,
+            null);
+    var file = PendingOperationStore.file(folder.resolve("prefs"), site, "site");
+    var storage = new PendingOperationStore(file, site);
+    storage
+        .save(new State(operation, phase, SNAPSHOT, unchecked, differences, ""))
+        .get(5, TimeUnit.SECONDS);
+    var legacy = readCheckpoint(file, site);
+    assertNotNull(legacy);
+    assertNull(legacy.operation().target());
+    var launches = new AtomicInteger();
+    var commands = new LocalCommandRuns();
+    var reopened = applyVerification(site, storage, applyRunner(commands, operation, launches));
+
+    SwingUtilities.invokeAndWait(reopened::restorePending);
+    awaitState(() -> reopened.state() != null, "legacy Apply checkpoint");
+    var restored = onEdt(reopened::state);
+    var command = new OperationVerificationCommand(reopened, true);
+    SwingUtilities.invokeAndWait(() -> {
+      command.confirmForTest(text -> fail("The saved check must not ask to read the world"));
+      command.run(null);
+      reopened.resume(restored);
+    });
+
+    assertEquals(0, launches.get(), "The saved path alone cannot authorize a receipt check");
+    assertTrue(commands.history(site, "checkEvidence").isEmpty());
+    assertTrue(commands.history(site, "fetchWorld").isEmpty());
+    assertTrue(commands.history(site, "fetchRegistry").isEmpty());
+    assertEquals(restored, onEdt(reopened::state));
+    var guidance = onEdt(command::unavailableReason);
+    assertEquals(restored.text(), guidance);
+    assertTrue(guidance.startsWith("Open Check a receipt."));
+    assertTrue(guidance.contains(SNAPSHOT));
+    for (var receipt : unchecked) assertTrue(guidance.contains(receipt));
+    var saved = readCheckpoint(file, site);
+    assertNotNull(saved);
+    assertEquals(Phase.INCOMPLETE, saved.phase());
+    assertEquals(legacy.operation(), saved.operation());
+    assertEquals(SNAPSHOT, saved.snapshot());
+    assertEquals(unchecked, saved.unchecked());
+    assertEquals(differences, saved.differences());
+    SwingUtilities.invokeAndWait(reopened::close);
+  }
+
+  @Test
+  void theQueueRefusesAnUnreviewedFollowThroughCheck(@TempDir Path site) throws Exception {
+    var commands = new LocalCommandRuns();
+    var adapters = new AtomicInteger();
+    var runner =
+        new OperationReadRunner(
+            commands,
+            (snapshot, registry) -> {},
+            new UnavailableLanguageServer(),
+            () -> {
+              adapters.incrementAndGet();
+              throw new IllegalStateException("A refused check has no process adapter");
+            });
+    var check = CheckEvidence.invocation(site.resolve("old-ae"), site, ORIGINAL, SNAPSHOT);
+    var result = new CompletableFuture<CheckEvents.Result>();
+    SwingUtilities.invokeAndWait(() -> runner.check(check, result::complete));
+
+    assertNull(result.get(5, TimeUnit.SECONDS));
+    assertEquals(0, adapters.get());
+    assertCheckRefused(commands, site, "no reviewed engine");
+  }
+
   @Test
   void reopenedApplyChecksSavedEvidenceOnlyWithTheReviewedEngine(@TempDir Path folder)
       throws Exception {
@@ -124,7 +216,7 @@ final class OperationReadRunnerTest {
     SwingUtilities.invokeAndWait(first::close);
 
     Files.writeString(executable, "#!/bin/sh\n# Replacement engine\n");
-    Files.writeString(fixture.config(), "{ }");
+    Files.delete(fixture.config());
     var reopened = applyVerification(site, storage, runner);
     SwingUtilities.invokeAndWait(reopened::restorePending);
     awaitState(() -> reopened.state() != null, "restored Apply checkpoint");

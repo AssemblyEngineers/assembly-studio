@@ -259,13 +259,16 @@ final class OperationFollowThrough {
           state.operation().apply()
               ? "The operation is being checked."
               : "The rollback comparison is in progress.";
-      case DEFERRED, READ_FAILED, CHECK_FAILED, COMPARISON_FAILED, INCOMPLETE ->
-          state.phase() == Phase.INCOMPLETE && state.unchecked().isEmpty()
-              ? "Nothing more can be checked for this operation."
-              : null;
+      case DEFERRED, READ_FAILED, CHECK_FAILED, COMPARISON_FAILED -> null;
+      case INCOMPLETE -> incompleteReason();
       case MATCH, DIFFERENCES -> "The last operation has been checked.";
       case ROLLED_BACK -> "The rollback follow-up has finished.";
     };
+  }
+
+  private String incompleteReason() {
+    if (state.unchecked().isEmpty()) return "Nothing more can be checked for this operation.";
+    return needsNewReceiptCheck(state) ? OperationStatusText.checkNeedsReview(state) : null;
   }
 
   /// Resumes the outstanding reads or the work against the already saved snapshot.
@@ -564,8 +567,8 @@ final class OperationFollowThrough {
         OperationStatusText.checked(operation, snapshot, unchecked, differences, phase));
   }
 
-  /// Whether a state still has work Check completed operation can do, and so is kept for the next
-  /// time the site opens.
+  /// Whether there is unfinished work to keep for the next time the site opens. An earlier Apply
+  /// can keep its saved evidence even when the remaining checks need a new review.
   static boolean pending(State state) {
     return switch (state.phase()) {
       case DEFERRED, READ_FAILED, CHECK_FAILED, COMPARISON_FAILED, REFRESHING, VERIFYING -> true;
@@ -579,6 +582,17 @@ final class OperationFollowThrough {
   void restore(State saved) {
     if (!open.getAsBoolean()) return;
     var operation = saved.operation();
+    if (needsNewReceiptCheck(saved)) {
+      // A path from an earlier session cannot establish which engine produced the evidence.
+      set(
+          operation,
+          Phase.INCOMPLETE,
+          saved.snapshot(),
+          saved.unchecked(),
+          saved.differences(),
+          OperationStatusText.checkNeedsReview(saved));
+      return;
+    }
     var phase =
         switch (saved.phase()) {
           case REFRESHING -> Phase.READ_FAILED;
@@ -605,6 +619,13 @@ final class OperationFollowThrough {
         saved.unchecked(),
         saved.differences(),
         OperationStatusText.restored(operation));
+  }
+
+  private static boolean needsNewReceiptCheck(State saved) {
+    return saved.operation().apply()
+        && saved.operation().target() == null
+        && saved.snapshot() != null
+        && !saved.unchecked().isEmpty();
   }
 
   private boolean restoreRollback(State saved, Phase phase) {

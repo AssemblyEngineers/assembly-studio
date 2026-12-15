@@ -8,6 +8,7 @@ import org.assemblyengine.studio.serve.RollbackComparison.Unavailable;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.ComparisonFailure;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
+import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
 
 /// Keeps the scope and the next action explicit in the strip and status bar.
 final class OperationStatusText {
@@ -53,6 +54,14 @@ final class OperationStatusText {
             ? " The saved rollback receipt details are incomplete."
             : "")
         + " Check completed operation shows what it runs.";
+  }
+
+  static String checkNeedsReview(State saved) {
+    return "Open Check a receipt. Use saved snapshot "
+        + saved.snapshot()
+        + (saved.unchecked().size() == 1 ? " and receipt " : " and receipts ")
+        + String.join(", ", saved.unchecked())
+        + ". Studio can’t identify the engine used for the earlier Apply.";
   }
 
   static String comparisonFailed(Operation operation, ComparisonFailure failure) {
