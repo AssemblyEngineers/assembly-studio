@@ -8,16 +8,20 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.management.LockInfo;
+import java.lang.management.ManagementFactory;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
@@ -28,6 +32,7 @@ import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
+import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -289,6 +294,76 @@ class ProposalWorkspaceTest {
     assertFalse(ui(() -> view.proposals().isOpen()));
     assertFalse(Files.exists(checkpoint.directory()));
     assertNull(ui(() -> view.proposals().agentTurnUnavailableReason()));
+  }
+
+  @Test
+  void statusAndTypingRespondWhileTheCheckpointCopyIsBlocked() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    openGateSource();
+    var proposal = ui(() -> view.proposals().proposal());
+    var store = checkpointStore();
+    var input = new CompletableFuture<String>();
+    var edt = ui(Thread::currentThread);
+    synchronized (store) {
+      run("checkpoint.save");
+      awaitStoreCall(store, "create");
+      SwingUtilities.invokeLater(() -> {
+        try {
+          view.proposals().fillStatus(view.statusBar());
+          assertNull(ProposalController.statusItem(view.statusBar()));
+          assertEquals(
+              "Wait for the current proposal step to finish.",
+              view.unavailableReason("checkpoint.save"));
+          var area = view.editorPanel().selectedEditor().area();
+          area.append("# Typed during checkpoint\n");
+          input.complete(area.getText());
+        } catch (RuntimeException | AssertionError failure) {
+          input.completeExceptionally(failure);
+        }
+      });
+      assertTrue(awaitInputDuringCopy(input, edt).endsWith("# Typed during checkpoint\n"));
+    }
+    until(() -> !ui(() -> view.proposals().busy()));
+    assertTrue(ui(proposal::manualCheckpoint));
+    assertEquals(GATE, read("gate.ae"));
+  }
+
+  private CheckpointStore checkpointStore() throws Exception {
+    var proposal = ui(() -> view.proposals().proposal());
+    var storeField = Proposal.class.getDeclaredField("store");
+    storeField.setAccessible(true);
+    return (CheckpointStore) storeField.get(proposal);
+  }
+
+  private static void awaitStoreCall(CheckpointStore store, String method)
+      throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (!waitingAtStoreCall(store, method)) {
+      assertTrue(System.nanoTime() < deadline, "the worker reached CheckpointStore." + method);
+      Thread.sleep(5);
+    }
+  }
+
+  private static boolean waitingAtStoreCall(CheckpointStore store, String method) {
+    var lock = new LockInfo(store.getClass().getName(), System.identityHashCode(store));
+    for (var thread : ManagementFactory.getThreadMXBean().dumpAllThreads(false, false)) {
+      if (lock.toString().equals(String.valueOf(thread.getLockInfo()))) {
+        var stack = thread.getStackTrace();
+        if (stack.length > 0 && stack[0].getMethodName().equals(method)) return true;
+      }
+    }
+    return false;
+  }
+
+  private static String awaitInputDuringCopy(CompletableFuture<String> input, Thread edt)
+      throws Exception {
+    try {
+      return input.get(5, TimeUnit.SECONDS);
+    } catch (TimeoutException timeout) {
+      var blocked = ManagementFactory.getThreadMXBean().getThreadInfo(edt.threadId(), 8);
+      throw new AssertionError(
+          "The event thread did not process status and typing: " + blocked, timeout);
+    }
   }
 
   @Test
@@ -1105,6 +1180,40 @@ class ProposalWorkspaceTest {
     assertEquals(proposed, ui(() -> view.editorPanel().currentText()));
   }
 
+  @Test
+  void closeDuringRefreshReleasesEditorHistoryWithoutWaitingForTheCheckpointStore()
+      throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    openGateSource();
+    String proposed = acceptGateEdit(GATE);
+    pressSourceHistory("edit.undo", "Undo Accept proposal");
+    until(() ->
+        ui(() -> view.proposals().review() != null && !view.editorPanel().writes().pending()));
+
+    var store = checkpointStore();
+    var edt = ui(Thread::currentThread);
+    var closed = new CompletableFuture<Boolean>();
+    synchronized (store) {
+      // Pause the read inside the proposal transaction while the history still holds its lease.
+      run("proposal.refresh");
+      awaitStoreCall(store, "current");
+      SwingUtilities.invokeLater(() -> requestCloseSite(closed));
+      try {
+        assertTrue(closed.get(5, TimeUnit.SECONDS));
+      } catch (TimeoutException timeout) {
+        var blocked = ManagementFactory.getThreadMXBean().getThreadInfo(edt.threadId(), 16);
+        throw new AssertionError("Close waited for a checkpoint read: " + blocked, timeout);
+      }
+    }
+
+    openWindow();
+    openGateSource();
+    assertEquals(GATE, read("gate.ae"));
+    pressSourceHistory("edit.redo", "Redo Accept proposal");
+    until(() -> ui(() -> !view.proposals().isOpen() && !view.proposals().busy()));
+    assertEquals(proposed, read("gate.ae"));
+  }
+
   private void openGateSource() throws Exception {
     Path file = Path.of("gate.ae");
     SwingUtilities.invokeAndWait(() -> view.editorPanel().open(file));
@@ -1254,6 +1363,123 @@ class ProposalWorkspaceTest {
 
     assertTrue(ui(() -> view.proposals().isOpen()));
     until(() -> statusText().contains("Proposal open"));
+  }
+
+  @Test
+  void closingDuringRefreshLeavesTheKeptDecisionForTheReopenedReview() throws Exception {
+    close();
+    var state = seedKeptDecision();
+    String recorded = Files.readString(state);
+    openWindow();
+    var entered = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var exited = new CompletableFuture<Void>();
+    try {
+      gateChangedKeptFileRefresh(entered, release);
+      SwingUtilities.invokeAndWait(() -> {
+        view.proposals().afterWorkerForTest(() -> exited.complete(null));
+        view.requestClose(
+            view::dispose,
+            () -> {
+              throw new AssertionError("A refresh read must allow close.");
+            });
+      });
+      openWindow();
+      assertKeptGate();
+    } finally {
+      release.countDown();
+    }
+    exited.get(5, TimeUnit.SECONDS);
+    assertEquals(recorded, Files.readString(state), "the retired refresh rewrote proposal.json");
+    run("proposal.refresh");
+    until(this::changedGatePending);
+    assertTrue(ui(() -> view.proposals().proposal().decidedFiles().isEmpty()));
+    assertTrue(Proposal.open(preferences.checkpointsDirectory(), site).decidedFiles().isEmpty());
+  }
+
+  @Test
+  void closeWaitsForTheRefreshWriteOnceAdmitted() throws Exception {
+    close();
+    var state = seedKeptDecision();
+    String recorded = Files.readString(state);
+    openWindow();
+    var entered = new CountDownLatch(1);
+    var releaseRead = new CountDownLatch(1);
+    var releaseWrite = new CompletableFuture<Void>();
+    try {
+      gateChangedKeptFileRefresh(entered, releaseRead);
+      // Once the read posts its result, keep the worker occupied until the EDT admits the write.
+      SwingUtilities.invokeAndWait(() -> view.proposals().holdWorkerForTest(releaseWrite));
+      releaseRead.countDown();
+      until(() -> ui(() -> view.editorPanel().writes().pending()));
+      assertEquals(recorded, Files.readString(state));
+      assertKeptGate();
+      assertFalse(requestCloseSite());
+    } finally {
+      releaseRead.countDown();
+      releaseWrite.complete(null);
+    }
+    until(this::changedGatePending);
+    until(() -> ui(() -> !view.editorPanel().writes().pending()));
+    assertTrue(requestCloseSite());
+    openWindow();
+    assertTrue(ui(() -> view.proposals().proposal().decidedFiles().isEmpty()));
+  }
+
+  private boolean requestCloseSite() throws Exception {
+    var closed = new CompletableFuture<Boolean>();
+    SwingUtilities.invokeAndWait(() -> requestCloseSite(closed));
+    return closed.get(5, TimeUnit.SECONDS);
+  }
+
+  private void requestCloseSite(CompletableFuture<Boolean> closed) {
+    view.requestClose(
+        () -> {
+          view.dispose();
+          closed.complete(true);
+        },
+        () -> closed.complete(false));
+  }
+
+  private void gateChangedKeptFileRefresh(CountDownLatch entered, CountDownLatch release)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      view.stopWatchingSiteForTest();
+      view.proposals()
+          .cellsForTest(() -> {
+            entered.countDown();
+            if (!release.await(10, TimeUnit.SECONDS))
+              throw new IOException("Refresh stayed gated.");
+            return BEFORE_CELLS;
+          });
+    });
+    write("gate.ae", "# Changed after Keep\n");
+    run("proposal.refresh");
+    assertTrue(entered.await(5, TimeUnit.SECONDS));
+  }
+
+  private boolean changedGatePending() throws Exception {
+    return ui(() ->
+        view.proposals().pane().proposalFiles.pending().stream()
+            .anyMatch(file ->
+                file.path().equals("gate.ae") && "# Changed after Keep\n".equals(file.after())));
+  }
+
+  private Path seedKeptDecision() throws IOException {
+    var proposal = Proposal.open(preferences.checkpointsDirectory(), site);
+    var checkpoint = proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "# Kept\n");
+    write("plots/east.ae", "# Still to review\n");
+    var review = proposal.review(Optional.empty(), "");
+    var gate = review.files().stream().filter(file -> file.path().equals("gate.ae")).toList();
+    proposal.keepReviewedFiles(review, gate, false);
+    return checkpoint.directory().getParent().getParent().resolve("proposal.json");
+  }
+
+  private void assertKeptGate() throws Exception {
+    assertEquals(
+        Map.of("gate.ae", Proposal.FileDecision.KEPT),
+        ui(() -> view.proposals().proposal().decidedFiles()));
   }
 
   private void interruptRestore() throws Exception {

@@ -71,6 +71,7 @@ import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -2310,9 +2311,13 @@ final class EditorPanel extends ToolWindow {
     refreshTab(tab);
   }
 
+  void releaseCheckpointHistory(Proposal proposal, Proposal.Acceptance decision) {
+    fileQueue.releaseHistoryLease(() -> proposal.releaseAcceptance(decision));
+  }
+
   void replayCheckpoint(
-      org.assemblyengine.studio.proposal.Proposal proposal,
-      org.assemblyengine.studio.proposal.Proposal.Acceptance decision,
+      Proposal proposal,
+      Proposal.Acceptance decision,
       boolean redo,
       CheckpointStore.Discard discard,
       Consumer<String> done) {
@@ -2589,7 +2594,7 @@ final class EditorPanel extends ToolWindow {
   /// intervening edits and tell the reviewer when an open overlay is not the file on disk.
   void adoptProposed(
       List<org.assemblyengine.studio.proposal.Review.FileDiff> files, Runnable done) {
-    fileOperations.adoptProposed(files, done);
+    fileOperations.adoptProposed(site.root(), files, done);
   }
 
   void followDisk() {
@@ -3054,7 +3059,6 @@ final class EditorPanel extends ToolWindow {
     OPEN_EDITORS.remove(this);
     search.disposeSearch();
     comparisonSearch.disposeSearch();
-    fileQueue.shutdown();
     openTabs.forEach(tab -> {
       if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
       tab.editor.dispose();
@@ -3063,6 +3067,7 @@ final class EditorPanel extends ToolWindow {
     editing.clearRecovery();
     removedTabs.forEach(tab -> tab.editor.dispose());
     designHistory.close();
+    fileQueue.shutdown();
     removedTabs.clear();
     tabs.removeAll();
   }

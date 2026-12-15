@@ -160,6 +160,127 @@ class ReviewProvenanceTest {
     assertEquals(addresses, onEdt(() -> view.proposals().pane().addresses().changes()));
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void keepStartsAnAddressReadThatBecameAvailableAfterReviewWasShown(boolean availableAtPress)
+      throws Exception {
+    makeSiteWithCheckpointCells();
+    open(null);
+    openFile(DESIGN);
+    var replies = new AddressReplies(engine);
+    SwingUtilities.invokeAndWait(() -> view.proposals().addressesForTest(replies));
+    saveCheckpoint();
+
+    openReviewBeforeAddressesAreReady(replies);
+
+    try (var answer = onEdt(replies::hold)) {
+      SwingUtilities.invokeAndWait(() -> {
+        replies.checking = !availableAtPress;
+        view.run(ProposalController.ACCEPT);
+        replies.checking = false;
+      });
+      undoKeepBeforeTheAddressReply(answer);
+    }
+  }
+
+  @Test
+  void checkpointKeepsItsBoundAddressesWhenTheReplyArrivesAfterEditing() throws Exception {
+    makeSiteWithCheckpointCells();
+    open(null);
+    openFile(DESIGN);
+    var replies = new AddressReplies(engine);
+    SwingUtilities.invokeAndWait(() -> view.proposals().addressesForTest(replies));
+    try (var before = onEdt(replies::hold)) {
+      SwingUtilities.invokeAndWait(() -> view.run(ProposalController.SAVE_CHECKPOINT));
+      awaitState(() -> !view.proposals().busy(), "the checkpoint to save");
+      before.answered().get(20, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> replies.held = null);
+
+      var original = Files.readString(fixture.site().resolve(DESIGN));
+      replaceOpenDesign(movedAreaWithFinding(original));
+      before.deliver();
+      saveAndOpenCheckpointFromEditor();
+      awaitSavedFindingsAndCells();
+      awaitMovedArea();
+    }
+  }
+
+  @Test
+  void keepUsesTheNewCheckWhenReviewStillShowsTheEarlierCheck() throws Exception {
+    makeSiteWithCheckpointCells();
+    open(null);
+    openFile(DESIGN);
+    var replies = new AddressReplies(engine);
+    SwingUtilities.invokeAndWait(() -> view.proposals().addressesForTest(replies));
+    saveCheckpoint();
+    var saved = openReviewBeforeAddressesAreReady(replies);
+
+    try (var answer = onEdt(replies::hold)) {
+      var release = new CompletableFuture<Void>();
+      try {
+        SwingUtilities.invokeAndWait(() -> view.proposals().holdWorkerForTest(release));
+        replaceOpenDesign(saved + cells("extra", 3, "stone"));
+        EngineWaits.await(
+            engine,
+            () ->
+                engine.designCurrent()
+                    && engine.elements().stream().anyMatch(e -> e.name().equals("extra")),
+            "the engine to check the edit");
+        replaceOpenDesign(saved);
+        EngineWaits.await(
+            engine,
+            () ->
+                engine.designCurrent()
+                    && engine.elements().stream().noneMatch(e -> e.name().equals("extra")),
+            "the engine to check the restored text");
+        awaitState(
+            () -> findingsAreStale() && !view.editorPanel().currentDirty(),
+            "the restored text to have a new check while Review waits");
+        SwingUtilities.invokeAndWait(() -> {
+          replies.checking = false;
+          view.run(ProposalController.ACCEPT);
+        });
+      } finally {
+        release.complete(null);
+      }
+      undoKeepBeforeTheAddressReply(answer);
+    }
+  }
+
+  private String openReviewBeforeAddressesAreReady(AddressReplies replies) throws Exception {
+    var original = Files.readString(fixture.site().resolve(DESIGN));
+    SwingUtilities.invokeAndWait(() -> replies.checking = true);
+    var saved = movedAreaWithFinding(original);
+    saveAndOpenCheckpoint(saved);
+    awaitSavedFindingsAndCells();
+    assertTrue(onEdt(() -> view.proposals().addressChangesForTest().isEmpty()));
+    return saved;
+  }
+
+  private static String movedAreaWithFinding(String original) {
+    return moveArea(original).replace("max = [10, -56, 10]", "max = [11, -56, 10]")
+        + cells("platform", 2, "stone");
+  }
+
+  private void undoKeepBeforeTheAddressReply(AddressReplies.Held answer) throws Exception {
+    awaitState(() -> !view.proposals().isOpen() && !view.proposals().busy(), "Keep to finish");
+    answer.answered().get(20, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> view.run(ProposalController.UNDO_ACCEPT));
+    awaitState(() -> view.proposals().proposal().reopened(), "Undo to reopen Review");
+    assertTrue(onEdt(() -> view.proposals().addressChangesForTest().isEmpty()));
+    answer.deliver();
+    awaitMovedArea();
+  }
+
+  private void awaitMovedArea() throws Exception {
+    awaitState(
+        () ->
+            view.proposals().addressChangesForTest().stream()
+                .anyMatch(change -> change.sentence().contains("Area 1 moved 1 block east")),
+        "the Area 1 address change",
+        20);
+  }
+
   @Test
   void anUnsavedDependencyRetiresAnAddressAnswerEvenAfterItsTextIsRestored() throws Exception {
     makeSiteWithCheckpointCells();
@@ -170,7 +291,7 @@ class ReviewProvenanceTest {
     long number = onEdt(() -> view.proposals().proposal().nextNumber());
     SwingUtilities.invokeAndWait(() -> {
       view.proposals().addressesForTest(replies);
-      replies.checkingBefore = true;
+      replies.checking = true;
       view.run(ProposalController.SAVE_CHECKPOINT);
     });
     awaitState(() -> !view.proposals().busy(), "saving while the original files bind");
@@ -178,7 +299,7 @@ class ReviewProvenanceTest {
       assertFalse(
           view.proposals().addressesCapturedForTest(number),
           "The original design has not finished binding");
-      replies.checkingBefore = false;
+      replies.checking = false;
       view.proposals().languageChanged();
     });
     awaitState(() -> view.proposals().addressesCapturedForTest(number), "the original addresses");
@@ -289,6 +410,10 @@ class ReviewProvenanceTest {
 
   private void saveAndOpenCheckpoint(String saved) throws Exception {
     replaceOpenDesign(saved);
+    saveAndOpenCheckpointFromEditor();
+  }
+
+  private void saveAndOpenCheckpointFromEditor() throws Exception {
     SwingUtilities.invokeAndWait(() -> view.run("file.save"));
     awaitState(() -> !view.editorPanel().currentDirty(), "the changed design to save");
     EngineWaits.await(
@@ -494,7 +619,7 @@ class ReviewProvenanceTest {
     }
 
     private final ReviewAddresses.Source live;
-    private boolean checkingBefore;
+    private boolean checking;
     private Held held;
 
     AddressReplies(LanguageServer engine) {
@@ -513,17 +638,17 @@ class ReviewProvenanceTest {
 
     @Override
     public Optional<String> snapshot() {
-      return checkingBefore ? Optional.empty() : live.snapshot();
+      return checking ? Optional.empty() : live.snapshot();
     }
 
     @Override
     public boolean ready() {
-      return !checkingBefore && live.ready();
+      return !checking && live.ready();
     }
 
     @Override
     public boolean checking() {
-      return checkingBefore || live.checking();
+      return checking || live.checking();
     }
 
     @Override

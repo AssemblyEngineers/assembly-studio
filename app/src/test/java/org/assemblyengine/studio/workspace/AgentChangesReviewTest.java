@@ -30,8 +30,10 @@ import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -576,6 +578,63 @@ class AgentChangesReviewTest {
     run("review.return-to-chat");
     assertFalse(ui(editor::comparing));
     assertTrue(ui(() -> view.proposals().isOpen()));
+  }
+
+  @Test
+  void aLaterTurnLeavesTheRestoredTabOpenWhileReviewRetainsTheUndoneDeletion() throws Exception {
+    var deleted = Path.of("fence.ae");
+    var fence = "# Fence design\n";
+    write(deleted.toString(), fence);
+    var controller = view.proposals();
+    var editor = view.editorPanel();
+    SwingUtilities.invokeAndWait(() -> {
+      view.stopWatchingSiteForTest();
+      editor.open(deleted);
+    });
+    until(() -> deleted.equals(editor.currentFile()));
+
+    var first = ui(controller::prepareAgentTurn).get(20, TimeUnit.SECONDS);
+    Files.delete(site.resolve(deleted));
+    write("gate.ae", MOVED);
+    ui(() -> controller.finishAgentTurn(first)).get(20, TimeUnit.SECONDS);
+    until(() -> !controller.agentOwnsDisk());
+    assertFalse(ui(() -> editor.selectPath(deleted)));
+
+    SwingUtilities.invokeAndWait(() -> controller.pane().selectFile(deleted.toString()));
+    assertNull(ui(() -> view.unavailableReason("proposal.reject-file")));
+    run("proposal.reject-file");
+    until(() ->
+        !controller.busy()
+            && controller.proposal().decidedFiles().get(deleted.toString()) == FileDecision.UNDONE);
+    assertEquals(fence, read(deleted.toString()));
+    SwingUtilities.invokeAndWait(() -> editor.open(deleted));
+    until(() -> deleted.equals(editor.currentFile()));
+    var restored = ui(editor::current);
+    var adoptionRead = new AtomicBoolean();
+    SwingUtilities.invokeAndWait(() ->
+        editor.reloadDeliveryForTest(publish -> {
+          adoptionRead.set(true);
+          SwingUtilities.invokeLater(publish);
+        }));
+
+    var second = ui(controller::prepareAgentTurn).get(20, TimeUnit.SECONDS);
+    assertEquals(first.checkpoint(), second.checkpoint());
+    write("gate.ae", MOVED + "# Another agent edit\n");
+    ui(() -> controller.finishAgentTurn(second, () -> false)).get(20, TimeUnit.SECONDS);
+    until(() -> !controller.agentOwnsDisk());
+    assertTrue(
+        ui(() ->
+            controller.review().files().stream()
+                .anyMatch(file ->
+                    file.path().equals(deleted.toString())
+                        && file.kind() == FileChange.Kind.DELETED)));
+    assertEquals(
+        FileDecision.UNDONE,
+        ui(() -> controller.proposal().decidedFiles().get(deleted.toString())));
+    assertTrue(ui(() -> editor.hasOpenTab(restored)), "the restored editor must survive");
+    assertFalse(adoptionRead.get(), "Review's historical row must not schedule an editor read");
+    assertEquals(fence, ui(restored.buffer::text));
+    assertEquals(fence, read(deleted.toString()));
   }
 
   @Test

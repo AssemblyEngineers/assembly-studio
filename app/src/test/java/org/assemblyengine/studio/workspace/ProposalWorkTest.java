@@ -8,10 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.Test;
 
 class ProposalWorkTest {
@@ -106,6 +109,30 @@ class ProposalWorkTest {
       active.run();
       next(events).run();
       assertEquals(List.of("decision"), reads);
+    }
+  }
+
+  @Test
+  void aRefreshSupersededWhileWaitingForAdmissionNeverWrites() throws Exception {
+    BlockingQueue<Runnable> events = new LinkedBlockingQueue<>();
+    var admission = new AtomicReference<Consumer<SessionOperations.Token>>();
+    var attempts = new ArrayList<String>();
+    try (var work = new ProposalWork(events::add)) {
+      work.refresh(
+          () -> "old",
+          value ->
+              Optional.of(() -> {
+                attempts.add("write " + value);
+                return value;
+              }),
+          admission::set,
+          (value, failure) -> attempts.add("publish " + value));
+      next(events).run();
+      work.refresh(() -> "current", (value, failure) -> attempts.add("publish " + value));
+      admission.get().accept(null);
+      next(events).run();
+
+      assertEquals(List.of("publish current"), attempts);
     }
   }
 

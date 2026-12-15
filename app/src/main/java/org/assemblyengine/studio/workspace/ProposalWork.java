@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
+import java.util.Optional;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -8,10 +9,11 @@ import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /// Serializes disk work for one proposal. The publishing executor owns admission and delivery. A
-/// refresh is observational. A newer refresh, a decision, or closing Review can retire its answer
-/// without interrupting the disk work that is already in progress.
+/// refresh can propose a write, but only its current revision can reserve it. An admitted write
+/// goes to completion even if its answer is retired.
 final class ProposalWork implements AutoCloseable {
   @FunctionalInterface
   interface Operation<T> {
@@ -23,11 +25,17 @@ final class ProposalWork implements AutoCloseable {
     void acquire(Consumer<SessionOperations.Token> admitted);
   }
 
+  private record Refresh<T>(
+      Operation<T> read,
+      Function<T, Optional<Operation<T>>> write,
+      Reservation reservation,
+      BiConsumer<T, Throwable> completed) {}
+
   private final ExecutorService worker;
   private final Executor publish;
 
   private Future<?> preparation;
-  private boolean reading;
+  private boolean refreshing;
   private Runnable pendingRefresh;
   private long revision;
   private boolean busy;
@@ -55,26 +63,63 @@ final class ProposalWork implements AutoCloseable {
   /// The event thread keeps just the latest request behind an active read. A decision can discard
   /// that request before it reaches the worker, even if the active read has already returned.
   <T> void refresh(Operation<T> read, BiConsumer<T, Throwable> completed) {
+    refresh(read, ignored -> Optional.empty(), null, completed);
+  }
+
+  <T> void refresh(
+      Operation<T> read,
+      Function<T, Optional<Operation<T>>> write,
+      Reservation reservation,
+      BiConsumer<T, Throwable> completed) {
     if (closed) return;
     long current = ++revision;
+    var refresh = new Refresh<>(read, write, reservation, completed);
     pendingRefresh =
         () ->
             submit(
-                read,
+                refresh.read(),
                 null,
-                (result, problem) -> {
-                  reading = false;
-                  if (revision == current) completed.accept(result, problem);
-                  else readNext();
-                });
-    readNext();
+                (result, problem) -> refreshRead(current, refresh, result, problem));
+    refreshNext();
   }
 
-  private void readNext() {
-    if (reading || pendingRefresh == null) return;
+  private <T> void refreshRead(long current, Refresh<T> refresh, T result, Throwable problem) {
+    if (revision == current && problem == null) {
+      var write = refresh.write().apply(result);
+      if (write.isPresent()) {
+        refresh
+            .reservation()
+            .acquire(token -> admitRefreshWrite(current, refresh, write.orElseThrow(), token));
+        return;
+      }
+    }
+    finishRefresh(current, refresh, result, problem);
+  }
+
+  private <T> void admitRefreshWrite(
+      long current, Refresh<T> refresh, Operation<T> write, SessionOperations.Token token) {
+    if (closed || revision != current) {
+      release(token);
+      if (!closed) finishRefresh(current, refresh, null, null);
+      return;
+    }
+    submit(write, token, (result, problem) -> finishRefresh(current, refresh, result, problem));
+  }
+
+  private <T> void finishRefresh(long current, Refresh<T> refresh, T result, Throwable problem) {
+    refreshing = false;
+    try {
+      if (revision == current) refresh.completed().accept(result, problem);
+    } finally {
+      refreshNext();
+    }
+  }
+
+  private void refreshNext() {
+    if (busy || refreshing || pendingRefresh == null) return;
     var next = pendingRefresh;
     pendingRefresh = null;
-    reading = true;
+    refreshing = true;
     next.run();
   }
 
@@ -97,14 +142,12 @@ final class ProposalWork implements AutoCloseable {
             if (failure == null) {
               reservation.acquire(token -> runStep(write, token, completed));
             } else {
-              busy = false;
-              completed.accept(null, failure);
+              finishStep(completed, null, failure);
             }
           };
       preparation = worker.submit(() -> run(prepare, null, prepared));
     } catch (RejectedExecutionException refused) {
-      busy = false;
-      completed.accept(null, refused);
+      finishStep(completed, null, refused);
     }
   }
 
@@ -144,14 +187,17 @@ final class ProposalWork implements AutoCloseable {
       release(write);
       return;
     }
-    submit(
-        operation,
-        write,
-        (result, problem) -> {
-          // A successful step may start the next step while it publishes its result.
-          busy = false;
-          completed.accept(result, problem);
-        });
+    submit(operation, write, (result, problem) -> finishStep(completed, result, problem));
+  }
+
+  private <T> void finishStep(BiConsumer<T, Throwable> completed, T result, Throwable problem) {
+    // A successful step may start the next step while it publishes its result.
+    busy = false;
+    try {
+      completed.accept(result, problem);
+    } finally {
+      refreshNext();
+    }
   }
 
   private <T> void submit(
@@ -194,8 +240,8 @@ final class ProposalWork implements AutoCloseable {
     write.published();
   }
 
-  void holdForTest(Runnable release) {
-    worker.execute(release);
+  void enqueueForTest(Runnable task) {
+    worker.execute(task);
   }
 
   @Override

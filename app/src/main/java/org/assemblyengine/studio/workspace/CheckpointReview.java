@@ -17,7 +17,9 @@ import org.assemblyengine.studio.checkpoint.RestoreConflict;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.DecisionInvalidations;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.Proposal.FileDecision;
 import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.DesignChanges;
 import org.assemblyengine.studio.serve.DesignCellsFile;
@@ -37,10 +39,15 @@ final class CheckpointReview {
   record Opened(Proposal proposal, String reason, DemoSite.Listing files) {}
 
   record FinishedTurn(
-      Review review, DemoSite.Listing files, String message, Optional<ReviewCompile> compile) {}
+      Review review,
+      List<Review.FileDiff> liveChanges,
+      DemoSite.Listing files,
+      String message,
+      Optional<ReviewCompile> compile) {}
 
   /// Only cells read from the live engine carry its compile. A reopened review uses saved cells.
-  record Read(Review review, Optional<ReviewCompile> compile) {}
+  record Read(
+      Review review, Optional<ReviewCompile> compile, DecisionInvalidations invalidations) {}
 
   record Restored(
       AppliedRestore applied,
@@ -148,25 +155,38 @@ final class CheckpointReview {
       // before the live engine check can describe what the agent actually saved.
       var today = cellsFile();
       var made =
-          review(
+          compare(
               proposal,
               today,
               today.file().isPresent()
                   ? "These cells may not include the agent’s changes."
                   : today.note());
+      proposal.applyInvalidations(made.invalidations());
+      // Review retains rows for undone changes. Only the other rows describe the current files.
+      var decisions = proposal.decidedFiles();
+      var liveChanges =
+          made.review().files().stream()
+              .filter(file -> decisions.get(file.path()) != FileDecision.UNDONE)
+              .toList();
       return new FinishedTurn(
-          made, site.discoverDesignFiles(), "Proposal ready for review.", today.compile());
+          made.review(),
+          liveChanges,
+          site.discoverDesignFiles(),
+          "Proposal ready for review.",
+          today.compile());
     }
     if (turn.created()) {
       proposal.discardUnchanged();
       return new FinishedTurn(
           null,
+          List.of(),
           DemoSite.Listing.none(),
           "No design file changes from this turn.",
           Optional.empty());
     }
     return new FinishedTurn(
         null,
+        List.of(),
         DemoSite.Listing.none(),
         "No new design file changes. The existing proposal stays open.",
         Optional.empty());
@@ -174,8 +194,7 @@ final class CheckpointReview {
 
   Read read(Proposal proposal) throws IOException, InterruptedException {
     var today = cellsFile();
-    var compile = proposal.reopened() ? Optional.<ReviewCompile>empty() : today.compile();
-    return new Read(review(proposal, today, today.note()), compile);
+    return compare(proposal, today, today.note());
   }
 
   Proposal.Acceptance accept(Proposal proposal, Review reviewed)
@@ -265,11 +284,17 @@ final class CheckpointReview {
   }
 
   /// The review of the files and cells as they are now, with why any cells are missing.
-  private Review review(Proposal proposal, Today today, String note) throws IOException {
-    var kept = proposal.review(today.file(), note);
+  private Read compare(Proposal proposal, Today today, String note) throws IOException {
+    var compared = proposal.compare(today.file(), note);
+    var kept = compared.review();
     var made =
         kept.withUnread(
             Optional.ofNullable(unreadCheckpoints.get(kept.checkpoint())), today.unread());
+    var compile = proposal.reopened() ? Optional.<ReviewCompile>empty() : today.compile();
+    return new Read(withCheckpointCells(made), compile, compared.invalidations());
+  }
+
+  private Review withCheckpointCells(Review made) {
     // A checkpoint that kept no cells is read again from its own files once the inputs allow it,
     // so the review can still measure the change.
     var now = checkpointCells.cells(made, lsp.context(), cellsRead);

@@ -97,7 +97,11 @@ final class ReviewAddresses {
   private record Fact(String path, WorkspaceClient.Members members) {}
 
   /// The answers of one round of requests, and whether every element asked about answered.
-  private record Answers(Map<String, Fact> facts, boolean complete) {}
+  private record Answers(Map<String, Fact> facts, boolean complete) {
+    boolean readable() {
+      return complete || !facts.isEmpty();
+    }
+  }
 
   private static final Answers UNREAD = new Answers(Map.of(), false);
   private static final int CAPTURE_MILLIS = 4000;
@@ -143,7 +147,7 @@ final class ReviewAddresses {
   /// checkpoint's turn will make.
   void capture(long checkpoint) {
     if (!available) return;
-    ask(null)
+    ask(source, null, source.snapshot())
         .thenAccept(answers -> SwingUtilities.invokeLater(() -> remember(checkpoint, answers)));
   }
 
@@ -153,11 +157,11 @@ final class ReviewAddresses {
 
   boolean canCompare(long checkpoint) {
     var saved = before.get(checkpoint);
-    return saved != null && (saved.complete() || !saved.facts().isEmpty());
+    return saved != null && saved.readable();
   }
 
-  /// Capture the original members once the engine has bound the saved files. A new checkpoint or a
-  /// changed document retires a pending request. Neither can supply the earlier result.
+  /// Capture the original members once the engine has bound the saved files. An edit retires the
+  /// opportunity to ask again. Replies from the original binding still belong to this checkpoint.
   CompletableFuture<Void> captureWhenCurrent(long checkpoint, BooleanSupplier stillSaved) {
     if (!available) return CompletableFuture.completedFuture(null);
     if (pending != null) finish(UNREAD);
@@ -180,14 +184,15 @@ final class ReviewAddresses {
     }
     var requested = pending;
     readingBefore = source.snapshot();
-    ask(null)
+    ask(source, null, readingBefore)
         .thenAccept(answers ->
             SwingUtilities.invokeLater(() -> {
               if (pending != requested) return;
               var snapshot = readingBefore;
               readingBefore = null;
-              if (!requested.stillSaved().getAsBoolean()) finish(UNREAD);
-              else if (!source.ready() || !source.snapshot().equals(snapshot)) languageChanged();
+              if (!answers.readable()
+                  && requested.stillSaved().getAsBoolean()
+                  && (!source.ready() || !source.snapshot().equals(snapshot))) languageChanged();
               else finish(answers);
             }));
   }
@@ -220,14 +225,15 @@ final class ReviewAddresses {
 
   /// The changes of this review by address, or none when the earlier members are not known or the
   /// engine cannot say what the files hold now.
-  CompletableFuture<List<AddressChanges.Change>> changes(long checkpoint, Review review) {
-    return changes(source, checkpoint, review);
+  CompletableFuture<List<AddressChanges.Change>> changes(Review review, Optional<String> snapshot) {
+    return changes(source, review, snapshot);
   }
 
   /// Checks the agent's saved text separately, so an open builder edit never appears as After.
   CompletableFuture<List<AddressChanges.Change>> savedChanges(
       Review review, LanguageContext expectedContext) {
-    if (savedSourceForTest != null) return changes(savedSourceForTest, review.checkpoint(), review);
+    if (savedSourceForTest != null)
+      return changes(savedSourceForTest, review, savedSourceForTest.snapshot());
     var engine = openSavedEngine.apply(expectedContext);
     if (engine == null)
       return CompletableFuture.failedFuture(new IllegalStateException("Engine unavailable"));
@@ -247,7 +253,7 @@ final class ReviewAddresses {
           // `before` belongs to the event thread, unlike the engine's change listener.
           SwingUtilities.invokeLater(() -> {
             if (result.isDone()) return;
-            changes(source, review.checkpoint(), review)
+            changes(source, review, snapshot)
                 .whenComplete((found, failure) -> {
                   if (failure != null) result.completeExceptionally(failure);
                   else if (!source.snapshot().equals(snapshot) || !source.ready())
@@ -260,8 +266,8 @@ final class ReviewAddresses {
   }
 
   private CompletableFuture<List<AddressChanges.Change>> changes(
-      Source source, long checkpoint, Review review) {
-    var earlier = before.get(checkpoint);
+      Source source, Review review, Optional<String> snapshot) {
+    var earlier = before.get(review.checkpoint());
     if (!available || earlier == null) return CompletableFuture.completedFuture(List.of());
     var paths = new HashSet<String>();
     for (var file : review.files())
@@ -269,7 +275,7 @@ final class ReviewAddresses {
     if (paths.isEmpty()) return CompletableFuture.completedFuture(List.of());
     var names = new HashSet<String>();
     for (var element : source.elements()) names.add(element.name());
-    return ask(source, paths)
+    return ask(source, paths, snapshot)
         .thenApply(now -> {
           var was = new LinkedHashMap<String, WorkspaceClient.Members>();
           var is = new LinkedHashMap<String, WorkspaceClient.Members>();
@@ -289,17 +295,15 @@ final class ReviewAddresses {
         });
   }
 
-  private CompletableFuture<Answers> ask(Set<String> paths) {
-    return ask(source, paths);
-  }
-
-  private static CompletableFuture<Answers> ask(Source source, Set<String> paths) {
+  private static CompletableFuture<Answers> ask(
+      Source source, Set<String> paths, Optional<String> snapshot) {
     var none = CompletableFuture.completedFuture(new Answers(Map.of(), false));
-    var snapshot = source.snapshot();
     if (snapshot.isEmpty()) return none;
+    var elements = source.elements();
+    if (!snapshot.equals(source.snapshot())) return none;
     var asked = new LinkedHashMap<String, CompletableFuture<Fact>>();
     boolean omitted = false;
-    for (var element : source.elements()) {
+    for (var element : elements) {
       if (paths != null && !paths.contains(element.path())) continue;
       if (asked.size() >= MOST_ELEMENTS) {
         omitted = true;

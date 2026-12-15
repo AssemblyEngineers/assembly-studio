@@ -66,7 +66,7 @@ final class ProposalHistory {
   void remember(Proposal owner, Proposal.Acceptance decision, List<Path> designFiles) {
     var files = filesChangedBy(decision, designFiles);
     if (files.isEmpty()) {
-      owner.releaseAcceptance(decision);
+      editor.releaseCheckpointHistory(owner, decision);
       return;
     }
     if (!decision.solve()
@@ -88,7 +88,7 @@ final class ProposalHistory {
         .keepReopenedAcceptance()
         .ifPresent(decision -> {
           var files = filesChangedBy(decision, List.of());
-          if (files.isEmpty()) owner.releaseAcceptance(decision);
+          if (files.isEmpty()) editor.releaseCheckpointHistory(owner, decision);
           else reopened = new RetainedAcceptance(owner, decision, files).remember(true);
         });
   }
@@ -142,7 +142,7 @@ final class ProposalHistory {
     }
 
     private void release() {
-      owner.releaseAcceptance(decision);
+      editor.releaseCheckpointHistory(owner, decision);
       forget(step);
     }
   }

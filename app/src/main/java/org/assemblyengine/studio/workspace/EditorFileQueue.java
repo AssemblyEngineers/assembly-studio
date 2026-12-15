@@ -55,6 +55,12 @@ final class EditorFileQueue {
     enqueue(operations.beginWrite(writes), task);
   }
 
+  /// A history lease protects queued replays. Release it in their queue without taking a site
+  /// reservation, since releasing the lease changes no files and has no result to publish.
+  void releaseHistoryLease(Runnable release) {
+    worker.execute(release);
+  }
+
   private void enqueue(SessionOperations.Token token, Consumer<Delivery> task) {
     try {
       worker.execute(() -> run(token, task));

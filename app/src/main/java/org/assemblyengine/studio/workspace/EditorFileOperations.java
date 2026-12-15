@@ -2,11 +2,14 @@ package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -282,45 +285,83 @@ final class EditorFileOperations {
     return "Reloaded " + file + ".";
   }
 
-  /// Check the proposed bytes in the language service while keeping any intervening user edits.
-  void adoptProposed(List<Review.FileDiff> files, Runnable done) {
+  private record ProposedDeletion(Path path, OpenDocument target, EditorBuffer.Snapshot clean) {
+    boolean absent() {
+      return Files.notExists(path, LinkOption.NOFOLLOW_LINKS);
+    }
+  }
+
+  private record ProposalReads(List<FormatRead> changed, List<ProposedDeletion> absent) {}
+
+  /// Check the live proposed files in the language service while keeping intervening user edits.
+  void adoptProposed(Path root, List<Review.FileDiff> files, Runnable done) {
     var byPath = new HashMap<Path, Review.FileDiff>();
     for (var file : files) byPath.put(Path.of(file.path()), file);
     var changed = new LinkedHashMap<FormatTab, StudioDocument>();
+    var deleted = new ArrayList<ProposedDeletion>();
     for (var tab : List.copyOf(editor.openTabs())) {
-      var file = byPath.get(tab.editor.file());
+      var path = tab.editor.file();
+      var file = byPath.get(path);
       if (file == null) continue;
       if (tab.buffer.dirty()) {
         acknowledgeProposal(tab, file);
       } else if (file.kind() == FileChange.Kind.DELETED) {
-        editor.removeTab(tab);
+        deleted.add(
+            new ProposedDeletion(
+                root.resolve(path), OpenDocument.capture(tab), tab.buffer.snapshot()));
       } else if (file.text() && !Objects.equals(tab.buffer.savedText(), file.after())) {
         changed.put(formatTab(tab), tab.buffer.document());
       }
     }
-    if (changed.isEmpty()) {
+    if (changed.isEmpty() && deleted.isEmpty()) {
       done.run();
       return;
     }
     queue.submit(
-        () ->
-            changed.entrySet().stream()
-                .map(entry -> formatRead(entry.getKey(), entry.getValue()))
-                .toList(),
+        () -> {
+          var reads =
+              changed.entrySet().stream()
+                  .map(entry -> formatRead(entry.getKey(), entry.getValue()))
+                  .toList();
+          return new ProposalReads(
+              reads, deleted.stream().filter(ProposedDeletion::absent).toList());
+        },
+        reloadDelivery,
         staged -> {
           if (editor.formatDisposed()) return;
-          for (var read : staged) {
-            var snapshot = read.original();
-            var tab = snapshot.tab();
-            var document = changed.get(snapshot);
-            if (!stillOpen(tab, document) || read.error() != null) continue;
-            var reviewed = byPath.get(tab.editor.file());
-            // A later save is a separate observation, never part of the reviewed agent turn.
-            if (read.staged().text().equals(reviewed.after())) formatAdopt(read);
-            else if (!document.holds(read.staged())) showDiskChange(tab, read.staged().text());
-          }
+          staged.absent().forEach(this::closeAbsentTab);
+          publishProposedText(staged.changed(), changed, byPath);
           done.run();
         });
+  }
+
+  private void publishProposedText(
+      List<FormatRead> reads,
+      Map<FormatTab, StudioDocument> changed,
+      Map<Path, Review.FileDiff> byPath) {
+    for (var read : reads) {
+      var snapshot = read.original();
+      var tab = snapshot.tab();
+      var document = changed.get(snapshot);
+      if (!stillOpen(tab, document) || read.error() != null) continue;
+      var reviewed = byPath.get(tab.editor.file());
+      // A later save is a separate observation, never part of the reviewed agent turn.
+      if (read.staged().text().equals(reviewed.after())) formatAdopt(read);
+      else if (!document.holds(read.staged())) showDiskChange(tab, read.staged().text());
+    }
+  }
+
+  private void closeAbsentTab(ProposedDeletion deletion) {
+    var target = deletion.target();
+    var tab = target.tab();
+    var clean = deletion.clean();
+    // Absence was observed on the worker. It applies only to the same clean editor revision.
+    if (!editor.formatDisposed()
+        && !editor.disposalDeferred()
+        && stillOpen(tab, target.document())
+        && tab.buffer.stillClean(clean.revision(), clean.text(), clean.savedText())) {
+      editor.removeTab(tab);
+    }
   }
 
   private void acknowledgeProposal(Tab tab, Review.FileDiff file) {

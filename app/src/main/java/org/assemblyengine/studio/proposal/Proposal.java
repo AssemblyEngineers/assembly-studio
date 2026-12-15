@@ -9,12 +9,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
@@ -44,8 +47,8 @@ import org.assemblyengine.studio.serve.DesignCellsFile;
 ///
 /// This class touches the site's checkpointed files only through [CheckpointStore#restore], and the
 /// annotations file only through [Annotations]. It never runs an `ae` command and never touches a
-/// world. Calls block on disk: make them off the event dispatch thread. Methods are serialized, so
-/// two calls never interleave.
+/// world. Disk operations are serialized on this instance and belong off the event dispatch thread.
+/// Presentation queries read an immutable snapshot published by those operations.
 public final class Proposal {
   /// What a reviewer wrote about one place.
   ///
@@ -78,7 +81,8 @@ public final class Proposal {
   private final Path site;
   private final CheckpointStore store;
   private final Path state;
-  private boolean staleReview;
+  private final AtomicBoolean staleReview = new AtomicBoolean();
+  private volatile ProposalView view;
   private boolean open;
   private boolean undoable;
   private Prior prior = Prior.NONE;
@@ -133,6 +137,7 @@ public final class Proposal {
     var store = CheckpointStore.open(root, site, writes);
     var proposal = new Proposal(store.site(), store);
     proposal.load();
+    proposal.publishView();
     return proposal;
   }
 
@@ -155,7 +160,7 @@ public final class Proposal {
     acceptedSolve = List.of();
     manualCheckpoint = true;
     undoable = false;
-    write();
+    saveState();
   }
 
   public synchronized void checkpointAcceptedSolve(SolverOffer offer) throws IOException {
@@ -174,11 +179,11 @@ public final class Proposal {
     acceptedSolve = List.copyOf(paths);
     manualCheckpoint = true;
     undoable = true;
-    write();
+    saveState();
   }
 
-  public synchronized boolean canUndoSolve() {
-    return canUndoAccept() && !acceptedSolve.isEmpty();
+  public boolean canUndoSolve() {
+    return view.lastAcceptedSolve().isPresent();
   }
 
   public record AcceptedSolve(Path file, boolean replaced, Instant time) {
@@ -189,36 +194,44 @@ public final class Proposal {
   }
 
   /// Receipt for the decision that can still be undone, including after reopening the site.
-  public synchronized Optional<AcceptedSolve> lastAcceptedSolve() {
-    if (!canUndoSolve()) return Optional.empty();
+  public Optional<AcceptedSolve> lastAcceptedSolve() {
+    return view.lastAcceptedSolve();
+  }
+
+  private Optional<AcceptedSolve> acceptedSolveReceipt() {
+    if (!undoable || acceptedSolve.isEmpty()) return Optional.empty();
     String file = acceptedSolve.getFirst();
-    return Optional.of(
-        new AcceptedSolve(
-            Path.of(file),
-            store.previous().orElseThrow().contains(file),
-            store.current().orElseThrow().created()));
+    return store
+        .previous()
+        .flatMap(before ->
+            store
+                .current()
+                .map(after ->
+                    new AcceptedSolve(Path.of(file), before.contains(file), after.created())));
   }
 
   public synchronized void undoSolve() throws IOException {
     if (!canUndoSolve()) throw new IOException("There is no accepted solve to undo.");
-    new SolverAcceptance(site)
-        .withRecoveredLock(
-            this::checkpointRolledBack, () -> store.restorePreviousSolve(acceptedSolve));
-    acceptedSolve = List.of();
-    undoable = false;
-    write();
+    try {
+      new SolverAcceptance(site)
+          .withRecoveredLock(
+              this::checkpointRolledBack, () -> store.restorePreviousSolve(acceptedSolve));
+      acceptedSolve = List.of();
+      undoable = false;
+      writeState(decisions);
+    } finally {
+      publishView();
+    }
   }
 
-  public synchronized void setCheckpointStores(List<String> directories) {
+  public void setCheckpointStores(List<String> directories) {
     store.setStorePaths(directories);
   }
 
   /// Whether opening the site closed the earlier review because its files were not the ones the
   /// review was recorded on. It says so once: asking again says no.
-  public synchronized boolean closedStaleReview() {
-    boolean closed = staleReview;
-    staleReview = false;
-    return closed;
+  public boolean closedStaleReview() {
+    return staleReview.getAndSet(false);
   }
 
   private void load() throws IOException {
@@ -228,16 +241,16 @@ public final class Proposal {
       return;
     }
     if (store.staleRestore() && !store.staleHistory() && !store.reopenedWithSavedRecovery()) {
-      staleReview = true;
+      staleReview.set(true);
       if (store.isTentative()) store.discardTentative();
-      if (Files.isRegularFile(state)) write();
+      if (Files.isRegularFile(state)) writeState(decisions);
       return;
     }
     if (!store.reopenedWithSavedRecovery()
         && store.recovered().isPresent()
         && !store.recoveredHistory()) {
       store.keepTentative();
-      if (Files.isRegularFile(state)) write();
+      if (Files.isRegularFile(state)) writeState(decisions);
       return;
     }
     loadReviewState();
@@ -293,7 +306,7 @@ public final class Proposal {
 
   /// The completed paths and saved copy from a restore that stopped at a conflicting file.
   public Optional<RestoreConflict> interruptedRestore() {
-    return store.interruptedRestore();
+    return view.interruptedRestore();
   }
 
   /// The copies Studio saved before putting files back, newest first, which can be recovered.
@@ -312,26 +325,30 @@ public final class Proposal {
   /// @throws IllegalStateException while a proposal is open, whose review covers the same files
   public synchronized long recover(CheckpointStore.Recovery seen) throws IOException {
     if (open) throw new IllegalStateException("Decide the open review before recovering.");
-    return store.recover(seen);
+    try {
+      return store.recover(seen);
+    } finally {
+      publishView();
+    }
   }
 
   /// Whether a proposal is open: started, and not accepted or rejected since.
-  public synchronized boolean isOpen() {
-    return open;
+  public boolean isOpen() {
+    return view.isOpen();
   }
 
   /// Whether [#undoAccept] has an accept to undo.
-  public synchronized boolean canUndoAccept() {
-    return undoable;
+  public boolean canUndoAccept() {
+    return view.canUndoAccept();
   }
 
   /// The checkpoint the open proposal is measured against, or empty when none is open.
-  public synchronized Optional<Checkpoint> checkpoint() {
-    return open ? store.current() : Optional.empty();
+  public Optional<Checkpoint> checkpoint() {
+    return view.checkpoint();
   }
 
-  public synchronized Optional<NamedSource> namedSource() {
-    return open && !agentProposal() ? Optional.ofNullable(namedSource) : Optional.empty();
+  public Optional<NamedSource> namedSource() {
+    return view.namedSource();
   }
 
   /// Sets where the comments of a send back go. The default goes nowhere.
@@ -339,25 +356,29 @@ public final class Proposal {
     handoff = Objects.requireNonNull(next);
   }
 
-  public synchronized boolean agentProposal() {
+  public boolean agentProposal() {
+    return view.agentProposal();
+  }
+
+  private boolean isTentativeAgentReview() {
     return open && store.isTentative() && namedSource == null;
   }
 
   /// Whether the open review is of an agent's changes: the turn's own proposal, or the same changes
   /// reopened by undoing their accept. The reviewer meets one screen for either.
-  public synchronized boolean agentReview() {
-    return agentProposal() || open && reopenedAcceptance != null && reopenedAcceptance.agent();
+  public boolean agentReview() {
+    return view.agentReview();
   }
 
   /// Whether the open review is an accept that was undone: the files are as they were before the
   /// changes, and the changes are held to be kept again or let go. It cannot be decided file by
   /// file.
-  public synchronized boolean reopened() {
-    return open && reopenedAcceptance != null;
+  public boolean reopened() {
+    return view.reopened();
   }
 
-  public synchronized boolean manualCheckpoint() {
-    return manualCheckpoint && !open;
+  public boolean manualCheckpoint() {
+    return view.manualCheckpoint();
   }
 
   public synchronized void saveCheckpoint(Optional<String> cells) throws IOException {
@@ -368,19 +389,19 @@ public final class Proposal {
     undoable = false;
     prior = Prior.NONE;
     namedSource = null;
-    write();
+    saveState();
   }
 
   public synchronized void compareCheckpoint() throws IOException {
-    if (!manualCheckpoint()) throw new IllegalStateException("Save a checkpoint first.");
+    if (open || !manualCheckpoint) throw new IllegalStateException("Save a checkpoint first.");
     open = true;
     manualCheckpoint = false;
     decisions.clear();
-    write();
+    saveState();
   }
 
-  public synchronized long nextNumber() {
-    return store.nextNumber();
+  public long nextNumber() {
+    return view.nextNumber();
   }
 
   public synchronized Path savedVersions(long id) {
@@ -393,11 +414,8 @@ public final class Proposal {
     UNDONE
   }
 
-  public synchronized Map<String, FileDecision> decidedFiles() {
-    var result = new LinkedHashMap<String, FileDecision>();
-    decisions.forEach((path, decision) ->
-        result.put(path, decision.kept() ? FileDecision.KEPT : FileDecision.UNDONE));
-    return Map.copyOf(result);
+  public Map<String, FileDecision> decidedFiles() {
+    return view.decidedFiles();
   }
 
   /// Starts a proposal by taking a checkpoint of the site as it is now.
@@ -417,7 +435,7 @@ public final class Proposal {
     prior = Prior.NONE;
     acceptedSolve = List.of();
     namedSource = null;
-    write();
+    saveState();
     return taken;
   }
 
@@ -445,7 +463,7 @@ public final class Proposal {
     open = true;
     undoable = false;
     try {
-      write();
+      writeState(decisions);
     } catch (IOException | RuntimeException failed) {
       try {
         store.discardTentative();
@@ -457,6 +475,8 @@ public final class Proposal {
       namedSource = prior.source();
       prior = Prior.NONE;
       throw failed;
+    } finally {
+      publishView();
     }
     return taken;
   }
@@ -484,7 +504,7 @@ public final class Proposal {
     prior = Prior.NONE;
     acceptedSolve = List.of();
     manualCheckpoint = false;
-    write();
+    saveState();
   }
 
   /// Used only after an extension transaction reports no outstanding writes. A concurrent edit to
@@ -510,19 +530,30 @@ public final class Proposal {
         undoable = prior.undoable() && store.previous().isPresent();
         namedSource = prior.source();
         prior = Prior.NONE;
-        write();
+        saveState();
       }
     }
   }
 
-  /// What differs now from the checkpoint of the open proposal.
+  /// What differs now from the checkpoint of the open proposal. Use [#compare] when the caller also
+  /// needs to settle decisions superseded by the files it reads.
   ///
   /// @param now today's design cells, or empty when they are not known
   /// @param note what to say about the design changes: why there are none when `now` is empty, or a
   ///   caution about the cells they are made from, or the empty string
   /// @throws IllegalStateException if no proposal is open
   /// @throws IOException if a file cannot be read
-  public synchronized Review review(Optional<DesignCellsFile> now, String note) throws IOException {
+  public Review review(Optional<DesignCellsFile> now, String note) throws IOException {
+    return compare(now, note).review();
+  }
+
+  /// Review evidence and the ledger entries a comparison found to be obsolete.
+  public record Comparison(Review review, DecisionInvalidations invalidations) {}
+
+  /// Reads the current comparison with the inputs of [#review]. A caller that owns a site write can
+  /// commit the returned invalidations with [#applyInvalidations].
+  public synchronized Comparison compare(Optional<DesignCellsFile> now, String note)
+      throws IOException {
     var checkpoint = requireOpen();
     var files = new ArrayList<Review.FileDiff>();
     Map<String, String> inputs;
@@ -537,46 +568,65 @@ public final class Proposal {
         files.add(diff(checkpoint, change, accepted.after().directory().resolve("files")));
       now = accepted.after().designCells();
     }
-    if (agentProposal() && reopenedAcceptance == null) {
-      int previousDecisions = decisions.size();
-      var changed = new java.util.HashMap<String, Review.FileDiff>();
-      for (var file : files) changed.put(file.path(), file);
-      var iter = decisions.entrySet().iterator();
-      while (iter.hasNext()) {
-        var entry = iter.next();
-        var path = entry.getKey();
-        var decision = entry.getValue();
-        var live = changed.get(path);
-        if (decision.kept()) {
-          if (live == null || !live.digest().equals(decision.digest())) iter.remove();
-        } else if (live != null) iter.remove();
-        else {
-          var archive = store.savedVersions(decision.saved());
-          if (!archive.resolve(path).normalize().startsWith(archive))
-            throw new IOException("Invalid saved file path.");
-          files.add(
-              diff(
-                  checkpoint,
-                  new FileChange(path, decision.kind(), path.startsWith("data/")),
-                  archive));
-        }
-      }
-      if (decisions.size() != previousDecisions) write();
-      files.sort(java.util.Comparator.comparing(Review.FileDiff::path));
-    }
+    var invalidations =
+        new DecisionInvalidations(
+            checkpoint.id(),
+            isTentativeAgentReview() ? compareDecisions(checkpoint, files) : Map.of());
     var before = checkpoint.designCells();
     var design = now.map(cells -> DesignChanges.compare(before, cells));
-    return new Review(
-        checkpoint.id(),
-        checkpoint.created(),
-        new Review.ComparedFiles(files, inputs),
-        design,
-        note,
-        before,
-        now,
-        Annotations.read(site).stream()
-            .filter(annotation -> annotation.proposal().orElse(checkpoint.id()) == checkpoint.id())
-            .toList());
+    var review =
+        new Review(
+            checkpoint.id(),
+            checkpoint.created(),
+            new Review.ComparedFiles(files, inputs),
+            design,
+            note,
+            before,
+            now,
+            Annotations.read(site).stream()
+                .filter(
+                    annotation -> annotation.proposal().orElse(checkpoint.id()) == checkpoint.id())
+                .toList());
+    return new Comparison(review, invalidations);
+  }
+
+  private Map<String, Decision> compareDecisions(Checkpoint checkpoint, List<Review.FileDiff> files)
+      throws IOException {
+    var changed = new HashMap<String, Review.FileDiff>();
+    for (var file : files) changed.put(file.path(), file);
+    var invalidated = new LinkedHashMap<String, Decision>();
+    for (var entry : decisions.entrySet()) {
+      var path = entry.getKey();
+      var decision = entry.getValue();
+      var live = changed.get(path);
+      if (decision.kept()) {
+        if (live == null || !live.digest().equals(decision.digest()))
+          invalidated.put(path, decision);
+      } else if (live != null) invalidated.put(path, decision);
+      else files.add(archivedDiff(checkpoint, path, decision));
+    }
+    files.sort(Comparator.comparing(Review.FileDiff::path));
+    return invalidated;
+  }
+
+  private Review.FileDiff archivedDiff(Checkpoint checkpoint, String path, Decision decision)
+      throws IOException {
+    var archive = store.savedVersions(decision.saved());
+    if (!archive.resolve(path).normalize().startsWith(archive))
+      throw new IOException("Invalid saved file path.");
+    return diff(
+        checkpoint, new FileChange(path, decision.kind(), path.startsWith("data/")), archive);
+  }
+
+  /// Persists only the obsolete decisions that still belong to the compared proposal. A failed
+  /// state write leaves the in-memory ledger available for a retry.
+  public synchronized void applyInvalidations(DecisionInvalidations invalidations)
+      throws IOException {
+    if (invalidations.isEmpty() || !isTentativeAgentReview()) return;
+    var remaining = invalidations.remaining(currentId(), decisions);
+    if (remaining.size() == decisions.size()) return;
+    replaceDecisions(remaining);
+    publishView();
   }
 
   private Review.FileDiff diff(Checkpoint checkpoint, FileChange change) throws IOException {
@@ -628,9 +678,13 @@ public final class Proposal {
     var checkpoint = requireOpen();
     boolean last = checkReviewSelection(expected, all);
     var scope = restorationFor(expected);
-    restoreFileDecisions(expected, scope, last);
-    if (last) closeAfterFileDecisions(checkpoint);
-    return scope;
+    try {
+      restoreFileDecisions(expected, scope, last);
+      if (last) closeAfterFileDecisions(checkpoint);
+      return scope;
+    } finally {
+      publishView();
+    }
   }
 
   /// A final file decision can advance the checkpoint only over the selected versions and the
@@ -654,6 +708,7 @@ public final class Proposal {
     boolean last = checkReviewSelection(selected, all);
     if (!last) {
       rememberFileDecisions(selected, true, 0);
+      publishView();
       return;
     }
     var expected = new LinkedHashMap<>(checkpoint.digests());
@@ -668,13 +723,15 @@ public final class Proposal {
 
   private boolean checkReviewSelection(List<Review.FileDiff> expected, boolean all)
       throws IOException {
-    if (!agentProposal() || expected.isEmpty())
+    if (!isTentativeAgentReview() || expected.isEmpty())
       throw new IllegalStateException("No agent file selected.");
     for (var file : expected)
       if (file.path().startsWith(".ae/"))
         throw new IOException("Review an extension store with the whole checkpoint.");
+    var compared = compare(Optional.empty(), "");
+    applyInvalidations(compared.invalidations());
     var live =
-        review(Optional.empty(), "").files().stream()
+        compared.review().files().stream()
             .filter(file -> !decisions.containsKey(file.path()))
             .toList();
     if (!live.containsAll(expected) || (all && live.size() != expected.size()))
@@ -712,9 +769,16 @@ public final class Proposal {
 
   private void rememberFileDecisions(List<Review.FileDiff> expected, boolean keep, long saved)
       throws IOException {
+    var recorded = new LinkedHashMap<>(decisions);
     for (var file : expected)
-      decisions.put(file.path(), new Decision(keep, file.digest(), file.kind(), saved));
-    write();
+      recorded.put(file.path(), new Decision(keep, file.digest(), file.kind(), saved));
+    replaceDecisions(recorded);
+  }
+
+  private void replaceDecisions(Map<String, Decision> recorded) throws IOException {
+    writeState(recorded);
+    decisions.clear();
+    decisions.putAll(recorded);
   }
 
   private void restoreFileDecisions(List<Review.FileDiff> expected, Restoration scope, boolean last)
@@ -749,7 +813,7 @@ public final class Proposal {
             .entrySet()
             .removeIf(
                 entry -> entry.getValue().saved() == saved && !completed.contains(entry.getKey()));
-    if (removed) write();
+    if (removed) writeState(decisions);
   }
 
   private void closeAfterFileDecisions(Checkpoint checkpoint) throws IOException {
@@ -758,7 +822,7 @@ public final class Proposal {
     open = false;
     undoable = false;
     prior = Prior.NONE;
-    write();
+    writeState(decisions);
     Annotations.removeProposal(site, checkpoint.id());
   }
 
@@ -783,12 +847,12 @@ public final class Proposal {
   /// @throws IOException if the checkpoint cannot be taken or the state cannot be written
   public synchronized Checkpoint accept(Optional<String> designCells) throws IOException {
     var checkpoint = requireOpen();
-    if (reopened()) {
+    if (reopenedAcceptance != null) {
       var held = reopenedAcceptance;
       replayAcceptance(held, true);
       return held.files().after();
     }
-    boolean agent = agentProposal();
+    boolean agent = isTentativeAgentReview();
     var taken = store.accept(designCells);
     finishAcceptance(checkpoint, agent);
     return taken;
@@ -802,8 +866,12 @@ public final class Proposal {
     undoable = true;
     prior = Prior.NONE;
     acceptedSolve = List.of();
-    write();
-    Annotations.removeProposal(site, checkpoint.id());
+    try {
+      writeState(decisions);
+      Annotations.removeProposal(site, checkpoint.id());
+    } finally {
+      publishView();
+    }
   }
 
   /// Applies the published file comparison to its checkpoint to get the only snapshot Accept may
@@ -838,7 +906,7 @@ public final class Proposal {
   private void acceptReviewed(
       Checkpoint checkpoint, Map<String, String> expected, Optional<String> designCells)
       throws IOException {
-    boolean agent = agentProposal();
+    boolean agent = isTentativeAgentReview();
     store.acceptReviewed(checkpoint.id(), expected, designCells);
     finishAcceptance(checkpoint, agent);
   }
@@ -854,7 +922,7 @@ public final class Proposal {
 
   /// Lets a new editor window adopt the held Review as an already undone history step.
   public synchronized Optional<Acceptance> keepReopenedAcceptance() {
-    if (!reopened()) return Optional.empty();
+    if (reopenedAcceptance == null) return Optional.empty();
     store.pinHeldReview(reopenedAcceptance.files());
     return Optional.of(reopenedAcceptance);
   }
@@ -863,8 +931,8 @@ public final class Proposal {
     store.releaseAcceptance(decision.files());
   }
 
-  public synchronized boolean reviewingAcceptance(Acceptance decision) {
-    return reopenedAcceptance == decision;
+  public boolean reviewingAcceptance(Acceptance decision) {
+    return view.held() == decision;
   }
 
   /// The ordinary decision returns to Review on undo. Neither solve direction uses the old staged
@@ -886,20 +954,24 @@ public final class Proposal {
       throw new IOException("Finish the open proposal before replaying the acceptance.");
     if (!decision.solve() && redo && !open)
       throw new IOException("This acceptance is no longer open for review.");
-    var restored =
-        decision.solve()
-            ? replaySolve(decision, redo, discard)
-            : replayReview(decision, redo, discard);
-    open = !decision.solve() && !redo;
-    reopenedAcceptance = open ? decision : null;
-    namedSource = decision.source();
-    acceptedAgent = decision.agent();
-    acceptedSolve = redo ? decision.solveFiles() : List.of();
-    undoable = redo;
-    prior = Prior.NONE;
-    manualCheckpoint = decision.solve();
-    decisions.clear();
-    return restored;
+    try {
+      var restored =
+          decision.solve()
+              ? replaySolve(decision, redo, discard)
+              : replayReview(decision, redo, discard);
+      open = !decision.solve() && !redo;
+      reopenedAcceptance = open ? decision : null;
+      namedSource = decision.source();
+      acceptedAgent = decision.agent();
+      acceptedSolve = redo ? decision.solveFiles() : List.of();
+      undoable = redo;
+      prior = Prior.NONE;
+      manualCheckpoint = decision.solve();
+      decisions.clear();
+      return restored;
+    } finally {
+      publishView();
+    }
   }
 
   private Restoration replayReview(
@@ -941,7 +1013,7 @@ public final class Proposal {
     undoable = false;
     prior = Prior.NONE;
     acceptedSolve = List.of();
-    write();
+    saveState();
     return back;
   }
 
@@ -951,7 +1023,7 @@ public final class Proposal {
   /// @throws IOException if a file cannot be read
   public synchronized CheckpointStore.Recovery pendingReject() throws IOException {
     var checkpoint = requireOpen();
-    if (reopened())
+    if (reopenedAcceptance != null)
       return new CheckpointStore.Recovery(
           checkpoint, new Restoration(List.of(), List.of()), Map.of());
     return store.pendingRestore();
@@ -975,20 +1047,24 @@ public final class Proposal {
       reopenedAcceptance = null;
       open = false;
       namedSource = null;
-      write();
+      saveState();
       return new Restoration(List.of(), List.of());
     }
-    var done = store.reject(confirmed);
-    store.keepTentative();
-    open = false;
-    manualCheckpoint = false;
-    undoable = false;
-    prior = Prior.NONE;
-    acceptedSolve = List.of();
-    namedSource = null;
-    write();
-    Annotations.removeProposal(site, checkpoint.id());
-    return done;
+    try {
+      var done = store.reject(confirmed);
+      store.keepTentative();
+      open = false;
+      manualCheckpoint = false;
+      undoable = false;
+      prior = Prior.NONE;
+      acceptedSolve = List.of();
+      namedSource = null;
+      writeState(decisions);
+      Annotations.removeProposal(site, checkpoint.id());
+      return done;
+    } finally {
+      publishView();
+    }
   }
 
   /// Sends the proposal back: keeps the comments in the annotations file, hands them to the agent,
@@ -1024,7 +1100,35 @@ public final class Proposal {
     return store.current().orElseThrow();
   }
 
-  private void write() throws IOException {
+  private void publishView() {
+    var fileDecisions = new LinkedHashMap<String, FileDecision>();
+    decisions.forEach((path, decision) ->
+        fileDecisions.put(path, decision.kept() ? FileDecision.KEPT : FileDecision.UNDONE));
+    view =
+        new ProposalView(
+            open ? store.current() : Optional.empty(),
+            isTentativeAgentReview(),
+            open ? reopenedAcceptance : null,
+            manualCheckpoint && !open,
+            undoable,
+            open ? Optional.ofNullable(namedSource) : Optional.empty(),
+            acceptedSolveReceipt(),
+            fileDecisions,
+            store.nextNumber(),
+            store.interruptedRestore());
+  }
+
+  /// Most transitions follow a committed checkpoint change. Even when its metadata write fails, the
+  /// existing proposal still has to report the checkpoint the store has moved to.
+  private void saveState() throws IOException {
+    try {
+      writeState(decisions);
+    } finally {
+      publishView();
+    }
+  }
+
+  private void writeState(Map<String, Decision> toSave) throws IOException {
     new ProposalState(
             currentId(),
             open,
@@ -1034,7 +1138,7 @@ public final class Proposal {
             namedSource,
             acceptedSolve,
             store.isTentative() ? prior : Prior.NONE,
-            decisions,
+            toSave,
             0)
         .write(state);
   }

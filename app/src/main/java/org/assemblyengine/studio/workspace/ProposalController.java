@@ -786,7 +786,11 @@ final class ProposalController implements AutoCloseable {
 
   private boolean hasPublishedComparison() {
     var published = review();
-    return published != null && proposal.checkpoint().orElseThrow().id() == published.checkpoint();
+    return published != null
+        && proposal
+            .checkpoint()
+            .filter(checkpoint -> checkpoint.id() == published.checkpoint())
+            .isPresent();
   }
 
   private String editorReason(boolean needsSaved) {
@@ -877,7 +881,7 @@ final class ProposalController implements AutoCloseable {
       var adopting = finished.review();
       reviewSession.beginAdoption(adopting);
       editor.adoptProposed(
-          adopting.files(),
+          finished.liveChanges(),
           () -> {
             if (!reviewSession.finishAdoption(adopting) || closed || !isOpen()) return;
             links.sitePublished(finished.files());
@@ -1078,12 +1082,18 @@ final class ProposalController implements AutoCloseable {
         () -> checkpoints.save(proposal),
         idSaved -> {
           history.markDraft(idSaved, boundaries);
-          addresses.captureWhenCurrent(
-              idSaved,
-              () ->
-                  observed == lastDesignChange
-                      && !editor.dirty()
-                      && tabs.matchesOpenTabs(editor.openTabs()));
+          addresses
+              .captureWhenCurrent(
+                  idSaved,
+                  () ->
+                      observed == lastDesignChange
+                          && !editor.dirty()
+                          && tabs.matchesOpenTabs(editor.openTabs()))
+              .thenRun(() -> {
+                var made = review();
+                if (!closed && made != null && made.checkpoint() == idSaved)
+                  present(() -> loadAddresses(made));
+              });
           showIdleReview();
           status.message("Checkpoint " + idSaved + " saved.");
         });
@@ -1958,9 +1968,13 @@ final class ProposalController implements AutoCloseable {
     }
     var published = review();
     boolean agent = proposal.agentReview();
+    // The check can become usable between publishing Review and pressing Keep. Give history the
+    // address request while the accepted files still describe that check.
+    if (!agent) present(() -> loadAddressesBeforeKeep(published));
     checkpointStep(
         () -> checkpoints.accept(proposal, published),
         kept -> {
+          if (!agent) present(() -> loadAcceptedAddresses(published));
           history.remember(proposal, kept, List.of());
           closeReview();
           decided(agent, "Changes kept.");
@@ -2352,19 +2366,32 @@ final class ProposalController implements AutoCloseable {
       return;
     }
     reviewSession.retryFailedSaved();
+    var owner = proposal;
     work.refresh(
-        () -> checkpoints.read(proposal),
-        (result, problem) -> {
-          if (closed) return;
-          if (problem == null) show(result.review(), result.compile());
-          else
-            reviewProblem(
-                "Studio couldn’t refresh Review.",
-                problem.getMessage() == null ? problem.toString() : problem.getMessage(),
-                "Retry",
-                REFRESH,
-                this::refresh);
-        });
+        () -> checkpoints.read(owner),
+        result -> refreshWrite(owner, result),
+        editor::reserveSiteWrite,
+        this::publishRefresh);
+  }
+
+  private static Optional<ProposalWork.Operation<CheckpointReview.Read>> refreshWrite(
+      Proposal owner, CheckpointReview.Read result) {
+    if (result.invalidations().isEmpty()) return Optional.empty();
+    return Optional.of(() -> {
+      owner.applyInvalidations(result.invalidations());
+      return result;
+    });
+  }
+
+  private void publishRefresh(CheckpointReview.Read result, Throwable problem) {
+    if (problem == null) show(result.review(), result.compile());
+    else
+      reviewProblem(
+          "Studio couldn’t refresh Review.",
+          problem.getMessage() == null ? problem.toString() : problem.getMessage(),
+          "Retry",
+          REFRESH,
+          this::refresh);
   }
 
   private void refreshSoon() {
@@ -3009,9 +3036,37 @@ final class ProposalController implements AutoCloseable {
     reviewSession.cancelSaved();
     if (!addresses.ready()) return;
     if (reviewingSavedFiles() && !savedAddressEvidenceCurrent()) return;
-    var request = reviewSession.requestAddresses(addresses.snapshot());
+    requestAddresses(made, addresses.snapshot());
+  }
+
+  private void loadAddressesBeforeKeep(Review made) {
+    if (!reviewSession.snapshotAsked().equals(addresses.snapshot())) loadAddresses(made);
+  }
+
+  private void loadAcceptedAddresses(Review made) {
+    if (savedAddressEvidenceCurrent()) {
+      loadAddressesBeforeKeep(made);
+      return;
+    }
+    if (!addresses.canCompare(made.checkpoint()) || !addresses.ready()) return;
+    var snapshot = addresses.snapshot();
+    if (snapshot.isEmpty()) return;
+    var checked = ProposedFileCheck.observe(lsp, List::of);
+    if (!checked.engine().current()
+        || !checked.engine().chosenInputs()
+        || savedReviewText(made) != SavedText.MATCHES
+        || !checked.stillCurrent(lsp)
+        || !snapshot.equals(addresses.snapshot())) return;
+    // The accepted files can have a newer check than the pane shows. Give that answer to history
+    // without replacing the evidence published for the open pane.
+    reviewSession.discardLiveAddresses();
+    requestAddresses(made, snapshot);
+  }
+
+  private void requestAddresses(Review made, Optional<String> snapshot) {
+    var request = reviewSession.requestAddresses(snapshot);
     addresses
-        .changes(made.checkpoint(), made)
+        .changes(made, snapshot)
         .thenAccept(
             found -> SwingUtilities.invokeLater(() -> completeAddressReview(made, request, found)));
   }
@@ -3071,7 +3126,12 @@ final class ProposalController implements AutoCloseable {
   /// Holds the proposal worker until `release` completes, so a test can put an engine answer
   /// between the steps of a decision.
   void holdWorkerForTest(CompletableFuture<Void> release) {
-    work.holdForTest(release::join);
+    work.enqueueForTest(release::join);
+  }
+
+  /// Signals a test once the worker has returned from the work already queued.
+  void afterWorkerForTest(Runnable task) {
+    work.enqueueForTest(task);
   }
 
   /// The changes by address the review lists now.

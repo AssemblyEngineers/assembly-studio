@@ -149,6 +149,67 @@ class ProposalTest {
   }
 
   @Test
+  void comparisonsRetireKeptAndRestoredDecisionsOnlyWhenTheLedgerWriteSucceeds() throws Exception {
+    var proposal = open();
+    var checkpoint = proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "Keep me");
+    write("site.ae", "Undo me");
+    write("added.ae", "Still to review");
+    var first = proposal.review(Optional.empty(), "");
+    proposal.keepReviewedFiles(first, List.of(file(first, "gate.ae")), false);
+    proposal.decide(List.of(file(first, "site.ae")), false, false);
+    var decided =
+        Map.of("gate.ae", Proposal.FileDecision.KEPT, "site.ae", Proposal.FileDecision.UNDONE);
+    var comparison = proposal.compare(Optional.empty(), "");
+    assertTrue(comparison.invalidations().isEmpty());
+    assertEquals("Undo me", file(comparison.review(), "site.ae").after());
+
+    write("gate.ae", checkpoint.text("gate.ae"));
+    write("site.ae", "Saved after Undo");
+    var changed = proposal.compare(Optional.empty(), "");
+    assertEquals("Saved after Undo", file(changed.review(), "site.ae").after());
+    assertEquals(changed.review().files(), proposal.compare(Optional.empty(), "").review().files());
+    assertEquals(decided, proposal.decidedFiles());
+    assertEquals(decided, open().decidedFiles());
+
+    var state = checkpoint.directory().getParent().getParent().resolve("proposal.json");
+    var before = Files.readString(state);
+    Files.delete(state);
+    Files.createDirectory(state);
+    assertThrows(IOException.class, () -> proposal.applyInvalidations(changed.invalidations()));
+    assertEquals(decided, proposal.decidedFiles());
+    Files.delete(state);
+    Files.writeString(state, before);
+
+    proposal.applyInvalidations(changed.invalidations());
+    assertTrue(proposal.decidedFiles().isEmpty());
+    assertTrue(open().decidedFiles().isEmpty());
+    assertTrue(proposal.compare(Optional.empty(), "").invalidations().isEmpty());
+    var written = Files.readString(state);
+    proposal.applyInvalidations(changed.invalidations());
+    assertEquals(written, Files.readString(state));
+  }
+
+  @Test
+  void anOlderComparisonCannotRemoveASubsequentKeepOfTheSameBytes() throws Exception {
+    var proposal = open();
+    proposal.startAgentTurn(Optional.empty());
+    write("gate.ae", "Keep me");
+    write("added.ae", "Still to review");
+    var first = proposal.review(Optional.empty(), "");
+    var gate = List.of(file(first, "gate.ae"));
+    proposal.keepReviewedFiles(first, gate, false);
+    write("gate.ae", "An external save");
+    var older = proposal.compare(Optional.empty(), "");
+    proposal.applyInvalidations(older.invalidations());
+
+    write("gate.ae", "Keep me");
+    proposal.keepReviewedFiles(first, gate, false);
+    proposal.applyInvalidations(older.invalidations());
+    assertEquals(Map.of("gate.ae", Proposal.FileDecision.KEPT), open().decidedFiles());
+  }
+
+  @Test
   void aBulkUndoRecordsCompletedFilesAndKeepsTheLaterSaveInReview() throws Exception {
     var proposal =
         Proposal.open(
