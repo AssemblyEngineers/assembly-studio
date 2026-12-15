@@ -434,7 +434,7 @@ class MutationPanelTest {
             + " review was made.";
     var asked = new java.util.ArrayList<String>();
     var said = new String[] {confirmation};
-    var uses = new String[] {"snapshot a"};
+    var uses = new CommandFlow.Inputs[] {new CommandFlow.Inputs("a".repeat(64), null)};
     var panel = new MutationPanel[1];
     SwingUtilities.invokeAndWait(() -> {
       panel[0] =
@@ -484,7 +484,7 @@ class MutationPanelTest {
       assertNotNull(findLabel(panel[0], "World snapshot"));
       // A fetch lands and the site uses another snapshot: the review names the world
       // snapshot, so it ends, and says what moved rather than that a file changed.
-      uses[0] = "snapshot b";
+      uses[0] = new CommandFlow.Inputs("b".repeat(64), null);
       panel[0].siteInputsMayHaveChanged();
       assertEquals(
           MutationPanel.INPUTS_MOVED,

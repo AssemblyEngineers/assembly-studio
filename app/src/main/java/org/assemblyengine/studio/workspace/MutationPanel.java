@@ -13,6 +13,7 @@ import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -48,6 +49,9 @@ import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.MutationAdmission.Activity;
+import org.assemblyengine.studio.workspace.MutationAdmission.Refusal;
+import org.assemblyengine.studio.workspace.MutationAdmission.ReviewInputs;
 
 /// A review window; submitted operations belong to the application, not this panel.
 ///
@@ -112,9 +116,9 @@ final class MutationPanel extends DialogScaffold {
   private java.util.function.Consumer<String> openReceipt;
   private Function<CommandTarget, String> planConfirmation = plan -> "";
   private Function<CommandTarget, String> planNotice = plan -> "";
-  // What the site uses, and what it used when the review on show was made.
-  private java.util.function.Supplier<Object> siteUses = () -> "";
-  private Object usedAtReview = "";
+  private Supplier<CommandFlow.Inputs> siteUses = () -> CommandFlow.Inputs.UNKNOWN;
+  // The workspace choices published with prepared, including the region used to build followReads.
+  private ReviewInputs reviewedInputs;
   private String reportedReceipt;
   // The heading of a finished run the engine reported as done, or null.
   private String recorded;
@@ -226,10 +230,9 @@ final class MutationPanel extends DialogScaffold {
         parent, initialMode == MutationReview.Mode.APPLY ? "Apply plan" : "Roll back a receipt");
   }
 
-  /// @param uses the snapshot and block list the site uses, as a value that equals another of the
-  ///   same ones
-  void siteUses(java.util.function.Supplier<Object> uses) {
-    siteUses = java.util.Objects.requireNonNull(uses);
+  /// The current snapshot and block list, which describe an Apply review when it is shown.
+  void siteUses(Supplier<CommandFlow.Inputs> uses) {
+    siteUses = Objects.requireNonNull(uses);
   }
 
   /// The site may use another snapshot or block list than it did. An Apply review names the world
@@ -239,8 +242,8 @@ final class MutationPanel extends DialogScaffold {
     if (closed) return;
     if (inputFields.isVisible() && updateSelectedPlanNotice()) fit();
     if (prepared == null || prepared.mode() != MutationReview.Mode.APPLY) return;
-    if (!java.util.Objects.equals(siteUses.get(), usedAtReview)) endReview(INPUTS_MOVED);
-    else if (facts.planFreshness(reviewedPlan(prepared).map(planNotice).orElse(""))) fit();
+    if (!endChangedReview()
+        && facts.planFreshness(reviewedPlan(prepared).map(planNotice).orElse(""))) fit();
   }
 
   private static java.time.Instant modified(Path file) {
@@ -331,7 +334,7 @@ final class MutationPanel extends DialogScaffold {
       inputFields.full(selectedPlanNotice);
     } else {
       stagedRollback.setSelected(mode == MutationReview.Mode.ROLLBACK_STAGED);
-      stagedRollback.addActionListener(e -> invalidateReview());
+      stagedRollback.addItemListener(e -> invalidateReview());
       inputFields.full(stagedRollback);
     }
     inputFields.setName("mutationInputFields");
@@ -420,7 +423,8 @@ final class MutationPanel extends DialogScaffold {
     followCommand.setVisible(false);
     followUp.setName("mutationFollowUp");
     // What follows the command is part of what was confirmed, so changing it asks again.
-    followUp.addActionListener(e -> {
+    followUp.addItemListener(e -> {
+      if (prepared == null) return;
       acknowledge.setSelected(false);
       updateButtons();
     });
@@ -617,16 +621,9 @@ final class MutationPanel extends DialogScaffold {
   /// never offers what the site had before.
   void refreshDefaults(CommandDefaults defaults) {
     if (closed) return;
-    if (prepared != null
-        && this.defaults != null
-        && !java.util.Objects.equals(
-            this.defaults.regions().current(), defaults.regions().current())) {
-      waitingDefaults = defaults;
-      endReview("The saved world region changed. Review the command and follow-up reads again.");
-      return;
-    }
     if (showingRun() || !canChooseDefaults()) {
       waitingDefaults = defaults;
+      if (prepared != null) endChangedReview();
       return;
     }
     waitingDefaults = null;
@@ -737,17 +734,13 @@ final class MutationPanel extends DialogScaffold {
 
   // Said beside a review that is still on show, where Edit inputs is the way back to the inputs.
   static final String INPUTS_CHANGED = "Inputs changed. Edit inputs and review the command again.";
-  private static final String CHECKING_INPUTS = "Studio is checking the reviewed files…";
   // Said once a review has been ended. The form is back on its inputs, and Review is the button.
   static final String SITE_CHANGED =
       "A file in this site changed after the review. Review the command again.";
   // Said once a review has been ended by a fetch or a block list choice. No file changed, and
   // SITE_CHANGED would send the builder looking for an edit nobody made.
-  static final String INPUTS_MOVED =
-      "The site now uses another world snapshot or block list than the review showed. Review the"
-          + " command again.";
-  static final String OUTSIDE_CHANGED =
-      "The servers file or the engine changed after the review. Review the command again.";
+  static final String INPUTS_MOVED = Refusal.SITE_INPUTS_CHANGED.reason();
+  static final String OUTSIDE_CHANGED = Refusal.ENGINE_CHANGED.reason();
 
   static final String ENGINE_UNREADABLE =
       "Studio can no longer read the engine this review used. Review the command again.";
@@ -872,8 +865,47 @@ final class MutationPanel extends DialogScaffold {
     }
   }
 
-  private boolean reviewReady() {
-    return !closed && prepared != null && readiness == ReviewReadiness.READY;
+  /// Picker reads can be behind the region already remembered by another form on this EDT. The
+  /// latest picker region still supplies the site's declared bounds when none is remembered.
+  private SiteState.Region currentRegion() {
+    var state = serverInputs.remembered();
+    if (state != null && state.region() != null) return state.region();
+    var choices = waitingDefaults == null ? defaults : waitingDefaults;
+    return choices == null ? null : choices.regions().current();
+  }
+
+  private ReviewInputs currentReviewInputs() {
+    return new ReviewInputs(
+        engines.current().map(Engine::executable).orElse(null),
+        currentRegion(),
+        mode == MutationReview.Mode.APPLY ? siteUses.get() : CommandFlow.Inputs.UNKNOWN);
+  }
+
+  private boolean endChangedReview() {
+    var changed = reviewedInputs.changedTo(currentReviewInputs());
+    if (changed == null) return false;
+    endReview(changed.reason());
+    return true;
+  }
+
+  private MutationAdmission admission(Activity activity) {
+    if (closed || prepared == null) return MutationAdmission.unavailable();
+    return MutationAdmission.assess(
+        prepared,
+        reviewedInputs.changedTo(currentReviewInputs()),
+        readiness != ReviewReadiness.READY,
+        activity,
+        acknowledge.isSelected());
+  }
+
+  /// A queued event can outlive the enabled state painted by the previous EDT update.
+  private boolean admit(Function<MutationAdmission, Refusal> command) {
+    var decision = admission(currentActivity());
+    var refusal = command.apply(decision);
+    if (refusal == null) return true;
+    if (decision.expired()) endReview(refusal.reason());
+    else updateButtons();
+    return false;
   }
 
   private void endReview(String reason) {
@@ -889,6 +921,7 @@ final class MutationPanel extends DialogScaffold {
     inspectionNeeded = false;
     generation++;
     prepared = null;
+    reviewedInputs = null;
     readiness = ReviewReadiness.READY;
     dryResult.setText("");
     dry.setText("Apply dry run");
@@ -921,12 +954,14 @@ final class MutationPanel extends DialogScaffold {
     boolean busy = siteBusy();
     boolean drying = rehearsal != null && rehearsal.running();
     boolean active = shown != null && shown.running();
+    var activity = Activity.current(busy || active, drying);
+    var admission = admission(activity);
     boolean result = shown != null && followingRun && !active && !inputFields.isVisible();
 
     heading(reviewHeading(step));
-    updatePrimary(step, busy, drying);
+    updatePrimary(step, activity, admission);
     updateCommands(step, busy, drying);
-    updateDryRun(busy, drying);
+    updateDryRun(admission.dryRun(), drying);
     updateNextStep(busy, active);
     updateStop(active);
     updateProgress(active && followingRun);
@@ -949,19 +984,20 @@ final class MutationPanel extends DialogScaffold {
     };
   }
 
-  private String reviewReason(boolean busy) {
+  private String reviewReason(Engine engine, Activity activity) {
     if (worker != null) return "Preparing the review…";
-    if (engines.current().isEmpty()) return WorkspaceEngine.NO_ENGINE;
+    if (engine == null) return WorkspaceEngine.NO_ENGINE;
     if (serverInputs.blocked()) return "Resolve the server setup shown above.";
-    if (busy) return "Check the earlier command before preparing another review.";
+    if (activity != Activity.IDLE)
+      return "Check the earlier command before preparing another review.";
     return inputProblem();
   }
 
-  private void updatePrimary(Step step, boolean busy, boolean drying) {
+  private void updatePrimary(Step step, Activity activity, MutationAdmission admission) {
     String blocker =
         switch (step) {
-          case INPUTS -> reviewReason(busy);
-          case CONFIRM -> submitReason(drying, busy);
+          case INPUTS -> reviewReason(engines.current().orElse(null), activity);
+          case CONFIRM -> reason(admission.write());
           case HISTORY -> null;
         };
     boolean inputs = step == Step.INPUTS;
@@ -970,13 +1006,13 @@ final class MutationPanel extends DialogScaffold {
     review.setEnabled(inputs && !closed && blocker == null);
     review.setToolTipText(inputs ? blocker : null);
     submit.setVisible(confirming);
-    submit.setEnabled(reviewReady() && blocker == null);
+    submit.setEnabled(admission.write() == null);
     submit.setToolTipText(confirming ? blocker : null);
     String action = mode == MutationReview.Mode.APPLY ? "Apply" : "Roll back";
     submit.setText(
         !followReads.isEmpty() && followUp.isSelected() ? action + " and verify" : action);
     acknowledge.setVisible(confirming);
-    acknowledge.setEnabled(reviewReady());
+    acknowledge.setEnabled(admission.review() == null);
     say(buttonReason, blocker == null ? "" : blocker);
     buttonReason.setVisible(blocker != null);
     buttonReason.getParent().setVisible(blocker != null || confirming);
@@ -1005,15 +1041,12 @@ final class MutationPanel extends DialogScaffold {
     fetchFirst.setEnabled(!drying);
   }
 
-  private void updateDryRun(boolean busy, boolean drying) {
+  private void updateDryRun(Refusal refusal, boolean drying) {
     boolean visible = prepared != null && mode == MutationReview.Mode.APPLY;
     dryCommand.setVisible(visible);
     dry.setVisible(visible);
-    dry.setEnabled(reviewReady() && !drying && !busy);
-    dry.setToolTipText(
-        readiness != ReviewReadiness.READY
-            ? CHECKING_INPUTS
-            : drying || busy ? "Wait for the running command to finish." : null);
+    dry.setEnabled(refusal == null);
+    dry.setToolTipText(reason(refusal));
     dryResult.setVisible(visible && !dryResult.getText().isEmpty());
     dryDetails.setVisible(dryResult.isVisible() && dryDetails.getComponentCount() > 0);
     dryProgress.setVisible(drying);
@@ -1073,13 +1106,8 @@ final class MutationPanel extends DialogScaffold {
     closeButton().setVisible(!running);
   }
 
-  private String submitReason(boolean drying, boolean busy) {
-    if (readiness != ReviewReadiness.READY) return CHECKING_INPUTS;
-    if (drying) return "Wait for the dry run to finish.";
-    if (incompleteScope(prepared))
-      return "Studio can't name every stage this would roll back. Roll back one receipt instead.";
-    if (busy) return "Check the earlier command before trying again.";
-    return acknowledge.isSelected() ? null : "Acknowledge the change before running.";
+  private static String reason(Refusal refusal) {
+    return refusal == null ? null : refusal.reason();
   }
 
   private String inputProblem() {
@@ -1161,6 +1189,11 @@ final class MutationPanel extends DialogScaffold {
     return false;
   }
 
+  private Activity currentActivity() {
+    return Activity.current(
+        siteBusy() || (shown != null && shown.running()), rehearsal != null && rehearsal.running());
+  }
+
   /// The chosen servers file is in the site, where no review reads one.
   private static final class SiteRefusal extends Exception {
     private static final long serialVersionUID = 1L;
@@ -1171,11 +1204,15 @@ final class MutationPanel extends DialogScaffold {
   }
 
   private void prepare() {
-    if (closed || worker != null || siteBusy()) return;
+    if (closed || currentStep() != Step.INPUTS) return;
+    var engine = engines.current().orElse(null);
+    if (reviewReason(engine, currentActivity()) != null) {
+      updateButtons();
+      return;
+    }
     acknowledge.setSelected(false);
-    final Path configuration;
-    final Engine engine = engines.current().orElse(null);
-    final String name = server.getText();
+    var configuration = Path.of(config.getText());
+    var name = server.getText();
     var target = CommandPickers.currentTarget(site, artifact);
     final MutationReview.Mode selected =
         mode == MutationReview.Mode.APPLY
@@ -1183,17 +1220,8 @@ final class MutationPanel extends DialogScaffold {
             : stagedRollback.isSelected()
                 ? MutationReview.Mode.ROLLBACK_STAGED
                 : MutationReview.Mode.ROLLBACK;
-    try {
-      if (engine == null) {
-        setDetails(WorkspaceEngine.NO_ENGINE);
-        return;
-      }
-      configuration = Path.of(config.getText());
-    } catch (RuntimeException ex) {
-      setDetails("Enter valid paths.");
-      return;
-    }
     var remembered = serverInputs.remembered();
+    var region = currentRegion();
     long request = ++generation;
     changedWhilePreparing = false;
     worker =
@@ -1205,7 +1233,7 @@ final class MutationPanel extends DialogScaffold {
 
           @Override
           protected void done() {
-            completePreparation(request, this);
+            completePreparation(request, region, this);
           }
         };
     updateButtons();
@@ -1293,7 +1321,8 @@ final class MutationPanel extends DialogScaffold {
         : new PriorApply("", new RolledBack(apply, null, null));
   }
 
-  private void completePreparation(long request, SwingWorker<PreparedReview, Void> completed) {
+  private void completePreparation(
+      long request, SiteState.Region region, SwingWorker<PreparedReview, Void> completed) {
     if (worker != completed) return;
     worker = null;
     if (closed || request != generation) {
@@ -1301,7 +1330,7 @@ final class MutationPanel extends DialogScaffold {
       return;
     }
     try {
-      showPreparedReview(completed.get());
+      showPreparedReview(completed.get(), region);
       return;
     } catch (ExecutionException ex) {
       showPreparationFailure(ex.getCause());
@@ -1314,15 +1343,19 @@ final class MutationPanel extends DialogScaffold {
     updateButtons();
   }
 
-  private void showPreparedReview(PreparedReview review) {
-    prepared = review.command();
-    if (waitingDefaults != null
-        && defaults != null
-        && !Objects.equals(defaults.regions().current(), waitingDefaults.regions().current())) {
-      endReview("The saved world region changed. Review the command and follow-up reads again.");
+  private void showPreparedReview(PreparedReview review, SiteState.Region region) {
+    var current = currentReviewInputs();
+    // The snapshot and block list describe the review as presented. The region is the one
+    // selected when preparation began, and determines which follow-up commands can be shown.
+    var reviewed = new ReviewInputs(review.command().executable(), region, current.siteUses());
+    var changed = reviewed.changedTo(current);
+    if (changed != null) {
+      endReview(changed.reason());
       return;
     }
-    usedAtReview = siteUses.get();
+    followUp.setSelected(true);
+    reviewedInputs = reviewed;
+    prepared = review.command();
     // The review includes the edits already made. Waiting choices may replace later inputs.
     edited.clear();
     if (changedWhilePreparing) {
@@ -1489,7 +1522,7 @@ final class MutationPanel extends DialogScaffold {
     followReads = java.util.List.of();
     String note = "";
     var engine = engines.current().filter(e -> e.executable().equals(frozen.executable()));
-    var region = defaults == null ? null : defaults.regions().current();
+    var region = reviewedInputs.region();
     if (engine.isEmpty())
       note = "The engine changed since this review, so Studio cannot read the world afterwards.";
     else if (region == null)
@@ -1523,7 +1556,6 @@ final class MutationPanel extends DialogScaffold {
         note = "The saved region cannot be read again, so fetch the world afterwards.";
       }
     say(followNote, note);
-    followUp.setSelected(true);
   }
 
   /// The dimension the reviewed plan or receipt names, or null when neither says.
@@ -1576,14 +1608,6 @@ final class MutationPanel extends DialogScaffold {
             + "</html>");
   }
 
-  /// A staged rollback whose stages the records cannot all name is not offered, since the review
-  /// would not state what the command reverses.
-  private static boolean incompleteScope(MutationReview review) {
-    return review != null
-        && review.mode() == MutationReview.Mode.ROLLBACK_STAGED
-        && review.rollbackScope().map(scope -> !scope.complete()).orElse(true);
-  }
-
   private void updateStage() {
     var run = shown;
     int last = run == null ? 0 : run.lastReportedStage();
@@ -1598,7 +1622,7 @@ final class MutationPanel extends DialogScaffold {
   }
 
   private void dryRun() {
-    if (!reviewReady() || mode != MutationReview.Mode.APPLY || siteBusy() || busyDialog()) return;
+    if (!admit(MutationAdmission::dryRun)) return;
     var frozen = prepared;
     var rememberServer =
         serverInputs.reserveChoice(frozen.config(), frozen.server().name(), facts(frozen), true);
@@ -1680,16 +1704,7 @@ final class MutationPanel extends DialogScaffold {
   }
 
   private void submit() {
-    if (!reviewReady()
-        || !acknowledge.isSelected()
-        || siteBusy()
-        || rehearsal != null && rehearsal.running()
-        || incompleteScope(prepared)) return;
-    if (prepared.mode() == MutationReview.Mode.APPLY
-        && !java.util.Objects.equals(siteUses.get(), usedAtReview)) {
-      endReview(INPUTS_MOVED);
-      return;
-    }
+    if (!admit(MutationAdmission::write)) return;
     try {
       var reviewed = prepared;
       var reads = followReads;
@@ -1711,9 +1726,10 @@ final class MutationPanel extends DialogScaffold {
       run.validated().thenRunAsync(rememberServer, SwingUtilities::invokeLater);
       shown = run;
       followingRun = true;
-      showRun(run);
       prepared = null;
+      reviewedInputs = null;
       acknowledge.setSelected(false);
+      showRun(run);
       lockInputs(true);
       refreshHistory(run);
     } catch (IllegalStateException ex) {

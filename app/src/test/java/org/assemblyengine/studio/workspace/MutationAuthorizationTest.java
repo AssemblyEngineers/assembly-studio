@@ -1,0 +1,399 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.event.ActionEvent;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JTextField;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns;
+import org.assemblyengine.studio.cli.MutationTestRuns;
+import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Prose;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
+
+class MutationAuthorizationTest {
+  private static final String PLAN = "p-49bcd844612d72ac";
+  private static final String RECEIPT = "r-000000000001";
+  private static final String REGION_CHANGED =
+      "The saved world region changed. Review the command and follow-up reads again.";
+  private static final SiteState.Region REGION =
+      new SiteState.Region("minecraft:overworld", 0, 0, 1, 1);
+  private static final SiteState.Region OTHER_REGION =
+      new SiteState.Region("minecraft:overworld", 1, 0, 1, 1);
+
+  @TempDir Path directory;
+  private Path site;
+  private Path config;
+  private WorkspaceEngine engines;
+  private SiteMemory memory;
+  private MutationRuns runs;
+  private MutationPanel panel;
+
+  @BeforeEach
+  void fixture() throws Exception {
+    var root = directory.toRealPath();
+    site = Files.createDirectory(root.resolve("site"));
+    copyFixture(
+        Path.of("src/test/resources/contracts/plan-directory/one-box/.ae"), site.resolve(".ae"));
+    config =
+        Files.writeString(
+            root.resolve("servers.json"),
+            """
+            {"sandbox":{"key":"fixture-only","port":1,"sandbox":true,"sites":["/site"]}}
+            """);
+    var executable = Files.writeString(root.resolve("ae"), "#!/bin/sh\nexit 1\n");
+    assertTrue(executable.toFile().setExecutable(true));
+    engines = WorkspaceEngine.fixed(new Engine(executable));
+    runs =
+        MutationTestRuns.create(
+            () -> {
+              throw new AssertionError("A refused write must never have a runner");
+            },
+            Duration.ofSeconds(5));
+    var saved = SiteMemory.prepare(root.resolve("settings"), site);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      memory = SiteMemory.open(saved, 1000, (failure, retry) -> {});
+      memory.update(state -> state.withRegion(REGION));
+    });
+  }
+
+  @AfterEach
+  void close() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      if (panel != null) panel.close();
+      if (memory != null) memory.close();
+    });
+  }
+
+  @Test
+  void aQueuedPreparationStillValidatesTheCurrentFields() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      open(MutationReview::capture);
+      var review = button("mutationReview");
+      var path = named(panel, "mutationConfiguration", JTextField.class);
+      assertTrue(review.isEnabled());
+      path.setText("relative.json");
+      assertFalse(review.isEnabled());
+      var reason = review.getToolTipText();
+      assertEquals("Choose an absolute path to a servers file.", reason);
+      dispatch(review);
+      assertEquals(reason, review.getToolTipText());
+      path.setText(config.toString());
+      assertTrue(review.isEnabled());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"mutationDryRun", "mutationSubmit"})
+  void applyActionsRefuseChangedSiteInputsBeforeTheNoticeArrives(String action) throws Exception {
+    var used = new AtomicReference<>(new CommandFlow.Inputs("a".repeat(64), "b".repeat(64)));
+    SwingUtilities.invokeAndWait(() -> {
+      open(MutationReview::capture);
+      panel.siteUses(used::get);
+      button("mutationReview").doClick();
+    });
+    awaitReview();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(button("mutationDryRun").isEnabled());
+      assertFalse(button("mutationSubmit").isEnabled());
+      acknowledgement().doClick();
+      assertTrue(button("mutationSubmit").isEnabled());
+      used.set(new CommandFlow.Inputs("a".repeat(64), "c".repeat(64)));
+      dispatch(button(action));
+      assertEnded(MutationPanel.INPUTS_MOVED);
+    });
+  }
+
+  @Test
+  void aSavedRegionChangeJustBeforeCaptureReturnsEndsTheReview() throws Exception {
+    var captured = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        open(pauseAfterCapture(captured, release));
+        button("mutationReview").doClick();
+      });
+      assertTrue(captured.await(5, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> memory.update(state -> state.withRegion(OTHER_REGION)));
+      release.countDown();
+      SwingTestSignals.awaitState(
+          () -> button("mutationReview").isEnabled() || acknowledgement().isEnabled(),
+          "preparation to finish");
+      SwingUtilities.invokeAndWait(() -> assertEnded(REGION_CHANGED));
+    } finally {
+      release.countDown();
+    }
+  }
+
+  @Test
+  void applyDescribesTheSiteInputsInUseWhenTheReviewIsShown() throws Exception {
+    var used = new AtomicReference<>(CommandFlow.Inputs.UNKNOWN);
+    var captured = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        open(pauseAfterCapture(captured, release));
+        panel.siteUses(used::get);
+        button("mutationReview").doClick();
+      });
+      assertTrue(captured.await(5, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(
+          () -> used.set(new CommandFlow.Inputs("a".repeat(64), "b".repeat(64))));
+      release.countDown();
+      awaitReview();
+      SwingUtilities.invokeAndWait(() -> {
+        panel.siteInputsMayHaveChanged();
+        assertTrue(button("mutationDryRun").isEnabled());
+        acknowledgement().doClick();
+        assertTrue(button("mutationSubmit").isEnabled());
+        assertNoSubmission();
+      });
+    } finally {
+      release.countDown();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = MutationReview.Mode.class,
+      names = {"APPLY", "ROLLBACK"})
+  void aSavedRegionChangeJustBeforeAWriteRequiresAnotherReview(MutationReview.Mode mode)
+      throws Exception {
+    if (mode == MutationReview.Mode.ROLLBACK)
+      copyFixture(Path.of("src/test/resources/ownership-index/merged-claim"), site);
+    SwingUtilities.invokeAndWait(() -> {
+      open(mode, MutationReview::capture);
+      button("mutationReview").doClick();
+    });
+    awaitReview();
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(mode == MutationReview.Mode.APPLY, button("mutationDryRun").isEnabled());
+      acknowledgement().doClick();
+      assertTrue(button("mutationSubmit").isEnabled());
+      memory.update(state -> state.withRegion(OTHER_REGION));
+      dispatch(button("mutationSubmit"));
+      assertEnded(REGION_CHANGED);
+    });
+  }
+
+  @Test
+  void replacingTheEngineBeforeItsListenerRunsCannotAuthorizeTheOldCommand() throws Exception {
+    prepare();
+    SwingUtilities.invokeAndWait(() -> {
+      acknowledgement().doClick();
+      assertTrue(button("mutationSubmit").isEnabled());
+      engines.use(new Engine(site.resolveSibling("other-ae")));
+      dispatch(button("mutationSubmit"));
+      assertEnded(MutationPanel.OUTSIDE_CHANGED);
+    });
+  }
+
+  @Test
+  void aLateSiteOwnerBlocksBothActionsUntilItReleasesTheSite() throws Exception {
+    prepare();
+    SwingUtilities.invokeAndWait(() -> {
+      var dryRun = button("mutationDryRun");
+      var write = button("mutationSubmit");
+      acknowledgement().doClick();
+      assertTrue(dryRun.isEnabled());
+      assertTrue(write.isEnabled());
+      var lease = runs.ownership().acquire(site);
+      assertTrue(runs.active(site), "the lease represents another command holding the site");
+      try {
+        dispatch(dryRun);
+        dispatch(write);
+        assertFalse(dryRun.isEnabled());
+        assertFalse(write.isEnabled());
+        assertEquals("Wait for the running command to finish.", dryRun.getToolTipText());
+        assertEquals("Check the earlier command before trying again.", write.getToolTipText());
+        assertNoSubmission();
+      } finally {
+        lease.release();
+      }
+      panel.siteFilesMayHaveChanged(null);
+    });
+    SwingTestSignals.awaitState(
+        () -> button("mutationDryRun").isEnabled() && button("mutationSubmit").isEnabled(),
+        "both actions to return after the owner releases the site and the files are checked");
+  }
+
+  @Test
+  void outstandingInputChecksBlockBothActionsEvenIfAcknowledgementWasAlreadyGiven()
+      throws Exception {
+    prepare();
+    var checking = new CountDownLatch(1);
+    var finish = new CountDownLatch(1);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        acknowledgement().doClick();
+        panel.inputCheckForTest(frozen -> {
+          checking.countDown();
+          await(finish);
+          return frozen.changed();
+        });
+        panel.siteFilesMayHaveChanged(null);
+      });
+      assertTrue(checking.await(5, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        var dryRun = button("mutationDryRun");
+        var write = button("mutationSubmit");
+        assertFalse(acknowledgement().isEnabled());
+        assertTrue(acknowledgement().isSelected());
+        assertFalse(dryRun.isEnabled());
+        assertFalse(write.isEnabled());
+        assertEquals("Studio is checking the reviewed files…", dryRun.getToolTipText());
+        assertEquals(dryRun.getToolTipText(), write.getToolTipText());
+        dispatch(dryRun);
+        dispatch(write);
+        assertNoSubmission();
+      });
+    } finally {
+      finish.countDown();
+    }
+    SwingTestSignals.awaitState(
+        () -> button("mutationDryRun").isEnabled() && button("mutationSubmit").isEnabled(),
+        "both actions to return after a successful check");
+  }
+
+  @Test
+  void changingTheFollowUpChoiceRequiresAnotherAcknowledgementForTheWrite() throws Exception {
+    prepare();
+    SwingUtilities.invokeAndWait(() -> {
+      var write = button("mutationSubmit");
+      var followUp = named(panel, "mutationFollowUp", JCheckBox.class);
+      assertTrue(followUp.isVisible() && followUp.isSelected());
+      assertEquals("Apply and verify", write.getText());
+      acknowledgement().doClick();
+      assertTrue(write.isEnabled());
+      followUp.setSelected(false);
+      assertFalse(acknowledgement().isSelected());
+      assertEquals("Apply", write.getText());
+      assertFalse(write.isEnabled());
+      assertTrue(button("mutationDryRun").isEnabled());
+      dispatch(write);
+      assertNoSubmission();
+      acknowledgement().doClick();
+      assertTrue(write.isEnabled());
+    });
+  }
+
+  private static void await(CountDownLatch latch) {
+    try {
+      assertTrue(latch.await(5, TimeUnit.SECONDS));
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(interrupted);
+    }
+  }
+
+  private void assertEnded(String reason) {
+    assertNoSubmission();
+    assertFalse(acknowledgement().isEnabled());
+    assertTrue(button("mutationReview").isEnabled());
+    assertEquals(reason, named(panel, "mutationSummary", Prose.class).getText());
+  }
+
+  private void assertNoSubmission() {
+    assertTrue(runs.history(site).isEmpty());
+    assertFalse(named(panel, "mutationDryResult", Prose.class).isVisible());
+  }
+
+  private void open(MutationPanel.Capture capture) {
+    open(MutationReview.Mode.APPLY, capture);
+  }
+
+  private void open(MutationReview.Mode mode, MutationPanel.Capture capture) {
+    panel = new MutationPanel(site, null, runs, mode, engines, capture);
+    panel.serverInputs().rememberIn(memory);
+    panel.refreshDefaults(
+        new CommandFixture(site)
+            .plans(List.of(PLAN), PLAN)
+            .receipts(List.of(RECEIPT), RECEIPT)
+            .rollback(List.of(RECEIPT))
+            .servers(config, List.of("sandbox"), "sandbox")
+            .regions(REGION, Map.of())
+            .build());
+  }
+
+  private static MutationPanel.Capture pauseAfterCapture(
+      CountDownLatch captured, CountDownLatch release) {
+    return (mode, engine, folder, servers, name, id) -> {
+      var frozen = MutationReview.capture(mode, engine, folder, servers, name, id);
+      captured.countDown();
+      await(release);
+      return frozen;
+    };
+  }
+
+  private static void copyFixture(Path source, Path destination) throws Exception {
+    try (var paths = Files.walk(source)) {
+      for (var path : paths.toList()) {
+        var target = destination.resolve(source.relativize(path));
+        if (Files.isDirectory(path)) Files.createDirectories(target);
+        else Files.copy(path, target);
+      }
+    }
+  }
+
+  private void prepare() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      open(MutationReview::capture);
+      button("mutationReview").doClick();
+    });
+    awaitReview();
+  }
+
+  private void awaitReview() throws Exception {
+    SwingTestSignals.awaitEnabled(SwingTestSignals.onEdt(this::acknowledgement));
+  }
+
+  private JButton button(String name) {
+    var primary = panel.button(name);
+    return primary != null ? primary : named(panel, name, JButton.class);
+  }
+
+  private JCheckBox acknowledgement() {
+    return named(panel, "mutationAcknowledgement", JCheckBox.class);
+  }
+
+  private static void dispatch(JButton button) {
+    var event = new ActionEvent(button, ActionEvent.ACTION_PERFORMED, button.getActionCommand());
+    for (var listener : button.getActionListeners()) listener.actionPerformed(event);
+  }
+
+  private static <T extends Component> T named(Container root, String name, Class<T> type) {
+    for (var component : root.getComponents()) {
+      if (name.equals(component.getName())) return type.cast(component);
+      if (component instanceof Container child) {
+        var found = named(child, name, type);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+}

@@ -2603,7 +2603,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   /// The snapshot and block list the site uses, for an Apply review to hold and compare.
-  Object siteUses() {
+  CommandFlow.Inputs siteUses() {
     return usedInputs();
   }
 
