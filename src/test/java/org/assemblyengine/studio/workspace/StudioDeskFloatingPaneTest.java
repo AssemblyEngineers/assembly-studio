@@ -10,11 +10,18 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
+import java.awt.KeyboardFocusManager;
 import java.awt.Window;
 import java.awt.event.ActionEvent;
 import java.awt.event.HierarchyListener;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.WindowEvent;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -25,14 +32,21 @@ import javax.swing.JComponent;
 import javax.swing.JDialog;
 import javax.swing.JFrame;
 import javax.swing.JList;
+import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.lsp.LanguageContext.Change;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.FocusReturn;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -189,15 +203,148 @@ class StudioDeskFloatingPaneTest {
     });
   }
 
+  @Test
+  void floatingBindingsFollowSiteActionsUntilRedock() throws Exception {
+    openWorkspace();
+    SwingUtilities.invokeAndWait(() -> {
+      view.run("view.findings");
+      var dialog = floatPane("findings");
+      var keys = dialog.getRootPane().getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT);
+      var shortcut = KeyStroke.getKeyStroke("F9");
+      var action =
+          SiteAction.of("fixture.inspect", "Inspect example", () -> {}).withKeys("F9", "F9");
+      var actions = view.siteActions();
+      actions.register(action);
+      assertEquals(action.id(), keys.get(shortcut));
+      assertTrue(actions.remove(action.id()));
+      assertNull(keys.get(shortcut));
+
+      button(dialog, DockActions.DOCK).doClick(0);
+      actions.register(action);
+      assertFalse(dialog.isDisplayable());
+      assertNull(keys.get(shortcut));
+      var next = floatPane("findings");
+      assertEquals(
+          action.id(),
+          next.getRootPane()
+              .getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT)
+              .get(shortcut));
+    });
+  }
+
+  @Test
+  @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
+  void floatingFindingsReviewMovesFocusAndKeepsFindingShortcuts(@TempDir Path site)
+      throws Exception {
+    var model = DemoSite.openLocal(reviewSite(site));
+    openWorkspace(model);
+    var engine = CellEditorWorkspaceTest.connect(model);
+    var inputs = StoredInputs.list(site);
+    engine
+        .setContext(
+            Change.select(inputs.newestSnapshot().orElseThrow().digest()),
+            Change.select(inputs.newestRegistry().orElseThrow().digest()))
+        .get(15, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> {
+      view.run("view.findings");
+      findingsQuery().setText("keyboard-review.ae");
+    });
+    CellEditorWorkspaceTest.await(
+        "three live findings ready for review",
+        () ->
+            view.allFindings().navigable().size() == 3
+                && view.unavailableReason(FindingFixPresenter.REVIEW) == null);
+    SwingUtilities.invokeAndWait(this::reviewFromFloatingFindings);
+  }
+
+  private static Path reviewSite(Path site) throws IOException {
+    var fixture = Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS"));
+    for (var input :
+        List.of("site.ae", "ae.lock", ".ae/components", ".ae/registry", ".ae/snapshots")) {
+      try (var paths = Files.walk(fixture.resolve(input))) {
+        for (var source : paths.toList()) {
+          var target = site.resolve(fixture.relativize(source));
+          if (Files.isDirectory(source)) Files.createDirectories(target);
+          else Files.copy(source, target);
+        }
+      }
+    }
+    Files.writeString(
+        site.resolve("keyboard-review.ae"),
+        """
+        cells east_pier {
+          box = { min = [2, 0, 1] max = [2, 0, 1] }
+          block = "minecraft:stnoe"
+        }
+        cells west_pier {
+          box = { min = [4, 0, 1] max = [4, 0, 1] }
+          block = "minecraft:stnoe"
+        }
+        cells north_pier {
+          box = { min = [6, 0, 1] max = [6, 0, 1] }
+          block = "minecraft:stnoe"
+        }
+        """);
+    return site;
+  }
+
+  private void reviewFromFloatingFindings() {
+    var dialog = floatPane("findings");
+    var query = findingsQuery();
+    var review =
+        CellEditorWorkspaceTest.find(dialog, AbstractButton.class, FindingFixPresenter.REVIEW);
+    assertPaneShownIn(query, dialog);
+    assertPaneShownIn(review, dialog);
+    try (var focus = new WindowKeys()) {
+      frame.getRootPane().setFocusable(true);
+      focus.moveTo(frame.getRootPane());
+      focus.moveTo(review);
+      focus.press(KeyEvent.VK_SPACE, 0, ' ');
+      frame.validate();
+      var comparison = StudioDeskTest.find(view, FindingFixComparison.class, null);
+      assertPaneShownIn(comparison, frame);
+      var source =
+          CellEditorWorkspaceTest.find(
+              comparison, AbstractButton.class, FindingFixPresenter.SOURCE);
+      assertPaneShownIn(source, frame);
+      focus.followRequest(source);
+      focus.press(KeyEvent.VK_TAB, 0, '\t');
+      var close =
+          CellEditorWorkspaceTest.find(comparison, AbstractButton.class, FindingFixPresenter.CLOSE);
+      assertPaneShownIn(close, frame);
+      focus.followRequest(close);
+      verifyFloatingFindingKeys(focus, query);
+    }
+  }
+
+  private void verifyFloatingFindingKeys(WindowKeys focus, JTextField query) {
+    var findings = view.allFindings();
+    var rows = findings.navigable();
+    assertEquals(rows.getFirst(), findings.selectedLiveFinding());
+    focus.moveTo(query);
+    focus.press(KeyEvent.VK_F8, 0, KeyEvent.CHAR_UNDEFINED);
+    assertEquals(rows.get(1), findings.selectedLiveFinding());
+    focus.press(KeyEvent.VK_F8, InputEvent.SHIFT_DOWN_MASK, KeyEvent.CHAR_UNDEFINED);
+    assertEquals(rows.getFirst(), findings.selectedLiveFinding());
+    assertSame(query, focus.getFocusOwner());
+  }
+
+  private JTextField findingsQuery() {
+    return StudioDeskTest.find(view.allFindings().surface(), JTextField.class, "findingsQuery");
+  }
+
   private void openWorkspace() throws Exception {
+    openWorkspace(DemoSite.open(Path.of("demo/sites/neotrains-east").toAbsolutePath()));
+  }
+
+  private void openWorkspace(DemoSite model) throws Exception {
     var loaded = new CountDownLatch(1);
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var previousHost = WorkspaceView.hostFactory;
       StudioDesk.install();
       try {
-        view =
-            new WorkspaceView(DemoSite.open(Path.of("demo/sites/neotrains-east").toAbsolutePath()));
+        view = new WorkspaceView(model);
       } finally {
         WorkspaceView.hostFactory = previousHost;
       }
@@ -287,5 +434,67 @@ class StudioDeskFloatingPaneTest {
     assertTrue(control.isShowing(), () -> control.getClass().getName() + " is hidden");
     assertTrue(control.getWidth() > 0 && control.getHeight() > 0);
     assertSame(window, SwingUtilities.getWindowAncestor(control));
+  }
+
+  /// Routes key events through AWT and Swing on mounted controls. Input verification observes focus
+  /// requests before the native peer so this test can leave the desktop's focus alone.
+  private static final class WindowKeys extends DefaultKeyboardFocusManager
+      implements FocusReturn.Grants, AutoCloseable {
+    private final KeyboardFocusManager previous = getCurrentKeyboardFocusManager();
+    private JComponent requested;
+    private final InputVerifier capture =
+        new InputVerifier() {
+          @Override
+          public boolean verify(JComponent input) {
+            return false;
+          }
+
+          @Override
+          public boolean shouldYieldFocus(JComponent source, JComponent target) {
+            requested = target;
+            return verify(source);
+          }
+        };
+
+    WindowKeys() {
+      setCurrentKeyboardFocusManager(this);
+    }
+
+    void moveTo(JComponent target) {
+      target.setInputVerifier(capture);
+      setGlobalFocusedWindow(SwingUtilities.getWindowAncestor(target));
+      setGlobalFocusOwner(target);
+      setGlobalPermanentFocusOwner(target);
+    }
+
+    @Override
+    public void grant(Component target) {
+      if (target instanceof JComponent component
+          && SwingUtilities.getWindowAncestor(component) == getFocusedWindow()) moveTo(component);
+    }
+
+    void followRequest(JComponent target) {
+      assertNotNull(target);
+      assertSame(target, requested, "Swing focus request");
+      requested = null;
+      moveTo(target);
+    }
+
+    void press(int code, int modifiers, char character) {
+      for (int id : new int[] {KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED}) {
+        var owner = getFocusOwner();
+        assertNotNull(owner);
+        dispatchEvent(
+            new KeyEvent(owner, id, System.currentTimeMillis(), modifiers, code, character));
+      }
+    }
+
+    @Override
+    public void close() {
+      setGlobalFocusOwner(null);
+      setGlobalPermanentFocusOwner(null);
+      setGlobalFocusedWindow(null);
+      setCurrentKeyboardFocusManager(previous);
+    }
   }
 }

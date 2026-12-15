@@ -89,7 +89,11 @@ final class FindingFixComparison extends StudioPanel {
   }
 
   void focusControls() {
-    FocusReturn.request(source.isEnabled() ? source : close);
+    FocusReturn.request(controlsFocusTarget());
+  }
+
+  JButton controlsFocusTarget() {
+    return source.isEnabled() ? source : close;
   }
 
   private static void available(JButton button, String reason) {

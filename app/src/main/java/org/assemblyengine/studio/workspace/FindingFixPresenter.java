@@ -105,7 +105,7 @@ final class FindingFixPresenter implements AutoCloseable {
 
   private void start() {
     if (session != null && !session.terminal()) {
-      comparison.focusControls();
+      focusComparison();
       return;
     }
     end(null);
@@ -119,7 +119,23 @@ final class FindingFixPresenter implements AutoCloseable {
     }
     if (findings.selectedLiveFinding() == null) findings.step(1, null);
     review.refresh();
-    comparison.focusControls();
+    focusComparison();
+  }
+
+  private void focusComparison() {
+    if (!placementCurrent()) return;
+    var target = comparison.controlsFocusTarget();
+    var destination = SwingUtilities.getWindowAncestor(target);
+    var focusedWindow = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusedWindow();
+    // Only the floating drawer can hand focus across windows. A popup or another workspace
+    // may still hold the keyboard while the comparison opens.
+    if (destination != null
+        && focusedWindow != null
+        && destination != focusedWindow
+        && dock.isFloating("findings")
+        && focusedWindow == SwingUtilities.getWindowAncestor(findings.surface())) {
+      if (target.isShowing()) target.requestFocus();
+    } else FocusReturn.request(target);
   }
 
   private boolean drawerVisible() {

@@ -44,6 +44,7 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.plaf.basic.BasicSplitPaneDivider;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.actions.StudioAction;
@@ -997,7 +998,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     if (detached == null) return;
     var spec = registry.find(id);
     if (spec != null) pages.get(id).attach(home(spec), id);
-    detached.window.dispose();
+    detached.dispose();
   }
 
   @Override
@@ -1029,16 +1030,27 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private final class FloatingPane {
     private final String id;
     private final JDialog window;
+    private final Runnable stopKeys;
 
     FloatingPane(PaneSpec pane) {
       id = pane.id();
       window = DialogScaffold.floatingPane(StudioDesk.this, pane.title(), this::dock);
+      // The page can return to the workspace. The shortcuts and their subscription belong to
+      // the dialog so docked controls regain the workspace's bindings without a second copy.
+      stopKeys =
+          KeyBindings.install(
+              window.getRootPane(), JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, owner);
       var button = command(owner, DockActions.DOCK, "Dock pane", "snap");
       button.beforeDispatch(() -> {
         dock();
         return true;
       });
       window.add(bar(button), BorderLayout.SOUTH);
+    }
+
+    private void dispose() {
+      stopKeys.run();
+      window.dispose();
     }
 
     private void dock() {
@@ -1318,7 +1330,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     disposed = true;
     keyboard.removePropertyChangeListener("permanentFocusOwner", workFocus);
     layouts.close();
-    for (var detached : floating.values()) detached.window.dispose();
+    for (var detached : floating.values()) detached.dispose();
     floating.clear();
     stopPanes.run();
     stopActions.run();
