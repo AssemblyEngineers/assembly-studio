@@ -12,16 +12,56 @@ import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
 /// operation could still be retried.
 final class SiteOperationVerification {
   interface Progress {
+    /// Null means the record is absent. An unreadable record fails the load.
     CompletableFuture<State> load();
 
     CompletableFuture<Void> save(State state);
+  }
+
+  /// The identity binds close approval to one revision and one attempt to save it. A terminal state
+  /// also has a checkpoint because removing the previous record can fail.
+  static final class Checkpoint {
+    private final State state;
+    private final CompletableFuture<Void> completion;
+
+    private Checkpoint(State state, CompletableFuture<Void> completion) {
+      this.state = state;
+      this.completion = completion;
+    }
+
+    State state() {
+      return state;
+    }
+
+    boolean sameRevision(Checkpoint other) {
+      return other != null && state == other.state;
+    }
+
+    boolean pending() {
+      return !completion.isDone();
+    }
+
+    boolean failed() {
+      return completion.isCompletedExceptionally();
+    }
+
+    boolean saved() {
+      return completion.isDone() && !failed();
+    }
+
+    void whenFinished(Runnable ready) {
+      completion.whenCompleteAsync((ignored, failure) -> ready.run(), SwingUtilities::invokeLater);
+    }
   }
 
   private final Path site;
   private final OperationFollowThrough followThrough;
   private final Progress progress;
   private final Consumer<State> changed;
-  private final Consumer<State> saveFailed;
+  private final Consumer<Checkpoint> saveNotice;
+  private final Runnable reportUnreadable;
+  private Checkpoint checkpoint;
+  private boolean unreadable;
   private boolean closed;
   private long latestSettlement;
 
@@ -30,19 +70,26 @@ final class SiteOperationVerification {
       OperationFollowThrough.Runner runner,
       Progress progress,
       Consumer<State> changed,
-      Consumer<State> saveFailed) {
+      Consumer<Checkpoint> saveNotice,
+      Runnable reportUnreadable) {
     this.site = site.toAbsolutePath().normalize();
     this.followThrough = new OperationFollowThrough(runner, () -> !closed, this::advanced);
     this.progress = progress;
     this.changed = changed;
-    this.saveFailed = saveFailed;
+    this.saveNotice = saveNotice;
+    this.reportUnreadable = reportUnreadable;
   }
 
   State state() {
     return followThrough.state();
   }
 
+  Checkpoint checkpoint() {
+    return checkpoint;
+  }
+
   String unavailableReason() {
+    if (!closed && unreadable) return "Studio could not read saved verification progress.";
     return followThrough.unavailableReason();
   }
 
@@ -68,24 +115,47 @@ final class SiteOperationVerification {
     if (closed || progress == null) return;
     progress
         .load()
-        .thenAcceptAsync(
-            saved -> {
-              if (saved != null && isCurrent(null) && site.equals(saved.operation().site()))
+        .whenCompleteAsync(
+            (saved, failure) -> {
+              if (!isCurrent(null)) return;
+              if (failure != null) {
+                unreadable = true;
+                reportUnreadable.run();
+              } else if (saved != null && site.equals(saved.operation().site()))
                 followThrough.restore(saved);
             },
             SwingUtilities::invokeLater);
   }
 
   private void advanced(State state) {
-    if (progress != null)
-      progress
-          .save(state)
-          .whenCompleteAsync(
-              (ignored, failure) -> {
-                if (failure != null && isCurrent(state)) saveFailed.accept(state);
-              },
-              SwingUtilities::invokeLater);
+    unreadable = false;
+    if (progress != null) saveCheckpoint(state, false);
     changed.accept(state);
+  }
+
+  /// Saves the same frozen state without resuming a read, check or comparison.
+  Checkpoint retrySave(Checkpoint failed) {
+    if (closed || failed == null || checkpoint != failed || !failed.failed()) return null;
+    return saveCheckpoint(failed.state(), true);
+  }
+
+  /// Admission can observe a failed write before its status notification reaches the event queue.
+  boolean showSaveFailure() {
+    var current = checkpoint;
+    if (closed || current == null || !current.failed()) return false;
+    saveNotice.accept(current);
+    return true;
+  }
+
+  private Checkpoint saveCheckpoint(State state, boolean retry) {
+    var attempt = new Checkpoint(state, progress.save(state));
+    checkpoint = attempt;
+    // Initial success needs no message. A retry also clears the previous failure on success.
+    attempt.whenFinished(() -> {
+      if (!closed && checkpoint == attempt && (retry || attempt.failed()))
+        saveNotice.accept(attempt);
+    });
+    return attempt;
   }
 
   /// Already queued writes still belong to this site. Closing retires callbacks, not those writes.

@@ -3,40 +3,56 @@ package org.assemblyengine.studio.workspace;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.DocumentDialogs.VerificationClose;
+import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
+import org.assemblyengine.studio.workspace.SiteOperationVerification.Checkpoint;
 
 /// A window can be asked to close directly or as part of a multi-window quit. Every request
 /// finishes once, even if disposal interrupts a save.
 final class WorkspaceClosing implements AutoCloseable {
+  private record Approval(WorkspaceCloseSnapshot files, Checkpoint checkpoint) {}
+
   private final DocumentActions documents;
   private final EditorPanel editor;
   private final Supplier<KitPanes> kits;
   private final SessionOperations operations;
+  private final SiteOperationVerification verification;
   private final Supplier<ClosePolicy> activity;
   private final StatusBar status;
   private final Runnable worldBlocked;
   private final Runnable retryQuit;
   private boolean disposed;
+  // A second window close request must not open another checkpoint decision during a modal loop.
+  private CloseRequest checkpointRequest;
   private final List<CloseRequest> pendingCloseRequests = new ArrayList<>();
 
   private final class CloseRequest {
-    private final Runnable accepted;
+    private final Function<State, VerificationClose> decideProgress;
+    private final Consumer<Approval> accepted;
     private final Runnable cancelled;
     private boolean finished;
 
-    private CloseRequest(Runnable accepted, Runnable cancelled) {
+    private CloseRequest(
+        Function<State, VerificationClose> decideProgress,
+        Consumer<Approval> accepted,
+        Runnable cancelled) {
+      this.decideProgress = decideProgress;
       this.accepted = accepted;
       this.cancelled = cancelled;
     }
 
-    private void finish(boolean accept) {
+    private void finish(Approval approval) {
       if (finished) return;
       finished = true;
       pendingCloseRequests.remove(this);
-      (accept ? accepted : cancelled).run();
+      if (checkpointRequest == this) checkpointRequest = null;
+      if (approval == null) cancelled.run();
+      else accepted.accept(approval);
     }
   }
 
@@ -45,6 +61,7 @@ final class WorkspaceClosing implements AutoCloseable {
       EditorPanel editor,
       Supplier<KitPanes> kits,
       SessionOperations operations,
+      SiteOperationVerification verification,
       Supplier<ClosePolicy> activity,
       StatusBar status,
       Runnable worldBlocked,
@@ -53,14 +70,27 @@ final class WorkspaceClosing implements AutoCloseable {
     this.editor = editor;
     this.kits = kits;
     this.operations = operations;
+    this.verification = verification;
     this.activity = activity;
     this.status = status;
     this.worldBlocked = worldBlocked;
     this.retryQuit = retryQuit;
   }
 
-  void request(IntSupplier decide, Runnable accept, Runnable cancel) {
-    if (disposed) {
+  void request(
+      IntSupplier decide,
+      Function<State, VerificationClose> decideProgress,
+      Runnable accept,
+      Runnable cancel) {
+    request(decide, decideProgress, approval -> accept.run(), cancel);
+  }
+
+  private void request(
+      IntSupplier decide,
+      Function<State, VerificationClose> decideProgress,
+      Consumer<Approval> accept,
+      Runnable cancel) {
+    if (disposed || checkpointRequest != null) {
       cancel.run();
       return;
     }
@@ -69,29 +99,29 @@ final class WorkspaceClosing implements AutoCloseable {
       cancel.run();
       return;
     }
-    if (!editor.dirty() && !unsavedKit()) {
-      accept.run();
-      return;
-    }
-    var request = new CloseRequest(accept, cancel);
+    var request = new CloseRequest(decideProgress, accept, cancel);
     pendingCloseRequests.add(request);
     var prompted = capture();
+    if (!editor.dirty() && !unsavedKit()) {
+      resolveCheckpoint(request, prompted);
+      return;
+    }
     var approval = TabRevisions.capture(editor.openTabs());
     var choice = DocumentDialogs.Unsaved.from(decide.getAsInt());
     if (request.finished) return;
     if (choice == DocumentDialogs.Unsaved.CANCEL || blocked()) {
-      request.finish(false);
+      request.finish(null);
       return;
     }
     boolean save = choice == DocumentDialogs.Unsaved.SAVE;
     // A nested event loop can change either a document or a kit while the prompt is open.
     if (!prompted.equals(capture()) || (save && !approval.matchesOpenTabs(editor.openTabs()))) {
       status.message("The open files changed. Review them before closing.");
-      request.finish(false);
+      request.finish(null);
       return;
     }
     if (save) saveForClose(request, approval);
-    else request.finish(true);
+    else resolveCheckpoint(request, prompted);
   }
 
   boolean unsavedKit() {
@@ -118,14 +148,14 @@ final class WorkspaceClosing implements AutoCloseable {
 
   private void saveForClose(CloseRequest request, TabRevisions approval) {
     if (editor.dirty()) {
-      documents.saveAllForClose(approval, () -> saveKits(request), () -> request.finish(false));
+      documents.saveAllForClose(approval, () -> saveKits(request), () -> request.finish(null));
     } else saveKits(request);
   }
 
   private void saveKits(CloseRequest request) {
     if (request.finished) return;
     if (newDesignEdits()) {
-      request.finish(false);
+      request.finish(null);
       return;
     }
     var panes = kits.get();
@@ -136,7 +166,7 @@ final class WorkspaceClosing implements AutoCloseable {
   private void finishSavedClose(CloseRequest request, boolean saved) {
     if (request.finished) return;
     if (!saved) {
-      request.finish(false);
+      request.finish(null);
       return;
     }
     // The last save can publish before its worker exits. Recheck the decision once both
@@ -146,9 +176,77 @@ final class WorkspaceClosing implements AutoCloseable {
         .writes()
         .whenIdle(() -> {
           if (request.finished) return;
-          request.finish(
-              !blocked() && !newDesignEdits() && !unsavedKit() && savedState.equals(capture()));
+          if (blocked() || newDesignEdits() || unsavedKit() || !savedState.equals(capture()))
+            request.finish(null);
+          else resolveCheckpoint(request, savedState);
         });
+  }
+
+  private void resolveCheckpoint(CloseRequest request, WorkspaceCloseSnapshot files) {
+    if (!stillApproved(request, files)) return;
+    if (checkpointRequest != null && checkpointRequest != request) {
+      request.finish(null);
+      return;
+    }
+    checkpointRequest = request;
+    var checkpoint = verification.checkpoint();
+    if (checkpoint == null) request.finish(new Approval(files, null));
+    else if (checkpoint.pending()) checkpoint.whenFinished(() -> resolveCheckpoint(request, files));
+    else if (checkpoint.failed()) decideCheckpoint(request, files, checkpoint);
+    else request.finish(new Approval(files, checkpoint));
+  }
+
+  private void decideCheckpoint(
+      CloseRequest request, WorkspaceCloseSnapshot files, Checkpoint checkpoint) {
+    verification.showSaveFailure();
+    var choice = request.decideProgress.apply(checkpoint.state());
+    if (choice == VerificationClose.CANCEL) {
+      request.finish(null);
+      return;
+    }
+    if (!stillApproved(request, files)) return;
+    if (verification.checkpoint() == checkpoint) {
+      if (choice == VerificationClose.CLOSE_WITHOUT_PROGRESS) {
+        request.finish(new Approval(files, checkpoint));
+        return;
+      }
+      verification.retrySave(checkpoint);
+    }
+    // A nested event loop can start another attempt. Only a successful save of the reviewed
+    // revision can finish this close once the attempt shown in the dialog is superseded.
+    awaitRetry(request, files, checkpoint);
+  }
+
+  private void awaitRetry(CloseRequest request, WorkspaceCloseSnapshot files, Checkpoint reviewed) {
+    if (!stillApproved(request, files)) return;
+    var current = verification.checkpoint();
+    if (!reviewed.sameRevision(current)) {
+      showVerificationChange("Verification progress changed. Review it before closing.");
+      request.finish(null);
+    } else if (current.pending()) {
+      current.whenFinished(() -> awaitRetry(request, files, reviewed));
+    } else if (current.saved()) {
+      request.finish(new Approval(files, current));
+    } else {
+      verification.showSaveFailure();
+      request.finish(null);
+    }
+  }
+
+  private boolean stillApproved(CloseRequest request, WorkspaceCloseSnapshot files) {
+    if (request.finished) return false;
+    if (blocked()) {
+      request.finish(null);
+      return false;
+    }
+    if (files.equals(capture())) return true;
+    status.message("The open files changed. Review them before closing.");
+    request.finish(null);
+    return false;
+  }
+
+  private void showVerificationChange(String message) {
+    if (!verification.showSaveFailure()) status.message(message);
   }
 
   private boolean newDesignEdits() {
@@ -158,11 +256,14 @@ final class WorkspaceClosing implements AutoCloseable {
   }
 
   void prepareQuit(
-      IntSupplier decide, Consumer<QuitCoordinator.PreparedClose> done, Runnable commit) {
+      IntSupplier decide,
+      Function<State, VerificationClose> decideProgress,
+      Consumer<QuitCoordinator.PreparedClose> done,
+      Runnable commit) {
     request(
         decide,
-        () -> {
-          var approved = capture();
+        decideProgress,
+        approved -> {
           var prepared = new QuitCoordinator.PreparedClose(() -> canCommit(approved), commit);
           operations.whenIdle(() -> done.accept(prepared));
         },
@@ -173,10 +274,17 @@ final class WorkspaceClosing implements AutoCloseable {
     return WorkspaceCloseSnapshot.capture(editor, kits.get());
   }
 
-  private boolean canCommit(WorkspaceCloseSnapshot approved) {
+  private boolean canCommit(Approval approved) {
     if (disposed) return false;
-    var block = activity.get().quitBlock(approved.equals(capture()));
-    if (block == null) return true;
+    var block = activity.get().quitBlock(approved.files().equals(capture()));
+    if (block == null) {
+      var current = verification.checkpoint();
+      var reviewed = approved.checkpoint();
+      if (current == reviewed) return true;
+      if (reviewed != null && reviewed.sameRevision(current) && current.saved()) return true;
+      showVerificationChange("Verification progress changed. Review it before quitting.");
+      return false;
+    }
     String reason =
         switch (block) {
           case WORLD -> "Studio can’t quit until it can confirm the world command has stopped.";
@@ -194,6 +302,6 @@ final class WorkspaceClosing implements AutoCloseable {
   @Override
   public void close() {
     disposed = true;
-    for (var request : List.copyOf(pendingCloseRequests)) request.finish(false);
+    for (var request : List.copyOf(pendingCloseRequests)) request.finish(null);
   }
 }

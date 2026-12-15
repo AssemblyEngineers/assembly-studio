@@ -1,13 +1,17 @@
 package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import org.assemblyengine.studio.lifecycle.SaveQueue;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
 
@@ -57,15 +61,23 @@ final class PendingOperationStore implements SiteOperationVerification.Progress 
 
   private static State read(Path file, Path root) {
     try {
-      if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) return null;
+      var attributes =
+          Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+      if (!attributes.isRegularFile())
+        throw new IOException("Pending verification is not a regular file.");
       try (var input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
         var bytes = input.readNBytes(MAX_RECORD_BYTES + 1);
-        if (bytes.length > MAX_RECORD_BYTES) return null;
-        return OperationFollowThrough.decode(new String(bytes, StandardCharsets.UTF_8), root);
+        if (bytes.length > MAX_RECORD_BYTES)
+          throw new IOException("Pending verification exceeds the record size limit.");
+        var text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        var state = OperationFollowThrough.decode(text, root);
+        if (state == null) throw new IOException("Pending verification record is invalid.");
+        return state;
       }
-    } catch (IOException | RuntimeException unreadable) {
-      // The receipts are still available when an unreadable record is skipped.
+    } catch (NoSuchFileException absent) {
       return null;
+    } catch (IOException unreadable) {
+      throw new CompletionException(unreadable);
     }
   }
 

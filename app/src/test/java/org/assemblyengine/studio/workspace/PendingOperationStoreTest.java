@@ -55,8 +55,7 @@ class PendingOperationStoreTest {
     older.get(5, TimeUnit.SECONDS);
     newer.get(5, TimeUnit.SECONDS);
     assertEquals(OperationFollowThrough.encode(latest), Files.readString(file));
-    assertNull(
-        PendingOperationStore.load(file, directory.resolve("other")).get(5, TimeUnit.SECONDS));
+    assertUnreadable(file, directory.resolve("other"));
   }
 
   @Test
@@ -99,12 +98,20 @@ class PendingOperationStoreTest {
   }
 
   @Test
-  void reopeningIgnoresMalformedRecordsAndLimitsRecordSize() throws Exception {
+  void reopeningDistinguishesMissingAndUnreadableRecords() throws Exception {
     var file = file();
+    assertNull(PendingOperationStore.load(file, site()).get(5, TimeUnit.SECONDS));
     Files.createDirectories(file.getParent());
     Files.writeString(file, "{invalid");
-    assertNull(PendingOperationStore.load(file, site()).get(5, TimeUnit.SECONDS));
+    assertUnreadable(file, site());
+    Files.write(file, new byte[] {(byte) 0xff});
+    assertUnreadable(file, site());
+  }
 
+  @Test
+  void reopeningLimitsRecordSize() throws Exception {
+    var file = file();
+    Files.createDirectories(file.getParent());
     var pending = state(Phase.CHECK_FAILED, List.of(RECEIPT));
     var text = OperationFollowThrough.encode(pending);
     var atLimit = text + " ".repeat(1024 * 1024 - text.getBytes(StandardCharsets.UTF_8).length);
@@ -112,7 +119,7 @@ class PendingOperationStoreTest {
     assertEquals(pending, PendingOperationStore.load(file, site()).get(5, TimeUnit.SECONDS));
 
     Files.writeString(file, atLimit + " ");
-    assertNull(PendingOperationStore.load(file, site()).get(5, TimeUnit.SECONDS));
+    assertUnreadable(file, site());
   }
 
   @Test
@@ -124,7 +131,7 @@ class PendingOperationStoreTest {
     Files.createDirectories(file.getParent());
     Files.createSymbolicLink(file, valid);
 
-    assertNull(PendingOperationStore.load(file, site()).get(5, TimeUnit.SECONDS));
+    assertUnreadable(file, site());
   }
 
   @Test
@@ -174,6 +181,14 @@ class PendingOperationStoreTest {
         assertThrows(
             ExecutionException.class,
             () -> PendingOperationStore.save(file, state).get(5, TimeUnit.SECONDS));
+    assertInstanceOf(IOException.class, error.getCause());
+  }
+
+  private static void assertUnreadable(Path file, Path site) {
+    var error =
+        assertThrows(
+            ExecutionException.class,
+            () -> PendingOperationStore.load(file, site).get(5, TimeUnit.SECONDS));
     assertInstanceOf(IOException.class, error.getCause());
   }
 }

@@ -8,9 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -20,6 +23,10 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
+import javax.swing.JButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.ManualEngineTimer;
 import org.assemblyengine.studio.cli.Engine;
@@ -29,16 +36,21 @@ import org.assemblyengine.studio.cli.MutationReview.ReadTarget;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.DocumentDialogs.VerificationClose;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.Phase;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.ReadResult;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 final class OperationReadRunnerTest {
   private static final String SNAPSHOT = "a".repeat(64);
@@ -47,6 +59,8 @@ final class OperationReadRunnerTest {
   private static final String PLAN = "p-1122334455667788";
   private static final String DIMENSION = "minecraft:overworld";
   private static final String VERIFY = "operation.verify";
+  private static final String SAVE_FAILURE = "could not save verification progress";
+  private static final String LOCAL_RETRY = "status.retry";
   private static final String ORIGINAL = "r-000000000001", REVERSAL = "r-000000000002";
 
   @Test
@@ -148,24 +162,14 @@ final class OperationReadRunnerTest {
     var file = PendingOperationStore.file(preferences.directory(), site, siteName);
     var obstruction = Files.writeString(Files.createDirectories(file).resolve("occupied"), "");
     var earlier = fixture.operation();
-    var latest =
-        new Operation(
-            true,
-            earlier.server(),
-            earlier.reads(),
-            List.of(ORIGINAL),
-            earlier.executable(),
-            site,
-            "p-2222222222222222",
-            null,
-            earlier.target());
+    var latest = fixture.apply();
     var view = openWorkspace(fixture, preferences, new ManualEngineTimer());
     try {
       SwingUtilities.invokeAndWait(() -> view.operationCompleted(earlier, false, 1));
       awaitState(
-          () -> view.statusBar().message().contains("could not save verification progress"),
-          "the pending save failure");
-      assertEquals("Check completed operation", onEdt(() -> view.statusBar().actionLabel(VERIFY)));
+          () -> view.statusBar().message().contains(SAVE_FAILURE), "the pending save failure");
+      assertEquals("Retry saving progress", onEdt(() -> view.statusBar().actionLabel(LOCAL_RETRY)));
+      assertNull(onEdt(() -> view.unavailableReason(VERIFY)));
 
       Files.delete(obstruction);
       Files.delete(file);
@@ -177,7 +181,7 @@ final class OperationReadRunnerTest {
           view.operationCompleted(latest, false, 2);
           return true;
         });
-        view.statusBar().runAction(VERIFY);
+        view.run(VERIFY);
       });
 
       var saved = PendingOperationStore.load(file, site).get(5, TimeUnit.SECONDS);
@@ -188,6 +192,361 @@ final class OperationReadRunnerTest {
     } finally {
       closeWorkspace(view);
     }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"QUIT, false", "QUIT, true", "SITE_REPLACEMENT, false", "SITE_REPLACEMENT, true"})
+  void closeWaitsForReplacementOrDeletionAndCanRetryOnlyTheSave(
+      ClosePath closePath, boolean terminal, @TempDir Path folder) throws Exception {
+    var fixture = installWorkspaceFixture(folder);
+    var site = fixture.site();
+    var preferences = trustedPreferences(folder, site);
+    var file = checkpointFile(preferences, site);
+    var earlier = fixture.apply();
+    var latest = fixture.operation();
+    Files.createFile(site.resolve("ready"));
+    Files.writeString(site.resolve("comparison-mode"), "compared");
+    var view = openWorkspace(fixture, preferences, new ManualEngineTimer());
+    try {
+      SwingUtilities.invokeAndWait(() -> view.operationCompleted(earlier, false, 1));
+      assertEquals(earlier, readCheckpoint(file, site).operation());
+      denyCloseWhileSavingAndAfterFailure(view, closePath, file, latest, terminal);
+      assertEquals(earlier, readCheckpoint(file, site).operation());
+      assertEquals("Retry saving progress", onEdt(() -> view.statusBar().actionLabel(LOCAL_RETRY)));
+      if (!terminal) assertReviewedRollbackRemainsAvailable(view);
+
+      retrySaveAndClose(view, closePath, file, latest, terminal);
+      assertLatestOnDisk(file, site, latest, terminal);
+      assertEquals(terminal, Files.exists(site.resolve("calls")));
+      if (terminal) {
+        assertEquals(List.of("snapshot", "registry"), Files.readAllLines(site.resolve("calls")));
+        assertEquals(List.of(expectedQuery()), comparisonCalls(site));
+      }
+    } finally {
+      closeWorkspace(view);
+    }
+    assertReopenedVerification(fixture, preferences, terminal);
+  }
+
+  private static void assertReopenedVerification(
+      Fixture fixture, StudioPreferences preferences, boolean terminal) throws Exception {
+    var reopened = openWorkspace(fixture, preferences, new ManualEngineTimer());
+    try {
+      if (terminal) {
+        assertEquals(
+            "No completed operation is waiting to be checked.",
+            onEdt(() -> reopened.unavailableReason(VERIFY)));
+      } else {
+        awaitState(() -> reopened.unavailableReason(VERIFY) == null, "restored rollback");
+        assertReviewedRollbackRemainsAvailable(reopened);
+      }
+    } finally {
+      closeWorkspace(reopened);
+    }
+  }
+
+  @Test
+  void persistentSaveFailureRequiresAnExplicitDecisionForTheCurrentRevision(@TempDir Path folder)
+      throws Exception {
+    var fixture = installWorkspaceFixture(folder);
+    var site = fixture.site();
+    var preferences = trustedPreferences(folder, site);
+    var file = checkpointFile(preferences, site);
+    var earlier = fixture.apply();
+    var later = fixture.operation();
+    var view = openWorkspace(fixture, preferences, new ManualEngineTimer());
+    try {
+      SwingUtilities.invokeAndWait(() -> view.operationCompleted(earlier, false, 1));
+      assertEquals(earlier, readCheckpoint(file, site).operation());
+      var parent = file.getParent();
+      var permissions = Files.getPosixFilePermissions(parent);
+      try {
+        Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("r-x------"));
+        SwingUtilities.invokeAndWait(() -> view.operationCompleted(later, false, 2));
+        awaitState(() -> view.statusBar().message().contains(SAVE_FAILURE), "checkpoint failure");
+        var prompts = new AtomicInteger();
+        assertFalse(
+            attemptClose(
+                    view,
+                    ClosePath.SITE_REPLACEMENT,
+                    message -> {
+                      assertEquals(1, prompts.incrementAndGet(), "Retry must not prompt again");
+                      return VerificationClose.RETRY;
+                    })
+                .get(5, TimeUnit.SECONDS));
+        assertEquals(1, prompts.get());
+        assertRetryCannotCloseLaterRevision(view, file, fixture.apply("p-3333333333333333"));
+
+        assertFalse(
+            attemptClose(
+                    view,
+                    ClosePath.SITE_REPLACEMENT,
+                    message -> {
+                      view.operationCompleted(earlier, false, 4);
+                      return VerificationClose.CLOSE_WITHOUT_PROGRESS;
+                    })
+                .get(5, TimeUnit.SECONDS),
+            "A nested dialog cannot approve losing a later revision");
+        assertQuitApprovalExpiresWhenAnotherWindowAdvancesProgress(view, later);
+
+        assertTrue(
+            attemptClose(
+                    view,
+                    ClosePath.SITE_REPLACEMENT,
+                    message -> {
+                      assertTrue(message.contains(site.toString()));
+                      assertTrue(message.contains("An earlier operation"));
+                      return VerificationClose.CLOSE_WITHOUT_PROGRESS;
+                    })
+                .get(5, TimeUnit.SECONDS),
+            "The site can still close after an informed decision");
+        assertEquals(earlier, readCheckpoint(file, site).operation());
+      } finally {
+        Files.setPosixFilePermissions(parent, permissions);
+      }
+    } finally {
+      closeWorkspace(view);
+    }
+  }
+
+  private static void assertRetryCannotCloseLaterRevision(
+      WorkspaceView view, Path file, Operation later) throws Exception {
+    var releaseRetry = new CompletableFuture<Void>();
+    try {
+      PendingOperationStore.WRITES.enqueue(file, releaseRetry::join);
+      var closed =
+          attemptClose(view, ClosePath.SITE_REPLACEMENT, message -> VerificationClose.RETRY);
+      assertFalse(closed.isDone());
+      SwingUtilities.invokeAndWait(() -> view.operationCompleted(later, false, 3));
+      releaseRetry.complete(null);
+      assertFalse(closed.get(5, TimeUnit.SECONDS), "The retry cannot admit a different revision");
+      awaitState(
+          () -> "Retry saving progress".equals(view.statusBar().actionLabel(LOCAL_RETRY)),
+          "local retry for the later failed checkpoint");
+    } finally {
+      releaseRetry.complete(null);
+    }
+  }
+
+  private static void assertQuitApprovalExpiresWhenAnotherWindowAdvancesProgress(
+      WorkspaceView view, Operation latest) throws Exception {
+    var answer = new CompletableFuture<Boolean>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.verificationCloseDecisionForTest(message -> VerificationClose.CLOSE_WITHOUT_PROGRESS);
+      var quit = testQuitCoordinator();
+      quit.register(done -> view.prepareQuit(done, () -> fail("Quit committed stale approval")));
+      quit.register(done -> {
+        view.operationCompleted(latest, false, 5);
+        done.accept(new QuitCoordinator.PreparedClose(() -> true, () -> fail("Quit committed")));
+      });
+      quit.requestQuit(() -> answer.complete(true), () -> answer.complete(false));
+    });
+    assertFalse(answer.get(5, TimeUnit.SECONDS));
+  }
+
+  @Test
+  void reopeningReportsAnUnreadableCheckpointAndKeepsItForRecovery(@TempDir Path folder)
+      throws Exception {
+    var fixture = installWorkspaceFixture(folder);
+    var preferences = trustedPreferences(folder, fixture.site());
+    var file = checkpointFile(preferences, fixture.site());
+    Files.createDirectories(file.getParent());
+    Files.writeString(file, "{invalid");
+    var view = openWorkspace(fixture, preferences, new ManualEngineTimer());
+    try {
+      awaitState(
+          () -> view.statusBar().message().contains("could not read saved verification progress"),
+          "unreadable checkpoint");
+      assertEquals("Open Plan", onEdt(() -> view.statusBar().actionLabel("view.plan")));
+      assertEquals(
+          "Studio could not read saved verification progress.",
+          onEdt(() -> view.unavailableReason(VERIFY)));
+      assertTrue(
+          attemptClose(view, ClosePath.SITE_REPLACEMENT, message -> fail("Unexpected save prompt"))
+              .get(5, TimeUnit.SECONDS));
+      assertEquals("{invalid", Files.readString(file));
+    } finally {
+      closeWorkspace(view);
+    }
+  }
+
+  @Test
+  void verificationCloseOffersAnExplicitChoiceAndDefaultsToLocalRetry() throws Exception {
+    var choice = new AtomicReference<>(VerificationClose.CANCEL);
+    var panel =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          return DocumentDialogs.verificationCloseChoice(
+              DocumentDialogs.verificationCloseQuestion(Path.of("/Sites/Rail yard"), true),
+              "Quit without saving progress",
+              choice::set);
+        });
+    ReviewScreenshotTest.shootEveryTheme(
+        "verification-close", panel, onEdt(panel::getPreferredSize));
+    SwingUtilities.invokeAndWait(() -> {
+      var withoutSaving = (JButton) ExtensionUiFixture.named(panel, "messageOption0");
+      assertEquals("Cancel", panel.closeButton().getText());
+      assertFalse(withoutSaving.isDefaultCapable());
+      assertTrue(withoutSaving.getWidth() >= withoutSaving.getPreferredSize().width);
+      assertEquals("Retry saving progress", panel.defaultButton().getText());
+      withoutSaving.doClick(0);
+      assertEquals(VerificationClose.CLOSE_WITHOUT_PROGRESS, choice.get());
+    });
+  }
+
+  private static void denyCloseWhileSavingAndAfterFailure(
+      WorkspaceView view, ClosePath closePath, Path file, Operation latest, boolean terminal)
+      throws Exception {
+    var parent = file.getParent();
+    var permissions = Files.getPosixFilePermissions(parent);
+    var releaseWrite = new CompletableFuture<Void>();
+    try {
+      PendingOperationStore.WRITES.enqueue(file, releaseWrite::join);
+      Files.setPosixFilePermissions(parent, PosixFilePermissions.fromString("r-x------"));
+      // operationCompleted is where the settled world command hands ownership to the workspace.
+      SwingUtilities.invokeAndWait(() -> view.operationCompleted(latest, terminal, 2));
+      if (terminal)
+        awaitState(
+            () -> view.statusBar().message().contains("1 of 2 compared rollback positions differ"),
+            "finished rollback check");
+      var answer =
+          attemptClose(
+              view,
+              closePath,
+              message -> {
+                assertTrue(message.contains(latest.site().toString()));
+                assertTrue(
+                    message.contains(
+                        terminal
+                            ? "a check that already finished"
+                            : "the inputs needed to retry it"));
+                return VerificationClose.CANCEL;
+              });
+      assertFalse(answer.isDone(), "Disposal must wait for the accepted write");
+      releaseWrite.complete(null);
+      assertFalse(answer.get(5, TimeUnit.SECONDS), "Failure must keep the site open");
+      awaitState(() -> view.statusBar().message().contains(SAVE_FAILURE), "checkpoint failure");
+    } finally {
+      Files.setPosixFilePermissions(parent, permissions);
+      releaseWrite.complete(null);
+    }
+  }
+
+  private static void assertReviewedRollbackRemainsAvailable(WorkspaceView view) throws Exception {
+    var reviewed = new CompletableFuture<String>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.confirmFollowReadsForTest(text -> {
+        reviewed.complete(text);
+        return false;
+      });
+      view.run(VERIFY);
+    });
+    var text = reviewed.get(5, TimeUnit.SECONDS);
+    assertTrue(text.contains("Roll back"));
+    assertTrue(text.contains("fetch snapshot"));
+    assertTrue(text.contains("fetch registry"));
+  }
+
+  private static void retrySaveAndClose(
+      WorkspaceView view, ClosePath path, Path file, Operation latest, boolean terminal)
+      throws Exception {
+    var prompts = new AtomicInteger();
+    var closed =
+        attemptClose(
+            view,
+            path,
+            message -> {
+              prompts.incrementAndGet();
+              if (path == ClosePath.SITE_REPLACEMENT)
+                saveBeforeTheStatusCallback(view, file, latest, terminal);
+              return VerificationClose.RETRY;
+            });
+    assertTrue(closed.get(5, TimeUnit.SECONDS));
+    assertEquals(1, prompts.get());
+  }
+
+  private static void saveBeforeTheStatusCallback(
+      WorkspaceView view, Path file, Operation latest, boolean terminal) {
+    view.run(LOCAL_RETRY);
+    // Hold this synthetic dialog turn so the worker can finish before Swing publishes success.
+    try {
+      assertLatestOnDisk(file, latest.site(), latest, terminal);
+    } catch (Exception failure) {
+      throw new AssertionError("Local retry did not settle", failure);
+    }
+    assertTrue(view.statusBar().message().contains(SAVE_FAILURE));
+  }
+
+  private static void assertLatestOnDisk(Path file, Path site, Operation latest, boolean terminal)
+      throws Exception {
+    var saved = readCheckpoint(file, site);
+    if (terminal) {
+      assertNull(saved);
+      assertFalse(Files.exists(file));
+    } else {
+      assertNotNull(saved);
+      assertEquals(latest, saved.operation());
+      assertEquals(Phase.DEFERRED, saved.phase());
+      assertEquals(latest.reads(), saved.outstandingReads());
+      assertEquals(latest.reversals(), saved.operation().reversals());
+    }
+  }
+
+  private enum ClosePath {
+    QUIT,
+    SITE_REPLACEMENT
+  }
+
+  private static CompletableFuture<Boolean> attemptClose(
+      WorkspaceView view, ClosePath path, Function<String, VerificationClose> decide)
+      throws Exception {
+    var answer = new CompletableFuture<Boolean>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.verificationCloseDecisionForTest(decide);
+      if (path == ClosePath.QUIT) {
+        var quit = testQuitCoordinator();
+        quit.register(done -> view.prepareQuit(done, view::dispose));
+        quit.requestQuit(() -> answer.complete(true), () -> answer.complete(false));
+      } else {
+        view.requestClose(
+            () -> {
+              view.dispose();
+              answer.complete(true);
+            },
+            () -> answer.complete(false));
+      }
+    });
+    return answer;
+  }
+
+  private static QuitCoordinator testQuitCoordinator() {
+    return new QuitCoordinator(
+        new ChildProcesses(ChildProcesses.Waits.DEFAULT),
+        Runnable::run,
+        Runnable::run,
+        expired -> () -> {});
+  }
+
+  private static Fixture installWorkspaceFixture(Path folder) throws Exception {
+    var fixture = install(folder);
+    installComparisonServer(folder.toRealPath());
+    Files.writeString(fixture.site().resolve("site.ae"), "site = {}\n");
+    return fixture;
+  }
+
+  private static StudioPreferences trustedPreferences(Path folder, Path site) throws IOException {
+    var preferences = new StudioPreferences(folder.resolve("prefs/preferences.properties"));
+    preferences.setSiteTrust(site, true);
+    return preferences;
+  }
+
+  private static Path checkpointFile(StudioPreferences preferences, Path site) {
+    return PendingOperationStore.file(preferences.directory(), site, site.getFileName().toString());
+  }
+
+  private static OperationFollowThrough.State readCheckpoint(Path file, Path site)
+      throws Exception {
+    return PendingOperationStore.load(file, site).get(5, TimeUnit.SECONDS);
   }
 
   private static WorkspaceView openWorkspace(
@@ -366,6 +725,23 @@ final class OperationReadRunnerTest {
           null,
           new ReadTarget(digest(engine.executable()), digest(config)),
           List.of(new Receipt(REVERSAL, ORIGINAL, Optional.of(REQUEST))));
+    }
+
+    Operation apply() throws Exception {
+      return apply("p-2222222222222222");
+    }
+
+    Operation apply(String plan) throws Exception {
+      return new Operation(
+          true,
+          "main",
+          reads(),
+          List.of(ORIGINAL),
+          engine.executable(),
+          site,
+          plan,
+          null,
+          new ReadTarget(digest(engine.executable()), digest(config)));
     }
   }
 

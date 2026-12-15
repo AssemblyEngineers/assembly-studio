@@ -18,6 +18,7 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.cli.CheckEvents;
@@ -256,6 +257,53 @@ class SiteOperationVerificationTest {
     assertTrue(closedStore.saves.isEmpty());
   }
 
+  @Test
+  void staleSaveRetriesAndTheirCallbacksLeaveNewerProgressAlone() throws Exception {
+    var storage = new ControlledProgress();
+    var open = new OpenSite(site, storage);
+    var started = open.complete(operation(site, FIRST_PLAN, FIRST_RECEIPT), true);
+    take(open.runner.reads).reply(new ReadResult(SNAPSHOT, false));
+    var failed = onEdt(open.verification::checkpoint);
+    assertEquals(SNAPSHOT, failed.state().snapshot());
+    assertEquals(List.of(started.operation().reads().getLast()), failed.state().outstandingReads());
+    storage.fail(1);
+    drainEvents();
+    var retry = onEdt(() -> open.verification.retrySave(failed));
+    assertNotNull(retry);
+    assertSame(failed.state(), storage.savedStates.getLast());
+    assertTrue(retry.pending());
+    assertTrue(open.runner.reads.isEmpty());
+    assertTrue(open.runner.checks.isEmpty());
+
+    var latest = open.complete(operation(site, SECOND_PLAN, SECOND_RECEIPT), false);
+    assertNull(onEdt(() -> open.verification.retrySave(failed)));
+    storage.fail(2);
+    storage.saves.getLast().complete(null);
+    drainEvents();
+    assertSame(latest, onEdt(open.verification::checkpoint).state());
+    assertEquals(List.of(failed.state()), open.saveFailures);
+    assertEquals(4, storage.saves.size());
+  }
+
+  @Test
+  void aReadFailureIsReportedOnlyWhileThereIsNoNewerProgress() throws Exception {
+    var failedStore = new ControlledProgress();
+    var failed = new OpenSite(site, failedStore);
+    var laterStore = new ControlledProgress();
+    var later = new OpenSite(site, laterStore);
+    SwingUtilities.invokeAndWait(() -> {
+      failed.verification.restorePending();
+      later.verification.restorePending();
+    });
+    later.complete(operation(site, FIRST_PLAN, FIRST_RECEIPT), false);
+    failedStore.loaded.completeExceptionally(new IOException("Unreadable checkpoint"));
+    laterStore.loaded.completeExceptionally(new IOException("Obsolete unreadable checkpoint"));
+    drainEvents();
+    assertEquals(1, failed.loadFailures.get());
+    assertNull(onEdt(failed.verification::checkpoint));
+    assertEquals(0, later.loadFailures.get());
+  }
+
   private Operation operation(Path root, String plan, String... receipts) {
     return new Operation(
         true,
@@ -341,6 +389,7 @@ class SiteOperationVerificationTest {
   private static final class ControlledProgress implements SiteOperationVerification.Progress {
     private final CompletableFuture<State> loaded = new CompletableFuture<>();
     private final List<CompletableFuture<Void>> saves = new ArrayList<>();
+    private final List<State> savedStates = new ArrayList<>();
 
     @Override
     public CompletableFuture<State> load() {
@@ -351,6 +400,7 @@ class SiteOperationVerificationTest {
     public CompletableFuture<Void> save(State state) {
       var completion = new CompletableFuture<Void>();
       saves.add(completion);
+      savedStates.add(state);
       return completion;
     }
 
@@ -363,12 +413,21 @@ class SiteOperationVerificationTest {
     private final ControlledRunner runner = new ControlledRunner();
     private final BlockingQueue<State> changes = new LinkedBlockingQueue<>();
     private final List<State> saveFailures = new ArrayList<>();
+    private final AtomicInteger loadFailures = new AtomicInteger();
     private final SiteOperationVerification verification;
     private long nextSettlement;
 
     OpenSite(Path root, SiteOperationVerification.Progress storage) {
       verification =
-          new SiteOperationVerification(root, runner, storage, changes::add, saveFailures::add);
+          new SiteOperationVerification(
+              root,
+              runner,
+              storage,
+              changes::add,
+              checkpoint -> {
+                if (checkpoint.failed()) saveFailures.add(checkpoint.state());
+              },
+              loadFailures::incrementAndGet);
     }
 
     State complete(Operation operation, boolean refresh) throws Exception {

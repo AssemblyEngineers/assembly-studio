@@ -3,6 +3,8 @@ package org.assemblyengine.studio.workspace;
 import java.awt.Component;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.IntConsumer;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.ui.Buttons;
@@ -39,7 +41,14 @@ final class DocumentDialogs {
     }
   }
 
+  enum VerificationClose {
+    RETRY,
+    CLOSE_WITHOUT_PROGRESS,
+    CANCEL
+  }
+
   private final Component parent;
+  private Function<String, VerificationClose> verificationCloseDecision;
 
   DocumentDialogs(Component parent) {
     this.parent = parent;
@@ -65,6 +74,40 @@ final class DocumentDialogs {
     var answer = new int[] {-1};
     unsavedChoice(message, saveLabel, choice -> answer[0] = choice).showModal(parent, title);
     return answer[0] == 1 ? 0 : answer[0] == 0 ? 1 : 2;
+  }
+
+  VerificationClose askVerificationClose(
+      String title, String closeLabel, Path root, OperationFollowThrough.State state) {
+    String message = verificationCloseQuestion(root, OperationFollowThrough.pending(state));
+    if (verificationCloseDecision != null) return verificationCloseDecision.apply(message);
+    var answer = new VerificationClose[] {VerificationClose.CANCEL};
+    verificationCloseChoice(message, closeLabel, decision -> answer[0] = decision)
+        .showModal(parent, title);
+    return answer[0];
+  }
+
+  static String verificationCloseQuestion(Path root, boolean pending) {
+    String consequence =
+        pending
+            ? "You may lose the latest version of this check and the inputs needed to retry it."
+                + " An earlier operation or an earlier stage of this check may appear when you reopen the site."
+            : "An earlier operation or a check that already finished may appear as pending when you reopen the site.";
+    return "Studio could not save verification progress.\n" + root + "\n\n" + consequence;
+  }
+
+  static DialogScaffold verificationCloseChoice(
+      String message, String closeLabel, Consumer<VerificationClose> decide) {
+    return Messages.safeChoicePanel(
+        message,
+        List.of(closeLabel),
+        "Retry saving progress",
+        choice ->
+            decide.accept(
+                choice == 0 ? VerificationClose.CLOSE_WITHOUT_PROGRESS : VerificationClose.RETRY));
+  }
+
+  void verificationCloseDecisionForTest(Function<String, VerificationClose> decision) {
+    verificationCloseDecision = decision;
   }
 
   /// Asks about a kit's unsaved painting before its extension turns off: 0 saves and 1 doesn't.

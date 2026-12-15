@@ -576,6 +576,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         editor,
         () -> kitPanes,
         operations,
+        operationVerification,
         this::closePolicy,
         status,
         this::showWorldCloseBlock,
@@ -3129,7 +3130,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             },
             lsp);
     return new SiteOperationVerification(
-        root, runner, progress, this::operationChanged, this::operationSaveFailed);
+        root,
+        runner,
+        progress,
+        this::operationChanged,
+        this::operationSaveNotice,
+        this::operationLoadFailed);
   }
 
   /// Carries an Apply or Roll back the engine reported finished through to its check, or keeps it
@@ -3142,16 +3148,35 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void operationChanged(OperationFollowThrough.State state) {
     dock.operationChanged(state);
     if (!operationVerification.isCurrent(state)) return;
+    status.persistentProblem("verification-load", null, null, null, null);
+    status.clearProblem("verification-save");
     showOperationStatus(state, state.text());
     refreshCommandAvailability();
   }
 
-  private void operationSaveFailed(OperationFollowThrough.State state) {
-    showOperationStatus(
-        state,
-        state.text()
-            + " Studio could not save verification progress. Keep this window open and check"
-            + " the receipts in Plans.");
+  private void operationSaveNotice(SiteOperationVerification.Checkpoint checkpoint) {
+    if (checkpoint.failed()) {
+      status.problem(
+          "verification-save",
+          "Studio could not save verification progress. Check that Studio’s settings folder is writable.",
+          "status.retry",
+          "Retry saving progress",
+          () -> operationVerification.retrySave(checkpoint));
+    } else {
+      status.clearProblem("verification-save");
+      var state = checkpoint.state();
+      showOperationStatus(state, state.text());
+    }
+  }
+
+  private void operationLoadFailed() {
+    status.persistentProblem(
+        "verification-load",
+        operationVerification.unavailableReason() + " Open Plan to review the receipts.",
+        "view.plan",
+        "Open Plan",
+        () -> run("view.plan"));
+    refreshCommandAvailability();
   }
 
   private void showOperationStatus(OperationFollowThrough.State state, String text) {
@@ -5203,7 +5228,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   public void requestClose(Runnable close, Runnable cancelled) {
-    closing.request(() -> decideClose("Close site"), close, cancelled);
+    closing.request(
+        () -> decideClose("Close site"),
+        state ->
+            dialogs.askVerificationClose(
+                "Close site", "Close without saving progress", site.root(), state),
+        close,
+        cancelled);
   }
 
   private int decideClose(String title) {
@@ -5264,6 +5295,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     closeDecision = decision;
   }
 
+  void verificationCloseDecisionForTest(
+      Function<String, DocumentDialogs.VerificationClose> decision) {
+    dialogs.verificationCloseDecisionForTest(decision);
+  }
+
   void saveFailureReporterForTest(Consumer<EditorPanel.SaveOutcome> reporter) {
     documents.saveFailureReporterForTest(reporter);
   }
@@ -5273,7 +5309,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   public void prepareQuit(Consumer<QuitCoordinator.PreparedClose> done, Runnable commit) {
-    closing.prepareQuit(() -> decideClose("Quit Assembly Studio"), done, commit);
+    String title = "Quit Assembly Studio";
+    closing.prepareQuit(
+        () -> decideClose(title),
+        state ->
+            dialogs.askVerificationClose(title, "Quit without saving progress", site.root(), state),
+        done,
+        commit);
   }
 
   boolean inspectorPinned() {
