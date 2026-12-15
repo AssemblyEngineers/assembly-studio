@@ -32,7 +32,6 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -125,8 +124,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private final SceneSource source;
   private final Consumer<String> status;
-  private final AtomicReference<RenderThread.Frame> latest = new AtomicReference<>();
-  private final AtomicBoolean frameQueued = new AtomicBoolean();
+  private final FrameMailbox frameMailbox = new FrameMailbox(this::presentLatestFrame);
   private final AtomicLong sceneRevision = new AtomicLong();
   private final JLabel emptyTitle = Ui.title("No scene yet");
   private final JLabel emptyText = Ui.small("", "text-secondary");
@@ -1552,17 +1550,17 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void start() {
     if (closed || thread != null || failure != null) return;
-    var running = new RenderThread(source, params(), new FrameSink());
+    var running = new FrameSink().start(params());
     thread = running;
     running.sceneChanged(sceneRevision.get());
   }
 
-  /// Ends the render thread and its context, and waits for them to go. Safe to call twice.
-  ///
-  /// The workspace calls this when it closes, so no thread or context outlives its window.
+  /// Closes the pane on the event thread and asks the renderer to release its context. Safe to call
+  /// twice.
   public void close() {
     if (closed) return;
     closed = true;
+    closeFrameMailbox();
     groundPaths.close();
     sightRecheck.stop();
     heldFrameDeadline.stop();
@@ -1587,8 +1585,6 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     var running = thread;
     thread = null;
     if (running != null) running.close();
-    var pending = latest.getAndSet(null);
-    if (pending != null && running != null) running.release(pending);
     shown = null;
   }
 
@@ -3875,14 +3871,30 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Receives frames on the render thread.
   private final class FrameSink implements RenderThread.Sink {
+    private final Consumer<RenderThread.Frame> recycle = this::recycleFrame;
+    // In-flight callbacks can still recycle after the pane detaches the renderer.
+    private volatile RenderThread renderer;
+
+    private synchronized RenderThread start(RenderThread.Params initial) {
+      // Swing owns this fresh sink before the constructor starts the worker.
+      renderer = new RenderThread(source, initial, this);
+      return renderer;
+    }
+
     @Override
     public void frame(RenderThread.Frame frame) {
-      var running = thread;
-      if (closed || running == null) return;
-      var replaced = latest.getAndSet(frame);
-      if (replaced != null) running.release(replaced);
-      if (frameQueued.compareAndSet(false, true))
-        SwingUtilities.invokeLater(View3dPane.this::framesAvailable);
+      frameMailbox.publish(frame, recycle);
+    }
+
+    private void recycleFrame(RenderThread.Frame frame) {
+      var running = renderer;
+      if (running == null) {
+        // Only a startup replacement can need to wait for the renderer to be assigned.
+        synchronized (this) {
+          running = renderer;
+        }
+      }
+      if (running != null) running.release(frame);
     }
 
     @Override
@@ -3891,15 +3903,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
   }
 
-  private void framesAvailable() {
-    frameQueued.set(false);
-    presentLatestFrame();
+  private void closeFrameMailbox() {
+    var pending = frameMailbox.close();
+    var running = thread;
+    if (running != null) running.release(pending);
   }
 
   private void presentLatestFrame() {
     // During a compile, leave the most recent drawing in the mailbox for the handoff.
     if (closed || failure != null || updating && hasShownMesh()) return;
-    var fresh = latest.getAndSet(null);
+    var fresh = frameMailbox.take();
     if (fresh == null) return;
     var running = thread;
     boolean wasPickable = canPickSceneCells();
@@ -3953,6 +3966,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void fail(Throwable cause) {
     if (closed) return;
+    closeFrameMailbox();
     thread = null;
     failure = cause.toString();
     if (mode == ViewMode.SCENE) elementPicker.clearTarget();
