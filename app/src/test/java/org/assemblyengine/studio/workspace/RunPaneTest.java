@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static java.awt.event.KeyEvent.KEY_PRESSED;
+import static java.awt.event.KeyEvent.KEY_RELEASED;
 import static org.assemblyengine.studio.workspace.CommandRunTestSignals.awaitCompletion;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
@@ -11,8 +13,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
+import java.awt.ComponentOrientation;
 import java.awt.Container;
 import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
@@ -30,7 +34,6 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JList;
 import javax.swing.JToggleButton;
-import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -334,6 +337,8 @@ class RunPaneTest {
         assertFalse(replacement.cancelRequested());
 
         pane.flush();
+        var actions = new AtomicInteger();
+        cancel.addActionListener(event -> actions.incrementAndGet());
         mouse(cancel, MouseEvent.MOUSE_PRESSED);
         replacement.event(event("First update"));
         pane.flush();
@@ -341,7 +346,9 @@ class RunPaneTest {
         pane.flush();
         assertTrue(cancel.getModel().isArmed());
         mouse(cancel, MouseEvent.MOUSE_RELEASED);
+        mouse(cancel, MouseEvent.MOUSE_RELEASED);
         assertTrue(replacement.cancelRequested());
+        assertEquals(1, actions.get());
       } finally {
         pane.close();
       }
@@ -350,23 +357,32 @@ class RunPaneTest {
 
   @ParameterizedTest(name = "Redraw before release: {0}")
   @ValueSource(booleans = {true, false})
-  void releasingSpaceDoesNotCancelAReplacementRun(boolean redrawBeforeRelease) throws Exception {
+  void aHeldSpaceDoesNotCancelAReplacementRun(boolean redrawBeforeRelease) throws Exception {
     onEventThread(() -> {
       var first = log.start("First run", "ae fetch", () -> {});
       var pane = new RunPane(log);
       try {
         var cancel = (JButton) find(pane, "runCancel");
-        space(cancel, "pressed SPACE");
+        pane.applyComponentOrientation(ComponentOrientation.RIGHT_TO_LEFT);
+        pane.setSize(900, 260);
+        layout(pane);
+        space(cancel, KEY_PRESSED);
         assertTrue(cancel.getModel().isArmed());
         first.finished(completed());
         var replacement = log.start("Next run", "ae fetch", () -> {});
-        if (redrawBeforeRelease) pane.flush();
-        space(cancel, "released SPACE");
+        if (redrawBeforeRelease) {
+          pane.applyComponentOrientation(ComponentOrientation.LEFT_TO_RIGHT);
+          pane.flush();
+          layout(pane);
+          space(cancel, KEY_PRESSED);
+          assertFalse(cancel.getModel().isArmed());
+        }
+        space(cancel, KEY_RELEASED);
         assertFalse(replacement.cancelRequested());
 
         pane.flush();
-        space(cancel, "pressed SPACE");
-        space(cancel, "released SPACE");
+        space(cancel, KEY_PRESSED);
+        space(cancel, KEY_RELEASED);
         assertTrue(replacement.cancelRequested());
       } finally {
         pane.close();
@@ -409,15 +425,15 @@ class RunPaneTest {
         pane.flush();
         var result = (JButton) find(pane, "runLocalResultAction");
         assertTrue(result.isVisible());
-        space(result, "pressed SPACE");
+        space(result, KEY_PRESSED);
         pane.showLocalRun(second);
         pane.flush();
-        space(result, "released SPACE");
+        space(result, KEY_RELEASED);
         assertTrue(result.isVisible());
         assertTrue(opened.isEmpty());
 
-        space(result, "pressed SPACE");
-        space(result, "released SPACE");
+        space(result, KEY_PRESSED);
+        space(result, KEY_RELEASED);
         assertEquals(List.of(second), opened);
       } finally {
         pane.close();
@@ -575,8 +591,8 @@ class RunPaneTest {
         assertTrue(fetch.isVisible() && fetch.isEnabled() && fetch.isFocusable());
         assertEquals("Fetch world…", fetch.getAccessibleContext().getAccessibleName());
         assertFalse(review.isDone());
-        space(fetch, "pressed SPACE");
-        space(fetch, "released SPACE");
+        space(fetch, KEY_PRESSED);
+        space(fetch, KEY_RELEASED);
       });
       assertEquals(CommandForm.FETCH, review.get(5, TimeUnit.SECONDS));
       onEventThread(() -> {
@@ -637,20 +653,20 @@ class RunPaneTest {
         button.setArmed(false);
         assertTrue(actions.requested.isEmpty(), "Mouse release must not run Create plan");
 
-        space(next, "pressed SPACE");
+        space(next, KEY_PRESSED);
         actions.show(CommandFlow.FETCH);
         actions.show(CommandFlow.PLAN);
-        space(next, "released SPACE");
+        space(next, KEY_RELEASED);
         assertTrue(actions.requested.isEmpty(), "A returning action needs a fresh press");
 
-        space(next, "pressed SPACE");
+        space(next, KEY_PRESSED);
         actions.commands = List.of(CommandFlow.FETCH);
-        space(next, "released SPACE");
+        space(next, KEY_RELEASED);
         assertTrue(actions.requested.isEmpty(), "The visible action is no longer current");
 
         actions.show(CommandFlow.FETCH);
-        space(next, "pressed SPACE");
-        space(next, "released SPACE");
+        space(next, KEY_PRESSED);
+        space(next, KEY_RELEASED);
         assertEquals(List.of(CommandFlow.FETCH), actions.requested);
       } finally {
         pane.close();
@@ -658,10 +674,10 @@ class RunPaneTest {
     });
   }
 
-  private static void space(JButton button, String key) {
-    var binding = button.getInputMap().get(KeyStroke.getKeyStroke(key));
-    assertNotNull(binding, key);
-    button.getActionMap().get(binding).actionPerformed(new ActionEvent(button, 0, key));
+  private static void space(JButton button, int event) {
+    assertTrue(
+        SwingUtilities.processKeyBindings(
+            new KeyEvent(button, event, 0, 0, KeyEvent.VK_SPACE, ' ')));
   }
 
   private static final class RunActions implements ActionContext {

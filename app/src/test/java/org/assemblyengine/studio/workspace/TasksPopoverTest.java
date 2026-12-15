@@ -13,6 +13,7 @@ import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
@@ -101,8 +102,7 @@ class TasksPopoverTest {
             assertTrue(first.background());
             surface.tasks.refresh(false, null, false);
             var button = button(surface.tasks.popup(), target);
-            button.getModel().setArmed(true);
-            button.getModel().setPressed(true);
+            space(button, KeyEvent.KEY_PRESSED);
             assertTrue(button.getModel().isPressed());
             return button;
           });
@@ -114,15 +114,18 @@ class TasksPopoverTest {
       await(replacement.ready);
       SwingUtilities.invokeAndWait(() -> {
         assertTrue(next.background());
-        if (redrawBeforeRelease) surface.tasks.refresh(false, null, false);
-        held.getModel().setPressed(false);
-        held.getModel().setArmed(false);
+        if (redrawBeforeRelease) {
+          surface.tasks.refresh(false, null, false);
+          space(held, KeyEvent.KEY_PRESSED);
+        }
+        space(held, KeyEvent.KEY_RELEASED);
         assertTrue(next.running());
         assertFalse(next.cancellationRequested());
         assertNull(surface.log.selected());
 
         surface.tasks.refresh(false, null, false);
-        held.doClick(0);
+        space(held, KeyEvent.KEY_PRESSED);
+        space(held, KeyEvent.KEY_RELEASED);
         if (target.equals("tasksCancelLocal")) assertTrue(next.cancellationRequested());
         else assertSame(next, surface.log.selected().localEntry());
       });
@@ -131,6 +134,12 @@ class TasksPopoverTest {
       replacement.finish.countDown();
       surface.close();
     }
+  }
+
+  private static void space(JButton button, int event) {
+    assertTrue(
+        SwingUtilities.processKeyBindings(
+            new KeyEvent(button, event, 0, 0, KeyEvent.VK_SPACE, ' ')));
   }
 
   /// Both checkpoints hold the worker until the popover has observed the corresponding state.

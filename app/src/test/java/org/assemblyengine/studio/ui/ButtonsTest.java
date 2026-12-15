@@ -8,10 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.formdev.flatlaf.FlatClientProperties;
 import com.formdev.flatlaf.util.UIScale;
 import java.awt.Dimension;
+import java.awt.KeyboardFocusManager;
+import java.awt.event.FocusEvent;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
 import java.awt.image.BufferedImage;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import java.util.stream.IntStream;
+import javax.swing.AbstractButton;
 import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -20,11 +26,115 @@ import javax.swing.JRootPane;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class ButtonsTest {
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void losingFocusDisarmsBeforeTheUiReleasesAndAllowsAFreshGesture(boolean toggle)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var button = toggle ? Buttons.quietToggle("Details") : Buttons.quiet("Stop");
+      var actions = new AtomicInteger();
+      button.addActionListener(event -> actions.incrementAndGet());
+      var other = new JPanel();
+
+      space(button, KeyEvent.KEY_PRESSED);
+      assertTrue(button.getModel().isPressed());
+      focus(button, other, FocusEvent.FOCUS_LOST);
+      assertFalse(button.getModel().isPressed());
+      assertFalse(button.getModel().isArmed());
+      assertEquals(0, actions.get(), "The UI must disarm before releasing on focus loss");
+      assertFalse(button.isSelected());
+
+      focus(button, other, FocusEvent.FOCUS_GAINED);
+      space(button, KeyEvent.KEY_RELEASED);
+      assertEquals(0, actions.get());
+      space(button, KeyEvent.KEY_PRESSED);
+      Buttons.cancelPress(button);
+      focus(button, other, FocusEvent.FOCUS_LOST);
+
+      // Key-up can go to another component while this button is out of focus.
+      focus(button, other, FocusEvent.FOCUS_GAINED);
+      space(button, KeyEvent.KEY_PRESSED);
+      space(button, KeyEvent.KEY_RELEASED);
+      assertEquals(1, actions.get());
+      assertEquals(toggle, button.isSelected());
+    });
+  }
+
+  @Test
+  void cancelledSpaceDoesNotBlockOrReleaseAnIndependentActivation() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var button = Buttons.quiet("Stop");
+      var actions = new AtomicInteger();
+      button.setSize(button.getPreferredSize());
+      button.addActionListener(event -> actions.incrementAndGet());
+
+      space(button, KeyEvent.KEY_PRESSED);
+      Buttons.cancelPress(button);
+      button.doClick(0);
+      assertEquals(1, actions.get());
+
+      mouse(button, MouseEvent.MOUSE_PRESSED);
+      assertTrue(button.getModel().isArmed());
+      space(button, KeyEvent.KEY_PRESSED);
+      space(button, KeyEvent.KEY_RELEASED);
+      assertEquals(1, actions.get(), "Key-up must leave the mouse gesture alone");
+      mouse(button, MouseEvent.MOUSE_RELEASED);
+      assertEquals(2, actions.get());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void spaceReleaseWithChangedModifiersEndsTheGesture(boolean cancelled) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var button = Buttons.quiet("Stop");
+      var actions = new AtomicInteger();
+      button.addActionListener(event -> actions.incrementAndGet());
+
+      space(button, KeyEvent.KEY_PRESSED);
+      if (cancelled) Buttons.cancelPress(button);
+      assertFalse(
+          SwingUtilities.processKeyBindings(
+              new KeyEvent(
+                  button,
+                  KeyEvent.KEY_RELEASED,
+                  0,
+                  InputEvent.SHIFT_DOWN_MASK,
+                  KeyEvent.VK_SPACE,
+                  ' ')));
+      assertFalse(button.getModel().isPressed());
+      assertEquals(0, actions.get());
+
+      space(button, KeyEvent.KEY_PRESSED);
+      space(button, KeyEvent.KEY_RELEASED);
+      assertEquals(1, actions.get());
+    });
+  }
+
+  private static void space(AbstractButton button, int event) {
+    assertTrue(
+        SwingUtilities.processKeyBindings(
+            new KeyEvent(button, event, 0, 0, KeyEvent.VK_SPACE, ' ')));
+  }
+
+  private static void focus(AbstractButton button, JComponent other, int event) {
+    KeyboardFocusManager.getCurrentKeyboardFocusManager()
+        .redispatchEvent(button, new FocusEvent(button, event, false, other));
+  }
+
+  private static void mouse(AbstractButton button, int event) {
+    button.dispatchEvent(new MouseEvent(button, event, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1));
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
   void cancellingAPressPreservesToggleSelectionAndRequiresANewPress(boolean selected)
@@ -77,7 +187,7 @@ class ButtonsTest {
     });
   }
 
-  @org.junit.jupiter.api.Test
+  @Test
   void iconButtonsAreSquareNamedAndTakeNoFocus() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);

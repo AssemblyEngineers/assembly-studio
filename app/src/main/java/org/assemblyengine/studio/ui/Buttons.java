@@ -65,10 +65,11 @@ public final class Buttons {
   private Buttons() {}
 
   /// The same focus and selection treatment applies to rail icons and inline workspace actions.
-  public abstract static class WorkspaceButton extends JButton {
+  public abstract static class WorkspaceButton extends PushButton {
     private final boolean vertical;
 
     protected WorkspaceButton(boolean vertical) {
+      super(null);
       this.vertical = vertical;
     }
 
@@ -267,12 +268,12 @@ public final class Buttons {
 
   /// Cancels a pending mouse or keyboard activation and preserves the button's selection.
   ///
-  /// Call on the event dispatch thread before changing the button's target. Releasing an armed
-  /// model fires the action, so disarm it before clearing the press.
+  /// Call on the event dispatch thread before changing the button's target. Studio buttons ignore
+  /// repeated Space presses until key-up or focus loss ends the gesture.
   public static void cancelPress(AbstractButton button) {
-    var model = button.getModel();
-    model.setArmed(false);
-    model.setPressed(false);
+    if (button instanceof PushButton push) push.gesture.cancelSpace();
+    else if (button instanceof ToggleButton toggle) toggle.gesture.cancelSpace();
+    ButtonGesture.disarm(button);
   }
 
   /// The role a button was built with.
@@ -319,11 +320,53 @@ public final class Buttons {
     return new Insets(0, side, 0, side);
   }
 
+  private abstract static class PushButton extends JButton {
+    private final ButtonGesture gesture = new ButtonGesture();
+
+    PushButton(String text) {
+      super(text);
+    }
+
+    @Override
+    protected boolean processKeyBinding(
+        KeyStroke stroke, KeyEvent event, int condition, boolean pressed) {
+      return gesture.consumeSpaceBinding(this, stroke, condition, pressed)
+          || super.processKeyBinding(stroke, event, condition, pressed);
+    }
+
+    @Override
+    protected void processFocusEvent(FocusEvent event) {
+      gesture.beforeFocusEvent(this, event);
+      super.processFocusEvent(event);
+    }
+  }
+
+  private abstract static class ToggleButton extends JToggleButton {
+    private final ButtonGesture gesture = new ButtonGesture();
+
+    ToggleButton(String text) {
+      super(text);
+    }
+
+    @Override
+    protected boolean processKeyBinding(
+        KeyStroke stroke, KeyEvent event, int condition, boolean pressed) {
+      return gesture.consumeSpaceBinding(this, stroke, condition, pressed)
+          || super.processKeyBinding(stroke, event, condition, pressed);
+    }
+
+    @Override
+    protected void processFocusEvent(FocusEvent event) {
+      gesture.beforeFocusEvent(this, event);
+      super.processFocusEvent(event);
+    }
+  }
+
   /// A button at one of the two heights, which box layouts keep at its own size.
   ///
   /// The height is a minimum: a button whose content needs more is taller. Box layouts would
   /// otherwise stretch a button to fill the strip it sits in.
-  private static final class ControlButton extends JButton {
+  private static final class ControlButton extends PushButton {
     private final int height;
 
     ControlButton(String text, Height height) {
@@ -367,7 +410,7 @@ public final class Buttons {
     return new DrawnToggle(text, role, face);
   }
 
-  private static final class DrawnToggle extends JToggleButton {
+  private static final class DrawnToggle extends ToggleButton {
     private final AccessibleRole role;
     private final Face face;
 
@@ -412,7 +455,7 @@ public final class Buttons {
   }
 
   /// A toggle button sized like [ControlButton].
-  private static final class ControlToggle extends JToggleButton {
+  private static final class ControlToggle extends ToggleButton {
     private final int height;
 
     ControlToggle(String text, Height height) {
