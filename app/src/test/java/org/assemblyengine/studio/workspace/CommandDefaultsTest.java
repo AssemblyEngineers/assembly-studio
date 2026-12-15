@@ -52,6 +52,26 @@ class CommandDefaultsTest {
   }
 
   @Test
+  void digestLabelsUseTheSameEightHexDigitsWithOrWithoutTheAlgorithmPrefix() {
+    for (var digest :
+        List.of(
+            "c3e95bd4fe92be1c34a6e44758d9e2d427d4e1b09da19fbe4e2303d82831d438",
+            "c8f2f6877e7a8d1a3dbffd3a1917c545481e1a0bb70ab41d8d32354120d91409")) {
+      var expected = digest.substring(0, 8);
+      assertEquals(expected, CommandDefaults.shortId(digest));
+      assertEquals(expected, CommandDefaults.shortId("sha256:" + digest));
+    }
+  }
+
+  @Test
+  void shortDigestSelectorsStayWholeAndMalformedValuesKeepTheGenericAbbreviation() {
+    assertEquals("abcdef", CommandDefaults.shortId("sha256:abcdef"));
+    assertEquals("sha256:", CommandDefaults.shortId("sha256:"));
+    assertEquals("sha256:a", CommandDefaults.shortId("sha256:abcdef12g"));
+    assertEquals("sha256:a", CommandDefaults.shortId("sha256:" + "a".repeat(65)));
+  }
+
+  @Test
   void wholeSiteManifestsComeBeforeSnapshotTilesAndEachKindIsNewestFirst() throws IOException {
     var site = site();
     var now = Instant.parse("2026-11-17T10:00:00Z");

@@ -36,6 +36,7 @@ record CommandDefaults(
     Map<String, String> labels) {
   static final String APPLY_RECORDED = "Apply recorded";
   static final String NO_COMPLETED_APPLY = "No completed Apply receipt found";
+  private static final Pattern PREFIXED_DIGEST = Pattern.compile("sha256:([0-9a-f]{1,64})");
 
   CommandDefaults {
     labels = Map.copyOf(labels);
@@ -318,9 +319,12 @@ record CommandDefaults(
     }
   }
 
+  /// Shows up to eight hex digits for both bare file digests and Engine selectors.
   static String shortId(String id) {
     if (id.startsWith("r-")) return "r-" + id.substring(2).replaceFirst("^0+(?!$)", "");
-    return id.substring(0, Math.min(id.startsWith("p-") ? 10 : 8, id.length()));
+    var prefixedDigest = PREFIXED_DIGEST.matcher(id);
+    var text = prefixedDigest.matches() ? prefixedDigest.group(1) : id;
+    return text.substring(0, Math.min(id.startsWith("p-") ? 10 : 8, text.length()));
   }
 
   private static List<String> newest(Path directory, List<String> ids) {
