@@ -16,6 +16,7 @@ import javax.swing.undo.CompoundEdit;
 import javax.swing.undo.UndoableEdit;
 import org.assemblyengine.studio.editor.AeEditor.AcceptanceMark;
 import org.assemblyengine.studio.editor.AeEditor.DraftMark;
+import org.assemblyengine.studio.editor.SourceTextEdit.Composition;
 import org.fife.ui.rtextarea.RUndoManager;
 
 /// Stores native typing and workspace links in the same chronological history. The workspace
@@ -26,6 +27,7 @@ final class LinkedUndo extends RUndoManager {
   private final InlineSourceArea area;
   private boolean suppress;
   private Group typing;
+  private DraftHistory draftHistory;
   private int lastCaret;
   private int atomicDepth;
   private final Set<Boundary> draftBoundaries = Collections.newSetFromMap(new WeakHashMap<>());
@@ -50,10 +52,31 @@ final class LinkedUndo extends RUndoManager {
   // Swing advances its cursor before invoking a compound edit. Own the group's members so
   // we can check their offsets in replay order before changing either the cursor or the text.
   private static final class Group extends CompoundEdit {
+    private boolean changesCommittedSource;
+    private boolean appliedWhenDiscarded;
+
+    void record(UndoableEdit edit, boolean changesSource) {
+      addEdit(edit);
+      changesCommittedSource |= changesSource;
+    }
+
     @Override
     public boolean isInProgress() {
       // Open typing is immediately undoable. Replay seals it before calling Swing.
       return false;
+    }
+
+    boolean isApplied() {
+      return canUndo() || appliedWhenDiscarded;
+    }
+
+    @Override
+    public void die() {
+      // While a draft is live, an evicted native group still bounds the provisional edits that
+      // depend on it. Keep its position relative to the cursor and release its document edits.
+      appliedWhenDiscarded = isApplied();
+      super.die();
+      edits.clear();
     }
 
     boolean canReplay(InlineSourceArea area, boolean redo, boolean composing) {
@@ -85,11 +108,51 @@ final class LinkedUndo extends RUndoManager {
     }
 
     boolean releaseFinishedDrafts() {
-      boolean empty = true;
-      for (var edit : edits) {
-        if (!(edit instanceof SourceTextEdit text) || !text.releaseFinishedDraft()) empty = false;
+      edits.removeIf(edit -> edit instanceof SourceTextEdit text && text.releaseFinishedDraft());
+      return edits.isEmpty();
+    }
+  }
+
+  // On the event thread, the draft owns its provisional groups. References to the native
+  // groups preserve replay order between them while using the native groups' real cursor state.
+  private static final class DraftHistory {
+    private final Composition draft;
+    private final List<Group> groups = new ArrayList<>();
+
+    DraftHistory(Composition draft) {
+      this.draft = draft;
+    }
+
+    Group target(boolean redo) {
+      for (var group : redo ? groups : groups.reversed()) {
+        if (group.isApplied() != redo) return group;
       }
-      return empty;
+      return null;
+    }
+
+    void record(Group group, boolean newGroup) {
+      discardRedo(group.changesCommittedSource);
+      if (!newGroup) return;
+      var next = target(true);
+      groups.add(next == null ? groups.size() : groups.indexOf(next), group);
+    }
+
+    private void discardRedo(boolean committedChange) {
+      // A new draft edit can replace provisional redo. Committed redo survives that branch.
+      for (var iterator = groups.iterator(); iterator.hasNext(); ) {
+        var group = iterator.next();
+        if (!group.isApplied() && (committedChange || !group.changesCommittedSource)) {
+          if (!group.changesCommittedSource) group.die();
+          iterator.remove();
+        }
+      }
+    }
+
+    void release() {
+      for (var group : groups) {
+        if (!group.changesCommittedSource) group.die();
+        else group.releaseFinishedDrafts();
+      }
     }
   }
 
@@ -129,31 +192,50 @@ final class LinkedUndo extends RUndoManager {
     if (atomicDepth == 0 || --atomicDepth != 0 || typing == null) return;
     var group = typing;
     sealTyping();
-    if (!group.releaseFinishedDrafts()) super.addEdit(group);
-    updateActions();
+    if (!group.releaseFinishedDrafts()) publishGroup(group, true);
   }
 
-  private void record(UndoableEdit edit) {
+  private void record(UndoableEdit edit, boolean changesSource) {
+    releaseReplacedDraft();
     int caret = area.getCaretPosition();
     boolean newline = edit instanceof SourceTextEdit text && text.isSingleNewline();
     if (newline || Math.abs(caret - lastCaret) > 1) sealTyping();
     lastCaret = caret;
-    if (typing == null) {
-      typing = new Group();
-      typing.addEdit(edit);
-      if (atomicDepth == 0) {
-        super.addEdit(typing);
-        updateActions();
-      }
-    } else typing.addEdit(edit);
+    boolean newGroup = typing == null;
+    if (newGroup) typing = new Group();
+    boolean wasCommitted = typing.changesCommittedSource;
+    typing.record(edit, changesSource);
+    if (atomicDepth == 0 && (newGroup || !wasCommitted && typing.changesCommittedSource)) {
+      publishGroup(typing, newGroup);
+    }
     if (newline) sealTyping();
   }
 
+  private void publishGroup(Group group, boolean newGroup) {
+    var draft = composition();
+    if (draft != null) {
+      if (draftHistory == null) draftHistory = new DraftHistory(draft);
+      draftHistory.record(group, newGroup);
+    }
+    // Swing clears redo when a group enters the native history, including an open group that
+    // starts with draft-only removals and later acquires a committed edit.
+    if (group.changesCommittedSource) super.addEdit(group);
+    updateActions();
+  }
+
   void releaseFinishedDrafts() {
-    for (int i = edits.size() - 1; i >= 0; i--) {
-      if (edits.get(i) instanceof Group group && group.releaseFinishedDrafts()) trimEdits(i, i);
+    releaseReplacedDraft();
+    if (atomicDepth != 0 && typing != null && typing.releaseFinishedDrafts()) {
+      typing = null;
     }
     updateActions();
+  }
+
+  private void releaseReplacedDraft() {
+    if (draftHistory == null || draftHistory.draft == composition()) return;
+    if (atomicDepth == 0 && typing != null && !typing.changesCommittedSource) typing = null;
+    draftHistory.release();
+    draftHistory = null;
   }
 
   // Eviction can remove the edit before a checkpoint while leaving later draft edits in history.
@@ -213,6 +295,8 @@ final class LinkedUndo extends RUndoManager {
   public void discardAllEdits() {
     trimMarks(0, edits.size() - 1);
     super.discardAllEdits();
+    if (draftHistory != null) draftHistory.release();
+    draftHistory = null;
     typing = null;
     atomicDepth = 0;
   }
@@ -325,8 +409,9 @@ final class LinkedUndo extends RUndoManager {
       if (text == null) return;
       edit = new SourceTextEdit(area, change, text);
     }
-    record(edit);
-    typed.run();
+    boolean changesSource = !(edit instanceof SourceTextEdit text) || !text.isDraftOnly();
+    record(edit, changesSource);
+    if (changesSource) typed.run();
   }
 
   private Link linkAt(boolean redo) {
@@ -335,12 +420,13 @@ final class LinkedUndo extends RUndoManager {
   }
 
   String name(boolean redo) {
+    if (provisionalTarget(redo) != null) return "Typing";
     var edit = redo ? editToBeRedone() : editToBeUndone();
     return edit == null ? null : edit instanceof Step step ? step.name : "Typing";
   }
 
   Object linkedEdit(boolean redo) {
-    if (redo && composing()) return null;
+    if (redo ? composing() : provisionalTarget(false) != null) return null;
     var link = linkAt(redo);
     return link == null ? null : link.key();
   }
@@ -419,6 +505,28 @@ final class LinkedUndo extends RUndoManager {
   }
 
   @Override
+  public boolean canUndo() {
+    return provisionalTarget(false) != null || super.canUndo();
+  }
+
+  @Override
+  public boolean canRedo() {
+    return provisionalTarget(true) != null || super.canRedo();
+  }
+
+  @Override
+  public String getUndoPresentationName() {
+    var group = provisionalTarget(false);
+    return group == null ? super.getUndoPresentationName() : group.getUndoPresentationName();
+  }
+
+  @Override
+  public String getRedoPresentationName() {
+    var group = provisionalTarget(true);
+    return group == null ? super.getRedoPresentationName() : group.getRedoPresentationName();
+  }
+
+  @Override
   public void undo() {
     replay(false);
   }
@@ -430,10 +538,38 @@ final class LinkedUndo extends RUndoManager {
 
   @Override
   public void undoOrRedo() {
-    replay(editToBeRedone() != null);
+    replay(undoOrRedoUsesRedo());
+  }
+
+  @Override
+  public boolean canUndoOrRedo() {
+    return provisionalTarget(true) != null
+        || provisionalTarget(false) != null
+        || super.canUndoOrRedo();
+  }
+
+  private boolean undoOrRedoUsesRedo() {
+    return provisionalTarget(true) != null
+        || provisionalTarget(false) == null && editToBeRedone() != null;
+  }
+
+  private Group provisionalTarget(boolean redo) {
+    var target = draftHistory == null ? null : draftHistory.target(redo);
+    return target == null || target.changesCommittedSource ? null : target;
   }
 
   private void replay(boolean redo) {
+    var provisional = provisionalTarget(redo);
+    if (provisional != null) {
+      if (!canReplay(provisional, redo)) return;
+      sealTyping();
+      withoutRecording(() -> {
+        if (redo) provisional.redo();
+        else provisional.undo();
+      });
+      updateActions();
+      return;
+    }
     var link = linkAt(redo);
     if (link == null) complete(redo);
     else if (composing()) UIManager.getLookAndFeel().provideErrorFeedback(area);
@@ -442,11 +578,14 @@ final class LinkedUndo extends RUndoManager {
 
   void complete(boolean redo) {
     var target = redo ? editToBeRedone() : editToBeUndone();
-    if (target instanceof Group group && !group.canReplay(area, redo, composing())) {
-      UIManager.getLookAndFeel().provideErrorFeedback(area);
-      return;
-    }
+    if (target instanceof Group group && !canReplay(group, redo)) return;
     moveCursor(redo);
+  }
+
+  private boolean canReplay(Group group, boolean redo) {
+    if (group.canReplay(area, redo, composing())) return true;
+    UIManager.getLookAndFeel().provideErrorFeedback(area);
+    return false;
   }
 
   private void moveCursor(boolean redo) {
@@ -459,5 +598,9 @@ final class LinkedUndo extends RUndoManager {
 
   private boolean composing() {
     return area.getDocument() instanceof SourceDocument source && source.isComposing();
+  }
+
+  private Composition composition() {
+    return area.getDocument() instanceof SourceDocument source ? source.composition() : null;
   }
 }

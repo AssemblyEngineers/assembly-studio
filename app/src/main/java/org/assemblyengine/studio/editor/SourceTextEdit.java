@@ -110,7 +110,11 @@ final class SourceTextEdit extends AbstractUndoableEdit {
       draft.swingEdit().die();
       draft = null;
     }
-    return draft == null && committed.value().isEmpty();
+    return draft == null && isDraftOnly();
+  }
+
+  boolean isDraftOnly() {
+    return committed.value().isEmpty();
   }
 
   boolean isSingleNewline() {
@@ -134,7 +138,7 @@ final class SourceTextEdit extends AbstractUndoableEdit {
     if (usesDraft()) return redo ? draft.swingEdit().canRedo() : draft.swingEdit().canUndo();
     // Let the input method finish the draft. Asking it to end here can commit new typing and
     // change the very history target the builder selected.
-    return !composing || committed.value().isEmpty();
+    return !composing || isDraftOnly();
   }
 
   boolean matchesCurrentSource(boolean redo) {
@@ -173,7 +177,7 @@ final class SourceTextEdit extends AbstractUndoableEdit {
       else draft.swingEdit().undo();
       return;
     }
-    if (committed.value().isEmpty()) return;
+    if (isDraftOnly()) return;
     boolean insert = inserts(redo);
     int offset = committed.offset();
     String text = committed.value();
