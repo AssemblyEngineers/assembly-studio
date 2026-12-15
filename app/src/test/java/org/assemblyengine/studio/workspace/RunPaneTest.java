@@ -18,6 +18,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -25,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.JButton;
 import javax.swing.JList;
+import javax.swing.JToggleButton;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -119,8 +121,7 @@ class RunPaneTest {
   void resultsMapToStatesAndACancelledRunIsCancelledHoweverItEnded() throws Exception {
     onEventThread(() -> {
       var lifecycle = ProcessRunner.Lifecycle.unknown();
-      var evidence =
-          new ProcessRunner.Evidence(java.util.OptionalInt.empty(), new byte[0], new byte[0]);
+      var evidence = new ProcessRunner.Evidence(OptionalInt.empty(), new byte[0], new byte[0]);
       var results =
           List.of(
               completed(),
@@ -327,6 +328,49 @@ class RunPaneTest {
                   SwingUtilities.getAncestorOfClass(javax.swing.JScrollPane.class, view);
           assertFalse(scroll.getHorizontalScrollBar().isVisible());
         }
+      } finally {
+        pane.close();
+      }
+    });
+  }
+
+  @Test
+  void compactHistoryKeepsTheProcessOutcomeWhenAnEventSaysFinished() throws Exception {
+    onEventThread(() -> {
+      var pane = new RunPane(log);
+      pane.setSize(540, 156);
+      try {
+        var lifecycle = ProcessRunner.Lifecycle.unknown();
+        var failed = log.start("Check receipt", "ae check r-1", null);
+        failed.event(event("{\"event\":\"finished\"}"));
+        failed.finished(new ProcessRunner.Nonzero(1, "", "", lifecycle));
+        var stopped = log.start("Fetch snapshot", "ae fetch snapshot", null);
+        stopped.event(event("{\"event\":\"finished\"}"));
+        var evidence = new ProcessRunner.Evidence(OptionalInt.empty(), new byte[0], new byte[0]);
+        stopped.finished(new ProcessRunner.Cancelled(evidence, lifecycle));
+        pane.flush();
+        layout(pane);
+
+        var history = (JList<?>) find(pane, "runList");
+        var rows = history.getAccessibleContext();
+        assertEquals(
+            "Fetch snapshot, Cancelled · 0.0 s",
+            rows.getAccessibleChild(0).getAccessibleContext().getAccessibleName());
+        assertEquals(
+            "Check receipt, Failed · 0.0 s",
+            rows.getAccessibleChild(1).getAccessibleContext().getAccessibleName());
+        var details = (JToggleButton) find(pane, "runCommandDetails");
+        assertTrue(details.getParent().isVisible());
+        details.doClick(0);
+        assertTrue(details.isSelected());
+
+        history.setSelectedIndex(1);
+        pane.flush();
+        assertFalse(details.isSelected());
+        assertSame(failed, log.selected());
+        var events = (JList<?>) find(pane, "runEvents");
+        assertEquals(new RunLog.Line("finished", ""), events.getModel().getElementAt(0));
+        assertFalse(((JButton) find(pane, "runCancel")).isEnabled());
       } finally {
         pane.close();
       }

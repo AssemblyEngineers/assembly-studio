@@ -27,6 +27,7 @@ import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
@@ -64,6 +65,10 @@ final class RunPane extends ToolWindow {
   private static final int LIST_WIDTH_UNITS = 8;
 
   private static final int COMMAND_ROWS = 3;
+
+  /// Keep room for wrapped output before adding the inline command.
+  private static final int MIN_INLINE_OUTPUT_ROWS = 3;
+
   private static final int EVENT_NAME_CHARS = 10;
 
   private final RunLog log;
@@ -71,12 +76,11 @@ final class RunPane extends ToolWindow {
   private final JPanel content = new StudioPanel(cards);
   private final DefaultListModel<RunLog.Run> runModel = new DefaultListModel<>();
   private final JList<RunLog.Run> runList = new JList<>(runModel);
-  private final JTextArea command = new JTextArea();
-  private final JScrollPane commandScroll = new JScrollPane(command);
   private final JTextArea localOutput = CommandConfirmation.text("runLocalOutput", 3, true);
   private final Progress localProgress = Progress.bar("Selected run progress");
   private final CardLayout resultCards = new CardLayout();
   private final JPanel result = new StudioPanel(resultCards);
+  private final RunDetail detail = new RunDetail(result);
   private final EventsModel eventsModel = new EventsModel();
   private final JList<RunLog.Line> eventList =
       new JList<>(eventsModel) {
@@ -159,23 +163,9 @@ final class RunPane extends ToolWindow {
     });
     var runScroll = new JScrollPane(runList);
     runScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-    runScroll.setBorder(Ui.line(0, 0, 0, 1));
+    runScroll.setBorder(Ui.line(0, 0, 0, StudioTheme.px("stroke-hairline")));
     runScroll.setPreferredSize(new Dimension(LIST_WIDTH_UNITS * StudioTheme.px("space-32"), 0));
     StudioTheme.bg(runScroll.getViewport(), "surface-panel");
-
-    int inset = StudioTheme.px("space-8");
-    command.setName("runCommand");
-    command.getAccessibleContext().setAccessibleName("Command of the selected run");
-    command.setEditable(false);
-    command.setLineWrap(true);
-    command.setFont(StudioTheme.font("code-small"));
-    command.setBorder(Ui.pad(inset / 2, inset, inset / 2, inset));
-    StudioTheme.fg(command, "text-secondary");
-    StudioTheme.bg(command, "surface-panel");
-    commandScroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-    commandScroll.setBorder(Ui.line(0, 0, 1, 0));
-    commandScroll.setPreferredSize(
-        new Dimension(0, COMMAND_ROWS * StudioTheme.px("row-height-compact")));
 
     eventList.setName("runEvents");
     eventList.getAccessibleContext().setAccessibleName("Events of the selected run");
@@ -192,6 +182,7 @@ final class RunPane extends ToolWindow {
         });
     eventScroll.setBorder(BorderFactory.createEmptyBorder());
     StudioTheme.bg(eventScroll.getViewport(), "surface-panel");
+    int inset = StudioTheme.px("space-8");
     localOutput.getAccessibleContext().setAccessibleName("Output of the selected run");
     localOutput.setBorder(Ui.pad(inset, inset, inset, inset));
     StudioTheme.bg(localOutput, "surface-panel");
@@ -209,14 +200,22 @@ final class RunPane extends ToolWindow {
     local.add(localScroll, BorderLayout.CENTER);
     result.add(local, LOCAL_RESULT_CARD);
 
-    var detail = new StudioPanel(new BorderLayout());
-    detail.setOpaque(false);
-    detail.add(commandScroll, BorderLayout.NORTH);
-    detail.add(result, BorderLayout.CENTER);
+    var history = new StudioPanel(new BorderLayout());
+    history.setOpaque(false);
+    history.add(runScroll, BorderLayout.CENTER);
+    history.add(detail.commandBar, BorderLayout.SOUTH);
 
-    var runs = new StudioPanel(new BorderLayout());
+    var runs =
+        new StudioPanel(new BorderLayout()) {
+          @Override
+          public void doLayout() {
+            // The history and detail columns have the same allotted height after host chrome.
+            detail.fit(getHeight());
+            super.doLayout();
+          }
+        };
     runs.setOpaque(false);
-    runs.add(runScroll, BorderLayout.WEST);
+    runs.add(history, BorderLayout.WEST);
     runs.add(detail, BorderLayout.CENTER);
     return runs;
   }
@@ -429,20 +428,14 @@ final class RunPane extends ToolWindow {
   private void showDetail(RunLog.Run run) {
     boolean switched = run != shown;
     shown = run;
+    if (switched) detail.setCommand(run == null ? "" : run.command());
     var local = run == null ? null : run.localEntry();
     followProgress(run != null && run.state() == RunLog.State.RUNNING ? local : null);
     if (run == null) {
       if (switched) localOutput.setText("");
       resultCards.show(result, EVENTS_CARD);
-      command.setText("");
       eventsModel.set(List.of());
       return;
-    }
-    if (switched) {
-      var preview = run.command();
-      commandScroll.setVisible(!preview.isEmpty());
-      command.setText(preview);
-      command.setCaretPosition(0);
     }
     if (local != null) {
       showLocalOutput(run, switched);
@@ -532,6 +525,98 @@ final class RunPane extends ToolWindow {
     if (progressSource != null) progressSource.unsubscribeProgress(progressChanged);
     progressSource = entry;
     if (entry != null) entry.subscribeProgress(progressChanged);
+  }
+
+  /// A short drawer gives its detail area to output or the exact command. Keeping both scroll panes
+  /// mounted preserves their positions as the reader switches between them.
+  private static final class RunDetail extends StudioPanel {
+    private final JToggleButton commandDetails =
+        Buttons.quietToggle("Command details", Buttons.Height.COMPACT);
+    private final JPanel commandBar = Ui.row(0, commandDetails, Box.createHorizontalGlue());
+    private final JTextArea command = new JTextArea();
+    private final JScrollPane commandScroll = new JScrollPane(command);
+    private final JComponent output;
+
+    RunDetail(JComponent output) {
+      super(new BorderLayout());
+      this.output = output;
+      setOpaque(false);
+      int inset = StudioTheme.px("space-8");
+      int stroke = StudioTheme.px("stroke-hairline");
+      command.setName("runCommand");
+      command.getAccessibleContext().setAccessibleName("Command of the selected run");
+      command.setEditable(false);
+      command.setLineWrap(true);
+      command.setFont(StudioTheme.font("code-small"));
+      command.setBorder(Ui.pad(inset / 2, inset, inset / 2, inset));
+      StudioTheme.fg(command, "text-secondary");
+      StudioTheme.bg(command, "surface-panel");
+      commandScroll.setHorizontalScrollBarPolicy(ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+      commandScroll.setBorder(Ui.line(0, 0, stroke, 0));
+      commandScroll.setPreferredSize(
+          new Dimension(0, COMMAND_ROWS * StudioTheme.px("row-height-compact")));
+      add(commandScroll, BorderLayout.NORTH);
+      add(output, BorderLayout.CENTER);
+
+      commandDetails.setName("runCommandDetails");
+      commandDetails.setToolTipText("Switch between the exact command and its output");
+      commandDetails
+          .getAccessibleContext()
+          .setAccessibleDescription("Switch between the exact command and its output.");
+      commandBar.setBorder(Ui.line(stroke, 0, 0, stroke));
+      commandDetails.addActionListener(event -> fit(getHeight()));
+      fit(0);
+    }
+
+    void setCommand(String text) {
+      resetDetails();
+      command.setText(text);
+      command.setCaretPosition(0);
+      fit(getHeight());
+    }
+
+    void fit(int availableHeight) {
+      boolean hasCommand = hasCommand();
+      int inlineHeight = commandScroll.getPreferredSize().height;
+      int outputHeight = MIN_INLINE_OUTPUT_ROWS * StudioTheme.px("row-height-compact");
+      boolean inline = hasCommand && availableHeight >= inlineHeight + outputHeight;
+      boolean onDemand = hasCommand && !inline;
+      if (onDemand && !commandBar.isVisible() && command.isFocusOwner()) {
+        commandDetails.setSelected(true);
+      }
+      boolean commandOnly = onDemand && commandDetails.isSelected();
+      commandScroll.setVisible(inline || commandOnly);
+      output.setVisible(!commandOnly);
+      if (inline && commandDetails.isFocusOwner()) command.requestFocusInWindow();
+      if (!onDemand && commandBar.isVisible()) resetDetails();
+      commandBar.setVisible(onDemand);
+    }
+
+    private boolean hasCommand() {
+      return command.getDocument().getLength() > 0;
+    }
+
+    private void resetDetails() {
+      // A pending keyboard or mouse release belongs to the command that was on screen.
+      var model = commandDetails.getModel();
+      model.setArmed(false);
+      model.setPressed(false);
+      model.setSelected(false);
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      // A host that packs to preferred size can make room for the inline presentation.
+      var size = output.getPreferredSize();
+      int commandHeight = hasCommand() ? commandScroll.getPreferredSize().height : 0;
+      return new Dimension(size.width, size.height + commandHeight);
+    }
+
+    @Override
+    public void doLayout() {
+      if (output.isVisible()) super.doLayout();
+      else commandScroll.setBounds(0, 0, getWidth(), getHeight());
+    }
   }
 
   /// The events of the shown run, replaced as a whole when they change.
