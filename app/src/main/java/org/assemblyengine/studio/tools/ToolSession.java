@@ -2,7 +2,6 @@ package org.assemblyengine.studio.tools;
 
 import java.io.Serial;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -13,9 +12,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.LongFunction;
 import javax.swing.SwingUtilities;
-import javax.swing.Timer;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.ExactNumber;
@@ -74,8 +71,6 @@ public final class ToolSession implements AutoCloseable {
     APPLYING
   }
 
-  private record Key(String handle, long index) {}
-
   private static final Set<String> STOP_REASONS =
       Set.of("overflow", "exited", "unresponsive", "cancel_timeout", "tool_failure");
   private static final String EDIT_NOT_APPLIED =
@@ -90,27 +85,20 @@ public final class ToolSession implements AutoCloseable {
 
   private final Host host;
   private final ServeChannel channel;
-  // Tool session ids belong to the connection that handed them out.
-  private ToolClient tools;
   private final SolverJob solverJob;
+  // The drawing or pending start can still belong to a connection with no live worker id.
   private long toolGeneration;
+  // A host disconnect invalidates ids even when the channel keeps a constant generation.
+  private long toolConnectionLifetime;
+  private LiveToolSession live;
   // The connection the host last reported, and whether the channel has ever reported a change.
   private long seenGeneration;
   private boolean generationsReported;
   private final List<Runnable> subscriptions;
-  private final Timer moves;
   private final LevelRangeCheck levelCheck = new LevelRangeCheck(this::levelChecked);
   private Point pendingLevelPick;
-  private final Map<Key, Point> queued = new LinkedHashMap<>();
-  // A preview carries no sequence. Keep the latest local intent until its exact acknowledgement.
-  private final Map<Key, Point> desired = new LinkedHashMap<>();
   private Phase phase = Phase.IDLE;
   private ToolClient.ToolInfo tool;
-  private String session;
-  private List<HandlePoint> handles = List.of();
-  private List<ToolClient.OverlayMark> overlay = List.of();
-  private List<ToolClient.PickState> picks = List.of();
-  private List<ToolClient.RangeState> ranges = List.of();
   private final List<Point> drawing = new ArrayList<>();
   private final List<Point> drawingView = java.util.Collections.unmodifiableList(drawing);
   private Span bounds;
@@ -125,11 +113,16 @@ public final class ToolSession implements AutoCloseable {
   private MemberValue footprintGround;
   private java.util.function.BiFunction<Point, Point, Point> footprintGroundAt = (a, b) -> null;
   private String drawingError;
-  private LongFunction<CompletableFuture<ToolClient.Session>> reopen;
+  private Reopen reopen;
   private Runnable retryStart;
   private String fileToOpen;
   private Notice notice;
   private java.util.function.BiConsumer<List<Point>, Boolean> finished = (points, edited) -> {};
+
+  @FunctionalInterface
+  private interface Reopen {
+    CompletableFuture<ToolClient.Session> open(long owner, ToolClient client);
+  }
 
   public void onFinished(java.util.function.BiConsumer<List<Point>, Boolean> listener) {
     finished = Objects.requireNonNull(listener);
@@ -915,26 +908,26 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private void finishDrawing(boolean retried) {
-    if (session == null || !Objects.equals(baseline, host.text(path))) {
+    var worker = live;
+    if (worker == null || !Objects.equals(baseline, host.text(path))) {
       rebase(true);
       return;
     }
     phase = Phase.CHANGING;
     drawingError = null;
-    long owner = ownership;
     var points = gesturePoints();
+    var shape = placement();
     changed();
-    tools
-        .place(session, placement(), points)
-        .whenComplete((preview, failure) ->
-            onEdt(() -> {
-              if (!owns(owner)) return;
-              if (failure != null) {
-                refusedDrawing(failure, retried);
-                return;
-              }
-              commitWorker(points, retried);
-            }));
+    if (!ownsWorker(worker)) return;
+    worker
+        .place(shape, points)
+        .whenCompleteAsync(
+            (preview, failure) -> {
+              if (!ownsWorker(worker)) return;
+              if (failure != null) refusedDrawing(failure, retried);
+              else commitWorker(worker, points, retried);
+            },
+            ToolSession::onEdt);
   }
 
   private void refusedDrawing(Throwable failure, boolean retried) {
@@ -951,52 +944,54 @@ public final class ToolSession implements AutoCloseable {
   private void rebase(boolean finish) {
     phase = Phase.STARTING;
     drawingError = null;
-    long owner = ++ownership, connection = connectionOwnership;
-    var old = session;
-    session = null;
+    long owner = ++ownership, connection = toolConnectionLifetime;
+    var old = retireWorker();
+    var client = new ToolClient(pinned(toolGeneration));
     say("Updating drawing…");
-    var client = tools;
-    var cancelled = old == null ? CompletableFuture.completedFuture(null) : client.cancel(old);
-    cancelled.whenComplete((unused, cancellation) ->
-        onEdt(() -> {
-          if (!owns(owner)) return;
-          baseline = host.text(path);
-          if (baseline == null) {
-            phase = Phase.ACTIVE;
-            fileToOpen = path;
-            problem(
-                "The drawing can’t be saved while " + path + " is closed.",
-                null,
-                "tools.open-design-file");
-            return;
-          }
-          reopen
-              .apply(owner)
-              .whenComplete((fresh, failure) ->
-                  onEdt(() -> {
-                    if (!owns(owner)) {
-                      if (fresh != null && connection == connectionOwnership)
-                        client.cancel(fresh.session());
-                      return;
-                    }
-                    if (failure != null) {
-                      phase = Phase.ACTIVE;
-                      reopenFailed(
-                          "Studio couldn’t reopen the drawing. Your draft is still here.", failure);
-                      return;
-                    }
-                    session = fresh.session();
-                    handles = fresh.handles();
-                    overlay = fresh.overlay();
-                    picks = fresh.picks();
-                    ranges = fresh.ranges();
-                    if (finish) finishDrawing(true);
-                    else {
-                      phase = Phase.ACTIVE;
-                      say("");
-                    }
-                  }));
-        }));
+    // A listener can already have reopened the draft. Only the retired session can cancel its id.
+    var cancelled =
+        old == null ? CompletableFuture.completedFuture(null) : old.cancel(toolConnectionLifetime);
+    cancelled.whenCompleteAsync(
+        (unused, cancellation) -> reopenDrawing(owner, connection, client, finish),
+        ToolSession::onEdt);
+  }
+
+  private void reopenDrawing(long owner, long connection, ToolClient client, boolean finish) {
+    if (!ownsWorker(owner)) return;
+    var current = host.text(path);
+    if (!ownsWorker(owner)) return;
+    baseline = current;
+    if (baseline == null) {
+      phase = Phase.ACTIVE;
+      fileToOpen = path;
+      problem(
+          "The drawing can’t be saved while " + path + " is closed.",
+          null,
+          "tools.open-design-file");
+      return;
+    }
+    reopen
+        .open(owner, client)
+        .whenCompleteAsync(
+            (fresh, failure) -> {
+              if (!ownsWorker(owner)) {
+                cancelLateStart(connection, client, fresh);
+                return;
+              }
+              if (failure != null) {
+                phase = Phase.ACTIVE;
+                reopenFailed(
+                    "Studio couldn’t reopen the drawing. Your draft is still here.", failure);
+                return;
+              }
+              live = new LiveToolSession(client, fresh, connection, this::flushMoves);
+              if (finish) finishDrawing(true);
+              else {
+                phase = Phase.ACTIVE;
+                say("");
+              }
+            },
+            ToolSession::onEdt);
   }
 
   private void reopenFailed(String fallback, Throwable failure) {
@@ -1021,27 +1016,21 @@ public final class ToolSession implements AutoCloseable {
   private boolean closed;
   private long ownership;
   private final List<Runnable> listeners = new ArrayList<>();
-  private volatile long connectionOwnership;
+  private volatile long notificationLifetime;
 
   public ToolSession(ServeChannel channel, Host host) {
     requireEdt();
     this.host = host;
     this.channel = channel;
     toolGeneration = seenGeneration = channel.generation();
-    tools = new ToolClient(pinned(toolGeneration));
     solverJob = new SolverJob(channel, this::solverJobUpdated);
-    moves = new Timer(16, event -> flushMoves());
-    moves.setRepeats(false);
     // Each notification comes with the connection it was read from. Ids are per connection, so
     // one from another connection than the tool's or job's is not about them.
     subscriptions =
         List.of(
             new ToolClient(channel)
                 .subscribePreviewWithGeneration(
-                    (preview, arrived) ->
-                        notification(() -> {
-                          if (arrived == toolGeneration) preview(preview);
-                        }),
+                    (preview, arrived) -> notification(() -> preview(preview, arrived)),
                     failure -> notification(() -> notificationFailure(failure))),
             new JobClient(channel)
                 .subscribeProgressWithGeneration(
@@ -1086,7 +1075,7 @@ public final class ToolSession implements AutoCloseable {
 
   public String session() {
     requireEdt();
-    return session;
+    return live == null ? null : live.id();
   }
 
   /// The local lifetime of the current tool, including the synchronous finish callback. A retry or
@@ -1098,22 +1087,22 @@ public final class ToolSession implements AutoCloseable {
 
   public List<HandlePoint> handles() {
     requireEdt();
-    return handles;
+    return live == null ? List.of() : live.handles();
   }
 
   public List<ToolClient.OverlayMark> overlay() {
     requireEdt();
-    return overlay;
+    return live == null ? List.of() : live.overlay();
   }
 
   public List<ToolClient.PickState> picks() {
     requireEdt();
-    return picks;
+    return live == null ? List.of() : live.picks();
   }
 
   public List<ToolClient.RangeState> ranges() {
     requireEdt();
-    return ranges;
+    return live == null ? List.of() : live.ranges();
   }
 
   public String message() {
@@ -1176,7 +1165,7 @@ public final class ToolSession implements AutoCloseable {
   private String workerPointUnavailable() {
     String reason = unavailableReason("move");
     if (reason != null) return reason;
-    return session == null ? "Select a point in an extension tool first." : null;
+    return live == null ? "Select a point in an extension tool first." : null;
   }
 
   private String commitUnavailable() {
@@ -1219,14 +1208,16 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     long owner = start(info, target.path(), text);
-    if (!owns(owner)) return;
+    if (!ownsWorker(owner)) return;
+    var client = new ToolClient(pinned(toolGeneration));
     Runnable restart = () -> begin(info, target, true);
     retryStart = restart;
-    reopen = attempt -> beginCurrent(attempt, info, target);
+    reopen = (attempt, pinnedClient) -> beginCurrent(attempt, pinnedClient, info, target);
     begun(
         owner,
-        connectionOwnership,
-        refresh ? reopen.apply(owner) : tools.begin(info.component(), info.name(), target),
+        toolConnectionLifetime,
+        client,
+        refresh ? reopen.open(owner, client) : client.begin(info.component(), info.name(), target),
         restart,
         false);
   }
@@ -1234,12 +1225,12 @@ public final class ToolSession implements AutoCloseable {
   /// A bound draft can only reopen as a bound edit. Read its shape in the same snapshot as the new
   /// address, then check both the attempt and the binding again before sending begin.
   private CompletableFuture<ToolClient.Session> beginCurrent(
-      long owner, ToolClient.ToolInfo info, Target original) {
+      long owner, ToolClient client, ToolClient.ToolInfo info, Target original) {
     var current = host.currentTarget(original);
+    if (!ownsWorker(owner)) return CompletableFuture.failedFuture(new CancellationException());
     if (current == null)
       return CompletableFuture.failedFuture(
           new ReopenRefused("Studio couldn’t find the original element in the checked design."));
-    var client = tools;
     if (!(info.gesture().orElse(null) instanceof ToolClient.Sequence)
         || current.snapshot().isEmpty()
         || current.equals(original)) return client.begin(info.component(), info.name(), current);
@@ -1248,9 +1239,12 @@ public final class ToolSession implements AutoCloseable {
         .members(current.path(), current.start(), snapshot)
         .thenComposeAsync(
             members -> {
-              if (!owns(owner)) return CompletableFuture.failedFuture(new CancellationException());
-              if (!current.equals(host.currentTarget(original))
-                  || !snapshot.equals(members.retained().snapshot()))
+              if (!ownsWorker(owner))
+                return CompletableFuture.failedFuture(new CancellationException());
+              var rebound = host.currentTarget(original);
+              if (!ownsWorker(owner))
+                return CompletableFuture.failedFuture(new CancellationException());
+              if (!current.equals(rebound) || !snapshot.equals(members.retained().snapshot()))
                 throw new ReopenRefused("The design changed again. Retry the drawing.");
               if (DrawingShape.read(members).filter(shape -> !shape.accepts(info)).isPresent())
                 throw new ReopenRefused(
@@ -1275,14 +1269,18 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     long owner = start(info, path, text);
-    if (!owns(owner)) return;
+    if (!ownsWorker(owner)) return;
+    var client = new ToolClient(pinned(toolGeneration));
     Runnable restart = () -> scratch(info, path, kind, name, null);
     retryStart = restart;
-    reopen = attempt -> tools.scratch(info.component(), info.name(), path, kind, name, null);
+    reopen =
+        (attempt, pinnedClient) ->
+            pinnedClient.scratch(info.component(), info.name(), path, kind, name);
     begun(
         owner,
-        connectionOwnership,
-        tools.scratch(info.component(), info.name(), path, kind, name, snapshot),
+        toolConnectionLifetime,
+        client,
+        client.scratch(info.component(), info.name(), path, kind, name, snapshot),
         restart,
         true);
   }
@@ -1290,7 +1288,6 @@ public final class ToolSession implements AutoCloseable {
   private long start(ToolClient.ToolInfo info, String file, String text) {
     long owner = ++ownership;
     toolGeneration = channel.generation();
-    tools = new ToolClient(pinned(toolGeneration));
     completedRedraw = null;
     tool = info;
     path = file;
@@ -1307,14 +1304,14 @@ public final class ToolSession implements AutoCloseable {
   private void begun(
       long owner,
       long connection,
+      ToolClient client,
       CompletableFuture<ToolClient.Session> request,
       Runnable restart,
       boolean scratch) {
-    var client = tools;
     request.whenComplete((begun, failure) ->
         onEdt(() -> {
-          if (!owns(owner)) {
-            if (begun != null && connection == connectionOwnership) client.cancel(begun.session());
+          if (!ownsWorker(owner)) {
+            cancelLateStart(connection, client, begun);
             return;
           }
           if (failure != null) {
@@ -1331,11 +1328,7 @@ public final class ToolSession implements AutoCloseable {
             return;
           }
           retryStart = null;
-          session = begun.session();
-          handles = begun.handles();
-          overlay = begun.overlay();
-          picks = begun.picks();
-          ranges = begun.ranges();
+          live = new LiveToolSession(client, begun, connection, this::flushMoves);
           phase = Phase.ACTIVE;
           say(
               switch (placement()) {
@@ -1346,6 +1339,10 @@ public final class ToolSession implements AutoCloseable {
                 case null -> "";
               });
         }));
+  }
+
+  private void cancelLateStart(long connection, ToolClient client, ToolClient.Session opened) {
+    if (opened != null && connection == toolConnectionLifetime) client.cancel(opened.session());
   }
 
   public String drawingProgress(String title) {
@@ -1360,67 +1357,52 @@ public final class ToolSession implements AutoCloseable {
 
   public void move(String handle, long index, Point candidate) {
     if (!available("move")) return;
-    HandlePoint current = point(handle, index);
-    HandleSpec spec = spec(handle);
+    var worker = live;
+    var current = worker == null ? null : worker.point(handle, index);
+    var spec = current == null ? null : spec(handle);
     if (current == null || spec == null) {
       problem("That point is no longer available. Select another point.", null, null);
       return;
     }
-    Point position = ToolConstraints.constrain(spec, current, candidate);
-    if (position.equals(current.position())) return;
-    var key = new Key(handle, index);
-    desired.put(key, position);
-    queued.put(key, position);
-    var updated = new ArrayList<>(handles);
-    updated.set(
-        handles.indexOf(current), new HandlePoint(handle, index, position, current.range()));
-    handles = List.copyOf(updated);
+    if (!worker.queueMove(spec, current, candidate)) return;
     if (notice != null && "tools.coordinates".equals(notice.actionId())) {
       notice = null;
       message = "";
       drawingError = null;
     }
-    if (!moves.isRunning()) moves.start();
     changed();
   }
 
-  private boolean flushMoves() {
-    moves.stop();
-    long owner = ownership;
-    var iterator = queued.entrySet().iterator();
-    while (iterator.hasNext()) {
-      var entry = iterator.next();
-      if (!tools.move(session, entry.getKey().handle(), entry.getKey().index(), entry.getValue())) {
-        // A move refused because its connection was replaced has already ended the tool.
-        if (!owns(owner)) return false;
-        problem("The point couldn’t be sent to the engine. Wait for it to reconnect.", null, null);
-        return false;
-      }
-      iterator.remove();
-    }
-    return true;
+  private boolean flushMoves(LiveToolSession worker) {
+    if (worker == null) return true;
+    if (worker != live) return false;
+    if (worker.flushMoves()) return worker == live;
+    // A move refused because its connection was replaced has already ended the tool.
+    if (worker == live)
+      problem("The point couldn’t be sent to the engine. Wait for it to reconnect.", null, null);
+    return false;
   }
 
   public void insert(String handle, long index, Point position) {
     if (!available("insert")) return;
-    if (!flushMoves()) return;
+    var worker = live;
+    if (!flushMoves(worker)) return;
     phase = Phase.CHANGING;
-    long owner = ownership;
     handled(
-        owner,
-        tools.insert(session, handle, index, position),
+        worker,
+        worker.insert(handle, index, position),
         "The point wasn’t added. Check the coordinates and enter them again.",
         null);
   }
 
   public void remove(String handle, long index) {
     if (!available("remove")) return;
-    if (!flushMoves()) return;
+    var worker = live;
+    if (!flushMoves(worker)) return;
     phase = Phase.CHANGING;
-    long owner = ownership;
     handled(
-        owner,
-        tools.remove(session, handle, index),
+        worker,
+        worker.remove(handle, index),
         "The point wasn’t removed. Select a point that is still in the preview.",
         null);
   }
@@ -1442,7 +1424,8 @@ public final class ToolSession implements AutoCloseable {
           null);
       return;
     }
-    var spec = picks.stream().filter(pick -> pick.name().equals(name)).findFirst();
+    var worker = live;
+    var spec = picks().stream().filter(pick -> pick.name().equals(name)).findFirst();
     if (spec.isEmpty()) {
       problem("The tool no longer offers " + name + ". Choose another selection.", null, null);
       return;
@@ -1461,22 +1444,23 @@ public final class ToolSession implements AutoCloseable {
         return;
       }
     }
-    if (!flushMoves()) return;
+    if (!flushMoves(worker)) return;
     phase = Phase.CHANGING;
     handled(
-        ownership,
-        tools.pick(session, name, elements),
+        worker,
+        worker.pick(name, elements),
         "The selection didn’t change. Check the selected elements and preview again.",
         accepted);
   }
 
   public void range(String name, String from, String to) {
     if (!available("range")) return;
+    var worker = live;
     if (name == null || !name.matches("[a-z][a-z0-9_]*") || from == null || to == null) {
       problem("The tool couldn’t use that range. Enter both endpoints.", "Invalid params", null);
       return;
     }
-    if (ranges.stream().noneMatch(range -> range.name().equals(name))) {
+    if (ranges().stream().noneMatch(range -> range.name().equals(name))) {
       problem("The tool no longer offers " + name + ". Choose another range.", null, null);
       return;
     }
@@ -1498,60 +1482,44 @@ public final class ToolSession implements AutoCloseable {
       problem("In " + name + ", enter a To value at or above From.", null, null);
       return;
     }
-    if (!flushMoves()) return;
+    if (!flushMoves(worker)) return;
     phase = Phase.CHANGING;
     handled(
-        ownership,
-        tools.range(session, name, from, to),
+        worker,
+        worker.range(name, from, to),
         "The range didn’t change. Check both endpoints and preview again.",
         null);
   }
 
   private void handled(
-      long owner, CompletableFuture<ToolClient.State> request, String refusal, Runnable accepted) {
+      LiveToolSession worker,
+      CompletableFuture<ToolClient.State> request,
+      String refusal,
+      Runnable accepted) {
     // A request refused because its connection was replaced has already ended the tool and said
     // why, which clearing the message here would hide.
-    if (!owns(owner)) return;
+    if (!ownsWorker(worker)) return;
     notice = null;
     message = "";
     changed();
-    request.whenComplete((state, failure) ->
-        onEdt(() -> {
-          if (!owns(owner)) return;
+    request.whenCompleteAsync(
+        (state, failure) -> {
+          if (!ownsWorker(worker)) return;
           phase = Phase.ACTIVE;
-          if (failure == null) {
-            // Every gesture is a move barrier, and its reply owns the resulting geometry.
-            desired.clear();
-            handles = state.handles();
-            overlay = state.overlay();
-            state.picks().ifPresent(value -> picks = value);
-            state.ranges().ifPresent(value -> ranges = value);
+          if (failure != null) {
+            fail(refusal, failure, null);
+            return;
           }
-          if (failure == null) say("");
-          else fail(refusal, failure, null);
-          if (failure == null && accepted != null) accepted.run();
-        }));
+          worker.accept(state);
+          say("");
+          if (accepted != null && ownsWorker(worker)) accepted.run();
+        },
+        ToolSession::onEdt);
   }
 
-  private void preview(ToolClient.Preview preview) {
-    if (closed || phase != Phase.ACTIVE || !Objects.equals(session, preview.session())) return;
-    var updated = new ArrayList<HandlePoint>(preview.handles().size());
-    for (var point : preview.handles()) {
-      var key = new Key(point.handle(), point.index());
-      Point pending = desired.get(key);
-      if (pending != null && !queued.containsKey(key) && pending.equals(point.position())) {
-        desired.remove(key);
-        pending = null;
-      }
-      updated.add(
-          pending == null
-              ? point
-              : new HandlePoint(point.handle(), point.index(), pending, point.range()));
-    }
-    handles = List.copyOf(updated);
-    // An old preview must not paint an overlay for a move superseded by local intent.
-    if (desired.isEmpty()) overlay = preview.overlay();
-    changed();
+  private void preview(ToolClient.Preview preview, long arrived) {
+    if (phase == Phase.ACTIVE && live != null && arrived == toolGeneration && live.preview(preview))
+      changed();
   }
 
   public void commit() {
@@ -1566,15 +1534,16 @@ public final class ToolSession implements AutoCloseable {
       return;
     }
     if (placement() != null) {
-      if (flushMoves()) finishDrawing(false);
+      if (flushMoves(live)) finishDrawing(false);
       return;
     }
     if (!Objects.equals(baseline, host.text(path))) {
       cancelTool(EDIT_NOT_APPLIED);
       return;
     }
-    if (!flushMoves()) return;
-    commitWorker(List.of(), false);
+    var worker = live;
+    if (!flushMoves(worker)) return;
+    commitWorker(worker, List.of(), false);
   }
 
   private void commitHostDraft() {
@@ -1610,44 +1579,43 @@ public final class ToolSession implements AutoCloseable {
                 }));
   }
 
-  private void commitWorker(List<Point> points, boolean retried) {
+  private void commitWorker(LiveToolSession worker, List<Point> points, boolean retried) {
     phase = Phase.COMMITTING;
+    say(drawingProgress("the tool"));
+    if (!ownsWorker(worker)) return;
+    worker
+        .commit()
+        .whenCompleteAsync(
+            (edit, failure) -> {
+              if (!ownsWorker(worker)) return;
+              retireWorker();
+              if (workerCommitReady(points, retried, worker, failure))
+                applyWorkerEdit(edit, points);
+            },
+            ToolSession::onEdt);
+  }
+
+  private void applyWorkerEdit(WorkspaceEdit edit, List<Point> points) {
+    phase = Phase.APPLYING;
     long owner = ownership;
-    String committing = session;
+    String originalText = baseline;
     say(drawingProgress("the tool"));
     if (!owns(owner)) return;
-    tools
-        .commit(committing)
-        .whenComplete((edit, failure) ->
-            onEdt(() -> {
-              if (!owns(owner)) return;
-              if (!workerCommitReady(points, retried, committing, failure)) return;
-              phase = Phase.APPLYING;
-              session = null;
-              handles = List.of();
-              overlay = List.of();
-              picks = List.of();
-              ranges = List.of();
-              String originalText = baseline;
-              desired.clear();
-              say(drawingProgress("the tool"));
-              try {
-                if (edit.changes().isEmpty() || !host.editsDesign()) {
-                  finished.accept(points, false);
-                  endTool();
-                  say("");
-                  return;
-                }
-                host.apply(
-                    edit,
-                    refusal ->
-                        onEdt(() -> finishWorkerApply(owner, points, originalText, refusal)));
-              } catch (RuntimeException failed) {
-                if (!owns(owner)) return;
-                endTool();
-                fail("Studio couldn’t save the edit to the design file.", failed, null);
-              }
-            }));
+    try {
+      if (edit.changes().isEmpty() || !host.editsDesign()) {
+        finished.accept(points, false);
+        if (!owns(owner)) return;
+        endTool();
+        say("");
+        return;
+      }
+      host.apply(
+          edit, refusal -> onEdt(() -> finishWorkerApply(owner, points, originalText, refusal)));
+    } catch (RuntimeException failed) {
+      if (!owns(owner)) return;
+      endTool();
+      fail("Studio couldn’t save the edit to the design file.", failed, null);
+    }
   }
 
   private void finishWorkerApply(
@@ -1675,22 +1643,20 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private boolean workerCommitReady(
-      List<Point> points, boolean retried, String committing, Throwable failure) {
+      List<Point> points, boolean retried, LiveToolSession committing, Throwable failure) {
     if (failure != null) {
       if (!points.isEmpty()) {
-        session = null;
         refusedDrawing(failure, retried);
         return false;
       }
       endTool();
-      tools.cancel(committing);
+      committing.cancel(toolConnectionLifetime);
       if (unwrap(failure) instanceof ServeError.ContentModified) say(EDIT_NOT_APPLIED);
       else fail("The edit wasn’t saved to the design file.", failure, null);
       return false;
     }
     if (!Objects.equals(baseline, host.text(path))) {
       if (!points.isEmpty()) {
-        session = null;
         rebase(true);
         return false;
       }
@@ -1722,28 +1688,31 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private void cancelTool(String reason, Runnable activate) {
-    flushMoves();
-    String cancelling = session;
+    long beforeFlush = ownership;
+    flushMoves(live);
+    if (!owns(beforeFlush)) return;
+    var cancelling = live;
     endTool();
+    long owner = ownership;
     if (cancelling == null) {
       say(reason);
-      if (activate != null) activate.run();
+      if (activate != null && owns(owner)) activate.run();
       return;
     }
     phase = Phase.CANCELLING;
-    long owner = ownership;
     say("Cancelling tool...");
-    tools
-        .cancel(cancelling)
+    cancelling
+        .cancel(toolConnectionLifetime)
         .whenComplete((nothing, failure) ->
             onEdt(() -> {
-              if (!owns(owner)) return;
+              if (!ownsWorker(owner)) return;
               endTool();
               if (failure != null)
                 fail("Studio ended the edit but couldn’t confirm the tool stopped.", failure, null);
               else {
+                long ended = ownership;
                 say(reason);
-                if (activate != null) activate.run();
+                if (activate != null && owns(ended)) activate.run();
               }
             }));
   }
@@ -1812,7 +1781,7 @@ public final class ToolSession implements AutoCloseable {
     return arrived == toolGeneration
         && ((phase == Phase.STARTING && hostDraft == null)
             || phase == Phase.CANCELLING
-            || (session != null && sessions.contains(session)));
+            || (live != null && sessions.contains(live.id())));
   }
 
   private static boolean validWorkerStop(Map<String, Object> params) {
@@ -1826,12 +1795,6 @@ public final class ToolSession implements AutoCloseable {
 
   private void notificationFailure(Throwable failure) {
     if (!closed) fail("Studio couldn’t read an update from the engine.", failure, null);
-  }
-
-  private HandlePoint point(String handle, long index) {
-    for (var point : handles)
-      if (point.handle().equals(handle) && point.index() == index) return point;
-    return null;
   }
 
   private HandleSpec spec(String handle) {
@@ -1850,21 +1813,36 @@ public final class ToolSession implements AutoCloseable {
     return !closed && owner == ownership;
   }
 
+  private boolean ownsWorker(long owner) {
+    return owns(owner) && onWorkerConnection();
+  }
+
+  private boolean ownsWorker(LiveToolSession worker) {
+    return !closed && worker != null && worker == live && onWorkerConnection();
+  }
+
+  private boolean onWorkerConnection() {
+    // A reply can pass its transport pin before the EDT handles it.
+    if (toolGeneration == channel.generation()) return true;
+    connectionLost(toolGeneration);
+    return false;
+  }
+
+  private LiveToolSession retireWorker() {
+    var retired = live;
+    live = null;
+    if (retired != null) retired.retire();
+    return retired;
+  }
+
   private void endTool() {
     ownership++;
-    moves.stop();
+    retireWorker();
     levelCheck.clear();
     pendingLevelPick = null;
-    queued.clear();
-    desired.clear();
     phase = Phase.IDLE;
     drawing.clear();
     tool = null;
-    session = null;
-    handles = List.of();
-    overlay = List.of();
-    picks = List.of();
-    ranges = List.of();
     heightFixed = false;
     hostDraft = null;
     completedRedraw = null;
@@ -1917,9 +1895,9 @@ public final class ToolSession implements AutoCloseable {
   }
 
   private void notification(Runnable task) {
-    long connection = connectionOwnership;
+    long lifetime = notificationLifetime;
     onEdt(() -> {
-      if (!closed && connection == connectionOwnership) task.run();
+      if (!closed && lifetime == notificationLifetime) task.run();
     });
   }
 
@@ -1945,22 +1923,25 @@ public final class ToolSession implements AutoCloseable {
     if (!endsTool && !endsJob) return;
     boolean tool = endsTool && toolActive();
     boolean job = endsJob && solverJob.pending();
-    boolean hadNotice = endsTool && hasNotice();
-    boolean hadResult = endsJob && solverJob.result() != null;
-    // The points are Studio's own, so they outlive the engine session, as when a worker stops.
-    boolean draft = tool && hasWorkerDraft();
-    connectionOwnership++;
+    boolean refresh = (endsTool && hasNotice()) || (endsJob && solverJob.result() != null);
+    notificationLifetime++;
     if (endsJob) solverJob.disconnect();
-    if (draft) {
+    if (endsTool && disconnectTool()) return;
+    if (tool || job) say(reason);
+    else if (refresh) changed();
+  }
+
+  /// Returns whether draft recovery already published the disconnect.
+  private boolean disconnectTool() {
+    toolConnectionLifetime++;
+    if (toolActive() && hasWorkerDraft()) {
       // A retry reopens the drawing on the connection there is now.
       toolGeneration = channel.generation();
-      tools = new ToolClient(pinned(toolGeneration));
       keepDraft(DRAFT_KEPT, null);
-    } else {
-      if (endsTool) endTool();
-      if (tool || job) say(reason);
-      else if (hadResult || hadNotice) changed();
+      return true;
     }
+    endTool();
+    return false;
   }
 
   private boolean hasNotice() {
@@ -1974,12 +1955,7 @@ public final class ToolSession implements AutoCloseable {
   /// Ends the engine session of a drawing but keeps its points, and offers to reopen it.
   private void keepDraft(String text, String details) {
     ownership++;
-    session = null;
-    moves.stop();
-    queued.clear();
-    desired.clear();
-    handles = List.of();
-    overlay = List.of();
+    retireWorker();
     phase = Phase.ACTIVE;
     problem(text, details, "tools.retry-drawing");
   }
@@ -1998,13 +1974,13 @@ public final class ToolSession implements AutoCloseable {
   public void close() {
     requireEdt();
     if (closed) return;
-    String abandonedSession = session;
     closed = true;
+    var abandoned = retireWorker();
     subscriptions.forEach(Runnable::run);
     // Releasing a draft provider can call back while the session is closing.
     solverJob.close();
     endTool();
-    if (abandonedSession != null) tools.cancel(abandonedSession);
+    if (abandoned != null) abandoned.cancel(toolConnectionLifetime);
     listeners.clear();
   }
 }

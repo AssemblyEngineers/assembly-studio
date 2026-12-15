@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -35,22 +36,25 @@ import org.junit.jupiter.api.io.TempDir;
 /// can hand out the same session ids, so a message from the old session must never reach it, even
 /// before the tool panel has noticed the new connection.
 class ToolSessionConnectionTest {
+  private static final ToolClient.PickSpec PICK =
+      new ToolClient.PickSpec("targets", List.of("route"), 1, 2);
+  private static final ToolClient.RangeSpec RANGE = new ToolClient.RangeSpec("station");
   private static final ToolClient.ToolInfo TOOL =
       new ToolClient.ToolInfo(
           "fixture.gate",
           "drag",
           List.of("abutment"),
           List.of(new HandleSpec("corner", List.of(Axis.X, Axis.Z), 500)),
-          List.of(),
-          List.of());
+          List.of(PICK),
+          List.of(RANGE));
   private static final ToolClient.ToolInfo DRAWING =
       new ToolClient.ToolInfo(
           "fixture.gate",
           "drag",
           List.of("abutment"),
           List.of(new HandleSpec("corner", List.of(Axis.X, Axis.Z), 500)),
-          List.of(),
-          List.of(),
+          List.of(PICK),
+          List.of(RANGE),
           java.util.Optional.of(new ToolClient.Sequence(1, 10, false)));
   private static final Target TARGET = Target.of("ends.ae", new WorkspaceEdit.Position(0, 0));
 
@@ -63,7 +67,7 @@ class ToolSessionConnectionTest {
   void connect() throws Exception {
     log = directory.resolve("received.log");
     var begun = directory.resolve("begun.json");
-    Files.writeString(begun, Json.encode(recorded("method", "ae/tool/begin").get("result")));
+    Files.writeString(begun, Json.encode(begunWithControls()));
     var preview = directory.resolve("preview.json");
     Files.writeString(
         preview, Json.encode(recorded("notification", "ae/tool/preview").get("params")));
@@ -130,6 +134,22 @@ class ToolSessionConnectionTest {
     edt(() -> tools.begin(info, TARGET));
     awaitTools(session -> session.session() != null);
     assertEquals("1", onEdt(() -> tools.session()));
+  }
+
+  private static Map<String, Object> begunWithControls() throws Exception {
+    var state = new LinkedHashMap<>(Json.object(recorded("method", "ae/tool/begin").get("result")));
+    state.put(
+        "picks",
+        List.of(
+            Map.of(
+                "name", PICK.name(),
+                "kinds", PICK.kinds(),
+                "min", PICK.min(),
+                "max", PICK.max(),
+                "elements", List.of())));
+    state.put(
+        "ranges", List.of(Map.of("name", RANGE.name(), "value", Map.of("from", "1", "to", "2"))));
+    return state;
   }
 
   @AfterEach
@@ -215,6 +235,12 @@ class ToolSessionConnectionTest {
   @Test
   void aConnectionChangeKeepsTheDrawnPointsAndOffersToReopenThem() throws Exception {
     begin(DRAWING);
+    assertEquals(
+        List.of(PICK.name()),
+        onEdt(() -> tools.picks().stream().map(ToolClient.PickState::name).toList()));
+    assertEquals(
+        List.of(RANGE.name()),
+        onEdt(() -> tools.ranges().stream().map(ToolClient.RangeState::name).toList()));
     edt(() -> tools.addCell(new Point(1000, 5000, 1000)));
     assertEquals(List.of(new Point(1000, 5000, 1000)), onEdt(() -> List.copyOf(tools.drawing())));
     crashAndAwaitReplacement();
@@ -222,6 +248,10 @@ class ToolSessionConnectionTest {
 
     edt(() -> tools.connectionChanged(ToolSession.CONNECTION_CHANGED));
     assertNull(onEdt(() -> tools.session()));
+    assertTrue(onEdt(() -> tools.handles().isEmpty()));
+    assertTrue(onEdt(() -> tools.overlay().isEmpty()));
+    assertTrue(onEdt(() -> tools.picks().isEmpty()));
+    assertTrue(onEdt(() -> tools.ranges().isEmpty()));
     assertEquals(List.of(new Point(1000, 5000, 1000)), onEdt(() -> List.copyOf(tools.drawing())));
     assertEquals(
         "The engine connection changed. Your draft hasn’t been saved.",

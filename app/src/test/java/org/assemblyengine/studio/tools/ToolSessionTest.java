@@ -44,6 +44,8 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ToolSessionTest {
   private static final ToolClient.ToolInfo TOOL =
@@ -113,6 +115,41 @@ class ToolSessionTest {
       channel.reply("ae/tool/commit", COMMITTED);
       assertEquals(1, host.applied.size());
       assertNull(session.tool());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aRebaseListenerCannotSendTheOldCancellationToTheReplacement(boolean reportsGeneration)
+      throws Exception {
+    edt(() -> {
+      var tool =
+          new ToolClient.ToolInfo(
+              TOOL.component(),
+              TOOL.name(),
+              TOOL.kinds(),
+              TOOL.handles(),
+              List.of(),
+              List.of(),
+              Optional.of(new ToolClient.Sequence(1, 10, false)));
+      session.begin(tool, TARGET);
+      channel.reply("ae/tool/begin", BEGUN);
+      var point = new Point(1000, 5000, 1000);
+      session.addCell(point);
+      session.onChange(() -> {
+        if ("Updating drawing…".equals(session.message())) {
+          if (reportsGeneration) channel.generation++;
+          session.connectionChanged(ToolSession.CONNECTION_CHANGED);
+        }
+      });
+
+      host.text += " edited";
+      session.commit();
+
+      assertEquals(0, channel.count("ae/tool/cancel"));
+      assertNull(session.session());
+      assertEquals(List.of(point), session.drawing());
+      assertTrue(session.canRetry());
     });
   }
 
@@ -726,22 +763,30 @@ class ToolSessionTest {
     });
   }
 
-  @Test
-  void aFinishListenerCanReplaceTheConnectionAndStartAnotherTool() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void aFinishListenerCanReplaceTheConnectionAndStartAnotherTool(boolean editsDesign)
+      throws Exception {
     edt(() -> {
       begin();
-      host.hold = true;
+      host.editsDesign = editsDesign;
+      host.hold = editsDesign;
       session.onFinished((points, edited) -> {
         assertTrue(points.isEmpty());
-        assertTrue(edited);
+        assertEquals(editsDesign, edited);
         channel.generation++;
         session.connectionChanged("Engine restarted.");
         begin();
       });
       session.commit();
       channel.reply("ae/tool/commit", COMMITTED);
-      host.text = "applied";
-      host.completion.accept(null);
+      if (editsDesign) {
+        host.text = "applied";
+        host.completion.accept(null);
+      } else {
+        assertTrue(host.applied.isEmpty());
+      }
+      assertEquals(2, channel.count("ae/tool/begin"));
       assertSame(TOOL, session.tool());
       assertFalse(session.busy());
     });
@@ -880,6 +925,33 @@ class ToolSessionTest {
       session.cancel();
       assertEquals("ae/tool/move", channel.order.get(channel.order.size() - 2));
       assertEquals("ae/tool/cancel", channel.order.getLast());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void switchingToolsCancelsOnlyOnTheSameHost(boolean hostDisconnects) throws Exception {
+    edt(() -> {
+      begin();
+      var old = session.session();
+      session.onChange(() -> {
+        if (hostDisconnects && "Cancelling tool...".equals(session.message()))
+          session.connectionChanged(ToolSession.CONNECTION_CHANGED);
+      });
+
+      session.switchTool(this::begin);
+
+      assertNull(session.session());
+      assertEquals(1, channel.count("ae/tool/begin"));
+      if (hostDisconnects) {
+        assertEquals(0, channel.count("ae/tool/cancel"));
+        assertEquals(ToolSession.CONNECTION_CHANGED, session.message());
+      } else {
+        assertEquals(old, channel.pending("ae/tool/cancel").params().get("session"));
+        channel.reply("ae/tool/cancel", null);
+        assertEquals(2, channel.count("ae/tool/begin"));
+        assertNotNull(session.session());
+      }
     });
   }
 
@@ -1822,6 +1894,7 @@ class ToolSessionTest {
 
   private static final class Host implements ToolSession.Host {
     String text = "original";
+    boolean editsDesign = true;
     boolean hold;
     Consumer<String> completion;
     final List<WorkspaceEdit> applied = new ArrayList<>();
@@ -1831,6 +1904,11 @@ class ToolSessionTest {
       assertTrue(SwingUtilities.isEventDispatchThread());
       assertEquals("ends.ae", path);
       return text;
+    }
+
+    @Override
+    public boolean editsDesign() {
+      return editsDesign;
     }
 
     @Override

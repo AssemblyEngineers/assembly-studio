@@ -1,0 +1,176 @@
+package org.assemblyengine.studio.tools;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import javax.swing.Timer;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.ToolClient;
+import org.assemblyengine.studio.serve.ToolClient.HandlePoint;
+import org.assemblyengine.studio.serve.ToolClient.HandleSpec;
+import org.assemblyengine.studio.serve.ToolClient.OverlayMark;
+import org.assemblyengine.studio.serve.ToolClient.PickState;
+import org.assemblyengine.studio.serve.ToolClient.RangeState;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
+
+/// EDT-owned state for one worker id. It uses the same pinned client that opened the id, including
+/// the client's move coalescing barriers. After retirement only cancellation may use that pair.
+final class LiveToolSession {
+  private record Key(String handle, long index) {}
+
+  private final ToolClient client;
+  private final String id;
+  private final long connectionLifetime;
+  private final Timer moves;
+  private final Map<Key, Point> queued = new LinkedHashMap<>();
+  // Previews carry no sequence. Keep the latest local intent until its exact acknowledgement.
+  private final Map<Key, Point> desired = new LinkedHashMap<>();
+  private List<HandlePoint> handles;
+  private List<OverlayMark> overlay;
+  private List<PickState> picks;
+  private List<RangeState> ranges;
+
+  LiveToolSession(
+      ToolClient client,
+      ToolClient.Session opened,
+      long connectionLifetime,
+      Consumer<LiveToolSession> flush) {
+    this.client = client;
+    id = opened.session();
+    this.connectionLifetime = connectionLifetime;
+    handles = opened.handles();
+    overlay = opened.overlay();
+    picks = opened.picks();
+    ranges = opened.ranges();
+    moves = new Timer(16, event -> flush.accept(this));
+    moves.setRepeats(false);
+  }
+
+  String id() {
+    return id;
+  }
+
+  List<HandlePoint> handles() {
+    return handles;
+  }
+
+  List<OverlayMark> overlay() {
+    return overlay;
+  }
+
+  List<PickState> picks() {
+    return picks;
+  }
+
+  List<RangeState> ranges() {
+    return ranges;
+  }
+
+  HandlePoint point(String handle, long index) {
+    for (var point : handles)
+      if (point.handle().equals(handle) && point.index() == index) return point;
+    return null;
+  }
+
+  boolean queueMove(HandleSpec spec, HandlePoint current, Point candidate) {
+    Point position = ToolConstraints.constrain(spec, current, candidate);
+    if (position.equals(current.position())) return false;
+    var key = new Key(current.handle(), current.index());
+    desired.put(key, position);
+    queued.put(key, position);
+    var updated = new ArrayList<>(handles);
+    updated.set(
+        handles.indexOf(current),
+        new HandlePoint(key.handle(), key.index(), position, current.range()));
+    handles = List.copyOf(updated);
+    if (!moves.isRunning()) moves.start();
+    return true;
+  }
+
+  boolean flushMoves() {
+    moves.stop();
+    var iterator = queued.entrySet().iterator();
+    while (iterator.hasNext()) {
+      var entry = iterator.next();
+      var key = entry.getKey();
+      // The pin may report replacement synchronously and retire this queue on refusal.
+      if (!client.move(id, key.handle(), key.index(), entry.getValue())) return false;
+      iterator.remove();
+    }
+    return true;
+  }
+
+  boolean preview(ToolClient.Preview preview) {
+    if (!id.equals(preview.session())) return false;
+    var updated = new ArrayList<HandlePoint>(preview.handles().size());
+    for (var point : preview.handles()) updated.add(reconcile(point));
+    handles = List.copyOf(updated);
+    // A stale preview cannot paint an overlay for a move superseded by local intent.
+    if (desired.isEmpty()) overlay = preview.overlay();
+    return true;
+  }
+
+  private HandlePoint reconcile(HandlePoint point) {
+    var key = new Key(point.handle(), point.index());
+    Point pending = desired.get(key);
+    if (pending == null) return point;
+    if (!queued.containsKey(key) && pending.equals(point.position())) {
+      desired.remove(key);
+      return point;
+    }
+    return new HandlePoint(point.handle(), point.index(), pending, point.range());
+  }
+
+  void accept(ToolClient.State state) {
+    // Each accepted gesture is a move barrier. Its reply owns the resulting geometry.
+    desired.clear();
+    handles = state.handles();
+    overlay = state.overlay();
+    picks = state.picks().orElse(picks);
+    ranges = state.ranges().orElse(ranges);
+  }
+
+  CompletableFuture<ToolClient.State> insert(String handle, long index, Point position) {
+    return client.insert(id, handle, index, position);
+  }
+
+  CompletableFuture<ToolClient.State> remove(String handle, long index) {
+    return client.remove(id, handle, index);
+  }
+
+  CompletableFuture<ToolClient.State> pick(String name, List<String> elements) {
+    return client.pick(id, name, elements);
+  }
+
+  CompletableFuture<ToolClient.State> range(String name, String from, String to) {
+    return client.range(id, name, from, to);
+  }
+
+  CompletableFuture<ToolClient.Preview> place(ToolClient.Placement placement, List<Point> points) {
+    return client.place(id, placement, points);
+  }
+
+  CompletableFuture<WorkspaceEdit> commit() {
+    return client.commit(id);
+  }
+
+  CompletableFuture<Void> cancel(long currentConnection) {
+    // Cleanup can follow a listener that reported a disconnect on a fixed-generation channel.
+    return connectionLifetime == currentConnection
+        ? client.cancel(id)
+        : CompletableFuture.completedFuture(null);
+  }
+
+  void retire() {
+    moves.stop();
+    queued.clear();
+    desired.clear();
+    handles = List.of();
+    overlay = List.of();
+    picks = List.of();
+    ranges = List.of();
+  }
+}
