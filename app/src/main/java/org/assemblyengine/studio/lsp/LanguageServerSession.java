@@ -386,6 +386,11 @@ public final class LanguageServerSession implements LanguageServer {
   }
 
   @Override
+  public long elementsRevision() {
+    return delegate.elementsRevision();
+  }
+
+  @Override
   public long designCheckRevision() {
     return delegate.designCheckRevision();
   }

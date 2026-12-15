@@ -51,7 +51,7 @@ final class DeclaredGeometry {
     var next =
         new Reading(
             lsp.connectionGeneration(),
-            lsp.designCheckRevision(),
+            lsp.elementsRevision(),
             lsp.elementsSnapshot().orElse(null),
             files,
             checked.map(LanguageServer.DesignCheck::compile).orElse(-1L));
@@ -74,7 +74,7 @@ final class DeclaredGeometry {
   private boolean current(Reading request) {
     return reading == request
         && request.connection() == lsp.connectionGeneration()
-        && request.revision() == lsp.designCheckRevision();
+        && request.revision() == lsp.elementsRevision();
   }
 
   private void readMembers(

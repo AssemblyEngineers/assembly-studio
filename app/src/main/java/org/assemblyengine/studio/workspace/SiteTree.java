@@ -747,7 +747,7 @@ final class SiteTree extends ToolWindow {
     }
     if (lsp.checkingDesign() || lsp.state() != LanguageServer.State.PAUSED) return;
     var query =
-        new SymbolQuery(lsp.connectionGeneration(), lsp.designCheckRevision(), site.designFiles());
+        new SymbolQuery(lsp.connectionGeneration(), lsp.elementsRevision(), site.designFiles());
     if (query.equals(symbolQuery)) return;
     symbolQuery = query;
     symbols.keySet().retainAll(query.files());
@@ -759,7 +759,7 @@ final class SiteTree extends ToolWindow {
     var lsp = site.lsp();
     if (symbolQuery != query
         || query.connection() != lsp.connectionGeneration()
-        || query.revision() != lsp.designCheckRevision()) return;
+        || query.revision() != lsp.elementsRevision()) return;
     if (!pending.hasNext()) {
       if (!received.isEmpty()) {
         symbols.putAll(received);
@@ -812,7 +812,7 @@ final class SiteTree extends ToolWindow {
     if (symbolQuery == null
         || symbolResults != symbolQuery
         || symbolQuery.connection() != lsp.connectionGeneration()
-        || symbolQuery.revision() != lsp.designCheckRevision()) return null;
+        || symbolQuery.revision() != lsp.elementsRevision()) return null;
     for (var declaration : symbols.getOrDefault(file, List.of()))
       if (declaration.first() <= line && line <= declaration.last()) return declaration.name();
     return null;

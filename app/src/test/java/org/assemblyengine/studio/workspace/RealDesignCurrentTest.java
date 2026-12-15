@@ -195,11 +195,47 @@ class RealDesignCurrentTest {
       assertEquals("Solve", solve.getText());
       solve.doClick(0);
     });
-    awaitState(
-        () -> view.proposals().isOpen(),
-        "the Earthworks review after solving grade: " + engine.diagnostics(),
-        60);
+    try {
+      awaitState(() -> view.proposals().isOpen(), "the Earthworks review after solving grade", 60);
+    } catch (AssertionError failure) {
+      throw new AssertionError(onEdt(() -> solveRecoveryState(view, engine)), failure);
+    }
     assertEquals("grade", onEdt(() -> view.elementInspector().shownElement()));
+  }
+
+  private static String solveRecoveryState(WorkspaceView view, LanguageServerSession engine) {
+    var solve = "extension.earthworks.action.solve";
+    boolean registered = view.siteActions().has(solve);
+    return "Plan recovery for grade: selected="
+        + view.elementInspector().shownElement()
+        + ", engine="
+        + engine.state()
+        + ", connection="
+        + engine.connectionGeneration()
+        + ", check revision="
+        + engine.designCheckRevision()
+        + ", elements revision="
+        + engine.elementsRevision()
+        + ", source revision="
+        + engine.designSourceRevision()
+        + ", completed check="
+        + engine.completedDesignCheck()
+        + ", checking="
+        + engine.checkingDesign()
+        + ", current="
+        + engine.designCurrent()
+        + ", chosen inputs checked="
+        + engine.checkedWithChosenInputs()
+        + ", action registered="
+        + registered
+        + ", action available="
+        + (registered && view.unavailableReason(solve) == null)
+        + ", cancel available="
+        + (view.unavailableReason("solve.cancel") == null)
+        + ", extension job running="
+        + view.hasExtensionJobs()
+        + ", finding codes="
+        + engine.diagnostics().stream().map(d -> d.code()).distinct().limit(8).toList();
   }
 
   private record Readers(

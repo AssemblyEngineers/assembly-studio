@@ -233,7 +233,7 @@ final class ElementInspector extends ToolWindow {
           lsp.state(),
           trusted,
           lsp.connectionGeneration(),
-          lsp.designCheckRevision(),
+          lsp.elementsRevision(),
           lsp.checkingDesign(),
           lsp.elementsSnapshot(),
           lsp.fileVersions());

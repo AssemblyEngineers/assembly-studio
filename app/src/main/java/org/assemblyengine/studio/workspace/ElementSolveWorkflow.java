@@ -21,12 +21,17 @@ final class ElementSolveWorkflow implements AutoCloseable {
     }
   }
 
-  private record Check(long connection, long revision, long sourceRevision) {
+  private record Check(long connection, long requestRevision, long sourceRevision) {
     static Check capture(LanguageServer language) {
       return new Check(
           language.connectionGeneration(),
           language.designCheckRevision(),
           language.designSourceRevision());
+    }
+
+    boolean current(LanguageServer language) {
+      // A session can replace its delegate between reading the generation and the revisions.
+      return equals(capture(language)) && connection == language.connectionGeneration();
     }
   }
 
@@ -112,7 +117,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
   void selectForSolve(Target target) {
     if (closed || agentWriting.getAsBoolean()) return;
     var check = Check.capture(language);
-    if (declaration(target.name(), target.file()) == null) return;
+    if (declaration(target.name(), target.file()) == null || !check.current(language)) return;
     pending = new Request(target, check);
     selection.select(target.name(), target.file());
   }
@@ -163,7 +168,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
     return !closed
         && !agentWriting.getAsBoolean()
         && request.target().matches(selection.current(), selection.file())
-        && request.check().equals(Check.capture(language));
+        && request.check().current(language);
   }
 
   private boolean checked(Request request) {

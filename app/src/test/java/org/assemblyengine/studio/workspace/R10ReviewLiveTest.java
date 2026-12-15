@@ -455,7 +455,7 @@ class R10ReviewLiveTest {
 
   private void assertWatcherDoesNotRecheckOwnSave() throws Exception {
     // Keep observing for the watcher's polling window, and catch even a check that ends quickly.
-    var revision = engine.designCheckRevision();
+    var revision = engine.elementsRevision();
     var checkStarted = new CountDownLatch(1);
     Runnable unsubscribe =
         engine.onChange(() -> {
@@ -466,7 +466,7 @@ class R10ReviewLiveTest {
       assertFalse(
           checkStarted.await(4, TimeUnit.SECONDS),
           "Studio's own save started a second design check");
-      assertEquals(revision, engine.designCheckRevision(), "the watcher must not request a check");
+      assertEquals(revision, engine.elementsRevision(), "the watcher must not request a check");
     } finally {
       unsubscribe.run();
     }

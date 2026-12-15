@@ -2084,13 +2084,13 @@ final class EditorPanel extends ToolWindow {
       return;
     }
     var connection = lsp.connectionGeneration();
-    var revision = lsp.designCheckRevision();
+    var revision = lsp.elementsRevision();
     var saved = new HashMap<Path, String>();
     for (var tab : openTabs) saved.put(tab.editor.file(), tab.buffer.savedText());
     writeElementRename(
         () -> {
           var edit = ElementRename.prepare(site.root(), lsp, element, name, saved);
-          if (connection != lsp.connectionGeneration() || revision != lsp.designCheckRevision())
+          if (connection != lsp.connectionGeneration() || revision != lsp.elementsRevision())
             throw new ElementRename.Refusal(
                 "The design changed while Studio looked for references. Submit Rename again.");
           return new RenameUndo(edit, file, element.name(), name, select);

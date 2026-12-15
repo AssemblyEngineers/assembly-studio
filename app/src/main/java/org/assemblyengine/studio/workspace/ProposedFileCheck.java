@@ -124,7 +124,7 @@ record ProposedFileCheck(Standing standing, String message, String action, boole
     static CheckStamp read(LanguageServer server) {
       return new CheckStamp(
           server.connectionGeneration(),
-          server.designCheckRevision(),
+          server.elementsRevision(),
           server.designSourceRevision(),
           server.completedDesignCheck(),
           server.elementsSnapshot(),

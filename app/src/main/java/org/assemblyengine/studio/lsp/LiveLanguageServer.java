@@ -324,6 +324,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private final Set<ElementKey> loadingCells = ConcurrentHashMap.newKeySet();
   private volatile long generation;
   private final AtomicLong refreshSequence = new AtomicLong();
+  private final AtomicLong designCheckSequence = new AtomicLong();
   private final AtomicLong settledRefresh = new AtomicLong();
   private volatile boolean initialized;
   private volatile boolean closed;
@@ -507,7 +508,7 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   void retryDesignChecks() {
-    if (canRetryDesignChecks()) refresh();
+    if (canRetryDesignChecks()) refreshForDesignCheck();
   }
 
   @Override
@@ -888,7 +889,7 @@ public final class LiveLanguageServer implements LanguageServer {
       }
       StudioDiagnostics.record("engine ready generation=" + target.epoch + " pid=" + p.pid());
       changed();
-      refresh();
+      refreshForDesignCheck();
     } catch (RuntimeException e) {
       startupFailed(target, INITIALIZE_FAILURE, e);
     }
@@ -1058,7 +1059,7 @@ public final class LiveLanguageServer implements LanguageServer {
         return next;
       });
     }
-    refresh();
+    refreshForDesignCheck();
   }
 
   /// A compile published, so a stop it reported is over and the status says what it found.
@@ -1103,7 +1104,7 @@ public final class LiveLanguageServer implements LanguageServer {
     changed();
     // A compile can finish without changing any diagnostics. Its status is the publication
     // boundary, so fetch the newly bound elements even when no diagnostics notification arrives.
-    refresh();
+    refreshElements();
   }
 
   /// Whether a status of this process is of a compile of the text Studio holds, with the stored
@@ -1269,7 +1270,7 @@ public final class LiveLanguageServer implements LanguageServer {
             markStale();
             // The check starts before anyone hears of the new inputs, so no listener sees them
             // beside the old compile's findings with nothing checking.
-            refresh();
+            refreshForDesignCheck();
           }
           changed();
           return accepted;
@@ -1305,7 +1306,7 @@ public final class LiveLanguageServer implements LanguageServer {
         list.add(parseDiagnostic(path, publication.source(), obj(item)));
       if (!publishDiagnostics(target, epoch, publication, list)) return;
       changed();
-      refresh();
+      refreshElements();
     } catch (RuntimeException malformed) {
       fail("Invalid diagnostic: " + malformed.getMessage());
     }
@@ -1434,7 +1435,13 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private record RefreshStamp(long generation, long sequence, Map<String, Integer> versions) {}
 
-  private void refresh() {
+  private void refreshForDesignCheck() {
+    // The results of one check can trigger several element reads as diagnostics and status arrive.
+    designCheckSequence.incrementAndGet();
+    refreshElements();
+  }
+
+  private void refreshElements() {
     final RefreshStamp stamp;
     final boolean beganChecking;
     final CompletableFuture<Object> query;
@@ -1670,7 +1677,7 @@ public final class LiveLanguageServer implements LanguageServer {
     docs.put(p, d);
     markStale();
     if (initialized) sendOpen(p, d);
-    refresh();
+    refreshForDesignCheck();
   }
 
   @Override
@@ -1689,7 +1696,7 @@ public final class LiveLanguageServer implements LanguageServer {
     if (initialized) sendChange(p, d);
     var before = diagnostics;
     publishFindings();
-    refresh();
+    refreshForDesignCheck();
     if (diagnostics != before) changed();
   }
 
@@ -1843,7 +1850,7 @@ public final class LiveLanguageServer implements LanguageServer {
     if (!initialized || closed) return;
     markStale();
     notifyMessage("workspace/didChangeWatchedFiles", Map.of("changes", changes));
-    refresh();
+    refreshForDesignCheck();
   }
 
   @Override
@@ -1859,7 +1866,7 @@ public final class LiveLanguageServer implements LanguageServer {
               encode(
                   notification(
                       "textDocument/didSave", Map.of("textDocument", Map.of("uri", uri(p))))));
-    refresh();
+    refreshForDesignCheck();
   }
 
   /// Whether a watcher report is only Studio's own save arriving late: the file holds exactly the
@@ -1914,7 +1921,7 @@ public final class LiveLanguageServer implements LanguageServer {
     }
     var before = diagnostics;
     publishFindings();
-    refresh();
+    refreshForDesignCheck();
     if (diagnostics != before) changed();
   }
 
@@ -2434,8 +2441,13 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   @Override
-  public long designCheckRevision() {
+  public long elementsRevision() {
     return refreshSequence.get();
+  }
+
+  @Override
+  public long designCheckRevision() {
+    return designCheckSequence.get();
   }
 
   @Override

@@ -586,7 +586,13 @@ public interface LanguageServer extends AutoCloseable {
     return state() == State.READY && elementsStale();
   }
 
-  /// Changes whenever the connection submits another design check, including disk-only changes.
+  /// Changes when the connection requests elements, including when a check publishes its results.
+  default long elementsRevision() {
+    return 0;
+  }
+
+  /// Identifies the latest requested design check within this connection. Refreshes prompted by its
+  /// published diagnostics and status do not supersede it.
   default long designCheckRevision() {
     return 0;
   }

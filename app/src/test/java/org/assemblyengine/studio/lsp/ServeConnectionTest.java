@@ -325,6 +325,32 @@ class ServeConnectionTest {
   }
 
   @Test
+  void publishingACheckRefreshesElementsAndRetryingStartsAnotherCheck() throws Exception {
+    try (var server = connect()) {
+      await(() -> server.elementsRevision() > 0 && !server.checkingDesign());
+      var check = server.designCheckRevision();
+      var elements = server.elementsRevision();
+      emit(
+          server,
+          "textDocument/publishDiagnostics",
+          Map.of("uri", dir.resolve("design.ae").toUri().toString(), "diagnostics", List.of()));
+      assertTrue(server.elementsRevision() > elements);
+      assertEquals(check, server.designCheckRevision());
+
+      elements = server.elementsRevision();
+      server.request("test/published", Map.of()).get(5, TimeUnit.SECONDS);
+      await(() -> !server.elementsStale());
+      assertTrue(server.elementsRevision() > elements);
+      assertEquals(check, server.designCheckRevision());
+
+      emit(server, "ae/compile/stopped", Map.of("reason", "exited"));
+      assertTrue(server.canRetryDesignChecks());
+      server.retryDesignChecks();
+      assertEquals(check + 1, server.designCheckRevision());
+    }
+  }
+
+  @Test
   void realEnginePublicationDoesNotWatchItsOwnJobsAndPreviewOutputs() throws Exception {
     for (String name : List.of(".ae/jobs/serve-1", ".ae/scene/tiles", ".ae/studio"))
       Files.createDirectories(dir.resolve(name));

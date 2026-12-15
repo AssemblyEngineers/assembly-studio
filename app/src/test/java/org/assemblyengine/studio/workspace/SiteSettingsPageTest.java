@@ -211,7 +211,7 @@ class SiteSettingsPageTest {
                     case "state" -> LanguageServer.State.READY;
                     case "elements" -> ELEMENTS;
                     case "elementsSnapshot" -> Optional.of(snapshot());
-                    case "designCheckRevision" -> (long) revision;
+                    case "elementsRevision" -> (long) revision;
                     default -> method.invoke(fallback, args);
                   });
     }

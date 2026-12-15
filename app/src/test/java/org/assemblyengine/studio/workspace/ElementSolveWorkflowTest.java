@@ -62,6 +62,26 @@ class ElementSolveWorkflowTest {
     assertEquals(List.of(TARGET), edt(site::invoked));
   }
 
+  @Test
+  void publishingAnInFlightCheckDoesNotRetireItsSolve() throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.rememberSelection();
+      site.checking = true;
+      site.requestRemembered();
+      site.publications++;
+      site.solves.refresh();
+      assertTrue(site.solves.waitingForCheck(), "Publishing diagnostics keeps the same check");
+    });
+    assertEquals(List.of(), edt(site::invoked));
+    SwingUtilities.invokeAndWait(() -> {
+      site.publications++;
+      site.checking = false;
+      site.solves.refresh();
+    });
+    assertEquals(List.of(TARGET), edt(site::invoked));
+  }
+
   private enum SupersedingChange {
     SOURCE_EDIT,
     ANOTHER_CHECK,
@@ -90,6 +110,22 @@ class ElementSolveWorkflowTest {
       site.requestRemembered();
     });
     assertEquals(List.of(TARGET), edt(site::invoked), "A new request uses the new check");
+  }
+
+  @Test
+  void aConnectionReplacedWhileValidatingTheCheckCannotAcquireTheSelection() throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.rememberSelection();
+      site.onElements = () -> site.onCheckRevision = () -> site.connection++;
+      site.solves.selectForSolve(TARGET);
+      assertNull(site.selection.current());
+      site.onElements = () -> {};
+      site.onCheckRevision = () -> {};
+      site.selection.select(ELEMENT, DESIGN);
+      site.solves.refresh();
+    });
+    assertEquals(List.of(), edt(site::invoked));
   }
 
   @Test
@@ -194,6 +230,7 @@ class ElementSolveWorkflowTest {
     private final List<ElementSolveWorkflow.Target> invoked = new ArrayList<>();
     private long connection = 1;
     private long revision = 1;
+    private long publications;
     private long sourceRevision = 1;
     private boolean checking;
     private boolean available = true;
@@ -201,6 +238,8 @@ class ElementSolveWorkflowTest {
     private boolean agentWriting;
     private String reportedAction = SOLVE;
     private Runnable onReport = () -> {};
+    private Runnable onElements = () -> {};
+    private Runnable onCheckRevision = () -> {};
     private final ElementSolveWorkflow solves =
         new ElementSolveWorkflow(
             language(), selection, actions, this::standing, () -> agentWriting);
@@ -258,12 +297,19 @@ class ElementSolveWorkflowTest {
                   switch (method.getName()) {
                     case "state" -> LanguageServer.State.READY;
                     case "connectionGeneration" -> connection;
-                    case "designCheckRevision" -> revision;
+                    case "elementsRevision" -> revision + publications;
+                    case "designCheckRevision" -> {
+                      onCheckRevision.run();
+                      yield revision;
+                    }
                     case "designSourceRevision" -> sourceRevision;
                     case "checkingDesign" -> checking;
                     case "designCurrent" -> !checking;
                     case "checkedWithChosenInputs" -> true;
-                    case "elements" -> List.of(element(DESIGN), element(OTHER));
+                    case "elements" -> {
+                      onElements.run();
+                      yield List.of(element(DESIGN), element(OTHER));
+                    }
                     default -> throw new AssertionError(method);
                   });
     }
