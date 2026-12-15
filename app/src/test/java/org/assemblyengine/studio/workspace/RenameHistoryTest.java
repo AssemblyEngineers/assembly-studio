@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -43,6 +44,7 @@ class RenameHistoryTest {
   @TempDir Path root;
   private final SessionOperations operations = new SessionOperations();
   private final AtomicInteger prompts = new AtomicInteger();
+  private volatile String boundName = FIRST;
   private EditorPanel editor;
 
   @BeforeEach
@@ -163,11 +165,10 @@ class RenameHistoryTest {
   }
 
   private void rename(String before, String after) throws Exception {
-    var element =
-        new LanguageServer.Element(before, "road", "example.road", "roads.ae", 0, 0, null);
+    var element = element(before);
     var done = new CompletableFuture<WorkspaceEditApplier.Refused>();
-    SwingUtilities.invokeAndWait(
-        () -> editor.renameElement(element, after, (name, file) -> {}, done::complete));
+    SwingUtilities.invokeAndWait(() ->
+        editor.renameElement(element, after, (name, file) -> boundName = name, done::complete));
     var refusal = done.get(5, TimeUnit.SECONDS);
     assertNull(refusal, () -> refusal.message() + " " + refusal.details());
     DesignEditUndoTest.awaitIdle(operations);
@@ -214,6 +215,10 @@ class RenameHistoryTest {
     return "shadow follower { on = " + name + " }\n";
   }
 
+  private static LanguageServer.Element element(String name) {
+    return new LanguageServer.Element(name, "road", "example.road", "roads.ae", 0, 0, null);
+  }
+
   private LanguageServer language() {
     var fallback = new UnavailableLanguageServer();
     return (LanguageServer)
@@ -221,7 +226,15 @@ class RenameHistoryTest {
             getClass().getClassLoader(),
             new Class<?>[] {LanguageServer.class},
             (proxy, method, args) -> {
-              if (!method.getName().equals("request")) return method.invoke(fallback, args);
+              if (method.getName().equals("elements")) return List.of(element(boundName));
+              if (method.getName().equals("retainedTarget"))
+                return boundName.equals(args[0])
+                    ? Optional.of(new LanguageServer.ElementKey("roads.ae", 0, 0, boundName))
+                    : Optional.empty();
+              if (!method.getName().equals("request") || args.length != 2)
+                return method.isDefault()
+                    ? InvocationHandler.invokeDefault(proxy, method, args)
+                    : method.invoke(fallback, args);
               assertEquals("textDocument/references", args[0]);
               String text = Files.readString(root.resolve(DECLARATION));
               String name = text.substring("road ".length(), text.indexOf(" {"));

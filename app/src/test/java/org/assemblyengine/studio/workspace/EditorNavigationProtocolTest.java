@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.KeyboardFocusManager;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -40,6 +41,8 @@ class EditorNavigationProtocolTest {
   private static final Path TARGET = Path.of("target.ae");
   private static final Path OTHER = Path.of("other.ae");
   private static final String DESIGN = "cells original {\n}\n";
+  private static final LanguageServer.Element RENAME_SUBJECT =
+      new LanguageServer.Element("original", "cells", "kernel", "target.ae", 0, 1, null);
 
   @TempDir Path root;
   private EditorPanel editor;
@@ -54,12 +57,7 @@ class EditorNavigationProtocolTest {
         onEdt(() -> {
           StudioTheme.install(Theme.DARK);
           return new EditorPanel(
-              site,
-              ignored -> {},
-              ignored -> null,
-              operations,
-              new UnavailableLanguageServer(),
-              delivery);
+              site, ignored -> {}, ignored -> null, operations, language(), delivery);
         });
     openTab(SITE);
   }
@@ -154,10 +152,8 @@ class EditorNavigationProtocolTest {
   @Test
   void supersedingTheOpenForARenameCompletesTheWaitingOperation() throws Exception {
     var result = new CompletableFuture<Refused>();
-    var element =
-        new LanguageServer.Element("original", "cells", "kernel", "target.ae", 0, 1, null);
-    SwingUtilities.invokeAndWait(
-        () -> editor.renameElement(element, "replacement", (name, file) -> {}, result::complete));
+    SwingUtilities.invokeAndWait(() ->
+        editor.renameElement(RENAME_SUBJECT, "replacement", (name, file) -> {}, result::complete));
     var delayed = delivery();
     SwingUtilities.invokeAndWait(() -> {
       editor.open(SITE, 1, 4);
@@ -168,6 +164,21 @@ class EditorNavigationProtocolTest {
     });
     assertTrue(result.get(5, TimeUnit.SECONDS).message().contains("couldn't open target.ae"));
     assertEquals(DESIGN, Files.readString(root.resolve(TARGET)));
+  }
+
+  private static LanguageServer language() {
+    var unavailable = new UnavailableLanguageServer();
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) ->
+                switch (method.getName()) {
+                  case "elements" -> List.of(RENAME_SUBJECT);
+                  case "retainedTarget" ->
+                      Optional.of(new LanguageServer.ElementKey("target.ae", 0, 0, "binding"));
+                  default -> method.invoke(unavailable, args);
+                });
   }
 
   @Test

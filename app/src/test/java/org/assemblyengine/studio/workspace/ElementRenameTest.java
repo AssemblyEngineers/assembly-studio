@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -10,29 +11,40 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
+import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class ElementRenameTest {
   private static final Path DESIGN = Path.of("roads.ae");
   private static final Path USE = Path.of("use.ae");
-  private static final String SOURCE = "road\n  old {}\n\ncells taken {}\n";
+  private static final String SOURCE = "road\n  old { grade = 0 }\n\ncells taken {}\n";
   // Two bare references and a string that only happens to spell the name.
   private static final String REFERENCE =
       "shadow follower { on = old next = old label = \"old\" }\n";
@@ -73,6 +85,182 @@ class ElementRenameTest {
     for (var note : org.assemblyengine.studio.proposal.Annotations.read(root))
       elements.put(note.id(), note.element().orElse(""));
     return elements;
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aReplacementReadWhileOpeningCannotTakeOverTheRename(boolean identicalBytes)
+      throws Exception {
+    var operations = new SessionOperations();
+    var site = DemoSite.openLocal(root);
+    var replacement = identicalBytes ? SOURCE : SOURCE.replace("grade = 0", "grade = 1");
+    var note = note("old", "An observation on the original declaration");
+    var opened = new AtomicBoolean();
+    var selected = new LinkedBlockingQueue<String>();
+    var result = new CompletableFuture<WorkspaceEditApplier.Refused>();
+    var panel =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          var editor = new EditorPanel(site, ignored -> {}, file -> null, operations, server());
+          editor.onStateChanged(() -> {
+            if (editor.opening() && opened.compareAndSet(false, true)) {
+              try {
+                if (identicalBytes) {
+                  var copy = Files.createTempFile(root, "replacement-", ".tmp");
+                  Files.writeString(copy, SOURCE);
+                  Files.setLastModifiedTime(copy, Files.getLastModifiedTime(root.resolve(DESIGN)));
+                  Files.move(copy, root.resolve(DESIGN), StandardCopyOption.REPLACE_EXISTING);
+                } else write(DESIGN, replacement);
+              } catch (IOException failure) {
+                throw new AssertionError(failure);
+              }
+            }
+          });
+          return editor;
+        });
+    try {
+      SwingUtilities.invokeAndWait(() ->
+          panel.renameElement(
+              OLD, "new_road", (name, file) -> selected.add(name), result::complete));
+      assertNotNull(result.get(5, TimeUnit.SECONDS));
+      assertTrue(opened.get());
+      assertTrue(selected.isEmpty());
+      assertEquals(replacement, Files.readString(root.resolve(DESIGN)));
+      assertEquals(REFERENCE, Files.readString(root.resolve(USE)));
+      assertEquals(Map.of(note, "old"), noteElements());
+      assertData("old");
+      assertEquals("No design edit to undo.", onEdt(() -> panel.designHistoryReason(false)));
+    } finally {
+      SwingUtilities.invokeAndWait(panel::dispose);
+    }
+  }
+
+  private enum OpeningChange {
+    CONNECTION,
+    SOURCE,
+    VERSION,
+    CHECK,
+    POSITION,
+    KIND,
+    COMPONENT
+  }
+
+  @ParameterizedTest
+  @EnumSource(OpeningChange.class)
+  void aCheckOfTheOpenedTabCannotReplaceTheRetainedSubject(OpeningChange change) throws Exception {
+    var note = note("old", "An observation on the original declaration");
+    var binding = new CheckedOpen();
+    try (var rename = startCheckedOpen(binding)) {
+      assertFalse(rename.result().isDone());
+      binding.replace(change);
+      assertNotNull(rename.result().get(5, TimeUnit.SECONDS));
+      assertNoRename(rename, binding, note);
+    }
+  }
+
+  @Test
+  void anUnchangedOpenCanCheckIntoANewBindingThenPublishSelectionAndUndo() throws Exception {
+    var note = note("old", "An observation on the original declaration");
+    var binding = new CheckedOpen();
+    try (var rename = startCheckedOpen(binding)) {
+      assertFalse(rename.result().isDone());
+      SwingUtilities.invokeAndWait(() -> assertTrue(rename.panel().selectPath(USE)));
+      binding.complete("opened binding");
+      assertNull(rename.result().get(5, TimeUnit.SECONDS));
+      assertEquals("new_road", rename.selected().poll());
+      assertEquals(DESIGN, onEdt(rename.panel()::currentFile));
+      assertEquals(1, binding.requests.get());
+      awaitIdle(rename.operations());
+      assertEquals(Map.of(note, "new_road"), noteElements());
+      assertEquals(
+          Optional.empty(),
+          onEdt(() -> rename.panel().replayDesign(false)).get(5, TimeUnit.SECONDS));
+      assertEquals("old", rename.selected().poll());
+      assertEquals(Map.of(note, "old"), noteElements());
+      assertEquals(SOURCE, Files.readString(root.resolve(DESIGN)));
+    }
+  }
+
+  @Test
+  void retiringTheEditorWhileTheOpenIsCheckingSettlesTheRequestWithoutWriting() throws Exception {
+    var note = note("old", "An observation on the original declaration");
+    var binding = new CheckedOpen();
+    try (var rename = startCheckedOpen(binding)) {
+      assertFalse(rename.result().isDone());
+      SwingUtilities.invokeAndWait(rename.panel()::dispose);
+      assertNotNull(rename.result().get(5, TimeUnit.SECONDS));
+      binding.complete("late binding");
+      SwingUtilities.invokeAndWait(() -> {});
+      assertNoRename(rename, binding, note);
+    }
+  }
+
+  @Test
+  void aRebindDuringReferenceLookupCannotPublishFilesNotesOrHistory() throws Exception {
+    var note = note("old", "An observation on the original declaration");
+    var binding = new CheckedOpen();
+    binding.beforeReferences = () -> binding.snapshot = "replacement binding";
+    try (var rename = startCheckedOpen(binding)) {
+      binding.complete("opened binding");
+      assertNotNull(rename.result().get(5, TimeUnit.SECONDS));
+      assertEquals(1, binding.requests.get());
+      assertUnchanged(rename, note);
+    }
+  }
+
+  private PendingRename startCheckedOpen(CheckedOpen binding) throws Exception {
+    var operations = new SessionOperations();
+    var site = DemoSite.openLocal(root);
+    var selected = new LinkedBlockingQueue<String>();
+    var result = new CompletableFuture<WorkspaceEditApplier.Refused>();
+    var panel =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          var editor =
+              new EditorPanel(
+                  site, ignored -> {}, file -> null, operations, server(null, null, binding));
+          editor.open(USE);
+          return editor;
+        });
+    awaitIdle(operations);
+    SwingUtilities.invokeAndWait(() ->
+        panel.renameElement(OLD, "new_road", (name, file) -> selected.add(name), result::complete));
+    awaitIdle(operations);
+    return new PendingRename(panel, operations, selected, result);
+  }
+
+  private record PendingRename(
+      EditorPanel panel,
+      SessionOperations operations,
+      LinkedBlockingQueue<String> selected,
+      CompletableFuture<WorkspaceEditApplier.Refused> result)
+      implements AutoCloseable {
+    @Override
+    public void close() {
+      try {
+        SwingUtilities.invokeAndWait(panel::dispose);
+      } catch (InterruptedException failure) {
+        Thread.currentThread().interrupt();
+        throw new AssertionError(failure);
+      } catch (InvocationTargetException failure) {
+        throw new AssertionError(failure.getCause());
+      }
+    }
+  }
+
+  private void assertNoRename(PendingRename rename, CheckedOpen binding, String note)
+      throws Exception {
+    assertEquals(0, binding.requests.get());
+    assertUnchanged(rename, note);
+  }
+
+  private void assertUnchanged(PendingRename rename, String note) throws Exception {
+    assertTrue(rename.selected().isEmpty());
+    assertEquals(SOURCE, Files.readString(root.resolve(DESIGN)));
+    assertEquals(REFERENCE, Files.readString(root.resolve(USE)));
+    assertEquals(Map.of(note, "old"), noteElements());
+    assertData("old");
+    assertEquals("No design edit to undo.", onEdt(() -> rename.panel().designHistoryReason(false)));
   }
 
   @Test
@@ -173,8 +361,8 @@ class ElementRenameTest {
 
   @Test
   void aConfirmedDiscardOnlyOverridesTheClosedDesignFile() throws Exception {
-    var undo = ElementRename.prepare(root, server(), OLD, "new_road", Map.of());
-    undo.apply(true);
+    var undo = prepare(server(), "new_road");
+    undo.commit(() -> {});
     String typed = Files.readString(root.resolve(DESIGN)) + "# closed typing\n";
     String acceptedUse = Files.readString(root.resolve(USE));
     write(DESIGN, typed);
@@ -191,17 +379,56 @@ class ElementRenameTest {
     var owned = Path.of("data/stores/example.road/new_road/shape");
     write(owned, "updated shape");
     assertTrue(
-        assertThrows(IOException.class, () -> undo.apply(false, discard))
+        assertThrows(IOException.class, () -> undo.replay(false, discard, () -> {}))
             .getMessage()
             .contains("example.road/new_road"));
     assertEquals(typed, Files.readString(root.resolve(DESIGN)));
     write(owned, "shape");
 
     undo.checkDiscard(discard);
-    undo.apply(false, discard);
+    undo.replay(false, discard, () -> {});
     assertEquals(SOURCE, Files.readString(root.resolve(DESIGN)));
     assertEquals(REFERENCE, Files.readString(root.resolve(USE)));
     assertTrue(Files.exists(root.resolve("data/stores/example.road/old/shape")));
+  }
+
+  @Test
+  void aReferenceChangedAfterPreflightRollsBackTheDeclarationAndNamedDataBeforeRetry()
+      throws Exception {
+    var note = note("old", "Keep this note on the original declaration");
+    var annotations = Files.readAllBytes(Annotations.file(root));
+    var later = REFERENCE + "# External edit\n";
+    var prepared = prepare(server(), "new_road");
+    var refusal = assertThrows(IOException.class, () -> prepared.commit(() -> write(USE, later)));
+    assertTrue(refusal.getMessage().contains("use.ae"), refusal.getMessage());
+    assertEquals(SOURCE, Files.readString(root.resolve(DESIGN)));
+    assertEquals(later, Files.readString(root.resolve(USE)));
+    assertData("old");
+    assertFalse(Files.exists(root.resolve("data/solved/new_road.profile")));
+    assertArrayEquals(annotations, Files.readAllBytes(Annotations.file(root)));
+
+    write(USE, REFERENCE);
+    prepare(server(), "new_road").commit(() -> {});
+    assertEquals(Map.of(note, "new_road"), noteElements());
+    assertData("new_road");
+  }
+
+  @Test
+  void anUnreadableAnnotationFileRollsBackAllDesignAndDataWrites() throws Exception {
+    var note = note("old", "Keep this note on the original declaration");
+    var annotationFile = Annotations.file(root);
+    var annotations = Files.readAllBytes(annotationFile);
+    var malformed = "{invalid";
+    Files.writeString(annotationFile, malformed);
+    assertThrows(IOException.class, () -> prepare(server(), "new_road").commit(() -> {}));
+    assertEquals(SOURCE, Files.readString(root.resolve(DESIGN)));
+    assertEquals(REFERENCE, Files.readString(root.resolve(USE)));
+    assertData("old");
+    assertEquals(malformed, Files.readString(annotationFile));
+
+    Files.write(annotationFile, annotations);
+    prepare(server(), "new_road").commit(() -> {});
+    assertEquals(Map.of(note, "new_road"), noteElements());
   }
 
   @Test
@@ -219,7 +446,8 @@ class ElementRenameTest {
                     server(List.of(location(DESIGN, 1, 2, 5), location(USE, 0, on, on + 5))),
                     OLD,
                     "new_road",
-                    Map.of()));
+                    Map.of(),
+                    0));
     assertEquals("ae fix", refusal.command());
     assertTrue(refusal.getMessage().contains("older quoted form"), refusal.getMessage());
     assertFalse(refusal.getMessage().contains("Submit Rename again."), refusal.getMessage());
@@ -321,19 +549,13 @@ class ElementRenameTest {
 
   private void assertLeavesSiteUnchanged(String name, String reason) throws Exception {
     var before = org.assemblyengine.studio.TreeSnapshot.of(root);
-    var refusal =
-        assertThrows(
-            IOException.class,
-            () -> ElementRename.prepare(root, server(), OLD, name, Map.of()).apply(true));
+    var refusal = assertThrows(IOException.class, () -> prepare(server(), name).commit(() -> {}));
     assertTrue(refusal.getMessage().contains(reason), refusal.getMessage());
     assertEquals(before, org.assemblyengine.studio.TreeSnapshot.of(root));
   }
 
   private void assertRefusal(String name, String reason) throws IOException {
-    var refusal =
-        assertThrows(
-            IOException.class,
-            () -> ElementRename.prepare(root, server(), OLD, name, Map.of()).apply(true));
+    var refusal = assertThrows(IOException.class, () -> prepare(server(), name).commit(() -> {}));
     assertTrue(refusal.getMessage().contains(reason), refusal.getMessage());
     assertEquals(SOURCE, Files.readString(root.resolve(DESIGN)));
     assertEquals(REFERENCE, Files.readString(root.resolve(USE)));
@@ -379,6 +601,10 @@ class ElementRenameTest {
     return server(null, null);
   }
 
+  private ElementRename prepare(LanguageServer lsp, String name) throws IOException {
+    return ElementRename.prepare(root, lsp, OLD, name, Map.of(), lsp.connectionGeneration());
+  }
+
   private LanguageServer server(RuntimeException failure) {
     return server(failure, null);
   }
@@ -388,15 +614,58 @@ class ElementRenameTest {
   }
 
   private LanguageServer server(RuntimeException failure, List<Map<String, Object>> locations) {
+    return server(failure, locations, null);
+  }
+
+  private LanguageServer server(
+      RuntimeException failure, List<Map<String, Object>> locations, CheckedOpen binding) {
     var fallback = new UnavailableLanguageServer();
     return (LanguageServer)
         Proxy.newProxyInstance(
             getClass().getClassLoader(),
             new Class<?>[] {LanguageServer.class},
             (proxy, method, args) -> {
-              if (method.getName().equals("elements")) return List.of(OLD, TAKEN);
-              if (!method.getName().equals("request")) return method.invoke(fallback, args);
+              if (binding != null) {
+                switch (method.getName()) {
+                  case "connectionGeneration":
+                    return binding.connection;
+                  case "designSourceRevision":
+                    return binding.source;
+                  case "designCheckRevision":
+                    return binding.check;
+                  case "fileVersions":
+                    return binding.versions;
+                  case "checkingDesign":
+                    return binding.checking;
+                  case "openDocument":
+                    binding.open((Path) args[0]);
+                    return null;
+                  case "onChange":
+                    return binding.observe((Runnable) args[0]);
+                  default:
+                    break;
+                }
+              }
+              var subject = binding == null ? OLD : binding.subject;
+              if (method.getName().equals("elements")) return List.of(subject, TAKEN);
+              if (method.getName().equals("retainedTarget"))
+                return "old".equals(args[0])
+                    ? Optional.of(
+                        new LanguageServer.ElementKey(
+                            "roads.ae",
+                            subject.first(),
+                            subject.firstCharacter(),
+                            binding == null ? "binding" : binding.snapshot))
+                    : Optional.empty();
+              if (!method.getName().equals("request") || args.length != 2)
+                return method.isDefault()
+                    ? InvocationHandler.invokeDefault(proxy, method, args)
+                    : method.invoke(fallback, args);
               if (failure != null) throw failure;
+              if (binding != null) {
+                binding.requests.incrementAndGet();
+                binding.beforeReferences.run();
+              }
               assertEquals("textDocument/references", args[0]);
               assertEquals(
                   Map.of(
@@ -413,6 +682,60 @@ class ElementRenameTest {
                       location(USE, 0, on, on + 3),
                       location(USE, 0, next, next + 3)));
             });
+  }
+
+  private static final class CheckedOpen {
+    private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private final AtomicInteger requests = new AtomicInteger();
+    private volatile long connection;
+    private volatile long source;
+    private volatile long check;
+    private volatile Map<String, Integer> versions = Map.of();
+    private volatile boolean checking;
+    private volatile LanguageServer.Element subject = OLD;
+    private volatile String snapshot = "original binding";
+    private Runnable beforeReferences = () -> {};
+
+    Runnable observe(Runnable listener) {
+      listeners.add(listener);
+      return () -> listeners.remove(listener);
+    }
+
+    void open(Path file) {
+      if (DESIGN.equals(file)) {
+        checking = true;
+        versions = Map.of("use.ae", 1, "roads.ae", 1);
+        check++;
+      } else versions = Map.of("use.ae", 1);
+    }
+
+    void replace(OpeningChange change) {
+      switch (change) {
+        case CONNECTION -> connection++;
+        case SOURCE -> source++;
+        case VERSION -> versions = Map.of("use.ae", 1, "roads.ae", 2);
+        case CHECK -> check++;
+        case POSITION, KIND, COMPONENT ->
+            subject =
+                new LanguageServer.Element(
+                    OLD.name(),
+                    change == OpeningChange.KIND ? "route" : OLD.kind(),
+                    change == OpeningChange.COMPONENT ? "example.other" : OLD.component(),
+                    OLD.path(),
+                    OLD.first(),
+                    OLD.last(),
+                    null,
+                    change == OpeningChange.POSITION ? 1 : OLD.firstCharacter(),
+                    OLD.endCharacter());
+      }
+      complete("replacement binding");
+    }
+
+    void complete(String checkedSnapshot) {
+      snapshot = checkedSnapshot;
+      checking = false;
+      listeners.forEach(Runnable::run);
+    }
   }
 
   private Map<String, Object> location(Path file, long line, long start, long end) {

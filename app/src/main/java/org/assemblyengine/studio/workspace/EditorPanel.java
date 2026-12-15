@@ -129,6 +129,7 @@ final class EditorPanel extends ToolWindow {
   private final SessionOperations operations;
   private final EditorFileQueue fileQueue;
   private final EditorFileOperations fileOperations;
+  private final EditorElementRename elementRename;
   private boolean disposeRequested;
   private boolean disposed;
   private boolean busy;
@@ -356,6 +357,7 @@ final class EditorPanel extends ToolWindow {
     diagnosticDelivery = openDelivery::post;
     fileQueue = new EditorFileQueue(operations);
     fileOperations = new EditorFileOperations(this, fileQueue, languageServer);
+    elementRename = new EditorElementRename(this, site.root(), languageServer, operations);
     this.site = site;
     editing = new EditorEditingState(site.root());
     this.lsp = languageServer;
@@ -1952,159 +1954,55 @@ final class EditorPanel extends ToolWindow {
   }
 
   String elementRenameUnavailableReason() {
-    if (disposed || isBusy() || drawingEdit != null || operations.pending())
+    if (elementRename.awaitingSource() || renameWriteBlocked())
       return "Wait for the current design edit to finish.";
     if (hasUnsavedDesignFiles()) return "Save all design files before renaming an element.";
     return null;
   }
 
-  record RenameUndo(
-      ElementRename edit,
-      Path file,
-      String oldName,
-      String newName,
-      BiConsumer<String, Path> select) {}
+  boolean renameWriteBlocked() {
+    return disposed || disposeRequested || isBusy() || drawingEdit != null || operations.pending();
+  }
 
   void renameElement(
       LanguageServer.Element element,
       String name,
       BiConsumer<String, Path> select,
       Consumer<WorkspaceEditApplier.Refused> done) {
-    var problem = ElementRename.nameProblem(element.name(), name, lsp.elements());
-    if (problem == null) problem = elementRenameUnavailableReason();
-    if (problem != null) {
-      done.accept(new WorkspaceEditApplier.Refused(problem));
-      return;
-    }
-    var file = Path.of(element.path());
-    if (indexOf(file) < 0) {
-      beginLocation(
-          new Rename(
-              new Location(file, element.first() + 1, element.firstCharacter() + 1),
-              () -> operations.whenIdle(() -> renameElement(element, name, select, done)),
-              () ->
-                  done.accept(
-                      new WorkspaceEditApplier.Refused(
-                          "Studio couldn't open " + file + " to rename " + element.name() + "."))));
-      return;
-    }
-    var connection = lsp.connectionGeneration();
-    var revision = lsp.elementsRevision();
-    var saved = new HashMap<Path, String>();
-    for (var tab : openTabs) saved.put(tab.editor.file(), tab.buffer.savedText());
-    writeElementRename(
-        () -> {
-          var edit = ElementRename.prepare(site.root(), lsp, element, name, saved);
-          if (connection != lsp.connectionGeneration() || revision != lsp.elementsRevision())
-            throw new ElementRename.Refusal(
-                "The design changed while Studio looked for references. Submit Rename again.");
-          return new RenameUndo(edit, file, element.name(), name, select);
-        },
-        true,
-        true,
-        null,
-        done);
+    elementRename.start(element, null, null, name, select, done);
   }
 
-  private void replayElementRename(
-      RenameUndo undo, boolean redo, DesignHistory.Discard discard, Consumer<String> done) {
-    if (disposed || isBusy() || drawingEdit != null || operations.pending()) {
-      done.accept("Wait for the current design edit to finish.");
-      return;
-    }
-    for (var tab : openTabs) {
-      var file = tab.editor.file();
-      if (!undo.edit().files().contains(file)) continue;
-      if (!undo.edit().expected(file, redo).equals(tab.editor.area().getText()) || dirty(tab)) {
-        done.accept(
-            "Studio can't "
-                + (redo ? "redo" : "undo")
-                + " Rename "
-                + undo.oldName()
-                + " because "
-                + file
-                + " has changed. Your changes are kept.");
-        return;
-      }
-    }
-    writeElementRename(
-        () -> undo,
-        false,
-        redo,
-        discard,
-        problem -> done.accept(problem == null ? null : problem.message()));
-  }
-
-  @FunctionalInterface
-  private interface PrepareRename {
-    RenameUndo get() throws IOException;
-  }
-
-  private void writeElementRename(
-      PrepareRename prepare,
-      boolean initial,
-      boolean forward,
-      DesignHistory.Discard discard,
+  void renameElement(
+      RetainedDeclaration declaration,
+      EditorElementRename.Source source,
+      String name,
+      BiConsumer<String, Path> select,
       Consumer<WorkspaceEditApplier.Refused> done) {
-    busy = true;
-    formatEditing(false);
-    stateChanged.run();
-    fileQueue.submit(deliver -> {
-      RenameUndo undo = null;
-      Map<Path, StudioDocument> documents = Map.of();
-      WorkspaceEditApplier.Refused failure = null;
-      try {
-        undo = prepare.get();
-        documents = undo.edit().apply(forward, discard);
-      } catch (IOException | RuntimeException e) {
-        if (!initial) {
-          failure =
-              new WorkspaceEditApplier.Refused(
-                  e instanceof IOException
-                      ? e.getMessage()
-                      : "The rename could not be completed. Check the design and try again.");
-        } else {
-          boolean known = e instanceof ElementRename.Refusal;
-          var detail = new java.io.StringWriter();
-          if (!known || e.getCause() != null) e.printStackTrace(new java.io.PrintWriter(detail));
-          failure =
-              new WorkspaceEditApplier.Refused(
-                  known ? e.getMessage() : "Studio couldn't rename the element.",
-                  detail.getBuffer().isEmpty() ? null : detail.toString(),
-                  e instanceof ElementRename.Refusal refusal ? refusal.command() : null);
-        }
-      }
-      var edit = undo;
-      var saved = documents;
-      var problem = failure;
-      deliver.accept(
-          SwingUtilities::invokeLater,
-          () -> {
-            if (disposed) return;
-            try {
-              if (problem == null) {
-                publishElementRename(edit, saved, initial, forward);
-                if (initial)
-                  rememberHistory(
-                      "Rename " + edit.oldName(),
-                      edit.edit().files(),
-                      (redo, confirmed, result) ->
-                          replayElementRename(edit, redo, confirmed, result),
-                      () -> {},
-                      edit.edit()::checkDiscard);
-              } else recheckSiteFiles();
-            } finally {
-              busy = false;
-              formatEditing(true);
-              stateChanged.run();
-              done.accept(problem);
-            }
-          });
-    });
+    elementRename.start(declaration.element(), declaration.key(), source, name, select, done);
   }
 
-  private void publishElementRename(
-      RenameUndo undo, Map<Path, StudioDocument> documents, boolean initial, boolean forward) {
+  Tab renameTab(Path file) {
+    return openTab(file);
+  }
+
+  void openRenameDeclaration(
+      RetainedDeclaration declaration, BooleanSupplier current, Runnable opened, Runnable refused) {
+    var key = declaration.key();
+    beginLocation(
+        new Rename(
+            new Location(declaration.file(), key.line() + 1, key.character() + 1),
+            current,
+            opened,
+            refused));
+  }
+
+  void setRenameWriting(boolean writing) {
+    busy = writing;
+    formatEditing(!writing);
+  }
+
+  void publishRenameFiles(
+      ElementRename edit, Map<Path, StudioDocument> documents, boolean replay, boolean forward) {
     for (var tab : openTabs) {
       var file = tab.editor.file();
       var document = documents.get(file);
@@ -2113,17 +2011,12 @@ final class EditorPanel extends ToolWindow {
       var editor = tab.editor;
       editor.withoutHistory(() ->
           replaceChangedMiddle(
-              editor.area(), undo.edit().expected(file, forward), tab.buffer.savedText()));
+              editor.area(), edit.expected(file, forward), tab.buffer.savedText()));
       refreshTab(tab);
       lsp.saveDocument(file, tab.buffer.savedText());
     }
-    if (!initial)
+    if (replay)
       documents.forEach((file, document) -> designHistory.replayedRevision(file, document.text()));
-    if (initial) selectPath(undo.file());
-    undo.select().accept(forward ? undo.newName() : undo.oldName(), undo.file());
-    lsp.watchedFilesChanged();
-    // Rename also moves store directories and annotations outside its text edit list.
-    recheckSiteFiles();
   }
 
   private static void replaceChangedMiddle(
@@ -3244,6 +3137,7 @@ final class EditorPanel extends ToolWindow {
   void disposeNow() {
     if (disposed) return;
     disposed = true;
+    elementRename.close();
     stopRestoringTabs();
     language.sourceChanged();
     OPEN_EDITORS.remove(this);

@@ -6,16 +6,23 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Annotation;
+import org.assemblyengine.studio.proposal.Annotations;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -74,6 +81,84 @@ class ElementRenameWorkflowTest {
   }
 
   @Test
+  void anAddressFollowsRenameAndHistoryAcrossAClosedTabAndChangedDisk() throws Exception {
+    var root = design.getParent();
+    var original = Files.readString(design);
+    var renamed = original.replace("earthwork grade {", "earthwork terrace {");
+    var note = addAddressedNote(root, "Check the finish level");
+    var detached = addAddressedNote(root, "An observation on an earlier grade");
+    Annotations.markLost(root, List.of(detached));
+    SwingUtilities.invokeAndWait(() -> view.run("view.annotations"));
+    var panel = onEdt(() -> WorkspaceTestSupport.component(view, AnnotationsPanel.class));
+    onEdt(panel::refresh).get(5, TimeUnit.SECONDS);
+
+    var deliver = submitWhileOpening();
+    SwingUtilities.invokeAndWait(deliver);
+    awaitState(() -> prompt.dismissed() || draft().isEditable(), "the rename to finish", 30);
+    SwingUtilities.invokeAndWait(() -> assertTrue(prompt.dismissed(), this::hint));
+    assertEquals(renamed, Files.readString(design));
+    assertNotes(root, note, detached.id(), "terrace");
+    awaitState(() -> lsp.retainedTarget("terrace").isPresent(), "the renamed declaration", 30);
+    SwingUtilities.invokeAndWait(() -> assertTrue(view.editorPanel().closeCurrent()));
+
+    var changed = renamed.replace("level = -60", "level = -59");
+    assertFalse(changed.equals(renamed));
+    Files.writeString(design, changed);
+    var refused = onEdt(view::undoDesignEdit).get(10, TimeUnit.SECONDS).orElseThrow();
+    assertTrue(refused.contains("grade.ae changed on disk"), refused);
+    assertEquals(changed, Files.readString(design));
+    assertNotes(root, note, detached.id(), "terrace");
+
+    Files.writeString(design, renamed);
+    assertEquals(Optional.empty(), onEdt(view::undoDesignEdit).get(10, TimeUnit.SECONDS));
+    assertEquals(original, Files.readString(design));
+    assertNotes(root, note, detached.id(), "grade");
+    awaitState(() -> lsp.retainedTarget("grade").isPresent(), "the declaration after undo", 30);
+    assertEquals(Optional.empty(), onEdt(view::redoDesignEdit).get(10, TimeUnit.SECONDS));
+    assertEquals(renamed, Files.readString(design));
+    assertNotes(root, note, detached.id(), "terrace");
+
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(DESIGN));
+    awaitState(
+        () -> view.editorPanel().openDesignText(DESIGN).equals(Optional.of(renamed)),
+        "the renamed design file to reopen");
+    assertEquals("Undo Rename grade", onEdt(() -> view.editorPanel().historyName(false, false)));
+    assertNotes(root, note, detached.id(), "terrace");
+  }
+
+  private static Annotation addAddressedNote(Path root, String text) throws Exception {
+    return Annotations.appendAt(
+            root,
+            new Annotation.Position(15, -60, 20),
+            text,
+            Optional.of(
+                new Annotations.Target(
+                    "grade",
+                    Optional.of("grade.ae"),
+                    Optional.of(
+                        new Annotation.MemberAddress(
+                            new ShapeId("level", -1, null), "Finish level")))))
+        .note();
+  }
+
+  private static void assertNotes(Path root, Annotation original, String detachedId, String name)
+      throws Exception {
+    var notes = Annotations.read(root);
+    var attached =
+        notes.stream().filter(note -> note.id().equals(original.id())).findFirst().orElseThrow();
+    assertEquals(Optional.of(name), attached.element());
+    assertEquals(original.file(), attached.file());
+    assertEquals(original.memberAddress(), attached.memberAddress());
+    assertEquals(original.at(), attached.at());
+    assertEquals(original.note(), attached.note());
+    assertFalse(attached.lostAssociation());
+    var detached =
+        notes.stream().filter(note -> note.id().equals(detachedId)).findFirst().orElseThrow();
+    assertEquals(Optional.of("grade"), detached.element());
+    assertTrue(detached.lostAssociation());
+  }
+
+  @Test
   void aReplacementAtTheSameLocationCannotUseTheDraftConfirmation() throws Exception {
     SwingUtilities.invokeAndWait(this::draftRename);
     var original = lsp.retainedTarget("grade").orElseThrow();
@@ -93,6 +178,36 @@ class ElementRenameWorkflowTest {
       assertTrue(draft().isEditable());
     });
     assertEquals(replacement, Files.readString(design));
+  }
+
+  @Test
+  void theDesignReadForAConfirmationCannotReplaceItsAddressedDeclaration() throws Exception {
+    var root = design.getParent();
+    var note = addAddressedNote(root, "An observation on the original grade");
+    var replacement = Files.readString(design).replace("level = -60", "level = -59");
+    var replaced = new AtomicBoolean();
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = view.editorPanel();
+      editor.onStateChanged(() -> {
+        if (editor.opening() && replaced.compareAndSet(false, true)) {
+          try {
+            Files.writeString(design, replacement);
+          } catch (IOException failure) {
+            throw new AssertionError(failure);
+          }
+        }
+      });
+    });
+    var deliver = submitWhileOpening();
+    assertTrue(replaced.get());
+    SwingUtilities.invokeAndWait(deliver);
+    awaitState(() -> prompt.dismissed() || draft().isEditable(), "the confirmation to settle", 30);
+    assertFalse(onEdt(prompt::dismissed));
+    assertFalse(onEdt(() -> prompt.primaryButton().isEnabled()));
+    assertEquals(replacement, Files.readString(design));
+    assertEquals(List.of(note), Annotations.read(root));
+    assertEquals(
+        "No design edit to undo.", onEdt(() -> view.editorPanel().designHistoryReason(false)));
   }
 
   @Test

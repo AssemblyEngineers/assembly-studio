@@ -151,7 +151,19 @@ final class EditorOpen {
   }
 
   /// The rename is already waiting for this open and must settle even if navigation is superseded.
-  record Rename(Location destination, Runnable opened, Runnable refused) implements Request {
+  record Rename(Location destination, BooleanSupplier current, Runnable opened, Runnable refused)
+      implements Request {
+    @Override
+    public boolean originMatches() {
+      return current.getAsBoolean();
+    }
+
+    @Override
+    public boolean originMatchesAfterOpen() {
+      // Registering the overlay retires the old binding. The rename owns the new check.
+      return true;
+    }
+
     @Override
     public boolean needsAvailableEditor() {
       return true;

@@ -25,14 +25,17 @@ record RetainedDeclaration(LanguageServer.Element element, LanguageServer.Elemen
   }
 
   boolean sameDeclarationSpan(RetainedDeclaration current) {
-    return current != null
-        && key.path().equals(current.key().path())
-        && key.line() == current.key().line()
-        && key.character() == current.key().character()
-        && element.name().equals(current.element().name())
-        && element.kind().equals(current.element().kind())
-        && element.component().equals(current.element().component())
-        && element.last() == current.element().last()
-        && element.endCharacter() == current.element().endCharacter();
+    return current != null && matches(current.element());
+  }
+
+  boolean matches(LanguageServer.Element candidate) {
+    return key.path().equals(candidate.path())
+        && key.line() == candidate.first()
+        && key.character() == candidate.firstCharacter()
+        && element.name().equals(candidate.name())
+        && element.kind().equals(candidate.kind())
+        && element.component().equals(candidate.component())
+        && element.last() == candidate.last()
+        && element.endCharacter() == candidate.endCharacter();
   }
 }

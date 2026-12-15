@@ -22,6 +22,7 @@ import org.assemblyengine.studio.documents.StudioDocument;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
 import org.assemblyengine.studio.serve.WorkspaceEdit.TextEdit;
@@ -33,10 +34,34 @@ final class ElementRename {
   private static final Path STORES = Path.of("data", "stores");
 
   private final Path root;
+  private final SitePath.Observation siteIdentity;
   private final Map<Path, TextChange> changes;
   private final List<Move> moves;
+  private final String oldName;
+  private final String newName;
 
-  private record TextChange(String before, String after) {}
+  private record TextChange(String before, String after, FileRevision prepared) {}
+
+  private record SavedDesign(FileRevision revision, StudioDocument document) {}
+
+  /// Both identity and metadata matter. A file can be replaced with identical text, or overwritten
+  /// in place before the watcher can tell the language server the declaration has changed.
+  record FileRevision(Path root, Path file, SitePath.Observation observed) {
+    void verify() throws IOException {
+      var latest = observeDesign(root, file).observed().attributes();
+      var original = observed.attributes();
+      if (latest.size() != original.size()
+          || !latest.lastModifiedTime().equals(original.lastModifiedTime()))
+        throw changedOnDisk(file);
+      observed.verify();
+    }
+
+    StudioDocument read() throws IOException {
+      var document = StudioDocument.openGuarded(root, file, observed);
+      verify();
+      return document;
+    }
+  }
 
   private record Move(
       Path from,
@@ -79,15 +104,20 @@ final class ElementRename {
   }
 
   private ElementRename(
-      Path root, Map<Path, TextChange> changes, List<Move> moves, String oldName, String newName) {
+      Path root,
+      SitePath.Observation siteIdentity,
+      Map<Path, TextChange> changes,
+      List<Move> moves,
+      String oldName,
+      String newName) {
     this.root = root;
+    this.siteIdentity = siteIdentity;
     this.changes = changes;
     this.moves = moves;
     this.oldName = oldName;
     this.newName = newName;
   }
 
-  private final String oldName, newName;
   // The notes the last forward step moved to the new name, which are all a backward step moves.
   private List<String> movedNotes = List.of();
 
@@ -106,19 +136,53 @@ final class ElementRename {
       LanguageServer lsp,
       LanguageServer.Element element,
       String newName,
-      Map<Path, String> openText)
+      Map<Path, String> openText,
+      long connection)
       throws IOException {
     var problem = nameProblem(element.name(), newName, lsp.elements());
     if (problem != null) throw new Refusal(problem);
     if (!NAME.matcher(element.name()).matches())
       throw new Refusal(
           "Correct the element's existing name in the design file before renaming it.");
-    SitePath.observe(site, Path.of("")).verify();
+    var siteIdentity = SitePath.observe(site, Path.of(""));
+    siteIdentity.verify();
     var root = site.toRealPath();
     var file = Path.of(element.path());
     var declaration = openDesign(root, file, openText);
-    var name = declarationName(declaration.text(), element);
-    var references = references(lsp, site.resolve(file), name);
+    var name = declarationName(declaration.document().text(), element);
+    var references = references(lsp, site.resolve(file), name, connection);
+    var edits = referenceEdits(site, root, file, name, references, element.name(), newName);
+    var changes = new LinkedHashMap<Path, TextChange>();
+    for (var entry : edits.entrySet()) {
+      var path = entry.getKey();
+      var before = path.equals(file) ? declaration : openDesign(root, path, openText);
+      var text = before.document().text();
+      for (var edit : entry.getValue()) checkSpelling(path, text, edit.range(), element.name());
+      changes.put(
+          path,
+          new TextChange(
+              text,
+              WorkspaceEditApplier.proposedText(path, text, entry.getValue()),
+              before.revision()));
+    }
+    return new ElementRename(
+        root,
+        siteIdentity,
+        changes,
+        namedData(root, element.name(), newName),
+        element.name(),
+        newName);
+  }
+
+  private static Map<Path, List<TextEdit>> referenceEdits(
+      Path site,
+      Path root,
+      Path file,
+      Range name,
+      Object references,
+      String oldName,
+      String newName)
+      throws IOException {
     var editsByFile = new LinkedHashMap<Path, List<TextEdit>>();
     boolean hasDeclaration = false;
     for (var item : Json.array(references)) {
@@ -134,41 +198,31 @@ final class ElementRename {
     }
     if (!hasDeclaration)
       throw new Refusal(
-          "The engine couldn't find where " + element.name() + " is defined. Check " + file + ".");
-
-    var changes = new LinkedHashMap<Path, TextChange>();
-    // A reference is a bare word, the same spelling as the declaration (tuned syntax).
-    for (var entry : editsByFile.entrySet()) {
-      var path = entry.getKey();
-      var before = path.equals(file) ? declaration.text() : openDesign(root, path, openText).text();
-      for (var edit : entry.getValue()) {
-        var expected = element.name();
-        int start = offset(before, edit.range().start());
-        int end = offset(before, edit.range().end());
-        // A design not yet converted still has quoted references, and the engine reports the
-        // whole string. Say so, rather than blaming a change that did not happen.
-        if (start >= 0
-            && end - start == expected.length() + 2
-            && before.startsWith("\"" + expected + "\"", start))
-          throw new Refusal(
-              path
-                  + " refers to "
-                  + expected
-                  + " in the older quoted form. Convert the design to the current syntax, then"
-                  + " submit Rename again.",
-              "ae fix");
-        if (start < 0 || end - start != expected.length() || !before.startsWith(expected, start))
-          throw new Refusal(
-              path + " changed while Studio looked for references. Submit Rename again.");
-      }
-      var after = WorkspaceEditApplier.proposedText(path, before, entry.getValue());
-      changes.put(path, new TextChange(before, after));
-    }
-    return new ElementRename(
-        root, changes, namedData(root, element.name(), newName), element.name(), newName);
+          "The engine couldn't find where " + oldName + " is defined. Check " + file + ".");
+    return editsByFile;
   }
 
-  private static Object references(LanguageServer lsp, Path file, Range name) throws IOException {
+  private static void checkSpelling(Path path, String text, Range range, String expected)
+      throws IOException {
+    int start = offset(text, range.start());
+    int end = offset(text, range.end());
+    // An older design still has quoted references, and the engine reports the whole string.
+    if (start >= 0
+        && end - start == expected.length() + 2
+        && text.startsWith("\"" + expected + "\"", start))
+      throw new Refusal(
+          path
+              + " refers to "
+              + expected
+              + " in the older quoted form. Convert the design to the current syntax, then"
+              + " submit Rename again.",
+          "ae fix");
+    if (start < 0 || end - start != expected.length() || !text.startsWith(expected, start))
+      throw new Refusal(path + " changed while Studio looked for references. Submit Rename again.");
+  }
+
+  private static Object references(LanguageServer lsp, Path file, Range name, long connection)
+      throws IOException {
     try {
       return lsp.request(
               "textDocument/references",
@@ -176,7 +230,8 @@ final class ElementRename {
                   "textDocument", Map.of("uri", file.toUri().toString()),
                   "position",
                       Map.of("line", name.start().line(), "character", name.start().character()),
-                  "context", Map.of("includeDeclaration", true)))
+                  "context", Map.of("includeDeclaration", true)),
+              connection)
           .join();
     } catch (CompletionException e) {
       throw new Refusal(
@@ -245,8 +300,7 @@ final class ElementRename {
     return position.character() <= end - start ? start + (int) position.character() : -1;
   }
 
-  private static StudioDocument openDesign(Path root, Path file, Map<Path, String> openText)
-      throws IOException {
+  static FileRevision observeDesign(Path root, Path file) throws IOException {
     if (file.isAbsolute()
         || file.startsWith("..")
         || !file.normalize().equals(file)
@@ -262,11 +316,17 @@ final class ElementRename {
     var observed = SitePath.observe(root, file);
     if (observed == null || !observed.attributes().isRegularFile())
       throw new Refusal("Studio couldn't find a saved design file at " + file + ".");
-    var document = StudioDocument.openGuarded(root, file, observed);
+    return new FileRevision(root, file, observed);
+  }
+
+  private static SavedDesign openDesign(Path root, Path file, Map<Path, String> openText)
+      throws IOException {
+    var revision = observeDesign(root, file);
+    var document = revision.read();
     var expected = openText.get(file);
     if (expected != null && !expected.equals(document.text()))
       throw new Refusal(file + " changed on disk. Reload it before renaming the element.");
-    return document;
+    return new SavedDesign(revision, document);
   }
 
   private static List<Move> namedData(Path root, String oldName, String newName)
@@ -377,70 +437,119 @@ final class ElementRename {
     return changes.keySet();
   }
 
+  String oldName() {
+    return oldName;
+  }
+
+  String newName() {
+    return newName;
+  }
+
   String expected(Path file, boolean forward) {
     var change = changes.get(file);
     return forward ? change.before() : change.after();
   }
 
-  /// Rechecks the saved files before each direction and rolls back completed steps on failure.
-  Map<Path, StudioDocument> apply(boolean forward) throws IOException {
-    return apply(forward, null);
+  @FunctionalInterface
+  interface Admission {
+    void verify() throws IOException;
+  }
+
+  Map<Path, StudioDocument> commit(Admission admission) throws IOException {
+    return apply(
+        true,
+        null,
+        () -> {
+          for (var change : changes.values()) change.prepared().verify();
+          admission.verify();
+        });
   }
 
   void checkDiscard(DesignHistory.Discard discard) throws IOException {
     checkedDocuments(false, discard);
   }
 
-  Map<Path, StudioDocument> apply(boolean forward, DesignHistory.Discard discard)
-      throws IOException {
+  Map<Path, StudioDocument> replay(
+      boolean forward, DesignHistory.Discard discard, Admission admission) throws IOException {
+    return apply(forward, discard, admission);
+  }
+
+  /// Rechecks the inputs of each direction and rolls back completed steps on failure.
+  private Map<Path, StudioDocument> apply(
+      boolean forward, DesignHistory.Discard discard, Admission admission) throws IOException {
     var documents = checkedDocuments(forward, discard);
     var moved = new ArrayList<Move>();
-    var saved = new ArrayList<Path>();
+    var saved = new LinkedHashMap<Path, FileRevision>();
+    admission.verify();
     try {
       for (var move : moves) {
         move(move, forward);
         moved.add(move);
       }
       for (var entry : documents.entrySet()) {
-        save(entry.getKey(), entry.getValue(), expected(entry.getKey(), !forward));
-        saved.add(entry.getKey());
+        var path = entry.getKey();
+        var design = entry.getValue();
+        design.revision().verify();
+        save(path, design.document(), expected(path, !forward));
+        // A write is already committed even if we cannot safely observe its replacement.
+        saved.put(path, null);
+        saved.put(path, observeDesign(root, path));
       }
+      verifyWritten(saved, forward);
       // Notes on the element follow its declaration both ways, last, so a refused note file
       // undoes the rename above rather than leaving notes on a name that no longer exists.
-      if (forward)
-        movedNotes =
-            org.assemblyengine.studio.proposal.Annotations.renameElement(
-                root, oldName, newName, null);
-      else
-        org.assemblyengine.studio.proposal.Annotations.renameElement(
-            root, newName, oldName, movedNotes);
+      if (forward) movedNotes = Annotations.renameElement(root, oldName, newName, null);
+      else Annotations.renameElement(root, newName, oldName, movedNotes);
     } catch (IOException | RuntimeException failed) {
-      var unrestored = new ArrayList<Path>();
-      for (var path : saved.reversed()) {
-        try {
-          save(path, documents.get(path), inputText(path, forward, discard));
-        } catch (IOException | RuntimeException restoreFailed) {
-          unrestored.add(path);
-          failed.addSuppressed(restoreFailed);
-        }
-      }
-      for (var move : moved.reversed()) {
-        try {
-          move(move, !forward);
-        } catch (IOException | RuntimeException restoreFailed) {
-          unrestored.add(move.source(forward));
-          failed.addSuppressed(restoreFailed);
-        }
-      }
-      if (!unrestored.isEmpty())
-        throw new Refusal(
-            "Studio couldn't finish the rename or restore "
-                + unrestored
-                + ". Check those files before trying again.",
-            failed);
+      rollback(forward, discard, documents, moved, saved, failed);
       throw failed;
     }
-    return documents;
+    var written = new LinkedHashMap<Path, StudioDocument>();
+    documents.forEach((path, design) -> written.put(path, design.document()));
+    return written;
+  }
+
+  private void verifyWritten(Map<Path, FileRevision> saved, boolean forward) throws IOException {
+    for (var entry : saved.entrySet())
+      if (!entry.getValue().read().text().equals(expected(entry.getKey(), !forward)))
+        throw changedOnDisk(entry.getKey());
+    for (var move : moves) checkMove(move, !forward);
+  }
+
+  private void rollback(
+      boolean forward,
+      DesignHistory.Discard discard,
+      Map<Path, SavedDesign> documents,
+      List<Move> moved,
+      LinkedHashMap<Path, FileRevision> saved,
+      Exception failed)
+      throws Refusal {
+    var unrestored = new ArrayList<Path>();
+    for (var entry : saved.reversed().entrySet()) {
+      var path = entry.getKey();
+      try {
+        if (entry.getValue() == null) throw changedOnDisk(path);
+        entry.getValue().verify();
+        save(path, documents.get(path).document(), inputText(path, forward, discard));
+      } catch (IOException | RuntimeException restoreFailed) {
+        unrestored.add(path);
+        failed.addSuppressed(restoreFailed);
+      }
+    }
+    for (var move : moved.reversed()) {
+      try {
+        move(move, !forward);
+      } catch (IOException | RuntimeException restoreFailed) {
+        unrestored.add(move.source(forward));
+        failed.addSuppressed(restoreFailed);
+      }
+    }
+    if (!unrestored.isEmpty())
+      throw new Refusal(
+          "Studio couldn't finish the rename or restore "
+              + unrestored
+              + ". Check those files before trying again.",
+          failed);
   }
 
   private String inputText(Path path, boolean forward, DesignHistory.Discard discard) {
@@ -449,16 +558,17 @@ final class ElementRename {
         : expected(path, forward);
   }
 
-  private Map<Path, StudioDocument> checkedDocuments(boolean forward, DesignHistory.Discard discard)
+  private Map<Path, SavedDesign> checkedDocuments(boolean forward, DesignHistory.Discard discard)
       throws IOException {
     if (discard != null && (forward || !changes.containsKey(discard.file())))
       throw new Refusal("Studio doesn't have the earlier text of " + discard.file() + ".");
+    siteIdentity.verify();
     requireReservedSpelling(root);
-    var documents = new LinkedHashMap<Path, StudioDocument>();
+    var documents = new LinkedHashMap<Path, SavedDesign>();
     for (var path : changes.keySet()) {
       var document = openDesign(root, path, Map.of());
-      if (!document.text().equals(inputText(path, forward, discard)))
-        throw new Refusal(path + " changed on disk. No files changed.");
+      if (!document.document().text().equals(inputText(path, forward, discard)))
+        throw changedOnDisk(path);
       documents.put(path, document);
     }
     for (var move : moves) {
@@ -468,6 +578,10 @@ final class ElementRename {
         throw new Refusal(move.source(forward) + " changed on disk. No files changed.");
     }
     return documents;
+  }
+
+  private static Refusal changedOnDisk(Path path) {
+    return new Refusal(path + " changed on disk. Reload it before trying again.");
   }
 
   private static void save(Path path, StudioDocument document, String text) throws IOException {
@@ -499,6 +613,7 @@ final class ElementRename {
   }
 
   private void move(Move move, boolean forward) throws IOException {
+    siteIdentity.verify();
     checkMove(move, forward);
     Files.move(root.resolve(move.source(forward)), root.resolve(move.target(forward)));
   }

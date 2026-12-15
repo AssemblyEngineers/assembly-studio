@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.io.IOException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.JButton;
@@ -134,12 +135,7 @@ final class ElementRenameWorkflow {
   }
 
   private record Confirmation(
-      RetainedDeclaration target, String name, long connection, long sourceRevision) {
-    boolean sameSource(LanguageServer lsp) {
-      return connection == lsp.connectionGeneration()
-          && sourceRevision == lsp.designSourceRevision();
-    }
-  }
+      RetainedDeclaration target, String name, EditorElementRename.Source source) {}
 
   private final class RenameDialog extends DialogScaffold {
     // Only the check requested by opening this declaration can advance the draft's binding.
@@ -229,10 +225,8 @@ final class ElementRenameWorkflow {
 
     private void confirm() {
       if (open != this || confirmed != null) return;
-      var confirmation =
-          new Confirmation(
-              target, field.getText(), lsp.connectionGeneration(), lsp.designSourceRevision());
-      if (refreshDraft() != TargetStatus.CURRENT) return;
+      var confirmation = captureConfirmation();
+      if (confirmation == null || refreshDraft() != TargetStatus.CURRENT) return;
       var problem = operationUnavailableReason();
       if (problem != null) {
         refusal = problem;
@@ -249,6 +243,19 @@ final class ElementRenameWorkflow {
       closeButton().setEnabled(false);
       if (declarationOpen(confirmation.target())) write(confirmation);
       else openDeclaration(confirmation);
+    }
+
+    private Confirmation captureConfirmation() {
+      try {
+        return new Confirmation(
+            target,
+            field.getText(),
+            EditorElementRename.Source.capture(lsp, site.root(), target.file()));
+      } catch (IOException failure) {
+        refusal = "Studio couldn't verify " + target.file() + ". Reopen the file, then try again.";
+        refreshDraft();
+        return null;
+      }
     }
 
     private boolean declarationOpen(RetainedDeclaration declaration) {
@@ -299,7 +306,9 @@ final class ElementRenameWorkflow {
       // Opening the file adds an overlay to the binding and changes its key even with unchanged
       // source. Require the same source revision and declaration before using the new binding.
       var current = currentDeclaration(declaration);
-      if (!confirmation.sameSource(lsp) || !declaration.sameDeclarationSpan(current)) {
+      if (!confirmation.source().current(lsp)
+          || !declaration.sameDeclarationSpan(current)
+          || !sameSavedSource(confirmation)) {
         finished(confirmation, new Refused(name + " changed or was removed."));
         return;
       }
@@ -307,6 +316,16 @@ final class ElementRenameWorkflow {
       var problem = operationUnavailableReason();
       if (problem == null) write(confirmation);
       else finished(confirmation, new Refused(problem));
+    }
+
+    private boolean sameSavedSource(Confirmation confirmation) {
+      // A refused write returns to this draft, so even the draft must keep its original subject.
+      try {
+        confirmation.source().disk().verify();
+        return true;
+      } catch (IOException changed) {
+        return false;
+      }
     }
 
     private boolean owns(Confirmation confirmation) {
@@ -317,7 +336,8 @@ final class ElementRenameWorkflow {
       phase = Phase.WRITING;
       // The selection callback also serves undo and redo, whose lifetime belongs to the editor.
       editor.renameElement(
-          confirmation.target().element(),
+          target,
+          confirmation.source(),
           confirmation.name(),
           selection::select,
           result -> finished(confirmation, result));
