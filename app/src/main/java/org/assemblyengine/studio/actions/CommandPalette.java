@@ -185,7 +185,7 @@ public final class CommandPalette {
     if (isSiteHistory(id)) return "Uses this site’s design history from any pane.";
     if (isFocusedHistory(id)) {
       if (origin == null) return "Uses the open editor’s history.";
-      return context.designUndoAt(origin)
+      return MenuBars.contextualDesignEdit(id, context, origin) != null
           ? "Uses this site’s design history here."
           : "Uses the history of the editor or text field that had focus.";
     }

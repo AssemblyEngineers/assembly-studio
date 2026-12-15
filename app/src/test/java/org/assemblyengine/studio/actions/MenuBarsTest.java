@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.GraphicsEnvironment;
+import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -14,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.swing.JCheckBoxMenuItem;
+import javax.swing.JFormattedTextField;
 import javax.swing.JMenu;
 import javax.swing.JMenuBar;
 import javax.swing.JMenuItem;
@@ -322,6 +324,61 @@ final class MenuBarsTest {
       assertEquals("old_road", field.getText());
       assertEquals("design text", editor.getText());
       assertTrue(context.ran.isEmpty());
+    });
+  }
+
+  @Test
+  void editMenuKeepsTheOpeningFieldsDraftRedoAfterKeyboardUndo() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new RecordingContext(false);
+      var field = new JFormattedTextField();
+      field.setText("6");
+      FieldHistory.install(field, () -> "6", context::run);
+      MenuBars.installFieldUndo(field);
+      var other = new JTextField("other");
+      MenuBars.installFieldUndo(other);
+      var focus = new JTextField[] {field};
+      var bar = MenuBars.build(context, () -> focus[0], true);
+      var undo = find(bar, "edit.undo");
+      var redo = find(bar, "edit.redo");
+      var menu = ownerOf(bar, undo);
+
+      select(menu);
+      assertTrue(undo.isEnabled());
+      assertTrue(redo.isEnabled());
+      redo.doClick(0);
+      assertEquals(List.of("edit.redo-workspace-edit"), context.ran);
+      context.ran.clear();
+      context.unavailable.put("edit.redo-workspace-edit", "Nothing to redo in the design.");
+      select(menu);
+      assertFalse(redo.isEnabled());
+
+      field.setCaretPosition(1);
+      field.replaceSelection("0");
+      var stroke = Actions.get("edit.undo").keyStroke();
+      assertTrue(
+          SwingUtilities.processKeyBindings(
+              new KeyEvent(
+                  field,
+                  KeyEvent.KEY_PRESSED,
+                  0,
+                  stroke.getModifiers(),
+                  stroke.getKeyCode(),
+                  'z')));
+      assertEquals("6", field.getText());
+
+      select(menu);
+      assertTrue(undo.isEnabled(), "Undo at the accepted spelling still uses design history");
+      assertTrue(redo.isEnabled());
+      focus[0] = other;
+      redo.doClick(0);
+      assertEquals("60", field.getText());
+      assertEquals("other", other.getText());
+      assertTrue(context.ran.isEmpty());
+
+      select(menu);
+      assertFalse(undo.isEnabled());
+      assertFalse(redo.isEnabled());
     });
   }
 

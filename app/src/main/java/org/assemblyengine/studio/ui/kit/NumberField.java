@@ -258,6 +258,11 @@ public final class NumberField extends StudioPanel {
     return acceptedRatio == null ? Long.toString(accepted) : acceptedRatio;
   }
 
+  /// The document spelling restored when the control has no draft, including inherited values.
+  public String acceptedDisplayText() {
+    return mixed || unset ? "" : acceptedText();
+  }
+
   public JFormattedTextField input() {
     return input;
   }
@@ -740,8 +745,7 @@ public final class NumberField extends StudioPanel {
 
   public void restore() {
     editing = false;
-    String restored =
-        pending && submittedText != null ? submittedText : mixed || unset ? "" : acceptedText();
+    String restored = pending && submittedText != null ? submittedText : acceptedDisplayText();
     if (!pending) submittedText = null;
     setInputText(restored);
     setInvalidMessage(null);

@@ -49,6 +49,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.CommandPalette;
+import org.assemblyengine.studio.actions.FieldHistory;
 import org.assemblyengine.studio.actions.HelpDialogs;
 import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
@@ -4100,9 +4101,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   @Override
   public boolean designUndoAt(Component focused) {
+    return designHistoryAt(focused, false);
+  }
+
+  private boolean designHistoryAt(Component focused, boolean redo) {
     if (focused == null) return false;
-    if (focused instanceof javax.swing.text.JTextComponent text)
-      return Boolean.TRUE.equals(text.getClientProperty("studio.designUndo"));
+    if (focused instanceof javax.swing.text.JTextComponent) {
+      var history = FieldHistory.at(focused);
+      return history != null && history.usesDesignHistory(redo);
+    }
     // Anywhere else in this window that is not a text editor: toolbar, panes, preview, Inspector.
     // Text keeps its own history, and another window's focus is not this site's design.
     var window = SwingUtilities.getWindowAncestor(this);
@@ -4111,7 +4118,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   @Override
   public String historyActionName(boolean redo, Component focus) {
-    if (designUndoAt(focus)) return editor.historyName(redo, true);
+    if (designHistoryAt(focus, redo)) return editor.historyName(redo, true);
     var source = editor.selectedEditor();
     return source != null && source.area() == focus
         ? editor.historyName(redo, false)

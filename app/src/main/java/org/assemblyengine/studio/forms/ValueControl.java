@@ -2,7 +2,6 @@ package org.assemblyengine.studio.forms;
 
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
-import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -11,14 +10,14 @@ import javax.swing.JComponent;
 import javax.swing.JTextField;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import javax.swing.undo.UndoManager;
-import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.FieldHistory;
 import org.assemblyengine.studio.serve.ExactNumber;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.ui.kit.NumberField;
 
 final class ValueControl {
   private static final String CANCEL_PENDING_SAVE = "studio.cancelPendingSave";
@@ -232,43 +231,20 @@ final class ValueControl {
             });
   }
 
-  static void designUndo(JTextField field, Supplier<String> written, Consumer<String> dispatch) {
-    var history = new UndoManager();
-    field.getDocument().addUndoableEditListener(history);
-    Runnable update =
-        () -> field.putClientProperty("studio.designUndo", field.getText().equals(written.get()));
-    field.putClientProperty("studio.refreshDesignUndo", update);
-    listenText(field, update);
-    update.run();
-    for (String action : List.of("edit.undo", "edit.redo")) {
-      boolean undo = action.equals("edit.undo");
-      var key = Actions.get(action).keyStroke();
-      if (key == null) continue;
-      field.getInputMap().put(key, action);
-      field
-          .getActionMap()
-          .put(
-              action,
-              new AbstractAction() {
-                @Override
-                public void actionPerformed(java.awt.event.ActionEvent event) {
-                  if (field.getText().equals(written.get())) {
-                    history.discardAllEdits();
-                    dispatch.accept(undo ? "edit.undo-workspace-edit" : "edit.redo-workspace-edit");
-                  } else if (undo && history.canUndo()) {
-                    history.undo();
-                  } else if (!undo && history.canRedo()) {
-                    history.redo();
-                  }
-                }
-              });
+  static void designUndo(
+      JTextField field, Supplier<String> acceptedText, Consumer<String> dispatch) {
+    if (field.getClientProperty("studio.numberField") instanceof NumberField number) {
+      var history = FieldHistory.install(field, number::acceptedDisplayText, dispatch);
+      number.addPropertyChangeListener("kit.accepted", event -> history.resetAtAcceptedText());
+      number.addPropertyChangeListener("kit.restore", event -> history.resetAtAcceptedText());
+    } else {
+      FieldHistory.install(field, acceptedText, dispatch);
     }
   }
 
   static void refreshDesignUndo(JComponent field) {
-    if (field != null
-        && field.getClientProperty("studio.refreshDesignUndo") instanceof Runnable update)
-      update.run();
+    var history = FieldHistory.at(field);
+    if (history != null) history.resetAtAcceptedText();
   }
 
   static boolean outsideLimits(MemberValue value, MemberPresentation p, Consumer<String> refusal) {

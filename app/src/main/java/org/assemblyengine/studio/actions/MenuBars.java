@@ -36,6 +36,7 @@ import javax.swing.event.MenuEvent;
 import javax.swing.event.MenuListener;
 import javax.swing.text.JTextComponent;
 import javax.swing.undo.UndoManager;
+import org.assemblyengine.studio.actions.FieldHistory.Direction;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
@@ -722,6 +723,8 @@ public final class MenuBars {
         || !(focusedComponent() instanceof JTextComponent text)) return false;
     var id = TEXT_ACCELERATORS.get(KeyStroke.getKeyStrokeForEvent(event));
     if (id == null) return false;
+    // A design field already binds both directions on the focused input, including in a dialog.
+    if (Direction.forAction(id) != null && FieldHistory.at(text) != null) return false;
     // The frame's Swing accelerators are registered on its own window. Route the same registry
     // shortcut here when the system sends the keystroke to an owned dialog.
     var frame = studioFrame(dialog);
@@ -1163,10 +1166,15 @@ public final class MenuBars {
     dispatch(context, id);
   }
 
-  private static String contextualDesignEdit(String id, ActionContext context, Component focus) {
-    if (!(id.equals("edit.undo") || id.equals("edit.redo")) || !context.designUndoAt(focus))
-      return null;
-    return id.equals("edit.undo") ? "edit.undo-workspace-edit" : "edit.redo-workspace-edit";
+  static String contextualDesignEdit(String id, ActionContext context, Component focus) {
+    var direction = Direction.forAction(id);
+    if (direction == null) return null;
+    var history = FieldHistory.at(focus);
+    boolean design =
+        history == null
+            ? context.designUndoAt(focus)
+            : history.route(direction) == FieldHistory.Route.DESIGN;
+    return design ? direction.designActionId : null;
   }
 
   static boolean isFocusedTextAction(String id) {
@@ -1220,10 +1228,15 @@ public final class MenuBars {
   }
 
   private static String undoUnavailable(String id, JTextComponent text) {
-    boolean redo = id.equals("edit.redo");
+    var direction = Direction.forAction(id);
+    boolean redo = direction == Direction.REDO;
+    var designField = FieldHistory.at(text);
     boolean available;
-    if (text instanceof RSyntaxTextArea area) available = redo ? area.canRedo() : area.canUndo();
-    else {
+    if (designField != null) {
+      available = designField.route(direction) == FieldHistory.Route.DRAFT;
+    } else if (text instanceof RSyntaxTextArea area) {
+      available = redo ? area.canRedo() : area.canUndo();
+    } else {
       var history = fieldUndo(text);
       available = history != null && (redo ? history.canRedo() : history.canUndo());
     }
@@ -1231,8 +1244,12 @@ public final class MenuBars {
   }
 
   private static void undoText(String id, JTextComponent text) {
-    boolean redo = id.equals("edit.redo");
-    if (text instanceof RSyntaxTextArea area) {
+    var direction = Direction.forAction(id);
+    boolean redo = direction == Direction.REDO;
+    var designField = FieldHistory.at(text);
+    if (designField != null) {
+      designField.stepDraft(direction);
+    } else if (text instanceof RSyntaxTextArea area) {
       if (redo) area.redoLastAction();
       else area.undoLastAction();
     } else {
@@ -1249,8 +1266,10 @@ public final class MenuBars {
   }
 
   static void installFieldUndo(JTextComponent text) {
-    if (!text.isEditable() || text instanceof RSyntaxTextArea || text instanceof JPasswordField)
-      return;
+    if (!text.isEditable()
+        || text instanceof RSyntaxTextArea
+        || text instanceof JPasswordField
+        || FieldHistory.at(text) != null) return;
     if (fieldUndo(text) == null) {
       var manager = new UndoManager();
       text.getDocument().putProperty(TEXT_UNDO, manager);

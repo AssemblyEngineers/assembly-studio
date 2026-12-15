@@ -18,6 +18,7 @@ import java.util.function.Consumer;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
+import org.assemblyengine.studio.actions.FieldHistory;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
@@ -31,6 +32,41 @@ import org.junit.jupiter.api.Test;
 final class MemberInputLifecycleTest {
   private record Request(
       MemberValue value, BooleanSupplier current, Consumer<MemberForm.Submission> finish) {}
+
+  @Test
+  void numberHistoryUsesTheControlSpellingThroughRestoreAndAcceptance() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var number = NumberField.ratio("Grade", " 2/6 ", "");
+      var field = number.input();
+      field.putClientProperty("studio.numberField", number);
+      var actions = new ArrayList<String>();
+      ValueControl.designUndo(field, () -> "", actions::add);
+      var history = FieldHistory.at(field);
+      assertEquals("2/6", field.getText());
+      assertTrue(history.usesDesignHistory(false));
+
+      field.setCaretPosition(field.getText().length());
+      field.replaceSelection("0");
+      var undo = field.getActionMap().get("edit.undo");
+      undo.actionPerformed(new ActionEvent(field, 0, "edit.undo"));
+      assertEquals("2/6", field.getText());
+      assertTrue(actions.isEmpty());
+      assertTrue(history.usesDesignHistory(false));
+      assertFalse(history.usesDesignHistory(true));
+
+      number.restore();
+      assertTrue(history.usesDesignHistory(true));
+      number.setRatio(" 6/9 ");
+      assertEquals("6/9", field.getText());
+      assertTrue(history.usesDesignHistory(false));
+      assertTrue(history.usesDesignHistory(true));
+      number.setUnset();
+      assertEquals("", field.getText());
+      assertTrue(history.usesDesignHistory(false));
+      assertTrue(history.usesDesignHistory(true));
+    });
+  }
 
   @Test
   void aPendingExactEditAndItsRefusalFollowTheReplacementField() throws Exception {

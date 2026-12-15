@@ -415,7 +415,10 @@ class InspectorFormTest {
                   "element":{"name":"sample","kind":"landform","component":"earthworks"},
                   "members":[{"name":"floor","type":"INTEGER","presence":"required","words":null,
                     "fields":null,"value":%d,"range":{"start":{"line":1,"character":10},
-                    "end":{"line":1,"character":13}},"label":"Bowl floor","coordinate":"y"}]}
+                    "end":{"line":1,"character":13}},"label":"Bowl floor","coordinate":"y"},
+                    {"name":"interval","type":"INTEGER","presence":"optional","words":null,
+                    "fields":null,"value":null,"range":null,"label":"Bench interval",
+                    "inherits":"bench_every","inheritedValue":6}]}
                 """
                     .formatted("a".repeat(64), level.get()));
     var applied = new CompletableFuture<WorkspaceEditApplier.Applied>();
@@ -428,7 +431,7 @@ class InspectorFormTest {
                     applied.complete(assertInstanceOf(WorkspaceEditApplier.Applied.class, outcome)),
                 id -> {
                   var edit = applied.getNow(null);
-                  assertNotNull(edit, "Only written values go to design undo");
+                  assertNotNull(edit, "The design edit must have been applied first");
                   switch (id) {
                     case "edit.undo-workspace-edit" -> {
                       assertTrue(edit.undo().isEmpty());
@@ -450,7 +453,6 @@ class InspectorFormTest {
         var field = named(form, "field-floor", JTextField.class);
         field.selectAll();
         field.replaceSelection("-59");
-        assertEquals(false, field.getClientProperty("studio.designUndo"));
         key(field, "edit.undo");
         assertEquals(0, channel.prints.get(), "Uncommitted typing never goes to design undo");
         field.setText("-61");
@@ -460,24 +462,42 @@ class InspectorFormTest {
       assertEquals(next, Files.readString(file));
       assertEquals(-61L, channel.params.get("value"));
       level.set(-61);
-      SwingUtilities.invokeAndWait(() -> {
-        var field = named(form, "field-floor", JTextField.class);
-        assertEquals("-61", field.getText());
-        assertEquals(true, field.getClientProperty("studio.designUndo"));
-        key(field, "edit.undo");
-      });
+      SwingUtilities.invokeAndWait(() -> fieldHistoryKey(form, "floor", "-61", "edit.undo"));
       assertEquals(original, Files.readString(file));
-      SwingUtilities.invokeAndWait(() -> {
-        var field = named(form, "field-floor", JTextField.class);
-        assertEquals("-60", field.getText());
-        key(field, "edit.redo");
-      });
+      SwingUtilities.invokeAndWait(() -> roundTripFloorDraft(form));
+      assertEquals(original, Files.readString(file), "The design redo is still available");
+      SwingUtilities.invokeAndWait(() -> fieldHistoryKey(form, "interval", "6", "edit.redo"));
+      assertEquals(next, Files.readString(file));
+      SwingUtilities.invokeAndWait(() -> fieldHistoryKey(form, "interval", "6", "edit.undo"));
+      assertEquals(original, Files.readString(file));
+      SwingUtilities.invokeAndWait(() -> fieldHistoryKey(form, "floor", "-60", "edit.redo"));
       assertEquals(next, Files.readString(file));
       SwingUtilities.invokeAndWait(
           () -> assertEquals("-61", named(form, "field-floor", JTextField.class).getText()));
+      assertEquals(1, channel.prints.get());
     } finally {
       SwingUtilities.invokeAndWait(form::dispose);
     }
+  }
+
+  private static void fieldHistoryKey(
+      ElementInspector form, String member, String spelling, String action) {
+    var field = named(form, "field-" + member, JTextField.class);
+    assertEquals(spelling, field.getText());
+    key(field, action);
+  }
+
+  private static void roundTripFloorDraft(ElementInspector form) {
+    var floor = named(form, "field-floor", JTextField.class);
+    assertEquals("-60", floor.getText());
+    floor.setCaretPosition(floor.getText().length());
+    floor.replaceSelection("0");
+    key(floor, "edit.undo");
+    assertEquals("-60", floor.getText());
+    key(floor, "edit.redo");
+    assertEquals("-600", floor.getText());
+    key(floor, "edit.undo");
+    assertEquals("-60", floor.getText());
   }
 
   private static void key(JTextField field, String id) {
