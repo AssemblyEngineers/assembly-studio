@@ -1,0 +1,84 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.Objects;
+import org.assemblyengine.studio.shapes.DesignAddress;
+import org.assemblyengine.studio.shapes.ElementShapes;
+import org.assemblyengine.studio.shapes.ElementShapes.SelectionOrigin;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+
+/// Coordinates explicit shape navigation and Review reveals on the event thread. A reveal follows
+/// the selected element through member reloads until navigation supersedes it.
+final class ShapeNavigation {
+  private final ElementSelection selection;
+  private final ElementShapes shapes;
+  private DesignAddress reviewAddress;
+  private ShapeId observedAddress;
+
+  ShapeNavigation(ElementSelection selection, ElementShapes shapes) {
+    this.selection = selection;
+    this.shapes = shapes;
+  }
+
+  void bind(CommandBindings commands) {
+    commands.bind("scene.next-shape", () -> cycle(1), this::cycleUnavailable);
+    commands.bind("scene.previous-shape", () -> cycle(-1), this::cycleUnavailable);
+  }
+
+  private String cycleUnavailable() {
+    return shapes.shapes().size() > 1 ? null : "Select an element with more than one shape.";
+  }
+
+  private void cycle(int step) {
+    supersedeReveal();
+    shapes.cycle(step, this);
+  }
+
+  void revealFromReview(DesignAddress address) {
+    reviewAddress = address;
+    if (!address.element().equals(selection.current())) selection.select(address.element());
+    restoreReviewAddress();
+  }
+
+  DesignAddress reviewAddress() {
+    return reviewAddress;
+  }
+
+  void supersedeReveal() {
+    reviewAddress = null;
+  }
+
+  void elementSelected(String element) {
+    if (reviewAddress != null && !reviewAddress.element().equals(element)) supersedeReveal();
+  }
+
+  void restoreRememberedAddress(ShapeId address) {
+    if (!restoreReviewAddress() && (address == null || shapes.contains(address))) {
+      shapes.select(address, this);
+    }
+  }
+
+  void shapesChanged(ElementShapes model, Object source) {
+    var previous = observedAddress;
+    observedAddress = model.current().orElse(null);
+    if (source == model) {
+      // The Inspector can temporarily lack the address and rebuild it when members arrive.
+      restoreReviewAddress();
+      return;
+    }
+    // The Inspector also selects addressed messages and newly loaded rows as members arrive.
+    if (source == this || source instanceof ElementInspector) return;
+    // Hover leaves the address alone. A canvas pick can explicitly select the same shape.
+    if (source == SelectionOrigin.CANVAS || !Objects.equals(previous, observedAddress)) {
+      supersedeReveal();
+    }
+  }
+
+  boolean restoreReviewAddress() {
+    var address = reviewAddress;
+    if (address == null
+        || !address.element().equals(selection.current())
+        || !shapes.contains(address.part())) return false;
+    shapes.select(address.part(), this);
+    return true;
+  }
+}

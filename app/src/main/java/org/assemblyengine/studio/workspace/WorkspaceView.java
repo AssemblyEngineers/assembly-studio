@@ -300,6 +300,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final LocalScene localScene;
   private final ElementSelection selection = new ElementSelection();
   private final ElementShapes shapes = new ElementShapes();
+  private final ShapeNavigation shapeNavigation = new ShapeNavigation(selection, shapes);
   private final ElementInspector inspector;
   private final HostShapeDrawing shapeDrawing;
   private final DesignMessages messages;
@@ -1018,15 +1019,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       syncDockShape();
       messages.refresh();
       syncInlineFinding();
-      applyShownAddress();
+      // A newly loaded Inspector message may have selected its own setting after the rebuild.
+      if (selected != null) shapeNavigation.restoreReviewAddress();
       if (selected != null && pendingAddressAction != null) {
         var pending = pendingAddressAction;
         // The member callback updates geometry before the Inspector has installed the rows.
         SwingUtilities.invokeLater(() -> finishAddressAction(pending, selected));
       }
     });
-    // A reload of the members rebuilds the shapes, and a decision's address returns with them.
-    shapes.listen((model, source) -> applyShownAddress());
+    shapes.listen(shapeNavigation::shapesChanged);
   }
 
   private void connectSolverJobReporting() {
@@ -1320,7 +1321,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     siteSelectionToRestore = null;
     var part =
         saved.member() == null ? null : new ShapeId(saved.member(), saved.row(), saved.field());
-    if (part == null || shapes.contains(part)) shapes.select(part, this);
+    shapeNavigation.restoreRememberedAddress(part);
   }
 
   private SiteState.Selection rememberedSelection() {
@@ -1520,6 +1521,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void showSelectedElement(String name) {
+    shapeNavigation.elementSelected(name);
     if (siteSelectionToRestore != null
         && (!siteSelectionToRestore.element().equals(name)
             || !Path.of(siteSelectionToRestore.file()).equals(selection.file())))
@@ -2193,7 +2195,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
     @Override
     public void showAddress(DesignAddress address) {
-      if (!disposed) showReviewAddress(address);
+      if (!disposed) shapeNavigation.revealFromReview(address);
     }
   }
 
@@ -2227,9 +2229,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return shapes;
   }
 
-  /// The address Review last asked to show, for tests.
+  /// The active address reveal from Review, for tests.
   DesignAddress shownAddressForTest() {
-    return shownAddress;
+    return shapeNavigation.reviewAddress();
   }
 
   /// The drawing tools, for tests.
@@ -4063,11 +4065,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         () ->
             previewCommands.move(
                 () -> marks.showFinding(findings.selectedFinding(), status::message)));
-    commands.delegate(
-        id -> shapes.cycle(id.equals("scene.next-shape") ? 1 : -1, this),
-        id -> shapes.shapes().size() > 1 ? null : "Select an element with more than one shape.",
-        "scene.next-shape",
-        "scene.previous-shape");
+    shapeNavigation.bind(commands);
   }
 
   private boolean planSelectedForPreview() {
@@ -6022,33 +6020,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (extensions != null && extensions.memberWritten(edit)) refreshExtensionAvailability();
   }
 
-  // An address a Review row or a decision asked to show. It is applied when the Inspector has the
-  // element's members, and again as they reload for a moment after, because the reload that a
-  // decision causes rebuilds the shapes and forgets which one was current.
-  private DesignAddress shownAddress;
-  private long shownAddressUntil;
-
-  private void showReviewAddress(DesignAddress address) {
-    shownAddress = address;
-    shownAddressUntil = System.nanoTime() + 3_000_000_000L;
-    if (!address.element().equals(selection.current())) selection.select(address.element());
-    applyShownAddress();
-  }
-
-  private void applyShownAddress() {
-    var request = shownAddress;
-    if (request == null) return;
-    if (System.nanoTime() > shownAddressUntil) {
-      shownAddress = null;
-      return;
-    }
-    var part = request.part();
-    if (part == null || !request.element().equals(selection.current())) return;
-    if (shapes.contains(part) && !part.equals(shapes.current().orElse(null)))
-      shapes.select(part, this);
-  }
-
   void runAt(DesignAddress address, String id) {
+    shapeNavigation.supersedeReveal();
     var request = new AddressAction(address, id);
     pendingAddressAction = null;
     if (!address.element().equals(selection.current())) selection.select(address.element());

@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.shapes.AddressFixtures.areas;
+import static org.assemblyengine.studio.shapes.AddressFixtures.height;
 import static org.assemblyengine.studio.shapes.AddressFixtures.reply;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -580,27 +581,77 @@ class AgentChangesReviewTest {
   @Test
   void selectingAChangeSelectsItsElementAndAddress() throws Exception {
     agentMovesTheArea();
-    var row =
-        ui(() -> {
-          var list = view.proposals().pane().addresses();
-          return list.row(list.changes().getFirst());
-        });
-
-    SwingUtilities.invokeAndWait(() ->
-        row.dispatchEvent(
-            new MouseEvent(
-                row,
-                MouseEvent.MOUSE_PRESSED,
-                System.currentTimeMillis(),
-                0,
-                3,
-                3,
-                1,
-                false,
-                MouseEvent.BUTTON1)));
+    SwingUtilities.invokeAndWait(this::selectFirstReviewAddress);
 
     assertEquals("gate", ui(view::selectedElementForTest));
     assertEquals(new DesignAddress("gate", AREA), ui(view::shownAddressForTest));
+  }
+
+  @Test
+  void nextShapeSupersedesAReviewAddressBeforeMembersReload() throws Exception {
+    var next = new ShapeId("areas", 1, "box");
+    var original = new ShapeId("areas", 2, "box");
+    SwingUtilities.invokeAndWait(() -> {
+      view.selectElementForTest("gate");
+      var shapes = view.shapesForTest();
+      shapes.rebuild(threeAreaMembers());
+      shapes.select(original, this);
+    });
+    agentMovesTheArea();
+    SwingUtilities.invokeAndWait(() -> {
+      var shapes = view.shapesForTest();
+      shapes.rebuild(threeAreaMembers());
+
+      selectFirstReviewAddress();
+      assertEquals(AREA, view.elementInspector().currentAddress());
+
+      // Both navigation actions run in one event turn, before a member reply can be installed.
+      assertNull(view.unavailableReason("scene.next-shape"));
+      view.run("scene.next-shape");
+      assertEquals(next, view.elementInspector().currentAddress());
+
+      shapes.rebuild(threeAreaMembers());
+      assertEquals(next, view.elementInspector().currentAddress());
+    });
+
+    run("proposal.accept");
+    until(() -> !view.proposals().isOpen() && !view.proposals().busy());
+    SwingUtilities.invokeAndWait(() -> {
+      view.shapesForTest().rebuild(threeAreaMembers());
+      assertEquals(original, view.elementInspector().currentAddress());
+    });
+  }
+
+  private WorkspaceClient.Members threeAreaMembers() {
+    return reply("gate", areas(area.get(), span(120, 130), span(140, 150)));
+  }
+
+  @Test
+  void reviewAddressWaitsForTheMembersThatContainIt() throws Exception {
+    agentMovesTheArea();
+    SwingUtilities.invokeAndWait(() -> {
+      view.selectElementForTest("gate");
+      var shapes = view.shapesForTest();
+      shapes.clear();
+      selectFirstReviewAddress();
+
+      var setting = new ShapeId("height", -1, null);
+      shapes.rebuild(reply("gate", areas(), height(64)));
+      shapes.hover(setting, this);
+      assertNull(view.elementInspector().currentAddress());
+      assertTrue(view.elementInspector().selectMessageAddress(setting));
+
+      // The message's setting still exists, so the model alone would leave it selected.
+      shapes.rebuild(reply("gate", areas(area.get()), height(64)));
+      assertEquals(AREA, view.elementInspector().currentAddress());
+    });
+  }
+
+  private void selectFirstReviewAddress() {
+    var list = view.proposals().pane().addresses();
+    var row = list.row(list.changes().getFirst());
+    row.dispatchEvent(
+        new MouseEvent(row, MouseEvent.MOUSE_PRESSED, 0, 0, 3, 3, 1, false, MouseEvent.BUTTON1));
   }
 
   // Plant: Keep saving only the address changes that had arrived, with nowhere for a later answer
