@@ -156,6 +156,11 @@ final class SnapshotAge {
   /// @param used what the site uses now
   static String confirmation(
       SiteArtifacts.Plan plan, SiteState.Planned confirmed, CommandFlow.Inputs used) {
+    return confirmation(PlanProvenance.fromCatalog(plan), confirmed, used);
+  }
+
+  static String confirmation(
+      PlanProvenance plan, SiteState.Planned confirmed, CommandFlow.Inputs used) {
     return confirmation(plan, confirmed, used, "the site uses now");
   }
 
@@ -164,16 +169,20 @@ final class SnapshotAge {
   /// be written. The review says what was so when it was made, which stays true.
   static String reviewConfirmation(
       SiteArtifacts.Plan plan, SiteState.Planned confirmed, CommandFlow.Inputs used) {
-    return confirmation(plan, confirmed, used, "the site used when this review was made");
+    return confirmation(
+        PlanProvenance.fromCatalog(plan),
+        confirmed,
+        used,
+        "the site used when this review was made");
   }
 
   private static String confirmation(
-      SiteArtifacts.Plan plan, SiteState.Planned confirmed, CommandFlow.Inputs used, String when) {
-    var counted = CommandFlowFacts.confirmation(plan, confirmed);
+      PlanProvenance plan, SiteState.Planned confirmed, CommandFlow.Inputs used, String when) {
+    var counted = plan.confirmation(confirmed);
     if (counted == null
         || counted.snapshot() == null
         || !counted.snapshot().equals(used.snapshot())
-        || counted.snapshot().equals(plan.snapshot())) return "";
+        || counted.snapshot().equals(plan.recorded().snapshot())) return "";
     return "Confirmed "
         + Dates.format(Instant.ofEpochMilli(counted.createdAt()))
         + ": Create plan gave this same plan for the world snapshot "

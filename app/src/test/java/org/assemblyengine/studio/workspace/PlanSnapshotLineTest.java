@@ -205,21 +205,20 @@ class PlanSnapshotLineTest {
     var unknown = CommandFlow.Inputs.UNKNOWN;
     assertEquals(
         "The design, world snapshot and block list have not changed since the last plan.",
-        WorkspaceView.planCurrentReason(planned, planned, true));
+        PlanFreshness.currentReason(planned, planned, true));
     for (var used : List.of(unknown, new CommandFlow.Inputs(MADE_FROM, null))) {
-      String open = WorkspaceView.planCurrentReason(planned, used, true);
+      String open = PlanFreshness.currentReason(planned, used, true);
       assertTrue(open.startsWith("The design has not changed since the last plan. Studio does"));
       assertTrue(
           open.endsWith("Use Change world snapshot… and Change block list… to choose them."), open);
       assertTrue(
-          WorkspaceView.planCurrentReason(planned, used, false)
+          PlanFreshness.currentReason(planned, used, false)
               .endsWith("Trust this site so the engine can say."));
     }
     // A plan that does not record what it was made from cannot be shown to be current, so with
     // the site's side known Create plan is allowed: a new plan records them.
-    assertNull(WorkspaceView.planCurrentReason(unknown, planned, true));
-    assertNull(
-        WorkspaceView.planCurrentReason(new CommandFlow.Inputs(MADE_FROM, null), planned, true));
+    assertNull(PlanFreshness.currentReason(unknown, planned, true));
+    assertNull(PlanFreshness.currentReason(new CommandFlow.Inputs(MADE_FROM, null), planned, true));
     assertFalse(CommandFlow.current(facts, false, new CommandFlow.Inputs(FETCHED_LATER, null)));
   }
 
@@ -396,7 +395,7 @@ class PlanSnapshotLineTest {
       SwingUtilities.invokeAndWait(() -> view.run("go.newest-plan"));
       awaitLine(view, recorded + " " + confirmed);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(WorkspaceView.PLAN_IS_CURRENT, view.unavailableReason("plan.again"));
+        assertEquals(PlanFreshness.PLAN_IS_CURRENT, view.unavailableReason("plan.again"));
         assertEquals(List.of("plan.render", "server.apply"), view.toolbarCommands());
         assertFalse(find(view, "selectedPlanAgain").getParent().isVisible());
         assertEquals(
@@ -459,7 +458,7 @@ class PlanSnapshotLineTest {
       awaitLine(view[0], plain);
       // The design is as it was when the plan was made, and so is everything else.
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(WorkspaceView.PLAN_IS_CURRENT, view[0].unavailableReason("plan.again"));
+        assertEquals(PlanFreshness.PLAN_IS_CURRENT, view[0].unavailableReason("plan.again"));
         assertEquals(List.of("plan.render", "server.apply"), view[0].toolbarCommands());
         view[0].view3dPane().renders().showPlan(PLAN);
       });
@@ -498,33 +497,33 @@ class PlanSnapshotLineTest {
       SwingUtilities.invokeAndWait(
           () -> assertEquals(List.of("plan.again"), view[0].toolbarCommands()));
 
-      list.set(LIST);
+      // Losing the block list clears the comparison without claiming it matches the old input.
+      list.set(null);
       listeners.forEach(Runnable::run);
       awaitLine(view[0], plain);
       awaitNote(view[0], "Plan p-49bcd844");
-      SwingUtilities.invokeAndWait(() ->
-          assertEquals(WorkspaceView.PLAN_IS_CURRENT, view[0].unavailableReason("plan.again")));
+      awaitWarning(view[0], null);
+      awaitAgain(view[0], false);
+      SwingUtilities.invokeAndWait(() -> assertSiteInputsUnknown(view[0]));
 
-      // The engine names no block list, so Studio cannot say that nothing changed.
-      list.set(null);
-      listeners.forEach(Runnable::run);
-      long deadline = System.nanoTime() + 20_000_000_000L;
-      var reason = new String[1];
-      while (System.nanoTime() < deadline) {
-        SwingUtilities.invokeAndWait(() -> reason[0] = view[0].unavailableReason("plan.again"));
-        if (WorkspaceView.SITE_INPUTS_UNKNOWN.equals(reason[0])) break;
-        Thread.sleep(25);
-      }
-      assertEquals(WorkspaceView.SITE_INPUTS_UNKNOWN, reason[0]);
       list.set(LIST);
       listeners.forEach(Runnable::run);
       SwingUtilities.invokeAndWait(() -> {
+        assertEquals(PlanFreshness.PLAN_IS_CURRENT, view[0].unavailableReason("plan.again"));
         assertEquals(List.of("plan.render", "server.apply"), view[0].toolbarCommands());
-        assertFalse(find(view[0].view3dPane().renders(), "renderPlanWarning").isVisible());
       });
     } finally {
       SwingUtilities.invokeAndWait(view[0]::dispose);
     }
+  }
+
+  private static void assertSiteInputsUnknown(WorkspaceView view) {
+    assertEquals(PlanFreshness.SITE_INPUTS_UNKNOWN, view.unavailableReason(CommandFlow.PLAN));
+    assertEquals("", view.planOutOfDateSentence(PLAN));
+    assertFalse(view.primaryCommand(CommandFlow.PLAN));
+    assertTrue(((JButton) find(view.planPane(), "applyPlan")).isEnabled());
+    view.run(CommandFlow.PLAN);
+    assertEquals(PlanFreshness.SITE_INPUTS_UNKNOWN, view.statusBar().message());
   }
 
   /// Each case modifies an independent copy of the plan and its stored inputs.
@@ -564,14 +563,14 @@ class PlanSnapshotLineTest {
 
   /// A stopped engine leaves the selected snapshot in place and Create plan waiting.
   private static void assertOlderSnapshotWaitsForEngine(WorkspaceView view) {
-    assertEquals(WorkspaceView.PLAN_NEEDS_ENGINE, view.unavailableReason("plan.again"));
+    assertEquals(PlanSource.PLAN_NEEDS_ENGINE, view.unavailableReason("plan.again"));
     assertEquals(List.of(), view.toolbarCommands());
-    assertEquals(WorkspaceView.PLAN_NEEDS_ENGINE, view.toolbarWaitReason("plan.again"));
+    assertEquals(PlanSource.PLAN_NEEDS_ENGINE, view.toolbarWaitReason("plan.again"));
     assertOlderSnapshotRow(view);
     var line = ((JTextComponent) find(view, "selectedPlanSnapshotLine")).getText();
     assertTrue(line.contains("The site now uses a newer world snapshot"));
     assertTrue(
-        line.endsWith(PLAN_AGAIN + " " + WorkspaceView.PLAN_NEEDS_ENGINE),
+        line.endsWith(PLAN_AGAIN + " " + PlanSource.PLAN_NEEDS_ENGINE),
         "the summary explains why the plan cannot be made now");
     // This site has no engine to start, so no button offers to.
     assertTrue(view.unavailableReason("language.restart") != null);
@@ -708,7 +707,7 @@ class PlanSnapshotLineTest {
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       SwingUtilities.invokeAndWait(() -> {
-        assertEquals(WorkspaceView.PLAN_IS_CURRENT, view.unavailableReason("plan.again"));
+        assertEquals(PlanFreshness.PLAN_IS_CURRENT, view.unavailableReason("plan.again"));
         var rows = (javax.swing.JList<?>) find(view, "planRecords");
         assertEquals(2, rows.getModel().getSize());
         rows.setSelectedIndex(1);

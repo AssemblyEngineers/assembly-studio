@@ -891,7 +891,7 @@ class PlanPaneTest {
                   new CommandFlow.Inputs("b".repeat(64), null),
                   new StoredInputs.Stored("b".repeat(64), "manifest", used))
               + " "
-              + WorkspaceView.PLAN_NEEDS_ENGINE;
+              + PlanSource.PLAN_NEEDS_ENGINE;
       var ran = new java.util.ArrayList<String>();
       edt(() -> {
         pane.attachActions(
@@ -907,7 +907,7 @@ class PlanPaneTest {
               public void status(String status) {}
 
               public String unavailableReason(String id) {
-                return id.equals("plan.again") ? WorkspaceView.PLAN_NEEDS_ENGINE : null;
+                return id.equals("plan.again") ? PlanSource.PLAN_NEEDS_ENGINE : null;
               }
             });
         pane.snapshot(text, "language.restart");

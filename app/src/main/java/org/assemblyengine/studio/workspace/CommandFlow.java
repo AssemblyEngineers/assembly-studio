@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.time.Instant;
 import java.util.List;
+import org.assemblyengine.studio.artifacts.SiteArtifacts;
 
 /// The toolbar offers only the actions useful for the current design.
 record CommandFlow(Facts facts, Inputs used, Activity activity, Design design) {
@@ -31,6 +32,14 @@ record CommandFlow(Facts facts, Inputs used, Activity activity, Design design) {
   /// list, each by the 64 hexadecimal digits that name its file. A null says it is not known.
   record Inputs(String snapshot, String registry) {
     static final Inputs UNKNOWN = new Inputs(null, null);
+
+    static Inputs fromSelectors(String snapshot, String registry) {
+      return new Inputs(SiteArtifacts.digest(snapshot), SiteArtifacts.digest(registry));
+    }
+
+    boolean complete() {
+      return snapshot != null && registry != null;
+    }
 
     /// Whether the snapshot is known on both sides and is not the same one.
     boolean otherSnapshot(Inputs used) {

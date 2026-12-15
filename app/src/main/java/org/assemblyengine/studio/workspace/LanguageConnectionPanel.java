@@ -3,8 +3,6 @@ package org.assemblyengine.studio.workspace;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.TimeoutException;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import javax.swing.JButton;
@@ -23,8 +21,6 @@ import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
-import org.assemblyengine.studio.lsp.LiveLanguageServer;
-import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -264,13 +260,13 @@ final class LanguageConnectionPanel extends DialogScaffold {
   private void recoverSelection() {
     var failure = selectionFailure();
     if (failure == null) return;
-    var input = failedInput(failure);
-    if (input != null) {
-      focusInput("registry".equals(input) ? Input.BLOCK_LIST : Input.WORLD_SNAPSHOT);
-    } else if (contextFailure != null) {
-      retrySelection();
-    } else {
-      session.retrySavedInputs();
+    switch (SavedInputFailure.rejectedInput(failure)) {
+      case SNAPSHOT -> focusInput(Input.WORLD_SNAPSHOT);
+      case BLOCK_LIST -> focusInput(Input.BLOCK_LIST);
+      case null -> {
+        if (contextFailure != null) retrySelection();
+        else session.retrySavedInputs();
+      }
     }
   }
 
@@ -525,7 +521,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
 
   boolean canRetrySelection() {
     return contextFailure != null
-        && failedInput(contextFailure.cause()) == null
+        && SavedInputFailure.rejectedInput(contextFailure.cause()) == null
         && canApplyInputs();
   }
 
@@ -545,51 +541,21 @@ final class LanguageConnectionPanel extends DialogScaffold {
     if (canStart()) connect();
   }
 
+  // Startup and engine discovery share the same failure decoding as the connection form.
   static String describe(Throwable failure) {
-    var cause = unwrap(failure);
-    if (cause instanceof ServeRefusal refusal) return refusal.describe();
-    if (cause instanceof TimeoutException) return "The engine didn’t answer in time.";
-    if (cause instanceof LiveLanguageServer.RequestFailure request) return request.getMessage();
-    return "Studio couldn’t set the world snapshot or block list.";
+    return SavedInputFailure.describe(failure);
   }
 
   static Throwable unwrap(Throwable failure) {
-    while ((failure instanceof CompletionException
-            || failure instanceof java.io.UncheckedIOException)
-        && failure.getCause() != null) failure = failure.getCause();
-    return failure;
+    return SavedInputFailure.unwrap(failure);
   }
 
   static String failureDetails(Throwable failure) {
-    var cause = unwrap(failure);
-    if (cause instanceof ServeRefusal refusal) return refusal.details();
-    if (cause instanceof LiveLanguageServer.RequestFailure request) return request.details();
-    if (cause instanceof LiveLanguageServer.RequestTimeout timeout) return timeout.details();
-    return cause.toString();
+    return SavedInputFailure.details(failure);
   }
 
   static String failedInput(Throwable failure) {
-    return unwrap(failure) instanceof ServeRefusal refusal ? refusal.failedInput() : null;
-  }
-
-  static WorkspaceEngine.Problem savedInputProblem(Throwable failure) {
-    var input = failedInput(failure);
-    return new WorkspaceEngine.Problem(
-        input == null
-            ? "Studio couldn’t select the previous world snapshot or block list."
-            : describe(failure),
-        null,
-        failureDetails(failure),
-        switch (input) {
-          case "snapshot" -> "engine.change-snapshot";
-          case "registry" -> "engine.change-block-list";
-          case null, default -> "language.retry-saved-files";
-        },
-        switch (input) {
-          case "snapshot" -> Actions.get("engine.change-snapshot").name();
-          case "registry" -> Actions.get("engine.change-block-list").name();
-          case null, default -> "Retry";
-        });
+    return SavedInputFailure.failedInput(failure);
   }
 
   private Throwable selectionFailure() {
@@ -722,7 +688,7 @@ final class LanguageConnectionPanel extends DialogScaffold {
     showDetails(
         storedDetails,
         "savedWorldListDetails",
-        storedFailure == null ? null : failureDetails(storedFailure));
+        storedFailure == null ? null : SavedInputFailure.details(storedFailure));
   }
 
   private boolean hasInputChange() {
@@ -741,22 +707,25 @@ final class LanguageConnectionPanel extends DialogScaffold {
       recoverSelection.setVisible(false);
       showDetails(selectionDetails, "savedWorldSelectionDetails", null);
     } else {
-      var problem = savedInputProblem(failure);
+      var problem = SavedInputFailure.decode(failure);
       say(
           selectionStatus,
           contextFailure == null
-              ? problem.headline()
+              ? problem.savedHeadline()
               : contextFailure.restarted()
                   ? "The engine restarted before it could use the selected files."
-                  : describe(failure));
+                  : problem.description());
       selectionRow.setVisible(true);
       selectionStatus.setVisible(true);
       showDetails(selectionDetails, "savedWorldSelectionDetails", problem.details());
-      boolean chooseInput = failedInput(failure) != null;
-      recoverSelection.setText(problem.actionLabel());
+      boolean chooseInput = problem.input() != null;
+      recoverSelection.setText(problem.recoveryLabel());
       recoverSelection.putClientProperty(
           "studio.actionId",
-          chooseInput || contextFailure == null ? problem.actionId() : "language.retry-selection");
+          problem.recoveryAction(
+              contextFailure == null
+                  ? SavedInputFailure.RETRY_SAVED
+                  : SavedInputFailure.RETRY_SELECTION));
       recoverSelection.setVisible(true);
       recoverSelection.setEnabled(
           chooseInput

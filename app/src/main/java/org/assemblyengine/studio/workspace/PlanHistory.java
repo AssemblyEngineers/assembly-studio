@@ -1,11 +1,49 @@
 package org.assemblyengine.studio.workspace;
 
+import java.util.HashMap;
+import java.util.Map;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 
 /// Receipt evidence is specific to the world a plan targets. A server choice affects both the
 /// history shown for a plan and which recovery command can be offered.
 final class PlanHistory {
   private PlanHistory() {}
+
+  /// A failed tick read settles only the selector it tried. A different selection has pending
+  /// evidence until its read finishes, so the Inspector can wait before calling it unknown.
+  record SnapshotTicks(Map<String, SiteArtifacts.SnapshotFacts> ticks, String checked) {
+    static final SnapshotTicks EMPTY = new SnapshotTicks(Map.of(), null);
+
+    SnapshotTicks {
+      ticks = Map.copyOf(ticks);
+    }
+
+    boolean checked(String selector) {
+      return selector.equals(checked) || ticks.containsKey(selector);
+    }
+
+    SnapshotTicks withRead(String selector, SiteArtifacts.SnapshotFacts facts) {
+      if (facts == null) return new SnapshotTicks(ticks, selector);
+      var read = new HashMap<>(ticks);
+      read.put(selector, facts);
+      return new SnapshotTicks(read, checked);
+    }
+
+    World planWorld(
+        SiteArtifacts.Snapshot catalog,
+        CommandFlow.Inputs made,
+        CommandFlow.Inputs used,
+        String server) {
+      var selector = made.snapshot();
+      return World.of(catalog, made, used, selector == null ? null : ticks.get(selector), server);
+    }
+
+    /// Null while the current snapshot is still being read.
+    World siteWorld(SiteArtifacts.Snapshot catalog, CommandFlow.Inputs used, String server) {
+      if (used.snapshot() == null) return World.NO_SNAPSHOT;
+      return checked(used.snapshot()) ? planWorld(catalog, used, used, server) : null;
+    }
+  }
 
   /// A receipt's kind in the name its command has in Studio. A kind Studio has no name for is shown
   /// as the engine wrote it.

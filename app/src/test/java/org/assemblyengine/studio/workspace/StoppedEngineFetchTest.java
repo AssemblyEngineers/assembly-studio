@@ -173,7 +173,7 @@ class StoppedEngineFetchTest {
       fetch();
 
       await(() -> summaryButton(view).getParent().isVisible());
-      assertTrue(summary(view).endsWith(" " + WorkspaceView.PLAN_NEEDS_ENGINE), summary(view));
+      assertTrue(summary(view).endsWith(" " + PlanSource.PLAN_NEEDS_ENGINE), summary(view));
       assertEquals("Restart engine", onEventThread(() -> summaryButton(view).getText()));
       assertTrue(onEventThread(() -> summaryButton(view).isEnabled()));
       assertEquals(
@@ -272,8 +272,8 @@ class StoppedEngineFetchTest {
       await(() -> session.savedInputFailure().isPresent());
       assertFalse(onEventThread(() -> view.usesSnapshot(gone)));
       assertEquals(
-          WorkspaceView.SITE_INPUTS_UNKNOWN,
-          WorkspaceView.planCurrentReason(
+          PlanFreshness.SITE_INPUTS_UNKNOWN,
+          PlanFreshness.currentReason(
               new CommandFlow.Inputs(gone, FETCHED_LIST),
               onEventThread(view::usedInputsForTest),
               true),

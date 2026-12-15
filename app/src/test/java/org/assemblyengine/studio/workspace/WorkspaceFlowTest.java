@@ -304,8 +304,8 @@ class WorkspaceFlowTest {
       SwingUtilities.invokeAndWait(() -> {
         var step = button(view, "workspacePlanAgain");
         assertTrue(step.isVisible());
-        assertEquals(WorkspaceView.FIX_DESIGN_ERRORS, step.getToolTipText());
-        assertEquals(WorkspaceView.FIX_DESIGN_ERRORS, view.unavailableReason("plan.again"));
+        assertEquals(PlanSource.FIX_DESIGN_ERRORS, step.getToolTipText());
+        assertEquals(PlanSource.FIX_DESIGN_ERRORS, view.unavailableReason("plan.again"));
         assertEquals(1, visibleSteps(view), "nothing else takes its place");
       });
       diagnostics.set(java.util.List.of());
@@ -326,17 +326,19 @@ class WorkspaceFlowTest {
       try {
         WorkspaceTestSupport.awaitLoaded(view);
         await(() ->
-            WorkspaceView.CHECK_BEFORE_PLAN.equals(view.unavailableReason("plan.again"))
+            PlanSource.CHECK_BEFORE_PLAN.equals(view.unavailableReason("plan.again"))
                 && !button(view, "workspacePlanAgain").isEnabled());
+        SwingUtilities.invokeAndWait(() -> assertPlanningWaits(view, PlanSource.CHECK_BEFORE_PLAN));
 
         // The engine stops before its check comes back, and starts again.
         long stopped = server.connectionGeneration();
         server.request("test/stop", java.util.Map.of());
         await(() ->
             server.connectionGeneration() != stopped
-                && server.state() == LanguageServer.State.READY);
-        SwingUtilities.invokeAndWait(() ->
-            assertEquals(WorkspaceView.CHECK_BEFORE_PLAN, view.unavailableReason("plan.again")));
+                && server.state() == LanguageServer.State.READY
+                && PlanSource.CHECK_BEFORE_PLAN.equals(
+                    button(view, "workspacePlanAgain").getToolTipText()));
+        SwingUtilities.invokeAndWait(() -> assertPlanningWaits(view, PlanSource.CHECK_BEFORE_PLAN));
 
         // Its first check finds the file clean, and says nothing of it.
         server
@@ -348,6 +350,17 @@ class WorkspaceFlowTest {
         SwingUtilities.invokeAndWait(view::dispose);
       }
     }
+  }
+
+  private static void assertPlanningWaits(WorkspaceView view, String reason) {
+    assertEquals(reason, view.unavailableReason(CommandFlow.PLAN));
+    assertEquals(reason, view.toolbarWaitReason(CommandFlow.PLAN));
+    var step = button(view, "workspacePlanAgain");
+    assertTrue(step.isVisible());
+    assertFalse(step.isEnabled());
+    assertEquals(reason, step.getToolTipText());
+    view.run(CommandFlow.PLAN);
+    assertEquals(reason, view.statusBar().message());
   }
 
   /// A stopped check leaves Create plan waiting for the action that starts another check.
@@ -367,13 +380,13 @@ class WorkspaceFlowTest {
         server.changeDocument(Path.of("site.ae"), "site = {\n}\n\n");
         await(() ->
             server.checkingDesign()
-                && WorkspaceView.CHECK_BEFORE_PLAN.equals(view.unavailableReason("plan.again")));
+                && PlanSource.CHECK_BEFORE_PLAN.equals(view.unavailableReason("plan.again")));
 
         // The compile process exits: no check runs, and waiting would not start one.
         server.request("test/compile-stopped", java.util.Map.of()).get(3, TimeUnit.SECONDS);
         await(() ->
-            WorkspaceView.CHECK_STOPPED_RETRY.equals(view.unavailableReason("plan.again"))
-                && WorkspaceView.CHECK_STOPPED_RETRY.equals(
+            PlanSource.CHECK_STOPPED_RETRY.equals(view.unavailableReason("plan.again"))
+                && PlanSource.CHECK_STOPPED_RETRY.equals(
                     button(view, "workspacePlanAgain").getToolTipText()));
         assertTrue(server.holdingBackErrors(), "the typed-over error is still held");
       } finally {
@@ -500,8 +513,8 @@ class WorkspaceFlowTest {
         await(() -> !button(view, "workspacePlanAgain").isEnabled());
         int last = server.fileVersions().get("site.ae");
         server.closeDocument(Path.of("site.ae"));
-        SwingUtilities.invokeAndWait(() ->
-            assertEquals(WorkspaceView.CHECK_BEFORE_PLAN, view.unavailableReason("plan.again")));
+        SwingUtilities.invokeAndWait(
+            () -> assertEquals(PlanSource.CHECK_BEFORE_PLAN, view.unavailableReason("plan.again")));
 
         // The check of the last text comes back clean after the close.
         server

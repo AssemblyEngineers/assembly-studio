@@ -427,12 +427,9 @@ public final class PlanPane extends StudioPanel {
     };
   }
 
-  boolean drawsNothing(String id) {
-    return evidence(id).drawsNothing();
-  }
-
-  String contentReason(String id) {
-    return decision(id).reason();
+  PlanUse use(String id, boolean reading) {
+    var content = contents.get(id);
+    return new PlanUse(id, content == null ? null : content.evidence(), reading);
   }
 
   private PlanEvidence.Decision decision(String id) {
@@ -459,8 +456,7 @@ public final class PlanPane extends StudioPanel {
   /// Whether the pane has read the plan's files and they could be read. A failed read is not kept
   /// as the plan's content: it may have been of a plan still being written.
   boolean readWhole(String id) {
-    var content = contents.get(id);
-    return content != null && content.evidence().readProblem() == null;
+    return use(id, false).readWhole();
   }
 
   void snapshot(String text) {

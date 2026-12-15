@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -20,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.JButton;
+import javax.swing.JComboBox;
 import javax.swing.JRootPane;
 import javax.swing.JTextArea;
 import javax.swing.JTextField;
@@ -309,6 +312,48 @@ class LanguageConnectionPanelTest {
       }
     }
     return null;
+  }
+
+  @Test
+  void aRefusedBlockListOffersItsChooserAndKeepsTheEngineDetails() throws Exception {
+    var store = Files.createDirectories(site.resolve(".ae/registry"));
+    Files.writeString(store.resolve("e".repeat(64) + ".json"), "{}");
+    var engine = StandInServe.install(site.resolve("engine"), site, site.resolve("received.jsonl"));
+    try (var session = new LanguageServerSession()) {
+      var panel =
+          onEdt(() -> {
+            StudioTheme.install(Theme.DARK);
+            var form =
+                new LanguageConnectionPanel(
+                    site, session, WorkspaceEngine.fixed(engine), assets(), trust());
+            button(form, "Start engine").doClick(0);
+            return form;
+          });
+      try {
+        JComboBox<?> blockList = onEdt(() -> findNamed(panel, JComboBox.class, "Block list"));
+        awaitState(() -> blockList.isEnabled() && blockList.getItemCount() == 3, "the block list");
+        SwingUtilities.invokeAndWait(() -> {
+          blockList.setSelectedIndex(2);
+          button(panel, "Use selected files").doClick(0);
+        });
+        awaitState(
+            () -> actionButton(panel, "engine.change-block-list") != null,
+            "the block list recovery");
+        SwingUtilities.invokeAndWait(() -> {
+          var recovery = actionButton(panel, "engine.change-block-list");
+          assertTrue(recovery.isVisible() && recovery.isEnabled());
+          assertFalse(panel.canRetrySelection());
+          assertNotNull(
+              findNamed(
+                  panel, JTextArea.class, "The engine couldn’t use the selected block list."));
+          var details = findNamed(panel, JTextArea.class, "Problem details");
+          assertTrue(details.getText().contains("Context rejected (code -32803)"));
+          assertTrue(details.getText().contains("\"input\":\"registry\""));
+        });
+      } finally {
+        SwingUtilities.invokeAndWait(panel::close);
+      }
+    }
   }
 
   @Test

@@ -80,4 +80,22 @@ class PlanEvidenceTest {
         Recovery.CREATE_PLAN,
         PlanEvidence.inspect(missing, false, false).apply(null, CURRENT, false).recovery());
   }
+
+  @Test
+  void aPendingReadDelaysOnlyPresentationAndACompleteReadSupersedesTheCatalog() {
+    var catalog =
+        new SiteArtifacts.Snapshot(
+            List.of(new SiteArtifacts.Plan(PLAN, Instant.EPOCH, false, false)), List.of());
+    var pending = new PlanUse(PLAN, null, true);
+    assertTrue(pending.waitingForRead());
+    assertFalse(pending.omitRender());
+    assertEquals(PlanUse.PLAN_NEEDS_ATTENTION, pending.applyPreflight(null, catalog));
+    assertEquals("Engine unavailable", pending.applyPreflight("Engine unavailable", catalog));
+
+    var inspected = PlanEvidence.inspect(noCells(false, true), false, false);
+    var rereading = new PlanUse(PLAN, inspected, true);
+    assertFalse(rereading.waitingForRead());
+    assertNull(rereading.applyPreflight(null, catalog));
+    assertEquals("Applied", rereading.applyPreflight("Applied", catalog));
+  }
 }

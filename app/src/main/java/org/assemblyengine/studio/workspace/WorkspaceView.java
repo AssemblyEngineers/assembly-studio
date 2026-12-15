@@ -134,8 +134,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   boolean hasPlanInputs() {
-    var inputs = usedInputs();
-    return inputs.snapshot() != null && inputs.registry() != null && lsp.designCurrent();
+    return usedInputs().complete() && lsp.designCurrent();
   }
 
   String newestPlanId() {
@@ -244,7 +243,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private SiteArtifacts.Snapshot siteArtifacts = new SiteArtifacts.Snapshot(List.of(), List.of());
   private final Set<String> verifiedExtensionReceipts = ConcurrentHashMap.newKeySet();
   private Map<String, ArtifactDate> artifactDates = Map.of();
-  private Map<String, SiteArtifacts.SnapshotFacts> snapshotTicks = Map.of();
+  private PlanHistory.SnapshotTicks snapshotTicks = PlanHistory.SnapshotTicks.EMPTY;
   private Runnable unsubscribeMutations = () -> {};
   private Runnable unsubscribeOperations = () -> {};
   private final Runnable localHistoryChanged = this::commandsChanged;
@@ -264,10 +263,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private PlanResult planResult;
 
-  /// What the manifest of the plan in the Plan pane records it was made from.
-  private record PlanSnapshot(String plan, Instant modified, String snapshot, String registry) {}
-
-  private PlanSnapshot planSnapshot;
+  private PlanProvenance displayedPlanProvenance;
 
   private final View3dPane view3d;
   private final HandleLayer handles;
@@ -2139,7 +2135,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (site.isDemo() || engines.current().isEmpty()) return List.of();
     var next = nextCommands();
     // The other steps work on saved files. Only a plan waits for the engine's check of the design.
-    return designCheckMissing() == null
+    return PlanSource.check(lsp) == PlanSource.Check.AVAILABLE
         ? next
         : next.stream().filter(id -> !id.equals(CommandFlow.PLAN)).toList();
   }
@@ -2148,7 +2144,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (!nextCommands().contains(id)) return null;
     var newest = commandFacts.newestPlan();
     // Until its files are read, Apply cannot tell whether a plan changes any cells.
-    return readingPlan(newest) ? READING_PLAN : planPane.contentReason(newest);
+    return planUse(newest).waitingForRead()
+        ? PlanUse.READING_PLAN
+        : planPane.applyReason(newest, null);
   }
 
   @Override
@@ -2156,104 +2154,36 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (site.isDemo() || engines.current().isEmpty()) return null;
     if (id.equals(CommandFlow.APPLY)) return applyWaitReason(id);
     if (!id.equals(CommandFlow.PLAN)) return null;
-    if (nextCommands().contains(id)) {
-      var missing = designCheckMissing();
-      return missing != null ? missing : lsp.holdingBackErrors() ? checkBeforePlan() : null;
-    }
-    // A design error stops a plan. The step stays in its place, disabled with the reason, where
-    // before it went away and nothing said why.
-    if (!hasDesignError()) return null;
-    var missing = designCheckMissing();
-    if (missing != null) return missing;
-    return commandFlow().planWaitsForCorrections() ? FIX_DESIGN_ERRORS : null;
+    var source = PlanSource.read(lsp);
+    return source.toolbarWait(commandFlow(source.errors()));
   }
 
-  /// Why the toolbar's Apply waits while the newest plan's files are read.
-  static final String READING_PLAN = "Studio is reading this plan.";
-
-  /// Whether a read of the plan's files is under way, and none of them has been read whole yet.
-  private boolean readingPlan(String id) {
-    return id != null
-        && artifactReads.readingPlan()
-        && id.equals(selectedPlanId)
-        && !planPane.readWhole(id);
+  private PlanUse planUse(String id) {
+    return planPane.use(id, id != null && id.equals(selectedPlanId) && artifactReads.readingPlan());
   }
 
-  /// Why a plan can't be created while the design has an error.
-  static final String FIX_DESIGN_ERRORS = "Fix design errors before creating a plan.";
-
-  /// Why Create plan waits while an error typed over has not been checked again.
-  static final String CHECK_BEFORE_PLAN = "Wait for the engine to check your last change.";
-
-  /// Why Create plan waits when the check of the last change stopped and none runs: waiting does
-  /// nothing then, so it says what starts one.
-  static final String CHECK_STOPPED_RETRY =
-      "The engine stopped before it checked your last change. Retry the check, or edit the design"
-          + " to check it again.";
-
-  static final String CHECK_STOPPED_EDIT =
-      "The engine stopped before it checked your last change. Edit the design to check it again.";
-
-  private String checkBeforePlan() {
-    // A check after restart cannot clear earlier errors until the engine has reopened
-    // all the saved inputs. Point to the missing choice before suggesting a retry.
-    var refused = lsp.selectingSavedInputs() ? null : lsp.savedInputFailure().orElse(null);
-    if (refused != null) return savedInputsBeforePlan(refused);
-    var unchosen = lsp.unchosenSavedInput().orElse(null);
-    if (unchosen != null) return unchosenBeforePlan(unchosen);
-    if (lsp.checkingDesign()) return CHECK_BEFORE_PLAN;
-    return lsp.checkStop()
-        .map(stop -> stop.retry() ? CHECK_STOPPED_RETRY : CHECK_STOPPED_EDIT)
-        .orElse(CHECK_BEFORE_PLAN);
-  }
-
-  /// Why Create plan waits while a stored file the last engine had is not chosen again, and the
-  /// command that chooses it.
-  static String unchosenBeforePlan(LanguageServer.SavedInput input) {
-    return switch (input) {
-      case SNAPSHOT ->
-          "No world snapshot is chosen. Use "
-              + Actions.get("engine.change-snapshot").name()
-              + " so the engine can check your last change.";
-      case BLOCK_LIST ->
-          "No block list is chosen. Use "
-              + Actions.get("engine.change-block-list").name()
-              + " so the engine can check your last change.";
-    };
-  }
-
-  /// Why Create plan waits when the stored files were refused after a restart: the refusal, and the
-  /// command that chooses files again, as the engine problem names it.
-  static String savedInputsBeforePlan(Throwable refused) {
-    var problem = LanguageConnectionPanel.savedInputProblem(refused);
-    return problem.headline()
-        + " Use "
-        + Actions.get(problem.actionId()).name()
-        + " so the engine can check your last change.";
-  }
-
-  private CommandFlow commandFlow() {
+  private CommandFlow commandFlow(boolean designErrors) {
     var design =
         editor.hasUnsavedDesignFiles()
             ? CommandFlow.Design.EDITED
             : noAuthoredElements() ? CommandFlow.Design.EMPTY : CommandFlow.Design.SAVED;
-    return new CommandFlow(commandFacts, usedInputs(), activity(), design);
+    return new CommandFlow(commandFacts, usedInputs(), activity(designErrors), design);
   }
 
-  private CommandFlow.Activity activity() {
+  private CommandFlow.Activity activity(boolean designErrors) {
     if (!siteFilesLoaded || editor.restoring() || editor.opening())
       return CommandFlow.Activity.OPENING;
     if (agent != null && agent.turnRunning()) return CommandFlow.Activity.AGENT_TURN;
     if (proposals != null && proposals.isOpen()) return CommandFlow.Activity.REVIEW;
     if (hasPendingSolve()) return CommandFlow.Activity.PENDING_SOLVE;
-    return hasDesignError() ? CommandFlow.Activity.DESIGN_ERRORS : CommandFlow.Activity.READY;
+    return designErrors ? CommandFlow.Activity.DESIGN_ERRORS : CommandFlow.Activity.READY;
   }
 
   private List<String> nextCommands() {
-    var next = commandFlow().next();
+    var next = commandFlow(PlanSource.hasErrors(lsp)).next();
     // A plan with nothing to write or clear has nothing for Render to draw.
     var newest = commandFacts.newestPlan();
-    if (next.contains(CommandFlow.RENDER) && !readingPlan(newest) && planPane.drawsNothing(newest))
+    if (next.contains(CommandFlow.RENDER) && planUse(newest).omitRender())
       next = next.stream().filter(id -> !id.equals(CommandFlow.RENDER)).toList();
     return next;
   }
@@ -2270,55 +2200,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return !Objects.equals(lsp.fileVersions().get(path), lsp.elementVersions().get(path))
         || lsp.diagnostics().stream()
             .anyMatch(d -> d.file().equals(path) && SolveStanding.designError(d));
-  }
-
-  static final String PLAN_IS_CURRENT =
-      "The design, world snapshot and block list have not changed since the last plan.";
-  static final String DESIGN_IS_CURRENT = "The design has not changed since the last plan.";
-  static final String SITE_INPUTS_UNKNOWN =
-      DESIGN_IS_CURRENT
-          + " Studio does not know which world snapshot and block list the site uses, so it"
-          + " cannot tell whether they changed. Use "
-          + Actions.get("engine.change-snapshot").name()
-          + " and "
-          + Actions.get("engine.change-block-list").name()
-          + " to choose them.";
-  static final String SITE_INPUTS_NEED_TRUST =
-      DESIGN_IS_CURRENT
-          + " Studio does not know which world snapshot and block list the site uses, so it"
-          + " cannot tell whether they changed. Trust this site so the engine can say.";
-
-  /// Why a plan of the saved design is not made again, or null when it may be. Studio says that
-  /// nothing changed only when it knows the plan's snapshot and block list and the site's. When it
-  /// does not know the site's, it says so and what would tell it. When the site's are known and the
-  /// plan does not record its own, nothing shows the plan to be current, so Create plan is allowed:
-  /// it writes only local files, and a new plan records what it was made from.
-  private String planCurrentReason() {
-    return planCurrentReason(
-        commandFacts.planInputs(), usedInputs(), startup == null || startup.trusted());
-  }
-
-  static String planCurrentReason(
-      CommandFlow.Inputs made, CommandFlow.Inputs used, boolean trusted) {
-    if (used.snapshot() == null || used.registry() == null)
-      return trusted ? SITE_INPUTS_UNKNOWN : SITE_INPUTS_NEED_TRUST;
-    return made.snapshot() == null || made.registry() == null ? null : PLAN_IS_CURRENT;
-  }
-
-  static final String PLAN_NEEDS_ENGINE =
-      "The engine is stopped. Restart it before creating a plan.";
-
-  /// Why Studio cannot say whether the design is ready for a plan, or null when it can. A plan is
-  /// offered once the engine reports no design error and no pending solve. A stopped or starting
-  /// engine reports neither, and what it last said may be about text that has since changed. A site
-  /// whose engine was never started is left to the plan form, which offers the engine's settings.
-  private String designCheckMissing() {
-    if (EngineReadiness.stopped(lsp)) return PLAN_NEEDS_ENGINE;
-    return lsp.state() == LanguageServer.State.RELOADING ? EngineReadiness.STARTING : null;
-  }
-
-  private boolean hasDesignError() {
-    return lsp.diagnostics().stream().anyMatch(SolveStanding::designError);
   }
 
   private boolean hasPendingSolve() {
@@ -2619,14 +2500,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// selects, with the files of a fetch made meanwhile in place of any the user did not choose.
   private StudioPreferences.SiteContext usedSelectors() {
     var accepted = lsp.context().orElse(null);
+    if (accepted == null
+        && lsp instanceof LanguageServerSession session
+        && session.savedInputFailure().isPresent()) return NO_INPUTS;
+    var chosen =
+        accepted != null
+            ? selectors(accepted)
+            : lsp.chosenContext().map(WorkspaceView::selectors).orElse(NO_INPUTS);
     // A restarted engine first takes the files the last one had, and only then the fetch that
     // waited. Until it has answered for the fetch, the fetch still stands over what it accepted,
     // or the plan of the earlier snapshot would read as current for that moment.
-    if (accepted != null)
-      return startup == null ? selectors(accepted) : startup.afterPendingFetch(selectors(accepted));
-    if (lsp instanceof LanguageServerSession session && session.savedInputFailure().isPresent())
-      return NO_INPUTS;
-    var chosen = lsp.chosenContext().map(WorkspaceView::selectors).orElse(NO_INPUTS);
     return startup == null ? chosen : startup.afterPendingFetch(chosen);
   }
 
@@ -2641,8 +2524,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   String planConfirmation(String plan) {
-    var saved = planFreshness().plan(plan);
-    return saved == null ? "" : SnapshotAge.reviewConfirmation(saved, confirmedPlan, usedInputs());
+    return planFreshness().reviewConfirmation(plan);
   }
 
   /// Why the plan `plan` is out of date, as its row, summary and render say it, or an empty text.
@@ -2665,53 +2547,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (commandForms.mutation() != null) commandForms.mutation().siteInputsMayHaveChanged();
     // What the site uses decides which plans are out of date, and the rows say so.
     planPane.records.refreshStatus();
-    var recorded = planSnapshot;
+    // Selecting another plan requests a read. The summary still belongs to the inspection on view.
+    var recorded = displayedPlanProvenance;
     if (recorded == null
         || planPane.isReceiptShowing()
-        || !recorded.plan().equals(planPane.selectedPlanId())) return;
-    var manifest =
-        new SiteArtifacts.Plan(
-            recorded.plan(),
-            recorded.modified(),
-            false,
-            false,
-            recorded.snapshot(),
-            recorded.registry());
-    var made = CommandFlowFacts.lastMadeFrom(manifest, confirmedPlan);
-    var used = usedInputs();
-    // An older plan stays out of date whatever is made now. When the newest plan is the plan of
-    // what the site uses, the summary points to it and has nothing to create.
-    String newest = commandFacts.newestPlan();
-    boolean covered =
-        made.differFrom(used)
-            && newest != null
-            && !newest.equals(recorded.plan())
-            && planCurrent(editor.hasUnsavedDesignFiles());
-    boolean changed = made.differFrom(used);
-    String blocked = covered || !changed ? null : unavailableReason("plan.again");
-    boolean stopped = PLAN_NEEDS_ENGINE.equals(blocked);
-    var outOfDate = planOutOfDate(recorded.plan());
-    planPane.snapshot(
-        PlanOutOfDate.summary(outOfDate, made.differFrom(used))
-            + SnapshotAge.planLine(
-                toolbarSnapshot(manifest.snapshot()),
-                SnapshotAge.confirmation(manifest, confirmedPlan, used),
-                made,
-                toolbarSnapshot(made.snapshot()),
-                used,
-                toolbarSnapshot(used.snapshot()),
-                covered ? CommandDefaults.shortId(newest) : null)
-            + (stopped ? " " + PLAN_NEEDS_ENGINE : ""),
-        planSnapshotAction(covered, changed, blocked));
-  }
-
-  private String planSnapshotAction(boolean covered, boolean changed, String blocked) {
-    if (covered) return "go.newest-plan";
-    if (!changed) return null;
-    if (blocked == null) return "plan.again";
-    if (PLAN_NEEDS_ENGINE.equals(blocked) && unavailableReason("language.restart") == null)
-      return "language.restart";
-    return null;
+        || !recorded.id().equals(planPane.selectedPlanId())) return;
+    var summary = planFreshness().snapshotSummary(recorded, editor.hasUnsavedDesignFiles());
+    if (CommandFlow.PLAN.equals(summary.action())) {
+      var blocked = unavailableReason(CommandFlow.PLAN);
+      if (blocked != null) summary = summary.createBlocked(blocked);
+    }
+    var action = summary.action();
+    if ("language.restart".equals(action) && unavailableReason(action) != null) action = null;
+    planPane.snapshot(summary.text(), action);
   }
 
   /// The world snapshot and block list the site uses ([#usedSelectors]), as a plan names them. A
@@ -2720,8 +2568,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// stopped. A site nobody trusted uses none that Studio knows of.
   private CommandFlow.Inputs usedInputs() {
     var used = usedSelectors();
-    return new CommandFlow.Inputs(
-        SnapshotAge.digest(used.snapshot()), SnapshotAge.digest(used.registry()));
+    return CommandFlow.Inputs.fromSelectors(used.snapshot(), used.registry());
   }
 
   AgentPanel agentPanelForTest() {
@@ -2749,29 +2596,14 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// files, what the site's list of plans says of its manifest. An unread plan whose manifest could
   /// not be read or records blocking findings was offered as one that could be applied.
   private String planApplyReason(String plan, String commandReason) {
-    var reason = planPane.applyReason(plan, commandReason);
-    if (reason != null || plan == null || planPane.readWhole(plan)) return reason;
-    for (var saved : siteArtifacts.plans())
-      if (saved.id().equals(plan) && !saved.clearOfBlockingFindings()) return PLAN_NEEDS_ATTENTION;
-    return null;
+    return planUse(plan).applyPreflight(planPane.applyReason(plan, commandReason), siteArtifacts);
   }
-
-  /// Why Apply can't open for a plan whose manifest is unread, unreadable or records blocking
-  /// findings.
-  static final String PLAN_NEEDS_ATTENTION =
-      "This plan needs attention: its manifest can't be read or records findings that prevent"
-          + " Apply.";
 
   /// Why Apply can't run at all, for any plan, or null.
   private String applyCommandReason() {
     return engines.current().isEmpty()
         ? "Choose an engine first."
         : unavailableReason("server.apply");
-  }
-
-  /// Whether the newest plan is the plan of the design, world snapshot and block list in use.
-  private boolean planCurrent(boolean dirty) {
-    return CommandFlow.current(commandFacts, dirty, usedInputs());
   }
 
   private StoredInputs.Stored toolbarSnapshot(String selector) {
@@ -2823,14 +2655,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               if (failure == null) {
                 snapshotSelectionProblem = null;
               } else {
-                boolean chooseAnother = LanguageConnectionPanel.failedInput(failure) != null;
+                var problem = SavedInputFailure.decode(failure);
+                boolean chooseAnother = problem.input() != null;
+                var chooseSnapshot =
+                    SavedInputFailure.changeAction(LanguageServer.SavedInput.SNAPSHOT);
                 snapshotSelectionProblem =
                     new WorkspaceEngine.Problem(
-                        LanguageConnectionPanel.describe(failure),
+                        problem.description(),
                         null,
-                        LanguageConnectionPanel.failureDetails(failure),
-                        chooseAnother ? "engine.change-snapshot" : "language.retry-selection",
-                        chooseAnother ? Actions.get("engine.change-snapshot").name() : "Retry");
+                        problem.details(),
+                        chooseAnother ? chooseSnapshot : SavedInputFailure.RETRY_SELECTION,
+                        chooseAnother
+                            ? Actions.get(chooseSnapshot).name()
+                            : problem.recoveryLabel());
               }
               fillStatus();
               refreshCommandAvailability();
@@ -2899,7 +2736,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     planPane.records.showRecords(
         siteArtifacts,
         artifactDates,
-        planCurrent(editor.hasUnsavedDesignFiles()) ? commandFacts.newestPlan() : null,
+        planFreshness().currentPlan(editor.hasUnsavedDesignFiles()),
         planPane.isReceiptShowing() ? selectedReceiptId : selectedPlanId);
     // An edit makes a plan out of date with no new plan or receipt for the list to show.
     planPane.records.refreshStatus();
@@ -3033,8 +2870,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     siteArtifacts = state.artifacts();
     followPlanResult(state.generation());
     artifactDates = state.dates();
-    snapshotTicks = state.ticks();
-    ticksReadFor = state.usedSnapshot();
+    snapshotTicks = new PlanHistory.SnapshotTicks(state.ticks(), state.usedSnapshot());
     followUsedSnapshot();
     // The Inspector says what the site's snapshot can, which a new receipt changes.
     if (messages != null) messages.refresh();
@@ -3105,13 +2941,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           if (afterSelection != null) afterSelection.run();
           if (disposed || !id.equals(selectedPlanId) || planPane.isReceiptShowing()) return;
           planPane.showInspectionRecord(id, PlanBrowser.formatRecord(display.record()));
-          var manifest = display.plan().manifest();
-          planSnapshot =
-              new PlanSnapshot(
-                  id,
-                  display.modified(),
-                  manifest == null ? null : SnapshotAge.digest(manifest.provenance().snapshot()),
-                  manifest == null ? null : SnapshotAge.digest(manifest.provenance().registry()));
+          displayedPlanProvenance =
+              PlanProvenance.fromInspection(id, display.modified(), display.plan());
           showPlanSnapshot();
           refreshCommandAvailability();
           stateChanged.run();
@@ -3139,36 +2970,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Whether the world still holds a plan whose cells were all in place in its world snapshot.
   private PlanHistory.World planWorld(String id) {
-    var plan = planFreshness().plan(id);
-    if (plan == null) return PlanHistory.World.UNKNOWN;
-    var made = CommandFlowFacts.lastMadeFrom(plan, confirmedPlan);
-    return PlanHistory.World.of(
-        siteArtifacts,
-        made,
-        usedInputs(),
-        made.snapshot() == null ? null : snapshotTicks.get(made.snapshot()),
-        memory == null ? null : memory.state().server());
+    return planFreshness().planWorld(id, snapshotTicks, configuredServer());
   }
 
   /// What became of the world after the site's own world snapshot was fetched, by the rule the Plan
   /// pane uses for a plan made from it, or null while its tick is still being read.
   private PlanHistory.World siteSnapshotWorld() {
     if (siteSnapshotWorldForTest != null) return siteSnapshotWorldForTest.get();
-    var used = usedInputs();
-    if (used.snapshot() == null) return PlanHistory.World.NO_SNAPSHOT;
-    if (!snapshotTicks.containsKey(used.snapshot()) && !used.snapshot().equals(ticksReadFor))
-      return null;
-    return PlanHistory.World.of(
-        siteArtifacts,
-        used,
-        used,
-        snapshotTicks.get(used.snapshot()),
-        memory == null ? null : memory.state().server());
+    return snapshotTicks.siteWorld(siteArtifacts, usedInputs(), configuredServer());
   }
 
-  /// The site's snapshot whose tick a finished read could not find, and the one being read on its
-  /// own: a snapshot chosen since is read, and is not called unreadable before then.
-  private String ticksReadFor;
+  private String configuredServer() {
+    return memory == null ? null : memory.state().server();
+  }
 
   private String tickReading;
 
@@ -3177,10 +2991,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void followUsedSnapshot() {
     if (site.isDemo()) return;
     var used = usedInputs().snapshot();
-    if (used == null
-        || used.equals(ticksReadFor)
-        || used.equals(tickReading)
-        || snapshotTicks.containsKey(used)) return;
+    if (used == null || used.equals(tickReading) || snapshotTicks.checked(used)) return;
     tickReading = used;
     var root = site.root();
     Thread.ofVirtual()
@@ -3190,11 +3001,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           SwingUtilities.invokeLater(() -> {
             if (used.equals(tickReading)) tickReading = null;
             if (disposed) return;
-            if (facts != null) {
-              var ticks = new HashMap<>(snapshotTicks);
-              ticks.put(used, facts);
-              snapshotTicks = Map.copyOf(ticks);
-            } else ticksReadFor = used;
+            snapshotTicks = snapshotTicks.withRead(used, facts);
             messages.refresh();
             followUsedSnapshot();
           });
@@ -3482,7 +3289,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             Actions.get("language.restart").name());
       }
       var selection = session.savedInputFailure().orElse(null);
-      if (selection != null) return LanguageConnectionPanel.savedInputProblem(selection);
+      if (selection != null) {
+        var problem = SavedInputFailure.decode(selection);
+        return new WorkspaceEngine.Problem(
+            problem.savedHeadline(),
+            null,
+            problem.details(),
+            problem.recoveryAction(SavedInputFailure.RETRY_SAVED),
+            problem.recoveryLabel());
+      }
     }
     if (snapshotSelectionProblem != null) return snapshotSelectionProblem;
     if (startup != null && startup.problem() != null) return startup.problem();
@@ -4789,17 +4604,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private String createPlanReason() {
     if (site.isDemo()) return "Creating a plan requires a local site.";
-    var missing = designCheckMissing();
-    if (missing != null) return missing;
-    if (hasDesignError()) return FIX_DESIGN_ERRORS;
-    // Editing a line hides its old error before the engine has checked the replacement.
-    if (lsp.holdingBackErrors()) return checkBeforePlan();
+    var source = PlanSource.read(lsp).createRefusal();
+    if (source != null) return source;
     if (agent != null && agent.turnRunning()) return "Wait for the agent turn to finish.";
     if (proposals != null && proposals.isOpen())
       return "Finish the open review before creating a plan.";
-    return !hasPendingSolve() && planCurrent(editor.hasUnsavedDesignFiles())
-        ? planCurrentReason()
-        : null;
+    return hasPendingSolve()
+        ? null
+        : planFreshness()
+            .createRefusal(editor.hasUnsavedDesignFiles(), startup == null || startup.trusted());
   }
 
   private void bindRuns() {

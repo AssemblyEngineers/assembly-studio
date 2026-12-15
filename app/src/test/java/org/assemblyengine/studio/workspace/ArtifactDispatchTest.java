@@ -19,7 +19,9 @@ import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
@@ -52,6 +54,7 @@ class ArtifactDispatchTest {
   void compareRefusesApplyAndRenderForAnUnopenedEmptyDestination() throws Exception {
     var site = createSite();
     var empty = savePlans(site);
+    storePlanningInputs(site);
     var view = workspace(site);
     try {
       awaitLoaded(view);
@@ -78,8 +81,9 @@ class ArtifactDispatchTest {
         assertEquals(PlanEvidence.NO_CELLS, view.statusBar().message());
         view.run(PlanComparisonBrowser.RENDER);
         assertEquals("This plan has no cells to render.", view.statusBar().message());
-        view.selectStoredPlan(empty);
       });
+      var reviews = new ArrayList<String>();
+      SwingUtilities.invokeAndWait(() -> selectWhileKeepingToolbarTarget(view, empty, reviews));
       awaitState(() -> view.planPane().readWhole(empty), "the empty plan in the Plan pane");
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(
@@ -88,10 +92,39 @@ class ArtifactDispatchTest {
         assertEquals(
             "This plan has no cells to render.",
             named(view.planPane(), "renderPlan", JButton.class).getToolTipText());
+        view.run(CommandFlow.APPLY);
+        assertEquals(PlanEvidence.NO_CELLS, view.statusBar().message());
+        assertEquals(PlanEvidence.NO_CELLS, view.unavailableReason(PlanComparisonBrowser.APPLY));
+        assertNull(view.toolbarWaitReason(CommandFlow.APPLY));
+        assertEquals(List.of(BOX), reviews);
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private static void storePlanningInputs(Path site) throws Exception {
+    var digest = "a".repeat(64);
+    for (var name : List.of("snapshots", "registry")) {
+      var store = Files.createDirectories(site.resolve(".ae").resolve(name));
+      Files.writeString(store.resolve(digest + ".json"), "{}");
+    }
+  }
+
+  private static void selectWhileKeepingToolbarTarget(
+      WorkspaceView view, String empty, List<String> reviews) {
+    view.configureMutationReview((site, preferences, runs, mode, target) -> {
+      reviews.add(target);
+      return () -> {};
+    });
+    view.selectStoredPlan(empty);
+    // A new request changes the menu target before its inspection reaches the pane.
+    assertEquals(empty, view.selectedPlanId());
+    assertEquals(BOX, view.planPane().selectedPlanId());
+    assertTrue(view.toolbarCommands().contains(CommandFlow.APPLY));
+    assertNull(view.toolbarWaitReason(CommandFlow.APPLY));
+    view.runToolbarCommand(CommandFlow.APPLY);
+    assertEquals(List.of(BOX), reviews);
   }
 
   @Test

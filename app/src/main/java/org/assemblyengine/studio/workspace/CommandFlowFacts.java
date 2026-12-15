@@ -75,10 +75,7 @@ final class CommandFlowFacts {
   /// written by a later run, so what it records is the later word and the confirmation is passed
   /// over.
   static SiteState.Planned confirmation(SiteArtifacts.Plan plan, SiteState.Planned confirmed) {
-    if (plan == null || confirmed == null || !confirmed.planId().equals(plan.id())) return null;
-    return plan.modified() != null && plan.modified().toEpochMilli() > confirmed.createdAt()
-        ? null
-        : confirmed;
+    return plan == null ? null : PlanProvenance.fromCatalog(plan).confirmation(confirmed);
   }
 
   /// The world snapshot and block list Create plan last gave this plan for, which decide whether
@@ -92,10 +89,8 @@ final class CommandFlowFacts {
   /// later snapshot. When Studio ran Create plan and got this plan, what that run named is the
   /// later word.
   static CommandFlow.Inputs lastMadeFrom(SiteArtifacts.Plan plan, SiteState.Planned confirmed) {
-    if (plan == null) return CommandFlow.Inputs.UNKNOWN;
-    var later = confirmation(plan, confirmed);
-    return new CommandFlow.Inputs(
-        later != null && later.snapshot() != null ? later.snapshot() : plan.snapshot(),
-        later != null && later.registry() != null ? later.registry() : plan.registry());
+    return plan == null
+        ? CommandFlow.Inputs.UNKNOWN
+        : PlanProvenance.fromCatalog(plan).lastMadeFrom(confirmed);
   }
 }
