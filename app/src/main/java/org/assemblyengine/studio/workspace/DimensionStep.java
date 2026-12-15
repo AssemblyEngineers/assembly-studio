@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
 import java.nio.file.Path;
+import java.util.List;
 import javax.swing.Box;
 import javax.swing.DefaultListModel;
 import javax.swing.JButton;
@@ -10,7 +11,6 @@ import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextArea;
 import org.assemblyengine.studio.cli.EngineOutcome;
-import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.ServerInfo;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -19,6 +19,8 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.Journey.ServerRead;
+import org.assemblyengine.studio.workspace.ReviewedDestination.Inspection;
 
 /// Ask the server which dimensions it has, with `ae info`, and choose one.
 ///
@@ -29,14 +31,21 @@ final class DimensionStep implements WizardStep {
   private final Journey journey;
   private final JPanel panel;
   private final CommandBlock command = new CommandBlock("startInfo");
+  private final JPanel commandReview =
+      WizardStep.page(
+          command,
+          Prose.small(
+              "It asks the server for its dimensions with one request, and writes nothing.",
+              "text-secondary"));
   private final JButton run = Buttons.secondary("Run ae info");
+  private final JTextArea destination = WizardStep.text("startInfoServer", "text-secondary");
   private final JTextArea summary = WizardStep.text("startInfoSummary", "text-secondary");
   private final JTextArea problem = WizardStep.text("startInfoProblem", "danger-text");
   private final JTextArea tooOld = WizardStep.text("startTooOld", "warning-text");
   private final JPanel problemDetails = StartProblems.detailSlot();
   private final DefaultListModel<ServerInfo.Dimension> dimensions = new DefaultListModel<>();
   private final JList<ServerInfo.Dimension> list = new JList<>(dimensions);
-  private Invocation shown;
+  private ServerRead shown;
 
   DimensionStep(Journey journey) {
     this.journey = journey;
@@ -63,10 +72,8 @@ final class DimensionStep implements WizardStep {
     });
     panel =
         WizardStep.page(
-            command,
-            Prose.small(
-                "It asks the server for its dimensions with one request, and writes nothing.",
-                "text-secondary"),
+            destination,
+            commandReview,
             Ui.row(StudioTheme.px("space-8"), run, Box.createHorizontalGlue()),
             problem,
             tooOld,
@@ -97,48 +104,133 @@ final class DimensionStep implements WizardStep {
 
   @Override
   public void enter() {
+    if (journey.destination == null) {
+      clearDimensions();
+      if (problem.getText().isEmpty()) {
+        problem.setText("Review the server again before you list its dimensions.");
+      }
+    }
     refresh();
   }
 
-  /// The command for the server and site the person chose, or null while there is no Engine to run.
-  private Invocation invocation() {
+  private ServerRead review() {
     var engine = journey.engine;
-    if (engine == null) return null;
-    var servers = journey.serversPath;
-    var site = journey.siteFolder;
-    return ServerInfo.invocation(engine, site, servers, journey.serverName);
+    var target = journey.destination;
+    if (engine == null || target == null) return null;
+    var invocation =
+        ServerInfo.invocation(engine, journey.siteFolder, target.file(), target.name());
+    return new ServerRead(invocation, target);
   }
 
   void refresh() {
-    shown = invocation();
-    if (shown == null) {
+    var target = journey.destination;
+    shown = review();
+    destination.setText(
+        target == null
+            ? ""
+            : "Server "
+                + target.name()
+                + " on port "
+                + target.facts().port()
+                + (target.facts().sandbox() ? ", marked as a sandbox." : "."));
+    commandReview.setVisible(target != null);
+    if (target == null) {
+      command.show("", "");
+    } else if (shown == null) {
       command.show("Choose an engine to see the command.", "");
     } else {
-      var exact = CommandConfirmation.commands(java.util.List.of(shown));
-      command.show(exact + "\n\nRuns in " + shown.directory(), exact);
+      var invocation = shown.invocation();
+      var exact = CommandConfirmation.commands(List.of(invocation));
+      command.show(exact + "\n\nRuns in " + invocation.directory(), exact);
     }
-    run.setEnabled(shown != null && !journey.running());
+    run.setText(target == null ? "Review server again" : "Run ae info");
+    run.setEnabled((target == null || shown != null) && !journey.running());
     list.setEnabled(!journey.running());
   }
 
-  /// Runs `ae info`, as the button does.
+  /// A replacement is shown first. Only a second click can run the command against it.
   void run() {
-    var invocation = shown;
-    if (invocation == null || journey.closed() || journey.running()) return;
+    if (journey.closed() || journey.running()) return;
+    var reviewed = shown;
+    if (journey.destination == null) {
+      reviewAgain();
+      return;
+    }
+    if (reviewed == null) return;
     problem.setText("");
     tooOld.setText("");
     StartProblems.showDetails(problemDetails, "startInfoDetails", null);
     summary.setText("");
+    check(reviewed, () -> runInfo(reviewed));
+  }
+
+  private void reviewAgain() {
+    var file = journey.serversPath;
+    var name = journey.serverName;
+    var site = journey.siteFolder;
+    journey.checkServer(
+        () -> ReviewedDestination.inspect(file, name, site),
+        current -> {
+          switch (current) {
+            case Inspection.Found found -> {
+              journey.destination = found.destination();
+              problem.setText("");
+            }
+            case Inspection.Problem unavailable ->
+                problem.setText(
+                    unavailable.message()
+                        + " Check the servers file, then review the server again.");
+          }
+          refresh();
+        });
+    refresh();
+  }
+
+  private void check(ServerRead reviewed, Runnable accept) {
+    journey.confirmServer(reviewed, accept, this::serverChanged);
+    refresh();
+  }
+
+  private void runInfo(ServerRead reviewed) {
+    var invocation = reviewed.invocation();
+    var folder = journey.siteIdentity;
     // A runner is used once, so each run has its own.
     var info = new ServerInfo();
-    journey.run(
+    journey.runServer(
         "Server info",
-        invocation,
+        reviewed,
         info::cancel,
-        listener -> info.run(invocation, listener),
-        result -> finished(result.acceptedOutcome()),
+        listener ->
+            folder.matches(invocation.directory())
+                ? info.run(invocation, listener)
+                : new EngineOutcome.NotRun<>(StartProblems.SITE_FOLDER_CHANGED),
+        this::finished,
         null);
     refresh();
+  }
+
+  private void clearDimensions() {
+    journey.info = null;
+    journey.dimension = null;
+    dimensions.clear();
+    summary.setText("");
+  }
+
+  private void serverChanged(Inspection.Problem reason) {
+    clearDimensions();
+    tooOld.setText("");
+    problem.setText(reason.message() + " Review the server again to continue.");
+    StartProblems.showDetails(problemDetails, "startInfoDetails", null);
+    refresh();
+    journey.changed.run();
+  }
+
+  private void finished(Journey.CommandResult<ServerInfo.Info> completion) {
+    if (completion.serverProblem() != null) {
+      serverChanged(completion.serverProblem());
+      return;
+    }
+    finished(completion.acceptedOutcome());
   }
 
   private void finished(EngineOutcome<ServerInfo.Info> outcome) {
@@ -186,7 +278,7 @@ final class DimensionStep implements WizardStep {
 
   @Override
   public boolean ready() {
-    return journey.dimension != null && !journey.running();
+    return shown != null && journey.dimension != null && !journey.running();
   }
 
   @Override
@@ -196,7 +288,7 @@ final class DimensionStep implements WizardStep {
 
   @Override
   public void next() {
-    journey.advance.run();
+    if (!journey.closed() && ready()) check(shown, journey.advance);
   }
 
   @Override

@@ -34,7 +34,16 @@ public record ServerConfiguration(List<Server> servers) {
     public Server {
       sites = List.copyOf(sites);
     }
+
+    /// An entry can gain and lose unrelated site paths while representing the same server.
+    public Identity identity() {
+      return new Identity(name, port, sandbox, key.comparisonToken());
+    }
   }
+
+  /// The alias and connection settings, with an opaque key comparison for in-memory reviews.
+  public record Identity(
+      String name, int port, boolean sandbox, ServerKey.ComparisonToken keyComparison) {}
 
   /** Whether a text is a server name the schema allows. */
   public static boolean validName(String name) {

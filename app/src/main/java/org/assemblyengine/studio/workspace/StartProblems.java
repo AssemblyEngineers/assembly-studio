@@ -8,6 +8,9 @@ import org.assemblyengine.studio.ui.StudioPanel;
 
 /// Builder-facing messages and disclosed engine details for New site from a server.
 final class StartProblems {
+  static final String SITE_FOLDER_CHANGED =
+      "The site folder changed. Restore the original folder or start again with a different folder.";
+
   private StartProblems() {}
 
   /// Whether the Engine refused because the server's sync mod is older than the Engine needs

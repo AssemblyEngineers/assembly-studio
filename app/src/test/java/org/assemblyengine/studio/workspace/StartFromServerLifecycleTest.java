@@ -157,6 +157,7 @@ class StartFromServerLifecycleTest {
       open.actionPerformed(
           new ActionEvent(next, ActionEvent.ACTION_PERFORMED, next.getActionCommand()));
     });
+    h.await("the wizard to close", () -> h.closed);
     assertEquals(openedBeforeClose ? List.of(h.site()) : List.of(), h.opened);
     assertEquals(List.of("info", "fetch snapshot", "fetch registry"), commands(h));
   }

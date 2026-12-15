@@ -2,6 +2,7 @@ package org.assemblyengine.studio.contracts;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
@@ -28,6 +29,41 @@ public final class ServerKey {
   /// The key's text.
   public String reveal() {
     return text;
+  }
+
+  /// Gives a local review an equality check without retaining the bearer secret.
+  public ComparisonToken comparisonToken() {
+    try {
+      var sha256 = MessageDigest.getInstance("SHA-256");
+      return new ComparisonToken(sha256.digest(text.getBytes(StandardCharsets.UTF_8)));
+    } catch (NoSuchAlgorithmException unavailable) {
+      throw new IllegalStateException("SHA-256 must be available.", unavailable);
+    }
+  }
+
+  /// An in-memory comparison value with no representation suitable for logging or storage.
+  public static final class ComparisonToken {
+    private final byte[] digest;
+
+    private ComparisonToken(byte[] digest) {
+      this.digest = digest;
+    }
+
+    @Override
+    public boolean equals(Object other) {
+      return other instanceof ComparisonToken token && MessageDigest.isEqual(digest, token.digest);
+    }
+
+    @Override
+    public int hashCode() {
+      // A diagnostic that prints the hash code must not expose any part of the fingerprint.
+      return ComparisonToken.class.hashCode();
+    }
+
+    @Override
+    public String toString() {
+      return "ComparisonToken[hidden]";
+    }
   }
 
   @Override

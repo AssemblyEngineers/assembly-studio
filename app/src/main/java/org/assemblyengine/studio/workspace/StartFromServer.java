@@ -55,11 +55,12 @@ public final class StartFromServer extends DialogScaffold {
     super(Width.WIDE, Risk.WORLD_OR_SERVER);
     this.journey = journey;
     this.site = new SiteStep(journey);
+    var dimension = new DimensionStep(journey);
     this.steps =
         List.of(
             new ServerStep(journey),
             site,
-            new DimensionStep(journey),
+            dimension,
             new RegionStep(journey),
             new AssetsStep(journey),
             new FetchStep(journey));
@@ -100,6 +101,7 @@ public final class StartFromServer extends DialogScaffold {
 
     journey.changed = this::refresh;
     journey.advance = () -> go(index + 1);
+    journey.returnToDimension = () -> go(steps.indexOf(dimension));
     journey.onClose = this::finishClosing;
     journey.owner = this;
   }

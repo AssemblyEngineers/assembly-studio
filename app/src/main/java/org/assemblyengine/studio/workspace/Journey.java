@@ -33,6 +33,7 @@ import org.assemblyengine.studio.serve.ColumnProbeClient.Result;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.ui.FilePickers;
+import org.assemblyengine.studio.workspace.ReviewedDestination.Inspection.Problem;
 
 /// What a person has chosen so far on the way from a server to a site, and what the steps use to
 /// ask for more: the Engine to run, the dialogs, and the Run pane's log.
@@ -41,9 +42,8 @@ import org.assemblyengine.studio.ui.FilePickers;
 /// steps do, each when the person confirms it, and the fetch step records trust for the site the
 /// wizard made once it is finished (see [#trustMadeSite]).
 final class Journey {
-  /// Shows the change to `servers.json` for confirmation, then gives `written` the server name from
-  /// the confirmed edit after saving it. The production editor is [ServerEditPanel]; a test
-  /// replaces it.
+  /// Shows the change to `servers.json` for confirmation, then gives `written` the confirmed edit
+  /// after saving it. The production editor is [ServerEditPanel]; a test replaces it.
   @FunctionalInterface
   interface Editor {
     void edit(
@@ -52,7 +52,7 @@ final class Journey {
         ServerEditPanel.Mode mode,
         Server selected,
         String newSite,
-        Consumer<String> written);
+        Consumer<ServersFile.Plan> written);
   }
 
   /// Asks for a file or a folder. A test replaces it, since a chooser needs a person.
@@ -96,6 +96,7 @@ final class Journey {
   Component owner;
   Runnable changed = () -> {};
   Runnable advance = () -> {};
+  Runnable returnToDimension = () -> {};
   Runnable onClose = () -> {};
 
   Engine engine;
@@ -105,6 +106,7 @@ final class Journey {
   ServersFile serversFile;
   boolean newServer;
   String serverName;
+  ReviewedDestination destination;
 
   Path parent;
   String siteName;
@@ -133,8 +135,8 @@ final class Journey {
 
   Path archive;
 
-  /// A stored manifest can satisfy a retry only for the command that produced it.
-  record FetchedSnapshot(Invocation invocation, String digest) {}
+  /// A stored manifest can satisfy a retry only for the command and destination that produced it.
+  record FetchedSnapshot(ServerRead read, String digest) {}
 
   FetchedSnapshot fetchedSnapshot;
   String registry;
@@ -143,6 +145,7 @@ final class Journey {
   private volatile boolean closed;
   private volatile Thread starterReader;
   private Command<?> command;
+  private boolean checkingServer;
 
   Journey(
       StudioPreferences preferences,
@@ -172,10 +175,14 @@ final class Journey {
   /// The server the person chose, as the file held it when it was read.
   Server server() {
     if (serversFile == null || serverName == null) return null;
-    return serversFile.configuration().servers().stream()
-        .filter(candidate -> candidate.name().equals(serverName))
-        .findFirst()
-        .orElse(null);
+    return ReviewedDestination.named(serversFile.configuration(), serverName);
+  }
+
+  /// An observed change ends the review even if the old entry is later restored.
+  private void invalidateDestination() {
+    destination = null;
+    fetchedSnapshot = null;
+    registry = null;
   }
 
   boolean closed() {
@@ -196,6 +203,7 @@ final class Journey {
 
   private void finishClosing() {
     closed = true;
+    checkingServer = false;
     var reader = starterReader;
     if (reader != null) reader.interrupt();
     if (command != null) command.cancel();
@@ -235,6 +243,41 @@ final class Journey {
     SwingUtilities.invokeLater(() -> {
       if (!closed) task.run();
     });
+  }
+
+  /// Holds navigation while a confirmation or a replacement review reads the servers file.
+  <T> void checkServer(Supplier<T> read, Consumer<T> accept) {
+    if (closed || running()) return;
+    checkingServer = true;
+    changed.run();
+    work(
+        "studio-check-wizard-server",
+        () -> {
+          var result = read.get();
+          postIfOpen(() -> {
+            checkingServer = false;
+            accept.accept(result);
+            changed.run();
+          });
+        });
+  }
+
+  boolean checkingServer() {
+    return checkingServer;
+  }
+
+  /// Checks the shown read before accepting the click that confirms it.
+  void confirmServer(ServerRead read, Runnable confirmed, Consumer<Problem> refused) {
+    checkServer(
+        read::problem,
+        problem -> {
+          if (problem == null) {
+            confirmed.run();
+          } else {
+            invalidateDestination();
+            refused.accept(problem);
+          }
+        });
   }
 
   /// Close sees the registered reader, or the reader sees that close already withdrew it. Clear the
@@ -405,9 +448,9 @@ final class Journey {
 
   // ---- running commands ----
 
-  /// Whether a command still owns this wizard, including while its process exit is unconfirmed.
+  /// Whether navigation is held by a server check or a command, including an unconfirmed exit.
   boolean running() {
-    return command != null;
+    return command != null || checkingServer;
   }
 
   /// Cancels the current operation through delivery of its result. The process can already have
@@ -419,13 +462,24 @@ final class Journey {
   /// Retains a settled outcome even when cancellation superseded it. Output captured without
   /// confirmed termination cannot establish an outcome.
   record CommandResult<T>(
-      EngineOutcome<T> outcome, boolean cancelled, boolean terminationWasUnconfirmed) {
+      EngineOutcome<T> outcome,
+      boolean cancelled,
+      boolean terminationWasUnconfirmed,
+      Problem serverProblem) {
     CommandResult {
       if (terminationWasUnconfirmed) outcome = EngineOutcome.NotRun.terminationUnconfirmed();
+      else if (serverProblem != null) outcome = new EngineOutcome.NotRun<>(serverProblem.message());
     }
 
     EngineOutcome<T> acceptedOutcome() {
       return cancelled && outcome instanceof EngineOutcome.Done<T> ? cancelledOutcome() : outcome;
+    }
+  }
+
+  /// The invocation keeps its exact display and arguments even when its review becomes stale.
+  record ServerRead(Invocation invocation, ReviewedDestination destination) {
+    Problem problem() {
+      return destination.problem(invocation.directory());
     }
   }
 
@@ -449,9 +503,30 @@ final class Journey {
       Function<StreamingRunner.Listener, EngineOutcome<T>> work,
       Consumer<CommandResult<T>> done,
       Consumer<StreamingRunner.Event> progress) {
+    startCommand(title, invocation, null, canceller, work, done, progress);
+  }
+
+  <T> void runServer(
+      String title,
+      ServerRead read,
+      Runnable canceller,
+      Function<StreamingRunner.Listener, EngineOutcome<T>> work,
+      Consumer<CommandResult<T>> done,
+      Consumer<StreamingRunner.Event> progress) {
+    startCommand(title, read.invocation(), read, canceller, work, done, progress);
+  }
+
+  private <T> void startCommand(
+      String title,
+      Invocation invocation,
+      ServerRead read,
+      Runnable canceller,
+      Function<StreamingRunner.Listener, EngineOutcome<T>> work,
+      Consumer<CommandResult<T>> done,
+      Consumer<StreamingRunner.Event> progress) {
     if (closed) return;
     if (running()) throw new IllegalStateException("a command is already running");
-    var active = new Command<>(done, progress);
+    var active = new Command<>(read, done, progress);
     command = active;
     active.entry = log.start(title, invocation.preview(), canceller);
     if (closed) {
@@ -466,6 +541,7 @@ final class Journey {
   }
 
   private final class Command<T> implements StreamingRunner.Listener {
+    private final ServerRead read;
     private final Consumer<CommandResult<T>> done;
     private final Consumer<StreamingRunner.Event> progress;
     private RunLog.Run entry;
@@ -474,8 +550,13 @@ final class Journey {
     private SiteCommandOwnership.Lease lease;
     private ProcessRunner.Lifecycle lifecycle;
     private EngineOutcome<T> outcome;
+    private Problem serverProblem;
 
-    Command(Consumer<CommandResult<T>> done, Consumer<StreamingRunner.Event> progress) {
+    Command(
+        ServerRead read,
+        Consumer<CommandResult<T>> done,
+        Consumer<StreamingRunner.Event> progress) {
+      this.read = read;
       this.done = done;
       this.progress = progress;
     }
@@ -497,20 +578,29 @@ final class Journey {
       EngineOutcome<T> result;
       try {
         lease = reserve(invocation.directory());
+        if (lease != null && !launchWithdrawn() && read != null) {
+          serverProblem = read.problem();
+        }
         if (launchWithdrawn()) {
           SwingUtilities.invokeLater(this::skipLaunch);
           return;
         }
-        result =
-            lease == null
-                ? new EngineOutcome.NotRun<>(
-                    "Another command is using this site. Wait for it to finish.")
-                : work.apply(this);
+        result = launch(work);
       } catch (IOException | RuntimeException failure) {
         result = new EngineOutcome.NotRun<>("The command could not start.", failure.toString());
       }
       var completed = result;
       SwingUtilities.invokeLater(() -> returned(completed));
+    }
+
+    private EngineOutcome<T> launch(Function<StreamingRunner.Listener, EngineOutcome<T>> work) {
+      if (lease == null) {
+        return new EngineOutcome.NotRun<>(
+            "Another command is using this site. Wait for it to finish.");
+      }
+      return serverProblem == null
+          ? work.apply(this)
+          : new EngineOutcome.NotRun<>(serverProblem.message());
     }
 
     private boolean launchWithdrawn() {
@@ -566,17 +656,41 @@ final class Journey {
       if (command != this || outcome == null) return;
       boolean uncertain = lifecycle != null && lifecycle.releaseBlocked();
       if (uncertain && !lifecycle.terminationConfirmed()) return;
-      var completed = new CommandResult<>(outcome, cancelled(), uncertain);
+      var settled = outcome;
       outcome = null;
       // A late exit releases the site. It cannot make previously captured output usable.
       try {
         if (uncertain) entry.finishWithUnknownOutcome();
         else entry.settle("The command did not start.");
+      } catch (RuntimeException | Error failure) {
+        command = null;
+        throw failure;
       } finally {
         if (lease != null) lease.release();
-        command = null;
       }
+      verifyResult(settled, uncertain);
+    }
+
+    private void verifyResult(EngineOutcome<T> settled, boolean uncertain) {
+      if (closed || read == null || serverProblem != null) {
+        deliver(settled, uncertain, serverProblem);
+        return;
+      }
+      // Check after the Run pane has seen the process finish. The wizard retains the command
+      // through this read so Back and cancellation cannot race the continuation.
+      Thread.ofVirtual()
+          .name("studio-check-wizard-result")
+          .start(() -> {
+            var problem = closed ? null : read.problem();
+            SwingUtilities.invokeLater(() -> deliver(settled, uncertain, problem));
+          });
+    }
+
+    private void deliver(EngineOutcome<T> settled, boolean uncertain, Problem problem) {
+      var completed = new CommandResult<>(settled, cancelled(), uncertain, problem);
+      command = null;
       if (closed) return;
+      if (problem != null) invalidateDestination();
       changed.run();
       if (!closed) done.accept(completed);
     }

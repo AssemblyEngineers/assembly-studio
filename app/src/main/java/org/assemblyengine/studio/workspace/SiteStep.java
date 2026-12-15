@@ -7,6 +7,7 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
@@ -119,11 +120,15 @@ final class SiteStep implements WizardStep {
     }
     if (name.getText().isEmpty())
       name.setText(journey.siteName != null ? journey.siteName : "my-world");
-    var locked = journey.siteCreated;
-    parent.setEnabled(!locked);
-    name.setEnabled(!locked);
-    choose.setEnabled(!locked);
+    updateFields();
     refresh();
+  }
+
+  private void updateFields() {
+    boolean editable = !journey.siteCreated && !busy && !journey.checkingServer();
+    parent.setEnabled(editable);
+    name.setEnabled(editable);
+    choose.setEnabled(editable);
   }
 
   /// What is wrong with the choices so far, one sentence each.
@@ -241,7 +246,9 @@ final class SiteStep implements WizardStep {
 
   @Override
   public boolean ready() {
-    return !busy && (journey.siteCreated || validatedSite != null);
+    return !busy
+        && !journey.running()
+        && (journey.siteCreated || validatedSite != null && journey.serversFile != null);
   }
 
   @Override
@@ -256,12 +263,12 @@ final class SiteStep implements WizardStep {
     return !journey.newServer
         && server != null
         && validatedSite != null
-        && ServerChoices.lists(validatedSite, server);
+        && ReviewedDestination.listsSite(validatedSite, server);
   }
 
   @Override
   public void next() {
-    if (journey.closed()) return;
+    if (journey.closed() || !ready()) return;
     if (journey.siteCreated) {
       if (!journey.siteIdentity.matches(journey.siteFolder)) {
         problem.setText("The site folder changed. Restore the original folder before continuing.");
@@ -271,97 +278,127 @@ final class SiteStep implements WizardStep {
       journey.advance.run();
       return;
     }
-    if (!ready()) return;
     journey.parent = currentParent();
     journey.siteName = name.getText();
     var site = validatedSite;
     outcome.setText("");
     StartProblems.showDetails(problemDetails, "startSiteDetails", null);
-    ServersFile file;
-    try {
-      // Even a site already listed in the wizard must still be listed on disk.
-      file = ServersFile.openOrNew(journey.serversPath);
-    } catch (ServerConfiguration.ReadException unreadable) {
-      journey.serversFile = null;
-      outcome.setText(
-          "Studio can no longer read " + journey.serversPath + ". Go back and choose it again.");
-      StartProblems.showDetails(problemDetails, "startSiteDetails", unreadable.toString());
-      journey.changed.run();
+    var chosen = journey.server();
+    readServers(site, false, file -> useSelection(site, chosen, file));
+  }
+
+  private void useSelection(Path site, ServerConfiguration.Server chosen, ServersFile file) {
+    var selected =
+        journey.newServer
+            ? null
+            : ReviewedDestination.named(file.configuration(), journey.serverName);
+    if (!journey.newServer && selected == null) {
+      selectionChanged("The server " + journey.serverName + " is no longer in the file.");
       return;
     }
-    var selected = journey.newServer ? null : serverNamed(file, journey.serverName);
-    if (!journey.newServer && selected == null) {
-      journey.serversFile = null;
-      outcome.setText(
-          "The server "
-              + journey.serverName
-              + " is no longer in the file. Go back and choose again.");
-      journey.changed.run();
-      return;
+    if (selected != null) {
+      var destination = ReviewedDestination.of(file.path(), selected);
+      if (!destination.equals(ReviewedDestination.of(file.path(), chosen))) {
+        selectionChanged(ReviewedDestination.changed(selected.name()).message());
+        return;
+      }
+      if (ReviewedDestination.listsSite(site, selected)) {
+        useServer(site, file, destination);
+        return;
+      }
     }
     journey.serversFile = file;
-    if (selected != null && ServerChoices.lists(site, selected)) {
-      make(site);
-      return;
-    }
+    edit(site, file, selected);
+  }
+
+  private void edit(Path site, ServersFile file, ServerConfiguration.Server selected) {
     busy = true;
+    updateFields();
     journey.changed.run();
-    journey.editor.edit(
-        panel,
-        file,
-        journey.newServer ? ServerEditPanel.Mode.ADD_SERVER : ServerEditPanel.Mode.ADD_SITE,
-        selected,
-        site.toString(),
-        serverName -> written(site, serverName));
-    // The editor is modal in the app and returns when it closes. Cancelling it changes nothing, and
-    // the person is back here with the same choices.
-    busy = false;
-    journey.changed.run();
-  }
-
-  private static ServerConfiguration.Server serverNamed(ServersFile file, String name) {
-    return file.configuration().servers().stream()
-        .filter(server -> server.name().equals(name))
-        .findFirst()
-        .orElse(null);
-  }
-
-  /// Another server can list the same site. Only the entry from the confirmed edit can authorize
-  /// creating the folder, and it must still list the site on disk.
-  private void written(Path site, String serverName) {
-    if (journey.closed()) return;
-    // Back must reload the server choices if the confirmed entry cannot be used.
-    journey.serversFile = null;
-    ServersFile file;
     try {
-      file = ServersFile.open(journey.serversPath);
-    } catch (ServerConfiguration.ReadException unreadable) {
-      outcome.setText(
-          "Studio updated the servers file but could not read it back. Check the file before continuing.");
-      StartProblems.showDetails(problemDetails, "startSiteDetails", unreadable.toString());
+      journey.editor.edit(
+          panel,
+          file,
+          journey.newServer ? ServerEditPanel.Mode.ADD_SERVER : ServerEditPanel.Mode.ADD_SITE,
+          selected,
+          site.toString(),
+          plan -> written(site, new ReviewedDestination(file.path(), plan.serverIdentity())));
+    } finally {
+      busy = false;
+      updateFields();
       journey.changed.run();
-      return;
     }
-    var server = serverNamed(file, serverName);
-    if (server == null) {
-      outcome.setText(
-          "The server " + serverName + " is no longer in the file. Go back and choose again.");
-    } else if (!ServerChoices.lists(site, server)) {
-      outcome.setText(
-          "The server "
-              + serverName
-              + " no longer lists this site. Check the file or add the site again.");
-    } else {
-      journey.serversFile = file;
-      journey.serverName = serverName;
-      journey.newServer = false;
-      make(site);
-      return;
-    }
-    journey.changed.run();
   }
 
-  private void make(Path site) {
+  private void selectionChanged(String reason) {
+    // Back must reload the server choices if the selected or confirmed entry cannot be used.
+    journey.serversFile = null;
+    outcome.setText(reason + " Go back and choose the server again.");
+  }
+
+  private void written(Path site, ReviewedDestination confirmed) {
+    if (journey.closed()) return;
+    readServers(site, true, file -> useConfirmed(site, file, confirmed));
+  }
+
+  /// The edit may have been replaced before its callback. Read back the confirmed entry, even if
+  /// another server in the file also lists this site.
+  private void useConfirmed(Path site, ServersFile file, ReviewedDestination confirmed) {
+    var name = confirmed.name();
+    var server = ReviewedDestination.named(file.configuration(), name);
+    if (server == null) {
+      selectionChanged("The server " + name + " is no longer in the file.");
+    } else if (!ReviewedDestination.listsSite(site, server)) {
+      selectionChanged("The server " + name + " no longer lists this site.");
+    } else if (!confirmed.equals(ReviewedDestination.of(file.path(), server))) {
+      selectionChanged(ReviewedDestination.changed(name).message());
+    } else {
+      useServer(site, file, confirmed);
+    }
+  }
+
+  private void readServers(Path site, boolean afterWrite, Consumer<ServersFile> accept) {
+    var path = journey.serversPath;
+    journey.checkServer(
+        () -> readServers(site, path, afterWrite),
+        result -> {
+          updateFields();
+          if (result.problem() == null) {
+            accept.accept(result.file());
+          } else {
+            selectionChanged(result.problem());
+            StartProblems.showDetails(problemDetails, "startSiteDetails", result.detail());
+          }
+        });
+    updateFields();
+  }
+
+  private record ServersRead(ServersFile file, String problem, String detail) {}
+
+  private static ServersRead readServers(Path site, Path path, boolean afterWrite) {
+    var refusal = ServerFileLocation.refusal(site, path, false);
+    if (refusal != null) return new ServersRead(null, refusal, null);
+    var file = path.toAbsolutePath().normalize();
+    try {
+      return new ServersRead(
+          afterWrite ? ServersFile.open(file) : ServersFile.openOrNew(file), null, null);
+    } catch (ServerConfiguration.ReadException unreadable) {
+      var message =
+          afterWrite
+              ? "Studio updated the servers file but could not read it back."
+              : "Studio can no longer read " + path + ".";
+      return new ServersRead(null, message, unreadable.toString());
+    }
+  }
+
+  private void useServer(Path site, ServersFile file, ReviewedDestination destination) {
+    journey.serversFile = file;
+    journey.serverName = destination.name();
+    journey.newServer = false;
+    make(site, destination);
+  }
+
+  private void make(Path site, ReviewedDestination destination) {
     var block = SiteFile.blockName(site.getFileName().toString());
     var text = SiteFile.starter(block);
     SiteFile.Made made;
@@ -390,12 +427,15 @@ final class SiteStep implements WizardStep {
     journey.siteFolderMade = made.made();
     journey.siteIdentity = made.identity();
     journey.siteCreated = true;
+    journey.destination = destination;
+    // The remaining steps only need the reviewed identity.
+    journey.serversFile = null;
     enter();
     journey.advance.run();
   }
 
   @Override
   public boolean mayGoBack() {
-    return !journey.siteCreated;
+    return !busy && !journey.siteCreated;
   }
 }

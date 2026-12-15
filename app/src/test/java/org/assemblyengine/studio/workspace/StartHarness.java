@@ -151,7 +151,7 @@ final class StartHarness {
       ServerEditPanel.Mode mode,
       Server selected,
       String newSite,
-      Consumer<String> written) {
+      Consumer<ServersFile.Plan> written) {
     edits.add(mode + " " + newSite);
     if (!confirm) return;
     try {
@@ -161,7 +161,7 @@ final class StartHarness {
               : file.add(new Server("main", 25575, true, List.of(newSite), new ServerKey(KEY)));
       assertTrue(plan.valid(), plan.problems().toString());
       plan.write();
-      written.accept(plan.serverName());
+      written.accept(plan);
     } catch (java.io.IOException failure) {
       throw new java.io.UncheckedIOException(failure);
     }
@@ -203,6 +203,7 @@ final class StartHarness {
       assertTrue(button.isEnabled(), name + " is enabled");
       button.doClick();
     });
+    await("the server file check", () -> !journey.checkingServer());
     awaitSiteLocation();
   }
 

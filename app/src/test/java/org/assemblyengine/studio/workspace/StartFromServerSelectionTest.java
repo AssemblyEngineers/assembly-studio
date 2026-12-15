@@ -108,6 +108,27 @@ class StartFromServerSelectionTest {
     assertTrue(harness.calls().isEmpty());
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void readbackRejectsAReplacementDefinitionUnderTheConfirmedAlias(boolean addServer)
+      throws Exception {
+    start(
+        plan -> {
+          plan.write();
+          writeServers(harness.sites.toRealPath().resolve("harbor"), 25577);
+        },
+        !addServer);
+    reviewBeta();
+    if (addServer) fillNewServer();
+    confirm();
+
+    assertEquals(1, harness.step());
+    assertTrue(harness.text("startSiteOutcome").contains("server beta changed"));
+    assertFalse(Files.exists(harness.site()));
+    assertTrue(harness.calls().isEmpty());
+    assertTrue(harness.enabled("startBack"));
+  }
+
   @Test
   void anAlreadyListedServerMustStillBeInTheFileWhenCreatingTheSite() throws Exception {
     start(ServersFile.Plan::write, true);
@@ -137,8 +158,8 @@ class StartFromServerSelectionTest {
                         mode,
                         selected,
                         site,
-                        serverName -> {
-                          written.accept(serverName);
+                        plan -> {
+                          written.accept(plan);
                           saved = true;
                         },
                         writer));
@@ -151,9 +172,13 @@ class StartFromServerSelectionTest {
   }
 
   private void writeServers(Path betaSite) throws IOException {
+    writeServers(betaSite, 25576);
+  }
+
+  private void writeServers(Path betaSite, int betaPort) throws IOException {
     var servers = new LinkedHashMap<String, Map<String, Object>>();
     servers.put("alpha", entry(25575, harness.sites.toRealPath().resolve("harbor")));
-    if (betaSite != null) servers.put("beta", entry(25576, betaSite));
+    if (betaSite != null) servers.put("beta", entry(betaPort, betaSite));
     Files.writeString(harness.servers, Json.encode(servers));
   }
 
@@ -192,7 +217,7 @@ class StartFromServerSelectionTest {
       assertTrue(write.isEnabled());
       write.doClick();
     });
-    harness.await("the confirmed edit callback", () -> saved);
+    harness.await("the confirmed edit callback", () -> saved && !harness.journey.checkingServer());
   }
 
   private void finishFetch() throws Exception {

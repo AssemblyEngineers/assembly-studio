@@ -96,7 +96,7 @@ final class ServerEditPanel extends DialogScaffold {
   private ServersFile file;
   private final Mode mode;
   private Server selected;
-  private final Consumer<String> onWritten;
+  private final Consumer<ServersFile.Plan> onWritten;
   private final Writer writer;
   private final String newSite;
 
@@ -139,7 +139,7 @@ final class ServerEditPanel extends DialogScaffold {
       Mode mode,
       Server selected,
       String newSite,
-      Consumer<String> onWritten,
+      Consumer<ServersFile.Plan> onWritten,
       Writer writer) {
     super(Width.WIDE, Risk.ORDINARY);
     this.newSite = newSite;
@@ -197,14 +197,14 @@ final class ServerEditPanel extends DialogScaffold {
     return show(parent, file, mode, selected, newSite, ignored -> onWritten.run());
   }
 
-  /// Reports the affected entry's name after the confirmed plan has been written.
+  /// Reports the plan after it has been written so the wizard can verify the confirmed entry.
   static JDialog show(
       Component parent,
       ServersFile file,
       Mode mode,
       Server selected,
       String newSite,
-      Consumer<String> onWritten) {
+      Consumer<ServersFile.Plan> onWritten) {
     var panel =
         new ServerEditPanel(file, mode, selected, newSite, onWritten, ServersFile.Plan::write);
     return panel.showModal(parent, mode.title);
@@ -545,7 +545,7 @@ final class ServerEditPanel extends DialogScaffold {
           return;
         }
         dismiss();
-        onWritten.accept(confirmed.serverName());
+        onWritten.accept(confirmed);
       }
     }.execute();
   }

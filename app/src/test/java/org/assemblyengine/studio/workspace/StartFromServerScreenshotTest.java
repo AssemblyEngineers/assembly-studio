@@ -283,6 +283,27 @@ class StartFromServerScreenshotTest {
 
   @ParameterizedTest
   @EnumSource(Theme.class)
+  void aChangedDestinationReturnsToServerReview(Theme theme) throws Exception {
+    var h = new StartHarness(temp, true, false, theme);
+    try {
+      h.goTo(4);
+      h.click("startNext");
+      Files.writeString(
+          h.servers, Files.readString(h.servers).replace("\"port\":25575", "\"port\":25576"));
+      h.click("startNext");
+      assertEquals("Review server again", h.wizardNextLabel());
+      shoot("6-fetch-server-changed", theme, h.wizard);
+      h.click("startNext");
+      h.click("startRunInfo");
+      assertTrue(h.text("startInfoServer").contains("25576"));
+      shoot("3-dimension-server-reviewed", theme, h.wizard);
+    } finally {
+      h.close();
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
   void whenTheSiteFolderCannotBeCreatedRetryDoesNotWriteServersAgain(Theme theme) throws Exception {
     var h = new StartHarness(temp, true, false, theme);
     h.goTo(1);
