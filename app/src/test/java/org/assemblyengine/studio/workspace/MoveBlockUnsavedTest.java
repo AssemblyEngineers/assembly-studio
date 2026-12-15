@@ -20,6 +20,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -194,16 +195,29 @@ class MoveBlockUnsavedTest {
     assertEquals(TARGET + "\n" + BLOCK + NEWER, openText(DESTINATION));
   }
 
-  @Test
-  void typingAfterTheLastSaveSnapshotStaysInTheTabWhileTheMoveIsSaved() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void typingAfterTheLastSaveSnapshotStaysInTheTabWhileTheMoveIsSaved(boolean sourceNeedsSave)
+      throws Exception {
+    if (!sourceNeedsSave) {
+      Files.writeString(root.resolve(SOURCE), SITE);
+      var reloaded = new CompletableFuture<EditorPanel.SaveOutcome>();
+      SwingUtilities.invokeAndWait(() -> panel.reloadCurrent(reloaded::complete));
+      assertEquals(SaveResult.SAVED, reloaded.get(5, TimeUnit.SECONDS).result());
+      assertEquals(SITE, openText(SOURCE));
+      SwingUtilities.invokeAndWait(() -> panel.selectedEditor().area().append("\n" + BLOCK));
+    }
     openDestination();
     var deliveries = holdSaveDelivery();
     var outcome = move(onEdt(() -> offer(DESTINATION)));
-    var first = deliveries.poll(5, TimeUnit.SECONDS);
-    assertNotNull(first);
-    SwingUtilities.invokeAndWait(first);
+    if (sourceNeedsSave) {
+      var first = deliveries.poll(5, TimeUnit.SECONDS);
+      assertNotNull(first);
+      SwingUtilities.invokeAndWait(first);
+    }
     var last = deliveries.poll(5, TimeUnit.SECONDS);
     assertNotNull(last);
+    assertEquals(TARGET + "\n" + BLOCK, Files.readString(root.resolve(DESTINATION)));
     SwingUtilities.invokeAndWait(() -> {
       panel.selectedEditor().area().append(NEWER);
       last.run();

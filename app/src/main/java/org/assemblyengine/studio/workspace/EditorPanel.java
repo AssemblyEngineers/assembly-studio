@@ -155,6 +155,9 @@ final class EditorPanel extends ToolWindow {
   /// The open files, in the same order as `tabs`, so a tab index is also an index here.
   private final List<Tab> openTabs = new ArrayList<>();
 
+  // Save sequences check membership without walking the tab order at each write.
+  private final Set<Tab> openTabMembership = new HashSet<>();
+
   private final List<Tab> orderedTabs = Collections.unmodifiableList(openTabs);
 
   private final List<Tab> removedTabs = new ArrayList<>();
@@ -503,7 +506,8 @@ final class EditorPanel extends ToolWindow {
 
   enum SaveCompletion {
     COMPLETE,
-    NEWER_EDITS
+    NEWER_EDITS,
+    NOT_STARTED
   }
 
   record SaveOutcome(
@@ -1846,39 +1850,41 @@ final class EditorPanel extends ToolWindow {
       } finally {
         saves = buffers.release();
       }
-      save(saves.stream().filter(buffer -> buffer.needsSave).toList(), step);
+      if (disposed || disposeRequested) return;
+      var targets =
+          saves.stream()
+              .filter(buffer -> buffer.needsSave)
+              .map(
+                  buffer -> new EditorFileOperations.SaveTarget(buffer.tab, buffer::approvedToSave))
+              .toList();
+      fileOperations.saveApproved(targets, saved -> finishSaves(step, saved));
     }
 
-    private void save(List<MoveBuffer> remaining, DesignHistory.Step step) {
+    private void finishSaves(DesignHistory.Step step, SaveOutcome saved) {
       if (disposed || disposeRequested) return;
-      if (remaining.isEmpty()) {
+      if (saved.result() == StudioDocument.SaveResult.SAVED) {
         designHistory.savedWith(step);
         done.accept(new BlockMove.Outcome.Saved());
-        return;
-      }
-      var next = remaining.getFirst();
-      if (!next.canSave()) {
-        moveNotSaved(next.file(), " because its tab changed. Review the file before saving.");
-        return;
-      }
-      if (fileOperationBlocked()) {
-        moveNotSaved(next.file(), " yet. Save it to keep the move on disk.");
-        return;
-      }
-      fileOperations.save(
-          next.tab,
-          null,
-          saved -> {
-            if (saved.result() == StudioDocument.SaveResult.SAVED)
-              save(remaining.subList(1, remaining.size()), step);
-            else done.accept(new BlockMove.Outcome.MovedNotSaved(movedNotSaved(saved)));
-          });
+      } else done.accept(new BlockMove.Outcome.MovedNotSaved(movedNotSaved(saved)));
     }
 
-    private void moveNotSaved(Path file, String reason) {
-      done.accept(
-          new BlockMove.Outcome.MovedNotSaved(
-              "The block was moved, but Studio couldn't save " + file + reason));
+    private String movedNotSaved(SaveOutcome saved) {
+      var message = "The block was moved, but Studio couldn't save " + saved.path();
+      return switch (saved.completion()) {
+        case NEWER_EDITS -> message + " because its tab changed. Review the file before saving.";
+        case NOT_STARTED -> message + " yet. Save it to keep the move on disk.";
+        case COMPLETE ->
+            message
+                + saveFailureReason(saved)
+                + ". Its tab holds the move. Save it to keep the move on disk.";
+      };
+    }
+
+    private String saveFailureReason(SaveOutcome saved) {
+      if (saved.result() == StudioDocument.SaveResult.CONFLICT)
+        return " because it changed on disk";
+      var error = saved.error();
+      return error == null || error.getMessage() == null ? "" : ": " + error.getMessage();
     }
 
     private void decline(String problem) {
@@ -1969,24 +1975,9 @@ final class EditorPanel extends ToolWindow {
       });
     }
 
-    boolean canSave() {
-      return hasOpenTab(tab) && written != null && written.includes(tab);
+    boolean approvedToSave() {
+      return written != null && written.includes(tab);
     }
-  }
-
-  /// A save failure is different from a refusal to move. The tab still holds the change.
-  private static String movedNotSaved(SaveOutcome saved) {
-    var file = saved.path() == null ? "a file it changed" : saved.path().toString();
-    var why =
-        saved.result() == StudioDocument.SaveResult.CONFLICT
-            ? " because it changed on disk"
-            : saved.error() != null && saved.error().getMessage() != null
-                ? ": " + saved.error().getMessage()
-                : "";
-    return "The block was moved, but Studio couldn't save "
-        + file
-        + why
-        + ". Its tab holds the move. Save it to keep the move on disk.";
   }
 
   /// Reads an open tab without depending on an engine connection or touching the disk.
@@ -2161,7 +2152,7 @@ final class EditorPanel extends ToolWindow {
           return false;
         int index = openTabs.indexOf(tab);
         navigation.changeSelection(() -> {
-          openTabs.remove(index);
+          removeTabFromModel(index);
           tabs.removeTabAt(index);
           removedTabs.add(tab);
         });
@@ -2570,7 +2561,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   boolean hasOpenTab(Tab tab) {
-    return openTabs.contains(tab);
+    return openTabMembership.contains(tab);
   }
 
   void notifyStateChanged() {
@@ -3190,10 +3181,16 @@ final class EditorPanel extends ToolWindow {
   /// Adds to the source model before Swing can publish selection of the first tab.
   private void appendTab(Tab tab) {
     openTabs.add(tab);
+    openTabMembership.add(tab);
     var file = tab.editor.file();
     tabs.addTab(SitePath.slashed(file), null, tab, file.toString());
     int index = tabs.indexOfComponent(tab);
     if (index >= 0) tabs.setTabComponentAt(index, tab.title);
+  }
+
+  /// Update membership before Swing can notify selection listeners about the removal.
+  private void removeTabFromModel(int index) {
+    openTabMembership.remove(openTabs.remove(index));
   }
 
   private void showEditorProblem(
@@ -3373,7 +3370,7 @@ final class EditorPanel extends ToolWindow {
     rememberCurrentPosition(current());
     if (current() == tab) navigation.advance();
     navigation.changeSelection(() -> {
-      openTabs.remove(index);
+      removeTabFromModel(index);
       editing.removeRecovery(tab.editor.file());
       tabs.removeTabAt(index);
     });
@@ -3407,6 +3404,7 @@ final class EditorPanel extends ToolWindow {
       tab.editor.dispose();
     });
     openTabs.clear();
+    openTabMembership.clear();
     editing.clearRecovery();
     removedTabs.forEach(tab -> tab.editor.dispose());
     designHistory.close();

@@ -183,6 +183,183 @@ class WorkspaceReloadTest {
   }
 
   @Test
+  void reloadStartedBySaveNotificationStopsTheBatchOnce() throws Exception {
+    var first = Path.of("site.ae");
+    var second = Path.of("other.ae");
+    Files.writeString(directory.resolve(first), "original");
+    Files.writeString(directory.resolve(second), "other original");
+    var operations = new SessionOperations();
+    var view = workspace(DemoSite.openLocal(directory), operations);
+    var panel = view.editorPanel();
+    var opened = new CountDownLatch(1);
+    var delivery = new CompletableFuture<Runnable>();
+    var reloaded = new CompletableFuture<EditorPanel.SaveOutcome>();
+    var outcomes = new ArrayList<EditorPanel.SaveOutcome>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        area(panel).setText("first edit");
+        panel.onStateChanged(() -> {
+          if (!panel.isBusy() && second.equals(panel.currentFile())) opened.countDown();
+        });
+        panel.open(second);
+      });
+      assertTrue(opened.await(5, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() -> {
+        area(panel).setText("other edit");
+        assertTrue(panel.selectPath(first));
+        panel.saveDeliveryForTest(delivery::complete);
+        panel.onStateChanged(() -> {
+          if (panel.isBusy() || panel.currentDirty()) return;
+          panel.onStateChanged(() -> {});
+          panel.reloadCurrent(reloaded::complete);
+        });
+        panel.saveAll(outcomes::add);
+      });
+      var publish = delivery.get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> {
+        panel.saveDeliveryForTest(SwingUtilities::invokeLater);
+        publish.run();
+        assertTrue(panel.isBusy(), "The reload started inside the save notification");
+      });
+      assertNull(reloaded.get(5, TimeUnit.SECONDS).error());
+      awaitIdle(operations);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(1, outcomes.size(), "The interrupted save batch must finish once");
+        assertEquals(second, outcomes.getFirst().path());
+        assertEquals(EditorPanel.SaveCompletion.NOT_STARTED, outcomes.getFirst().completion());
+        assertNotNull(outcomes.getFirst().error());
+        assertTrue(panel.selectPath(second));
+        assertEquals("other edit", area(panel).getText());
+        assertTrue(panel.currentDirty());
+      });
+      assertEquals("first edit", Files.readString(directory.resolve(first)));
+      assertEquals("other original", Files.readString(directory.resolve(second)));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private enum SaveBatch {
+    ALL,
+    CLOSE,
+    DESIGN_FILES
+  }
+
+  @ParameterizedTest
+  @EnumSource(SaveBatch.class)
+  void editsInAnInitiallyCleanTabStayUnsavedAndPreventBatchSuccess(SaveBatch batch)
+      throws Exception {
+    var first = directory.resolve("site.ae");
+    var unrelated = Path.of("other.ae");
+    var second = directory.resolve(unrelated);
+    Files.writeString(first, "original");
+    Files.writeString(second, "other original");
+    var view = workspace();
+    var panel = view.editorPanel();
+    var opened = new CompletableFuture<Void>();
+    var delivery = new CompletableFuture<Runnable>();
+    var outcome = new CompletableFuture<EditorPanel.SaveOutcome>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        area(panel).setText("first edit");
+        panel.openForDrawing(unrelated, () -> opened.complete(null));
+      });
+      opened.get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(unrelated, panel.currentFile());
+        assertFalse(panel.currentDirty());
+        panel.saveDeliveryForTest(delivery::complete);
+        switch (batch) {
+          case ALL -> panel.saveAll(outcome::complete);
+          case CLOSE -> panel.saveAll(TabRevisions.capture(panel.openTabs()), outcome::complete);
+          case DESIGN_FILES -> panel.saveDesignFiles(outcome::complete);
+        }
+      });
+      var publish = delivery.get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(() -> {
+        area(panel).setText("unrelated edit");
+        panel.saveDeliveryForTest(SwingUtilities::invokeLater);
+        publish.run();
+      });
+      var saved = outcome.get(5, TimeUnit.SECONDS);
+      assertEquals(EditorPanel.SaveCompletion.NEWER_EDITS, saved.completion());
+      assertNull(saved.result());
+      assertNull(saved.path(), "Only the final dirty check should find the unrelated edits");
+      assertEquals("first edit", Files.readString(first));
+      assertEquals("other original", Files.readString(second));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals("unrelated edit", area(panel).getText());
+        assertTrue(panel.currentDirty());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void saveAllConflictRetryKeepsTheStartingRevisions() throws Exception {
+    var first = directory.resolve("site.ae");
+    var unrelated = Path.of("other.ae");
+    var second = directory.resolve(unrelated);
+    var remaining = Path.of("remaining.ae");
+    var third = directory.resolve(remaining);
+    Files.writeString(first, "original");
+    Files.writeString(second, "other original");
+    Files.writeString(third, "remaining original");
+    var operations = new SessionOperations();
+    var view = workspace(DemoSite.openLocal(directory), operations);
+    var panel = view.editorPanel();
+    var opened = new CompletableFuture<Void>();
+    var remainingOpened = new CompletableFuture<Void>();
+    var deliveries = new LinkedBlockingQueue<Runnable>();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        area(panel).setText("first edit");
+        panel.openForDrawing(unrelated, () -> opened.complete(null));
+      });
+      opened.get(5, TimeUnit.SECONDS);
+      SwingUtilities.invokeAndWait(
+          () -> panel.openForDrawing(remaining, () -> remainingOpened.complete(null)));
+      remainingOpened.get(5, TimeUnit.SECONDS);
+      Files.writeString(first, "external edit");
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(remaining, panel.currentFile());
+        area(panel).setText("remaining edit");
+        assertTrue(panel.selectPath(unrelated));
+        panel.saveDeliveryForTest(deliveries::add);
+        view.conflictTestHook(file -> 0);
+        view.run("file.save-all");
+      });
+      var conflict = deliveries.poll(5, TimeUnit.SECONDS);
+      assertNotNull(conflict);
+      SwingUtilities.invokeAndWait(() -> {
+        area(panel).setText("unrelated edit");
+        conflict.run();
+      });
+      var overwrite = deliveries.poll(5, TimeUnit.SECONDS);
+      assertNotNull(overwrite);
+      SwingUtilities.invokeAndWait(() -> {
+        panel.saveDeliveryForTest(SwingUtilities::invokeLater);
+        overwrite.run();
+      });
+      awaitIdle(operations);
+      assertEquals("first edit", Files.readString(first));
+      assertEquals("other original", Files.readString(second));
+      assertEquals("remaining edit", Files.readString(third));
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(panel.selectPath(unrelated));
+        assertEquals("unrelated edit", area(panel).getText());
+        assertTrue(panel.currentDirty());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
   void reloadPreservesDirtyBufferOnFailureAndRequiresDiscard() throws Exception {
     Path file = directory.resolve("site.ae");
     Files.writeString(file, "original");

@@ -37,6 +37,10 @@ final class TabRevisions {
     return tabs.size() == revisions.size() && tabs.stream().allMatch(this::includes);
   }
 
+  boolean containsTab(Tab tab) {
+    return revisions.containsKey(tab);
+  }
+
   boolean includes(Tab tab) {
     if (tab == null) return false;
     var revision = revisions.get(tab);

@@ -7,11 +7,13 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
@@ -83,16 +85,34 @@ final class EditorFileOperations {
   }
 
   void save(Tab tab, SaveConflict approved, Consumer<SaveOutcome> done) {
-    if (tab == null || editor.fileOperationBlocked()) return;
-    var snapshot = tab.buffer.captureSave();
+    if (tab == null) return;
     var file = tab.editor.file();
+    if (editor.fileOperationBlocked()) {
+      done.accept(saveNotStarted(file));
+      return;
+    }
+    var snapshot = tab.buffer.captureSave();
     editor.setFileOperationBusy(true);
     tab.saving(true);
     editor.notifyStateChanged();
+    // The notification can dispose the editor and shut down its queue before submission.
+    if (editor.formatDisposed()) {
+      editor.setFileOperationBusy(false);
+      done.accept(saveNotStarted(file));
+      return;
+    }
     queue.submit(
         () -> write(file, snapshot, approved),
         saveDelivery,
         outcome -> finishSave(tab, snapshot.document(), outcome, done));
+  }
+
+  private SaveOutcome saveNotStarted(Path file) {
+    var reason =
+        editor.formatDisposed() || editor.disposalDeferred()
+            ? "This site is closed."
+            : "Wait for the current file operation.";
+    return new SaveOutcome(file, null, new IOException(reason), null, SaveCompletion.NOT_STARTED);
   }
 
   private SaveOutcome write(Path file, EditorBuffer.SaveSnapshot snapshot, SaveConflict approved) {
@@ -134,40 +154,54 @@ final class EditorFileOperations {
   }
 
   void saveAll(Predicate<Tab> needsSave, TabRevisions approval, Consumer<SaveOutcome> done) {
-    saveNext(0, needsSave, approval, done);
+    var dirty =
+        editor.openTabs().stream()
+            .filter(tab -> approval == null || approval.containsTab(tab))
+            .filter(needsSave)
+            .toList();
+    var revisions = approval == null ? TabRevisions.capture(dirty) : approval;
+    var targets =
+        dirty.stream().map(tab -> new SaveTarget(tab, () -> revisions.includes(tab))).toList();
+    saveApproved(
+        targets,
+        outcome -> {
+          // Edits outside the captured revisions also prevent close, quit or planning.
+          if (outcome.result() == SaveResult.SAVED
+              && editor.openTabs().stream().anyMatch(needsSave)) done.accept(newerEdits(null));
+          else done.accept(outcome);
+        });
   }
 
-  private void saveNext(
-      int index, Predicate<Tab> needsSave, TabRevisions approval, Consumer<SaveOutcome> done) {
-    var tabs = editor.openTabs();
-    int next = index;
-    while (next < tabs.size() && !needsSave.test(tabs.get(next))) next++;
-    if (next >= tabs.size()) {
-      // A tab visited earlier may have acquired new edits. Close and quit must stop in that case.
-      boolean unsaved = tabs.stream().anyMatch(needsSave);
-      done.accept(
-          new SaveOutcome(
-              null,
-              unsaved ? null : SaveResult.SAVED,
-              null,
-              null,
-              unsaved ? SaveCompletion.NEWER_EDITS : SaveCompletion.COMPLETE));
+  record SaveTarget(Tab tab, BooleanSupplier approved) {}
+
+  /// Saves the approved targets. Typing after a target's write begins stays unsaved.
+  void saveApproved(List<SaveTarget> targets, Consumer<SaveOutcome> done) {
+    saveNext(targets.iterator(), done);
+  }
+
+  private void saveNext(Iterator<SaveTarget> remaining, Consumer<SaveOutcome> done) {
+    if (!remaining.hasNext()) {
+      done.accept(new SaveOutcome(null, SaveResult.SAVED, null));
       return;
     }
-    var tab = tabs.get(next);
-    if (approval != null && !approval.includes(tab)) {
-      done.accept(new SaveOutcome(tab.editor.file(), null, null, null, SaveCompletion.NEWER_EDITS));
+    var target = remaining.next();
+    var tab = target.tab();
+    if (!editor.hasOpenTab(tab) || !target.approved().getAsBoolean()) {
+      done.accept(newerEdits(tab.editor.file()));
       return;
     }
-    int following = next + 1;
+    // The preceding save has notified listeners. Admission can be refused before any write starts.
     save(
         tab,
         null,
         outcome -> {
-          if (outcome.error() != null || outcome.result() == SaveResult.CONFLICT)
-            done.accept(outcome);
-          else saveNext(following, needsSave, approval, done);
+          if (outcome.result() == SaveResult.SAVED) saveNext(remaining, done);
+          else done.accept(outcome);
         });
+  }
+
+  private static SaveOutcome newerEdits(Path file) {
+    return new SaveOutcome(file, null, null, null, SaveCompletion.NEWER_EDITS);
   }
 
   void reload(Tab tab, boolean discard, Consumer<SaveOutcome> done) {

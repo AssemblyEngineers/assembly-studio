@@ -212,7 +212,10 @@ final class DocumentActions implements AutoCloseable {
   }
 
   void saveAll(Runnable afterSave, Runnable cancelled) {
-    startBatch(new SaveRequest(afterSave, cancelled, Scope.ALL, null));
+    // Conflict resolution can restart the batch after another tab has acquired edits.
+    var dirty = editor.openTabs().stream().filter(tab -> tab.buffer.dirty()).toList();
+    var approval = TabRevisions.capture(dirty);
+    startBatch(new SaveRequest(afterSave, cancelled, Scope.ALL, approval));
   }
 
   void saveAllForClose(TabRevisions approval, Runnable afterSave, Runnable cancelled) {
@@ -291,7 +294,7 @@ final class DocumentActions implements AutoCloseable {
       request.cancel();
       return;
     }
-    // A retry resumes the batch with its original close approval, including unvisited tabs.
+    // A retry keeps the batch's original approval, including unvisited tabs.
     var remaining = request.resolvingConflict();
     switch (choice) {
       case OVERWRITE ->
