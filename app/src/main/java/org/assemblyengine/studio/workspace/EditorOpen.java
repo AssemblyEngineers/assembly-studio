@@ -88,7 +88,7 @@ final class EditorOpen {
 
     @Override
     default Location checkedDestination(String text) {
-      var location = target().in(text);
+      var location = target().resolveIn(text);
       return location == null
           ? null
           : new Location(location.file(), location.line(), location.column());

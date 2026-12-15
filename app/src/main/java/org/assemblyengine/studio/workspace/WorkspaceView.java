@@ -1614,12 +1614,17 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void openFinding(Findings.Finding f) {
     navigateFinding(
         DiagnosticLocation.fromFinding(f),
+        f.diagnostic(),
         f,
         f.diagnostic() == null ? FindingPresentation.SOURCE : FindingPresentation.INLINE);
   }
 
   private void goToFindingSource(Findings.Finding finding) {
-    navigateFinding(DiagnosticLocation.fromFinding(finding), finding, FindingPresentation.SOURCE);
+    navigateFinding(
+        DiagnosticLocation.fromFinding(finding),
+        finding.diagnostic(),
+        finding,
+        FindingPresentation.SOURCE);
   }
 
   private void showFindingRun(LocalCommandRuns.Entry entry) {
@@ -3606,10 +3611,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Opens the diagnostic's file with the caret on the start of its range.
   void goTo(LanguageServer.Diagnostic diagnostic) {
-    var location = DiagnosticLocation.from(diagnostic);
-    if (location.isPresent() && !lsp.diagnostics().contains(diagnostic))
-      location = location.map(DiagnosticLocation::primary);
-    navigateFinding(location, null, FindingPresentation.SOURCE);
+    navigateFinding(
+        DiagnosticLocation.from(diagnostic), diagnostic, null, FindingPresentation.SOURCE);
   }
 
   private enum FindingPresentation {
@@ -3644,11 +3647,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void navigateFinding(
       Optional<DiagnosticLocation> location,
+      LanguageServer.Diagnostic diagnostic,
       Findings.Finding finding,
       FindingPresentation presentation) {
     if (disposed) return;
     var origin = findingOrigin();
-    var diagnostic = finding == null ? null : finding.diagnostic();
     boolean live = diagnostic != null && lsp.diagnostics().contains(diagnostic);
     editor.openFindingLocation(
         diagnostic != null && !live ? location.map(DiagnosticLocation::primary) : location,

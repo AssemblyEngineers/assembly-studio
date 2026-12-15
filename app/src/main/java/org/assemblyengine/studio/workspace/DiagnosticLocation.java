@@ -26,7 +26,7 @@ record DiagnosticLocation(Path file, int line, int column, int end, RepairLocati
     return new SourceRange(line - 1, column - 1, end).offsetIn(text) >= 0;
   }
 
-  DiagnosticLocation in(String text) {
+  DiagnosticLocation resolveIn(String text) {
     if (repair != null && repair.matches(text)) {
       var range = repair.range();
       return new DiagnosticLocation(file, range.line() + 1, range.start() + 1, range.end());

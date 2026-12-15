@@ -71,7 +71,8 @@ import org.assemblyengine.studio.lifecycle.ChildProcesses;
 /// the polite shutdown's bound. Two processes Studio started never write one site's files together.
 public final class LiveLanguageServer implements LanguageServer {
   private static final int MAX_BODY = 8 * 1024 * 1024;
-  // An optional source location must not monopolize the protocol reader or retain a large buffer.
+  // Limit bytes on disk and UTF-16 units in open buffers. An optional location must not delay
+  // the protocol reader or retain a large source snapshot.
   private static final int MAX_REPAIR_SOURCE = 1024 * 1024;
 
   /// The compile limit Studio asks `ae serve` for, in seconds. It is the contract's default, sent
@@ -1319,9 +1320,10 @@ public final class LiveLanguageServer implements LanguageServer {
     try {
       var document = URI.create((String) params.get("uri"));
       var file = path(Path.of(document).toAbsolutePath());
-      var entries = arr(params.get("diagnostics"));
-      var publication = diagnosticPublication(file, params.get("version"), entries, epoch);
+      var raw = params.get("diagnostics");
+      var publication = diagnosticPublication(file, params.get("version"), raw, epoch);
       if (publication == null) return;
+      var entries = arr(raw);
       var repairText =
           entries.stream().anyMatch(RepairLocation::advertised) ? repairText(publication) : null;
       var path = publication.path();
@@ -1361,24 +1363,30 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   private String repairText(DiagnosticPublication publication) {
-    if (publication.source() != null) {
-      var text = publication.source().text();
-      return text.length() <= MAX_REPAIR_SOURCE ? text : null;
-    }
+    if (publication.source() != null) return editorRepairText(publication.source().text());
     // A late publication of a closed overlay does not say what is in the saved file.
     return publication.version() == null ? readRepairText(site, publication.file()) : null;
   }
 
-  /// Read the same strict UTF-8 text as the editor, including any BOM and original line endings.
+  /// Reads a bounded UTF-8 snapshot, preserving the BOM and line endings the editor can address.
   static String readRepairText(Path site, Path file) {
     try {
       var bytes = SitePath.readBytes(site, file, MAX_REPAIR_SOURCE);
       return bytes == null
           ? null
-          : StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+          : editorRepairText(
+              StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString());
     } catch (IOException | IllegalArgumentException unreadable) {
       return null;
     }
+  }
+
+  private static String editorRepairText(String text) {
+    if (text.length() > MAX_REPAIR_SOURCE) return null;
+    // The Engine counts a lone CR as a new line. The source editor's document counts LF.
+    for (int cr = text.indexOf('\r'); cr >= 0; cr = text.indexOf('\r', cr + 2))
+      if (cr + 1 == text.length() || text.charAt(cr + 1) != '\n') return null;
+    return text;
   }
 
   private static Diagnostic parseDiagnostic(
@@ -1433,7 +1441,7 @@ public final class LiveLanguageServer implements LanguageServer {
       Doc source, Map<String, Object> data, Diagnostic.SourceRange range) {
     if (source == null || !"unsupported_choice".equals(data.get("cause"))) return null;
     var text = source.text();
-    int from = range.offsetIn(text);
+    int from = Diagnostic.sourceOffset(text, range.line(), range.start(), range.end());
     int length = range.end() - range.start();
     // The held value is the bare word the finding marks.
     if (from < 0 || length < 1) return null;

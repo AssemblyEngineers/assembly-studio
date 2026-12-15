@@ -110,6 +110,8 @@ class RepairLocationTest {
     String withBom = "\uFEFF" + SOURCE;
     Files.writeString(site.resolve(file), withBom);
     assertEquals(withBom, LiveLanguageServer.readRepairText(site, file));
+    Files.writeString(site.resolve(file), SOURCE.replace("\r\n", "\r"));
+    assertNull(LiveLanguageServer.readRepairText(site, file));
     Files.write(site.resolve(file), new byte[] {(byte) 0xc3, 0x28});
     assertNull(LiveLanguageServer.readRepairText(site, file));
     Files.writeString(site.resolve(file), "#" + " ".repeat(1024 * 1024));

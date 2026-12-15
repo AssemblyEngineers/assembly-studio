@@ -78,6 +78,7 @@ class FindingRepairNavigationTest {
       await(
           () ->
               WEST.equals(view.editorPanel().currentFile())
+                  && !site.lsp().checkingDesign()
                   && view.allFindings().live().size() == 4,
           "The open design and all four Engine findings");
 
@@ -182,6 +183,12 @@ class FindingRepairNavigationTest {
       view.reveal("middle");
       view.run("view.inspector");
       view.run("finding.open-element");
+      assertSource(view, 6);
+      view.reveal("middle");
+      var message = named(view.elementInspector(), "inspectorElementMessage");
+      var inspectorSource = assertInstanceOf(JButton.class, named(message, "designMessageAction"));
+      assertEquals("Go to source", inspectorSource.getText());
+      inspectorSource.doClick();
       assertSource(view, 6);
     });
   }

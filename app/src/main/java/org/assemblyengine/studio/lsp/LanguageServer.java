@@ -248,6 +248,7 @@ public interface LanguageServer extends AutoCloseable {
 
     /// A single-line range in zero-based UTF-16 coordinates, with an exclusive end.
     public record SourceRange(int line, int start, int end) {
+      /// The start offset, or -1 when the range falls outside the text or splits a surrogate pair.
       public int offsetIn(String text) {
         int offset = sourceOffset(text, line, start, end);
         if (offset < 0
