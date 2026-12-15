@@ -42,6 +42,7 @@ import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.ui.WrapRow;
 import org.assemblyengine.studio.workspace.ProposedFileCheck.Standing;
 
 /// File choices and their status stay together. The editor owns the selected file's diff.
@@ -122,7 +123,7 @@ final class ProposalFiles extends StudioPanel {
     reject = action("proposal.reject-file", Buttons.quiet("Undo file…", Buttons.Height.COMPACT));
     undoKeep = keepAction(ProposalController.UNDO_KEEP, false);
     redoKeep = keepAction(ProposalController.REDO_KEEP, true);
-    fileActions = Ui.row(0, accept, redoKeep, Box.createHorizontalStrut(gap), reject);
+    fileActions = new WrapRow(gap, accept, redoKeep, reject);
     keptFileActions = Ui.row(0, undoKeep);
     acceptAll = action("proposal.accept", Buttons.primary("Keep changes", Buttons.Height.COMPACT));
     rejectAll = action("proposal.reject", Buttons.quiet("Undo changes…", Buttons.Height.COMPACT));
@@ -135,7 +136,7 @@ final class ProposalFiles extends StudioPanel {
     blocking.setName("agentKeepMeaning");
     blocking.setVisible(false);
     decisionHelp.setName("agentDecisionHelp");
-    decision = Ui.stack(gap, blocking, decisionHelp, Ui.row(gap, acceptAll, rejectAll));
+    decision = Ui.stack(gap, blocking, decisionHelp, new WrapRow(gap, acceptAll, rejectAll));
     setupCheckAction();
 
     conflictNote.setName("agentEditConflict");
@@ -285,6 +286,7 @@ final class ProposalFiles extends StudioPanel {
         minus = Ui.small("", "danger-text");
     boolean selectedRow;
     private final int gap = StudioTheme.px("space-6");
+    private String path = "";
 
     ChangeRow() {
       super(null);
@@ -304,7 +306,7 @@ final class ProposalFiles extends StudioPanel {
         boolean selected,
         boolean focus) {
       selectedRow = selected;
-      name.setText(file.path());
+      path = file.path();
       var standing = rowStanding(file);
       state.setText(standing);
       getAccessibleContext()
@@ -331,7 +333,33 @@ final class ProposalFiles extends StudioPanel {
       int right = place(minus, getWidth() - gap);
       right = place(plus, right);
       right = place(state, right);
-      name.setBounds(gap, 0, Math.max(0, right - gap), getHeight());
+      int width = Math.max(0, right - gap);
+      name.setText(visiblePath(width));
+      name.setBounds(gap, 0, width, getHeight());
+    }
+
+    private String visiblePath(int width) {
+      int slash = path.lastIndexOf('/');
+      if (slash < 0) return path;
+      var insets = name.getInsets();
+      int room =
+          width
+              - insets.left
+              - insets.right
+              - name.getIcon().getIconWidth()
+              - name.getIconTextGap();
+      var metrics = name.getFontMetrics(name.getFont());
+      if (metrics.stringWidth(path) <= room) return path;
+      // Folders nearest the file help distinguish matching names. Keep those that fit after
+      // reserving room for the file name. The tooltip and accessible name carry the full path.
+      var shown = path.substring(slash + 1);
+      while (slash >= 0) {
+        var suffix = "…" + path.substring(slash);
+        if (metrics.stringWidth(suffix) > room) break;
+        shown = suffix;
+        slash = path.lastIndexOf('/', slash - 1);
+      }
+      return shown;
     }
 
     private int place(JLabel label, int right) {
@@ -689,12 +717,6 @@ final class ProposalFiles extends StudioPanel {
 
   private void selection() {
     var file = list.getSelectedValue();
-    boolean canDecide = !reopened && ReviewDecisions.isPending(file, decisions);
-    if (canDecide) {
-      accept.setText("Keep " + file.path());
-      reject.setText("Undo " + file.path() + "…");
-    }
-    fileHelp.setVisible(file != null);
     // A choice can change the standing of the same comparison. Keep its scroll position.
     if (!Objects.equals(diffFile, file)) {
       cancelFilePresses();
@@ -702,11 +724,9 @@ final class ProposalFiles extends StudioPanel {
       diffSource = null;
       diff = file == null ? null : comparison(file);
     }
-    if (file != null) {
-      fileHelp.setText(fileHelp(file));
+    if (file != null)
       diffSource.setText(
           "Checkpoint " + review.checkpoint() + " compared with " + comparedTo(file));
-    }
     refreshActions();
     selected.run();
   }
@@ -722,10 +742,14 @@ final class ProposalFiles extends StudioPanel {
     model.setPressed(false);
   }
 
-  private String fileHelp(Review.FileDiff file) {
+  private String fileHelp(Review.FileDiff file, boolean keepUndone) {
     if (reopened) return "Select a file to inspect its saved change.";
+    if (keepUndone)
+      return "This file needs review again. " + diskStatus(file) + " " + undoFileHelp(file);
     return switch (decisions.get(file.path())) {
-      case KEPT -> "You kept this change. You can still compare it here.";
+      case KEPT ->
+          "Undo keep clears your decision. You’ll need to review this file again. "
+              + diskStatus(file);
       case UNDONE -> "You undid this change. The comparison shows the agent’s saved change.";
       case null ->
           switch (file.kind()) {
@@ -734,6 +758,21 @@ final class ProposalFiles extends StudioPanel {
             case CHANGED ->
                 "Keep leaves the saved file in place. Undo restores the checkpoint copy.";
           };
+    };
+  }
+
+  private static String diskStatus(Review.FileDiff file) {
+    return switch (file.kind()) {
+      case ADDED -> "The new file stays on disk.";
+      case DELETED -> "The file stays deleted.";
+      case CHANGED -> "The saved file stays unchanged.";
+    };
+  }
+
+  private static String undoFileHelp(Review.FileDiff file) {
+    return switch (file.kind()) {
+      case ADDED -> "Undo file removes the new file.";
+      case CHANGED, DELETED -> "Undo file restores the checkpoint copy.";
     };
   }
 
@@ -749,9 +788,13 @@ final class ProposalFiles extends StudioPanel {
   private JComponent comparison(Review.FileDiff file) {
     var panel = new StudioPanel(new BorderLayout());
     StudioTheme.bg(panel, "surface-editor");
+    var path = Prose.mono(file.path(), "text-primary");
+    path.setFont(StudioTheme.font("ui-title"));
+    path.setFocusable(false);
+    path.setToolTipText(file.path());
     diffSource = Ui.small("", "text-secondary");
     panel.add(
-        PaneContent.header(Ui.column(StudioTheme.px("space-4"), Ui.title(file.path()), diffSource)),
+        PaneContent.header(Ui.stack(StudioTheme.px("space-4"), path, diffSource)),
         BorderLayout.NORTH);
     panel.add(
         file.text()
@@ -801,41 +844,65 @@ final class ProposalFiles extends StudioPanel {
   }
 
   void refreshActions() {
-    for (var b : List.of(accept, reject, acceptAll, rejectAll, openConflict)) {
-      var why = actions.unavailableReason((String) b.getClientProperty("studio.actionId"));
+    var row = selectedRow();
+    for (var button : List.of(accept, reject)) {
+      var why = unavailableReason(button);
+      button.setEnabled(why == null);
+      describeFileAction(button, row, why);
+    }
+    for (var b : List.of(acceptAll, rejectAll, openConflict)) {
+      var why = unavailableReason(b);
       b.setEnabled(why == null);
       b.setToolTipText(why);
       b.getAccessibleContext().setAccessibleDescription(why);
     }
-    refreshFileActions();
+    refreshFileActions(row);
   }
 
   void redoKeepPath(String path) {
     redoKeepPath = path;
   }
 
-  private void refreshFileActions() {
-    var row = selectedRow();
+  private void refreshFileActions(Review.FileDiff row) {
     boolean kept = row != null && !reopened && decisions.get(row.path()) == FileDecision.KEPT;
     boolean pending = !reopened && ReviewDecisions.isPending(row, decisions);
+    // Redo can be temporarily unavailable while the file still needs review again.
+    boolean keepUndone = pending && row.path().equals(redoKeepPath);
     refreshKeepAction(undoKeep, row, kept);
-    refreshKeepAction(redoKeep, row, pending && row.path().equals(redoKeepPath));
+    refreshKeepAction(redoKeep, row, keepUndone);
     accept.setVisible(pending && !redoKeep.isVisible());
     reject.setVisible(pending);
     fileActions.setVisible(pending);
     keptFileActions.setVisible(kept);
+    fileHelp.setVisible(row != null);
+    if (row != null) {
+      var help = fileHelp(row, keepUndone);
+      if (!help.equals(fileHelp.getText())) fileHelp.setText(help);
+    }
   }
 
   private void refreshKeepAction(JButton button, Review.FileDiff row, boolean applies) {
-    var id = (String) button.getClientProperty("studio.actionId");
-    var why = actions.unavailableReason(id);
+    var why = unavailableReason(button);
     if (why != null || !applies) cancelPress(button);
     button.setEnabled(applies && why == null);
     button.setVisible(applies && (why == null || button == undoKeep));
-    var name = row == null ? button.getText() : button.getText() + " for " + row.path();
+    describeFileAction(button, row, why);
+  }
+
+  private String unavailableReason(JButton button) {
+    return actions.unavailableReason((String) button.getClientProperty("studio.actionId"));
+  }
+
+  private static void describeFileAction(JButton button, Review.FileDiff row, String why) {
+    var name = button.getText();
+    var description = why;
+    if (row != null) {
+      name = name.replace("…", "") + " for " + row.path();
+      description = why == null ? row.path() : why + "\n" + row.path();
+    }
     button.setToolTipText(why == null ? name : why);
     button.getAccessibleContext().setAccessibleName(name);
-    button.getAccessibleContext().setAccessibleDescription(why);
+    button.getAccessibleContext().setAccessibleDescription(description);
   }
 
   List<Review.FileDiff> pending() {

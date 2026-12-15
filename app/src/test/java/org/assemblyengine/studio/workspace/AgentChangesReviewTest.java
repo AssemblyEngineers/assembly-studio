@@ -5,14 +5,17 @@ import static org.assemblyengine.studio.shapes.AddressFixtures.height;
 import static org.assemblyengine.studio.shapes.AddressFixtures.reply;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.Rectangle;
 import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -29,6 +32,7 @@ import java.util.function.Predicate;
 import javax.swing.AbstractButton;
 import javax.swing.JLabel;
 import javax.swing.JList;
+import javax.swing.JViewport;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
@@ -343,7 +347,9 @@ class AgentChangesReviewTest {
       assertTrue(ui(() -> decision.isVisible() && !decision.isEnabled()), action);
       var reason = ui(() -> view.unavailableReason(action));
       assertNotNull(reason, action);
-      assertEquals(reason, ui(() -> decision.getAccessibleContext().getAccessibleDescription()));
+      var description = action.endsWith("-file") ? reason + "\ngate.ae" : reason;
+      assertEquals(
+          description, ui(() -> decision.getAccessibleContext().getAccessibleDescription()));
     }
     assertEquals(MOVED, ui(() -> view.proposals().review().files().getFirst().after()));
     assertEquals(ownEdits, ui(() -> view.editorPanel().currentText()));
@@ -459,6 +465,130 @@ class AgentChangesReviewTest {
     assertEquals(List.of(MOVE), listed.stream().map(c -> c.sentence()).toList());
     assertEquals(new DesignAddress("gate", AREA), listed.getFirst().designAddress());
     assertTrue(statusText().contains("Agent changes · 1 file to decide"), statusText());
+  }
+
+  @Test
+  void nestedFileDecisionButtonsCanBeScrolledIntoViewInTheMountedReview() throws Exception {
+    var folder = "designs/east-approach/service-platform/retaining-walls/";
+    var path = folder + "north-platform-retaining-wall.ae";
+    var shortPath = folder + "south.ae";
+    var controller = view.proposals();
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var turn = ui(controller::prepareAgentTurn).get(20, TimeUnit.SECONDS);
+    var nestedFiles =
+        List.of(
+            path,
+            shortPath,
+            folder + "access-landing.ae",
+            folder + "drainage.ae",
+            folder + "east-corner.ae",
+            folder + "west-footing.ae",
+            folder + "inspection-stair.ae",
+            folder + "service-ramp.ae",
+            folder + "stair-landing.ae");
+    for (var file : nestedFiles) write(file, "# New approach work\n");
+    ui(() -> controller.finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    until(() -> controller.pane().showingAgent() && !controller.busy());
+    assertEquals(nestedFiles.size(), ui(() -> controller.pane().proposalFiles.pending().size()));
+    selectReviewFile(path);
+    assertSelectedFile(path + ", Added");
+
+    var keep = button("proposal.accept-file");
+    var undo = button("proposal.reject-file");
+    var undoAll = button("proposal.reject");
+    SwingUtilities.invokeAndWait(() -> {
+      view.setSize(UIScale.scale(1440), UIScale.scale(900));
+      settle(view);
+      view.run("proposal.review-files");
+      var dock = view.dockHost();
+      var sizes = dock.sizes();
+      for (int width : List.of(344, 220)) {
+        dock.sizes(new PaneLayout.Sizes(width, sizes.right(), sizes.editor(), sizes.bottom()));
+        settle(view);
+        assertEquals("review", dock.selectedTaskPane());
+        assertEquals(width, controller.pane().getWidth(), "the review fits its allotted width");
+        assertFileButtonsCanScrollIntoView(keep, undo);
+        assertButtonFullyVisible(undoAll);
+      }
+    });
+    for (var file : List.of(path, shortPath)) {
+      selectReviewFile(file);
+      SwingUtilities.invokeAndWait(() -> {
+        settle(view);
+        assertNestedFileTarget(controller.pane(), keep, undo, file, file.equals(shortPath));
+      });
+    }
+    selectReviewFile(path);
+    if (UIScale.getUserScaleFactor() == 1f)
+      ReviewScreenshotTest.shootEveryTheme(
+          "review-agent-nested-file", view, new Dimension(1440, 900));
+    SwingUtilities.invokeAndWait(() -> checkMinimumWidthReview(keep, undo));
+  }
+
+  private static void assertNestedFileTarget(
+      ReviewPane pane, AbstractButton keep, AbstractButton undo, String path, boolean nameFits) {
+    var list = (JList<?>) ExtensionUiFixture.named(pane, "proposalFiles");
+    assertSelectedPathInRow(list, path, nameFits);
+    assertTrue(showsText(pane.proposalFiles.diff(), path), path);
+    assertFileButtonTarget(keep, "Keep file", path);
+    assertFileButtonTarget(undo, "Undo file…", path);
+  }
+
+  private void checkMinimumWidthReview(AbstractButton keep, AbstractButton undo) {
+    view.setSize(960, 640);
+    settle(view);
+    view.run("proposal.review-files");
+    settle(view);
+    assertEquals("review", view.dockHost().selectedTaskPane());
+    var viewport =
+        assertInstanceOf(JViewport.class, SwingUtilities.getAncestorOfClass(JViewport.class, keep));
+    viewport.setViewPosition(new java.awt.Point());
+    assertFileButtonsCanScrollIntoView(keep, undo);
+    assertTrue(viewport.getViewPosition().y > 0, "the file controls are below the first page");
+  }
+
+  private static <T> void assertSelectedPathInRow(JList<T> list, String path, boolean nameFits) {
+    int selected = list.getSelectedIndex();
+    var bounds = list.getCellBounds(selected, selected);
+    var hover = new MouseEvent(list, MouseEvent.MOUSE_MOVED, 0, 0, 1, bounds.y + 1, 0, false);
+    assertEquals(path, list.getToolTipText(hover));
+    var row =
+        assertInstanceOf(
+            Container.class,
+            list.getCellRenderer()
+                .getListCellRendererComponent(
+                    list, list.getSelectedValue(), selected, true, false));
+    var name = assertInstanceOf(JLabel.class, row.getComponent(0));
+    var badge = assertInstanceOf(JLabel.class, row.getComponent(1));
+    assertEquals("Added", badge.getText());
+    assertTrue(name.getX() + name.getWidth() <= badge.getX(), "the badge overlaps the file name");
+    assertTrue(badge.getX() + badge.getWidth() <= row.getWidth(), "the badge is clipped");
+    assertTrue(name.getText().endsWith(Path.of(path).getFileName().toString()), name.getText());
+    if (nameFits)
+      assertTrue(
+          name.getPreferredSize().width <= name.getWidth(),
+          () -> name.getText() + " is clipped to " + name.getWidth() + " px");
+  }
+
+  private static void assertFileButtonTarget(AbstractButton button, String label, String path) {
+    assertEquals(label, button.getText());
+    var access = button.getAccessibleContext();
+    assertEquals(label.replace("…", "") + " for " + path, access.getAccessibleName());
+    assertEquals(path, access.getAccessibleDescription());
+  }
+
+  private static void assertFileButtonsCanScrollIntoView(AbstractButton keep, AbstractButton undo) {
+    keep.scrollRectToVisible(new Rectangle(keep.getSize()));
+    undo.scrollRectToVisible(new Rectangle(undo.getSize()));
+    assertButtonFullyVisible(keep);
+    assertButtonFullyVisible(undo);
+  }
+
+  private static void assertButtonFullyVisible(AbstractButton button) {
+    assertTrue(button.isVisible() && button.isEnabled(), button.getName());
+    var bounds = new Rectangle(button.getSize());
+    assertTrue(bounds.width > 0 && bounds.height > 0, button.getName());
+    assertEquals(bounds, button.getVisibleRect(), button.getName());
   }
 
   @Test
@@ -998,7 +1128,9 @@ class AgentChangesReviewTest {
     assertSelectedFile("gate.ae, Kept");
     assertSame(diff, ui(pane.proposalFiles::diff));
     assertFileChoices(false);
-    assertFileHelp("You kept this change. You can still compare it here.");
+    assertFileHelp(
+        "Undo keep clears your decision. You’ll need to review this file again."
+            + " The saved file stays unchanged.");
 
     selectReviewFile("fence.ae");
     assertFileHelp("Keep leaves the file deleted. Undo brings back the checkpoint copy.");
@@ -1018,6 +1150,71 @@ class AgentChangesReviewTest {
     assertTrue(
         ui(() ->
             showsText(pane, "Keep changes and Undo changes apply only to files still to decide.")));
+  }
+
+  @Test
+  void undoingKeepLeavesNewAndDeletedFilesAsTheAgentSavedThem() throws Exception {
+    var controller = view.proposals();
+    write("fence.ae", "# Fence\n");
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var turn = ui(controller::prepareAgentTurn).get(20, TimeUnit.SECONDS);
+    Files.delete(site.resolve("fence.ae"));
+    write("gate.ae", MOVED);
+    write("signal.ae", "# New signal\n");
+    ui(() -> controller.finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
+    until(() -> controller.pane().showingAgent() && !controller.busy());
+
+    assertKeepRoundTrip(
+        "signal.ae",
+        "The new file stays on disk.",
+        "Undo file removes the new file.",
+        Optional.of("# New signal\n"));
+    assertKeepRoundTrip(
+        "fence.ae",
+        "The file stays deleted.",
+        "Undo file restores the checkpoint copy.",
+        Optional.empty());
+  }
+
+  private void assertKeepRoundTrip(
+      String path, String diskHelp, String undoHelp, Optional<String> saved) throws Exception {
+    var controller = view.proposals();
+    selectReviewFile(path);
+    var diff = ui(controller.pane().proposalFiles::diff);
+    SwingUtilities.invokeAndWait(button("proposal.accept-file")::doClick);
+    until(() -> !controller.busy() && controller.proposal().decidedFiles().containsKey(path));
+    assertFileHelp(
+        "Undo keep clears your decision. You’ll need to review this file again. " + diskHelp);
+    var undoKeep = button(ProposalController.UNDO_KEEP);
+    SwingUtilities.invokeAndWait(() -> {
+      assertFileButtonTarget(undoKeep, "Undo keep", path);
+      assertTrue(undoKeep.isVisible() && undoKeep.isEnabled());
+      undoKeep.doClick();
+    });
+    until(() -> !controller.busy() && !controller.proposal().decidedFiles().containsKey(path));
+    assertSame(diff, ui(controller.pane().proposalFiles::diff));
+    assertFileHelp("This file needs review again. " + diskHelp + " " + undoHelp);
+    assertFileOnDisk(path, saved);
+
+    selectReviewFile("gate.ae");
+    assertFileHelp("Keep leaves the saved file in place. Undo restores the checkpoint copy.");
+    selectReviewFile(path);
+    var redoKeep = button(ProposalController.REDO_KEEP);
+    SwingUtilities.invokeAndWait(() -> {
+      assertFileButtonTarget(redoKeep, "Redo keep", path);
+      assertTrue(redoKeep.isVisible() && redoKeep.isEnabled());
+      redoKeep.doClick();
+    });
+    until(() -> !controller.busy() && controller.proposal().decidedFiles().containsKey(path));
+    assertSelectedFile(path + ", Kept");
+    assertFileHelp(
+        "Undo keep clears your decision. You’ll need to review this file again. " + diskHelp);
+    assertFileOnDisk(path, saved);
+  }
+
+  private void assertFileOnDisk(String path, Optional<String> saved) throws IOException {
+    if (saved.isPresent()) assertEquals(saved.get(), read(path));
+    else assertTrue(Files.notExists(site.resolve(path)), path);
   }
 
   private void assertReopenedDecision(ReviewPane pane) throws Exception {
