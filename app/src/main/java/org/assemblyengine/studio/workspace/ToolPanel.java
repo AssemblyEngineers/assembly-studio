@@ -1564,10 +1564,7 @@ final class ToolPanel {
           catalogState != CatalogState.READY || tools.isEmpty()
               ? catalogNote
               : session.unavailableReason("scratch");
-      case "tools.commit" -> {
-        String reason = drawingEditor.finishRefusal();
-        yield reason != null ? reason : session.unavailableReason("commit");
-      }
+      case "tools.commit" -> finishRefusal();
       case "tools.raise-box-top",
           "tools.lower-box-top",
           "tools.raise-box-bottom",
@@ -1601,6 +1598,13 @@ final class ToolPanel {
         && !session.footprintLevelStep()
         && session.drawing().size() >= placement.max()) return "Use Back to change a point.";
     return session.unavailableReason("place");
+  }
+
+  private String finishRefusal() {
+    String measurement = layer.measurementFinishRefusal();
+    if (measurement != null) return measurement;
+    String coordinates = drawingEditor.finishRefusal();
+    return coordinates != null ? coordinates : session.finishRefusal();
   }
 
   private String finishPickReason() {

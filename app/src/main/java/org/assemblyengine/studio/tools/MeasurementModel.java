@@ -4,9 +4,13 @@ import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.ToolClient;
+import org.assemblyengine.studio.ui.kit.NumberField;
 
 /// One value drives both the cursor measurement and the drawing prompt field.
 public final class MeasurementModel {
+  private static final String WHOLE_NUMBER = "Type a whole number.";
+  private static final String POSITIVE_HEIGHT = "Height must be a positive whole number.";
+
   public enum Dimension {
     NONE,
     WIDTH,
@@ -56,6 +60,19 @@ public final class MeasurementModel {
 
   public boolean active() {
     return active;
+  }
+
+  /// A typed value belongs to the input until Enter applies it to the drawing.
+  public String finishRefusal() {
+    if (typedText == null) return null;
+    long value;
+    try {
+      value = NumberField.parse(typedText);
+    } catch (IllegalArgumentException incomplete) {
+      return WHOLE_NUMBER;
+    }
+    String reason = measurementError(value);
+    return reason == null ? "Press Enter to accept the typed measurement." : reason;
   }
 
   public void refresh(Point cursor) {
@@ -133,28 +150,34 @@ public final class MeasurementModel {
 
   private void validateTypedText() {
     if (typedText == null || typedText.isEmpty() || step != 3) return;
-    long value;
     try {
-      value = parse(typedText);
+      error = measurementError(NumberField.parse(typedText));
     } catch (IllegalArgumentException incomplete) {
-      return;
+      // Wait for Enter before showing a parse error in the measurement field.
     }
-    if (dimension() == Dimension.LEVEL) {
-      error = session.typedHeightError(value);
-      return;
-    }
-    if (value < 1) {
-      error = "Height must be a positive whole number.";
-      return;
-    }
-    long top;
+  }
+
+  private String measurementError(long value) {
+    return switch (dimension()) {
+      case WIDTH -> session.boxDimensionsError(value, currentLength());
+      case LENGTH -> session.boxDimensionsError(width, value);
+      case HEIGHT -> heightMeasurementError(value);
+      case LEVEL -> session.typedHeightError(value);
+      case NONE -> null;
+    };
+  }
+
+  private String heightMeasurementError(long height) {
+    if (height < 1) return POSITIVE_HEIGHT;
     try {
-      top = Math.addExact(Math.min(first.y(), session.drawing().getLast().y()), value - 1);
+      return session.typedHeightError(heightTop(height));
     } catch (ArithmeticException overflow) {
-      error = "Height must be a positive whole number.";
-      return;
+      return POSITIVE_HEIGHT;
     }
-    error = session.typedHeightError(top);
+  }
+
+  private long heightTop(long height) {
+    return Math.addExact(Math.min(first.y(), session.drawing().getLast().y()), height - 1);
   }
 
   public boolean backspace() {
@@ -198,6 +221,11 @@ public final class MeasurementModel {
   }
 
   public boolean accept() {
+    return accept(session::commit);
+  }
+
+  /// Finishing is a separate command so the workspace can check its other input before writing.
+  public boolean accept(Runnable finish) {
     if (!active) return false;
     if (step == 0) {
       if (pointer != null) session.addCell(pointer);
@@ -205,9 +233,19 @@ public final class MeasurementModel {
       return true;
     }
     if (!state.visible()) return false;
-    if (step == 1 || step == 2) return acceptSize();
-    if (step == 3) return acceptFinal();
-    return false;
+    long value;
+    try {
+      value = typedText == null ? state.value() : NumberField.parse(typedText);
+    } catch (IllegalArgumentException invalid) {
+      error = WHOLE_NUMBER;
+      publish();
+      return true;
+    }
+    error = measurementError(value);
+    if (error != null) publish();
+    else if (step == 3) acceptFinal(value, finish);
+    else acceptSize(value);
+    return true;
   }
 
   public void pointerPlaced() {
@@ -255,87 +293,30 @@ public final class MeasurementModel {
     return true;
   }
 
-  private boolean acceptSize() {
-    long value;
-    try {
-      value = typedText == null ? state.value() : parse(typedText);
-    } catch (IllegalArgumentException invalid) {
-      error = "Type a whole number.";
-      publish();
-      return true;
-    }
-    long nextWidth = step == 1 ? value : width;
-    long nextLength = step == 2 ? value : currentLength();
-    error = session.boxDimensionsError(nextWidth, nextLength);
-    if (error != null) {
-      publish();
-      return true;
-    }
-    width = nextWidth;
-    length = nextLength;
+  private void acceptSize(long value) {
+    width = step == 1 ? value : width;
+    length = step == 2 ? value : currentLength();
     typedText = null;
     step++;
-    error = null;
     if (!session.setBoxDimensions(width, length)) {
       step--;
       error = session.drawingError();
     }
     refresh(pointer);
-    return true;
   }
 
-  private boolean acceptFinal() {
-    long value;
-    try {
-      value = typedText == null ? state.value() : parse(typedText);
-    } catch (IllegalArgumentException invalid) {
-      error = "Type a whole number.";
-      publish();
-      return true;
-    }
+  private void acceptFinal(long value, Runnable finish) {
+    typedText = null;
     if (dimension() == Dimension.LEVEL) {
-      error = session.typedHeightError(value);
-      if (error != null) {
-        publish();
-        return true;
-      }
-      typedText = null;
       session.addCell(new Point(first.x(), value, first.z()));
-      error = session.drawingError();
-      if (error != null) {
-        typedText = Long.toString(value);
-        publish();
-        return true;
-      }
     } else {
-      long base = Math.min(first.y(), session.drawing().getLast().y());
-      long top;
-      try {
-        if (value < 1) throw new ArithmeticException();
-        top = Math.addExact(base, value - 1);
-      } catch (ArithmeticException invalid) {
-        error = "Height must be a positive whole number.";
-        publish();
-        return true;
-      }
-      error = session.typedHeightError(top);
-      if (error != null) {
-        publish();
-        return true;
-      }
-      typedText = null;
-      session.setHeight(top, true);
-      error = session.drawingError();
-      if (error != null) {
-        typedText = Long.toString(value);
-        publish();
-        return true;
-      }
+      session.setHeight(heightTop(value), true);
     }
-    error = null;
-    session.commit();
+    error = session.drawingError();
+    if (error != null) typedText = Long.toString(value);
+    // The finish decision must see the applied value and the cleared input together.
     publish();
-    return true;
+    if (error == null) finish.run();
   }
 
   private void begin() {
@@ -439,9 +420,5 @@ public final class MeasurementModel {
     } catch (ArithmeticException overflow) {
       return delta < 0 ? Long.MIN_VALUE : Long.MAX_VALUE;
     }
-  }
-
-  private static long parse(String text) {
-    return org.assemblyengine.studio.ui.kit.NumberField.parse(text);
   }
 }

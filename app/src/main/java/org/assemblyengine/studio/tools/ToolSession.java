@@ -1172,6 +1172,22 @@ public final class ToolSession implements AutoCloseable {
     return unavailableReason("move");
   }
 
+  /// Checks the applied drawing. The workspace checks any unsubmitted input first.
+  public String finishRefusal() {
+    String reason = unavailableReason("commit");
+    return reason != null ? reason : drawingCommitError();
+  }
+
+  private String drawingCommitError() {
+    if (placement() instanceof ToolClient.Box) {
+      String reason = refusedHeight ? drawingError : draftBoxError();
+      if (reason != null) return reason;
+    }
+    return footprintLevelStep()
+        ? LevelValidation.refusal(levelValue(), levelRange().orElse(null))
+        : null;
+  }
+
   public void begin(ToolClient.ToolInfo info, Target target) {
     begin(info, target, false);
   }
@@ -1521,12 +1537,10 @@ public final class ToolSession implements AutoCloseable {
 
   public void commit() {
     if (!available("commit")) return;
-    if (placement() instanceof ToolClient.Box) {
-      String reason = refusedHeight ? drawingError : draftBoxError();
-      if (reason != null) {
-        drawingError(reason);
-        return;
-      }
+    String reason = drawingCommitError();
+    if (reason != null) {
+      drawingError(reason);
+      return;
     }
     if (hostDraft != null) {
       commitHostDraft();
@@ -1546,13 +1560,6 @@ public final class ToolSession implements AutoCloseable {
 
   private void commitHostDraft() {
     var level = footprintLevelStep() ? levelValue() : null;
-    if (level != null) {
-      String reason = LevelValidation.refusal(level, levelRange().orElse(null));
-      if (reason != null) {
-        drawingError(reason);
-        return;
-      }
-    }
     var points = gesturePoints();
     if (heightOnly() && points.equals(originalHeight)) {
       endTool();

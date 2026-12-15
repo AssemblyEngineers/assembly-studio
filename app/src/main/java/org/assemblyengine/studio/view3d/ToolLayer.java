@@ -225,14 +225,14 @@ public final class ToolLayer {
         "ENTER",
         "measurement.accept",
         () -> {
-          if (!measurement.accept()) prompt.finish();
+          if (!acceptMeasurement()) prompt.finish();
         });
     bindMeasurementKey(
         component,
         "TAB",
         "measurement.next",
         () -> {
-          if (!measurement.state().visible() || !measurement.accept()) component.transferFocus();
+          if (!measurement.state().visible() || !acceptMeasurement()) component.transferFocus();
         });
     bindMeasurementKey(
         component,
@@ -282,13 +282,13 @@ public final class ToolLayer {
 
   private void bindMeasurementField() {
     var input = prompt.measurementField().input();
-    bindMeasurementKey(input, "ENTER", "measurement.accept", measurement::accept);
+    bindMeasurementKey(input, "ENTER", "measurement.accept", this::acceptMeasurement);
     bindMeasurementKey(
         input,
         "TAB",
         "measurement.next",
         () -> {
-          if (measurement.accept()) input.requestFocusInWindow();
+          if (acceptMeasurement()) input.requestFocusInWindow();
           else input.transferFocus();
         });
     bindMeasurementKey(
@@ -334,7 +334,11 @@ public final class ToolLayer {
   }
 
   public boolean acceptMeasurement() {
-    return measurement.accept();
+    return measurement.accept(() -> drawingCommand.accept("tools.commit"));
+  }
+
+  public String measurementFinishRefusal() {
+    return measurement.finishRefusal();
   }
 
   public boolean escapeMeasurement() {
@@ -386,7 +390,7 @@ public final class ToolLayer {
     if (externalJobs.getAsBoolean())
       return externalJobWaits.getAsBoolean() ? SOLVE_WAITS : "Wait for the running job.";
     return switch (id) {
-      case "tools.commit" -> session.unavailableReason("commit");
+      case "tools.commit" -> finishRefusal();
       case "tools.draw-remove" -> session.backReason();
       case "tools.cancel" -> session.unavailableReason("cancel");
       case "tools.retry-drawing" -> session.canRetry() ? null : "No drawing to retry.";
@@ -397,6 +401,11 @@ public final class ToolLayer {
       case "tools.cancel-job" -> session.unavailableReason("cancel-job");
       default -> "This action is only available from the workspace.";
     };
+  }
+
+  private String finishRefusal() {
+    String reason = measurement.finishRefusal();
+    return reason != null ? reason : session.finishRefusal();
   }
 
   private void runDrawingCommand(String id) {
@@ -746,7 +755,7 @@ public final class ToolLayer {
         trackingHeight = true;
       }
     } else if (closesSequence(points, top)) {
-      session.commit();
+      drawingCommand.accept("tools.commit");
     } else if (points.size() < session.placement().max()) {
       session.addCell(hover);
     }

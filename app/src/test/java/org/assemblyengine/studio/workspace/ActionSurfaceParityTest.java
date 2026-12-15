@@ -300,7 +300,7 @@ final class ActionSurfaceParityTest {
     return found;
   }
 
-  private static org.assemblyengine.studio.ui.QuickPicker<?> palette(ActionContext context) {
+  static org.assemblyengine.studio.ui.QuickPicker<?> palette(ActionContext context) {
     try {
       // The public show method creates a native window, which cannot run in headless tests.
       Method createPicker =

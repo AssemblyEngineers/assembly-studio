@@ -365,9 +365,13 @@ public final class DrawingPrompt extends StudioPanel {
       String label = finishLabel(session);
       finish.putClientProperty("studio.fullLabel", label);
       if (!label.equals(finish.getText())) finish.setText(label);
-      String reason = finishReason(session);
+      String reason = refusal == null ? session.finishRefusal() : null;
       buttonState(finish, "tools.commit", "Enter", reason);
-      showReason(finishWhy, unavailable(finish), "");
+      String unavailable = unavailable(finish);
+      showReason(
+          finishWhy,
+          unavailable == null || unavailable.equals(measurementState.error()) ? null : unavailable,
+          "");
       if (session.writesDesign())
         finish.setToolTipText(finish.getToolTipText() + " " + WRITES_DESIGN);
       finish.getAccessibleContext().setAccessibleDescription(finish.getToolTipText());
@@ -398,17 +402,6 @@ public final class DrawingPrompt extends StudioPanel {
                     : session.usesGroundFootprintLevel() ? " (ground)" : "");
     }
     return label;
-  }
-
-  private String finishReason(ToolSession session) {
-    String reason = session.unavailableReason("commit");
-    if (reason == null && measurementState.visible()) {
-      if (measurementState.error() != null) reason = measurementState.error();
-      else if (measurementState.dimension() == MeasurementModel.Dimension.WIDTH
-          || measurementState.dimension() == MeasurementModel.Dimension.LENGTH)
-        reason = "Set the remaining dimensions first.";
-    }
-    return reason;
   }
 
   private void showReason(JLabel label, String reason, String prefix) {

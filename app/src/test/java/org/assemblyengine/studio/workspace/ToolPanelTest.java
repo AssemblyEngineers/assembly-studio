@@ -6,28 +6,39 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.DefaultKeyboardFocusManager;
+import java.awt.Dimension;
 import java.awt.KeyboardFocusManager;
+import java.awt.event.ActionEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.StudioAction;
+import org.assemblyengine.studio.api.Contributions.Footprint;
 import org.assemblyengine.studio.api.Contributions.LevelRange;
+import org.assemblyengine.studio.api.Contributions.ReachableLevels;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.Target;
 import org.assemblyengine.studio.serve.ToolClient;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -36,11 +47,23 @@ import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.tools.DrawingPrompt;
 import org.assemblyengine.studio.tools.ToolSession;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class ToolPanelTest {
   private static final WorkspaceClient.ElementTarget PIECE =
       new WorkspaceClient.ElementTarget("piece.ae", new WorkspaceEdit.Position(0, 0));
+  private static final String UNREACHABLE_LEVEL =
+      "Level -60 can't be reached. Reachable levels: -61 only.";
+  private static final String CHECKING_LEVEL = "Wait for the level check to finish.";
+
+  enum FinishCommand {
+    ENTER,
+    BUTTON,
+    PALETTE
+  }
 
   @Test
   void coordinateEntryPreservesThousandthsAndRejectsLossyValues() {
@@ -54,34 +77,27 @@ class ToolPanelTest {
         () -> ToolPanel.parseCoordinates("9223372036854775807, 2, 3"));
   }
 
-  @Test
-  void canvasTypingStaysInSyncWithAccessibleMeasurementAtNarrowWidth() throws Exception {
-    var level =
-        new ToolSession.FootprintLevel(
-            "Pad level",
-            MemberType.INTEGER,
-            new MemberValue.IntegerValue(-61),
-            ignored -> Optional.of(new LevelRange(-61, -61)));
+  @ParameterizedTest
+  @EnumSource(FinishCommand.class)
+  void canvasTypingStaysInSyncWithAccessibleMeasurementAtNarrowWidth(FinishCommand command)
+      throws Exception {
+    var level = padLevel(-61, ignored -> Optional.of(new LevelRange(-61, -61)));
     SwingUtilities.invokeAndWait(() -> {
       var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
       var focus = new Focus();
       KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
       try (var ui = new ToolPanelHarness(recordedTools())) {
         ui.view.setSize(380, 420);
-        ui.panel.session().beginDrawing(padDraft(level));
+        var writtenLevels = new ArrayList<MemberValue>();
+        ui.panel.session().beginDrawing(padDraft(level, writtenLevels));
         ui.panel.session().addCell(new Point(0, -61, 0));
         focus.give(ui.view);
         ui.view.doLayout();
-        var prompt =
-            descendants(ui.view).stream()
-                .filter(DrawingPrompt.class::isInstance)
-                .map(DrawingPrompt.class::cast)
-                .findFirst()
-                .orElseThrow();
+        var prompt = drawingPrompt(ui);
         ui.view.dispatchEvent(
             new MouseEvent(
                 ui.view, MouseEvent.MOUSE_MOVED, 0, 0, 80, 80, 0, false, MouseEvent.NOBUTTON));
-        assertAccessibleLevelEntry(ui, focus, prompt);
+        assertAccessibleLevelEntry(ui, focus, prompt, command, writtenLevels);
         assertEscapeRestoresLevelBeforeCancelling(ui, focus, prompt, level);
       } finally {
         KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
@@ -90,7 +106,11 @@ class ToolPanelTest {
   }
 
   private static void assertAccessibleLevelEntry(
-      ToolPanelHarness ui, Focus focus, DrawingPrompt prompt) {
+      ToolPanelHarness ui,
+      Focus focus,
+      DrawingPrompt prompt,
+      FinishCommand command,
+      List<MemberValue> writtenLevels) {
     var canvas = ui.view;
     var measurement = prompt.measurementField();
     var input = measurement.input();
@@ -109,8 +129,7 @@ class ToolPanelTest {
     key(focus, canvas, KeyEvent.VK_6, '6');
     key(focus, canvas, KeyEvent.VK_0, '0');
     assertEquals("-60", input.getText());
-    assertEquals(
-        "Level -60 can't be reached. Reachable levels: -61 only.", measurement.invalidMessage());
+    assertEquals(UNREACHABLE_LEVEL, measurement.invalidMessage());
     assertTrue(ui.panel.measurementTyping());
     assertEquals("-60", ui.panel.measurementDisplayValue());
 
@@ -120,18 +139,201 @@ class ToolPanelTest {
     assertEquals("0", input.getText());
     accessibleText.setTextContents("-60");
     assertEquals("-60", input.getText());
-    assertEquals(
-        "Level -60 can't be reached. Reachable levels: -61 only.", measurement.invalidMessage());
+    assertEquals(UNREACHABLE_LEVEL, measurement.invalidMessage());
+
+    var finish = finishButton(prompt);
+    switch (command) {
+      case ENTER -> press(focus, canvas, KeyEvent.VK_ENTER);
+      case BUTTON -> finish.doClick(0);
+      case PALETTE -> chooseFinishInPalette(ui);
+    }
+    assertEquals(List.of(), writtenLevels, "Refusing the typed level must leave the design alone");
+    assertNotNull(ui.panel.session().hostDraft());
+    assertEquals("-60", input.getText());
+    assertFinishRefused(ui, finish, UNREACHABLE_LEVEL);
+    if (command == FinishCommand.PALETTE) assertEquals(UNREACHABLE_LEVEL, ui.messages.getLast());
 
     accessibleText.setTextContents("-61");
     press(focus, canvas, KeyEvent.VK_ENTER);
     assertNull(ui.panel.session().hostDraft());
+    assertEquals(List.of(new MemberValue.IntegerValue(-61)), writtenLevels);
+  }
+
+  @Test
+  void acceptingAReachableMeasurementChecksTheOtherInputBeforeSaving() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      try (var ui = new ToolPanelHarness(recordedTools())) {
+        ui.panel.layer().siteBounds(new Span(new Point(0, -64, 0), new Point(15, -59, 15)));
+        var written = new ArrayList<MemberValue>();
+        var draft =
+            padDraft(padLevel(-61, ignored -> Optional.of(new LevelRange(-61, -58))), written);
+        var prompt = openPad(ui, draft);
+        var finish = finishButton(prompt);
+        assertTrue(finish.isEnabled());
+        assertTrue(finish.getToolTipText().contains("at level -61 (default)"));
+
+        var input = prompt.measurementField().input();
+        input.setText("-58");
+        enter(input);
+        assertFinishRefused(ui, finish, "Y -58 is outside the site, -64 to -59.");
+        assertEquals("-58", input.getText());
+        assertTrue(written.isEmpty());
+
+        MenuBars.dispatch(ui, "tools.draw");
+        var coordinates =
+            descendants(prompt).stream()
+                .filter(JTextField.class::isInstance)
+                .map(JTextField.class::cast)
+                .filter(
+                    field -> "Y in blocks".equals(field.getAccessibleContext().getAccessibleName()))
+                .findFirst()
+                .orElseThrow();
+        coordinates.setText("-61");
+        input.setText("-59");
+        assertFinishRefused(ui, finish, "Press Enter to accept the typed measurement.");
+        enter(input);
+        assertEquals("-59", ui.panel.session().footprintLevelText());
+        assertFinishRefused(ui, finish, "Submit the typed value or clear the field first.");
+        assertSame(draft, ui.panel.session().hostDraft());
+        assertTrue(written.isEmpty());
+
+        coordinates.setText("");
+        assertTrue(finish.isEnabled());
+        assertTrue(finish.getToolTipText().contains("at level -59"));
+        finish.doClick(0);
+        assertEquals(List.of(new MemberValue.IntegerValue(-59)), written);
+        assertNull(ui.panel.session().hostDraft());
+      }
+    });
+  }
+
+  @Test
+  void unreachablePadLevelExplainsDisabledFinishInEveryTheme() throws Exception {
+    try (var ui = onEdt(() -> new ToolPanelHarness(recordedTools()))) {
+      SwingUtilities.invokeAndWait(() -> {
+        ui.view.setMode(ViewMode.PLAN);
+        var level = padLevel(-61, ignored -> Optional.of(new LevelRange(-61, -61)));
+        var prompt = openPad(ui, padDraft(level, new ArrayList<>()));
+        prompt.measurementField().input().setText("-60");
+        assertFinishRefused(ui, finishButton(prompt), UNREACHABLE_LEVEL);
+      });
+      ReviewScreenshotTest.shootEveryTheme(
+          "drawing-pad-level-refused", ui.view, new Dimension(380, 420));
+    }
+  }
+
+  @Test
+  void aPendingLevelCheckCannotSaveAnOldDraftOrFinishTheNextDrawing() throws Exception {
+    var oldReach = new PendingReach();
+    var newReach = new PendingReach();
+    var oldWrites = new ArrayList<MemberValue>();
+    var newWrites = new ArrayList<MemberValue>();
+    var oldDraft = padDraft(padLevel(-61, oldReach), oldWrites);
+    var newDraft = padDraft(padLevel(-62, newReach), newWrites);
+    try (var ui = onEdt(() -> new ToolPanelHarness(recordedTools()))) {
+      SwingUtilities.invokeAndWait(() -> {
+        var prompt = openPad(ui, oldDraft);
+        enterPendingLevel(ui, prompt, "-60");
+        MenuBars.dispatch(ui, "tools.cancel");
+        assertNull(ui.panel.session().hostDraft());
+        assertEquals(
+            List.of(new Footprint(0, 0, 5, 0), new Footprint(0, 0, 5, 1)), oldReach.cancelled);
+
+        openPad(ui, newDraft);
+        assertEquals("-62", prompt.measurementField().input().getText());
+        enterPendingLevel(ui, prompt, "-59");
+        oldReach.answer = new LevelRange(-60, -59);
+        newReach.answer = new LevelRange(-62, -61);
+      });
+
+      String refusal = "Level -59 can't be reached. Reachable levels: -62 to -61.";
+      var prompt = onEdt(() -> drawingPrompt(ui));
+      awaitState(
+          () -> refusal.equals(ui.unavailableReason("tools.commit")),
+          "the new drawing's checked level refusal");
+      SwingUtilities.invokeAndWait(() -> {
+        assertSame(newDraft, ui.panel.session().hostDraft());
+        assertFinishRefused(ui, finishButton(prompt), refusal);
+        chooseFinishInPalette(ui);
+        assertEquals(refusal, ui.messages.getLast());
+        assertTrue(oldWrites.isEmpty());
+        assertTrue(newWrites.isEmpty());
+
+        var input = prompt.measurementField().input();
+        input.setText("-61");
+        enter(input);
+        assertEquals(List.of(new MemberValue.IntegerValue(-61)), newWrites);
+        assertNull(ui.panel.session().hostDraft());
+      });
+    }
+  }
+
+  private static DrawingPrompt openPad(ToolPanelHarness ui, ToolSession.HostDraft draft) {
+    ui.panel.session().beginDrawing(draft);
+    ui.panel.session().addCell(new Point(0, -61, 0));
+    var prompt = drawingPrompt(ui);
+    var input = prompt.measurementField().input();
+    input.setText("6");
+    enter(input);
+    input.setText("2");
+    enter(input);
+    assertEquals("Level in blocks", input.getAccessibleContext().getAccessibleName());
+    return prompt;
+  }
+
+  private static void enterPendingLevel(ToolPanelHarness ui, DrawingPrompt prompt, String value) {
+    var input = prompt.measurementField().input();
+    input.setText(value);
+    enter(input);
+    assertEquals(value, input.getText());
+    assertFinishRefused(ui, finishButton(prompt), CHECKING_LEVEL);
+  }
+
+  private static void enter(JTextField field) {
+    Object binding = field.getInputMap().get(KeyStroke.getKeyStroke("ENTER"));
+    field
+        .getActionMap()
+        .get(binding)
+        .actionPerformed(new ActionEvent(field, ActionEvent.ACTION_PERFORMED, "Enter"));
+  }
+
+  private static void assertFinishRefused(ToolPanelHarness ui, JButton finish, String reason) {
+    assertFalse(finish.isEnabled());
+    assertTrue(finish.getAccessibleContext().getAccessibleDescription().contains(reason));
+    assertEquals(reason, ui.unavailableReason("tools.commit"));
+  }
+
+  private static DrawingPrompt drawingPrompt(ToolPanelHarness ui) {
+    return descendants(ui.view).stream()
+        .filter(DrawingPrompt.class::isInstance)
+        .map(DrawingPrompt.class::cast)
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static JButton finishButton(DrawingPrompt prompt) {
+    return descendants(prompt).stream()
+        .filter(JButton.class::isInstance)
+        .map(JButton.class::cast)
+        .filter(button -> "drawingFinish".equals(button.getName()))
+        .findFirst()
+        .orElseThrow();
+  }
+
+  private static void chooseFinishInPalette(ToolPanelHarness ui) {
+    var palette = ActionSurfaceParityTest.palette(ui);
+    palette.search().setText("Finish drawing");
+    assertTrue(
+        palette.results().getSelectedValue() instanceof StudioAction action
+            && action.id().equals("tools.commit"));
+    palette.chooseSelected();
   }
 
   private static void assertEscapeRestoresLevelBeforeCancelling(
       ToolPanelHarness ui, Focus focus, DrawingPrompt prompt, ToolSession.FootprintLevel level) {
     var canvas = ui.view;
-    ui.panel.session().beginDrawing(padDraft(level));
+    var writtenLevels = new ArrayList<MemberValue>();
+    ui.panel.session().beginDrawing(padDraft(level, writtenLevels));
     ui.panel.session().addCell(new Point(0, -61, 0));
     ui.panel.session().oppositeCorner(new Point(1, -61, 1));
     focus.give(canvas);
@@ -142,6 +344,7 @@ class ToolPanelTest {
     assertEquals(defaultLevel, prompt.measurementField().input().getText());
     press(focus, canvas, KeyEvent.VK_ESCAPE);
     assertNull(ui.panel.session().hostDraft());
+    assertEquals(List.of(), writtenLevels);
   }
 
   @Test
@@ -276,17 +479,41 @@ class ToolPanelTest {
             .resolve("fixtures/test-extension/recordings"));
   }
 
-  private static ToolSession.HostDraft padDraft(ToolSession.FootprintLevel level) {
+  private static ToolSession.HostDraft padDraft(
+      ToolSession.FootprintLevel level, List<MemberValue> writtenLevels) {
     return new ToolSession.HostDraft(
         "Add pad",
         "",
         false,
         new ToolClient.Box(),
         List.of(),
-        (points, value, done) -> done.accept(null),
+        (points, value, done) -> {
+          writtenLevels.add(value);
+          done.accept(null);
+        },
         null,
         "Add pad",
         new ToolSession.Footprint(level, null));
+  }
+
+  private static ToolSession.FootprintLevel padLevel(long initial, ToolSession.LevelReach reach) {
+    return new ToolSession.FootprintLevel(
+        "Pad level", MemberType.INTEGER, new MemberValue.IntegerValue(initial), reach);
+  }
+
+  private static final class PendingReach implements ToolSession.LevelReach {
+    final List<Footprint> cancelled = new ArrayList<>();
+    LevelRange answer;
+
+    @Override
+    public Optional<ReachableLevels> of(Optional<Footprint> footprint) {
+      return Optional.ofNullable(answer);
+    }
+
+    @Override
+    public void cancel(Optional<Footprint> footprint) {
+      cancelled.add(footprint.orElseThrow());
+    }
   }
 
   private static void key(Focus focus, Component canvas, int keyCode, char character) {
