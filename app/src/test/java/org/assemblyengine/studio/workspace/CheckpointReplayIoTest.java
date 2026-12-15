@@ -8,8 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -29,6 +32,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CheckpointReplayIoTest {
   private static final Path FIRST = Path.of("gate.ae");
@@ -46,9 +51,11 @@ class CheckpointReplayIoTest {
   private StudioPreferences preferences;
   private WorkspaceView view;
   private CheckpointStore store;
+  private long before;
+  private long kept;
 
   @BeforeEach
-  void undoKeepWithTwoDrafts() throws Exception {
+  void keepWithTwoDrafts() throws Exception {
     site = Files.createDirectory(temp.resolve("station")).toRealPath();
     Files.writeString(site.resolve("site.ae"), "site station {\n  language = 1\n}\n");
     Files.writeString(site.resolve(FIRST), FIRST_BEFORE);
@@ -75,6 +82,14 @@ class CheckpointReplayIoTest {
 
     appendDraft(FIRST, FIRST_KEPT, FIRST_DRAFT);
     appendDraft(SECOND, SECOND_KEPT, SECOND_DRAFT);
+    var storeField = Proposal.class.getDeclaredField("store");
+    storeField.setAccessible(true);
+    store = (CheckpointStore) storeField.get(onEdt(review::proposal));
+    before = store.previous().orElseThrow().id();
+    kept = store.current().orElseThrow().id();
+  }
+
+  private CompletableFuture<Optional<String>> undoBoth() throws Exception {
     var sheet = new CompletableFuture<DialogScaffold>();
     SwingUtilities.invokeAndWait(() -> view.editorPanel().onHistoryConfirmation(sheet::complete));
     var undo = onEdt(view::undoDesignEdit);
@@ -83,14 +98,15 @@ class CheckpointReplayIoTest {
       assertEquals("Undo both", button.getText());
       button.doClick(0);
     });
-    assertEquals(Optional.empty(), undo.get(5, TimeUnit.SECONDS));
+    return undo;
+  }
+
+  private void undoKeepWithTwoDrafts() throws Exception {
+    assertEquals(Optional.empty(), undoBoth().get(5, TimeUnit.SECONDS));
     awaitState(
         () -> view.unavailableReason("edit.redo-workspace-edit") == null, "Redo Keep changes");
     assertTab(FIRST, FIRST_BEFORE, FIRST_BEFORE);
     assertTab(SECOND, SECOND_BEFORE, SECOND_BEFORE);
-    var storeField = Proposal.class.getDeclaredField("store");
-    storeField.setAccessible(true);
-    store = (CheckpointStore) storeField.get(onEdt(review::proposal));
   }
 
   @AfterEach
@@ -105,8 +121,11 @@ class CheckpointReplayIoTest {
     WorkspaceFrame.closeWrites(preferences.flushWrites()).completion().get(5, TimeUnit.SECONDS);
   }
 
-  @Test
-  void redoInterruptedOnTheSecondWritePublishesBothDraftsOnTheirOwnBaselines() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void redoInterruptedOnTheSecondWriteCanRetryWithBothVisibleDrafts(boolean fromReview)
+      throws Exception {
+    undoKeepWithTwoDrafts();
     failOneCheckedPut(SECOND);
 
     var problem = onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS).orElseThrow();
@@ -117,12 +136,27 @@ class CheckpointReplayIoTest {
     assertEquals(SECOND_BEFORE, Files.readString(site.resolve(SECOND)));
     assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
     assertTab(SECOND, SECOND_BEFORE, SECOND_DRAFT);
-    assertEquals(problem, onEdt(() -> view.unavailableReason("edit.redo-workspace-edit")));
     assertPendingJournal();
+    assertEquals(before, store.current().orElseThrow().id());
+
+    assertNull(onEdt(() -> view.unavailableReason("edit.redo-workspace-edit")));
+    awaitState(() -> view.unavailableReason("proposal.accept") == null, "Keep changes from Review");
+    if (fromReview) {
+      SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
+      awaitState(() -> !view.proposals().isOpen() && !view.proposals().busy(), "the kept proposal");
+    } else {
+      assertEquals(Optional.empty(), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    }
+    assertEquals(FIRST_KEPT, Files.readString(site.resolve(FIRST)));
+    assertEquals(SECOND_KEPT, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_KEPT, SECOND_DRAFT);
+    assertReplayFinished(kept);
   }
 
   @Test
   void redoInterruptedBeforeWritingCanRetryWithBothDrafts() throws Exception {
+    undoKeepWithTwoDrafts();
     failOneCheckedPut(FIRST);
 
     var problem = onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS).orElseThrow();
@@ -142,7 +176,119 @@ class CheckpointReplayIoTest {
     assertEquals(SECOND_KEPT, Files.readString(site.resolve(SECOND)));
     assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
     assertTab(SECOND, SECOND_KEPT, SECOND_DRAFT);
-    assertFalse(Files.exists(store.directory().resolve("restore.json")));
+    assertReplayFinished(kept);
+  }
+
+  @Test
+  void undoBothInterruptedBeforeWritingCanRetryWithBothVisibleDrafts() throws Exception {
+    failOneCheckedPut(FIRST);
+
+    assertEquals(Optional.of(FAILURE), undoBoth().get(5, TimeUnit.SECONDS));
+    assertEquals(FIRST_KEPT, Files.readString(site.resolve(FIRST)));
+    assertEquals(SECOND_KEPT, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_KEPT, SECOND_DRAFT);
+    assertPendingJournal();
+    assertEquals(kept, store.current().orElseThrow().id());
+
+    assertNull(onEdt(() -> view.unavailableReason("edit.undo-workspace-edit")));
+    assertEquals(Optional.empty(), onEdt(view::undoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertEquals(FIRST_BEFORE, Files.readString(site.resolve(FIRST)));
+    assertEquals(SECOND_BEFORE, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_BEFORE, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_BEFORE, SECOND_DRAFT);
+    assertReplayFinished(before);
+  }
+
+  @Test
+  void repeatedRedoFailurePreservesTypingOnBothVisibleDrafts() throws Exception {
+    interruptRedoAfterFirstWrite();
+    var originalRecord = Files.readString(journal());
+    var first = FIRST_DRAFT + "# Continued café ✨\n";
+    var second = SECOND_DRAFT + "# Continued shed\t \n";
+    typeAfterFailure(FIRST, FIRST_KEPT, FIRST_DRAFT, first);
+    typeAfterFailure(SECOND, SECOND_BEFORE, SECOND_DRAFT, second);
+    failOneCheckedPut(SECOND);
+
+    assertEquals(Optional.of(FAILURE), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertEquals(originalRecord, Files.readString(journal()));
+    assertPendingJournal();
+    assertEquals(before, store.current().orElseThrow().id());
+    assertTab(FIRST, FIRST_KEPT, first);
+    assertTab(SECOND, SECOND_BEFORE, second);
+
+    assertEquals(Optional.empty(), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertEquals(FIRST_KEPT, Files.readString(site.resolve(FIRST)));
+    assertEquals(SECOND_KEPT, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_KEPT, first);
+    assertTab(SECOND, SECOND_KEPT, second);
+    assertReplayFinished(kept);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void redoRefusesAReplacementApprovalEvenWhenItsDigestsMatchTheSite(boolean partial)
+      throws Exception {
+    undoKeepWithTwoDrafts();
+    failOneCheckedPut(partial ? SECOND : FIRST);
+    assertEquals(Optional.of(FAILURE), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertPendingJournal();
+    var originalApproval = store.current().orElseThrow().digests().get(SECOND.toString());
+    var later = SECOND_BEFORE + "# Saved outside Studio\n";
+    var digest =
+        MessageDigest.getInstance("SHA-256").digest(later.getBytes(StandardCharsets.UTF_8));
+    var originalRecord = Files.readString(journal());
+    assertTrue(originalRecord.contains(originalApproval));
+    var changedRecord = originalRecord.replace(originalApproval, HexFormat.of().formatHex(digest));
+    Files.writeString(journal(), changedRecord);
+    Files.writeString(site.resolve(SECOND), later);
+
+    var problem = onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS).orElseThrow();
+
+    assertEquals("The pending restore changed. Review the saved files.", problem);
+    assertEquals(problem, onEdt(() -> view.unavailableReason("edit.redo-workspace-edit")));
+    assertEquals(changedRecord, Files.readString(journal()));
+    var firstSaved = partial ? FIRST_KEPT : FIRST_BEFORE;
+    assertEquals(firstSaved, Files.readString(site.resolve(FIRST)));
+    assertEquals(later, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, firstSaved, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_BEFORE, SECOND_DRAFT);
+    assertEquals(before, store.current().orElseThrow().id());
+  }
+
+  @Test
+  void redoStopsAtALaterSaveWithTheOriginalJournal() throws Exception {
+    interruptRedoAfterFirstWrite();
+    var later = SECOND_BEFORE + "# Saved outside Studio\n";
+    Files.writeString(site.resolve(SECOND), later);
+
+    var problem = onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS).orElseThrow();
+
+    assertEquals(SECOND.toString(), store.interruptedRestore().orElseThrow().path());
+    assertEquals(problem, onEdt(() -> view.unavailableReason("edit.redo-workspace-edit")));
+    assertEquals(FIRST_KEPT, Files.readString(site.resolve(FIRST)));
+    assertEquals(later, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_BEFORE, SECOND_DRAFT);
+    assertEquals(before, store.current().orElseThrow().id());
+  }
+
+  private void interruptRedoAfterFirstWrite() throws Exception {
+    undoKeepWithTwoDrafts();
+    failOneCheckedPut(SECOND);
+    assertEquals(Optional.of(FAILURE), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertPendingJournal();
+  }
+
+  private void typeAfterFailure(Path file, String saved, String original, String draft)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = view.editorPanel();
+      assertTrue(editor.selectPath(file));
+      assertEquals(original, editor.currentText());
+      editor.selectedEditor().area().append(draft.substring(original.length()));
+    });
+    assertTab(file, saved, draft);
   }
 
   private void appendDraft(Path file, String saved, String draft) throws Exception {
@@ -167,8 +313,17 @@ class CheckpointReplayIoTest {
   }
 
   private void assertPendingJournal() {
-    assertTrue(Files.isRegularFile(store.directory().resolve("restore.json")));
+    assertTrue(Files.isRegularFile(journal()));
     assertTrue(store.interruptedRestore().isEmpty());
+  }
+
+  private void assertReplayFinished(long checkpoint) {
+    assertFalse(Files.exists(journal()));
+    assertEquals(checkpoint, store.current().orElseThrow().id());
+  }
+
+  private Path journal() {
+    return store.directory().resolve("restore.json");
   }
 
   private void failOneCheckedPut(Path file) throws Exception {

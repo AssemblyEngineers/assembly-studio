@@ -21,7 +21,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.assemblyengine.studio.checkpoint.Checkpoint;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.Discard;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.PendingReplay;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.ReplayKind;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
 import org.assemblyengine.studio.checkpoint.FileChange;
@@ -1195,16 +1198,42 @@ public final class Proposal {
   }
 
   public synchronized Restoration replayAcceptance(
-      Acceptance decision, boolean redo, CheckpointStore.Discard discard) throws IOException {
+      Acceptance decision, boolean redo, Discard discard) throws IOException {
+    return replayAcceptance(
+        decision,
+        redo,
+        null,
+        () ->
+            decision.solve()
+                ? store.replayDecision(decision.files(), redo, discard)
+                : store.replayReview(decision.files(), redo, discard));
+  }
+
+  /// Editor history can continue a pending acceptance after reconciling the visible drafts.
+  public synchronized Restoration replayAcceptanceForHistory(
+      Acceptance decision, boolean redo, Discard discard, PendingReplay retry) throws IOException {
+    var kind = decision.solve() ? ReplayKind.CHECKPOINT : ReplayKind.REVIEW;
+    return replayAcceptance(
+        decision,
+        redo,
+        retry,
+        () -> store.replayHistory(decision.files(), redo, discard, kind, retry));
+  }
+
+  @FunctionalInterface
+  private interface ReplayFiles {
+    Restoration restore() throws IOException;
+  }
+
+  private Restoration replayAcceptance(
+      Acceptance decision, boolean redo, PendingReplay retry, ReplayFiles files)
+      throws IOException {
     if (open && (!redo || reopenedAcceptance != decision))
       throw new IOException("Finish the open proposal before replaying the acceptance.");
     if (!decision.solve() && redo && !open)
       throw new IOException("This acceptance is no longer open for review.");
     try {
-      var restored =
-          decision.solve()
-              ? replaySolve(decision, redo, discard)
-              : replayReview(decision, redo, discard);
+      var restored = replayFiles(decision, redo, retry, files);
       open = !decision.solve() && !redo;
       reopenedAcceptance = open ? decision : null;
       namedSource = decision.source();
@@ -1220,22 +1249,21 @@ public final class Proposal {
     }
   }
 
-  private Restoration replayReview(
-      Acceptance decision, boolean redo, CheckpointStore.Discard discard) throws IOException {
-    // If the state was published before journal cleanup failed, the replay source is already saved.
-    if (!redo && store.heldReview().isEmpty()) saveReplaySource(decision, false);
-    return store.replayReview(decision.files(), redo, discard);
-  }
-
-  private Restoration replaySolve(
-      Acceptance decision, boolean redo, CheckpointStore.Discard discard) throws IOException {
+  private Restoration replayFiles(
+      Acceptance decision, boolean redo, PendingReplay retry, ReplayFiles files)
+      throws IOException {
+    if (!decision.solve()) {
+      // The original attempt saved the source before it issued the journal.
+      if (retry == null && !redo && store.heldReview().isEmpty()) saveReplaySource(decision, false);
+      return files.restore();
+    }
     var result = new AtomicReference<Restoration>();
     new SolverAcceptance(site)
         .withRecoveredLock(
             this::checkpointRolledBack,
             () -> {
-              saveReplaySource(decision, redo);
-              result.set(store.replayDecision(decision.files(), redo, discard));
+              if (retry == null) saveReplaySource(decision, redo);
+              result.set(files.restore());
             });
     return result.get();
   }

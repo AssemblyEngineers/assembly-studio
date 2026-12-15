@@ -2282,17 +2282,31 @@ final class EditorPanel extends ToolWindow {
     fileQueue.releaseHistoryLease(() -> proposal.releaseAcceptance(decision));
   }
 
+  private record CheckpointReplay(
+      CheckpointStore.Restoration restored, String problem, CheckpointStore.PendingReplay pending) {
+    static CheckpointReplay failed(Throwable failure, CheckpointStore.PendingReplay pending) {
+      var completed = failure instanceof RestoreInterrupted stopped ? stopped.completed() : null;
+      var problem =
+          failure.getMessage() == null
+              ? "This acceptance could not be replayed."
+              : failure.getMessage();
+      return new CheckpointReplay(completed, problem, pending);
+    }
+  }
+
   void replayCheckpoint(
       Proposal proposal,
       Proposal.Acceptance decision,
       boolean redo,
       CheckpointStore.Discard discard,
       Consumer<String> done) {
+    var retry = designHistory.checkpointReplayContinuation();
     var targets = new HashMap<String, OpenDocument>();
     for (var change : decision.files().changes()) {
-      var tab = openTab(Path.of(change.path()));
+      var path = Path.of(change.path());
+      var tab = openTab(path);
       if (tab == null) continue;
-      if (dirty(tab)) {
+      if (dirty(tab) && (retry == null || designHistory.hasReplayDraft(path))) {
         done.accept(
             "Studio can't "
                 + (redo ? "redo" : "undo")
@@ -2305,56 +2319,71 @@ final class EditorPanel extends ToolWindow {
       }
       targets.put(change.path(), OpenDocument.capture(tab));
     }
-    var approved = TabRevisions.capture(orderedTabs);
+    // The journal approves saved bytes only. A retry advances the baseline under visible drafts.
+    var approved =
+        TabRevisions.capture(
+            retry == null ? orderedTabs : orderedTabs.stream().filter(tab -> !dirty(tab)).toList());
     busy = true;
     formatEditing(false);
     fileQueue.submit(deliver -> {
-      CheckpointStore.Restoration restored = null;
-      String failure = null;
-      try {
-        restored = proposal.replayAcceptance(decision, redo, discard);
-      } catch (RestoreConflict stopped) {
-        restored = stopped.completed();
-        failure = RestoreSummary.stopped(stopped);
-      } catch (IOException | RuntimeException refused) {
-        if (refused instanceof RestoreInterrupted stopped) restored = stopped.completed();
-        failure =
-            refused.getMessage() == null
-                ? "This acceptance could not be replayed."
-                : refused.getMessage();
-      }
-      var result = restored;
-      var problem = failure;
+      var replay = restoreCheckpoint(proposal, decision, redo, discard, retry);
       var observations =
-          problem == null
+          replay.problem() == null
               ? List.<DiskRead>of()
-              : EditorFileOperations.readRefusedReplay(targets, result);
+              : EditorFileOperations.readRefusedReplay(targets, replay.restored());
       deliver.accept(
           SwingUtilities::invokeLater,
-          () -> {
-            fileOperations.showRefusedReplay(observations);
-            if (result == null) {
-              finishCheckpointReplay(done, problem);
-              return;
-            }
-            var source = redo ? decision.files().after() : decision.files().before();
-            var files = RestoredFiles.from(new CheckpointStore.AppliedRestore(source, result));
-            var approval = reconcileReplayTabs(files, approved, problem == null);
-            files.deleted().forEach(file -> designHistory.replayedRevision(file, null));
-            syncAfterRestore(
-                files,
-                approval,
-                true,
-                failures -> {
-                  lsp.watchedFilesChanged();
-                  if (!failures.isEmpty())
-                    reportHistory(
-                        "The files were restored, but Studio could not reload "
-                            + String.join("; ", failures));
-                  finishCheckpointReplay(done, problem);
-                });
-          });
+          () -> publishCheckpointReplay(decision, redo, approved, replay, observations, done));
     });
+  }
+
+  private CheckpointReplay restoreCheckpoint(
+      Proposal proposal,
+      Proposal.Acceptance decision,
+      boolean redo,
+      CheckpointStore.Discard discard,
+      CheckpointStore.PendingReplay retry) {
+    try {
+      return new CheckpointReplay(
+          proposal.replayAcceptanceForHistory(decision, redo, discard, retry), null, null);
+    } catch (CheckpointStore.PendingReplay pending) {
+      return CheckpointReplay.failed(pending.failure(), pending);
+    } catch (RestoreConflict stopped) {
+      return new CheckpointReplay(stopped.completed(), RestoreSummary.stopped(stopped), null);
+    } catch (IOException | RuntimeException refused) {
+      return CheckpointReplay.failed(refused, null);
+    }
+  }
+
+  private void publishCheckpointReplay(
+      Proposal.Acceptance decision,
+      boolean redo,
+      TabRevisions approved,
+      CheckpointReplay replay,
+      List<DiskRead> observations,
+      Consumer<String> done) {
+    designHistory.checkpointReplayJournal(replay.pending());
+    fileOperations.showRefusedReplay(observations);
+    if (replay.restored() == null) {
+      finishCheckpointReplay(done, replay.problem());
+      return;
+    }
+    var source = redo ? decision.files().after() : decision.files().before();
+    var files = RestoredFiles.from(new CheckpointStore.AppliedRestore(source, replay.restored()));
+    var approval = reconcileReplayTabs(files, approved, replay.problem() == null);
+    files.deleted().forEach(file -> designHistory.replayedRevision(file, null));
+    syncAfterRestore(
+        files,
+        approval,
+        true,
+        failures -> {
+          lsp.watchedFilesChanged();
+          if (!failures.isEmpty())
+            reportHistory(
+                "The files were restored, but Studio could not reload "
+                    + String.join("; ", failures));
+          finishCheckpointReplay(done, replay.problem());
+        });
   }
 
   private TabRevisions reconcileReplayTabs(

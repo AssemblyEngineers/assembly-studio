@@ -121,6 +121,31 @@ public final class CheckpointStore {
     }
   }
 
+  public enum ReplayKind {
+    CHECKPOINT,
+    REVIEW
+  }
+
+  /// Carries the exact in-window approval after an I/O failure. The on-disk record must still match
+  /// before a continuation may use it.
+  public static final class PendingReplay extends IOException {
+    private final transient CheckpointStore owner;
+    private final transient Replay decision;
+    private final transient RestoreJournal journal;
+
+    private PendingReplay(
+        CheckpointStore owner, Replay decision, RestoreJournal journal, IOException failure) {
+      super(failure.getMessage(), failure);
+      this.owner = owner;
+      this.decision = decision;
+      this.journal = journal;
+    }
+
+    public IOException failure() {
+      return (IOException) getCause();
+    }
+  }
+
   private static final String STATE = "state.json";
   private static final String RECORD = "restore.json";
   private static final String MANIFEST = "manifest.json";
@@ -742,32 +767,97 @@ public final class CheckpointStore {
 
   public synchronized Restoration replayDecision(Replay decision, boolean redo, Discard discard)
       throws IOException {
-    return replayDecision(decision, redo, discard, false);
+    return replayDecision(decision, redo, discard, ReplayKind.CHECKPOINT);
   }
 
   /// An undone proposal keeps its exact accepted copy for Review. The journal publishes that
   /// reference in the same state replacement as the checkpoint restored by Undo.
   public synchronized Restoration replayReview(Replay decision, boolean redo, Discard discard)
       throws IOException {
-    return replayDecision(decision, redo, discard, true);
+    return replayDecision(decision, redo, discard, ReplayKind.REVIEW);
   }
 
-  private Restoration replayDecision(Replay decision, boolean redo, Discard discard, boolean review)
+  private Restoration replayDecision(
+      Replay decision, boolean redo, Discard discard, ReplayKind kind) throws IOException {
+    try {
+      var pending = readJournal();
+      if (pending != null && pending.conflict() == null) {
+        if (discard != null || !matchesReplay(pending, decision, redo, kind))
+          throw new IOException("An earlier restore is still pending. Nothing changed.");
+        if (finishRestore(pending) != null) return pending.plan();
+        throw new IOException("The files changed during the earlier restore. Review them again.");
+      }
+      return startReplay(decision, redo, discard, kind);
+    } catch (PendingReplay stopped) {
+      throw stopped.failure();
+    }
+  }
+
+  /// Starts a history replay or continues the exact approval returned by an earlier attempt. The
+  /// continuation never issues a new journal, even if its original record is missing.
+  public synchronized Restoration replayHistory(
+      Replay decision, boolean redo, Discard discard, ReplayKind kind, PendingReplay retry)
       throws IOException {
+    if (retry == null) {
+      requireNoUnfinishedRestore();
+      return startReplay(decision, redo, discard, kind);
+    }
+    if (retry.owner != this
+        || !retry.decision.equals(decision)
+        || !matchesReplay(retry.journal, decision, redo, kind)
+        || interruptedRestore != null
+        || !retry.journal.equals(readJournal()))
+      throw new IOException("The pending restore changed. Review the saved files.");
+    return resumeReplay(decision, redo, retry.journal);
+  }
+
+  private static boolean matchesReplay(
+      RestoreJournal journal, Replay decision, boolean redo, ReplayKind kind) {
     var to = redo ? decision.after() : decision.before();
     long previousAfter = redo ? decision.before().id() : 0;
-    var held = review && !redo ? decision : null;
-    var pending = readJournal();
-    if (pending != null && pending.conflict() == null) {
-      if (discard != null || !pending.publishes(to, previousAfter, held))
-        throw new IOException("An earlier restore is still pending. Nothing changed.");
-      if (finishRestore() != null) return pending.plan();
-      throw new IOException("The files changed during the earlier restore. Review them again.");
+    var held = kind == ReplayKind.REVIEW && !redo ? decision : null;
+    return journal.publishes(to, previousAfter, held);
+  }
+
+  private Restoration resumeReplay(Replay decision, boolean redo, RestoreJournal journal)
+      throws IOException {
+    if (!published(journal)) {
+      var from = redo ? decision.before() : decision.after();
+      if (!from.equals(current))
+        throw new IOException("The checkpoint changed. This acceptance cannot be replayed.");
+      if (redo) checkReplayInputs(decision);
     }
-    var expectedHold = review && redo ? decision : null;
+    try {
+      // Use the retained checkpoint's digests, even if its manifest on disk has changed.
+      var to = redo ? decision.after() : decision.before();
+      if (finishRestore(journal, to) != null) return journal.plan();
+    } catch (RestoreConflict stopped) {
+      throw stopped;
+    } catch (IOException failure) {
+      if (interruptedRestore != null) throw interruptedRestore;
+      throw new PendingReplay(this, decision, journal, failure);
+    }
+    if (interruptedRestore != null) throw interruptedRestore;
+    throw new IOException("The files changed during the earlier restore. Review them again.");
+  }
+
+  private Restoration startReplay(Replay decision, boolean redo, Discard discard, ReplayKind kind)
+      throws IOException {
+    var expectedHold = kind == ReplayKind.REVIEW && redo ? decision : null;
     if (!Objects.equals(heldReview, expectedHold))
       throw new IOException("The held review changed. This acceptance cannot be replayed.");
-    return restoreRecorded(to, replayJournal(decision, redo, discard).holding(held));
+    var to = redo ? decision.after() : decision.before();
+    var held = kind == ReplayKind.REVIEW && !redo ? decision : null;
+    var journal = replayJournal(decision, redo, discard).holding(held);
+    recordRestore(journal);
+    try {
+      applyRecorded(to, journal, journal.approved(), false);
+      return journal.plan();
+    } catch (RestoreConflict stopped) {
+      throw stopped;
+    } catch (IOException failure) {
+      throw new PendingReplay(this, decision, journal, failure);
+    }
   }
 
   private RestoreJournal replayJournal(Replay decision, boolean redo, Discard discard)
@@ -778,10 +868,7 @@ public final class CheckpointStore {
         || !current.directory().equals(from.directory())
         || !to.directory().equals(checkpoints.resolve(Long.toString(to.id()))))
       throw new IOException("The checkpoint changed. This acceptance cannot be replayed.");
-    if (redo) {
-      for (var dependency : decision.referencedData().entrySet())
-        checkDecisionFile(dependency.getKey(), dependency.getValue());
-    }
+    if (redo) checkReplayInputs(decision);
     var changed = new LinkedHashSet<String>();
     for (var change : decision.changes()) changed.add(change.path());
     if (discard != null) {
@@ -802,6 +889,11 @@ public final class CheckpointStore {
     var scope = directoryPlan(to, written, deleted, solveParents(changed)::contains);
     check(to, scope);
     return new RestoreJournal(to.id(), false, redo ? from.id() : 0L, 0, scope, approved);
+  }
+
+  private void checkReplayInputs(Replay decision) throws IOException {
+    for (var dependency : decision.referencedData().entrySet())
+      checkDecisionFile(dependency.getKey(), dependency.getValue());
   }
 
   private void checkDiscardScope(
@@ -1338,26 +1430,42 @@ public final class CheckpointStore {
   }
 
   private Restoration restoreRecorded(Checkpoint from, RestoreJournal journal) throws IOException {
-    replace(folder.resolve(RECORD), journal.text());
-    interruptedRestore = null;
+    recordRestore(journal);
     applyRecorded(from, journal, journal.approved(), false);
     return journal.plan();
   }
 
+  private void recordRestore(RestoreJournal journal) throws IOException {
+    replace(folder.resolve(RECORD), journal.text());
+    interruptedRestore = null;
+  }
+
   private RestoreJournal finishRestore() throws IOException {
     var journal = readJournal();
-    if (journal == null) return null;
+    return journal == null ? null : finishRestore(journal);
+  }
+
+  private boolean published(RestoreJournal journal) {
+    return journal.publishes(current, previous == null ? 0 : previous.id(), heldReview);
+  }
+
+  private RestoreJournal finishRestore(RestoreJournal journal) throws IOException {
+    return finishRestore(journal, null);
+  }
+
+  private RestoreJournal finishRestore(RestoreJournal journal, Checkpoint approvedSource)
+      throws IOException {
     reopenedWithSavedRecovery = journal.fromSaved();
     if (journal.conflict() != null) {
       interruptedRestore = journal.conflict();
       return null;
     }
-    if (journal.publishes(current, previous == null ? 0 : previous.id(), heldReview)) {
+    if (published(journal)) {
       // A crash after publishing history can leave the journal behind. Later edits are independent.
       Files.deleteIfExists(folder.resolve(RECORD));
       return journal;
     }
-    var from = restoreSource(journal);
+    var from = approvedSource == null ? restoreSource(journal) : approvedSource;
     var plan = journal.plan();
     // The record is a file a person could have edited, so it is checked like a new plan.
     check(from, plan);
