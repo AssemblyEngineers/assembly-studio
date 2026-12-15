@@ -111,6 +111,14 @@ final class DesignHistory {
     }
   }
 
+  /// A deleted file has no source tab to open. Its redo step owns the original editor until the
+  /// checkpoint writes the file back or the draft has to return as unsaved text.
+  private record ParkedDraft(Step step, AeEditor editor, Typing typing, Runnable reopen) {
+    boolean readyToReopen() {
+      return editor.linkedEdit(true) == step && editor.area().getText().equals(typing.before());
+    }
+  }
+
   private record Tail(AeEditor editor, int count, String originalText) {
     Path file() {
       return editor.file();
@@ -132,6 +140,7 @@ final class DesignHistory {
   }
 
   private static final class ActiveReplay {
+    final Step step;
     // A null revision means the replay deleted the file.
     final Map<Path, String> revisions = new HashMap<>();
     final Map<Path, Typing> drafts;
@@ -139,8 +148,9 @@ final class DesignHistory {
     final LinkedHashMap<Path, Tail> rewound = new LinkedHashMap<>();
     final Set<Path> restoredBeforeRefusal = new LinkedHashSet<>();
 
-    ActiveReplay(Map<Path, Typing> bundledTyping) {
-      drafts = new HashMap<>(bundledTyping);
+    ActiveReplay(Step step) {
+      this.step = step;
+      drafts = new HashMap<>(step.bundledTyping);
     }
   }
 
@@ -155,6 +165,7 @@ final class DesignHistory {
   private final LinkedHashSet<Step> order = new LinkedHashSet<>();
   private final LinkedHashSet<Step> applied = new LinkedHashSet<>();
   private final LinkedHashSet<Step> undone = new LinkedHashSet<>();
+  private final Map<Path, ParkedDraft> parkedDrafts = new LinkedHashMap<>();
   // Confined to the event thread until the replay's file and editor results have been published.
   private ActiveReplay activeReplay;
   private boolean confirming;
@@ -186,14 +197,49 @@ final class DesignHistory {
     activeReplay.revisions.put(file, text);
   }
 
-  /// Records the files that reached disk even though the checkpoint did not advance. A deleted file
-  /// with a rewound draft must keep its tab until that draft can be put back.
-  Set<Path> checkpointReplayStopped(RestoredFiles files) {
+  /// Records the files that reached disk even though the checkpoint did not advance.
+  void checkpointReplayStopped(RestoredFiles files) {
     activeReplay.restoredBeforeRefusal.addAll(files.written().keySet());
     activeReplay.restoredBeforeRefusal.addAll(files.deleted());
-    var keepOpen = new LinkedHashSet<>(files.deleted());
-    keepOpen.retainAll(activeReplay.drafts.keySet());
-    return keepOpen;
+  }
+
+  boolean hasReplayDraft(Path file) {
+    return activeReplay.drafts.containsKey(file);
+  }
+
+  void parkDeletedDraft(AeEditor editor, Runnable reopen) {
+    var file = editor.file();
+    parkedDrafts.put(
+        file, new ParkedDraft(activeReplay.step, editor, activeReplay.drafts.get(file), reopen));
+  }
+
+  Set<AeEditor> reopenReplayDrafts(Set<Path> files) {
+    var reopened = new LinkedHashSet<AeEditor>();
+    for (var parked : List.copyOf(parkedDrafts.values())) {
+      if (parked.step() != activeReplay.step || !files.contains(parked.editor().file())) continue;
+      reopen(parked);
+      reopened.add(parked.editor());
+    }
+    return reopened;
+  }
+
+  /// Opening a later disk version retires the redo branch and returns the original draft to its
+  /// tab. The caller can then show the later version as a disk conflict on that same document.
+  void recoverDraftForOpen(Path file) {
+    if (parkedDrafts.containsKey(file)) invalidateRedo(List.of(file));
+  }
+
+  private void recoverParkedDrafts(Step step) {
+    for (var parked : List.copyOf(parkedDrafts.values())) {
+      if (parked.step() != step) continue;
+      reopen(parked);
+      restoreDraft(parked.editor(), parked.typing().after());
+    }
+  }
+
+  private void reopen(ParkedDraft parked) {
+    parkedDrafts.remove(parked.editor().file());
+    parked.reopen().run();
   }
 
   void remember(Step step) {
@@ -304,7 +350,8 @@ final class DesignHistory {
       iterator.remove();
       // A selective undo is itself an applied source step, even after a new branch makes
       // redo unavailable from the preview.
-      if (!step.retainedInverse) forget(step);
+      if (step.retainedInverse) recoverParkedDrafts(step);
+      else forget(step);
     }
   }
 
@@ -319,6 +366,7 @@ final class DesignHistory {
         editor.forgetHistoryStep(new Inverse(step));
       }
     }
+    recoverParkedDrafts(step);
     step.discarded.run();
   }
 
@@ -328,6 +376,8 @@ final class DesignHistory {
     undone.clear();
     applied.clear();
     closedSaved.clear();
+    for (var parked : parkedDrafts.values()) parked.editor().dispose();
+    parkedDrafts.clear();
   }
 
   Step latest(boolean redo) {
@@ -381,6 +431,18 @@ final class DesignHistory {
       if (discard != null && file.equals(discard.file())) return null;
       return action(step, redo)
           + " would replace later saved text in "
+          + file
+          + ". Your changes are kept.";
+    }
+    return editorBlocker(step, redo, file, editor);
+  }
+
+  private String editorBlocker(Step step, boolean redo, Path file, AeEditor editor) {
+    var parked = parkedDrafts.get(file);
+    if (parked != null && parked.step() == step) {
+      if (redo && editor == null && parked.readyToReopen()) return null;
+      return action(step, redo)
+          + " cannot restore the typing in "
           + file
           + ". Your changes are kept.";
     }
@@ -466,7 +528,7 @@ final class DesignHistory {
       result.complete(Optional.of(TYPING_CHANGED));
       return;
     }
-    activeReplay = new ActiveReplay(step.bundledTyping);
+    activeReplay = new ActiveReplay(step);
     if (!redo && !rewindTyping(tails.values())) {
       try {
         recoverRefusedRewind(step);
@@ -541,7 +603,10 @@ final class DesignHistory {
     var resetHistory = new LinkedHashSet<>(restored);
     // An interrupted redo cannot bring the bundle back through the shared link. Publish every
     // draft as editor text, including those whose saved baseline did not advance.
-    if (redo) resetHistory.addAll(activeReplay.drafts.keySet());
+    if (redo) {
+      reopenReplayDrafts(activeReplay.drafts.keySet());
+      resetHistory.addAll(activeReplay.drafts.keySet());
+    }
     for (var file : resetHistory) {
       var editor = open.apply(file);
       var draft = activeReplay.drafts.get(file);
@@ -595,6 +660,8 @@ final class DesignHistory {
     (redo ? applied : undone).add(step);
     for (var file : step.files) {
       var editor = open.apply(file);
+      var parked = parkedDrafts.get(file);
+      if (editor == null && parked != null && parked.step() == step) editor = parked.editor();
       if (editor != null) advanceHistoryMark(editor, step, redo);
     }
   }

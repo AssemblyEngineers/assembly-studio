@@ -2294,45 +2294,72 @@ final class EditorPanel extends ToolWindow {
           () -> {
             fileOperations.showRefusedReplay(observations);
             if (result == null) {
-              finishCheckpointReplay();
-              done.accept(problem);
+              finishCheckpointReplay(done, problem);
               return;
             }
             var source = redo ? decision.files().after() : decision.files().before();
             var files = RestoredFiles.from(new CheckpointStore.AppliedRestore(source, result));
-            var approval = problem == null ? approved : interruptedReplayApproval(files, approved);
+            var approval = reconcileReplayTabs(files, approved, problem == null);
             files.deleted().forEach(file -> designHistory.replayedRevision(file, null));
             syncAfterRestore(
                 files,
                 approval,
                 true,
                 failures -> {
-                  finishCheckpointReplay();
                   lsp.watchedFilesChanged();
                   if (!failures.isEmpty())
                     reportHistory(
                         "The files were restored, but Studio could not reload "
                             + String.join("; ", failures));
-                  done.accept(problem);
+                  finishCheckpointReplay(done, problem);
                 });
           });
     });
   }
 
-  private TabRevisions interruptedReplayApproval(RestoredFiles files, TabRevisions approved) {
-    var keepOpen = designHistory.checkpointReplayStopped(files);
-    if (keepOpen.isEmpty()) return approved;
+  private TabRevisions reconcileReplayTabs(
+      RestoredFiles files, TabRevisions approved, boolean completed) {
+    var reopened = designHistory.reopenReplayDrafts(files.written().keySet());
+    if (completed) {
+      for (var tab : List.copyOf(openTabs)) {
+        if (approved.includes(tab) && deletesReplayDraft(files, tab)) parkReplayTab(tab);
+      }
+    } else designHistory.checkpointReplayStopped(files);
+    // After a partial undo, the deleted file must stay open for immediate draft recovery.
     return TabRevisions.capture(
         orderedTabs.stream()
-            .filter(approved::includes)
-            .filter(tab -> !keepOpen.contains(tab.editor.file()))
+            .filter(tab -> approved.includes(tab) || reopened.contains(tab.editor))
+            .filter(tab -> !deletesReplayDraft(files, tab))
             .toList());
   }
 
-  private void finishCheckpointReplay() {
-    busy = false;
-    formatEditing(true);
-    stateChanged.run();
+  private boolean deletesReplayDraft(RestoredFiles files, Tab tab) {
+    var file = tab.editor.file();
+    return files.deleted().contains(file) && designHistory.hasReplayDraft(file);
+  }
+
+  private void parkReplayTab(Tab tab) {
+    designHistory.parkDeletedDraft(tab.editor, () -> reopenReplayTab(tab));
+    tab.buffer.removedDuringEdit();
+    unmountTab(tab);
+  }
+
+  private void reopenReplayTab(Tab tab) {
+    tab.editor.area().setEditable(!designHistory.replaying());
+    if (tab.editor.isDesignFile()) lsp.openDocument(tab.editor.file(), tab.buffer.liveText());
+    navigation.changeSelection(() -> appendTab(tab));
+    refreshTab(tab);
+  }
+
+  private void finishCheckpointReplay(Consumer<String> done, String problem) {
+    // The shared history still has to publish its drafts into the reconciled editors.
+    try {
+      done.accept(problem);
+    } finally {
+      busy = false;
+      formatEditing(true);
+      stateChanged.run();
+    }
   }
 
   // Capture every buffer because other windows can remain editable while quit is being prepared.
@@ -2885,7 +2912,7 @@ final class EditorPanel extends ToolWindow {
 
   private void applyLocationRead(OpenAttempt attempt, EditorFileOperations.OpenResult read) {
     var request = attempt.request();
-    var existing = openTab(request.destination().file());
+    var existing = openOrRecoverTab(request.destination().file(), read.document());
     if (existing != null) openExistingLocation(attempt, existing);
     else if (read.error() != null) failedOpen(attempt, read.error());
     else {
@@ -2903,9 +2930,21 @@ final class EditorPanel extends ToolWindow {
     }
     var request = attempt.request();
     var file = request.destination().file();
-    var tab = openTab(file);
+    var tab = openOrRecoverTab(file, read.document());
     if (tab != null) request.finish(Outcome.OPENED);
     else mountInBackground(request, createLocationTab(file, read.document()));
+  }
+
+  private Tab openOrRecoverTab(Path file, StudioDocument disk) {
+    var existing = openTab(file);
+    if (existing != null || disk == null) return existing;
+    designHistory.recoverDraftForOpen(file);
+    var recovered = openTab(file);
+    if (recovered != null && !disk.text().equals(recovered.buffer.savedText())) {
+      recovered.buffer.showDiskChange(disk.text());
+      refreshTab(recovered);
+    }
+    return recovered;
   }
 
   private void failedOpen(OpenAttempt attempt, IOException error) {
@@ -3359,9 +3398,15 @@ final class EditorPanel extends ToolWindow {
 
   /// Closes a tab without asking, whatever it holds.
   void removeTab(Tab tab) {
-    int index = openTabs.indexOf(tab);
-    if (index < 0) return;
+    if (!hasOpenTab(tab)) return;
     designHistory.tabClosed(tab.editor.file(), tab.buffer.savedText());
+    unmountTab(tab);
+    tab.editor.dispose();
+    stateChanged.run();
+  }
+
+  private void unmountTab(Tab tab) {
+    int index = openTabs.indexOf(tab);
     tab.elementView.clear();
     rememberCurrentPosition(current());
     if (current() == tab) navigation.advance();
@@ -3372,8 +3417,6 @@ final class EditorPanel extends ToolWindow {
     });
     if (navigation.afterClose(location(current()))) stateChanged.run();
     if (tab.editor.isDesignFile()) lsp.closeDocument(tab.editor.file());
-    tab.editor.dispose();
-    stateChanged.run();
   }
 
   void dispose() {

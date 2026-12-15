@@ -2246,6 +2246,163 @@ class ProposalWorkspaceTest {
     until(() -> reason("edit.redo-workspace-edit") == null);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void undoAndRedoKeepRestoreDraftsOfDeletedFiles(boolean keepFromReview) throws Exception {
+    String first = "plots/first.ae";
+    String second = "plots/second.ae";
+    String firstAccepted = "# First file\n";
+    String secondAccepted = "# Second file\n";
+    String gateAccepted = GATE + "# Accepted change\n";
+    keepAgentFiles(Map.of(first, firstAccepted, second, secondAccepted, "gate.ae", gateAccepted));
+    String firstDraft = appendDraft(first, "# Draft café  \n");
+    var editor = view.editorPanel();
+    var firstEditor = ui(editor::selectedEditor);
+    String secondDraft = appendDraft(second, "# Draft for the second file\n");
+    var secondEditor = ui(editor::selectedEditor);
+    openForDecision("gate.ae");
+
+    confirmUndoKeep(() -> {
+      if (keepFromReview) pressSourceHistory("edit.undo", "Undo Keep agent changes");
+      else pressPreviewHistory("edit.undo", "Undo Keep agent changes");
+    });
+    until(() -> ui(() -> view.proposals().isOpen() && view.proposals().review() != null));
+    assertFalse(Files.exists(site.resolve(first)));
+    assertFalse(Files.exists(site.resolve(second)));
+    assertEquals(GATE, read("gate.ae"));
+    assertFalse(ui(() -> editor.selectPath(Path.of(first))));
+    assertFalse(ui(() -> editor.selectPath(Path.of(second))));
+    var reviewed =
+        ui(() ->
+            view.proposals().review().files().stream()
+                .filter(row -> row.path().equals(first))
+                .findFirst()
+                .orElseThrow());
+    assertEquals(first, reviewed.path());
+    assertNull(reviewed.before());
+    assertEquals(firstAccepted, reviewed.after());
+
+    String action = keepFromReview ? "proposal.accept" : "edit.redo-workspace-edit";
+    assertNull(reason(action));
+    run(action);
+    until(() -> ui(() -> !view.proposals().isOpen() && !editor.writes().pending()));
+    assertEquals(firstAccepted, read(first));
+    assertEquals(secondAccepted, read(second));
+    assertEquals(gateAccepted, read("gate.ae"));
+    assertOpenDraft(first, firstAccepted, firstDraft);
+    assertSame(firstEditor, ui(editor::selectedEditor));
+    assertOpenDraft(second, secondAccepted, secondDraft);
+    assertSame(secondEditor, ui(editor::selectedEditor));
+  }
+
+  @Test
+  void redoCanRetryAfterAnExternalCreationAtTheMissingDraftPath() throws Exception {
+    String file = "plots/first.ae";
+    String accepted = "# Added by the agent\n";
+    String outside = "# Added outside Studio\n";
+    keepAgentFiles(Map.of(file, accepted));
+    String draft = appendDraft(file, "# My draft\n");
+    undoKeepWithTyping();
+    var editor = view.editorPanel();
+
+    write(file, outside);
+    run("edit.redo-workspace-edit");
+    until(() -> ui(() -> !editor.isBusy() && !editor.writes().pending()));
+    assertEquals(
+        file + " changed since this decision. No files changed.",
+        ui(() -> view.statusBar().message()));
+    assertEquals(outside, read(file));
+    assertFalse(ui(() -> editor.selectPath(Path.of(file))));
+    assertNull(reason("edit.redo-workspace-edit"));
+
+    Files.delete(site.resolve(file));
+    step("proposal.accept");
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertEquals(accepted, read(file));
+    assertOpenDraft(file, accepted, draft);
+  }
+
+  @Test
+  void openingAnExternalReplacementRecoversTheMissingDraftAsAConflict() throws Exception {
+    String file = "plots/first.ae";
+    String accepted = "# Added by the agent\n";
+    String outside = "# Added outside Studio\n";
+    keepAgentFiles(Map.of(file, accepted));
+    String draft = appendDraft(file, "# My draft\n");
+    var editor = view.editorPanel();
+    var original = ui(editor::selectedEditor);
+    undoKeepWithTyping();
+
+    write(file, outside);
+    openForDecision(file);
+    assertOpenDraft(file, accepted, draft);
+    assertSame(original, ui(editor::selectedEditor));
+    assertEquals(outside, ui(() -> editor.current().buffer.diskChange()));
+    assertEquals("No design edit to redo.", reason("edit.redo-workspace-edit"));
+    assertEquals(outside, read(file));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void retiringRedoRecoversTheMissingDraft(boolean discardReview) throws Exception {
+    String file = "plots/first.ae";
+    String accepted = "# Added by the agent\n";
+    keepAgentFiles(Map.of(file, accepted, "gate.ae", GATE + "# Accepted change\n"));
+    String draft = appendDraft(file, "# My draft\n");
+    var editor = openForDecision("gate.ae");
+    undoKeepWithTyping();
+    assertFalse(ui(() -> editor.selectPath(Path.of(file))));
+
+    if (discardReview) {
+      step("proposal.reject");
+      assertFalse(ui(() -> view.proposals().isOpen()));
+    } else {
+      String branch = appendDraft("gate.ae", "# A different draft\n");
+      assertEquals(GATE + "# A different draft\n", branch);
+    }
+    assertEquals("No design edit to redo.", reason("edit.redo-workspace-edit"));
+    assertFalse(Files.exists(site.resolve(file)));
+    assertOpenDraft(file, accepted, draft);
+  }
+
+  @Test
+  void partialRedoRecoversDraftsForRecreatedAndStillMissingFiles() throws Exception {
+    String first = "plots/first.ae";
+    String second = "plots/second.ae";
+    String firstAccepted = "# First file\n";
+    String secondAccepted = "# Second file\n";
+    String outside = "# Added outside Studio\n";
+    keepAgentFiles(Map.of(first, firstAccepted, second, secondAccepted));
+    String firstDraft = appendDraft(first, "# Draft for the first file\n");
+    String secondDraft = appendDraft(second, "# Draft for the second file\n");
+    undoKeepWithTyping();
+    var editor = view.editorPanel();
+
+    stopCheckpointAt(second, outside);
+    run("edit.redo-workspace-edit");
+    until(() -> ui(() -> !editor.isBusy() && !editor.writes().pending()));
+    var problem = ui(() -> view.statusBar().message());
+    assertTrue(problem.contains("Studio changed 1 file before stopping."), problem);
+    assertEquals(problem, reason("edit.redo-workspace-edit"));
+    assertEquals(firstAccepted, read(first));
+    assertEquals(outside, read(second));
+    assertOpenDraft(first, firstAccepted, firstDraft);
+    assertOpenDraft(second, secondAccepted, secondDraft);
+    var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+    SwingUtilities.invokeAndWait(() -> editor.saveCurrent(saved::complete));
+    assertNotNull(saved.get(5, TimeUnit.SECONDS).conflict());
+    assertEquals(outside, read(second));
+  }
+
+  private void assertOpenDraft(String file, String saved, String draft) throws Exception {
+    var editor = view.editorPanel();
+    assertTrue(ui(() -> editor.selectPath(Path.of(file))));
+    assertEquals(draft, ui(editor::currentText));
+    assertEquals(saved, ui(() -> editor.current().buffer.savedText()));
+    assertTrue(ui(editor::currentDirty));
+    assertTrue(ui(() -> editor.selectedEditor().area().isEditable()));
+  }
+
   @Test
   void partialUndoKeepRetainsTheDraftTabOfADeletedFile() throws Exception {
     String first = "plots/first.ae";
