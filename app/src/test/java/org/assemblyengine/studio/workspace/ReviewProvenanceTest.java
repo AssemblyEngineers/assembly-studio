@@ -387,6 +387,7 @@ class ReviewProvenanceTest {
   }
 
   private void openExtensionReview(String original, String saved) throws Exception {
+    onEdt(view::extensionSession).ready().get(20, TimeUnit.SECONDS);
     var change = new ProposedEdits.Replace(DESIGN.toString(), original, saved);
     var proposal = new ProposedEdits.Proposal("Move grading area", List.of(change));
     SwingUtilities.invokeAndWait(() -> {
@@ -513,13 +514,13 @@ class ReviewProvenanceTest {
     var model = DemoSite.openLocal(fixture.site());
     engine = (LanguageServerSession) model.lsp();
     if (replies != null) {
+      // The proxy controls Review replies. Extension loading belongs to the normal startup path.
       var command = List.of(fixture.executable().toString(), "serve");
       engine.connect(command, fixture.site());
       model = replies.site(fixture.site(), engine);
     }
     view = fixture.open(Theme.DARK, model);
     WorkspaceTestSupport.awaitLoaded(view);
-    onEdt(view::extensionSession).ready().get(20, TimeUnit.SECONDS);
     fixture.selectStoredInputs(engine);
     EngineWaits.await(engine, engine::designCurrent, "the initial design check");
     awaitState(() -> view.proposals().agentTurnUnavailableReason() == null, "agent turn admission");
