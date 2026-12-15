@@ -29,6 +29,7 @@ import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Prose;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.junit.jupiter.api.io.TempDir;
@@ -56,7 +57,7 @@ class CurrentDesignDeskTest {
           "the plan with the new stage limit to be current",
           () -> current.equals(view.currentDesignPlan().id()));
       mountOnCurrentDesign(view, previous);
-      assertCurrentCard(view);
+      assertCurrentCard(view, current, previous);
 
       widenGrade(view);
       await(
@@ -93,6 +94,7 @@ class CurrentDesignDeskTest {
         "the previous plan to be selected",
         () -> previous.equals(view.planPane().selectedPlanId()));
     SwingUtilities.invokeAndWait(() -> {
+      view.run("view.show-selection");
       view.run("studio.plan-current");
       view.setSize(960, 640);
       layout(view);
@@ -102,9 +104,21 @@ class CurrentDesignDeskTest {
         () -> previous.equals(view.planPane().selectedPlanId()) && card(view) != null);
   }
 
-  private static void assertCurrentCard(WorkspaceView view) throws Exception {
+  private static void assertCurrentCard(WorkspaceView view, String current, String previous)
+      throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals(PlanFreshness.PLAN_IS_CURRENT, card(view).getText());
+      assertEquals(current, view.newestPlanId());
+      assertEquals(ViewMode.PLAN, view.view3dPane().mode());
+      assertEquals(previous, view.previewData().displayedPlan());
+      assertEquals(
+          "Current plan "
+              + current
+              + "\n"
+              + PlanFreshness.PLAN_IS_CURRENT
+              + "\nPreview plan "
+              + previous
+              + ".",
+          card(view).getText());
       var staging = find(view, JButton.class, CommandFlow.STAGING);
       assertNotNull(staging);
       assertTrue(staging.isEnabled());

@@ -2065,11 +2065,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private String applyWaitReason(String id) {
     if (!nextCommands().contains(id)) return null;
-    var newest = newestPlanId();
+    var freshness = planFreshness();
+    var plan = catalogPlanUse(freshness, freshness.facts().newestPlan());
     // Until its files are read, Apply cannot tell whether a plan changes any cells.
-    return planUse(newest).waitingForRead()
-        ? PlanUse.READING_PLAN
-        : planPane.applyReason(newest, null);
+    return plan.waitingForRead() ? PlanUse.READING_PLAN : planPane.applyReason(plan, null);
   }
 
   @Override
@@ -2081,9 +2080,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return source.toolbarWait(commandFlow(source.errors()));
   }
 
-  private PlanUse planUse(String id) {
-    return planPane.use(
-        id, id != null && id.equals(selectedPlanId()) && artifactReads.readingPlan());
+  private PlanUse catalogPlanUse(PlanFreshness freshness, String id) {
+    boolean reading = id != null && id.equals(selectedPlanId()) && artifactReads.readingPlan();
+    return planPane.catalogUse(id, freshness.planVersion(id), reading);
   }
 
   private CommandFlow commandFlow(boolean designErrors) {
@@ -2106,10 +2105,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private List<String> nextCommands() {
     var next = commandFlow(PlanSource.hasErrors(lsp)).next();
     // A plan with nothing to write or clear has nothing for Render to draw.
-    var newest = newestPlanId();
-    if (next.contains(CommandFlow.RENDER) && planUse(newest).omitRender())
-      next = next.stream().filter(id -> !id.equals(CommandFlow.RENDER)).toList();
-    return next;
+    if (!next.contains(CommandFlow.RENDER)) return next;
+    var freshness = planFreshness();
+    return catalogPlanUse(freshness, freshness.facts().newestPlan()).omitRender()
+        ? next.stream().filter(id -> !id.equals(CommandFlow.RENDER)).toList()
+        : next;
   }
 
   /// Whether the engine has checked the design as it stands and found no element in it, which is a
@@ -2392,7 +2392,23 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   @Override
   public void runToolbarCommand(String id) {
-    if (toolbarCommands().contains(id)) run(id, newestPlanId());
+    if (!toolbarCommands().contains(id)) return;
+    var freshness = planFreshness();
+    switch (id) {
+      case CommandFlow.RENDER, CommandFlow.APPLY ->
+          dispatch(id, () -> openToolbarPlanCommand(id, freshness));
+      default -> run(id, freshness.facts().newestPlan());
+    }
+  }
+
+  /// Resolve both the ID and the version from the publication that supplied the toolbar choice.
+  private String openToolbarPlanCommand(String id, PlanFreshness freshness) {
+    var plan = freshness.facts().newestPlan();
+    var reason = commands.unavailableReason(id);
+    var form = id.equals(CommandFlow.APPLY) ? CommandForm.APPLY : CommandForm.RENDER;
+    if (form == CommandForm.APPLY) reason = catalogApplyReason(freshness, plan, reason);
+    if (reason == null) openPlanCommand(form, catalogPlanTarget(freshness, plan));
+    return reason;
   }
 
   /// Whether the site uses the stored world snapshot of this digest, by the same account as the
@@ -2558,18 +2574,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return planFreshness().compare(id, editor.hasUnsavedDesignFiles());
   }
 
-  /// Whether Apply would open for the plan `id` now, by the rule of the Plan pane's Apply.
+  /// Whether the catalog describes an applicable plan for this row.
   private boolean planApplicable(String id) {
-    return planFreshness().matchesDisplayedVersion(id, planPane.version(id))
-        && planApplyReason(id, applyCommandReason()) == null;
+    return catalogApplyReason(planFreshness(), id, applyCommandReason()) == null;
   }
 
-  /// Why Apply can't open for `plan`: the Plan pane's rule, and before the pane has read the plan's
-  /// files, what the site's list of plans says of its manifest. An unread plan whose manifest could
-  /// not be read or records blocking findings was offered as one that could be applied.
+  /// Apply keeps the evidence of the displayed inspection through the handoff to exact review.
   private String planApplyReason(String plan, String commandReason) {
-    return planUse(plan)
-        .applyPreflight(planPane.applyReason(plan, commandReason), savedArtifacts.artifacts());
+    return displayedPlan(plan) != null
+        ? planPane.applyReason(plan, commandReason)
+        : catalogApplyReason(planFreshness(), plan, commandReason);
+  }
+
+  private String catalogApplyReason(PlanFreshness freshness, String id, String commandReason) {
+    var plan = catalogPlanUse(freshness, id);
+    return plan.applyPreflight(planPane.applyReason(plan, commandReason), freshness.catalog());
   }
 
   /// Why Apply can't run at all, for any plan, or null.
@@ -2878,12 +2897,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       return;
     }
     var preferred = savedArtifacts.summaryPlan(usedInputs(), editor.hasUnsavedDesignFiles());
-    var selected = selectedPlanId();
+    var freshness = planFreshness();
     var plan =
         savedDetail.followPlanCatalog(
             preferred,
-            preferred != null && planPane.readWhole(preferred),
-            selected == null ? null : planFreshness().planVersion(selected),
+            displayedPlan(preferred) != null && catalogPlanUse(freshness, preferred).readWhole(),
+            freshness.planVersion(selectedPlanId()),
             artifactReads.readingPlan());
     if (plan != null) loadPlan(plan, PlanOpening.IN_PLACE, null);
   }
@@ -3527,11 +3546,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   CommandTarget commandTarget(CommandForm form, String id) {
     if (id == null) return null;
-    var version =
-        form.readsPlanTarget()
-            ? planPane.version(id)
-            : id.equals(selectedReceiptId()) ? receiptSummary.version(id) : null;
+    if (form.readsPlanTarget()) {
+      // Staging takes its source from the catalog. Plan actions can also come from an
+      // inspection still on display while a different selection is being read.
+      var displayed = form.usesPlan() ? displayedPlan(id) : null;
+      return displayed != null
+          ? new CommandTarget(site.root(), id, displayed.manifestFingerprint())
+          : catalogPlanTarget(planFreshness(), id);
+    }
+    var version = id.equals(selectedReceiptId()) ? receiptSummary.version(id) : null;
     return new CommandTarget(site.root(), id, version);
+  }
+
+  private CommandTarget catalogPlanTarget(PlanFreshness freshness, String id) {
+    return id == null ? null : new CommandTarget(site.root(), id, freshness.planVersion(id));
+  }
+
+  private PlanProvenance displayedPlan(String id) {
+    var displayed = savedDetail.displayedPlan();
+    return displayed != null && displayed.id().equals(id) ? displayed : null;
   }
 
   String inspectedPlanCommandReason(CommandForm form, String id, PlanInspection.Result result) {
@@ -4086,6 +4119,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void dispatch(String id, String plan, String receipt) {
+    dispatch(id, () -> commands.dispatch(id, plan, receipt));
+  }
+
+  private void dispatch(String id, Supplier<String> command) {
     if (disposed) return;
     findingFixes.commandStarted();
     if (siteActions.has(id)) {
@@ -4094,7 +4131,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       else status.message(reason);
       return;
     }
-    var reason = commands.dispatch(id, plan, receipt);
+    var reason = command.get();
     if (reason != null) explainRefusal(id, reason);
     findingFixes.placementChanged();
   }
@@ -4730,7 +4767,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void openComparedPlan(CommandForm form, PlanComparisonBrowser.PlanRead plan) {
-    var target = new CommandTarget(site.root(), plan.id(), plan.result().version());
+    openPlanCommand(form, new CommandTarget(site.root(), plan.id(), plan.result().version()));
+  }
+
+  private void openPlanCommand(CommandForm form, CommandTarget target) {
     if (form == CommandForm.APPLY) commandForms.reviewTarget(MutationReview.Mode.APPLY, target);
     else commandForms.openTarget(form, target);
   }

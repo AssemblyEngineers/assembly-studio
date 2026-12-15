@@ -245,9 +245,92 @@ class PlanStagingWorkspaceTest {
         assertEquals("site", view.dockHost().selectedTaskPane());
         return null;
       });
+      renderReplacementWithReceiptSelected(site, view, delivery, date);
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  private static void renderReplacementWithReceiptSelected(
+      Site site, WorkspaceView view, LinkedBlockingQueue<Runnable> delivery, FileTime older)
+      throws Exception {
+    var id = site.id(WIDER);
+    var manifest = site.planFile(WIDER, "manifest.json");
+    var original = PlanInspection.inspect(site.root(), id);
+    var build = original.manifest().provenance().engineBuild();
+    var replacement = Files.readString(manifest).replace(build, "sha256:" + "e".repeat(64));
+    var date = FileTime.from(older.toInstant().plusSeconds(1));
+    Files.setLastModifiedTime(manifest, date);
+    var receipt = "r-000000000001";
+    new ApplyReceiptFixture(receipt, site.id(LIMIT), "sandbox").save(site.root());
+    rescan(view, delivery);
+    openPlanRow(view, id);
+    assertEquals(original.version(), onEdt(() -> displayedVersion(view, id)));
+    var details = new LinkedBlockingQueue<Runnable>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.detailDeliveryForTest(details::add);
+      view.selectStoredPlan(id);
+      assertTrue(view.toolbarCommands().contains(CommandFlow.APPLY));
+      assertNull(view.toolbarWaitReason(CommandFlow.APPLY));
+    });
+    var lateInspection = nextDetail(details);
+    SwingUtilities.invokeAndWait(() -> view.openReceipt(receipt));
+    SwingUtilities.invokeAndWait(nextDetail(details));
+
+    Files.writeString(manifest, replacement);
+    Files.setLastModifiedTime(manifest, date);
+    var version = PlanInspection.inspect(site.root(), id).version();
+    assertNotNull(version);
+    assertNotEquals(original.version(), version);
+    rescan(view, delivery);
+    SwingUtilities.invokeAndWait(nextDetail(details));
+
+    var opened = new LinkedBlockingQueue<CommandDefaults>();
+    SwingUtilities.invokeAndWait(() -> {
+      lateInspection.run();
+      assertEquals(receipt, view.selectedReceiptId());
+      assertTrue(view.planPane().isReceiptShowing());
+      assertEquals(id, view.newestPlanId());
+      assertEquals(version, view.planFreshness().planVersion(id));
+      assertEquals(version, view.commandTarget(CommandForm.RENDER, id).version());
+      assertRow(view, id, ", Cells not read");
+      view.configureLocalCommand((form, choices) -> {
+        assertEquals(CommandForm.RENDER, form);
+        opened.add(choices);
+      });
+      var render = (JButton) named(view, "workspaceRender");
+      assertTrue(render.isVisible());
+      assertTrue(render.isEnabled());
+      render.doClick(0);
+    });
+    var choices = opened.poll(5, TimeUnit.SECONDS);
+    assertNotNull(choices, () -> view.statusBar().message());
+    assertEquals(id, choices.plans().preferred());
+    assertReplacementRead(view, details, id, version);
+  }
+
+  private static void assertReplacementRead(
+      WorkspaceView view, LinkedBlockingQueue<Runnable> details, String id, String version)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      view.selectStoredPlan(id);
+      assertTrue(view.toolbarCommands().contains(CommandFlow.APPLY));
+      assertEquals(PlanUse.READING_PLAN, view.toolbarWaitReason(CommandFlow.APPLY));
+    });
+    SwingUtilities.invokeAndWait(nextDetail(details));
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(view.planPane().isReceiptShowing());
+      assertEquals(version, displayedVersion(view, id));
+      assertRow(view, id, ", Has block changes");
+      assertNull(view.toolbarWaitReason(CommandFlow.APPLY));
+    });
+  }
+
+  private static Runnable nextDetail(LinkedBlockingQueue<Runnable> details)
+      throws InterruptedException {
+    var read = details.poll(5, TimeUnit.SECONDS);
+    assertNotNull(read, "A completed detail should be waiting to publish.");
+    return read;
   }
 
   private static void assertCatalogPublishesBeforeInspection(
@@ -266,7 +349,14 @@ class PlanStagingWorkspaceTest {
       assertFalse(named(view.planPane(), "selectedPlanAgain").getParent().isVisible());
       assertFalse(stagingOffered(view));
       assertRow(view, id, ", Cells not read");
+      view.configureLocalCommand((form, choices) -> {
+        throw new AssertionError("Render opened for an inspection of the replaced plan.");
+      });
+      ((JButton) named(view.planPane(), "renderPlan")).doClick(0);
     });
+    awaitState(
+        () -> view.statusBar().message().startsWith("This plan changed."),
+        "Render to refuse the replaced inspection");
   }
 
   private static String displayedVersion(WorkspaceView view, String id) {

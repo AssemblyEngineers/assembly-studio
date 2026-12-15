@@ -417,7 +417,7 @@ public final class PlanPane extends StudioPanel {
     return content == null ? PlanEvidence.UNREAD : content.evidence();
   }
 
-  String version(String id) {
+  private String version(String id) {
     var content = contents.get(id);
     return content == null ? null : content.version();
   }
@@ -439,9 +439,11 @@ public final class PlanPane extends StudioPanel {
     };
   }
 
-  PlanUse use(String id, boolean reading) {
+  /// A catalog choice can use an earlier inspection only if both describe the same manifest.
+  PlanUse catalogUse(String id, String version, boolean reading) {
     var content = contents.get(id);
-    return new PlanUse(id, content == null ? null : content.evidence(), reading);
+    boolean matching = content != null && version != null && version.equals(content.version());
+    return new PlanUse(id, matching ? content.evidence() : null, reading);
   }
 
   private PlanEvidence.Decision decision(String id) {
@@ -465,10 +467,10 @@ public final class PlanPane extends StudioPanel {
     return evidence(id).renamed() ? org.assemblyengine.studio.cli.PlanEvents.RENAMED : null;
   }
 
-  /// Whether the pane has read the plan's files and they could be read. A failed read is not kept
-  /// as the plan's content: it may have been of a plan still being written.
+  /// Whether the pane has a readable inspection for this ID.
   boolean readWhole(String id) {
-    return use(id, false).readWhole();
+    var content = contents.get(id);
+    return content != null && content.evidence().readProblem() == null;
   }
 
   void snapshot(String text) {
@@ -684,10 +686,15 @@ public final class PlanPane extends StudioPanel {
             && available(CommandFlow.STAGING) != null);
   }
 
-  /// Why Apply can't open for a plan: what the plan's files say first, then `commandReason`, why
-  /// the command can't run at all. One rule for the Plan pane's Apply and the toolbar's.
+  /// Why Apply can't open for the displayed inspection.
   String applyReason(String id, String commandReason) {
     return decision(id).withCommandReason(commandReason).reason();
+  }
+
+  /// Use the evidence already matched to this catalog choice for the same Apply decision.
+  String applyReason(PlanUse plan, String commandReason) {
+    var evidence = Objects.requireNonNullElse(plan.inspection(), PlanEvidence.UNREAD);
+    return decision(plan.id(), evidence).withCommandReason(commandReason).reason();
   }
 
   private void availability(JButton button, Consumer<String> callback, String reason) {

@@ -327,6 +327,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     }
     planHome.add(content, BorderLayout.NORTH);
     planBook.add(planHome, "home");
+    owner.view3dPane().onModeChange(this::scheduleRefresh);
   }
 
   private void mountPreviewChrome() {
@@ -641,7 +642,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
                 ? "Open a saved plan or receipt from this recorded site."
                 : toolbar.contains(CommandFlow.NEW_DESIGN)
                     ? "Add a design before creating a plan."
-                    : current.text();
+                    : currentPlanMessage(current);
     if (!message.equals(reason.getText())) reason.setText(message);
     boolean review =
         current.id() != null
@@ -657,6 +658,22 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
         !owner.demo()
             && CommandFlow.STAGING.equals(current.nextAction())
             && staging.refresh().isEmpty());
+  }
+
+  private String currentPlanMessage(PlanFreshness.CurrentDesignPlan current) {
+    if (current.id() == null) return current.text();
+    var message = "Current plan " + current.id() + "\n" + current.text();
+    if (!isOpen("view3d")) return message;
+    var preview = owner.view3dPane();
+    var shown =
+        switch (preview.mode()) {
+          case SCENE, PLAN, ELEVATION -> owner.previewData().displayedPlan();
+          case RENDER -> preview.renders().selectedPlanId();
+          case PROFILE -> null;
+        };
+    return shown == null || current.id().equals(shown)
+        ? message
+        : message + "\nPreview plan " + shown + ".";
   }
 
   private PaneRegion region(PaneSpec spec) {
