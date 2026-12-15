@@ -63,7 +63,19 @@ record PlanFreshness(
         id.equals(facts.newestPlan())
             ? facts.planInputs()
             : CommandFlowFacts.lastMadeFrom(saved, confirmed);
-    var issue = designIssue(id, dirty);
+    return compareInputs(made, designIssue(id, dirty));
+  }
+
+  /// The inspection supplies the inputs for its cells. Reuse the catalog's design comparison when
+  /// it describes the same manifest.
+  PlanOutOfDate compareDisplayedPlan(PlanProvenance displayed, boolean dirty) {
+    var id = displayed.id();
+    boolean sameVersion = matchesDisplayedVersion(id, displayed.manifestFingerprint());
+    return compareInputs(
+        displayed.lastMadeFrom(confirmed), displayedDesignIssue(id, dirty, sameVersion));
+  }
+
+  private PlanOutOfDate compareInputs(CommandFlow.Inputs made, PlanOutOfDate issue) {
     if (!made.differFrom(used)) return issue;
     var before = snapshot(made.snapshot());
     var now = snapshot(used.snapshot());
@@ -182,8 +194,7 @@ record PlanFreshness(
     var made = displayed.lastMadeFrom(confirmed);
     boolean changed = made.differFrom(used);
     boolean sameVersion = matchesDisplayedVersion(displayed.id(), displayed.manifestFingerprint());
-    var issue =
-        sameVersion || dirty ? designIssue(displayed.id(), dirty) : PlanDesignMatch.UNKNOWN.issue();
+    var issue = displayedDesignIssue(displayed.id(), dirty, sameVersion);
     var current = changed || issue != null ? currentPlan(dirty) : null;
     boolean offerCurrent = sameVersion && current != null && !current.equals(displayed.id());
     String text =
@@ -214,6 +225,10 @@ record PlanFreshness(
   private PlanOutOfDate designIssue(String id, boolean dirty) {
     if (dirty) return PlanOutOfDate.UNSAVED;
     return facts.newestPlan() == null ? null : facts.design(id).issue();
+  }
+
+  private PlanOutOfDate displayedDesignIssue(String id, boolean dirty, boolean sameVersion) {
+    return sameVersion || dirty ? designIssue(id, dirty) : PlanDesignMatch.UNKNOWN.issue();
   }
 
   private StoredInputs.Stored snapshot(String selector) {

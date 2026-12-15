@@ -2704,19 +2704,19 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void refreshSliceNotice() {
-    if (!preview.isPlanShowing()) {
+    var displayed = preview.displayedPlan();
+    if (displayed == null) {
       view3d.showPlanState("", "", View3dPane.SliceNotice.DETAILS);
       return;
     }
-    var displayed = preview.displayedPlan();
-    var outOfDate = planOutOfDate(displayed);
+    var outOfDate = planFreshness().compareDisplayedPlan(displayed, editor.hasUnsavedDesignFiles());
     boolean changedPlan = outOfDate != null;
     var summary = preview.summary();
     var detail = preview.details();
     if (changedPlan) {
       // A missing or empty cell set is the first thing to explain. Keep freshness in the details.
       if (preview.planReason().isEmpty())
-        summary = CommandDefaults.shortId(displayed) + " · " + outOfDate.brief();
+        summary = CommandDefaults.shortId(displayed.id()) + " · " + outOfDate.brief();
       detail += "\n" + outOfDate.sentence();
     }
     boolean offerPlan = changedPlan && !site.isDemo() && primaryCommand("plan.again");
@@ -3570,7 +3570,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (plan.presentation() == PlanPresentation.SUMMARY) return;
     if (result.status() == PlanInspection.Status.UNVERIFIED) marks.showPlan(site.root(), id);
     else marks.clearPlan();
-    preview.showPlan(site.root(), id, result);
+    preview.showPlan(site.root(), inspected, result);
     selection.select(null);
   }
 

@@ -888,7 +888,7 @@ class PlanStagingWorkspaceTest {
       site.awaitCurrent(view, SINGLE);
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(site.id(WIDER), view.selectedPlanId());
-        assertEquals(site.id(WIDER), view.previewData().displayedPlan());
+        assertEquals(site.id(WIDER), view.previewData().displayedPlan().id());
         assertEquals(site.id(SINGLE), view.newestPlanId());
         view.run("go.newest-plan");
         assertEquals(site.id(SINGLE), view.selectedPlanId());

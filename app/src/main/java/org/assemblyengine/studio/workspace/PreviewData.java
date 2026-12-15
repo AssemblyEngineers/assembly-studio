@@ -41,11 +41,11 @@ final class PreviewData {
   private SiteListener siteListener;
   private Consumer<List<PlanCells.Cell>> planListener = cells -> {};
   private Runnable changed = () -> {};
-  private boolean planShowing;
   private boolean planAvailable;
   private String planReason = "";
   private String planProvenance = "";
-  private String planId = "";
+  // This inspection changes with the published slice cells, independently of the plan selection.
+  private PlanProvenance displayedPlan;
 
   PreviewData(LanguageServer lsp, boolean recordedDemo) {
     this.lsp = lsp;
@@ -69,7 +69,7 @@ final class PreviewData {
   }
 
   void refresh() {
-    if (planShowing || updating(lsp) || lsp.state() == LanguageServer.State.STOPPED) {
+    if (isPlanShowing() || updating(lsp) || lsp.state() == LanguageServer.State.STOPPED) {
       if (cellRead != null && !cellRead.result().isDone()) cancelCellRead();
       if (snapshot == null) snapshot = SchematicSnapshot.withoutCells(List.of());
       changed.run();
@@ -176,10 +176,9 @@ final class PreviewData {
     changed.run();
   }
 
-  void showPlan(Path site, String planId, PlanInspection.Result result) {
-    planShowing = true;
+  void showPlan(Path site, PlanProvenance inspected, PlanInspection.Result result) {
     if (cellRead != null && !cellRead.result().isDone()) cancelCellRead();
-    this.planId = planId;
+    var planId = inspected.id();
     planProvenance =
         "Saved plan\nPlan: "
             + planId
@@ -211,6 +210,7 @@ final class PreviewData {
                     : result.cells().status() != PlanCells.Status.AVAILABLE
                         ? result.cells().reason()
                         : "This plan spans more coordinates than Top and Side can show.";
+    displayedPlan = inspected;
     planListener.accept(planAvailable ? result.cells().cells() : List.of());
     changed.run();
   }
@@ -229,9 +229,8 @@ final class PreviewData {
   }
 
   void showLanguage() {
-    planShowing = false;
+    displayedPlan = null;
     planAvailable = false;
-    planId = "";
     planReason = "";
     planProvenance = "";
     planListener.accept(null);
@@ -239,7 +238,7 @@ final class PreviewData {
   }
 
   ConflictResult conflictResult(String element) {
-    if (planShowing
+    if (isPlanShowing()
         || lsp.state() == LanguageServer.State.UNAVAILABLE
         || lsp.state() == LanguageServer.State.STOPPED) return ConflictResult.UNAVAILABLE;
     if (!recordedDemo && updating(lsp)) return ConflictResult.PENDING;
@@ -258,7 +257,7 @@ final class PreviewData {
   }
 
   boolean conflictReadFailed() {
-    return !planShowing
+    return !isPlanShowing()
         && snapshot.status() == SchematicSnapshot.Status.READ_FAILED
         && cellRead != null
         && cellRead.current();
@@ -284,11 +283,11 @@ final class PreviewData {
   }
 
   boolean isPlanShowing() {
-    return planShowing;
+    return displayedPlan != null;
   }
 
   boolean isPlanAvailable() {
-    return planShowing && planAvailable;
+    return isPlanShowing() && planAvailable;
   }
 
   String planReason() {
@@ -307,18 +306,18 @@ final class PreviewData {
     return lsp.state() == LanguageServer.State.RELOADING || lsp.checkingDesign();
   }
 
-  String displayedPlan() {
-    return planShowing ? planId : null;
+  PlanProvenance displayedPlan() {
+    return displayedPlan;
   }
 
   boolean isPlan(String id) {
-    return planShowing && planId.equals(id);
+    return isPlanShowing() && displayedPlan.id().equals(id);
   }
 
   String summary() {
-    if (planShowing)
+    if (isPlanShowing())
       return "Plan "
-          + CommandDefaults.shortId(planId)
+          + CommandDefaults.shortId(displayedPlan.id())
           + (!planAvailable ? " · Cells unavailable" : !planReason.isEmpty() ? " · No cells" : "");
     return switch (lsp.state()) {
       case UNAVAILABLE -> "No engine connected";
@@ -338,11 +337,13 @@ final class PreviewData {
   }
 
   boolean isStale() {
-    return !planShowing && lsp.state() != LanguageServer.State.UNAVAILABLE && !lsp.designCurrent();
+    return !isPlanShowing()
+        && lsp.state() != LanguageServer.State.UNAVAILABLE
+        && !lsp.designCurrent();
   }
 
   String provenance() {
-    if (planShowing) return planProvenance;
+    if (isPlanShowing()) return planProvenance;
     if (lsp.state() == LanguageServer.State.UNAVAILABLE) return "";
     if (lsp.designCurrent()) return sourceLabel();
     var drawn = lsp.elementVersions();
@@ -358,7 +359,7 @@ final class PreviewData {
   }
 
   String reason() {
-    if (planShowing) return planReason;
+    if (isPlanShowing()) return planReason;
     if (lsp.state() == LanguageServer.State.UNAVAILABLE)
       return "Connect the engine to preview cells.";
     if (lsp.state() == LanguageServer.State.STOPPED)

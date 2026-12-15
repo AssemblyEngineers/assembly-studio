@@ -13,6 +13,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -23,6 +24,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.TreeMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -40,10 +42,15 @@ import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.LanguageContext;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -54,6 +61,9 @@ class ArtifactDispatchTest {
   private static final String STAGED = "p-e97e74ba688be2ce";
   private static final String APPLY = "r-000000000001";
   private static final String ROLLBACK = "r-000000000002";
+  private static final String REPLACEMENT_SNAPSHOT = "sha256:" + "f".repeat(64);
+  private static final String DIFFERENT_SNAPSHOT =
+      "This plan was made from a different world snapshot than the site uses now.";
   @TempDir Path directory;
 
   @ParameterizedTest
@@ -238,6 +248,88 @@ class ArtifactDispatchTest {
   }
 
   @Test
+  void sliceKeepsItsInspectedInputsUntilTheSameIdReplacementArrives() throws Exception {
+    var site = createSite();
+    savePlans(site);
+    var original = PlanInspection.inspect(site, BOX);
+    var snapshot = original.manifest().provenance().snapshot();
+    var view = workspace(stoppedWithSnapshot(site, REPLACEMENT_SNAPSHOT), null);
+    try {
+      awaitLoaded(view);
+      awaitState(() -> view.planPane().readWhole(BOX), "the default plan");
+      SwingUtilities.invokeAndWait(() -> view.run("view.show-selection"));
+      awaitState(() -> view.view3dPane().mode() == ViewMode.PLAN, "the plan cells in Top");
+
+      var catalogs = new LinkedBlockingQueue<Runnable>();
+      var details = new LinkedBlockingQueue<Runnable>();
+      var selected =
+          onEdt(() -> {
+            view.stopWatchingSiteForTest();
+            view.catalogDeliveryForTest(catalogs::add);
+            view.detailDeliveryForTest(details::add);
+            view.previewSlice().getActionMap().get("RIGHT").actionPerformed(null);
+            var cell = view.previewSlice().selectedPlanCell();
+            assertNotNull(cell);
+            assertTrue(original.cells().cells().contains(cell));
+            var notice = sliceDetails(view);
+            assertTrue(notice.contains("World snapshot: " + snapshot), notice);
+            assertTrue(notice.contains(DIFFERENT_SNAPSHOT), notice);
+            return cell;
+          });
+
+      // The plan ID covers the cell files but excludes the recorded snapshot.
+      replaceSnapshot(site.resolve(".ae/plans").resolve(BOX).resolve("manifest.json"));
+      SwingUtilities.invokeAndWait(view::refreshArtifacts);
+      var catalog = completedRead(catalogs);
+      SwingUtilities.invokeAndWait(catalog);
+      var replacement = completedRead(details);
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(BOX, view.selectedPlanId());
+        assertNotEquals(original.version(), view.planFreshness().planVersion(BOX));
+        assertEquals(selected, view.previewSlice().selectedPlanCell());
+        var notice = sliceDetails(view);
+        assertTrue(notice.contains("World snapshot: " + snapshot), notice);
+        assertTrue(notice.contains(DIFFERENT_SNAPSHOT), notice);
+        assertTrue(notice.contains(PlanDesignMatch.UNKNOWN.note()), notice);
+
+        replacement.run();
+        assertNull(view.previewSlice().selectedPlanCell());
+        view.previewSlice().getActionMap().get("RIGHT").actionPerformed(null);
+        assertEquals(selected, view.previewSlice().selectedPlanCell());
+        notice = sliceDetails(view);
+        assertTrue(notice.contains("World snapshot: " + REPLACEMENT_SNAPSHOT), notice);
+        assertFalse(notice.contains(DIFFERENT_SNAPSHOT), notice);
+        assertFalse(notice.contains(PlanDesignMatch.UNKNOWN.note()), notice);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static String sliceDetails(WorkspaceView view) {
+    return named(view.view3dPane(), "previewSourceState", JLabel.class)
+        .getAccessibleContext()
+        .getAccessibleDescription();
+  }
+
+  private static DemoSite stoppedWithSnapshot(Path site, String snapshot) {
+    var context = new LanguageContext(1, new LanguageContext.Input(snapshot, "client"), null);
+    var unavailable = new UnavailableLanguageServer();
+    var language =
+        (LanguageServer)
+            Proxy.newProxyInstance(
+                LanguageServer.class.getClassLoader(),
+                new Class<?>[] {LanguageServer.class},
+                (proxy, method, args) ->
+                    switch (method.getName()) {
+                      case "state" -> LanguageServer.State.STOPPED;
+                      case "chosenContext" -> Optional.of(context);
+                      default -> method.invoke(unavailable, args);
+                    });
+    return DemoSiteFixture.localWithFakeLanguage(site, language, List.of(Path.of("site.ae")));
+  }
+
+  @Test
   void checkRefusesAReadableRollbackBesideAMalformedReceipt() throws Exception {
     var site = createSite();
     copyTree(
@@ -372,7 +464,7 @@ class ArtifactDispatchTest {
         oldReceipt.run();
         assertFalse(view.planPane().isReceiptShowing());
         assertEquals(empty, view.planPane().selectedPlanId());
-        assertEquals(empty, view.previewData().displayedPlan());
+        assertEquals(empty, view.previewData().displayedPlan().id());
         view.run("go.newest-receipt");
         view.clearInspectedPlan();
       });
@@ -463,7 +555,10 @@ class ArtifactDispatchTest {
   }
 
   private WorkspaceView workspace(Path root, StudioPreferences preferences) throws Exception {
-    var site = DemoSite.openLocal(root);
+    return workspace(DemoSite.openLocal(root), preferences);
+  }
+
+  private WorkspaceView workspace(DemoSite site, StudioPreferences preferences) throws Exception {
     return onEdt(() -> {
       StudioTheme.install(Theme.DARK);
       var runs = new MutationRuns();
@@ -534,7 +629,7 @@ class ArtifactDispatchTest {
   private static void replaceSnapshot(Path manifest) throws Exception {
     var changed = new TreeMap<>(Json.object(Json.read(manifest)));
     var info = Json.object(changed.get("info"));
-    info.put("snapshot", "sha256:" + "f".repeat(64));
+    info.put("snapshot", REPLACEMENT_SNAPSHOT);
     Files.writeString(manifest, Json.encode(changed));
   }
 

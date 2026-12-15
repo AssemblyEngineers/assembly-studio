@@ -101,11 +101,16 @@ class PlanPreviewScreenshotTest {
       panel.setMode(ViewMode.PLAN);
       panel.setSize(size);
       var planId = populated.manifest().planId();
-      data.showPlan(directory.getParent(), planId, populated);
+      data.showPlan(
+          directory.getParent(), PlanProvenance.fromInspection(planId, null, populated), populated);
       layoutTree(panel);
       assertKeyboardSelection(panel);
       if (!scenario.hasCells()) {
-        data.showPlan(directory.getParent(), planId, scenario.plan());
+        var inspection = scenario.plan();
+        data.showPlan(
+            directory.getParent(),
+            PlanProvenance.fromInspection(planId, null, inspection),
+            inspection);
         layoutTree(panel);
         assertNull(panel.sliceView().selectedPlanCell());
         assertNull(selectedCellDetails(panel));

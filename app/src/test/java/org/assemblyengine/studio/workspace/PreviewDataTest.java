@@ -39,6 +39,11 @@ class PreviewDataTest {
             cells));
   }
 
+  private static void showPlan(PreviewData data, String id, PlanInspection.Result inspection) {
+    data.showPlan(
+        Path.of("/site"), PlanProvenance.fromInspection(id, null, inspection), inspection);
+  }
+
   @Test
   void inspectedPlansRetainIdentityProvenanceAndRefusalsAcrossRefresh() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
@@ -49,7 +54,7 @@ class PreviewDataTest {
       var changes = new ArrayList<String>();
       data.onChange(() -> changes.add(data.provenance() + "\n" + data.reason()));
       assertTrue(changes.getLast().contains("Connect the engine"));
-      data.showPlan(Path.of("/site"), PLAN, plan(PlanCells.Status.AVAILABLE, List.of()));
+      showPlan(data, PLAN, plan(PlanCells.Status.AVAILABLE, List.of()));
       assertTrue(data.isPlanShowing());
       assertTrue(data.isPlanAvailable());
       assertTrue(data.planReason().contains("no cells"));
@@ -62,12 +67,11 @@ class PreviewDataTest {
       assertTrue(data.isPlanAvailable());
       assertEquals(source, data.planProvenance());
       assertEquals(1, publications.size());
-      data.showPlan(Path.of("/site"), PLAN, plan(PlanCells.Status.LIMIT_EXCEEDED, List.of()));
+      showPlan(data, PLAN, plan(PlanCells.Status.LIMIT_EXCEEDED, List.of()));
       assertFalse(data.isPlanAvailable());
       assertEquals("Cell limit exceeded", data.planReason());
       assertTrue(publications.getLast().isEmpty());
-      data.showPlan(
-          Path.of("/site"), "p-ffffffffffffffff", plan(PlanCells.Status.AVAILABLE, List.of()));
+      showPlan(data, "p-ffffffffffffffff", plan(PlanCells.Status.AVAILABLE, List.of()));
       assertFalse(data.isPlanAvailable());
       assertTrue(data.planReason().contains("different plan"));
       var low =
@@ -92,7 +96,7 @@ class PreviewDataTest {
               List.of("a", "b"),
               null,
               null);
-      data.showPlan(Path.of("/site"), PLAN, plan(PlanCells.Status.AVAILABLE, List.of(low, high)));
+      showPlan(data, PLAN, plan(PlanCells.Status.AVAILABLE, List.of(low, high)));
       assertFalse(data.isPlanAvailable());
       assertTrue(data.planReason().contains("Top and Side"));
       assertEquals(PreviewData.ConflictResult.UNAVAILABLE, data.conflictResult("a"));
