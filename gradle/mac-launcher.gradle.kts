@@ -1,6 +1,3 @@
-// Keeps the macOS app bundle's launcher in step with tools/macos-app/launcher.c. The launcher is a
-// small compiled program, so installDist alone never replaced it and the installed app kept
-// running an old one. Applied by the root build.gradle.kts; test-mac-launcher.py runs it in fixtures.
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -69,37 +66,36 @@ abstract class InstallMacLauncher : DefaultTask() {
     }
 }
 
-val macBundle = File(
-    providers.gradleProperty("macAppBundle")
-        .orElse(System.getProperty("user.home") + "/Applications/Assembly Studio.app").get(),
-)
+// The launcher embeds this checkout's path. Require an explicit target before adding a task that
+// can retarget a bundle shared by multiple checkouts.
+providers.gradleProperty("macAppBundle").filter { it.isNotBlank() }.orNull?.let { bundlePath ->
+    val macBundle = File(bundlePath)
+    val installMacLauncher = tasks.register<InstallMacLauncher>("installMacLauncher") {
+        group = "distribution"
+        description = "Compiles the launcher into the requested Assembly Studio app and signs the bundle."
+        source.set(
+            providers.gradleProperty("macLauncherSource")
+                .map { layout.projectDirectory.file(it) }
+                .orElse(rootProject.layout.projectDirectory.file("tools/macos-app/launcher.c")),
+        )
+        infoPlist.set(File(macBundle, "Contents/Info.plist"))
+        repository.set(rootProject.projectDir.absolutePath)
+        javaHome.set(
+            providers.gradleProperty("macJavaHome").orElse(
+                project.provider {
+                    val toolchains = project.extensions.getByType<JavaToolchainService>()
+                    val java = project.extensions.getByType<JavaPluginExtension>()
+                    toolchains.launcherFor(java.toolchain).get().metadata.installationPath.asFile.absolutePath
+                },
+            ),
+        )
+        logFile.set(System.getProperty("user.home") + "/Library/Logs/Assembly Studio/runtime.log")
+        executable.set(File(macBundle, "Contents/MacOS/AssemblyStudio"))
+        // install.sh supplies the bundle metadata before Gradle can sign the bundle.
+        onlyIf { System.getProperty("os.name").startsWith("Mac") && infoPlist.get().asFile.isFile }
+    }
 
-val installMacLauncher = tasks.register<InstallMacLauncher>("installMacLauncher") {
-    group = "distribution"
-    description = "Compiles the launcher into the installed Assembly Studio app and signs the bundle."
-    source.set(
-        providers.gradleProperty("macLauncherSource")
-            .map { layout.projectDirectory.file(it) }
-            .orElse(rootProject.layout.projectDirectory.file("tools/macos-app/launcher.c")),
-    )
-    infoPlist.set(File(macBundle, "Contents/Info.plist"))
-    repository.set(rootProject.projectDir.absolutePath)
-    javaHome.set(
-        providers.gradleProperty("macJavaHome").orElse(
-            project.provider {
-                val toolchains = project.extensions.getByType<JavaToolchainService>()
-                val java = project.extensions.getByType<JavaPluginExtension>()
-                toolchains.launcherFor(java.toolchain).get().metadata.installationPath.asFile.absolutePath
-            },
-        ),
-    )
-    logFile.set(System.getProperty("user.home") + "/Library/Logs/Assembly Studio/runtime.log")
-    executable.set(File(macBundle, "Contents/MacOS/AssemblyStudio"))
-    // Only where the bundle was installed: a checkout that never ran install.sh has none, and
-    // other systems have no bundle at all.
-    onlyIf { System.getProperty("os.name").startsWith("Mac") && infoPlist.get().asFile.isFile }
-}
-
-pluginManager.withPlugin("application") {
-    tasks.named("installDist") { finalizedBy(installMacLauncher) }
+    pluginManager.withPlugin("application") {
+        tasks.named("installDist") { finalizedBy(installMacLauncher) }
+    }
 }

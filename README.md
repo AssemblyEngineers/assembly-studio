@@ -21,7 +21,13 @@ For live checks and commands, choose a runnable `ae` executable in **Settings > 
 
 New installations include the Vanilla 1.20.1 physics pack beside the launcher at `packs/vanilla-1.20.1/vanilla-1.20.1.jar`. The installer records SHA-256 hashes for the launcher, libraries and bundled pack and checks them before reusing that installation. Earlier installations use their saved module inventory.
 
-Run `./gradlew :installDist` to build the distribution in `build/install/assembly-studio/`. On macOS, `tools/macos-app/install.sh` installs a launcher in `~/Applications`.
+Run `./gradlew :installDist` to build the distribution in `build/install/assembly-studio/`.
+
+On macOS, run `tools/macos-app/install.sh` from the checkout you want to open from Finder,
+Spotlight or the Dock. The installer signs the app bundle in `~/Applications`, and its launcher
+opens the distribution in that checkout. Ordinary builds refresh the distribution and leave the
+app bundle alone. Rerun the installer after moving the checkout or changing the native launcher,
+bundle metadata or Java toolchain. To point the app at a different checkout, run the installer there.
 
 ## Work in a site
 
