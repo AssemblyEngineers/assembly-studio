@@ -14,6 +14,7 @@ import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CompletableFuture;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.JLabel;
@@ -25,6 +26,8 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -39,6 +42,20 @@ final class Explore extends StudioPanel {
     }
   }
 
+  private static final Entry MANAGE =
+      new Entry(
+          "Studio",
+          "extensions.manage",
+          "Manage extensions",
+          "extension",
+          "Review saved load permissions and choose which decisions to forget.");
+  private static final Entry FIND_ACTION =
+      new Entry(
+          "Studio",
+          "app.palette",
+          "Find any action",
+          "keyboard",
+          "Search all commands and keyboard shortcuts.");
   private static final List<Entry> BUILTINS =
       List.of(
           new Entry(
@@ -118,25 +135,20 @@ final class Explore extends StudioPanel {
               WorkspaceTextures.BUILD,
               "Build textures",
               "block-pack",
-              "Create an archive for the preview and renders from your local game files."),
-          new Entry(
-              "Studio",
-              "extensions.manage",
-              "Manage extensions",
-              "extension",
-              "See which Studio contributions are available."),
-          new Entry(
-              "Studio",
-              "app.palette",
-              "Find any action",
-              "keyboard",
-              "Search all commands and keyboard shortcuts."));
+              "Create an archive for the preview and renders from your local game files."));
   private final WorkspaceView owner;
+  private final Runnable refreshDesk;
   private final JTextField search = new JTextField();
   private final Prose directions = StudioKit.copy("");
   private final JLabel activeTool = Ui.title("Drawing in preview");
   private final JPanel drawing;
   private final StudioKit.Command cancel;
+  private final JLabel noMatches = Ui.title("No matching tools");
+  private final Prose extensionHelp = StudioKit.copy("");
+  private final StudioKit.Command trust;
+  private final StudioKit.Command manage;
+  private final StudioKit.Command findAction;
+  private final JPanel column = Ui.stack(px("space-2"));
   private final JPanel results =
       new StudioPanel(new BorderLayout()) {
         @Override
@@ -159,17 +171,20 @@ final class Explore extends StudioPanel {
   }
 
   private final List<Result> buttons = new ArrayList<>();
+  private final List<Component> rows = new ArrayList<>();
   private List<Entry> catalog = List.of();
+  private CompletableFuture<Void> extensionChecks;
   private final JScrollPane scroll =
       new JScrollPane(
           results,
           JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,
           JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
 
-  Explore(WorkspaceView owner) {
+  Explore(WorkspaceView owner, Runnable refreshDesk) {
     super(new BorderLayout());
     this.owner = owner;
-    org.assemblyengine.studio.theme.StudioTheme.bg(results, "surface-panel");
+    this.refreshDesk = refreshDesk;
+    StudioTheme.bg(results, "surface-panel");
     search.putClientProperty("JTextField.placeholderText", "Search tools and extensions");
     search.getAccessibleContext().setAccessibleName("Search tools and extensions");
     search.addActionListener(event ->
@@ -207,12 +222,65 @@ final class Explore extends StudioPanel {
     drawing.setVisible(false);
     box.add(drawing, BorderLayout.SOUTH);
     add(box, BorderLayout.NORTH);
+    trust = recoveryCommand("language.trust", "lock-file");
+    manage = recoveryCommand(MANAGE.id(), "settings");
+    findAction = recoveryCommand(FIND_ACTION.id(), FIND_ACTION.icon());
+    mountResults();
     scroll.setBorder(null);
     scroll.getVerticalScrollBar().setUnitIncrement(px("row-height"));
     add(scroll);
   }
 
+  private StudioKit.Command recoveryCommand(String id, String icon) {
+    var button = StudioKit.command(owner, id, Actions.get(id).name(), icon);
+    button.setHorizontalAlignment(SwingConstants.LEADING);
+    return button;
+  }
+
+  private void mountResults() {
+    int inset = px("space-8");
+    noMatches.setBorder(Ui.pad(0, inset, 0, inset));
+    extensionHelp.setName("exploreExtensionHelp");
+    extensionHelp.setBorder(Ui.pad(0, inset, 0, inset));
+    for (var item : List.of(noMatches, extensionHelp, trust, manage, findAction)) {
+      item.setVisible(false);
+      column.add(item);
+    }
+    column.setBorder(Ui.pad(0, inset, px("space-16"), inset));
+    column.addComponentListener(
+        new ComponentAdapter() {
+          @Override
+          public void componentResized(ComponentEvent event) {
+            measureCopy();
+          }
+        });
+    results.add(column, BorderLayout.NORTH);
+  }
+
   void refresh() {
+    observeExtensionChecks();
+    var entries = collectEntries();
+    if (!catalog.equals(entries)) {
+      catalog = List.copyOf(entries);
+      filter();
+    } else {
+      buttons.forEach(Result::refresh);
+      updateGuidance();
+      updateDrawing();
+    }
+  }
+
+  private void observeExtensionChecks() {
+    if (extensionChecks != null) return;
+    var session = owner.extensionSession();
+    if (session == null) return;
+    extensionChecks = session.ready();
+    // A declined module can finish the check without registering or removing any commands.
+    if (!extensionChecks.isDone())
+      extensionChecks.thenRunAsync(refreshDesk, SwingUtilities::invokeLater);
+  }
+
+  private List<Entry> collectEntries() {
     var entries = new ArrayList<Entry>();
     var toolbar = owner.workspaceToolbar();
     if (toolbar != null)
@@ -235,13 +303,9 @@ final class Explore extends StudioPanel {
               tool == null ? "" : tool.description()));
     }
     entries.addAll(BUILTINS);
-    if (!catalog.equals(entries)) {
-      catalog = List.copyOf(entries);
-      filter();
-    } else {
-      buttons.forEach(Result::refresh);
-      updateDrawing();
-    }
+    if (extensionChecks != null) entries.add(MANAGE);
+    entries.add(FIND_ACTION);
+    return entries;
   }
 
   private void updateDrawing() {
@@ -268,25 +332,61 @@ final class Explore extends StudioPanel {
   private void filter() {
     var query = search.getText().strip().toLowerCase(Locale.ROOT);
     buttons.clear();
-    var rows = new ArrayList<Component>();
+    rows.forEach(column::remove);
+    rows.clear();
     String group = null;
     for (var entry : catalog) {
       if (!entry.matches(query)) continue;
+      // Browsing gives permissions a contextual action. Searching by name still finds the command.
+      if (query.isEmpty() && entry == MANAGE) continue;
       if (!entry.group().equals(group)) {
         group = entry.group();
         var heading = Ui.title(Html.literal(group));
         heading.setBorder(Ui.pad(px("space-12"), px("space-8"), 0, 0));
         rows.add(heading);
       }
-      addResult(entry, rows);
+      addResult(entry);
     }
-    if (rows.isEmpty())
-      rows.add(StudioKit.copy("No matching tools. Try a different name or open Find action."));
-    showResults(rows);
+    rows.forEach(column::add);
+    updateGuidance();
+    measureCopy();
+    column.repaint();
+    scroll.getViewport().setViewPosition(new Point());
     updateDrawing();
   }
 
-  private void addResult(Entry entry, List<Component> rows) {
+  private void updateGuidance() {
+    boolean browsing = search.getText().isBlank();
+    boolean emptySearch = !browsing && buttons.isEmpty();
+    boolean offerExtensionHelp = (browsing || emptySearch) && extensionChecks != null;
+    boolean offerTrust = offerExtensionHelp && trust.refresh().isEmpty();
+    boolean checking = offerExtensionHelp && !extensionChecks.isDone();
+    boolean offerManage =
+        offerExtensionHelp && (browsing || !offerTrust && !checking) && manage.refresh().isEmpty();
+    // The live catalog can omit tools for many reasons. A saved decision alone applies across
+    // sites, so guidance must never attribute an empty search to a particular extension.
+    String help = "";
+    if (offerTrust) help = "Studio checks for extension tools after you trust this site.";
+    else if (checking) help = "Studio is checking for extension tools.";
+    else if (offerManage)
+      help = "If you chose Do not load for an extension, forget that decision and reopen the site.";
+    if (!extensionHelp.getText().equals(help)) {
+      extensionHelp.setText(help);
+      extensionHelp.getAccessibleContext().setAccessibleName(help);
+    }
+    extensionHelp.setVisible(!help.isEmpty());
+    noMatches.setVisible(emptySearch);
+    showRecovery(trust, offerTrust);
+    showRecovery(manage, offerManage);
+    showRecovery(findAction, emptySearch && findAction.refresh().isEmpty());
+  }
+
+  private void showRecovery(StudioKit.Command button, boolean visible) {
+    if (!visible && button.isFocusOwner()) search.requestFocusInWindow();
+    button.setVisible(visible);
+  }
+
+  private void addResult(Entry entry) {
     var button = StudioKit.command(owner, entry.id(), entry.name(), entry.icon());
     button.setHorizontalAlignment(SwingConstants.LEADING);
     button.putClientProperty("FlatLaf.style", "disabledText: $Label.foreground");
@@ -339,25 +439,12 @@ final class Explore extends StudioPanel {
     return detail;
   }
 
-  private void showResults(List<Component> rows) {
-    results.removeAll();
-    var column = Ui.stack(px("space-2"), rows.toArray(Component[]::new));
-    int margin = px("space-8");
-    column.addComponentListener(
-        new ComponentAdapter() {
-          @Override
-          public void componentResized(ComponentEvent event) {
-            int width = column.getWidth() - 2 * margin;
-            if (width <= 0) return;
-            for (var item : rows) if (item instanceof Prose prose) prose.setWidthHint(width);
-            column.revalidate();
-          }
-        });
-    column.setBorder(Ui.pad(0, px("space-8"), px("space-16"), px("space-8")));
-    results.add(column, BorderLayout.NORTH);
-    results.revalidate();
-    results.repaint();
-    scroll.getViewport().setViewPosition(new Point());
+  private void measureCopy() {
+    int width = column.getWidth() - column.getInsets().left - column.getInsets().right;
+    if (width <= 0) return;
+    for (var item : column.getComponents())
+      if (item instanceof Prose prose) prose.setWidthHint(width);
+    column.revalidate();
   }
 
   void focusSearch() {

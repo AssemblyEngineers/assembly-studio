@@ -119,7 +119,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     var notes = (AnnotationsPanel) registry.find("annotations").component();
     cells = new CellEditor(owner);
     owner.elementInspector().cellControls = cells;
-    explore = new Explore(owner);
+    explore = new Explore(owner, this::scheduleRefresh);
     var actions = owner.siteActions();
     actions.register(
         SiteAction.of("studio.layouts", "Choose workspace layout", this::chooseLayout)
@@ -451,7 +451,6 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
             actions.add(link("annotations.add-by-click", "Pin note", "annotation"));
         case "agent" -> actions.add(link("view.review", "Review", "proposal"));
         case "review" -> actions.add(link("view.agent", "Agent", "agent"));
-        case "explore" -> actions.add(link("extensions.manage", "Manage", "settings"));
         default -> {}
       }
     }

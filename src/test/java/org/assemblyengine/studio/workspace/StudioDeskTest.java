@@ -18,9 +18,13 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import javax.imageio.ImageIO;
@@ -44,6 +48,7 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.artifacts.BlockCatalog;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.ServerInfo;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.forms.MemberForm;
@@ -65,6 +70,7 @@ import org.assemblyengine.studio.ui.QuickPicker;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
@@ -811,6 +817,226 @@ class StudioDeskTest {
     fail("Timed out waiting for " + state);
   }
 
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void exploreGuidesAnUnavailableExtensionSearch(Theme theme, @TempDir Path directory)
+      throws Exception {
+    var site = directory.toRealPath().resolve("site");
+    copySiteFixture(Path.of("fixtures/test-extension/site"), site);
+    var settings = directory.resolve("state");
+    rememberExtension(site, settings, "fixture.test", "declined");
+    var preferences = new StudioPreferences(settings.resolve("preferences.properties"));
+    var questions = new AtomicInteger();
+    var recovery = new CompletableFuture<Void>();
+    var create =
+        new FutureTask<>(() ->
+            openExploreSite(
+                DemoSite.openLocal(site),
+                preferences,
+                theme,
+                (path, answer) -> answer.accept(questions.incrementAndGet() > 1),
+                recovery));
+    SwingUtilities.invokeAndWait(create);
+    var owner = create.get();
+    try {
+      verifyExploreTrust(owner, theme, questions);
+      recovery.complete(null);
+      owner.extensionSession().ready().get(10, TimeUnit.SECONDS);
+      verifyExplorePermission(owner, theme);
+      assertEquals(StudioPreferences.SiteTrust.UNASKED, preferences.siteTrust(site));
+    } finally {
+      recovery.complete(null);
+      SwingUtilities.invokeAndWait(owner::dispose);
+    }
+  }
+
+  private static WorkspaceView openExploreSite(
+      DemoSite site,
+      StudioPreferences preferences,
+      Theme theme,
+      LanguageStartup.Prompt trust,
+      CompletableFuture<Void> recovery) {
+    StudioTheme.install(theme);
+    var previous = WorkspaceView.hostFactory;
+    StudioDesk.install();
+    try {
+      var runs = new MutationRuns();
+      var owner =
+          new WorkspaceView(
+              site,
+              ignored -> {},
+              StudioTheme::switchTo,
+              () -> {},
+              preferences,
+              runs,
+              new LocalCommandRuns(runs.ownership()),
+              new SessionOperations(),
+              (path, session, stored, engines, parent, report) ->
+                  new LanguageStartup(
+                      path,
+                      session,
+                      stored,
+                      engines,
+                      trust,
+                      Runnable::run,
+                      SwingUtilities::invokeLater,
+                      report),
+              WorkspaceEngine.none());
+      owner.proposals().holdWorkerForTest(recovery);
+      return owner;
+    } finally {
+      WorkspaceView.hostFactory = previous;
+    }
+  }
+
+  private static void verifyExploreTrust(WorkspaceView owner, Theme theme, AtomicInteger questions)
+      throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      owner.run("studio.explore");
+      var explore = find(owner, Explore.class, null);
+      var search = find(explore, JTextField.class, null);
+      search.setText("fixture.test");
+      var trust = find(explore, JButton.class, "language.trust");
+      assertNotNull(trust, "An unavailable extension search should offer trust");
+      assertTrue(trust.isEnabled());
+      assertNotNull(find(explore, JButton.class, "app.palette"));
+      search.postActionEvent();
+      assertEquals(1, questions.get(), "Enter on an empty search must wait for explicit action");
+      captureExplore(owner, "trust", theme);
+      search.setText("");
+      assertNotNull(find(explore, JButton.class, "language.trust"), "While browsing");
+      assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
+      search.setText("fixture.test");
+      trust.doClick(0);
+      assertEquals(2, questions.get());
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var explore = find(owner, Explore.class, null);
+      assertNull(find(explore, JButton.class, "language.trust"));
+      assertNull(find(explore, JButton.class, "extensions.manage"));
+      assertTrue(exploreHelp(explore).contains("checking"));
+    });
+  }
+
+  private static void verifyExplorePermission(WorkspaceView owner, Theme theme) throws Exception {
+    await(
+        "extension permission guidance",
+        () -> find(find(owner, Explore.class, null), JButton.class, "extensions.manage") != null);
+    SwingUtilities.invokeAndWait(() -> {
+      var explore = find(owner, Explore.class, null);
+      var search = find(explore, JTextField.class, null);
+      assertEquals("fixture.test", search.getText());
+      assertTrue(owner.extensionSession().loadedModules().isEmpty());
+      assertTrue(exploreHelp(explore).contains("forget that decision"));
+      assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
+      assertNotNull(find(explore, JButton.class, "app.palette"));
+      captureExplore(owner, "permission", theme);
+      search.setText("");
+      assertTrue(exploreHelp(explore).contains("forget that decision"));
+      assertNotNull(find(explore, JButton.class, WorkspaceTextures.BUILD));
+      paint(owner, "explore-browse-" + theme.id(), 960, 640);
+      search.setText("fixture.test");
+      owner.run("language.forget-trust");
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var explore = find(owner, Explore.class, null);
+      assertNotNull(find(explore, JButton.class, "language.trust"));
+      assertNull(find(explore, JButton.class, "extensions.manage"));
+    });
+  }
+
+  private static String exploreHelp(Explore explore) {
+    var help = find(explore, JTextArea.class, "exploreExtensionHelp");
+    assertNotNull(help);
+    return help.getText();
+  }
+
+  private static void captureExplore(WorkspaceView owner, String state, Theme theme) {
+    paint(owner, "explore-" + state + "-" + theme.id() + "-960", 960, 640);
+    paint(owner, "explore-" + state + "-" + theme.id() + "-1366", 1366, 854);
+  }
+
+  @Test
+  @EnabledIfEnvironmentVariable(named = "STUDIO_NEXT_EARTHWORKS", matches = ".+")
+  void exploreFindsLoadedToolsAlongsideAnUnavailableExtension(@TempDir Path directory)
+      throws Exception {
+    var site = directory.toRealPath().resolve("site");
+    copySiteFixture(Path.of(System.getenv("STUDIO_NEXT_EARTHWORKS")), site);
+    addTestComponent(site);
+    var settings = directory.resolve("state");
+    rememberExtension(site, settings, "earthworks", "declined");
+    rememberExtension(site, settings, "fixture.test", "allowed");
+    var preferences = new StudioPreferences(settings.resolve("preferences.properties"));
+    preferences.setSiteTrust(site, true);
+    var create =
+        new FutureTask<>(() ->
+            openExploreSite(
+                DemoSite.openLocal(site),
+                preferences,
+                Theme.DARK,
+                (path, answer) -> fail("The site has saved trust"),
+                CompletableFuture.completedFuture(null)));
+    SwingUtilities.invokeAndWait(create);
+    var owner = create.get();
+    try {
+      SwingUtilities.invokeAndWait(() -> owner.run("studio.explore"));
+      owner.extensionSession().ready().get(10, TimeUnit.SECONDS);
+      await(
+          "mixed extension catalog",
+          () -> {
+            var explore = find(owner, Explore.class, null);
+            return find(explore, JButton.class, "extension.fixture.test.action.greet") != null
+                && find(explore, JButton.class, "extensions.manage") != null;
+          });
+      SwingUtilities.invokeAndWait(() -> verifyMixedExploreCatalog(owner));
+    } finally {
+      SwingUtilities.invokeAndWait(owner::dispose);
+    }
+  }
+
+  private static void addTestComponent(Path site) throws IOException {
+    var fixture = Path.of("fixtures/test-extension/site");
+    var lock = Json.object(Json.read(site.resolve("ae.lock")));
+    var components = new LinkedHashMap<>(Json.object(lock.get("components")));
+    var fixtureLock = Json.object(Json.read(fixture.resolve("ae.lock")));
+    var digest = (String) Json.object(fixtureLock.get("components")).get("fixture.test");
+    var jar = Path.of(".ae/components", digest.substring(7) + ".jar");
+    Files.copy(fixture.resolve(jar), site.resolve(jar));
+    components.put("fixture.test", digest);
+    Files.writeString(
+        site.resolve("ae.lock"),
+        Json.encode(Map.of("components", components, "libraries", lock.get("libraries"))));
+  }
+
+  private static void verifyMixedExploreCatalog(WorkspaceView owner) {
+    assertEquals(
+        List.of("fixture.test"),
+        owner.extensionSession().loadedModules().stream().map(module -> module.name()).toList());
+    var explore = find(owner, Explore.class, null);
+    var search = find(explore, JTextField.class, null);
+    var greet = "extension.fixture.test.action.greet";
+    assertNotNull(find(explore, JButton.class, greet));
+    assertNotNull(find(explore, JButton.class, "extensions.manage"));
+    search.setText("earthworks");
+    assertNull(find(explore, JButton.class, greet));
+    assertTrue(exploreHelp(explore).contains("forget that decision"));
+    assertFalse(exploreHelp(explore).contains("earthworks"));
+    assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
+    search.setText("greet");
+    assertTrue(find(explore, JButton.class, greet).isEnabled());
+    assertNull(find(explore, JButton.class, "extensions.manage"));
+    assertNull(find(explore, JTextArea.class, "exploreExtensionHelp"));
+    search.postActionEvent();
+    var pane = owner.extensionPanes().find("extension.fixture.test.status");
+    assertEquals(
+        "Action invoked 1", find(pane.component(), JLabel.class, "fixture.test.status").getText());
+    search.setText("manage extensions");
+    assertTrue(
+        find(explore, JTextArea.class, "extensions.manage.description")
+            .getText()
+            .contains("saved load permissions"));
+  }
+
   @Test
   void testExtension(@org.junit.jupiter.api.io.TempDir Path directory) throws Exception {
     verifyTools(Path.of("fixtures/test-extension/site"), "fixture.test", directory);
@@ -831,8 +1057,9 @@ class StudioDeskTest {
     boolean live = component.equals("earthworks") && runtime != null;
     var engine = live ? Path.of(runtime, "ae") : null;
     if (live) preferences.setEnginePath(engine.toAbsolutePath());
-    preferences.setSiteTrust(site, live);
-    allowExtension(site, settings, component);
+    // A local Studio module loads after site trust even when this test needs no engine.
+    preferences.setSiteTrust(site, true);
+    rememberExtension(site, settings, component, "allowed");
     var model = DemoSite.openLocal(site);
     var create =
         new FutureTask<>(() -> {
@@ -878,14 +1105,15 @@ class StudioDeskTest {
     }
   }
 
-  private static void allowExtension(Path site, Path settings, String component)
+  private static void rememberExtension(Path site, Path settings, String component, String decision)
       throws IOException {
     var components = Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"));
     var digest = (String) components.get(component);
     assertTrue(digest.matches("sha256:[0-9a-f]{64}"));
     Files.createDirectories(settings.resolve("extension-consent"));
     Files.writeString(
-        settings.resolve("extension-consent/" + digest.substring(7) + ".decision"), "allowed\n");
+        settings.resolve("extension-consent/" + digest.substring(7) + ".decision"),
+        decision + "\n");
   }
 
   private static void verifyExploreTools(WorkspaceView owner, String component) throws Exception {
