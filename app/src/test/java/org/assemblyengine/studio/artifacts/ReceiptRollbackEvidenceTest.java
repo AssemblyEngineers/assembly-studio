@@ -1,0 +1,262 @@
+package org.assemblyengine.studio.artifacts;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Status;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ReceiptRollbackEvidenceTest {
+  private static final String APPLY = "r-000000000001";
+  private static final String ROLLBACK = "r-000000000002";
+  private static final String PLAN = "p-0d8de32b011a9134";
+  private static final String DIMENSION = "minecraft:overworld";
+  private static final String INDEX_AFTER = "sha256:" + "a".repeat(64);
+  private static final List<Long> ORDER = List.of(1L, 0L, 2L);
+  private static final List<Long> SLAB = List.of(0L, 1L, 0L);
+  private static final List<Long> LANTERN = List.of(1L, 1L, 0L);
+  private static final List<Long> BANK = List.of(-8L, 0L, 1L);
+  private static final List<Long> SAND = List.of(7L, 0L, 0L);
+  private static final List<Long> WATER = List.of(5L, 2L, 0L);
+  private static final Map<String, Object> AIR = content("air", Map.of());
+  private static final Map<String, Object> SLAB_BLOCK =
+      content("oak_slab", Map.of("type", "top", "waterlogged", "true"));
+  private static final Map<String, Object> LANTERN_BLOCK =
+      content("lantern", Map.of("hanging", "false"));
+  private static final Map<String, Object> BANK_BLOCK = content("stone", Map.of());
+  private static final Map<String, Object> SAND_BLOCK = content("sand", Map.of());
+  private static final Map<String, Object> WATER_BLOCK = content("water", Map.of("level", "0"));
+  private static final List<List<Map<String, Object>>> APPLY_UNITS =
+      List.of(
+          List.of(cell(SLAB, SLAB_BLOCK, AIR), cell(LANTERN, LANTERN_BLOCK, AIR)),
+          List.of(cell(BANK, BANK_BLOCK, AIR), cell(SAND, SAND_BLOCK, AIR)),
+          List.of(cell(WATER, WATER_BLOCK, AIR)));
+  private static final List<Map<String, Object>> RESTORE_STRUCTURE =
+      List.of(cell(LANTERN, AIR, LANTERN_BLOCK), cell(SLAB, AIR, SLAB_BLOCK));
+  private static final List<Map<String, Object>> RESTORE_BANK =
+      List.of(cell(SAND, AIR, SAND_BLOCK), cell(BANK, AIR, BANK_BLOCK));
+  private static final List<Map<String, Object>> RESTORE_WATER =
+      List.of(cell(WATER, AIR, WATER_BLOCK));
+  private static final List<Map<String, Object>> LEFT_BANK =
+      List.of(left(SAND, "unit"), left(BANK, "support"));
+  private static final List<Map<String, Object>> LEFT_ALL =
+      List.of(
+          left(SAND, "unit"),
+          left(BANK, "support"),
+          left(SLAB, "changed"),
+          left(LANTERN, "unit"),
+          left(WATER, "changed"));
+
+  @TempDir Path temp;
+
+  @Test
+  void usesRecordedUnitOrderAndReversesCellsWithinUnits() throws IOException {
+    saveApply(Map.of("rollback_order", ORDER));
+    saveRollback(Map.of(), List.of(RESTORE_BANK, RESTORE_STRUCTURE, RESTORE_WATER));
+    assertRecorded();
+
+    saveRollback(Map.of(), List.of(RESTORE_WATER, RESTORE_BANK, RESTORE_STRUCTURE));
+    assertMalformed("Invalid rollback request");
+
+    saveRollback(Map.of(), List.of(RESTORE_BANK, RESTORE_STRUCTURE.reversed(), RESTORE_WATER));
+    assertMalformed("Invalid rollback request");
+  }
+
+  @Test
+  void checksPermutationEvenBeforeARollbackExists() throws IOException {
+    for (var order : List.of(List.of(), List.of(0L, 1L), List.of(0L, 1L, 3L))) {
+      saveApply(Map.of("rollback_order", order));
+      assertMalformed("Invalid rollback order");
+    }
+  }
+
+  @Test
+  void acceptsRollbackOfRemainingUnitsWithRecordedOrder() throws IOException {
+    saveApply(Map.of("rollback_order", ORDER, "stage", 2L));
+    saveRollback(Map.of("left", LEFT_BANK), List.of(RESTORE_STRUCTURE, RESTORE_WATER));
+    assertTrue(assertRecorded().receipts().getLast().hasRequest());
+    assertEquals(
+        ReceiptInspection.Status.UNVERIFIED, ReceiptInspection.inspect(site(), ROLLBACK).status());
+  }
+
+  @Test
+  void usesReverseUnitOrderWithoutRecordedOrder() throws IOException {
+    saveApply(Map.of());
+    saveRollback(Map.of("left", LEFT_BANK), List.of(RESTORE_WATER, RESTORE_STRUCTURE));
+    assertRecorded();
+
+    saveRollback(Map.of("left", LEFT_BANK), List.of(RESTORE_STRUCTURE, RESTORE_WATER));
+    assertMalformed("Invalid rollback request");
+  }
+
+  @Test
+  void rejectsRequestsThatSendLeftUnitsOrOmitUnlistedUnits() throws IOException {
+    saveApply(Map.of("rollback_order", ORDER));
+    saveRollback(
+        Map.of("left", LEFT_BANK), List.of(RESTORE_BANK, RESTORE_STRUCTURE, RESTORE_WATER));
+    assertMalformed("Invalid rollback request");
+
+    saveRollback(Map.of(), List.of(RESTORE_STRUCTURE, RESTORE_WATER));
+    assertMalformed("Invalid rollback request");
+
+    saveRollback(Map.of("left", LEFT_ALL), List.of(RESTORE_WATER));
+    assertMalformed("Invalid rollback request");
+  }
+
+  @Test
+  void rejectsLeftCellsOutsideTheApplyOrInsideAPartialUnit() throws IOException {
+    saveApply(Map.of("rollback_order", ORDER));
+    saveRollback(Map.of("left", List.of(left(List.of(0L, -1L, 0L), "changed"))), List.of());
+    assertMalformed("Rollback leaves an unknown apply cell");
+
+    saveRollback(Map.of("left", List.of(left(SAND, "changed"))), List.of());
+    assertMalformed("Rollback leaves part of an apply unit");
+  }
+
+  @Test
+  void repeatedApplyPositionCannotAccountForASecondLeftPosition() throws IOException {
+    var cell = cell(SAND, SAND_BLOCK, AIR);
+    save(APPLY, "apply", Map.of(), List.of(List.of(cell, cell)));
+    saveRollback(Map.of("left", LEFT_BANK), List.of());
+    assertMalformed("Rollback leaves a repeated apply cell");
+  }
+
+  @Test
+  void acceptsIndexOnlyRollbackWhenEveryCellIsLeft() throws IOException {
+    saveApply(Map.of("rollback_order", ORDER, "state", "rolled_back"));
+    saveRollback(Map.of("left", LEFT_ALL), List.of());
+    var result = assertRecorded();
+    assertFalse(result.receipts().getLast().hasRequest());
+    assertEquals(
+        INDEX_AFTER,
+        result
+            .acceptedReceipts()
+            .orElseThrow()
+            .receipts()
+            .get(ROLLBACK)
+            .indexAfter()
+            .orElseThrow());
+  }
+
+  @Test
+  void checksIndexOnlyRollbackDimensionAndCoverage() throws IOException {
+    saveApply(Map.of("rollback_order", ORDER));
+    saveRollback(Map.of("left", LEFT_BANK), List.of());
+    assertMalformed("Index-only rollback must leave every apply cell");
+
+    saveRollback(Map.of(), List.of());
+    assertMalformed("Index-only rollback must leave every apply cell");
+
+    saveRollback(Map.of("left", LEFT_ALL, "dimension", "minecraft:the_nether"), List.of());
+    assertMalformed("Invalid rollback relationship");
+  }
+
+  @Test
+  void rejectsRequestOrLeftCellsWhenTheApplyIsIndexOnly() throws IOException {
+    save(APPLY, "apply", Map.of(), List.of());
+    saveRollback(Map.of(), List.of(RESTORE_WATER));
+    assertMalformed("Invalid rollback relationship");
+
+    saveRollback(Map.of("left", LEFT_ALL), List.of());
+    assertMalformed("Invalid rollback relationship");
+  }
+
+  private ReceiptStoreInspection.Result assertRecorded() throws IOException {
+    var result = ReceiptStoreInspection.inspect(site());
+    assertEquals(Status.RECORDED, result.status(), result.reason());
+    return result;
+  }
+
+  private void assertMalformed(String reason) throws IOException {
+    var result = ReceiptStoreInspection.inspect(site());
+    assertEquals(Status.MALFORMED, result.status(), result.reason());
+    assertEquals(reason, result.reason());
+    assertTrue(result.acceptedReceipts().isEmpty());
+  }
+
+  private void saveApply(Map<String, ?> members) throws IOException {
+    save(APPLY, "apply", members, APPLY_UNITS);
+  }
+
+  private void saveRollback(Map<String, ?> members, List<List<Map<String, Object>>> units)
+      throws IOException {
+    var rollback = new HashMap<String, Object>(members);
+    rollback.put("rolls_back", APPLY);
+    save(ROLLBACK, "rollback", rollback, units);
+  }
+
+  private void save(
+      String id, String kind, Map<String, ?> members, List<List<Map<String, Object>>> units)
+      throws IOException {
+    Path directory = Files.createDirectories(site().resolve("receipts").resolve(id));
+    var receipt = new HashMap<String, Object>();
+    receipt.put("receipt_id", id);
+    receipt.put("kind", kind);
+    receipt.put("plan_id", PLAN);
+    receipt.put("server", "sandbox");
+    receipt.put("state", "done");
+    receipt.put("index", Map.of("after", INDEX_AFTER));
+    if (units.isEmpty()) {
+      Files.deleteIfExists(directory.resolve("request.json"));
+      receipt.put("dimension", DIMENSION);
+    } else {
+      saveRequest(directory, receipt, id, units);
+    }
+    receipt.putAll(members);
+    Files.writeString(directory.resolve("receipt.json"), CanonicalJson.encode(receipt));
+  }
+
+  private static void saveRequest(
+      Path directory, Map<String, Object> receipt, String id, List<List<Map<String, Object>>> units)
+      throws IOException {
+    String key = PLAN + ":" + id;
+    String request =
+        CanonicalJson.encode(
+            Map.of(
+                "dimension", DIMENSION,
+                "key", key,
+                "masks", Map.of(),
+                "not_after_tick", 1000L,
+                "units", units));
+    Files.writeString(directory.resolve("request.json"), request);
+    String fingerprint = ArtifactSha256.fingerprint(request.getBytes(StandardCharsets.UTF_8));
+    long cells = units.stream().mapToLong(List::size).sum();
+    receipt.put("request", fingerprint);
+    receipt.put(
+        "result",
+        Map.of(
+            "cells", cells,
+            "finished_tick", 100L,
+            "id", "tx-" + ArtifactSha256.hexDigest(key.getBytes(StandardCharsets.UTF_8)),
+            "key", key,
+            "request", fingerprint,
+            "state", "done",
+            "written", cells));
+  }
+
+  private Path site() throws IOException {
+    return temp.toRealPath();
+  }
+
+  private static Map<String, Object> content(String block, Map<String, String> properties) {
+    return Map.of("block", "minecraft:" + block, "properties", properties);
+  }
+
+  private static Map<String, Object> cell(
+      List<Long> at, Map<String, Object> expect, Map<String, Object> write) {
+    return Map.of("at", at, "expect", expect, "write", write);
+  }
+
+  private static Map<String, Object> left(List<Long> at, String cause) {
+    return Map.of("at", at, "cause", cause);
+  }
+}

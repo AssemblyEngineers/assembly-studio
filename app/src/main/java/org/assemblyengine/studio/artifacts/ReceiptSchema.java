@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.artifacts;
 
 import java.util.BitSet;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -9,6 +10,10 @@ import java.util.Set;
 final class ReceiptSchema {
   private static final String FP = "sha256:[0-9a-f]{64}";
   private static final String RECEIPT = "r-[0-9]{12}";
+  private static final Comparator<PlanCellPosition> LEFT_ORDER =
+      Comparator.comparingLong(PlanCellPosition::y)
+          .thenComparingLong(PlanCellPosition::z)
+          .thenComparingLong(PlanCellPosition::x);
 
   static final class Unsupported extends IllegalArgumentException {
     Unsupported() {
@@ -36,8 +41,17 @@ final class ReceiptSchema {
             "release_chunks",
             "stage",
             "supports",
+            "left",
             "rollback_order",
             "index"));
+    validateIdentity(receipt);
+    validateCoordinatesAndOrder(receipt);
+    validateResultAndIndex(receipt);
+    validateKind(receipt);
+    validateOutcome(receipt);
+  }
+
+  private static void validateIdentity(Map<?, ?> receipt) {
     pattern(receipt, "receipt_id", RECEIPT);
     pattern(receipt, "plan_id", "p-[0-9a-f]{16}");
     pattern(receipt, "server", "[a-z][a-z0-9_-]{0,63}");
@@ -49,15 +63,33 @@ final class ReceiptSchema {
     }
     choice(receipt.get("kind"), "apply", "rollback");
     choice(receipt.get("state"), "prepared", "done", "failed", "rolled_back");
-    validateCoordinatesAndOrder(receipt);
-    if (receipt.containsKey("stage")) integer(receipt.get("stage"), 0, Long.MAX_VALUE);
-    if (receipt.containsKey("index")) {
-      Map<?, ?> index = map(receipt.get("index"));
-      object(index, Set.of("after"), Set.of("after"));
-      pattern(index, "after", FP);
+  }
+
+  private static void validateKind(Map<?, ?> receipt) {
+    if (receipt.get("kind").equals("rollback")) {
+      present(receipt, "rolls_back");
+      absent(receipt, "confirm_chunks", "release_chunks", "stage", "supports", "rollback_order");
+      if (receipt.containsKey("left")) validateLeft(receipt.get("left"));
+    } else {
+      absent(receipt, "rolls_back", "left");
+      if (receipt.containsKey("stage")) integer(receipt.get("stage"), 0, Integer.MAX_VALUE);
     }
-    if (receipt.containsKey("result")) transaction(map(receipt.get("result")));
-    validateReceiptForm(receipt);
+  }
+
+  private static void validateLeft(Object value) {
+    var cells = list(value);
+    require(!cells.isEmpty());
+    PlanCellPosition previous = null;
+    for (Object entry : cells) {
+      var cell = map(entry);
+      object(cell, Set.of("at", "cause"), Set.of("at", "cause"));
+      position(cell.get("at"), 3, false);
+      choice(cell.get("cause"), "changed", "support", "unit");
+      var at = PlanCellPosition.fromValidatedCell(cell);
+      // Strict coordinate order also rules out a position repeated with a different cause.
+      require(previous == null || LEFT_ORDER.compare(previous, at) < 0);
+      previous = at;
+    }
   }
 
   private static void validateCoordinatesAndOrder(Map<?, ?> receipt) {
@@ -78,20 +110,31 @@ final class ReceiptSchema {
     }
   }
 
+  /// After shape validation, uniqueness, size and bounds together establish a permutation.
+  static boolean rollbackOrderMatchesUnits(Map<?, ?> receipt, int unitCount) {
+    if (!(receipt.get("rollback_order") instanceof List<?> order)) return true;
+    return order.size() == unitCount && order.stream().allMatch(index -> (Long) index < unitCount);
+  }
+
+  private static void validateResultAndIndex(Map<?, ?> receipt) {
+    if (receipt.containsKey("index")) {
+      Map<?, ?> index = map(receipt.get("index"));
+      object(index, Set.of("after"), Set.of("after"));
+      pattern(index, "after", FP);
+    }
+    if (receipt.containsKey("result")) transaction(map(receipt.get("result")));
+  }
+
   /// Request-backed and index-only receipts record different evidence.
-  private static void validateReceiptForm(Map<?, ?> receipt) {
+  private static void validateOutcome(Map<?, ?> receipt) {
     boolean request = receipt.containsKey("request");
     String state = string(receipt.get("state"));
     if (request) absent(receipt, "dimension");
     else {
       present(receipt, "dimension");
-      absent(receipt, "result", "stage", "supports");
+      absent(receipt, "result", "stage", "supports", "rollback_order");
       choice(state, "prepared", "done", "rolled_back");
     }
-    if (receipt.get("kind").equals("rollback")) {
-      present(receipt, "rolls_back");
-      absent(receipt, "confirm_chunks", "release_chunks", "stage", "supports");
-    } else absent(receipt, "rolls_back");
     if (state.equals("prepared")) absent(receipt, "result", "index");
     if (request && (state.equals("done") || state.equals("rolled_back"))) {
       present(receipt, "result");

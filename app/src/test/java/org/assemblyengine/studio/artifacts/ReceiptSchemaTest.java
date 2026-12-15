@@ -67,6 +67,51 @@ class ReceiptSchemaTest {
   }
 
   @Test
+  void allowsOrderAndStageOnlyOnRequestBackedApply() {
+    var receipt = base();
+    receipt.put("dimension", "minecraft:overworld");
+    receipt.put("rollback_order", List.of(0L));
+    reject(receipt);
+    receipt.remove("dimension");
+    receipt.put("request", FP);
+    receipt.put("stage", (long) Integer.MAX_VALUE);
+    assertDoesNotThrow(() -> ReceiptSchema.validate(receipt));
+    receipt.put("stage", Integer.MAX_VALUE + 1L);
+    reject(receipt);
+    receipt.remove("stage");
+    receipt.put("kind", "rollback");
+    receipt.put("rolls_back", "r-000000000001");
+    reject(receipt);
+  }
+
+  @Test
+  void validatesLeftShapeAndStrictPositionOrder() {
+    var receipt = base();
+    var first = Map.of("at", List.of(5L, -1L, 2L), "cause", "support");
+    var second = Map.of("at", List.of(4L, 0L, -2L), "cause", "changed");
+    receipt.put("dimension", "minecraft:overworld");
+    receipt.put("left", List.of(first, second));
+    reject(receipt);
+    receipt.put("kind", "rollback");
+    receipt.put("rolls_back", "r-000000000001");
+    assertDoesNotThrow(() -> ReceiptSchema.validate(receipt));
+    receipt.put("left", List.of());
+    reject(receipt);
+    receipt.put("left", List.of(second, first));
+    reject(receipt);
+    receipt.put("left", List.of(first, Map.of("at", first.get("at"), "cause", "unit")));
+    reject(receipt);
+    receipt.put("left", List.of(Map.of("at", first.get("at"), "cause", "unrecorded")));
+    reject(receipt);
+    receipt.put("left", List.of(Map.of("at", List.of(1L, 2L), "cause", "unit")));
+    reject(receipt);
+    receipt.put("left", List.of(Map.of("at", first.get("at"))));
+    reject(receipt);
+    receipt.put("left", List.of(Map.of("at", first.get("at"), "cause", "unit", "extra", 1L)));
+    assertThrows(ReceiptSchema.Unsupported.class, () -> ReceiptSchema.validate(receipt));
+  }
+
+  @Test
   void rejectsBoundsDuplicatesAndMalformedPlaces() {
     var receipt = base();
     receipt.put("dimension", "minecraft:overworld");

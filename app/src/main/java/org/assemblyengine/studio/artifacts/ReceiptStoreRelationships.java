@@ -50,8 +50,20 @@ final class ReceiptStoreRelationships {
       throws Failure {
     if (target == null || !namesEarlierApply(rollback.receipt(), target.receipt()))
       throw malformed("Invalid rollback relationship");
-    if (rollback.request() != null && !rollback.request().reverses(target.request()))
+    var original = target.request();
+    var reversal = rollback.request();
+    if (original == null) {
+      if (reversal != null || !rollback.left().isEmpty())
+        throw malformed("Invalid rollback relationship");
+      return;
+    }
+    var leftUnits = original.unitsLeft(rollback.left());
+    if (reversal == null) {
+      if (leftUnits.cardinality() != original.units().size())
+        throw malformed("Index-only rollback must leave every apply cell");
+    } else if (!reversal.reverses(original, leftUnits)) {
       throw malformed("Invalid rollback request");
+    }
   }
 
   private static boolean namesEarlierApply(Receipt rollback, Receipt target) {
@@ -59,7 +71,6 @@ final class ReceiptStoreRelationships {
         && target.kind().equals("apply")
         && Set.of("done", "rolled_back").contains(target.state())
         && rollback.planId().equals(target.planId())
-        && rollback.hasRequest() == target.hasRequest()
         && rollback.dimension().equals(target.dimension());
   }
 

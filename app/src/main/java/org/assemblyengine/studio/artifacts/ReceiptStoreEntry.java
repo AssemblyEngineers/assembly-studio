@@ -3,6 +3,8 @@ package org.assemblyengine.studio.artifacts;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.BitSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -16,7 +18,8 @@ import org.assemblyengine.studio.artifacts.ReceiptStoreInspection.Status;
 
 /// A decoded receipt with its own request and transaction result bound to its identity. A null
 /// request denotes an index-only receipt, whose dimension is on the receipt itself.
-record ReceiptStoreEntry(Receipt receipt, Request request, Optional<String> indexAfter) {
+record ReceiptStoreEntry(
+    Receipt receipt, Request request, Optional<String> indexAfter, List<PlanCellPosition> left) {
   static ReceiptStoreEntry decode(String id, EntryFiles files, ReceiptStoreFiles store)
       throws IOException, Failure {
     Map<?, ?> receipt = canonicalObject(store.read(files.receipt()));
@@ -29,7 +32,15 @@ record ReceiptStoreEntry(Receipt receipt, Request request, Optional<String> inde
             ? Optional.of((String) index.get("after"))
             : Optional.empty();
     return new ReceiptStoreEntry(
-        summary(id, receipt, request, files.reviewPresent()), request, indexAfter);
+        summary(id, receipt, request, files.reviewPresent()), request, indexAfter, left(receipt));
+  }
+
+  private static List<PlanCellPosition> left(Map<?, ?> receipt) {
+    if (!(receipt.get("left") instanceof List<?> cells)) return List.of();
+    // Store validation needs the positions. The schema checks the recorded causes.
+    return cells.stream()
+        .map(cell -> PlanCellPosition.fromValidatedCell((Map<?, ?>) cell))
+        .toList();
   }
 
   private static Request decodeRequest(
@@ -49,14 +60,23 @@ record ReceiptStoreEntry(Receipt receipt, Request request, Optional<String> inde
     ReceiptRequestSchema.validate(json);
     String key = receipt.get("plan_id") + ":" + id;
     if (!key.equals(json.get("key"))) throw malformed("Request identity mismatch");
+    var units = (List<?>) json.get("units");
+    if (!ReceiptSchema.rollbackOrderMatchesUnits(receipt, units.size()))
+      throw malformed("Invalid rollback order");
     Request request =
         new Request(
             (String) json.get("dimension"),
             (Map<?, ?>) json.get("masks"),
-            (List<?>) json.get("units"));
+            units,
+            rollbackOrder(receipt));
     if (receipt.get("result") instanceof Map<?, ?> answer)
       checkResult(answer, key, request.cellCount(), (String) receipt.get("request"));
     return request;
+  }
+
+  private static List<Integer> rollbackOrder(Map<?, ?> receipt) {
+    if (!(receipt.get("rollback_order") instanceof List<?> order)) return List.of();
+    return order.stream().map(Long.class::cast).map(Long::intValue).toList();
   }
 
   private static void checkResult(Map<?, ?> result, String key, long cellCount, String fingerprint)
@@ -97,8 +117,8 @@ record ReceiptStoreEntry(Receipt receipt, Request request, Optional<String> inde
     return new Failure(Status.MALFORMED, reason);
   }
 
-  /// Schema validation guarantees that each unit is a list of cell objects.
-  record Request(String dimension, Map<?, ?> masks, List<?> units) {
+  /// Each unit is a nonempty list of cells. An Apply without a recorded order uses reverse order.
+  record Request(String dimension, Map<?, ?> masks, List<?> units, List<Integer> rollbackOrder) {
     private long cellCount() {
       long count = 0;
       for (Object unit : units) count += ((List<?>) unit).size();
@@ -117,15 +137,54 @@ record ReceiptStoreEntry(Receipt receipt, Request request, Optional<String> inde
       return false;
     }
 
-    boolean reverses(Request original) {
-      if (!reversesMasks(original.masks()) || units.size() != original.units().size()) return false;
-      // Engine reverses both the unit order and the order of cells within each unit.
-      List<?> reversedUnits = units.reversed();
+    /// Every recorded left cell belongs to the Apply and every affected unit is left whole.
+    BitSet unitsLeft(List<PlanCellPosition> left) throws Failure {
+      var omitted = new BitSet();
+      if (left.isEmpty()) return omitted;
+      var matched = new HashMap<PlanCellPosition, Boolean>();
+      for (var position : left) matched.put(position, false);
       for (int i = 0; i < units.size(); i++) {
-        if (!reversesUnit((List<?>) original.units().get(i), (List<?>) reversedUnits.get(i)))
-          return false;
+        var unit = unit(i);
+        int count = matchLeftCells(unit, matched);
+        if (count == 0) continue;
+        if (count != unit.size()) throw malformed("Rollback leaves part of an apply unit");
+        omitted.set(i);
+      }
+      if (matched.containsValue(false)) throw malformed("Rollback leaves an unknown apply cell");
+      return omitted;
+    }
+
+    private static int matchLeftCells(List<?> unit, Map<PlanCellPosition, Boolean> matched)
+        throws Failure {
+      int count = 0;
+      for (Object cell : unit) {
+        var position = PlanCellPosition.fromValidatedCell((Map<?, ?>) cell);
+        Boolean seen = matched.replace(position, true);
+        // Counting repeated positions could hide a recorded left position absent from the Apply.
+        if (Boolean.TRUE.equals(seen)) throw malformed("Rollback leaves a repeated apply cell");
+        if (seen != null) count++;
+      }
+      return count;
+    }
+
+    boolean reverses(Request original, BitSet unitsLeft) {
+      if (!reversesMasks(original.masks())
+          || units.size() != original.units().size() - unitsLeft.cardinality()) return false;
+      int next = 0;
+      for (int i = 0; i < original.units().size(); i++) {
+        int index = original.rollbackUnitIndex(i);
+        if (unitsLeft.get(index)) continue;
+        if (!reversesUnit(original.unit(index), unit(next++))) return false;
       }
       return true;
+    }
+
+    private List<?> unit(int index) {
+      return (List<?>) units.get(index);
+    }
+
+    private int rollbackUnitIndex(int position) {
+      return rollbackOrder.isEmpty() ? units.size() - 1 - position : rollbackOrder.get(position);
     }
 
     private boolean reversesMasks(Map<?, ?> original) {
