@@ -1,6 +1,8 @@
 package org.assemblyengine.studio.view3d;
 
 import java.io.IOException;
+import java.io.InterruptedIOException;
+import java.nio.channels.ClosedByInterruptException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -13,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -30,7 +33,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -174,6 +176,9 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   private final SceneClient client;
   private final Config config;
   private final TileReader tileReader;
+  private final AtlasMaker atlasMaker;
+  // Serialize replacement construction through publication. Code holding lock never waits here.
+  private final ReentrantLock atlasMaking = new ReentrantLock();
   private final long readTimeoutNanos;
   private final ThreadPoolExecutor workers;
   private final ThreadPoolExecutor replies;
@@ -214,14 +219,6 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   private List<TilePlan.Wanted> nearestFirst = List.of();
   private List<TilePlan.Batch> pending = List.of();
   private volatile AtlasBuilder atlas;
-  // Serialize archive reads and share the prepared atlas before publication. Concurrent replies
-  // for the same archive would otherwise each allocate an atlas in direct memory.
-  private final ReentrantLock atlasMaking = new ReentrantLock();
-  private final AtomicReference<AtlasBuilder> atlasMade = new AtomicReference<>();
-  // Share a read failure with requests already in flight so they avoid repeating the failed read.
-  // Guarded by atlasMaking.
-  private AtlasFailure atlasFailed;
-  private final AtlasMaker atlasMaker;
   private double cameraX;
   private double cameraZ;
   private double viewDistance;
@@ -248,8 +245,6 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   interface TileReader {
     SceneTile read(Path site, String path) throws IOException;
   }
-
-  private record AtlasFailure(String fingerprint, Throwable cause, Set<Sent> burst) {}
 
   @FunctionalInterface
   interface AtlasMaker {
@@ -789,7 +784,6 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
       known.clear();
       builtFor.clear();
       atlas = null;
-      atlasMade.set(null);
       publishShown();
       publishWorld();
     }
@@ -817,7 +811,10 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     // settlement ignores the cancellation callback.
     var out = List.copyOf(inFlight);
     inFlight.clear();
-    for (var sent : out) sent.cancel();
+    for (var sent : out) {
+      sent.atlasFailures.clear();
+      sent.cancel();
+    }
     for (var load : loads.values()) load.cancel();
     loads.clear();
     scheduled.clear();
@@ -840,6 +837,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
       if (sent.batch.missing().stream().anyMatch(tile -> scheduled.get(tile.id()) == sent))
         continue;
       it.remove();
+      sent.atlasFailures.clear();
       sent.cancel();
     }
   }
@@ -890,6 +888,10 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     final TilePlan.Batch batch;
     final Optional<String> compile;
     volatile boolean reading;
+    // Assigned under lock before dispatching the reply task.
+    String fingerprint;
+    // Guarded by lock. An unanswered batch keeps failures until its reply identifies the archive.
+    final Map<String, Throwable> atlasFailures = new HashMap<>();
     // Cancellation propagates to the connection. It frees the pending slot and signals the Engine
     // if the request is still pending. Settlement still checks whether this batch owns the reply.
     private volatile CompletableFuture<Tiles> request;
@@ -980,24 +982,26 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
           try {
             dispatchReply(one, reply, failure);
           } catch (Throwable refused) {
-            settleBatch(one, null, null, refused);
+            failBatch(one, refused);
           }
         });
       } catch (Throwable failure) {
-        settleBatch(one, null, null, failure);
+        failBatch(one, failure);
       }
     }
   }
 
   private void dispatchReply(Sent sent, Tiles reply, Throwable failure) {
     if (failure != null) {
-      settleBatch(sent, null, null, failure);
+      failBatch(sent, failure);
       return;
     }
     synchronized (lock) {
       if (!inFlight.contains(sent)) return;
       sent.deadline.cancel(false);
       sent.reading = true;
+      sent.fingerprint = reply.assets().orElse(NO_ARCHIVE);
+      sent.atlasFailures.keySet().removeIf(fingerprint -> !fingerprint.equals(sent.fingerprint));
       sent.deadline =
           DEADLINES.schedule(
               () -> timeOut(sent, "The asset archive could not be read in time."),
@@ -1011,63 +1015,75 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   }
 
   private void readReply(Sent sent, Tiles reply) {
-    synchronized (lock) {
-      if (!inFlight.contains(sent)) return;
-    }
-    AtlasBuilder target;
+    BatchResult result;
     try {
-      String fingerprint = reply.assets().orElse(NO_ARCHIVE);
-      target = atlas;
-      if (target == null) return;
-      if (!target.fingerprint().equals(fingerprint))
-        target = atlasFor(sent, fingerprint, reply.assets().isPresent());
-      if (target == null) return;
+      result = readBatch(sent, reply);
     } catch (Throwable failure) {
-      settleBatch(sent, null, null, failure);
+      failBatch(sent, failure);
       return;
     }
-    settleBatch(sent, reply, target, null);
+    completeBatch(sent, result);
   }
 
-  /// Finds or builds the atlas for this fingerprint. Returns null if no atlas is published after
-  /// acquiring the lock, as on close. Shares the original failure with matching requests already in
-  /// flight, while interruption affects only this read.
-  private AtlasBuilder atlasFor(Sent sent, String fingerprint, boolean archive) throws Throwable {
+  /// Settles against the published atlas or prepares a replacement off the streamer lock. The
+  /// builder stays local until the batch that prepared it publishes it under the streamer lock. A
+  /// retired batch drops the builder, even if its read completed successfully.
+  private BatchResult readBatch(Sent sent, Tiles reply) throws Throwable {
+    synchronized (lock) {
+      if (!inFlight.contains(sent)) return null;
+      if (atlas.fingerprint().equals(sent.fingerprint))
+        return settleBatch(sent, reply, atlas, null);
+    }
     atlasMaking.lockInterruptibly();
     try {
-      var shown = atlas;
-      if (shown == null) return null;
-      if (shown.fingerprint().equals(fingerprint)) return shown;
-      var made = atlasMade.get();
-      if (made != null && made.fingerprint().equals(fingerprint)) return made;
-      var failed = atlasFailed;
-      if (failed != null
-          && failed.fingerprint().equals(fingerprint)
-          && failed.burst().contains(sent)) throw failed.cause();
-      ARCHIVE_READS.acquire();
-      try {
-        made =
-            atlasMaker.make(
-                fingerprint,
-                archive ? config.assets().map(a -> config.site().resolve(a)) : Optional.empty());
-      } catch (Throwable unreadable) {
-        // Interruption belongs to this read. Share only archive failures with other requests.
-        if (!(unreadable instanceof InterruptedException
-            || unreadable instanceof java.io.InterruptedIOException
-            || unreadable instanceof java.nio.channels.ClosedByInterruptException
-            || Thread.currentThread().isInterrupted())) {
-          synchronized (lock) {
-            atlasFailed = new AtlasFailure(fingerprint, unreadable, Set.copyOf(inFlight));
-          }
-        }
-        throw unreadable;
-      } finally {
-        ARCHIVE_READS.release();
+      synchronized (lock) {
+        if (!inFlight.contains(sent)) return null;
+        if (atlas.fingerprint().equals(sent.fingerprint))
+          return settleBatch(sent, reply, atlas, null);
+        var failure = sent.atlasFailures.get(sent.fingerprint);
+        if (failure != null) throw failure;
       }
-      atlasMade.set(made);
-      return made;
+      var target = readArchive(sent, reply.assets().isPresent());
+      if (target == null) return null;
+      synchronized (lock) {
+        // Settlement checks ownership again because a read can finish after cancellation.
+        return settleBatch(sent, reply, target, null);
+      }
     } finally {
       atlasMaking.unlock();
+    }
+  }
+
+  private AtlasBuilder readArchive(Sent sent, boolean archive) throws Throwable {
+    ARCHIVE_READS.acquire();
+    try {
+      synchronized (lock) {
+        if (!inFlight.contains(sent)) return null;
+      }
+      return atlasMaker.make(
+          sent.fingerprint,
+          archive ? config.assets().map(config.site()::resolve) : Optional.empty());
+    } catch (Throwable failure) {
+      rememberArchiveFailure(sent, failure);
+      throw failure;
+    } finally {
+      ARCHIVE_READS.release();
+    }
+  }
+
+  private void rememberArchiveFailure(Sent reader, Throwable failure) {
+    // Cancellation belongs to the batch, even when the provider reports it without an interrupt.
+    if (failure instanceof CancellationException
+        || failure instanceof InterruptedException
+        || failure instanceof InterruptedIOException
+        || failure instanceof ClosedByInterruptException
+        || Thread.currentThread().isInterrupted()) return;
+    synchronized (lock) {
+      if (!inFlight.contains(reader)) return;
+      // An overlapping retry may fail too. Each batch keeps the first failure it shared.
+      for (var sent : inFlight)
+        if (sent.fingerprint == null || sent.fingerprint.equals(reader.fingerprint))
+          sent.atlasFailures.putIfAbsent(reader.fingerprint, failure);
     }
   }
 
@@ -1078,45 +1094,62 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
 
   private void timeOut(Sent sent, String reason) {
     // Publish the timeout before cancelling so the cancellation callback cannot win settlement.
-    settleBatch(sent, null, null, new TimeoutException(reason));
+    failBatch(sent, new TimeoutException(reason));
     sent.cancel();
   }
 
-  private void settleBatch(Sent sent, Tiles reply, AtlasBuilder target, Throwable failure) {
+  private record BatchResult(List<Load> tasks, Throwable failure) {}
+
+  /// Revokes ownership and updates the scene under lock. Notifications and dispatch follow outside
+  /// both locks, so no later archive read has to wait for them.
+  private BatchResult settleBatch(Sent sent, Tiles reply, AtlasBuilder target, Throwable failure) {
+    if (!inFlight.remove(sent)) return null;
+    sent.atlasFailures.clear();
+    if (sent.deadline != null) sent.deadline.cancel(false);
     List<Load> tasks = List.of();
-    synchronized (lock) {
-      if (!inFlight.remove(sent)) return;
-      if (sent.deadline != null) sent.deadline.cancel(false);
-      if (failure == null) {
-        try {
-          tasks = acceptTiles(sent, reply, target);
-        } catch (Throwable bad) {
-          failure = bad;
-        }
+    if (failure == null) {
+      try {
+        tasks = acceptTiles(sent, reply, target);
+      } catch (Throwable bad) {
+        failure = bad;
       }
-      for (var tile : sent.batch.missing()) {
-        var id = tile.id();
-        if (scheduled.get(id) != sent) continue;
-        var load = loads.get(id);
-        if (failure == null && load != null) continue;
-        if (load != null) {
-          loads.remove(id);
-          load.cancel();
-        }
-        scheduled.remove(id);
-        if (failure == null) {
-          empty.add(id);
-          completed.add(id);
-        }
-      }
-      publishWorld();
     }
+    for (var tile : sent.batch.missing()) {
+      var id = tile.id();
+      if (scheduled.get(id) != sent) continue;
+      var load = loads.get(id);
+      if (failure == null && load != null) continue;
+      if (load != null) {
+        loads.remove(id);
+        load.cancel();
+      }
+      scheduled.remove(id);
+      if (failure == null) {
+        empty.add(id);
+        completed.add(id);
+      }
+    }
+    publishWorld();
+    return new BatchResult(tasks, failure);
+  }
+
+  private void failBatch(Sent sent, Throwable failure) {
+    BatchResult result;
+    synchronized (lock) {
+      result = settleBatch(sent, null, null, failure);
+    }
+    completeBatch(sent, result);
+  }
+
+  private void completeBatch(Sent sent, BatchResult result) {
+    if (result == null) return;
+    var failure = result.failure();
     if (failure != null) {
       if (sent.batch.layer() == SceneTile.Layer.DESIGN)
         designFailed(sent.compile, unwrapped(failure));
       else failed(SceneTile.Layer.WORLD, failure);
     } else {
-      for (var load : tasks) load.dispatch();
+      for (var load : result.tasks()) load.dispatch();
     }
     fire();
     send(takeRequests());
@@ -1124,15 +1157,13 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   }
 
   private List<Load> acceptTiles(Sent sent, Tiles reply, AtlasBuilder target) {
-    if (!atlas.fingerprint().equals(target.fingerprint())) {
+    if (atlas != target) {
       for (var load : loads.values()) {
         scheduled.remove(load.id, load.sent);
         load.cancel();
       }
       loads.clear();
       atlas = target;
-      // On screen now, so no reply needs it kept for it.
-      atlasMade.compareAndSet(target, null);
       cache.clear();
       known.clear();
       builtFor.clear();

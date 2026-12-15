@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -17,11 +18,13 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -74,6 +77,14 @@ class TileStreamerTest {
 
   private TileStreamer streamer(FakeEngine engine, Config config) {
     var streamer = new TileStreamer(new SceneClient(engine), config);
+    opened.add(streamer);
+    return streamer;
+  }
+
+  private TileStreamer streamer(FakeEngine engine, Config config, TileStreamer.AtlasMaker maker) {
+    var streamer =
+        new TileStreamer(
+            new SceneClient(engine), config, SceneTile::read, Duration.ofSeconds(45), maker);
     opened.add(streamer);
     return streamer;
   }
@@ -882,69 +893,293 @@ class TileStreamerTest {
 
   /// The replies of a first view come at once, each naming an archive the atlas is not yet of. Each
   /// reading the archive for itself held an atlas of its own in direct memory.
-  @Test
-  void repliesThatComeTogetherMakeOneAtlas() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void repliesThatComeTogetherMakeOneAtlas(boolean lastReplyArrivesAfterPreparation)
+      throws Exception {
     var engine = new FakeEngine(site, true);
-    var made = new java.util.concurrent.atomic.AtomicInteger();
-    var reading = new CountDownLatch(1);
+    var attempts = new AtomicInteger();
+    var preparing = new CountDownLatch(1);
+    var prepare = new CountDownLatch(1);
+    var prepared = new CountDownLatch(1);
     var streamer =
-        new TileStreamer(
-            new SceneClient(engine),
-            config(64, 121, 1 << 28, 2, 6),
-            SceneTile::read,
-            Duration.ofSeconds(45),
+        streamer(
+            engine,
+            config(64, 100, 1 << 26, 2, 6),
             (fingerprint, archive) -> {
-              made.incrementAndGet();
-              try {
-                assertTrue(reading.await(10, TimeUnit.SECONDS));
-              } catch (InterruptedException stopped) {
-                Thread.currentThread().interrupt();
-              }
-              return new AtlasBuilder(fingerprint, archive);
+              attempts.incrementAndGet();
+              preparing.countDown();
+              allowArchiveRead(prepare);
+              var builder = new AtlasBuilder(fingerprint, archive);
+              prepared.countDown();
+              return builder;
             });
-    opened.add(streamer);
-    streamer.view(32, 32, 64 * 8);
-    await(() -> engine.requests().size() == 6);
+    var settled = settled(streamer);
+    var initial = streamer.atlas();
+    viewSixBatches(streamer, engine);
+    try {
+      if (lastReplyArrivesAfterPreparation) engine.answerTogether(0, 1, 2, 3, 4);
+      else engine.answerTogether(0, 1, 2, 3, 4, 5);
+      assertTrue(preparing.await(5, TimeUnit.SECONDS));
+      int waiters = lastReplyArrivesAfterPreparation ? 4 : 5;
+      await(() -> streamer.atlasWaiters() == waiters);
+      synchronized (streamerField(streamer, "lock")) {
+        prepare.countDown();
+        assertTrue(prepared.await(5, TimeUnit.SECONDS));
+        if (lastReplyArrivesAfterPreparation) engine.answer(5);
+        assertSame(initial, streamer.atlas(), "the buffer is ready before publication");
+      }
+      assertTrue(settled.await(5, TimeUnit.SECONDS));
+      assertEquals(1, attempts.get());
+      assertEquals(12, streamer.meshes().size());
+      assertTrue(streamer.atlas().fingerprint().startsWith(TestTiles.CONFORMANCE_ASSETS));
+    } finally {
+      prepare.countDown();
+    }
 
-    engine.answerTogether(0, 1, 2, 3, 4, 5);
-    // The first reply reads the archive, and the other five wait for its atlas.
-    await(() -> made.get() == 1 && streamer.atlasWaiters() == 5);
-    reading.countDown();
-    // Each settled request makes room for the next.
+    // Replies that arrive after publication use that same builder.
+    var published = streamer.atlas();
+    streamer.refresh();
     await(() -> engine.requests().size() == 12);
-
-    assertEquals(1, made.get());
-    assertTrue(streamer.atlas().fingerprint().startsWith(TestTiles.CONFORMANCE_ASSETS));
+    engine.answerTogether(6, 7, 8, 9, 10, 11);
+    await(streamer::idle);
+    assertEquals(1, attempts.get());
+    assertSame(published, streamer.atlas());
   }
 
-  /// The first reply cannot read the archive. The others of its view are told the same at once, and
-  /// do not read it again in turn and each report a timeout.
+  /// Every request in the burst shares the original archive failure. A fresh view can retry.
   @Test
   void anArchiveThatCannotBeReadIsReadOnceForTheRepliesThatCameTogether() throws Exception {
     var engine = new FakeEngine(site, true);
-    var made = new java.util.concurrent.atomic.AtomicInteger();
+    var attempts = new AtomicInteger();
+    var prepare = new CountDownLatch(1);
     var broken = new IOException("The archive is broken.");
     var streamer =
-        new TileStreamer(
-            new SceneClient(engine),
-            config(64, 121, 1 << 28, 2, 6),
-            SceneTile::read,
-            Duration.ofSeconds(45),
+        streamer(
+            engine,
+            config(64, 100, 1 << 26, 2, 6),
             (fingerprint, archive) -> {
-              made.incrementAndGet();
-              throw broken;
+              if (attempts.incrementAndGet() == 1) {
+                allowArchiveRead(prepare);
+                throw broken;
+              }
+              return new AtlasBuilder(fingerprint, archive);
             });
-    opened.add(streamer);
-    var failures = new CopyOnWriteArrayList<Throwable>();
+    var failures = new LinkedBlockingQueue<Throwable>();
     streamer.onFailure(failures::add);
-    streamer.view(32, 32, 64 * 8);
-    await(() -> engine.requests().size() == 6);
+    viewSixBatches(streamer, engine);
+    try {
+      engine.answerTogether(0, 1, 2, 3, 4, 5);
+      await(() -> streamer.atlasWaiters() == 5);
+      prepare.countDown();
+      for (int i = 0; i < 6; i++) assertSame(broken, failures.poll(5, TimeUnit.SECONDS));
+      assertEquals(1, attempts.get());
+    } finally {
+      prepare.countDown();
+    }
 
-    engine.answerTogether(0, 1, 2, 3, 4, 5);
-    await(() -> failures.size() == 6);
+    streamer.refresh();
+    await(() -> engine.requests().size() == 12);
+    engine.answerTogether(6, 7, 8, 9, 10, 11);
+    await(streamer::idle);
+    assertEquals(2, attempts.get());
+    assertEquals(12, streamer.meshes().size());
+    assertTrue(failures.isEmpty());
+  }
 
-    assertEquals(1, made.get());
-    for (var failure : failures) assertSame(broken, failure);
+  private static void viewSixBatches(TileStreamer streamer, FakeEngine engine) {
+    streamer.worldArea(0, 0, 12 * 64, 64);
+    streamer.view(6 * 64, 32, 6 * 64);
+    assertEquals(6, engine.requests().size());
+  }
+
+  private static void allowArchiveRead(CountDownLatch release) {
+    try {
+      assertTrue(release.await(10, TimeUnit.SECONDS));
+    } catch (InterruptedException cancelled) {
+      Thread.currentThread().interrupt();
+      throw new CancellationException();
+    }
+  }
+
+  @Test
+  void aRetiredReadCannotHandItsPreparedAtlasToADifferentView() throws Exception {
+    var engine = new FakeEngine(site, true);
+    var attempts = new AtomicInteger();
+    var retired = new CountDownLatch(1);
+    var replacement = new CountDownLatch(1);
+    var interrupted = new CountDownLatch(1);
+    var releaseRetired = new CountDownLatch(1);
+    var releaseReplacement = new CountDownLatch(1);
+    var streamer =
+        streamer(
+            engine,
+            config(64, 100, 1 << 26, 2, 2),
+            (fingerprint, archive) -> {
+              var prepared = new AtlasBuilder(fingerprint, archive);
+              if (attempts.incrementAndGet() == 1) {
+                retired.countDown();
+                finishUninterruptibleRead(releaseRetired, interrupted);
+              } else {
+                replacement.countDown();
+                finishUninterruptibleRead(releaseReplacement, interrupted);
+              }
+              return prepared;
+            });
+    var settled = settled(streamer);
+    var initial = streamer.atlas();
+    try {
+      streamer.view(32, 32, 0);
+      engine.answer(0);
+      assertTrue(retired.await(5, TimeUnit.SECONDS));
+      edt(() -> streamer.view(6_432, 32, 0));
+      assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+      engine.answer(1);
+      await(() -> streamer.atlasWaiters() == 1);
+
+      releaseRetired.countDown();
+      assertTrue(replacement.await(5, TimeUnit.SECONDS));
+      assertSame(initial, streamer.atlas());
+      assertTrue(streamer.meshes().isEmpty());
+      releaseReplacement.countDown();
+      assertTrue(settled.await(5, TimeUnit.SECONDS));
+      assertEquals(2, attempts.get());
+      assertEquals(1, streamer.meshes().size());
+      assertEquals(100, tileX(streamer.meshes().getFirst()));
+    } finally {
+      releaseRetired.countDown();
+      releaseReplacement.countDown();
+    }
+  }
+
+  private static void finishUninterruptibleRead(
+      CountDownLatch release, CountDownLatch interrupted) {
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+    for (; ; ) {
+      try {
+        assertTrue(release.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS));
+        return;
+      } catch (InterruptedException ignored) {
+        interrupted.countDown();
+      }
+    }
+  }
+
+  @Test
+  void reopeningWhileAPreparedReadIsAbandonedGivesTheNewStreamerItsOwnAtlas() throws Exception {
+    var engine = new FakeEngine(site, true);
+    var prepared = new CountDownLatch(1);
+    var interrupted = new CountDownLatch(1);
+    var release = new CountDownLatch(1);
+    var config = config(64, 100, 1 << 26, 2, 1);
+    var retired =
+        streamer(
+            engine,
+            config,
+            (fingerprint, archive) -> {
+              var builder = new AtlasBuilder(fingerprint, archive);
+              prepared.countDown();
+              finishUninterruptibleRead(release, interrupted);
+              return builder;
+            });
+    var initial = retired.atlas();
+    var failures = new CopyOnWriteArrayList<Throwable>();
+    retired.onFailure(failures::add);
+    try {
+      retired.view(32, 32, 0);
+      engine.answer(0);
+      assertTrue(prepared.await(5, TimeUnit.SECONDS));
+      edt(retired::stopLoading);
+      assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+      assertTrue(retired.idle());
+      assertSame(initial, retired.atlas());
+      edt(retired::close);
+
+      var reopened = streamer(engine, config);
+      var settled = settled(reopened);
+      reopened.view(32, 32, 0);
+      engine.answer(1);
+      assertTrue(settled.await(5, TimeUnit.SECONDS));
+      var published = reopened.atlas();
+      assertEquals(TestTiles.CONFORMANCE_ASSETS, published.lineage());
+      assertEquals(1, reopened.meshes().size());
+
+      release.countDown();
+      assertTrue(retired.awaitStopped(5));
+      assertNull(retired.atlas());
+      assertTrue(retired.meshes().isEmpty());
+      assertTrue(failures.isEmpty());
+      assertSame(published, reopened.atlas());
+    } finally {
+      release.countDown();
+    }
+  }
+
+  @Test
+  void cancellationOfOneReadDoesNotFailAnotherBatchForTheSameArchive() throws Exception {
+    var engine = new FakeEngine(site, true);
+    var attempts = new AtomicInteger();
+    var cancel = new CountDownLatch(1);
+    var cancelled = new CancellationException();
+    var streamer =
+        streamer(
+            engine,
+            config(64, 100, 1 << 26, 2, 2),
+            (fingerprint, archive) -> {
+              if (attempts.incrementAndGet() == 1) {
+                allowArchiveRead(cancel);
+                throw cancelled;
+              }
+              return new AtlasBuilder(fingerprint, archive);
+            });
+    var failures = new LinkedBlockingQueue<Throwable>();
+    streamer.onFailure(failures::add);
+    streamer.worldArea(0, 0, 256, 64);
+    streamer.view(128, 32, 200);
+    assertEquals(2, engine.requests().size());
+    try {
+      engine.answerTogether(0, 1);
+      await(() -> streamer.atlasWaiters() == 1);
+      cancel.countDown();
+      assertSame(cancelled, failures.poll(5, TimeUnit.SECONDS));
+      await(() -> streamer.meshes().size() == 2);
+      assertEquals(2, attempts.get());
+      assertEquals(TestTiles.CONFORMANCE_ASSETS, streamer.atlas().lineage());
+    } finally {
+      cancel.countDown();
+    }
+  }
+
+  @Test
+  void aRetryDoesNotReplaceTheFailureOwedToAnEarlierBatch() throws Exception {
+    var engine = new FakeEngine(site, true);
+    var attempts = new AtomicInteger();
+    var original = new IOException("First read failed");
+    var retry = new IOException("Second read failed");
+    var streamer =
+        streamer(
+            engine,
+            config(64, 100, 1 << 26, 2, 2),
+            (fingerprint, archive) -> {
+              throw attempts.incrementAndGet() == 1 ? original : retry;
+            });
+    var failures = new LinkedBlockingQueue<Throwable>();
+    streamer.onFailure(failures::add);
+    streamer.worldArea(0, 0, 256, 64);
+    streamer.view(128, 32, 200);
+    assertEquals(2, engine.requests().size());
+
+    engine.answer(0);
+    assertSame(original, failures.poll(5, TimeUnit.SECONDS));
+    streamer.refresh();
+    await(() -> engine.requests().size() == 3);
+    engine.answer(2);
+    assertSame(retry, failures.poll(5, TimeUnit.SECONDS));
+
+    engine.answer(1);
+    assertSame(original, failures.poll(5, TimeUnit.SECONDS));
+    assertEquals(2, attempts.get());
+    assertTrue(streamer.idle());
   }
 
   @Test
