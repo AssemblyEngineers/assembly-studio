@@ -911,10 +911,8 @@ public final class CheckpointStore {
       String path)
       throws PendingReplay {
     try {
-      var progress = attempt.progress;
-      var confirmed = inspectConfirmedOutput(target, progress).verified();
-      return attempt.stop(
-          recorded, new RestoreConflict(path, target, confirmed, progress.backup(), null));
+      var confirmed = inspectConfirmedOutput(target, attempt.progress).verified();
+      return attempt.stop(recorded, target, path, confirmed, null);
     } catch (IOException failure) {
       throw new PendingReplay(retry.decision, retry.kind, attempt, failure);
     }
@@ -1586,9 +1584,7 @@ public final class CheckpointStore {
     var output = inspectConfirmedOutput(from, journal);
     if (output.change() != null)
       throw attempt.stop(
-          attempt.recorded,
-          new RestoreConflict(
-              output.change().path, from, output.verified(), journal.backup(), output.change()));
+          attempt.recorded, from, output.change().path, output.verified(), output.change());
     // The record is a file a person could have edited, so it is checked like a new plan.
     check(from, plan);
     var observed = observePendingFiles(journal);
@@ -1599,12 +1595,12 @@ public final class CheckpointStore {
     }
     var conflict = changedSinceRestore(from, journal, observed);
     if (conflict.isPresent()) {
-      var completed = completedBeforeRestart(from, journal, observed);
+      var completed =
+          journal.confirmed() == null
+              ? legacyCompletedOutput(from, journal, observed)
+              : output.verified();
       if (completed.empty() && !journal.applying()) dropStaleRestore(attempt);
-      else
-        throw attempt.stop(
-            attempt.recorded,
-            new RestoreConflict(conflict.get(), from, completed, journal.backup(), null));
+      else throw attempt.stop(attempt.recorded, from, conflict.get(), completed, null);
       return null;
     }
     var previousAfter = journal.previousAfter();
@@ -1613,10 +1609,7 @@ public final class CheckpointStore {
       var decision = replayBetween(read(previousAfter), from, plan.filePaths());
       var changedInput = changedReplayInput(decision);
       if (changedInput.isPresent())
-        throw attempt.stop(
-            attempt.recorded,
-            new RestoreConflict(
-                changedInput.get(), from, output.verified(), journal.backup(), null));
+        throw attempt.stop(attempt.recorded, from, changedInput.get(), output.verified(), null);
     }
     verifyJournalBackup(journal);
     applyRecorded(from, attempt, observed, true);
@@ -1712,8 +1705,7 @@ public final class CheckpointStore {
     try {
       completed = apply(source, journal.plan(), observed, journal.backup(), resumed);
     } catch (RestoreConflict conflict) {
-      attempt.confirm(source, conflict.completed());
-      throw attempt.stop(attempt.recorded, conflict);
+      throw attempt.stopAfterApply(source, conflict);
     } catch (IOException failure) {
       var steps = failure instanceof RestoreInterrupted stopped ? stopped.completed() : NO_STEPS;
       attempt.confirm(source, steps);
@@ -1773,15 +1765,33 @@ public final class CheckpointStore {
       progress = progress.confirming(source, completed);
     }
 
-    private RestoreConflict stop(RestoreJournal expected, RestoreConflict conflict)
+    private RestoreConflict stopAfterApply(Checkpoint source, RestoreConflict conflict)
         throws IOException {
+      var steps = conflict.completed();
+      confirm(source, steps);
+      // Any confirmation can be superseded while the restore runs. The journal carries file
+      // confirmations across attempts, while folder steps come from this attempt.
+      var verified = inspectConfirmedOutput(source, progress).verified();
+      var completed =
+          new Restoration(
+              verified.written(), verified.deleted(), steps.createFolders(), steps.removeFolders());
+      return stop(recorded, source, conflict.path(), completed, (IOException) conflict.getCause());
+    }
+
+    private RestoreConflict stop(
+        RestoreJournal expected,
+        Checkpoint source,
+        String path,
+        Restoration completed,
+        IOException cause)
+        throws IOException {
+      var conflict = new RestoreConflict(path, source, completed, progress.backup(), cause);
       // Keep the stopped outcome in the live continuation if it cannot reach disk yet.
       progress = progress.stoppedAt(conflict);
       try {
         publish(expected, progress);
       } catch (IOException unrecorded) {
-        var applied = conflict.applied().orElseThrow();
-        throw interrupted(applied.source(), progress, applied.plan(), unrecorded);
+        throw interrupted(source, progress, completed, unrecorded);
       }
       interruptedRestore = conflict;
       return conflict;
@@ -1799,10 +1809,8 @@ public final class CheckpointStore {
         .findFirst();
   }
 
-  private static Restoration completedBeforeRestart(
+  private static Restoration legacyCompletedOutput(
       Checkpoint to, RestoreJournal journal, Map<String, String> observed) {
-    if (journal.confirmed() != null)
-      return selectFiles(journal.plan(), journal.confirmedFiles()::containsKey);
     // Old reports used the versions visible on disk because old journals had no confirmed output.
     return selectFiles(
         journal.plan(),

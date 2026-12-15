@@ -28,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class CheckpointReplayProgressTest {
@@ -84,6 +85,63 @@ class CheckpointReplayProgressTest {
     assertEquals(kept(SHED), read(SHED));
     assertEquals(original(WALL), read(WALL));
     assertEquals(secondRecord.confirmedFiles(), RestoreJournal.read(record).confirmedFiles());
+  }
+
+  @ParameterizedTest(name = "reopen={0}, overwrite gate={1}")
+  @CsvSource({"false, false", "false, true", "true, false", "true, true"})
+  void aRetryReportsVerifiedWritesWhenALaterTargetChanges(boolean reopen, boolean overwriteGate)
+      throws IOException {
+    var replay = acceptWrites();
+    injectFailure(SHED);
+    var pending = assertThrows(PendingReplay.class, () -> redo(replay, null));
+    assertEquals(
+        List.of(GATE),
+        assertInstanceOf(RestoreInterrupted.class, pending.failure()).completed().written());
+
+    var outside = "# Saved outside Studio\n";
+    faults.attempted.clear();
+    faults.target = site.resolve(SHED);
+    faults.afterWrite = true;
+    faults.onTarget =
+        () -> {
+          save(WALL, outside);
+          if (overwriteGate) save(GATE, outside);
+        };
+
+    var resumed = reopen ? CheckpointStore.open(cache, site, faults) : store;
+    var stopped =
+        reopen
+            ? resumed.interruptedRestore().orElseThrow()
+            : assertThrows(RestoreConflict.class, () -> redo(replay, pending));
+
+    assertEquals(List.of(SHED, WALL), faults.attempted);
+    assertEquals(WALL, stopped.path());
+    var expected = overwriteGate ? List.of(SHED) : List.of(GATE, SHED);
+    assertEquals(expected, stopped.completed().written());
+    var applied = stopped.applied().orElseThrow();
+    assertEquals(replay.after(), applied.source());
+    assertEquals(expected, applied.plan().written());
+    assertSame(stopped, resumed.interruptedRestore().orElseThrow());
+    assertEquals(replay.before(), resumed.current().orElseThrow());
+    var journal = RestoreJournal.read(record);
+    assertEquals(
+        Map.of(GATE, replay.after().digests().get(GATE), SHED, replay.after().digests().get(SHED)),
+        journal.confirmedFiles());
+    assertFalse(journal.applying());
+    assertEquals(WALL, journal.conflict().path());
+    assertEquals(stopped.completed(), journal.conflict().completed());
+
+    faults.attempted.clear();
+    var reopened = CheckpointStore.open(cache, site, faults);
+    var report = reopened.interruptedRestore().orElseThrow();
+    assertEquals(WALL, report.path());
+    assertEquals(expected, report.completed().written());
+    assertTrue(report.applied().isEmpty());
+    assertTrue(faults.attempted.isEmpty());
+    assertEquals(replay.before(), reopened.current().orElseThrow());
+    assertEquals(overwriteGate ? outside : kept(GATE), read(GATE));
+    assertEquals(kept(SHED), read(SHED));
+    assertEquals(outside, read(WALL));
   }
 
   @ParameterizedTest
@@ -214,10 +272,11 @@ class CheckpointReplayProgressTest {
     }
     var beforeFailure = new AtomicReference<String>();
     injectFailure(SHED);
-    faults.beforeFailure =
+    faults.onTarget =
         () -> {
           beforeFailure.set(Files.readString(record));
           Files.setPosixFilePermissions(directory, readOnly);
+          throw faults.failure;
         };
 
     try {
@@ -274,6 +333,10 @@ class CheckpointReplayProgressTest {
   private void injectFailure(String path) {
     faults.attempted.clear();
     faults.target = site.resolve(path);
+    faults.onTarget =
+        () -> {
+          throw faults.failure;
+        };
   }
 
   private void save(String path, String content) throws IOException {
@@ -292,17 +355,12 @@ class CheckpointReplayProgressTest {
     return "# Kept " + path + "\n";
   }
 
-  @FunctionalInterface
-  private interface ObstructRecord {
-    void run() throws IOException;
-  }
-
   private static final class Faults implements FileWrites {
     private final IOException failure = new IOException("Could not finish the restore");
     private final List<String> attempted = new ArrayList<>();
     private Path target;
     private boolean afterWrite;
-    private ObstructRecord beforeFailure = () -> {};
+    private MutationCheck onTarget = () -> {};
 
     @Override
     public void put(SitePath.Observation source, Path file, MutationCheck check)
@@ -313,9 +371,9 @@ class CheckpointReplayProgressTest {
           file,
           () -> {
             check.verify();
-            if (!afterWrite) interrupt(file);
+            if (!afterWrite) runFault(file);
           });
-      if (afterWrite) interrupt(file);
+      if (afterWrite) runFault(file);
     }
 
     @Override
@@ -326,15 +384,14 @@ class CheckpointReplayProgressTest {
     @Override
     public void delete(Path file) throws IOException {
       attempted.add(file.getFileName().toString());
-      interrupt(file);
+      runFault(file);
       ATOMIC.delete(file);
     }
 
-    private void interrupt(Path file) throws IOException {
+    private void runFault(Path file) throws IOException {
       if (!file.equals(target)) return;
       target = null;
-      beforeFailure.run();
-      throw failure;
+      onTarget.verify();
     }
   }
 }
