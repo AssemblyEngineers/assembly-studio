@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
@@ -27,6 +28,7 @@ import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class LiveLanguageServerTest {
   @RegisterExtension final FakeServers servers = new FakeServers();
@@ -666,65 +668,29 @@ class LiveLanguageServerTest {
 
   @Test
   void aLateEmptyListClearsTheFileButLateFindingsAreDropped() throws Exception {
-    // The stand-in publishes what the test asks for, for any version, the way the engine publishes
-    // the result of a compile that finished before Studio's newer change reached it.
-    Path script = dir.resolve("late.py");
-    Files.writeString(
-        script,
-        """
-        import sys,json
-        def send(v):
-          b=json.dumps(v).encode(); sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b); sys.stdout.buffer.flush()
-        def recv():
-          headers={}
-          while True:
-            line=sys.stdin.buffer.readline()
-            if not line: sys.exit(0)
-            if line in (b'\\r\\n',b'\\n'): break
-            k,v=line.decode().split(':',1); headers[k.lower()]=v.strip()
-          return json.loads(sys.stdin.buffer.read(int(headers['content-length'])))
-        def finding(text):
-          return {'range':{'start':{'line':0,'character':0},'end':{'line':0,'character':1}},'severity':1,'code':'AE1','message':text,'data':{'cause':'test','member':None}}
-        while True:
-          m=recv(); method=m.get('method'); i=m.get('id')
-          if method=='initialize': send({'jsonrpc':'2.0','id':i,'result':{'capabilities':{'positionEncoding':'utf-16'}}})
-          elif method=='test/publish':
-            p=m['params']
-            send({'jsonrpc':'2.0','method':'textDocument/publishDiagnostics','params':{'uri':p['uri'],'version':p['version'],'diagnostics':[finding(t) for t in p['messages']]}})
-            send({'jsonrpc':'2.0','id':i,'result':None})
-          elif method=='shutdown': send({'jsonrpc':'2.0','id':i,'result':None})
-          elif method=='exit': sys.exit(0)
-        """);
-    try (var server =
-        servers.track(new LiveLanguageServer(List.of("python3", script.toString()), dir))) {
-      await(() -> server.state() == LanguageServer.State.READY);
+    try (var server = placedServer()) {
       Path file = Path.of("test.ae");
       Path other = Path.of("other.ae");
       server.openDocument(file, "a");
       int firstOpen = server.fileVersions().get("test.ae");
       server.openDocument(other, "b");
+      reportFindings(server, file, firstOpen, "unclosed");
       server.changeDocument(file, "ab");
       server.changeDocument(file, "abc");
       int current = server.fileVersions().get("test.ae");
       int earlier = current - 1;
-      String uri = dir.resolve(file).toUri().toString();
-      String otherUri = dir.resolve(other).toUri().toString();
       int otherVersion = server.fileVersions().get("other.ae");
 
-      publish(server, uri, current, List.of("unclosed"));
-      await(() -> messages(server, "test.ae").equals(List.of("unclosed")));
-
-      publish(server, uri, earlier, List.of());
-      await(() -> messages(server, "test.ae").isEmpty());
-
-      publish(server, uri, earlier, List.of("stale"));
-      // Publications are handled in the order they arrive, so once the other file's marker shows,
-      // the late findings before it have been handled.
-      publish(server, otherUri, otherVersion, List.of("marker"));
-      await(() -> messages(server, "other.ae").equals(List.of("marker")));
+      assertTrue(server.holdingBackErrors());
+      reportFindings(server, file, earlier);
+      assertFalse(server.holdingBackErrors());
       assertEquals(List.of(), messages(server, "test.ae"));
 
-      publish(server, uri, current, List.of("unclosed"));
+      reportFindings(server, file, earlier, "stale");
+      reportFindings(server, other, otherVersion, "marker");
+      assertEquals(List.of(), messages(server, "test.ae"));
+
+      reportFindings(server, file, current, "unclosed");
       long connection = server.connectionGeneration();
       String corrected = "corrected";
       server.changeDocument(file, corrected);
@@ -734,22 +700,146 @@ class LiveLanguageServerTest {
       server.closeDocument(file);
       server.openDocument(file, corrected);
 
-      publish(server, uri, firstOpen, List.of("stale from first open"));
+      reportFindings(server, file, firstOpen, "stale from first open");
       assertEquals(connection, server.connectionGeneration());
       assertEquals(List.of(), messages(server, "test.ae"));
       assertEquals(List.of("marker"), messages(server, "other.ae"));
 
       // A clearing list that was sent before reopening can still retire the held finding.
       assertTrue(server.holdingBackErrors());
-      publish(server, uri, current, List.of());
+      reportFindings(server, file, current);
       assertFalse(server.holdingBackErrors());
 
       int reopened = server.fileVersions().get("test.ae");
       assertTrue(reopened > correctedVersion);
-      publish(server, uri, reopened, List.of("current"));
-      publish(server, uri, correctedVersion, List.of());
+      reportFindings(server, file, reopened, "current");
+      reportFindings(server, file, correctedVersion);
       assertEquals(List.of("current"), messages(server, "test.ae"));
+
+      server.changeDocument(file, "different");
+      assertTrue(server.holdingBackErrors());
+      int changed = server.fileVersions().get("test.ae");
+      reportFindings(server, file, changed, "new");
+      server.changeDocument(file, "corrected");
+      reportFindings(server, file, reopened);
+      assertTrue(server.holdingBackErrors());
     }
+  }
+
+  @Test
+  void aDeferredDiskClearRequiresLaterStatusForTheCurrentTextAndInputs() throws Exception {
+    try (var server = placedServer()) {
+      var file = Path.of("platform.ae");
+      var selection =
+          server
+              .setContext(LanguageContext.Change.select("snapshot-a"), LanguageContext.Change.KEEP)
+              .get(3, TimeUnit.SECONDS);
+      long context = selection.generation();
+      reopenWithHeldFinding(server, file);
+      var versions = server.fileVersions();
+      var version = versions.get("platform.ae");
+      reportStatus(server, context, versions);
+
+      reportFindings(server, file, null);
+      assertTrue(
+          server.holdingBackErrors(), "the prior status cannot settle a newly deferred clear");
+      reportFindings(server, Path.of("unrelated.ae"), null);
+      reportStatus(server, context, Map.of());
+      reportStatus(server, context, Map.of("platform.ae", version - 1));
+      reportStatus(server, context, Map.of("platform.ae", version + (1L << 32)));
+      reportStatus(server, context - 1, versions);
+      assertTrue(server.holdingBackErrors(), "the check must name the exact text and inputs");
+
+      reportStatus(server, context, versions);
+      assertFalse(server.holdingBackErrors());
+      assertEquals(List.of(), messages(server, "platform.ae"));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aDiskClearCannotEraseAReopenedOverlayFinding(boolean findingFirst) throws Exception {
+    try (var server = placedServer()) {
+      var file = Path.of("platform.ae");
+      reopenWithHeldFinding(server, file);
+      int reopened = server.fileVersions().get("platform.ae");
+      if (!findingFirst) reportFindings(server, file, null);
+      reportFindings(server, file, reopened, "Replacement error");
+      if (findingFirst) reportFindings(server, file, null);
+
+      reportStatus(server, 0, server.fileVersions());
+      assertEquals(List.of("Replacement error"), messages(server, "platform.ae"));
+    }
+  }
+
+  @Test
+  void aDroppedOverlayFindingStillSupersedesTheDeferredDiskClear() throws Exception {
+    try (var server = placedServer()) {
+      var file = Path.of("platform.ae");
+      reopenWithHeldFinding(server, file);
+      reportFindings(server, file, null);
+
+      int reopened = server.fileVersions().get("platform.ae");
+      server.changeDocument(file, "newer unsaved text");
+      reportFindings(server, file, reopened, "In earlier text");
+      reportStatus(server, 0, server.fileVersions());
+      assertEquals(List.of(), messages(server, "platform.ae"));
+      assertTrue(server.holdingBackErrors(), "the engine owes another clearing list");
+    }
+  }
+
+  @Test
+  void aLaterSavedFileFindingSupersedesAnAmbiguousOverlayClear() throws Exception {
+    try (var server = placedServer()) {
+      var file = Path.of("platform.ae");
+      server.openDocument(file, "unsaved text");
+      int overlay = server.fileVersions().get("platform.ae");
+      server.closeDocument(file);
+      reportFindings(server, file, null, "Delayed saved-file error");
+
+      reportFindings(server, file, overlay + 1);
+      reportStatus(server, 0, Map.of());
+      assertEquals(List.of("Delayed saved-file error"), messages(server, "platform.ae"));
+
+      reportFindings(server, file, overlay);
+      assertEquals(List.of("Delayed saved-file error"), messages(server, "platform.ae"));
+      reportFindings(server, file, null, "New saved-file error");
+      reportStatus(server, 0, Map.of());
+      assertEquals(List.of("New saved-file error"), messages(server, "platform.ae"));
+    }
+  }
+
+  private LiveLanguageServer placedServer() throws Exception {
+    Path script = dir.resolve("placed.py");
+    Files.writeString(script, FakeServers.PLACED_SCRIPT);
+    var server = servers.track(new LiveLanguageServer(List.of("python3", script.toString()), dir));
+    await(() -> server.state() == LanguageServer.State.READY);
+    return server;
+  }
+
+  private void reopenWithHeldFinding(LiveLanguageServer server, Path file) throws Exception {
+    server.openDocument(file, "broken text");
+    reportFindings(server, file, 1, "Original error");
+    server.closeDocument(file);
+    server.openDocument(file, "corrected text");
+    assertTrue(server.holdingBackErrors());
+  }
+
+  private void reportFindings(
+      LiveLanguageServer server, Path file, Integer version, String... messages) throws Exception {
+    var params = new LinkedHashMap<String, Object>();
+    params.put("uri", dir.resolve(file).toUri().toString());
+    params.put("findings", List.of(messages).stream().map(text -> List.of(text, 0, 0, 1)).toList());
+    if (version != null) params.put("version", version);
+    server.request("test/publish", params).get(3, TimeUnit.SECONDS);
+  }
+
+  private static void reportStatus(
+      LiveLanguageServer server, long context, Map<String, ? extends Number> versions)
+      throws Exception {
+    server
+        .request("test/status", Map.of("context", context, "versions", versions))
+        .get(3, TimeUnit.SECONDS);
   }
 
   /// The old finding is hidden where its text was overwritten. Findings elsewhere stay visible
@@ -1243,6 +1333,32 @@ class LiveLanguageServerTest {
   }
 
   @Test
+  void aSavedFileFindingSupersedesItsDiscardedOverlay() {
+    var documents = new DocumentLifecycle();
+    var file = Path.of("platform.ae");
+    var disk =
+        new LanguageServer.Diagnostic("platform.ae", 0, 0, 5, 1, "AE1", null, "test", "Disk error");
+    var overlay = documents.open(file, "unsaved text");
+    var versioned = documents.beginPublication(file, overlay.version());
+    assertTrue(documents.finishPublication(versioned, List.of(disk)));
+    documents.close(file);
+    assertNotNull(documents.beginPublication(file, overlay.version()));
+
+    var saved = documents.beginPublication(file, null);
+    assertTrue(documents.finishPublication(saved, List.of(disk)));
+    assertNull(documents.beginPublication(file, overlay.version()));
+
+    var reopened = documents.open(file, "reopened text");
+    assertFalse(documents.clearFindings(file, overlay.version()));
+    assertEquals(List.of(disk), documents.findingView().findings());
+
+    documents.close(file);
+    assertTrue(documents.clearFindings(file, reopened.version()));
+    assertNull(documents.beginPublication(file, reopened.version()));
+    assertEquals(List.of(), documents.findingView().findings());
+  }
+
+  @Test
   void parsingAClosedFilesFindingsCannotOutlastAReopenAndClose() {
     var documents = new DocumentLifecycle();
     var file = Path.of("platform.ae");
@@ -1273,13 +1389,6 @@ class LiveLanguageServerTest {
         DocumentLifecycle.touched(history, 1, 4, 10));
     // Edits that do not lead from the checked version to the current one say nothing.
     assertNull(DocumentLifecycle.touched(history.subList(1, 3), 1, 4, 10));
-  }
-
-  private static void publish(
-      LiveLanguageServer server, String uri, int version, List<String> messages) throws Exception {
-    server
-        .request("test/publish", Map.of("uri", uri, "version", version, "messages", messages))
-        .get(3, TimeUnit.SECONDS);
   }
 
   private static List<String> messages(LiveLanguageServer server, String file) {

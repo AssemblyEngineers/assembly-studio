@@ -6,12 +6,10 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Deque;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 
@@ -26,10 +24,10 @@ final class DocumentLifecycle {
   record FindingView(
       List<Diagnostic> findings, List<Diagnostic> outcomes, boolean holdingBackErrors) {}
 
-  /// The buffers observed before parsing, with the last issued version even when neither is open.
-  record Publication(Path file, Integer version, Buffer open, Buffer compiled, int lastVersion) {
-    Buffer checkedBuffer() {
-      return version != null && compiled != null && version == compiled.version() ? compiled : null;
+  /// The buffers observed before parsing. A disk publication has no compiled overlay.
+  record Publication(Path file, Buffer open, Buffer compiled, int lastVersion) {
+    boolean diskBacked() {
+      return compiled == null;
     }
   }
 
@@ -50,13 +48,38 @@ final class DocumentLifecycle {
     }
   }
 
-  private record FileFindings(List<Diagnostic> entries, Buffer source) {}
+  private static final class FileFindings {
+    final List<Diagnostic> entries;
+    final Buffer source;
+    final int issuedWhenPublished;
+    boolean awaitingStatus;
+
+    FileFindings(List<Diagnostic> entries, Buffer source, int issuedWhenPublished) {
+      this.entries = List.copyOf(entries);
+      this.source = source;
+      this.issuedWhenPublished = issuedWhenPublished;
+    }
+
+    boolean admitClear(Integer version, Document opened) {
+      if (version == null) {
+        if (opened == null) return true;
+        // A disk clear cannot settle a finding already published for the reopened text.
+        if (source == null || source.version() < opened.openedAt) awaitingStatus = true;
+        return false;
+      }
+      if (source != null) return version >= source.version();
+      // A disk list may cross an overlay's entire lifetime. A version issued after the list
+      // arrived proves the overlay was checked later. Otherwise the next check must settle it.
+      if (version > issuedWhenPublished) return true;
+      awaitingStatus = true;
+      return false;
+    }
+  }
 
   private final Map<Path, Integer> lastVersions = new HashMap<>();
   private final Map<Path, Document> open = new LinkedHashMap<>();
   private final Map<Path, Document> closing = new HashMap<>();
   private final Map<Path, FileFindings> findings = new LinkedHashMap<>();
-  private final Set<Path> inherited = new HashSet<>();
   private volatile FindingView view = new FindingView(List.of(), List.of(), false);
 
   Buffer open(Path file, String text) {
@@ -78,10 +101,9 @@ final class DocumentLifecycle {
   boolean close(Path file) {
     var document = open.remove(file);
     if (document == null) return false;
-    // Keep the last text and edits so that a finding typed over stays held while the engine
-    // checks the last open text or the saved file.
-    var previous = findings.get(file);
-    if (previous != null && previous.source() != null) closing.put(file, document);
+    // Keep the last overlay while its check can still replace an outstanding list or settle
+    // findings that were typed over.
+    if (findings.containsKey(file)) closing.put(file, document);
     updateFindingView();
     return true;
   }
@@ -120,60 +142,48 @@ final class DocumentLifecycle {
   }
 
   void inheritFindings() {
-    inherited.addAll(findings.keySet());
+    findings.values().forEach(published -> published.awaitingStatus = true);
   }
 
-  boolean hasInheritedFindings() {
-    return !inherited.isEmpty();
-  }
-
-  /// Status follows the compile's diagnostics. Once it covers the current text and inputs, any file
-  /// the new process has yet to publish, including a closed file, came back clean.
-  void retireInheritedFindings() {
-    for (var file : inherited) {
-      findings.remove(file);
-      closing.remove(file);
-    }
-    inherited.clear();
-    updateFindingView();
+  /// Status follows the compile's diagnostics. The caller has verified the text and inputs. Silence
+  /// can settle an inherited list or an uncertain order between disk and overlay frames.
+  void retireFindingsAwaitingStatus() {
+    boolean retired =
+        findings
+            .entrySet()
+            .removeIf(entry -> {
+              if (!entry.getValue().awaitingStatus) return false;
+              closing.remove(entry.getKey());
+              return true;
+            });
+    if (retired) updateFindingView();
   }
 
   /// The engine may send this clear only once. Admit it and replace the findings before a tab can
   /// close or reopen, so a change in buffer identity cannot discard an accepted clear.
   boolean clearFindings(Path file, Integer version) {
-    var publication = admittedPublication(file, version, true);
-    if (publication == null) return false;
-    replaceFindings(publication, List.of());
+    if (version != null && (version <= 0 || version > lastVersion(file))) return false;
+    var opened = open.get(file);
+    var previous = findings.get(file);
+    if (previous == null) return version == null ? opened == null : opened != null;
+    if (!previous.admitClear(version, opened)) return false;
+    findings.remove(file);
+    closing.remove(file);
+    updateFindingView();
     return true;
   }
 
   Publication beginPublication(Path file, Integer version) {
-    return admittedPublication(file, version, false);
-  }
-
-  private Publication admittedPublication(Path file, Integer version, boolean empty) {
-    var opened = open.get(file);
-    // Versioned findings can still name the last overlay of a recently closed file.
-    var compiled = opened != null || version == null ? opened : closing.get(file);
-    // Even a dropped list means the engine now owes a clearing list. Its status cannot use
-    // silence to retire findings inherited for this path.
-    inherited.remove(file);
-    if (!accepts(file, compiled, version, empty)) return null;
-    return new Publication(file, version, buffer(opened), buffer(compiled), lastVersion(file));
-  }
-
-  private boolean accepts(Path file, Document document, Integer version, boolean empty) {
-    if (document == null) return version == null;
-    if (version == null || version > document.buffer.version()) return false;
-    if (version == document.buffer.version()) return true;
-    if (!empty) return false;
-    // The engine sends an empty list only once. It can retire earlier findings, but a clearing
-    // list from before this open cannot retire findings already published for this open.
+    // Even a dropped nonempty list means the engine now owes a clearing list. A subsequent
+    // status cannot retire the existing findings by omission.
     var previous = findings.get(file);
-    return version >= document.openedAt
-        || previous == null
-        || previous.source() == null
-        || previous.source().version() < document.openedAt;
+    if (previous != null) previous.awaitingStatus = false;
+    var opened = buffer(file);
+    if (version == null)
+      return opened == null ? new Publication(file, null, null, lastVersion(file)) : null;
+    var compiled = opened != null ? opened : buffer(closing.get(file));
+    if (compiled == null || version != compiled.version()) return null;
+    return new Publication(file, opened, compiled, lastVersion(file));
   }
 
   boolean finishPublication(Publication publication, List<Diagnostic> entries) {
@@ -183,20 +193,13 @@ final class DocumentLifecycle {
     if (lastVersion(file) != publication.lastVersion() || buffer(file) != publication.open())
       return false;
     if (publication.open() == null
-        && publication.version() != null
+        && !publication.diskBacked()
         && buffer(closing.get(file)) != publication.compiled()) return false;
-    replaceFindings(publication, entries);
-    return true;
-  }
-
-  private void replaceFindings(Publication publication, List<Diagnostic> entries) {
-    var file = publication.file();
-    var checked = publication.checkedBuffer();
-    findings.put(file, new FileFindings(List.copyOf(entries), checked));
-    // A closed file now has findings for its last open text or its saved text.
-    if (publication.open() == null && (checked != null || publication.version() == null))
-      closing.remove(file);
+    findings.put(file, new FileFindings(entries, publication.compiled(), lastVersion(file)));
+    // A disk list needs no old text or edits. The issued versions still identify a later clear.
+    if (publication.diskBacked()) closing.remove(file);
     updateFindingView();
+    return true;
   }
 
   private static Buffer buffer(Document document) {
@@ -214,9 +217,9 @@ final class DocumentLifecycle {
     boolean heldBack = false;
     for (var entry : findings.entrySet()) {
       var published = entry.getValue();
-      var source = published.source();
+      var source = published.source;
       var ranges = changedRanges(entry.getKey(), source);
-      for (var finding : published.entries()) {
+      for (var finding : published.entries) {
         if (finding.outcome()) outcomes.add(finding);
         else if (ranges == null || !typedOver(finding, source.text(), ranges)) current.add(finding);
         else heldBack |= finding.error();

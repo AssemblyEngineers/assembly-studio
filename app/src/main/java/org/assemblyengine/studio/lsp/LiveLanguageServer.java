@@ -1099,22 +1099,21 @@ public final class LiveLanguageServer implements LanguageServer {
       Status report, Map<String, Object> params, long epoch) {
     // receive checked the transport before parsing. A restart can intervene before publication.
     if (!currentConnection(epoch)) return false;
-    status = report;
+    if (inputs.accountsForSavedInputs(report.context())
+        && statusCoversOpenText(params.get("versions"))) documents.retireFindingsAwaitingStatus();
     compileNotice = null;
-    if (documents.hasInheritedFindings()
-        && inputs.accountsForSavedInputs(report.context())
-        && statusCoversOpenText(params.get("versions"))) documents.retireInheritedFindings();
+    status = report;
     return true;
   }
 
   private boolean statusCoversOpenText(Object reportedVersions) {
     if (!(reportedVersions instanceof Map<?, ?> given)) return false;
-    var versions = new LinkedHashMap<String, Integer>();
-    for (var entry : given.entrySet())
-      if (entry.getValue() instanceof Number n)
-        versions.put(String.valueOf(entry.getKey()), n.intValue());
-      else return false;
-    return versions.equals(fileVersions());
+    var open = fileVersions();
+    if (given.size() != open.size()) return false;
+    for (var entry : open.entrySet())
+      if (!(given.get(entry.getKey()) instanceof Long version)
+          || version.longValue() != entry.getValue()) return false;
+    return true;
   }
 
   @Override
@@ -1280,7 +1279,7 @@ public final class LiveLanguageServer implements LanguageServer {
   private String repairText(Publication publication) {
     if (publication.open() != null) return editorRepairText(publication.open().text());
     // A late publication of a closed overlay does not say what is in the saved file.
-    return publication.version() == null ? readRepairText(site, publication.file()) : null;
+    return publication.diskBacked() ? readRepairText(site, publication.file()) : null;
   }
 
   /// Reads a bounded UTF-8 snapshot, preserving the BOM and line endings the editor can address.

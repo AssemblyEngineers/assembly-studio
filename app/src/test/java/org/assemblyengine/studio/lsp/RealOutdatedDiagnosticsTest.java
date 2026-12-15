@@ -2,6 +2,7 @@ package org.assemblyengine.studio.lsp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -21,24 +22,39 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Predicate;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.WorkspaceView;
+import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
-/// An edit sequence against an installed Engine: a valid file, an Undo that leaves it without its
-/// closing brace, Redo, seven Backspaces and a save. The engine sends a file's non-empty list after
-/// every compile but its empty list once, after the compile that cleared it, and it cancels only a
-/// compile that a newer change supersedes. So the empty list of the finished compile of the Redo is
-/// its last word on the file, even when Studio has moved past that version before it arrives.
-/// Skipped where that build is absent.
+/// The Engine sends a file's nonempty list after every compile and its empty list once, when the
+/// file becomes clean. Hold those publications while Studio edits, closes or reopens the tab.
 class RealOutdatedDiagnosticsTest {
   private static final Path AE = TestEngine.runtime().resolve("ae");
   private static final Path FILE = Path.of("platform.ae");
+  private static final Path SITE_FILE = Path.of("site.ae");
+  private static final String SITE =
+      """
+      site site7 {
+        language = 1
+        dimension = "minecraft:overworld"
+        bounds = { min = [0, -64, 0] max = [255, 319, 255] }
+      }
+      """;
   private static final String SAVED =
       """
       cells platform {
@@ -46,6 +62,7 @@ class RealOutdatedDiagnosticsTest {
         block = "minecraft:stone_bricks"
       }
       """;
+  private static final String UNCLOSED = withoutClosingBrace(SAVED);
   @TempDir Path temp;
 
   enum TabState {
@@ -57,46 +74,20 @@ class RealOutdatedDiagnosticsTest {
   @ParameterizedTest(name = "{0}")
   @EnumSource(TabState.class)
   void theOnlyEmptyListReleasesAHeldError(TabState tab) throws Exception {
-    assumeTrue(Files.isExecutable(AE), "runtime candidate not present at " + AE);
-    var site = Files.createDirectories(temp.resolve("site")).toRealPath();
-    Files.writeString(
-        site.resolve("ae.lock"), "{\n  \"components\": {},\n  \"libraries\": {}\n}\n");
-    Files.writeString(
-        site.resolve("site.ae"),
-        """
-        site site7 {
-          language = 1
-          dimension = "minecraft:overworld"
-          bounds = { min = [0, -64, 0] max = [255, 319, 255] }
-        }
-        """);
-    Files.writeString(site.resolve(FILE), SAVED);
+    var site = createSite(SAVED);
     var gate = new ArrayList<HeldOutput>(1);
-    try (var server =
-        new LiveLanguageServer(
-            List.of(AE.toString(), "serve"),
-            site,
-            null,
-            null,
-            Clock.systemUTC(),
-            builder -> {
-              var held = new HeldOutput(builder.start());
-              gate.add(held);
-              return held;
-            },
-            null)) {
+    try (var server = connect(site, gate)) {
       EngineWaits.awaitReady(server);
       var output = gate.getFirst();
-      var opened = output.passed(statusOf(1));
+      var opened = output.passed(statusOf(FILE, 1));
       server.openDocument(FILE, SAVED);
       awaitStatus(server, opened);
       assertEquals(List.of(), server.diagnostics());
 
       // Put the missing brace at the end of the last line so the correction still covers the
       // finding when reopening compares the broken text with the saved file.
-      String undone = SAVED.substring(0, SAVED.lastIndexOf('}')).stripTrailing();
-      var broken = output.passed(statusOf(2));
-      server.changeDocument(FILE, undone);
+      var broken = output.passed(statusOf(FILE, 2));
+      server.changeDocument(FILE, UNCLOSED);
       awaitStatus(server, broken);
       assertTrue(
           server.diagnostics().stream().anyMatch(d -> d.message().contains("to close")),
@@ -106,8 +97,7 @@ class RealOutdatedDiagnosticsTest {
       // while seven Backspaces turn stone_bricks back into stone, and the file is saved.
       output.hold();
       server.changeDocument(FILE, SAVED);
-      Predicate<Map<String, Object>> clear = frame -> emptyDiagnosticsFor(frame, 3);
-      output.awaitHeld(clear);
+      var clear = awaitClear(output, FILE, 3);
       String text = SAVED;
       for (int i = 0; i < "_bricks".length(); i++) {
         int at = text.indexOf("\"\n");
@@ -121,9 +111,9 @@ class RealOutdatedDiagnosticsTest {
       var checked =
           output.passed(
               switch (tab) {
-                case OPEN -> statusOf(savedVersion);
+                case OPEN -> statusOf(FILE, savedVersion);
                 case CLOSED -> closedStatus();
-                case REOPENED -> statusOf(savedVersion + 1);
+                case REOPENED -> statusOf(FILE, savedVersion + 1);
               });
       if (tab != TabState.OPEN) {
         server.closeDocument(FILE);
@@ -143,13 +133,190 @@ class RealOutdatedDiagnosticsTest {
     }
   }
 
-  private static boolean emptyDiagnosticsFor(Map<String, Object> frame, int version) {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void theOnlyOverlayClearOfASavedFileFindingMakesPlanAvailableAfterClose(boolean delayedDiskList)
+      throws Exception {
+    var site = createSite();
+    var brokenText = withoutClosingBrace(SITE);
+    Files.writeString(site.resolve(SITE_FILE), brokenText);
+    var gate = new ArrayList<HeldOutput>(1);
+    try (var server = connect(site, gate)) {
+      EngineWaits.await(
+          server,
+          () ->
+              server.completedDesignCheck().isPresent()
+                  && server.diagnostics().stream()
+                      .anyMatch(d -> d.file().equals(SITE_FILE.toString())),
+          "the check reporting the saved file finding");
+      var output = gate.getFirst();
+      // The workspace opens the file automatically. Keep its first overlay finding behind the
+      // gate so the only finding Studio has seen is the one from disk.
+      output.hold();
+      if (delayedDiskList) holdFreshDiskFinding(server, output);
+      var openWorkspace =
+          new FutureTask<>(() -> {
+            StudioTheme.install(Theme.DARK);
+            var model = DemoSiteFixture.localWithFakeLanguage(site, server, List.of(SITE_FILE));
+            return new WorkspaceView(model, path -> {}, theme -> {});
+          });
+      SwingUtilities.invokeAndWait(openWorkspace);
+      var view = openWorkspace.get();
+      try {
+        WorkspaceTestSupport.awaitLoaded(view);
+        int opened = server.fileVersions().get(SITE_FILE.toString());
+        output.awaitHeld("the original overlay's status", statusOf(SITE_FILE, opened));
+        SwingUtilities.invokeAndWait(() -> {
+          assertEquals(
+              "Fix design errors before creating a plan.", view.unavailableReason("plan.again"));
+          var editor = WorkspaceTestSupport.component(view, RSyntaxTextArea.class);
+          assertEquals(brokenText, editor.getText(), "the workspace opened the saved design");
+          editor.append("\n}\n");
+        });
+        assertEquals(
+            SITE, server.buffer(SITE_FILE).orElseThrow(), "the editor sent the correction");
+        int corrected = server.fileVersions().get(SITE_FILE.toString());
+        var clear = awaitClear(output, SITE_FILE, corrected);
+        SwingUtilities.invokeAndWait(() -> view.run("file.save"));
+        WorkspaceTestSupport.awaitLoaded(view);
+        assertEquals(SITE, Files.readString(site.resolve(SITE_FILE)));
+        SwingUtilities.invokeAndWait(() -> view.run("file.close-tab"));
+        assertTrue(server.fileVersions().isEmpty(), "the workspace closed its only tab");
+
+        assertPlanAfterClear(server, output, view, clear, corrected, delayedDiskList);
+      } finally {
+        SwingUtilities.invokeAndWait(view::dispose);
+      }
+    }
+  }
+
+  private static void holdFreshDiskFinding(LiveLanguageServer server, HeldOutput output)
+      throws Exception {
+    server.watchedFileChanged(SITE_FILE, LanguageServer.FileEvent.CHANGED);
+    output.awaitHeld("the repeated saved-file check", closedStatus());
+    output.requireHeldBefore(
+        frame -> diagnosticsFor(frame, SITE_FILE, null) && !diagnosticEntries(frame).isEmpty(),
+        closedStatus(),
+        "a second saved-file finding");
+  }
+
+  private static void assertPlanAfterClear(
+      LiveLanguageServer server,
+      HeldOutput output,
+      WorkspaceView view,
+      Predicate<Map<String, Object>> clear,
+      int corrected,
+      boolean delayedDiskList)
+      throws Exception {
+    output.releaseThrough(clear);
+    if (delayedDiskList) {
+      var overlayStatus = statusOf(SITE_FILE, corrected);
+      var checkedOverlay = output.passed(overlayStatus);
+      output.releaseThrough(overlayStatus);
+      awaitStatus(server, checkedOverlay);
+      assertFalse(
+          server.diagnostics().isEmpty(), "the overlay status did not check the saved file");
+    } else {
+      EngineWaits.await(server, () -> server.diagnostics().isEmpty(), "the only overlay clear");
+      SwingUtilities.invokeAndWait(() -> assertNull(view.unavailableReason("plan.again")));
+    }
+    output.awaitHeld("the final saved-file status", cleanClosedStatus());
+    var checked = output.passed(cleanClosedStatus());
+    output.release();
+    awaitStatus(server, checked);
+    assertEquals(List.of(), server.diagnostics());
+    SwingUtilities.invokeAndWait(() -> assertNull(view.unavailableReason("plan.again")));
+  }
+
+  @Test
+  void aDiskClearWaitsForTheCheckOfTheReopenedFile() throws Exception {
+    var site = createSite(SAVED);
+    var gate = new ArrayList<HeldOutput>(1);
+    try (var server = connect(site, gate)) {
+      EngineWaits.awaitReady(server);
+      var output = gate.getFirst();
+      var broken = output.passed(statusOf(FILE, 1));
+      server.openDocument(FILE, UNCLOSED);
+      awaitStatus(server, broken);
+      assertFalse(server.diagnostics().isEmpty());
+
+      output.hold();
+      server.closeDocument(FILE);
+      awaitClear(output, FILE, null);
+      server.openDocument(FILE, SAVED);
+      assertTrue(server.holdingBackErrors());
+      var reopenedStatus = statusOf(FILE, server.fileVersions().get(FILE.toString()));
+      output.awaitHeld("the reopened overlay's status", reopenedStatus);
+
+      var closed = output.passed(closedStatus());
+      output.releaseThrough(closedStatus());
+      awaitStatus(server, closed);
+      assertTrue(server.holdingBackErrors(), "the disk check did not see the reopened text");
+
+      var reopened = output.passed(reopenedStatus);
+      output.release();
+      awaitStatus(server, reopened);
+      assertEquals(List.of(), server.diagnostics());
+      assertFalse(server.holdingBackErrors(), "the check of the reopened file found no error");
+    }
+  }
+
+  private static String withoutClosingBrace(String source) {
+    return source.substring(0, source.lastIndexOf('}')).stripTrailing();
+  }
+
+  private static Predicate<Map<String, Object>> awaitClear(
+      HeldOutput output, Path file, Integer version) throws Exception {
+    var label = version == null ? "the saved file" : "overlay " + version;
+    var status = version == null ? closedStatus() : statusOf(file, version);
+    output.awaitHeld("status for " + file + " at " + label, status);
+    Predicate<Map<String, Object>> clear =
+        frame -> diagnosticsFor(frame, file, version) && diagnosticEntries(frame).isEmpty();
+    output.requireHeldBefore(clear, status, "a clear for " + file + " at " + label);
+    return clear;
+  }
+
+  private Path createSite(String initialText) throws IOException {
+    var site = createSite();
+    Files.writeString(site.resolve(FILE), initialText);
+    return site;
+  }
+
+  private Path createSite() throws IOException {
+    assumeTrue(Files.isExecutable(AE), "runtime candidate not present at " + AE);
+    var site = Files.createDirectories(temp.resolve("site")).toRealPath();
+    Files.writeString(
+        site.resolve("ae.lock"), "{\n  \"components\": {},\n  \"libraries\": {}\n}\n");
+    Files.writeString(site.resolve(SITE_FILE), SITE);
+    return site;
+  }
+
+  private static LiveLanguageServer connect(Path site, List<HeldOutput> gate) {
+    return new LiveLanguageServer(
+        List.of(AE.toString(), "serve"),
+        site,
+        null,
+        null,
+        Clock.systemUTC(),
+        builder -> {
+          var output = new HeldOutput(builder.start());
+          gate.add(output);
+          return output;
+        },
+        null);
+  }
+
+  private static boolean diagnosticsFor(Map<String, Object> frame, Path file, Integer version) {
     if (!"textDocument/publishDiagnostics".equals(frame.get("method"))) return false;
     var params = Json.object(frame.get("params"));
-    return String.valueOf(params.get("uri")).endsWith("/platform.ae")
-        && params.get("version") instanceof Number n
-        && n.intValue() == version
-        && Json.array(params.get("diagnostics")).isEmpty();
+    return String.valueOf(params.get("uri")).endsWith("/" + file)
+        && (version == null
+            ? params.get("version") == null
+            : params.get("version") instanceof Number n && n.intValue() == version);
+  }
+
+  private static List<?> diagnosticEntries(Map<String, Object> frame) {
+    return Json.array(Json.object(frame.get("params")).get("diagnostics"));
   }
 
   private static Predicate<Map<String, Object>> closedStatus() {
@@ -158,10 +325,19 @@ class RealOutdatedDiagnosticsTest {
             && Json.object(Json.object(frame.get("params")).get("versions")).isEmpty();
   }
 
-  private static Predicate<Map<String, Object>> statusOf(int version) {
+  private static Predicate<Map<String, Object>> cleanClosedStatus() {
+    return closedStatus()
+        .and(frame ->
+            Json.array(Json.object(frame.get("params")).get("checks")).stream()
+                .map(Json::object)
+                .anyMatch(check ->
+                    "source".equals(check.get("name")) && "passed".equals(check.get("state"))));
+  }
+
+  private static Predicate<Map<String, Object>> statusOf(Path file, int version) {
     return frame ->
         "ae/status".equals(frame.get("method"))
-            && Json.object(Json.object(frame.get("params")).get("versions")).get("platform.ae")
+            && Json.object(Json.object(frame.get("params")).get("versions")).get(file.toString())
                 instanceof Number n
             && n.intValue() == version;
   }
@@ -169,24 +345,24 @@ class RealOutdatedDiagnosticsTest {
   /// Waits until Studio has read the status the engine passed on.
   private static void awaitStatus(
       LiveLanguageServer server, CompletableFuture<Map<String, Object>> status) throws Exception {
-    var compile = status.get(60, TimeUnit.SECONDS);
-    long number = ((Number) Json.object(compile.get("params")).get("compile")).longValue();
-    await(server, () -> server.status().filter(s -> s.compile() >= number).isPresent());
-  }
-
-  private static void await(LanguageServer server, BooleanSupplier condition) throws Exception {
-    var met = new CompletableFuture<Void>();
-    Runnable observe =
-        () -> {
-          if (condition.getAsBoolean()) met.complete(null);
-        };
-    var unsubscribe = server.onChange(observe);
+    Map<String, Object> compile;
     try {
-      observe.run();
-      met.get(60, TimeUnit.SECONDS);
-    } finally {
-      unsubscribe.run();
+      compile = status.get(60, TimeUnit.SECONDS);
+    } catch (TimeoutException timeout) {
+      throw new AssertionError(
+          "No matching Engine status was released. Last status: "
+              + server.status()
+              + ". Open versions: "
+              + server.fileVersions()
+              + ". Findings: "
+              + server.diagnostics(),
+          timeout);
     }
+    long number = ((Number) Json.object(compile.get("params")).get("compile")).longValue();
+    EngineWaits.await(
+        server,
+        () -> server.status().filter(s -> s.compile() >= number).isPresent(),
+        "Studio to process " + Json.encode(compile));
   }
 
   /// The engine's process, with its output passed on frame by frame, or held back while the test
@@ -249,13 +425,45 @@ class RealOutdatedDiagnosticsTest {
       holding = true;
     }
 
-    void awaitHeld(Predicate<Map<String, Object>> match) throws Exception {
+    void awaitHeld(String expected, Predicate<Map<String, Object>> match) throws Exception {
       CompletableFuture<Map<String, Object>> seen = new CompletableFuture<>();
+      var watch = new Watch(match, true, seen);
       synchronized (this) {
         for (byte[] frame : held) if (match.test(message(frame))) return;
-        watches.add(new Watch(match, true, seen));
+        watches.add(watch);
       }
-      seen.get(60, TimeUnit.SECONDS);
+      try {
+        seen.get(60, TimeUnit.SECONDS);
+      } catch (TimeoutException timeout) {
+        throw new AssertionError(
+            "Timed out waiting for " + expected + ". " + heldReceipt(), timeout);
+      } finally {
+        synchronized (this) {
+          watches.remove(watch);
+        }
+      }
+    }
+
+    synchronized void requireHeldBefore(
+        Predicate<Map<String, Object>> match,
+        Predicate<Map<String, Object>> boundary,
+        String expected) {
+      for (var frame : held) {
+        var received = message(frame);
+        if (boundary.test(received)) break;
+        if (match.test(received)) return;
+      }
+      throw new AssertionError("Expected " + expected + " before its status. " + heldReceipt());
+    }
+
+    private synchronized String heldReceipt() {
+      var receipts =
+          held.stream()
+              .map(HeldOutput::message)
+              .filter(frame -> frame.containsKey("method"))
+              .map(Json::encode)
+              .toList();
+      return "Engine running: " + delegate.isAlive() + ". Held notifications: " + receipts;
     }
 
     /// Completes with the first matching frame passed on to Studio from now.
@@ -266,7 +474,7 @@ class RealOutdatedDiagnosticsTest {
       return seen;
     }
 
-    /// Passes the clear through while the status and every later frame still wait.
+    /// Passes frames up to the requested boundary while every later frame waits.
     synchronized void releaseThrough(Predicate<Map<String, Object>> match) throws IOException {
       while (!held.isEmpty()) {
         var frame = held.removeFirst();
@@ -278,7 +486,7 @@ class RealOutdatedDiagnosticsTest {
           return;
         }
       }
-      throw new IllegalStateException("Expected a held engine frame");
+      throw new IllegalStateException("Expected a held engine frame. " + heldReceipt());
     }
 
     /// Passes on the held frames in the order the engine wrote them, then stops holding.
