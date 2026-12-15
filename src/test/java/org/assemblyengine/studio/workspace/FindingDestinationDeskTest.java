@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.CellEditorWorkspaceTest.onEdt;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -76,9 +78,28 @@ class FindingDestinationDeskTest {
   @AfterEach
   void closeDemo() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      if (view != null) view.dispose();
-      if (previousFocus != null) KeyboardFocusManager.setCurrentKeyboardFocusManager(previousFocus);
+      // WorkspaceView removes its focus listener from the current manager during disposal.
+      if (previousFocus != null) {
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previousFocus);
+        previousFocus = null;
+      }
+      var closing = view;
+      view = null;
+      if (closing == null) return;
+      closing.onStateChanged(() -> {});
+      closing.dispose();
     });
+  }
+
+  @Test
+  void closingTheDeskReleasesItsFocusListeners() throws Exception {
+    var keyboard = onEdt(KeyboardFocusManager::getCurrentKeyboardFocusManager);
+    var before = onEdt(() -> keyboard.getPropertyChangeListeners("permanentFocusOwner"));
+    openDemo();
+    closeDemo();
+    assertArrayEquals(
+        before, onEdt(() -> keyboard.getPropertyChangeListeners("permanentFocusOwner")));
+    assertSame(keyboard, onEdt(KeyboardFocusManager::getCurrentKeyboardFocusManager));
   }
 
   @Test

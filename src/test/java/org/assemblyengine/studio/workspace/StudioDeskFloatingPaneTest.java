@@ -58,10 +58,7 @@ class StudioDeskFloatingPaneTest {
 
   @AfterEach
   void closeWorkspace() throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      if (view != null) view.dispose();
-      if (frame != null) frame.dispose();
-    });
+    SwingUtilities.invokeAndWait(() -> StudioDeskTest.closeWorkspace(view, frame));
   }
 
   @ParameterizedTest

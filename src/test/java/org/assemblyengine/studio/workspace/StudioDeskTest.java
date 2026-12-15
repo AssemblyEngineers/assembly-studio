@@ -32,6 +32,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -369,7 +370,7 @@ class StudioDeskTest {
   void workspaceDialogsOpenFromRegisteredCommands(@org.junit.jupiter.api.io.TempDir Path settings)
       throws Exception {
     var preferences = new StudioPreferences(settings.resolve("preferences.properties"));
-    var frame =
+    var window =
         showWorkspaceWindow(
             "Workspace dialogs",
             Theme.LIGHT,
@@ -381,41 +382,105 @@ class StudioDeskTest {
                     StudioTheme::switchTo,
                     () -> {},
                     preferences));
-    var owner = (WorkspaceView) frame.getContentPane();
     try {
-      await("workspace loaded", () -> !owner.loading());
-      verifyNamedLayoutDialogs(frame, settings);
-      verifyOperationResultsDialog(frame, settings);
+      await("workspace loaded", () -> !window.view().loading());
+      verifyNamedLayoutDialogs(window, settings);
+      verifyOperationResultsDialog(window, settings);
     } finally {
-      SwingUtilities.invokeAndWait(() -> closeWorkspace(owner));
+      SwingUtilities.invokeAndWait(window::dispose);
     }
   }
 
-  private static JFrame showWorkspaceWindow(
-      String title, Theme theme, Dimension size, Supplier<WorkspaceView> createView)
-      throws Exception {
-    var open =
-        new FutureTask<>(() -> {
-          StudioTheme.install(theme);
-          var previous = WorkspaceView.hostFactory;
-          StudioDesk.install();
-          try {
-            var owner = createView.get();
-            var frame = new JFrame(title);
-            frame.setContentPane(owner);
-            frame.setSize(size);
-            frame.setVisible(true);
-            return frame;
-          } finally {
-            WorkspaceView.hostFactory = previous;
-          }
-        });
-    SwingUtilities.invokeAndWait(open);
-    return open.get();
+  private record WorkspaceWindow(JFrame frame, WorkspaceView view) {
+    void dispose() {
+      closeWorkspace(view, frame);
+    }
   }
 
-  private static void verifyNamedLayoutDialogs(JFrame frame, Path settings) throws Exception {
-    var owner = (WorkspaceView) frame.getContentPane();
+  private static WorkspaceWindow showWorkspaceWindow(
+      String title, Theme theme, Dimension size, Supplier<WorkspaceView> createView)
+      throws Exception {
+    return CellEditorWorkspaceTest.onEdt(() -> {
+      StudioTheme.install(theme);
+      var previous = WorkspaceView.hostFactory;
+      StudioDesk.install();
+      WorkspaceView view;
+      try {
+        view = createView.get();
+      } finally {
+        WorkspaceView.hostFactory = previous;
+      }
+      JFrame frame = null;
+      try {
+        frame = new JFrame(title);
+        frame.setContentPane(view);
+        frame.setSize(size);
+        frame.setVisible(true);
+        return new WorkspaceWindow(frame, view);
+      } catch (RuntimeException | Error opening) {
+        // Showing a window can fail after its peer has been created, before the caller owns it.
+        try {
+          closeWorkspace(view, frame);
+        } catch (RuntimeException | Error closing) {
+          if (closing != opening) opening.addSuppressed(closing);
+        }
+        throw opening;
+      }
+    });
+  }
+
+  @Test
+  @org.junit.jupiter.api.condition.EnabledIfSystemProperty(
+      named = "java.awt.headless",
+      matches = "false")
+  void failedWorkspaceShowDisposesItsNativeWindow() throws Exception {
+    var shown = new AtomicReference<Window>();
+    var failure = new IllegalStateException("Workspace show failed");
+    try {
+      var reported =
+          assertThrows(
+              ExecutionException.class,
+              () -> {
+                var opened =
+                    showWorkspaceWindow(
+                        "Workspace show test",
+                        Theme.DARK,
+                        new Dimension(960, 640),
+                        () -> workspaceThatFailsOnShow(shown, failure));
+                SwingUtilities.invokeAndWait(opened::dispose);
+              });
+      assertSame(failure, reported.getCause());
+      SwingUtilities.invokeAndWait(() -> {
+        var frame = assertInstanceOf(JFrame.class, shown.get());
+        assertFalse(frame.isDisplayable(), "Failed setup left its window peer allocated");
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        // Release the workspace and peer even when this regression fails.
+        if (shown.get() instanceof JFrame frame && frame.isDisplayable())
+          closeWorkspace((WorkspaceView) frame.getContentPane(), frame);
+      });
+    }
+  }
+
+  private static WorkspaceView workspaceThatFailsOnShow(
+      AtomicReference<Window> shown, RuntimeException failure) {
+    var view = new WorkspaceView(DemoSite.open(DEMO_SITE));
+    view.addHierarchyListener(event -> {
+      if (!view.isShowing()) return;
+      var window = SwingUtilities.getWindowAncestor(view);
+      if (shown.compareAndSet(null, window)) {
+        assertTrue(window.isDisplayable());
+        throw failure;
+      }
+    });
+    return view;
+  }
+
+  private static void verifyNamedLayoutDialogs(WorkspaceWindow window, Path settings)
+      throws Exception {
+    var frame = window.frame();
+    var owner = window.view();
     SwingUtilities.invokeLater(() -> owner.run("studio.save-arrangement"));
     var save = sheet(frame, "Save named layout");
     SwingUtilities.invokeAndWait(() -> {
@@ -453,8 +518,9 @@ class StudioDeskTest {
     });
   }
 
-  private static void verifyOperationResultsDialog(JFrame frame, Path site) throws Exception {
-    var owner = (WorkspaceView) frame.getContentPane();
+  private static void verifyOperationResultsDialog(WorkspaceWindow window, Path site)
+      throws Exception {
+    var owner = window.view();
     SwingUtilities.invokeAndWait(() -> {
       var op =
           new OperationFollowThrough.Operation(
@@ -470,7 +536,7 @@ class StudioDeskTest {
                   "Checked the receipt."));
     });
     SwingUtilities.invokeLater(() -> owner.run("studio.results"));
-    var results = sheet(frame, "World operation results");
+    var results = sheet(window.frame(), "World operation results");
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(
           "r-000000000001", find(results, JComboBox.class, null).getSelectedItem().toString());
@@ -527,7 +593,7 @@ class StudioDeskTest {
         assertFalse(desk.isFloating("view3d"));
         assertTrue(SwingUtilities.isDescendingFrom(owner.view3dPane(), desk));
       } finally {
-        closeWorkspace(owner);
+        closeWorkspace(owner, frame);
       }
     });
   }
@@ -572,7 +638,8 @@ class StudioDeskTest {
       SwingUtilities.invokeAndWait(() -> openCompactRunDrawer(view));
       SwingUtilities.invokeAndWait(() -> verifyCompactWorkspace(view, theme));
     } finally {
-      SwingUtilities.invokeAndWait(() -> closeWorkspace(view));
+      SwingUtilities.invokeAndWait(
+          () -> closeWorkspace(view, SwingUtilities.getWindowAncestor(view)));
     }
   }
 
@@ -588,11 +655,10 @@ class StudioDeskTest {
     assertTrue(view.isShowing());
   }
 
-  private static void closeWorkspace(WorkspaceView view) {
-    Window window = SwingUtilities.getWindowAncestor(view);
+  static void closeWorkspace(WorkspaceView view, Window window) {
     try {
-      // As in Studio, stop the workspace's renderer while its native peer is still valid.
-      view.dispose();
+      // Detach the workspace from its producers before releasing the frame and its owned windows.
+      if (view != null) view.dispose();
     } finally {
       if (window != null) window.dispose();
     }
@@ -827,25 +893,27 @@ class StudioDeskTest {
       named = "java.awt.headless",
       matches = "false")
   void idleAgent() throws Exception {
-    var frame =
+    var window =
         showWorkspaceWindow(
             "Assembly Studio layout check",
             Theme.DARK,
             new Dimension(1440, 900),
             () -> new WorkspaceView(DemoSite.open(DEMO_SITE)));
-    var owner = (WorkspaceView) frame.getContentPane();
-    var original = CellEditorWorkspaceTest.onEdt(() -> RepaintManager.currentManager(owner));
+    var owner = window.view();
     var count = new AtomicInteger();
+    var original = new AtomicReference<RepaintManager>();
     try {
-      SwingUtilities.invokeAndWait(() ->
-          RepaintManager.setCurrentManager(
-              new RepaintManager() {
-                @Override
-                public void addInvalidComponent(JComponent child) {
-                  if (child instanceof MarkdownPane && child.isShowing()) count.incrementAndGet();
-                  super.addInvalidComponent(child);
-                }
-              }));
+      SwingUtilities.invokeAndWait(() -> {
+        original.set(RepaintManager.currentManager(owner));
+        RepaintManager.setCurrentManager(
+            new RepaintManager() {
+              @Override
+              public void addInvalidComponent(JComponent child) {
+                if (child instanceof MarkdownPane && child.isShowing()) count.incrementAndGet();
+                super.addInvalidComponent(child);
+              }
+            });
+      });
       discussFirstNote(owner);
       Thread.sleep(2500);
       count.set(0);
@@ -858,9 +926,9 @@ class StudioDeskTest {
     } finally {
       SwingUtilities.invokeAndWait(() -> {
         try {
-          closeWorkspace(owner);
+          window.dispose();
         } finally {
-          RepaintManager.setCurrentManager(original);
+          if (original.get() != null) RepaintManager.setCurrentManager(original.get());
         }
       });
     }
@@ -896,13 +964,13 @@ class StudioDeskTest {
     String element = "platform_east_leg_nw";
     var model = DemoSite.openLocal(site);
     var session = (LanguageServerSession) model.lsp();
-    var frame =
+    var window =
         showWorkspaceWindow(
             "Assembly Studio block edit",
             Theme.DARK,
             new Dimension(1440, 900),
             () -> new WorkspaceView(model));
-    var owner = (WorkspaceView) frame.getContentPane();
+    var owner = window.view();
     try {
       await("site loaded", () -> !owner.loading());
       session.connect(
@@ -922,12 +990,12 @@ class StudioDeskTest {
                   && owner.unavailableReason("studio.choose-block") == null);
       captureInspector(owner, "before");
       verifyUncommittedBlock(owner, element);
-      verifyBlockPickerUndo(frame, original, element);
+      verifyBlockPickerUndo(window, original, element);
       verifyBoundsEditUndo(owner, original);
       verifyAdoptionUndo(owner, original);
       captureInspector(owner, "restored");
     } finally {
-      SwingUtilities.invokeAndWait(() -> closeWorkspace(owner));
+      SwingUtilities.invokeAndWait(window::dispose);
     }
   }
 
@@ -955,9 +1023,9 @@ class StudioDeskTest {
     });
   }
 
-  private static void verifyBlockPickerUndo(JFrame frame, String original, String element)
-      throws Exception {
-    var owner = (WorkspaceView) frame.getContentPane();
+  private static void verifyBlockPickerUndo(
+      WorkspaceWindow workspace, String original, String element) throws Exception {
+    var owner = workspace.view();
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(original, owner.editorPanel().currentText());
       find(owner, JButton.class, "studio.choose-block").doClick(0);
@@ -965,7 +1033,7 @@ class StudioDeskTest {
     await(
         "picker",
         () -> {
-          for (var window : frame.getOwnedWindows()) {
+          for (var window : workspace.frame().getOwnedWindows()) {
             if (!window.isShowing()) continue;
             QuickPicker<?> picker = find(window, QuickPicker.class, null);
             if (picker == null) continue;
