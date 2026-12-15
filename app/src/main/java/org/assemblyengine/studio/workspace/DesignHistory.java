@@ -46,7 +46,9 @@ final class DesignHistory {
     void ask(String name, Discard discard, CheckDiscard check, Consumer<String> decision);
   }
 
-  static final class Step {
+  private sealed interface Link permits Step, Inverse {}
+
+  static final class Step implements Link {
     final String name;
     final List<Path> files;
     final Replay replay;
@@ -56,6 +58,9 @@ final class DesignHistory {
     boolean retainedInverse;
     Map<Path, String> expectedSaved = Map.of();
     Map<Path, Typing> bundledTyping = Map.of();
+    // A visible draft stays in its editor across replay. Its link identifies the exact native
+    // cursor from which the next shared move may carry that draft without rewinding it.
+    private Map<Path, Link> visibleDraftLinks = new HashMap<>();
     private String stoppedReplay;
     private CheckpointRetry retry;
     private String undone;
@@ -90,7 +95,7 @@ final class DesignHistory {
     }
   }
 
-  record Inverse(Step step) {}
+  record Inverse(Step step) implements Link {}
 
   /// The same admission accompanies the commit result even if its original tabs have closed.
   record KeepAdmission(Map<Path, AcceptanceMark> marks) {
@@ -163,6 +168,7 @@ final class DesignHistory {
     // The counts here are actual cursor moves. An older Redo entry may follow these groups.
     final LinkedHashMap<Path, Tail> rewound = new LinkedHashMap<>();
     final Set<Path> restoredBeforeRefusal = new LinkedHashSet<>();
+    final Set<Path> visibleDrafts = new LinkedHashSet<>();
     PendingReplay pending;
 
     ActiveReplay(Step step, boolean redo) {
@@ -238,6 +244,21 @@ final class DesignHistory {
 
   boolean hasReplayDraft(Path file) {
     return activeReplay.drafts.containsKey(file);
+  }
+
+  /// Admits an already visible draft for checkpoint replay. The saved revision is still checked by
+  /// the checkpoint, while the editor keeps ownership of its text and native typing.
+  boolean retainVisibleReplayDraft(AeEditor editor, boolean redo) {
+    var file = editor.file();
+    if (activeReplay == null || hasReplayDraft(file)) return false;
+    if (activeReplay.pending == null && visibleDraftLink(activeReplay.step, editor, redo) == null)
+      return false;
+    activeReplay.visibleDrafts.add(file);
+    return true;
+  }
+
+  boolean retainsVisibleReplayDraft(Path file) {
+    return activeReplay != null && activeReplay.visibleDrafts.contains(file);
   }
 
   /// On successful deletion, the original editor is needed for bundled text or native Redo.
@@ -339,6 +360,7 @@ final class DesignHistory {
   }
 
   void tabClosed(Path file, String saved) {
+    for (var step : order) step.visibleDraftLinks.remove(file);
     if (order.stream().anyMatch(step -> step.expectedSaved.containsKey(file)))
       closedSaved.put(file, saved);
   }
@@ -373,7 +395,7 @@ final class DesignHistory {
     for (int i = 0; i < redo; i++) editor.completeLinkedEdit(false);
   }
 
-  private void append(AeEditor editor, Object mark) {
+  private void append(AeEditor editor, Link mark) {
     boolean inverse = mark instanceof Inverse;
     var step = inverse ? ((Inverse) mark).step() : (Step) mark;
     var name = inverse ? "Undo " + step.name : step.name;
@@ -519,6 +541,7 @@ final class DesignHistory {
       if (!step.bundledTyping.containsKey(file)) return null;
       return "Open " + file + " to " + (redo ? "redo " : "undo ") + step.name + " with its typing.";
     }
+    if (visibleDraftLink(step, editor, redo) != null) return null;
     if (redo ? editor.linkedEdit(true) == step : editor.typingAboveHistoryStep(step) >= 0)
       return null;
     return action(step, redo)
@@ -527,6 +550,12 @@ final class DesignHistory {
         + " as it was "
         + (redo ? "before" : "after")
         + " the edit. Your later changes are kept.";
+  }
+
+  private static Link visibleDraftLink(Step step, AeEditor editor, boolean redo) {
+    var link = step.visibleDraftLinks.get(editor.file());
+    if (link != null && editor.linkedEdit(redo != (link instanceof Inverse)) == link) return link;
+    return null;
   }
 
   private static boolean laterSavedText(String expected, String actual) {
@@ -542,7 +571,7 @@ final class DesignHistory {
     var tails = new LinkedHashMap<Path, Tail>();
     for (Path file : step.files) {
       var editor = open.apply(file);
-      if (editor == null) continue;
+      if (editor == null || visibleDraftLink(step, editor, false) != null) continue;
       int count = editor.typingAboveHistoryStep(step);
       if (count > 0) tails.put(file, new Tail(editor, count, editor.area().getText()));
     }
@@ -716,6 +745,7 @@ final class DesignHistory {
   }
 
   private void restoreReplayDraft(Path file) {
+    if (retainsVisibleReplayDraft(file)) return;
     var editor = open.apply(file);
     var draft = activeReplay.drafts.get(file);
     if (editor != null) restoreDraft(editor, draft == null ? null : draft.after());
@@ -758,24 +788,38 @@ final class DesignHistory {
     captureSaved(step, activeReplay.revisions);
     (redo ? undone : applied).remove(step);
     (redo ? applied : undone).add(step);
+    var visibleDraftLinks = new HashMap<Path, Link>();
     for (var file : step.files) {
       var editor = open.apply(file);
       var parked = parkedDrafts.get(file);
       if (editor == null && parked != null && parked.step() == step) editor = parked.editor();
-      if (editor != null) advanceHistoryMark(editor, step, redo);
+      if (editor == null) continue;
+      var link = advanceHistoryMark(editor, step, redo);
+      if (retainsVisibleReplayDraft(file)) visibleDraftLinks.put(file, link);
     }
+    step.visibleDraftLinks = visibleDraftLinks;
   }
 
-  private void advanceHistoryMark(AeEditor editor, Step step, boolean redo) {
-    if (editor.linkedEdit(redo) == step) {
-      editor.completeLinkedEdit(redo);
-    } else if (editor.linkedEdit(!redo) instanceof Inverse inverse && inverse.step() == step) {
-      editor.completeLinkedEdit(!redo);
-    } else {
-      // A selective undo may be surrounded by later native edits. Its inverse records the
-      // replay without moving past or discarding those edits.
-      if (!redo) step.retainedInverse = true;
-      append(editor, redo ? step : new Inverse(step));
+  private Link advanceHistoryMark(AeEditor editor, Step step, boolean redo) {
+    var link = adjacentReplayLink(editor, step, redo);
+    if (link != null) {
+      editor.completeLinkedEdit(redo != (link instanceof Inverse));
+      return link;
     }
+    // A selective undo may be surrounded by later native edits. Its inverse records the
+    // replay without moving past or discarding those edits.
+    if (!redo) step.retainedInverse = true;
+    link = redo ? step : new Inverse(step);
+    append(editor, link);
+    return link;
+  }
+
+  private static Link adjacentReplayLink(AeEditor editor, Step step, boolean redo) {
+    var visible = visibleDraftLink(step, editor, redo);
+    if (visible != null) return visible;
+    if (editor.linkedEdit(redo) == step) return step;
+    if (editor.linkedEdit(!redo) instanceof Inverse inverse && inverse.step() == step)
+      return inverse;
+    return null;
   }
 }

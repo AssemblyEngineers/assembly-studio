@@ -2302,7 +2302,7 @@ final class EditorPanel extends ToolWindow {
       var path = Path.of(change.path());
       var tab = openTab(path);
       if (tab == null) continue;
-      if (dirty(tab) && (retry == null || designHistory.hasReplayDraft(path))) {
+      if (dirty(tab) && !designHistory.retainVisibleReplayDraft(tab.editor, redo)) {
         done.accept(
             "Studio can't "
                 + (redo ? "redo" : "undo")
@@ -2315,10 +2315,15 @@ final class EditorPanel extends ToolWindow {
       }
       targets.put(change.path(), OpenDocument.capture(tab));
     }
-    // The journal approves saved bytes only. A retry advances the baseline under visible drafts.
+    // A replay may advance the saved baseline under a draft that stays in its editor.
     var approved =
         TabRevisions.capture(
-            retry == null ? orderedTabs : orderedTabs.stream().filter(tab -> !dirty(tab)).toList());
+            orderedTabs.stream()
+                .filter(tab ->
+                    retry == null
+                        ? !designHistory.retainsVisibleReplayDraft(tab.editor.file())
+                        : !dirty(tab))
+                .toList());
     busy = true;
     formatEditing(false);
     fileQueue.submit(deliver -> {

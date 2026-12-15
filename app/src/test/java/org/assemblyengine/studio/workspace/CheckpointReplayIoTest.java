@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -155,6 +156,71 @@ class CheckpointReplayIoTest {
   }
 
   @Test
+  void undoBothInterruptedOnTheSecondWriteCanRedoWithMoreRecentTyping() throws Exception {
+    failOneCheckedPut(SECOND);
+
+    assertEquals(Optional.of(FAILURE), undoBoth().get(5, TimeUnit.SECONDS));
+    assertEquals(FIRST_BEFORE, Files.readString(site.resolve(FIRST)));
+    assertEquals(SECOND_KEPT, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_BEFORE, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_KEPT, SECOND_DRAFT);
+    assertPendingJournal();
+    assertEquals(kept, store.current().orElseThrow().id());
+
+    var second = SECOND_DRAFT + "# Continued shed\t \n";
+    typeAfterFailure(SECOND, SECOND_KEPT, SECOND_DRAFT, second);
+    assertEquals(Optional.empty(), onEdt(view::undoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertEquals(FIRST_BEFORE, Files.readString(site.resolve(FIRST)));
+    assertEquals(SECOND_BEFORE, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_BEFORE, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_BEFORE, second);
+    assertReplayFinished(before);
+
+    var outside = FIRST_BEFORE + "# Saved outside Studio\n";
+    Files.writeString(site.resolve(FIRST), outside);
+    var refusal = onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS).orElseThrow();
+    assertTrue(refusal.contains("changed since this decision. No files changed."), refusal);
+    assertEquals(outside, Files.readString(site.resolve(FIRST)));
+    assertEquals(SECOND_BEFORE, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_BEFORE, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_BEFORE, second);
+    assertReplayFinished(before);
+
+    Files.writeString(site.resolve(FIRST), FIRST_BEFORE);
+    assertEquals(Optional.empty(), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertEquals(FIRST_KEPT, Files.readString(site.resolve(FIRST)));
+    assertEquals(SECOND_KEPT, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_KEPT, second);
+    assertReplayFinished(kept);
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void undoAfterRedoContinuationPreservesDraftOwnership(boolean partial) throws Exception {
+    undoKeepWithTwoDrafts();
+    failOneCheckedPut(partial ? SECOND : FIRST);
+
+    assertEquals(Optional.of(FAILURE), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertPendingJournal();
+    assertEquals(
+        "No design edit to undo.", onEdt(() -> view.unavailableReason("edit.undo-workspace-edit")));
+    assertEquals(Optional.empty(), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertEquals(FIRST_KEPT, Files.readString(site.resolve(FIRST)));
+    assertEquals(SECOND_KEPT, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_KEPT, SECOND_DRAFT);
+    assertReplayFinished(kept);
+
+    assertEquals(Optional.empty(), onEdt(view::undoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertEquals(FIRST_BEFORE, Files.readString(site.resolve(FIRST)));
+    assertEquals(SECOND_BEFORE, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_BEFORE, partial ? FIRST_DRAFT : FIRST_BEFORE);
+    assertTab(SECOND, SECOND_BEFORE, partial ? SECOND_DRAFT : SECOND_BEFORE);
+    assertReplayFinished(before);
+  }
+
+  @Test
   void redoInterruptedBeforeWritingCanRetryWithBothDrafts() throws Exception {
     undoKeepWithTwoDrafts();
     failOneCheckedPut(FIRST);
@@ -179,8 +245,10 @@ class CheckpointReplayIoTest {
     assertReplayFinished(kept);
   }
 
-  @Test
-  void undoBothInterruptedBeforeWritingCanRetryWithBothVisibleDrafts() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void undoBothInterruptedBeforeWritingCanRetryWithBothVisibleDrafts(boolean fromReview)
+      throws Exception {
     failOneCheckedPut(FIRST);
 
     assertEquals(Optional.of(FAILURE), undoBoth().get(5, TimeUnit.SECONDS));
@@ -198,6 +266,22 @@ class CheckpointReplayIoTest {
     assertTab(FIRST, FIRST_BEFORE, FIRST_DRAFT);
     assertTab(SECOND, SECOND_BEFORE, SECOND_DRAFT);
     assertReplayFinished(before);
+
+    if (fromReview) {
+      awaitState(
+          () -> view.unavailableReason("proposal.accept") == null, "Keep changes from Review");
+      SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
+      awaitState(() -> !view.proposals().isOpen() && !view.proposals().busy(), "the kept proposal");
+    } else {
+      assertEquals(Optional.empty(), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    }
+    assertArrayEquals(
+        FIRST_KEPT.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(site.resolve(FIRST)));
+    assertArrayEquals(
+        SECOND_KEPT.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_KEPT, SECOND_DRAFT);
+    assertReplayFinished(kept);
   }
 
   @Test
