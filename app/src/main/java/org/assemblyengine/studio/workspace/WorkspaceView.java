@@ -1282,7 +1282,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         .text();
   }
 
-  /// The remembered tabs whose files are still in the site, so a deleted file is not opened.
   private Optional<Annotations.Target> annotationTarget() {
     var element = selection.current();
     if (element == null) return Optional.empty();
@@ -1295,18 +1294,24 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                     .findFirst()
                     .map(LanguageServer.Element::path));
     var selected = inspector.currentMembers();
+    if (selected == null) selected = inspector.formMembers();
+    // A retained reply can still identify the selected declaration while source is incomplete.
+    // A matching name alone cannot carry an address over to a different design file.
+    if (selected == null || !selected.members().element().name().equals(element))
+      return Optional.of(new Annotations.Target(element, file, Optional.empty()));
+    var retainedFile = selected.target().path();
+    if (file.isPresent() && !file.get().equals(retainedFile))
+      return Optional.of(new Annotations.Target(element, file, Optional.empty()));
     var part = inspector.currentAddress();
+    var members = selected.members();
     var address =
-        part != null && selected != null && selected.members().element().name().equals(element)
-            ? Optional.of(
-                new Annotation.MemberAddress(part, MemberNames.address(selected.members(), part)))
-            : Optional.<Annotation.MemberAddress>empty();
-    return Optional.of(new Annotations.Target(element, file, address));
+        Optional.ofNullable(part)
+            .map(id -> new Annotation.MemberAddress(id, MemberNames.address(members, id)));
+    return Optional.of(new Annotations.Target(element, Optional.of(retainedFile), address));
   }
 
-  private Optional<ElementShapes.Shape> annotationShape() {
-    var part = inspector.currentAddress();
-    return part != null && shapes.current().filter(part::equals).isPresent()
+  private Optional<ElementShapes.Shape> annotationShape(ElementShapes.ShapeId part) {
+    return shapes.current().filter(part::equals).isPresent()
         ? shapes.currentShape()
         : Optional.empty();
   }

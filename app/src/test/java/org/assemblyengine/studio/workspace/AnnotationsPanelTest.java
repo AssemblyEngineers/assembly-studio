@@ -24,6 +24,7 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.EarthworksSite;
@@ -37,6 +38,7 @@ import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.junit.jupiter.api.AfterEach;
@@ -620,8 +622,7 @@ class AnnotationsPanelTest {
     Path site = openEarthworks(theme);
     String design = Files.readString(site.resolve("grade.ae"));
     var position = new Annotation.Position(6, -60, 7);
-    var annotation =
-        edt(() -> panel.addAt(position, "Check grade level.")).get(10, TimeUnit.SECONDS);
+    var annotation = addGradeAnnotation(position);
     assertEquals(Optional.of("grade"), annotation.element());
     assertEquals(Optional.of("grade.ae"), annotation.file());
     assertEquals(Optional.of(position), annotation.at());
@@ -697,6 +698,24 @@ class AnnotationsPanelTest {
         });
     WorkspaceTestSupport.awaitLoaded(reopened);
     assertEquals(Annotation.Status.DONE, edt(() -> panel.notes().getFirst().status()));
+  }
+
+  private Annotation addGradeAnnotation(Annotation.Position at) throws Exception {
+    var dialog = edt(() -> panel.addForm(null, new JTextArea("Check grade level.")));
+    SwingUtilities.invokeAndWait(() -> {
+      var form = find(dialog, FormLayout.Form.class);
+      var x = (JTextField) form.fieldAt(0, 0);
+      var y = (JTextField) form.fieldAt(1, 0);
+      var z = (JTextField) form.fieldAt(2, 0);
+      assertEquals(List.of("7", "-56", "7"), List.of(x.getText(), y.getText(), z.getText()));
+      assertEquals("grade › Area 1", dialog.introText().getText());
+      x.setText(Integer.toString(at.x()));
+      y.setText(Integer.toString(at.y()));
+      z.setText(Integer.toString(at.z()));
+      dialog.primaryButton().doClick(0);
+    });
+    awaitAnnotation(() -> edtUnchecked(dialog::dismissed));
+    return edt(() -> panel.notes().getFirst());
   }
 
   private void undoWithKeys(Component target, String label) throws Exception {

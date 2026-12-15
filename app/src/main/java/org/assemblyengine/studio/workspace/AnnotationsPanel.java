@@ -51,6 +51,7 @@ import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.shapes.ElementShapes;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -119,7 +120,8 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   // Whether the design still declares an element. A note on one it no longer declares says so and
   // is never moved to another element by its name; the builder links it again.
   private java.util.function.Predicate<String> elementKnown = name -> true;
-  private Supplier<Optional<ElementShapes.Shape>> addressedShape = Optional::empty;
+  private Function<ShapeId, Optional<ElementShapes.Shape>> addressedShape =
+      part -> Optional.empty();
   private BiConsumer<String, DesignHistory.Replay> history = (name, replay) -> {};
   private List<Annotation> notes = List.of();
   private final Map<String, Annotation> observedLost = new LinkedHashMap<>();
@@ -415,8 +417,8 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     selection = supplier;
   }
 
-  void addressedShape(Supplier<Optional<ElementShapes.Shape>> supplier) {
-    addressedShape = supplier;
+  void addressedShape(Function<ShapeId, Optional<ElementShapes.Shape>> lookup) {
+    addressedShape = lookup;
   }
 
   void onHistory(BiConsumer<String, DesignHistory.Replay> listener) {
@@ -627,29 +629,65 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   }
 
   private void prompt(Annotation.Position picked) {
+    addForm(picked, new JTextArea(4, 24)).showModal(this, "Add annotation");
+  }
+
+  DialogScaffold addForm(Annotation.Position picked, JTextArea note) {
+    // Keep the address and the starting coordinates together for the lifetime of the draft.
     var place = selection.get();
-    var defaultAt =
-        place.isPresent()
-            ? addressedShape.get().flatMap(AnnotationsPanel::shapePosition)
-            : Optional.<Annotation.Position>empty();
+    if (picked != null)
+      return annotationForm(coordinateFields(picked), note, place, null, place.isEmpty())
+          .initialFocus(note);
+    var part = place.flatMap(Annotations.Target::part).map(Annotation.MemberAddress::part);
+    var shape = part.flatMap(addressedShape);
+    if (shape.filter(ElementShapes.Shape::horizontalPath).isPresent())
+      return pathForm(place.orElseThrow(), part.orElseThrow(), shape.orElseThrow(), note);
+
+    var defaultAt = shape.flatMap(AnnotationsPanel::shapePosition);
+    var fields = coordinateFields(defaultAt.orElseGet(this::cameraPosition));
+    return annotationForm(fields, note, place, null, defaultAt.isEmpty());
+  }
+
+  private DialogScaffold pathForm(
+      Annotations.Target place, ShapeId part, ElementShapes.Shape shape, JTextArea note) {
+    var points = ((MemberValue.PositionsValue) shape.value()).points();
+    var point =
+        points.isEmpty() ? null : points.get(pathPointIndex(shape.id(), part, points.size()));
+    var height = scene.footprintHeight(shape);
+    var y = new JTextField(height.isPresent() ? Long.toString(height.getAsLong()) : "");
+    var fields =
+        List.of(
+            new JTextField(point == null ? "" : Long.toString(point.x())),
+            y,
+            new JTextField(point == null ? "" : Long.toString(point.z())));
+    var form = annotationForm(fields, note, Optional.of(place), null, point == null);
+    if (height.isEmpty()) {
+      var instruction = point == null ? "Enter coordinates for the note." : "Enter Y for the note.";
+      form.intro(place.label() + ". Saved ground height is unavailable. " + instruction);
+      if (point != null) form.initialFocus(y);
+    }
+    return form;
+  }
+
+  private static int pathPointIndex(ShapeId path, ShapeId part, int size) {
+    // A point row addresses the sequence's point. A level or a whole path uses the first point.
+    return path.row() == -1
+            && path.member().equals(part.member())
+            && part.field() == null
+            && part.row() >= 0
+            && part.row() < size
+        ? part.row()
+        : 0;
+  }
+
+  private Annotation.Position cameraPosition() {
     var camera = scene.camera();
-    var at =
-        picked != null
-            ? picked
-            : defaultAt.orElseGet(() ->
-                new Annotation.Position(
-                    (int) Math.floor(camera.x()),
-                    (int) Math.floor(camera.y()),
-                    (int) Math.floor(camera.z())));
-    var fields = coordinateFields(at);
-    var note = new JTextArea(4, 24);
-    annotationForm(
-            fields, note, place, null, place.isEmpty() || picked == null && defaultAt.isEmpty())
-        .initialFocus(picked == null ? fields.getFirst() : note)
-        .showModal(this, "Add annotation");
+    return new Annotation.Position(
+        (int) Math.floor(camera.x()), (int) Math.floor(camera.y()), (int) Math.floor(camera.z()));
   }
 
   static Optional<Annotation.Position> shapePosition(ElementShapes.Shape shape) {
+    if (shape.horizontalPath()) return Optional.empty();
     try {
       if (shape.value() instanceof MemberValue.BoxValue box) {
         var min = box.span().min();
