@@ -212,14 +212,14 @@ class StartFromServerTest {
     assertFalse(h.enabled("startRunAssets"));
     assertTrue(h.text("startAssetsPreview").contains("full path to the mods folder"));
     h.set("startAssetsMods", "");
-    var archive = h.preferences.directory().resolve("asset-archives/games/1.20.1.zip");
+    var reviewed = h.text("startAssetsPreview");
     assertTrue(
-        h.text("startAssetsPreview")
-            .contains("assets build --game 1.20.1 --client " + jar + " --out " + archive));
+        reviewed.contains("assets build --game 1.20.1 --client " + jar + " --out "), reviewed);
     assertEquals(1, h.calls().size(), "the build has not run");
     h.click("startRunAssets");
     h.await("the archive", () -> h.journey.archive != null);
-    assertEquals(archive, h.journey.archive);
+    var archive = h.journey.archive;
+    assertTrue(reviewed.contains(" --out " + archive), reviewed);
     h.click("startNext");
     return archive;
   }
@@ -334,7 +334,7 @@ class StartFromServerTest {
     assertFalse(Files.exists(h.preferences.siteStatesDirectory()), "no state was saved");
     assertEquals(
         Optional.empty(), AssetArchiveStore.forSite(h.preferences, h.site(), "harbor").read());
-    assertEquals(confirmedFiles(step), files(temp));
+    assertEquals(confirmedFiles(step, h.journey.archive), files(temp));
     assertEquals(servers, Files.readString(h.servers));
     if (step < 2) {
       assertTrue(servers.contains("elsewhere") && !servers.contains("harbor"));
@@ -344,18 +344,22 @@ class StartFromServerTest {
     }
   }
 
-  private static List<String> confirmedFiles(int step) {
+  private List<String> confirmedFiles(int step, Path archive) {
     var expected =
         new ArrayList<>(
             List.of("config", "config/preferences.properties", "config/servers.json", "sites"));
     if (step >= 2) expected.addAll(List.of("sites/harbor", "sites/harbor/site.ae"));
     if (step >= 5) {
+      var output = temp.relativize(archive);
+      var games = Path.of("config/asset-archives/games");
+      assertEquals(games, output.getParent().getParent());
       expected.addAll(
           List.of(
               "client.jar",
               "config/asset-archives",
-              "config/asset-archives/games",
-              "config/asset-archives/games/1.20.1.zip"));
+              games.toString(),
+              output.getParent().toString(),
+              output.toString()));
     }
     return expected.stream().sorted().toList();
   }
@@ -987,27 +991,6 @@ class StartFromServerTest {
     h.click("startRunAssets");
     h.await("unreadable build result", () -> !h.shown("startAssetsProblem").isEmpty());
     assertTrue(h.text("startAssetsProblem").contains("could not read the game version"));
-    assertNull(h.journey.archive);
-    assertEquals("Continue without textures", h.wizardNextLabel());
-    assertTrue(h.enabled("startNext"));
-  }
-
-  @Test
-  void rebuildingAnExistingArchiveDoesNotKeepAnInvalidReplacement() throws Exception {
-    var h = start();
-    var output = h.journey.games.built("1.20.1");
-    Files.createDirectories(output.getParent());
-    FakeAe.archive(output, "1.20.1");
-    h.journey.games.remember("1.20.1", output);
-    h.goTo(4);
-    awaitRememberedArchive(h, output);
-    assertEquals(output, h.journey.archive);
-    Files.writeString(temp.resolve("bin/archive-1.20.1.zip"), "not a zip");
-    var jar = Files.writeString(temp.resolve("client.jar"), "jar");
-    h.click("startAssetsBuild");
-    h.set("startAssetsClient", jar.toString());
-    h.click("startRunAssets");
-    h.await("unreadable replacement", () -> !h.shown("startAssetsProblem").isEmpty());
     assertNull(h.journey.archive);
     assertEquals("Continue without textures", h.wizardNextLabel());
     assertTrue(h.enabled("startNext"));

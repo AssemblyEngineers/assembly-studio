@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
@@ -19,6 +20,7 @@ import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.cli.AssetsBuild;
 import org.assemblyengine.studio.cli.EngineOutcome;
 import org.assemblyengine.studio.cli.Invocation;
+import org.assemblyengine.studio.cli.StreamingRunner;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.CommandBlock;
@@ -26,10 +28,17 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.GameAssets.BuildOutput;
 
 /// Lets the person choose whether to use textures in the 3D view before the fetch review.
 final class AssetsStep implements WizardStep {
   private static final String WITHOUT_TEXTURES = "Continue without textures";
+
+  private enum Choice {
+    UNDECIDED,
+    SELECTED,
+    SKIPPED
+  }
 
   private enum BuildState {
     IDLE,
@@ -42,6 +51,8 @@ final class AssetsStep implements WizardStep {
   private record ArchiveCheck(Path path, String game) {}
 
   private record ArchiveRecall(String game) {}
+
+  private record ReviewedBuild(Invocation invocation, BuildOutput output) {}
 
   private final Journey journey;
   private final JPanel panel;
@@ -59,12 +70,14 @@ final class AssetsStep implements WizardStep {
   private final CommandBlock command = new CommandBlock("startAssets");
   private final JButton run = Buttons.secondary("Run ae assets build");
   private String game;
+  private Choice choice = Choice.UNDECIDED;
   private Path archiveFolder;
   private ArchiveCheck check;
   private ArchiveRecall recall;
   private Function<String, Optional<Path>> readRememberedArchive;
   private BuildState buildState = BuildState.IDLE;
-  private Invocation shown;
+  private BuildOutput draftOutput;
+  private ReviewedBuild shown;
 
   AssetsStep(Journey journey) {
     this.journey = journey;
@@ -220,20 +233,22 @@ final class AssetsStep implements WizardStep {
 
   @Override
   public void enter() {
-    // Returning to the same game keeps the last checked choice. Reads from the previous visit
-    // can already have posted their results, so retire them before the card accepts results again.
+    // Results posted by the previous visit cannot settle the choice on this visit.
+    var retired = recall;
     check = null;
     recall = null;
     clearProblem();
     if (!journey.info.game().equals(game)) selectGame(journey.info.game());
+    else if (retired != null && choice == Choice.UNDECIDED) recallArchive(game);
     refreshCommand();
     showChoice();
   }
 
   private void selectGame(String version) {
     game = version;
-    journey.archive = null;
+    setChoice(Choice.UNDECIDED, null);
     archiveFolder = null;
+    draftOutput = null;
     form.setVisible(false);
     var jar = localLauncherJar();
     client.setText(jar != null && Files.isRegularFile(jar) ? jar.toString() : "");
@@ -254,9 +269,9 @@ final class AssetsStep implements WizardStep {
   }
 
   private void recalled(ArchiveRecall requested, Optional<Path> found) {
-    if (recall != requested) return;
+    // Keep the request marked for replacement when its result arrives while the card is hidden.
+    if (recall != requested || !panel.isVisible()) return;
     recall = null;
-    if (!panel.isVisible()) return;
     found.ifPresent(this::selectArchive);
     showChoice();
   }
@@ -275,9 +290,9 @@ final class AssetsStep implements WizardStep {
       return "Building the asset archive for game " + game + "…";
     if (check != null) return "Checking " + check.path().getFileName() + "…";
     if (recall != null) return "Looking for a saved asset archive for game version " + game + "…";
-    return journey.archive == null
-        ? "No asset archive is selected for game version " + game + "."
-        : "Selected for game version " + game + ": " + journey.archive;
+    return choice == Choice.SELECTED
+        ? "Selected for game version " + game + ": " + journey.archive
+        : "No asset archive is selected for game version " + game + ".";
   }
 
   private void showChoice() {
@@ -287,7 +302,7 @@ final class AssetsStep implements WizardStep {
     buildNew.setEnabled(idle);
     run.setEnabled(idle && form.isVisible() && shown != null);
     cancelCheck.setVisible(check != null);
-    without.setVisible(buildState == BuildState.BUILDING || (idle && journey.archive != null));
+    without.setVisible(buildState == BuildState.BUILDING || (idle && choice == Choice.SELECTED));
     journey.changed.run();
   }
 
@@ -306,11 +321,11 @@ final class AssetsStep implements WizardStep {
         .ifPresent(path -> {
           archiveFolder = path.getParent();
           form.setVisible(false);
-          validateArchive(path);
+          validateArchive(path, null);
         });
   }
 
-  private void validateArchive(Path path) {
+  private void validateArchive(Path path, BuildOutput output) {
     if (journey.closed() || !panel.isVisible()) return;
     var requested = new ArchiveCheck(path, game);
     boolean moveFocus = chooseExisting.isFocusOwner();
@@ -319,11 +334,19 @@ final class AssetsStep implements WizardStep {
     showChoice();
     if (moveFocus) cancelCheck.requestFocusInWindow();
     journey.work(
-        "studio-check-picked-assets",
+        "studio-check-assets",
         () -> {
-          var archiveGame = GameAssets.archiveGame(path);
+          var archiveGame = readArchiveGame(path, output);
+          if (output != null && archiveGame.filter(requested.game()::equals).isEmpty())
+            output.discard();
           journey.postIfOpen(() -> checked(requested, archiveGame));
         });
+  }
+
+  private static Optional<String> readArchiveGame(Path path, BuildOutput output) {
+    if (output != null && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))
+      return Optional.empty();
+    return GameAssets.archiveGame(path);
   }
 
   private void checked(ArchiveCheck requested, Optional<String> archiveGame) {
@@ -332,7 +355,7 @@ final class AssetsStep implements WizardStep {
     if (archiveGame.filter(requested.game()::equals).isPresent()) {
       selectArchive(requested.path());
     } else {
-      if (requested.path().equals(journey.archive)) journey.archive = null;
+      if (requested.path().equals(journey.archive)) setChoice(Choice.UNDECIDED, null);
       problem.setText(
           archiveGame
               .map(version ->
@@ -345,19 +368,27 @@ final class AssetsStep implements WizardStep {
   }
 
   private void selectArchive(Path path) {
-    journey.archive = path;
+    setChoice(Choice.SELECTED, path);
     archiveFolder = path.getParent();
     form.setVisible(false);
+  }
+
+  /// The path handed to Fetch is present only for a checked choice.
+  private void setChoice(Choice next, Path archive) {
+    choice = next;
+    journey.archive = archive;
   }
 
   private void endCheck() {
     boolean restoreFocus = cancelCheck.isFocusOwner();
     check = null;
+    refreshCommand();
     showChoice();
     if (restoreFocus) chooseExisting.requestFocusInWindow();
   }
 
   private void refreshCommand() {
+    if (buildState != BuildState.IDLE) return;
     shown = null;
     if (!form.isVisible()) return;
     var jar = pathIn(client);
@@ -379,60 +410,79 @@ final class AssetsStep implements WizardStep {
 
   private void showBuildCommand(Path jar, Path folder) {
     try {
-      shown =
+      if (draftOutput == null) draftOutput = journey.games.newBuildOutput();
+      var invocation =
           AssetsBuild.invocation(
-              journey.engine, journey.siteFolder, game, jar, journey.games.built(game), folder);
+              journey.engine, journey.siteFolder, game, jar, draftOutput.path(), folder);
+      shown = new ReviewedBuild(invocation, draftOutput);
     } catch (IllegalArgumentException invalid) {
       command.show("Studio could not prepare an asset build command for this site.", "");
       return;
     }
-    var exact = CommandConfirmation.commands(List.of(shown));
-    command.show(exact + "\n\nRuns in " + shown.directory(), exact);
+    var exact = CommandConfirmation.commands(List.of(shown.invocation()));
+    command.show(exact + "\n\nRuns in " + shown.invocation().directory(), exact);
   }
 
   private void runBuild() {
-    var invocation = shown;
-    if (invocation == null || !form.isVisible() || !ready()) return;
+    var reviewed = shown;
+    if (reviewed == null || !form.isVisible() || !ready()) return;
     clearProblem();
-    var out = journey.games.built(game);
-    try {
-      Files.createDirectories(out.getParent());
-    } catch (IOException unwritable) {
-      problem.setText("Studio cannot make the folder " + out.getParent() + " for the archive.");
-      return;
-    }
-    // The command can replace this file even if its result is later rejected.
-    if (out.toAbsolutePath().normalize().equals(journey.archive)) journey.archive = null;
+    // Even a failed command may have written its output. A retry needs a new review and path.
+    draftOutput = null;
+    shown = null;
     var build = new AssetsBuild();
     buildState = BuildState.BUILDING;
     showChoice();
     journey.run(
         "Asset archive",
-        invocation,
+        reviewed.invocation(),
         build::cancel,
-        listener -> build.run(invocation, listener),
-        completion -> buildFinished(completion.acceptedOutcome(), out),
+        listener -> buildArchive(reviewed, build, listener),
+        completion -> buildFinished(completion, reviewed.output()),
         null);
   }
 
-  private void buildFinished(EngineOutcome<AssetsBuild.Built> outcome, Path out) {
+  private static EngineOutcome<AssetsBuild.Built> buildArchive(
+      ReviewedBuild reviewed, AssetsBuild build, StreamingRunner.Listener listener) {
+    var output = reviewed.output();
+    try {
+      output.reserve();
+    } catch (IOException | SecurityException unwritable) {
+      return new EngineOutcome.NotRun<>(
+          "Studio could not make the folder for the archive.", unwritable.toString());
+    }
+    var outcome = build.run(reviewed.invocation(), listener);
+    // A NotRun outcome can include an unconfirmed stop, so leave its unpublished output alone.
+    if (!(outcome instanceof EngineOutcome.Done<?> || outcome instanceof EngineOutcome.NotRun<?>))
+      output.discard();
+    return outcome;
+  }
+
+  private void buildFinished(
+      Journey.CommandResult<AssetsBuild.Built> completion, BuildOutput output) {
     var finished = buildState;
     buildState = BuildState.IDLE;
+    var outcome = completion.acceptedOutcome();
+    if (finished != BuildState.SKIP_WHEN_FINISHED && outcome instanceof EngineOutcome.Done<?>) {
+      validateArchive(output.path(), output);
+      return;
+    }
+    if (completion.outcome() instanceof EngineOutcome.Done<?>)
+      journey.work("studio-discard-assets", output::discard);
     if (finished == BuildState.SKIP_WHEN_FINISHED) {
       finishChoice();
-    } else if (outcome instanceof EngineOutcome.Done<AssetsBuild.Built>) {
-      validateArchive(out);
     } else {
       problem.setText(StartProblems.describe(outcome));
       StartProblems.showDetails(
           problemDetails, "startAssetsDetails", StartProblems.details(outcome));
+      refreshCommand();
       showChoice();
     }
   }
 
   private void continueWithoutTextures() {
     if (journey.closed() || check != null || buildState == BuildState.SKIP_WHEN_FINISHED) return;
-    journey.archive = null;
+    setChoice(Choice.SKIPPED, null);
     if (buildState == BuildState.BUILDING) {
       // The fetch review can open once Journey has delivered the build's final result.
       buildState = BuildState.SKIP_WHEN_FINISHED;
@@ -462,13 +512,13 @@ final class AssetsStep implements WizardStep {
   public String nextLabel() {
     if (buildState != BuildState.IDLE) return "Building archive…";
     if (check != null) return "Checking archive…";
-    return journey.archive == null ? WITHOUT_TEXTURES : "Use asset archive";
+    return choice == Choice.SELECTED ? "Use asset archive" : WITHOUT_TEXTURES;
   }
 
   @Override
   public void next() {
     if (!ready()) return;
-    if (journey.archive == null) continueWithoutTextures();
+    if (choice != Choice.SELECTED) continueWithoutTextures();
     else finishChoice();
   }
 

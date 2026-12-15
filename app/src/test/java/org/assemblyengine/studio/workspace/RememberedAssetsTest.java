@@ -71,17 +71,21 @@ class RememberedAssetsTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void goingBackDiscardsTheReadEvenIfTheTexturesCardIsShownAgain(boolean returnBeforeReadFinishes)
-      throws Exception {
+  void goingBackRestartsAnUndecidedRecallWhenTheTexturesCardReturns(
+      boolean returnBeforeReadFinishes) throws Exception {
+    var replacement = FakeAe.archive(temp.resolve("new-default.zip"), GAME);
     try (var recall = slowRecall()) {
       h.goTo(4);
       recall.awaitStart();
       h.click("startBack");
       assertEquals(3, h.step());
-      if (returnBeforeReadFinishes) h.click("startNext");
-      recall.finish();
-      if (!returnBeforeReadFinishes) h.click("startNext");
-      assertEquals(WITHOUT_TEXTURES, h.wizardNextLabel());
+      h.journey.games.remember(GAME, replacement);
+      if (!returnBeforeReadFinishes) recall.finish();
+      h.click("startNext");
+      h.await("the replacement lookup", () -> replacement.equals(h.journey.archive));
+      if (returnBeforeReadFinishes) recall.finish();
+      assertEquals("Use asset archive", h.wizardNextLabel());
+      assertEquals(replacement, h.journey.archive);
     }
   }
 
@@ -171,12 +175,12 @@ class RememberedAssetsTest {
     }
 
     Optional<Path> read(String game) {
-      if (game.equals(GAME)) {
-        assertFalse(SwingUtilities.isEventDispatchThread(), "archive validation runs off the EDT");
-        started.complete(Thread.currentThread());
+      assertFalse(SwingUtilities.isEventDispatchThread(), "archive validation runs off the EDT");
+      var found = games.known(game);
+      if (game.equals(GAME) && started.complete(Thread.currentThread())) {
         release.join();
       }
-      return games.known(game);
+      return found;
     }
 
     void awaitStart() throws Exception {

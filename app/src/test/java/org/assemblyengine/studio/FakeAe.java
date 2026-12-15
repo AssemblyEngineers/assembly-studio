@@ -11,7 +11,8 @@ import java.util.List;
 /// It reaches no server and reads no `servers.json`, so a test never touches a real one. Each
 /// command, `info`, `snapshot`, `registry` and `assets`, prints the contents of its own `.out` file
 /// and exits with the status in its `.exit` file, which is 0 when there is none, after waiting for
-/// the seconds in its `.sleep` file when there is one.
+/// the seconds in its `.sleep` file when there is one. An `archive.zip` in the given mods folder
+/// supplies the build output for tests that need different contents for the same game.
 public final class FakeAe {
   /// A digest that a stored file of the canned events is named by.
   public static final String MANIFEST = "a".repeat(64);
@@ -44,13 +45,16 @@ public final class FakeAe {
           *) kind=other ;;
         esac
         if [ "$kind" = assets ]; then
-          game=""; out=""
+          game=""; mods=""; out=""
           while [ "$#" -gt 0 ]; do
             if [ "$1" = --game ]; then game="$2"; fi
+            if [ "$1" = --mods ]; then mods="$2"; fi
             if [ "$1" = --out ]; then out="$2"; fi
             shift
           done
-          if [ -n "$out" ]; then cp "$dir/archive-$game.zip" "$out" 2>/dev/null || touch "$out"; fi
+          archive="$dir/archive-$game.zip"
+          if [ -n "$mods" ] && [ -f "$mods/archive.zip" ]; then archive="$mods/archive.zip"; fi
+          if [ -n "$out" ]; then cp "$archive" "$out" 2>/dev/null || touch "$out"; fi
         fi
         sleep "$(cat "$dir/$kind.sleep" 2>/dev/null || echo 0)"
         cat "$dir/$kind.out" 2>/dev/null

@@ -389,12 +389,17 @@ final class FetchStep implements WizardStep {
   private void rememberArchive(Path site, SetupReport report) {
     try {
       var real = site.toRealPath();
-      if (journey.archive != null) {
-        AssetArchiveStore.forSite(journey.preferences, real, real.getFileName().toString())
-            .save(journey.archive);
-        journey.games.remember(journey.info.game(), journey.archive);
-        report.notes.add("The asset archive is remembered for this site.");
+      var store =
+          AssetArchiveStore.forSite(journey.preferences, real, real.getFileName().toString());
+      var archive = journey.archive;
+      // Reaching fetch without a checked path means the builder chose to continue without textures.
+      if (archive == null) {
+        store.clear();
+        return;
       }
+      store.save(archive);
+      journey.games.remember(journey.info.game(), archive);
+      report.notes.add("The asset archive is remembered for this site.");
     } catch (IOException | RuntimeException failure) {
       report.failed("Studio could not save the fetch settings for this site.", failure);
     }

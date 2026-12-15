@@ -3,18 +3,19 @@ package org.assemblyengine.studio.workspace;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.zip.ZipFile;
 import org.assemblyengine.studio.json.Json;
 
 /// The asset archive Studio knows for a game version, so a second site on the same version does not
 /// build or choose one again.
 ///
-/// An archive is built from the game's client jar, so it is the game's and not one site's. Studio
-/// remembers it by version in its own configuration folder, as [AssetArchiveStore] remembers a
-/// site's choice, and builds a new one into the same folder.
+/// The game default is a pointer to a completed archive. Builds can include a server's mods, so
+/// replacing this pointer must leave the old archive available to sites that chose it.
 ///
 /// @param directory the folder that holds the remembered paths and the archives Studio builds, or
 ///   null when the window has no configuration folder
@@ -110,13 +111,36 @@ record GameAssets(Path directory) {
     }
   }
 
-  /// Where a build for `game` writes its archive.
-  Path built(String game) {
+  /// Names a private destination for one reviewed build without making any files yet.
+  BuildOutput newBuildOutput() {
     if (directory == null) throw new IllegalStateException("this window has no folder to build in");
-    return directory.resolve(stem(game) + ".zip");
+    var folder = directory.toAbsolutePath().normalize().resolve("build-" + UUID.randomUUID());
+    return new BuildOutput(folder.resolve("assets.zip"));
   }
 
-  /// Remembers `archive` for `game`, replacing the earlier one whole.
+  record BuildOutput(Path path) {
+    /// A build may proceed only if it created this directory itself.
+    void reserve() throws IOException {
+      var folder = path.getParent();
+      Files.createDirectories(folder.getParent());
+      Files.createDirectory(folder);
+    }
+
+    /// Once the engine has finished, remove a rejected output from a directory this build reserved.
+    /// Only touch the expected file and its directory, which may contain unexpected files.
+    void discard() {
+      var folder = path.getParent();
+      try {
+        if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) return;
+        Files.deleteIfExists(path);
+        Files.deleteIfExists(folder);
+      } catch (IOException | SecurityException retained) {
+        // An unpublished output is safe to leave behind if it cannot be removed.
+      }
+    }
+  }
+
+  /// Replaces the remembered path whole. Sites may still reference the previous archive.
   void remember(String game, Path archive) throws IOException {
     if (directory == null) return;
     Files.createDirectories(directory);
