@@ -95,4 +95,5 @@ tasks.check {
 
 apply(from = "gradle/dependency-policy.gradle.kts")
 apply(from = "gradle/java-quality.gradle")
+apply(from = "gradle/install-distribution.gradle.kts")
 apply(from = "gradle/mac-launcher.gradle.kts")
