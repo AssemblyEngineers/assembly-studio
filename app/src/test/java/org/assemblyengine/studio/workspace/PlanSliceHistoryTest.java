@@ -5,10 +5,13 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
 import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Container;
+import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -19,10 +22,13 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import javax.swing.JButton;
 import javax.swing.JList;
 import javax.swing.JSlider;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.artifacts.PlanCells.Cell;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
@@ -37,6 +43,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class PlanSliceHistoryTest {
+  private static final String DETAILS = "scene.plan-cell-details";
+  private static final String COPY_POSITION = "view.copy-position";
   private static final int POST_SECTION = 99;
   private static final int CANOPY_LAYER = 88;
   private static final int POST_X = 10;
@@ -55,17 +63,34 @@ class PlanSliceHistoryTest {
 
     var view = open(site);
     try {
+      var copied = new ArrayList<String>();
       var design = onEdt(() -> frameDesign(view));
       selectPlan(view, older);
-      var side = onEdt(() -> framePlan(view, POST_SECTION));
+      var side =
+          onEdt(() -> {
+            var frame = framePlan(view, POST_SECTION);
+            assertSelectedCell(view, view.previewSlice().visible().getFirst().planCell());
+            view.clipboard(copied::add);
+            pointAtSelectedCell(view.previewSlice());
+            MenuBars.dispatch(view, COPY_POSITION);
+            assertEquals(List.of("[10, 66, 99]"), copied);
+            return frame;
+          });
       selectPlan(view, revised);
       var top =
           onEdt(() -> {
             assertEquals(POST_SECTION, slider(view).getValue());
             assertPlanFrame(view, ViewMode.ELEVATION, "post", side);
             assertEquals(70, lowestVisibleLayer(view));
-            assertNull(view.previewSlice().selectedPlanCell());
+            assertNoPlanCell(view);
+            assertFalse(view.view3dPane().readoutText().contains("Y 66"));
+            assertNotNull(view.unavailableReason(COPY_POSITION));
+            MenuBars.dispatch(view, COPY_POSITION);
+            assertEquals(List.of("[10, 66, 99]"), copied);
             assertTarget(view, revised, revision.version());
+            selectWithArrow(view.previewSlice());
+            assertEquals(70, view.previewSlice().selectedPlanCell().y());
+            assertSelectedCell(view, view.previewSlice().visible().getFirst().planCell());
             view.run("scene.mode-plan");
             return framePlan(view, CANOPY_LAYER);
           });
@@ -83,13 +108,72 @@ class PlanSliceHistoryTest {
         assertEquals(POST_SECTION, slider(view).getValue());
         assertTarget(view, older, original.version());
         assertEquals(design, workingSlices(view));
+        selectWithArrow(view.previewSlice());
+        pointAtSelectedCell(view.previewSlice());
+        assertNull(view.unavailableReason(COPY_POSITION));
         view.reveal("east_approach");
         assertNull(view.unavailableReason("go.select-element-in-preview"));
         view.run("go.select-element-in-preview");
         assertTrue(!view.previewData().isPlanShowing());
+        assertNoPlanCell(view);
+        assertNotNull(view.unavailableReason(COPY_POSITION));
         assertEquals(design, workingSlices(view));
         assertTrue(
             view.previewSlice().visible().stream().allMatch(mark -> mark.planCell() == null));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void selectionFollowsTheSavedPlanAcrossViewAndWorldSnapshotChanges() throws Exception {
+    var site = demoSite("site");
+    var plan = writePlan(site, 66);
+    var view = open(site);
+    try {
+      selectPlan(view, plan);
+      SwingUtilities.invokeAndWait(() -> {
+        var pane = view.view3dPane();
+        var slice = view.previewSlice();
+        view.run("scene.mode-elevation");
+        slider(view).setValue(POST_SECTION);
+        view.run("scene.mode-plan");
+        slider(view).setValue(66);
+        var cell = slice.visible().getFirst().planCell();
+        cellMouseEvent(slice, cell, MouseEvent.MOUSE_PRESSED, MouseEvent.BUTTON1);
+        cellMouseEvent(slice, cell, MouseEvent.MOUSE_RELEASED, MouseEvent.BUTTON1);
+        assertSelectedCell(view, cell);
+
+        view.run("scene.mode-elevation");
+        assertSelectedCell(view, cell);
+        pointAtSelectedCell(slice);
+        assertNull(view.unavailableReason(COPY_POSITION));
+
+        view.run("scene.mode-3d");
+        assertEquals(cell, slice.selectedPlanCell());
+        assertFalse(cellDetails(pane).isVisible());
+        assertNotNull(view.unavailableReason(DETAILS));
+        assertFalse(pane.readoutText().contains("Owner: post"));
+        assertNull(view.unavailableReason(COPY_POSITION), "A view switch keeps the last position");
+        view.run("scene.mode-plan");
+        assertSelectedCell(view, cell);
+
+        // Replacing the live snapshot's source leaves the saved plan's claims intact.
+        pane.pickNote(null);
+        pane.useSlices(new DemoSlices());
+        assertSelectedCell(view, cell);
+        assertNotNull(view.unavailableReason(COPY_POSITION));
+        view.run("view.zoom-in");
+        slice.panBy(12, 8);
+        assertSelectedCell(view, cell);
+
+        slider(view).setValue(67);
+        assertNoPlanCell(view);
+        selectWithArrow(slice);
+        assertEquals(67, slice.selectedPlanCell().y());
+        view.run("slice.toggle-write");
+        assertNoPlanCell(view);
       });
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
@@ -177,6 +261,50 @@ class PlanSliceHistoryTest {
     return named(view.view3dPane(), JSlider.class, "previewCutSlider");
   }
 
+  private static JButton cellDetails(Container parent) {
+    for (var child : parent.getComponents()) {
+      if (child instanceof JButton button
+          && DETAILS.equals(button.getClientProperty("studio.actionId"))) return button;
+      if (child instanceof Container nested) {
+        var found = cellDetails(nested);
+        if (found != null) return found;
+      }
+    }
+    return null;
+  }
+
+  private static void assertSelectedCell(WorkspaceView view, Cell expected) {
+    var pane = view.view3dPane();
+    assertNotNull(expected);
+    assertEquals(expected, view.previewSlice().selectedPlanCell());
+    assertTrue(cellDetails(pane).isVisible());
+    assertNull(view.unavailableReason(DETAILS));
+    assertTrue(pane.readoutText().contains(SchematicView.planCellDescription(expected)));
+  }
+
+  private static void assertNoPlanCell(WorkspaceView view) {
+    assertNull(view.previewSlice().selectedPlanCell());
+    assertFalse(cellDetails(view.view3dPane()).isVisible());
+    assertNotNull(view.unavailableReason(DETAILS));
+    assertFalse(view.view3dPane().readoutText().contains("Owner: post"));
+  }
+
+  private static void pointAtSelectedCell(SchematicView slice) {
+    var selected = slice.selectedPlanCell();
+    assertNotNull(selected);
+    cellMouseEvent(slice, selected, MouseEvent.MOUSE_MOVED, MouseEvent.NOBUTTON);
+  }
+
+  private static void cellMouseEvent(SchematicView slice, Cell cell, int eventId, int button) {
+    var pixel = slice.placementPixel(cell.x(), cell.y(), cell.z());
+    slice.dispatchEvent(
+        new MouseEvent(slice, eventId, 0, 0, (int) pixel[0], (int) pixel[1], 0, false, button));
+  }
+
+  private static void selectWithArrow(SchematicView slice) {
+    slice.getActionMap().get("RIGHT").actionPerformed(null);
+  }
+
   private record WorkingSlices(SiteState.Slice top, SiteState.Slice side) {}
 
   private static WorkingSlices workingSlices(WorkspaceView view) {
@@ -211,7 +339,7 @@ class PlanSliceHistoryTest {
     view.run("view.zoom-in");
     var slice = view.previewSlice();
     slice.panBy(21, -15);
-    slice.getActionMap().get("RIGHT").actionPerformed(null);
+    selectWithArrow(slice);
     assertNotNull(slice.selectedPlanCell());
     return Frame.capture(slice);
   }

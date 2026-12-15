@@ -52,7 +52,7 @@ class PlanPreviewScreenshotTest {
       for (var scenario : scenarios) {
         for (var size :
             List.of(new Dimension(720, 480), new Dimension(480, 320), new Dimension(300, 480))) {
-          var image = onEdt(() -> paintPreview(directory, theme, scenario, size));
+          var image = onEdt(() -> paintPreview(directory, theme, plan, scenario, size));
           ImageIO.write(image, "png", output.resolve(scenario.filename(theme, size)).toFile());
         }
       }
@@ -83,7 +83,11 @@ class PlanPreviewScreenshotTest {
   }
 
   private static BufferedImage paintPreview(
-      Path directory, Theme theme, PreviewScenario scenario, Dimension size) {
+      Path directory,
+      Theme theme,
+      PlanInspection.Result populated,
+      PreviewScenario scenario,
+      Dimension size) {
     StudioTheme.install(theme);
     var data = new PreviewData(new UnavailableLanguageServer(), false);
     var panel = new View3dPane(new TestScene(), ignored -> {});
@@ -95,12 +99,20 @@ class PlanPreviewScreenshotTest {
       data.onChange(() ->
           panel.showPlanState(data.summary(), data.details(), View3dPane.SliceNotice.DETAILS));
       panel.setMode(ViewMode.PLAN);
-      var planId = scenario.plan().manifest().planId();
-      data.showPlan(directory.getParent(), planId, scenario.plan());
       panel.setSize(size);
+      var planId = populated.manifest().planId();
+      data.showPlan(directory.getParent(), planId, populated);
       layoutTree(panel);
+      assertKeyboardSelection(panel);
+      if (!scenario.hasCells()) {
+        data.showPlan(directory.getParent(), planId, scenario.plan());
+        layoutTree(panel);
+        assertNull(panel.sliceView().selectedPlanCell());
+        assertNull(selectedCellDetails(panel));
+        assertNotNull(panel.planCellDetailsUnavailable());
+        assertFalse(panel.readoutText().contains("Owner: floor"));
+      }
       assertSourceState(panel, planId, data.reason());
-      if (scenario.hasCells()) assertKeyboardSelection(panel);
 
       var image = new BufferedImage(size.width, size.height, BufferedImage.TYPE_INT_ARGB);
       var graphics = image.createGraphics();

@@ -122,7 +122,6 @@ final class SlicePane extends StudioPanel {
   private boolean selectedHasOwnSolve = true;
   // Until the workspace says none is, the sentence speaks as it does for a selected element.
   private boolean elementSelected = true;
-  private String designSelection;
 
   private final JLabel olderCells = View3dPane.olderCellsCaption();
   private final JLabel noCells = Ui.title("No cells to show yet");
@@ -845,7 +844,6 @@ final class SlicePane extends StudioPanel {
 
   /// Shows a historical plan's cells in place of the design's, as the schematic does.
   void showPlan(List<PlanCells.Cell> cells) {
-    if (!planShowing) designSelection = view.selected();
     planShowing = true;
     throttle.stop();
     conflict = null;
@@ -881,13 +879,12 @@ final class SlicePane extends StudioPanel {
   /// Goes back to the design's cells.
   void clearPlan() {
     if (!planShowing) return;
-    view.restoreDesignFrame();
     planShowing = false;
     planLayers.clear();
     planSections.clear();
+    view.restoreDesignFrame();
     outlinesBox.setEnabled(true);
     outlinesBox.setToolTipText(null);
-    view.select(designSelection);
     refresh(true);
   }
 
@@ -919,8 +916,7 @@ final class SlicePane extends StudioPanel {
 
   /// Selects an element from elsewhere without telling the listener, as the editor's caret does.
   void select(String element) {
-    if (planShowing) designSelection = element;
-    else if (!Objects.equals(element, view.selected())) view.select(element);
+    view.select(element);
     // A solve's cells are drawn for the selected element, so with none the sentence says so.
     if (elementSelected == (element != null)) return;
     elementSelected = element != null;
@@ -960,10 +956,6 @@ final class SlicePane extends StudioPanel {
         top ? view.layerY() : view.sectionZ(),
         view.drawingBounds(),
         addressable);
-  }
-
-  void onPlanCell(Consumer<PlanCells.Cell> listener) {
-    view.onPlanSelect(listener);
   }
 
   /// Reports the cell under the pointer as the readout's text and as a cell, both empty when the

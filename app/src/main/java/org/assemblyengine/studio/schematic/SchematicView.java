@@ -67,9 +67,10 @@ public final class SchematicView extends JComponent {
 
   void chooseAt(java.awt.event.MouseEvent event) {
     var mark = markAt(event.getX(), event.getY());
-    if ((mark == null || java.util.Objects.equals(selected, mark.element()))
+    if ((mark == null || Objects.equals(selected(), mark.element()))
         && keepShapeSelection.test(event)) return;
-    choose(mark == null ? null : mark.element());
+    if (planMarks != null) choosePlan(mark);
+    else choose(mark == null ? null : mark.element());
   }
 
   private Box outlineInSlice;
@@ -322,8 +323,8 @@ public final class SchematicView extends JComponent {
   private Consumer<Pointer> onPointer = pointer -> {};
   private java.util.function.Predicate<String> hoverFilter = name -> true;
   private Consumer<PlanCells.Cell> onPlanSelect = cell -> {};
-  private PlanCells.Cell selectedPlanCell;
-  private Mark planHit;
+  // This mark belongs to the installed plan and must remain on the active cut with its role shown.
+  private Mark selectedPlanMark;
   private List<Mark> planMarks;
 
   private record DesignCut(int y, int z) {}
@@ -332,7 +333,7 @@ public final class SchematicView extends JComponent {
   private boolean siteLoaded;
   private boolean layerBelow = true;
   private boolean dimmed;
-  private String selected;
+  private String selectedDesignElement;
   private Mark hover;
 
   // Where the pointer last was, which a pinch zooms around: gestures carry no position.
@@ -370,11 +371,16 @@ public final class SchematicView extends JComponent {
                   viewport.mode() == Mode.PLAN
                       ? "Top at Y " + viewport.layerY()
                       : "Side at Z " + viewport.sectionZ();
-              if (planMarks != null)
+              if (planMarks != null) {
+                var cell = selectedPlanCell();
                 return slice
                     + ". Use left and right arrows to select planned cells; Tab moves focus."
-                    + (selectedPlanCell == null ? "" : " " + planCellDescription(selectedPlanCell));
-              return slice + (selected == null ? "" : ", " + selected + " selected");
+                    + (cell == null ? "" : " " + planCellDescription(cell));
+              }
+              return slice
+                  + (selectedDesignElement == null
+                      ? ""
+                      : ", " + selectedDesignElement + " selected");
             }
           };
     }
@@ -386,7 +392,7 @@ public final class SchematicView extends JComponent {
     bind("PAGE_DOWN", () -> step(-1));
     bind("E", () -> setMode(mode() == Mode.PLAN ? Mode.ELEVATION : Mode.PLAN));
     bind("L", () -> setLayerBelow(!layerBelow));
-    bind("F", () -> frame(selected));
+    bind("F", () -> frame(selected()));
     bind("EQUALS", () -> zoomAction("view.zoom-in", this::zoomIn));
     bind("MINUS", () -> zoomAction("view.zoom-out", this::zoomOut));
     bind("0", () -> zoomAction("view.zoom-reset", this::fit));
@@ -430,9 +436,6 @@ public final class SchematicView extends JComponent {
   public void setSite(
       List<Element> siteElements, Map<String, List<Run>> siteCells, Overlaps.Result result) {
     restoreDesignFrame();
-    planMarks = null;
-    selectedPlanCell = null;
-    planHit = null;
     elements.clear();
     elements.addAll(siteElements);
     cells.clear();
@@ -446,9 +449,9 @@ public final class SchematicView extends JComponent {
     }
 
     hover = null;
-    if (selected != null
-        && elements.stream().noneMatch(element -> element.name().equals(selected))) {
-      selected = null;
+    if (selectedDesignElement != null
+        && elements.stream().noneMatch(element -> element.name().equals(selectedDesignElement))) {
+      selectedDesignElement = null;
     }
     if (!siteLoaded && elements.stream().anyMatch(element -> element.box() != null)) {
       siteLoaded = true;
@@ -471,9 +474,6 @@ public final class SchematicView extends JComponent {
   public void setSlice(
       Box extent, Map<String, List<Run>> sliceCells, Box outlines, boolean keepFrame) {
     restoreDesignFrame();
-    planMarks = null;
-    selectedPlanCell = null;
-    planHit = null;
     elements.clear();
     cells.clear();
     conflicts.clear();
@@ -533,11 +533,10 @@ public final class SchematicView extends JComponent {
     planMarks = List.copyOf(marks);
     cells.put("", List.copyOf(runs));
     conflictStatus = Overlaps.Status.COMPLETE;
-    selected = null;
-    selectedPlanCell = null;
-    planHit = null;
     hover = null;
     navigatePlan(previousRange, bounds.extent());
+    // A new plan supplies its own claims, even at a coordinate the previous plan also used.
+    choosePlan(null);
     fireView();
     repaint();
   }
@@ -612,7 +611,7 @@ public final class SchematicView extends JComponent {
     return a == b ? Math.min(first, second) : a < b ? first : second;
   }
 
-  /// Leaves the historical plan's cuts behind before the caller reads the design again.
+  /// Retires the plan and restores the design's cuts before the caller reads the design again.
   public void restoreDesignFrame() {
     if (cutBeforePlan == null) return;
     viewport.setLayerY(cutBeforePlan.y());
@@ -621,6 +620,10 @@ public final class SchematicView extends JComponent {
     if (frame != null) viewport.restore(frame);
     cutBeforePlan = null;
     planFramesByMode.clear();
+    planMarks = null;
+    cells.clear();
+    hover = null;
+    choosePlan(null);
   }
 
   // The whole plan sets the sliders. Only the drawing fits this plane's occupied cells.
@@ -737,19 +740,19 @@ public final class SchematicView extends JComponent {
         + (content.payload() == null ? "" : " (payload present)");
   }
 
-  /** Receives the selected historical plan cell, independently of language-service selection. */
+  /// Receives each change to the selected plan cell, including null when the selection is cleared.
   public void onPlanSelect(Consumer<PlanCells.Cell> listener) {
     onPlanSelect = Objects.requireNonNull(listener);
   }
 
   public PlanCells.Cell selectedPlanCell() {
-    return selectedPlanCell;
+    return selectedPlanMark == null ? null : selectedPlanMark.planCell();
   }
 
   private void choosePlan(Mark mark) {
-    selectedPlanCell = mark == null ? null : mark.planCell();
-    selected = mark == null || mark.element().isEmpty() ? null : mark.element();
-    onPlanSelect.accept(selectedPlanCell);
+    if (Objects.equals(selectedPlanMark, mark)) return;
+    selectedPlanMark = mark;
+    onPlanSelect.accept(selectedPlanCell());
     repaint();
   }
 
@@ -783,17 +786,17 @@ public final class SchematicView extends JComponent {
     viewListeners.forEach(Runnable::run);
   }
 
-  /// Selects an element without telling the select listener: for selection from the editor.
+  /// Selects a design element from the editor, independently of a plan cell under inspection.
   public void select(String element) {
-    selected = element;
-    repaint();
+    if (Objects.equals(selectedDesignElement, element)) return;
+    selectedDesignElement = element;
+    if (planMarks == null) repaint();
   }
 
   /// Selects an element as a click on it does, telling the select listener.
   public void choose(String element) {
     if (planMarks != null) {
-      choosePlan(element == null ? null : planHit);
-      planHit = null;
+      if (element == null) choosePlan(null);
       return;
     }
     select(element);
@@ -802,7 +805,10 @@ public final class SchematicView extends JComponent {
 
   /// The selected element's name, or null if nothing is selected.
   public String selected() {
-    return selected;
+    if (planMarks == null) return selectedDesignElement;
+    return selectedPlanMark == null || selectedPlanMark.element().isEmpty()
+        ? null
+        : selectedPlanMark.element();
   }
 
   public Mode mode() {
@@ -815,8 +821,8 @@ public final class SchematicView extends JComponent {
     var frames = planMarks == null ? framesByMode : planFramesByMode;
     if (from != mode) frames.put(from, viewport.frame());
     viewport.setMode(mode);
-    clearHiddenPlanSelection();
     hover = null;
+    clearHiddenPlanHighlights();
     // A view the builder left comes back as they left it: its frame is theirs.
     var kept = from == mode ? null : frames.get(mode);
     if (kept == null) {
@@ -880,14 +886,14 @@ public final class SchematicView extends JComponent {
 
   public void setLayerY(int y) {
     placeCut(Mode.PLAN, y);
-    clearHiddenPlanSelection();
+    clearHiddenPlanHighlights();
     fireView();
     repaint();
   }
 
   public void setSectionZ(int z) {
     placeCut(Mode.ELEVATION, z);
-    clearHiddenPlanSelection();
+    clearHiddenPlanHighlights();
     fireView();
     repaint();
   }
@@ -924,7 +930,7 @@ public final class SchematicView extends JComponent {
 
   public void setShown(Role role, boolean on) {
     shown.put(role, on);
-    clearHiddenPlanSelection();
+    clearHiddenPlanHighlights();
     fireView();
     repaint();
   }
@@ -1064,7 +1070,7 @@ public final class SchematicView extends JComponent {
     if (planMarks != null) return;
     var names = elements.stream().map(Element::name).toList();
     if (names.isEmpty()) return;
-    int i = names.indexOf(selected);
+    int i = names.indexOf(selectedDesignElement);
     choose(names.get((i + 1) % names.size()));
   }
 
@@ -1072,13 +1078,7 @@ public final class SchematicView extends JComponent {
     if (planMarks == null) return;
     var marks = visible();
     if (marks.isEmpty()) return;
-    int selectedIndex = -1;
-    for (int i = 0; i < marks.size(); i++) {
-      if (marks.get(i).planCell().equals(selectedPlanCell)) {
-        selectedIndex = i;
-        break;
-      }
-    }
+    int selectedIndex = marks.indexOf(selectedPlanMark);
     int target =
         selectedIndex < 0
             ? (direction > 0 ? 0 : marks.size() - 1)
@@ -1086,10 +1086,14 @@ public final class SchematicView extends JComponent {
     choosePlan(marks.get(target));
   }
 
-  private void clearHiddenPlanSelection() {
-    if (selectedPlanCell != null
-        && visible().stream().noneMatch(mark -> selectedPlanCell.equals(mark.planCell())))
-      choosePlan(null);
+  private void clearHiddenPlanHighlights() {
+    if (planMarks == null) return;
+    if (hover != null && !isShownInSlice(hover)) hover = null;
+    if (selectedPlanMark != null && !isShownInSlice(selectedPlanMark)) choosePlan(null);
+  }
+
+  private boolean isShownInSlice(Mark mark) {
+    return shown.get(mark.role()) && viewport.inSlice(mark.run());
   }
 
   /// The marks in the current slice: each element's runs, then the conflict marks over them.
@@ -1098,8 +1102,7 @@ public final class SchematicView extends JComponent {
   public List<Mark> visible() {
     var marks = new ArrayList<Mark>();
     if (planMarks != null) {
-      for (var mark : planMarks)
-        if (shown.get(mark.role()) && viewport.inSlice(mark.run())) marks.add(mark);
+      for (var mark : planMarks) if (isShownInSlice(mark)) marks.add(mark);
       return marks;
     }
     for (var entry : cells.entrySet()) {
@@ -1121,7 +1124,6 @@ public final class SchematicView extends JComponent {
 
   /// The topmost mark under a point, or null over an empty cell or the labels.
   Mark markAt(int px, int py) {
-    planHit = null;
     if (Viewport.isOverLabels(px, py)) {
       return null;
     }
@@ -1131,7 +1133,6 @@ public final class SchematicView extends JComponent {
     var marks = visible();
     for (int i = marks.size() - 1; i >= 0; i--) {
       if (viewport.project(marks.get(i).run(), c, ox, oy).contains(px, py)) {
-        if (planMarks != null) planHit = marks.get(i);
         return marks.get(i);
       }
     }
@@ -1185,7 +1186,7 @@ public final class SchematicView extends JComponent {
             cells,
             layerBelow,
             dimmed,
-            selected,
+            selected(),
             hover == null || hoverFilter.test(hover.element()) ? hover : null);
     paintedRoles = painter.paint(g, scene);
     g.clip(drawingBounds());

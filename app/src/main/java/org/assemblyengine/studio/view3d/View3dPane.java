@@ -1328,11 +1328,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       for (var listener : elementPickListeners) listener.accept(name);
     });
     slices.view().keepShapeSelection(this::pickSliceOutline);
-    slices.onPlanCell(cell -> {
-      pickNote(cell == null ? null : SchematicView.planCellDescription(cell));
-      cellDetails.setVisible(cell != null);
-      refreshPlanStateBar();
-    });
+    slices
+        .view()
+        .onPlanSelect(ignored -> {
+          refreshPlanStateBar();
+          showReadout();
+        });
     slices.onPointer((text, cell) -> {
       pointer.slicePointed(cell == null ? null : new PreviewPointer.SlicePoint(cell, text));
       showReadout();
@@ -2315,6 +2316,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     refreshPreviewProgress();
     refreshEmptyState();
     syncBadge();
+    refreshPlanStateBar();
     showReadout();
     revalidate();
     repaint();
@@ -2928,20 +2930,24 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void refreshPlanStateBar() {
     sourceAction.setVisible(!planState.getText().isBlank());
+    cellDetails.setVisible(shownPlanCell() != null);
     planStateBar.setVisible(sourceAction.isVisible() || cellDetails.isVisible());
     revalidate();
   }
 
+  private PlanCells.Cell shownPlanCell() {
+    return mode == ViewMode.PLAN || mode == ViewMode.ELEVATION
+        ? slices.view().selectedPlanCell()
+        : null;
+  }
+
   public String planCellDetailsUnavailable() {
-    return (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION)
-            && slices.view().selectedPlanCell() != null
-        ? null
-        : "Select a planned cell in Top or Side first.";
+    return shownPlanCell() == null ? "Select a planned cell in Top or Side first." : null;
   }
 
   public void showPlanCellDetails() {
-    if (planCellDetailsUnavailable() != null) return;
-    var cell = slices.view().selectedPlanCell();
+    var cell = shownPlanCell();
+    if (cell == null) return;
     previewNotices.showDetails(
         "Planned cell details",
         SchematicView.planCellDescription(cell),
@@ -4306,16 +4312,16 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   // The slices show the cells the camera has brought in, without the 3D layers and cut readout.
   private String[] sliceReadout() {
-    boolean plannedCell = slices.isPlanShowing() && slices.view().selectedPlanCell() != null;
+    var cell = shownPlanCell();
     return new String[] {
       gripEditingGuidance(),
-      plannedCell ? pickNote : "",
+      cell == null ? "" : SchematicView.planCellDescription(cell),
       drawingPointer == null ? pointer.sliceCoordinates() : "",
       drawingPointer == null ? pointedNote() : "",
       sliceNote,
       notice,
       designNote,
-      plannedCell ? "" : pickNote
+      cell == null ? pickNote : ""
     };
   }
 
