@@ -2259,9 +2259,11 @@ final class EditorPanel extends ToolWindow {
       boolean redo,
       CheckpointStore.Discard discard,
       Consumer<String> done) {
+    var targets = new HashMap<String, ReplayDocument>();
     for (var change : decision.files().changes()) {
-      int index = indexOf(Path.of(change.path()));
-      if (index >= 0 && dirty(openTabs.get(index))) {
+      var tab = openTab(Path.of(change.path()));
+      if (tab == null) continue;
+      if (dirty(tab)) {
         done.accept(
             "Studio can't "
                 + (redo ? "redo" : "undo")
@@ -2271,6 +2273,7 @@ final class EditorPanel extends ToolWindow {
                 + " has changed. Your changes are kept.");
         return;
       }
+      targets.put(change.path(), new ReplayDocument(tab, tab.buffer.document()));
     }
     var approved = TabRevisions.capture(orderedTabs);
     busy = true;
@@ -2291,9 +2294,14 @@ final class EditorPanel extends ToolWindow {
       }
       var result = restored;
       var problem = failure;
+      var observations =
+          problem == null
+              ? Map.<ReplayDocument, ReloadSnapshot>of()
+              : readRefusedReplay(targets, result);
       deliver.accept(
           SwingUtilities::invokeLater,
           () -> {
+            showRefusedReplay(observations);
             if (result == null) {
               finishCheckpointReplay();
               done.accept(problem);
@@ -2316,6 +2324,36 @@ final class EditorPanel extends ToolWindow {
                   done.accept(problem);
                 });
           });
+    });
+  }
+
+  private record ReplayDocument(Tab tab, StudioDocument document) {}
+
+  private static Map<ReplayDocument, ReloadSnapshot> readRefusedReplay(
+      Map<String, ReplayDocument> targets, CheckpointStore.Restoration completed) {
+    var reads = new HashMap<ReplayDocument, ReloadSnapshot>();
+    targets.forEach((path, target) -> {
+      // The normal restore publication reconciles the writes that reached disk.
+      if (completed != null
+          && (completed.written().contains(path) || completed.deleted().contains(path))) return;
+      try {
+        reads.put(target, target.document().readReload());
+      } catch (IOException | RuntimeException unreadable) {
+        // A failed read gives no disk text to compare. The original refusal still applies.
+      }
+    });
+    return reads;
+  }
+
+  private void showRefusedReplay(Map<ReplayDocument, ReloadSnapshot> observations) {
+    if (disposed) return;
+    observations.forEach((target, disk) -> {
+      var tab = target.tab();
+      if (!hasOpenTab(tab) || tab.buffer.document() != target.document()) return;
+      var text = disk.text();
+      // Keep the accepted baseline and the source history, including typing already on Redo.
+      var divergence = target.document().holds(disk) || tab.buffer.keptOver(text) ? null : text;
+      if (tab.buffer.showDiskChange(divergence)) refreshTab(tab);
     });
   }
 

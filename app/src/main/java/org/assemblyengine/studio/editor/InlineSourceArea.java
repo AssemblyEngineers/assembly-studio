@@ -252,7 +252,9 @@ class InlineSourceArea extends OffscreenTextArea {
 
   private static final class SourceDocument extends RSyntaxDocument {
     private boolean updatingComposition;
+    private boolean captureRemoval = true;
     private DefaultDocumentEvent composedRemoval;
+    private String removedText;
 
     SourceDocument() {
       super(SYNTAX_STYLE_NONE);
@@ -260,14 +262,14 @@ class InlineSourceArea extends OffscreenTextArea {
 
     @Override
     protected void removeUpdate(DefaultDocumentEvent event) {
+      Element leaf = getDefaultRootElement();
+      while (!leaf.isLeaf()) leaf = leaf.getElement(leaf.getElementIndex(event.getOffset()));
+      boolean composed = leaf.getAttributes().isDefined(StyleConstants.ComposedTextAttribute);
       // Swing checks only the first character. When a real edit starts in composed text, it
       // drops the undo event for the entire removal, including any committed source it removed.
-      if (!updatingComposition) {
-        Element leaf = getDefaultRootElement();
-        while (!leaf.isLeaf()) leaf = leaf.getElement(leaf.getElementIndex(event.getOffset()));
-        if (leaf.getAttributes().isDefined(StyleConstants.ComposedTextAttribute))
-          composedRemoval = event;
-      }
+      if (composed && !updatingComposition) composedRemoval = event;
+      // The undo event arrives after the text has already been removed.
+      removedText = captureRemoval && !(composed && updatingComposition) ? textAt(event) : null;
       super.removeUpdate(event);
     }
 
@@ -278,6 +280,27 @@ class InlineSourceArea extends OffscreenTextArea {
       if (missing != null) composedRemoval = null;
       super.fireRemoveUpdate(event);
       if (missing != null) fireUndoableEditUpdate(new UndoableEditEvent(this, missing));
+    }
+
+    @Override
+    protected void fireUndoableEditUpdate(UndoableEditEvent event) {
+      try {
+        super.fireUndoableEditUpdate(event);
+      } finally {
+        removedText = null;
+      }
+    }
+
+    String changedText(DocumentEvent event) {
+      return event.getType() == DocumentEvent.EventType.REMOVE ? removedText : textAt(event);
+    }
+
+    private String textAt(DocumentEvent event) {
+      try {
+        return getText(event.getOffset(), event.getLength());
+      } catch (BadLocationException invalidEvent) {
+        throw new IllegalStateException(invalidEvent);
+      }
     }
   }
 
@@ -295,6 +318,7 @@ class InlineSourceArea extends OffscreenTextArea {
   static final class LinkedUndo extends RUndoManager {
     private record Link(Object key, Consumer<Boolean> replay) {}
 
+    private final RTextArea area;
     private boolean suppress;
     private WeakReference<Admission> pendingAdmission = new WeakReference<>(null);
     Runnable typed = () -> {};
@@ -316,6 +340,7 @@ class InlineSourceArea extends OffscreenTextArea {
 
     LinkedUndo(RTextArea area) {
       super(area);
+      this.area = area;
     }
 
     void append(Object key, String name, Consumer<Boolean> replay) {
@@ -478,11 +503,16 @@ class InlineSourceArea extends OffscreenTextArea {
     }
 
     void withoutRecording(Runnable write) {
+      var source = area.getDocument() instanceof SourceDocument document ? document : null;
+      boolean wasCapturingRemoval = source != null && source.captureRemoval;
       boolean previous = suppress;
       suppress = true;
+      // Restores can replace entire buffers. No history entry needs a copy of that removal.
+      if (source != null) source.captureRemoval = false;
       try {
         write.run();
       } finally {
+        if (source != null) source.captureRemoval = wasCapturingRemoval;
         suppress = previous;
       }
     }
@@ -493,11 +523,16 @@ class InlineSourceArea extends OffscreenTextArea {
     }
 
     @Override
-    public void undoableEditHappened(javax.swing.event.UndoableEditEvent event) {
-      if (!suppress) {
-        super.undoableEditHappened(event);
-        typed.run();
+    public void undoableEditHappened(UndoableEditEvent event) {
+      if (suppress) return;
+      if (event.getEdit() instanceof DocumentEvent change
+          && change.getDocument() instanceof SourceDocument source
+          && change.getType() != DocumentEvent.EventType.CHANGE) {
+        var edit = new SourceTextEdit(area, change, source.changedText(change));
+        event = new UndoableEditEvent(source, edit);
       }
+      super.undoableEditHappened(event);
+      typed.run();
     }
 
     private Link linkAt(boolean redo) {
@@ -551,8 +586,10 @@ class InlineSourceArea extends OffscreenTextArea {
     }
 
     void complete(boolean redo) {
-      if (redo) super.redo();
-      else super.undo();
+      withoutRecording(() -> {
+        if (redo) super.redo();
+        else super.undo();
+      });
     }
   }
 

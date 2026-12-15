@@ -458,6 +458,87 @@ class EmptyAgentReviewTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void earlierTypingCanUndoALineRestoredByAcceptance(boolean agent) throws Exception {
+    var earlier = saveEarlierTyping();
+    var name = agent ? "Keep agent changes" : "Accept proposal";
+    if (agent) {
+      openReview();
+      run(KEEP_FILE);
+      awaitPending(RAIL);
+    } else {
+      openCheckpointReviewAfterExternalChange();
+    }
+    run(KEEP);
+    awaitClosed();
+
+    assertSaved(GATE, 2);
+    assertEquals(source(GATE, 2), onEdt(() -> view.editorPanel().currentText()));
+    pressSourceHistory("edit.undo", "Undo " + name);
+    awaitState(() -> review.proposal().reopened() && !review.busy(), "acceptance to reopen Review");
+    var restored = source(GATE, 1) + earlier;
+    assertEquals(restored, Files.readString(site.resolve(GATE)));
+    assertEquals(restored, onEdt(() -> view.editorPanel().currentText()));
+    pressSourceHistory("edit.undo", "Undo Typing");
+    assertEquals(source(GATE, 1), onEdt(() -> view.editorPanel().currentText()));
+    assertEquals(List.of(Path.of(GATE)), onEdt(() -> view.editorPanel().dirtyFiles()));
+    assertEquals(restored, Files.readString(site.resolve(GATE)));
+    pressSourceHistory("edit.redo", "Redo Typing");
+    assertEquals(restored, onEdt(() -> view.editorPanel().currentText()));
+    pressSourceHistory("edit.redo", "Redo " + name);
+    awaitClosed();
+    assertSaved(GATE, 2);
+    assertEquals(source(GATE, 2), onEdt(() -> view.editorPanel().currentText()));
+  }
+
+  private String saveEarlierTyping() throws Exception {
+    var earlier = "# Saved before the turn\n";
+    openEditor(GATE, "checkpoint.save");
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append(earlier));
+    var saved = new CompletableFuture<EditorPanel.SaveOutcome>();
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().saveAll(saved::complete));
+    assertNull(saved.get(10, TimeUnit.SECONDS).error());
+    return earlier;
+  }
+
+  private void openCheckpointReviewAfterExternalChange() throws Exception {
+    run("checkpoint.save");
+    awaitState(() -> review.proposal().manualCheckpoint() && !review.busy(), "saved checkpoint");
+    write(GATE, 2);
+    SwingUtilities.invokeAndWait(view.editorPanel()::refreshOpenFilesFromDisk);
+    awaitState(() -> source(GATE, 2).equals(view.editorPanel().currentText()), "external reload");
+    run("proposal.review");
+    awaitState(
+        () -> review.pane().showingCheckpoint() && view.unavailableReason(KEEP) == null,
+        "checkpoint review");
+  }
+
+  @Test
+  void refusedAcceptanceUndoKeepsTheEditorHistoryAndShowsTheExternalSave() throws Exception {
+    openEditor(GATE, "checkpoint.save");
+    openReview();
+    run(KEEP_FILE);
+    awaitPending(RAIL);
+    keepWhileTyping(GATE);
+    awaitClosed();
+    pressSourceHistory("edit.undo", "Undo Typing");
+    write(GATE, 3);
+
+    pressSourceHistory("edit.undo", "Undo Keep agent changes");
+    awaitState(
+        () ->
+            (GATE + " changed since this decision. No files changed.")
+                .equals(view.statusBar().message()),
+        "acceptance Undo refusal");
+    assertSaved(GATE, 3);
+    assertEquals(source(GATE, 2), onEdt(() -> view.editorPanel().currentText()));
+    assertEquals(source(GATE, 3), onEdt(() -> view.editorPanel().current().buffer.diskChange()));
+    pressSourceHistory("edit.redo", "Redo Typing");
+    assertEquals(source(GATE, 2) + DRAFT, onEdt(() -> view.editorPanel().currentText()));
+    assertEquals(source(GATE, 3), onEdt(() -> view.editorPanel().current().buffer.diskChange()));
+  }
+
   @Test
   void lateTypingCanRedoInsideALineRestoredByAcceptance() throws Exception {
     var acceptedLine = "# Added by the agent\n";

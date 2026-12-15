@@ -27,6 +27,10 @@ import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.UndoableEditEvent;
+import javax.swing.text.AbstractDocument;
+import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultCaret;
 import javax.swing.text.DefaultEditorKit;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -110,6 +114,101 @@ class InlineSourceAreaTest {
       assertEquals("before xyafter", area.getText());
       inputMethodDraft(area, null);
       assertEquals("before after", area.getText());
+      assertFalse(area.canUndo());
+    });
+  }
+
+  @Test
+  void undoAndRedoReplayCommittedInputMethodText() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      area.setCaretPosition(2);
+      inputMethodDraft(area, "x");
+      inputMethodText(area, "漢字", 2);
+      assertEquals("ba漢字se", area.getText());
+      area.setCaretPosition(0);
+      area.undoLastAction();
+      assertEquals("base", area.getText());
+      assertEquals(2, area.getCaretPosition());
+      assertFalse(area.canUndo());
+      area.redoLastAction();
+      assertEquals("ba漢字se", area.getText());
+      assertEquals(4, area.getCaretPosition());
+    });
+  }
+
+  @Test
+  void atomicEditsAndTheirCaretLocationsSurviveRewrittenLines() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      area.setText("first\nold\nlast\n");
+      area.discardAllEdits();
+      var undo = area.linkedUndo();
+      area.beginAtomicEdit();
+      try {
+        area.replaceRange("new\nextra\n", 6, 10);
+        area.append("end\n");
+      } finally {
+        area.endAtomicEdit();
+      }
+      var edited = "first\nnew\nextra\nlast\nend\n";
+      assertEquals(edited, area.getText());
+      undo.withoutRecording(() -> {
+        area.replaceRange("different\n", 0, area.getDocument().getLength());
+        area.replaceRange(edited, 0, area.getDocument().getLength());
+      });
+
+      area.select(0, 3);
+      area.undoLastAction();
+      assertEquals("first\nold\nlast\n", area.getText());
+      assertEquals(10, area.getCaretPosition());
+      assertNull(area.getSelectedText());
+      assertFalse(area.canUndo());
+      area.redoLastAction();
+      assertEquals(edited, area.getText());
+      assertEquals(edited.length(), area.getCaretPosition());
+
+      ((DefaultCaret) area.getCaret()).setUpdatePolicy(DefaultCaret.NEVER_UPDATE);
+      area.setCaretPosition(1);
+      area.undoLastAction();
+      assertEquals("first\nold\nlast\n", area.getText());
+      assertEquals(1, area.getCaretPosition());
+    });
+  }
+
+  @Test
+  void nonTextEventsRetainTheirOriginalUndoEdit() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      var document = (AbstractDocument) area.getDocument();
+      var change = document.new DefaultDocumentEvent(0, 0, DocumentEvent.EventType.CHANGE);
+      change.end();
+      area.linkedUndo().undoableEditHappened(new UndoableEditEvent(document, change));
+      area.undoLastAction();
+      assertTrue(change.canRedo());
+      assertEquals("base", area.getText());
+      area.redoLastAction();
+      assertTrue(change.canUndo());
+    });
+  }
+
+  @Test
+  void singleNewlinesKeepTheirOwnUndoGroup() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var area = historyArea();
+      var document = area.getDocument();
+      area.setCaretPosition(document.getLength());
+      try {
+        document.insertString(document.getLength(), "a", null);
+        document.insertString(document.getLength(), "b", null);
+        document.insertString(document.getLength(), "\n", null);
+      } catch (BadLocationException invalid) {
+        throw new AssertionError(invalid);
+      }
+      area.undoLastAction();
+      assertEquals("baseab", area.getText());
+      area.undoLastAction();
+      assertEquals("base", area.getText());
       assertFalse(area.canUndo());
     });
   }
@@ -211,12 +310,16 @@ class InlineSourceAreaTest {
   }
 
   private static void inputMethodDraft(InlineSourceArea area, String draft) {
+    inputMethodText(area, draft, 0);
+  }
+
+  private static void inputMethodText(InlineSourceArea area, String text, int committed) {
     area.processInputMethodEvent(
         new InputMethodEvent(
             area,
             InputMethodEvent.INPUT_METHOD_TEXT_CHANGED,
-            draft == null ? null : new AttributedString(draft).getIterator(),
-            0,
+            text == null ? null : new AttributedString(text).getIterator(),
+            committed,
             null,
             null));
   }
