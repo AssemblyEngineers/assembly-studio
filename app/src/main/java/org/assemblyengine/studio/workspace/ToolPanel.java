@@ -1127,38 +1127,48 @@ final class ToolPanel {
   }
 
   private void finished(List<Point> points, boolean edited) {
-    var after = before;
+    var owner = moduleToolOwner;
+    var selectionBefore = before;
+    var after = selectionBefore;
     var design = Optional.<Viewport.DesignText>empty();
-    if (edited && drawingFile != null) {
-      String buffer = text.apply(drawingFile);
-      if (drawingMembers == null) drawingResult(element + " added.");
-      else if (session.placement() instanceof ToolClient.Box)
-        finishedBox =
-            new FinishedBox(
-                drawingFile,
-                buffer,
-                drawingMembers,
-                new MemberValue.BoxValue(new Span(points.getFirst(), points.getLast())));
-      else drawingResult(element + " updated.");
-      var selected = new Workspace.Element(element, Optional.of(drawingFile));
-      selectElement.accept(
-          selected, elementStart(Target.of(drawingFile, new WorkspaceEdit.Position(0, 0))));
-      after = new Workspace.Selected(List.of(selected));
-      design = Optional.of(new Viewport.DesignText(drawingFile, buffer));
+    String file = drawingFile;
+    if (edited && file != null) {
+      String buffer = text.apply(file);
+      after =
+          session.placement() == null
+              ? selectionSnapshot.get()
+              : selectDrawingResult(points, buffer);
+      design = Optional.of(new Viewport.DesignText(file, buffer));
     }
-    if (moduleToolOwner == null) return;
+    if (owner == null) return;
     var event =
         new Viewport.Finished(
             points.stream().map(p -> new Workspace.Point(p.x(), p.y(), p.z())).toList(),
-            before,
+            selectionBefore,
             after,
             design);
     finishing = true;
     try {
-      List.copyOf(moduleToolOwner.listeners).forEach(listener -> listener.accept(event));
+      List.copyOf(owner.listeners).forEach(listener -> listener.accept(event));
     } finally {
       finishing = false;
     }
+  }
+
+  private Workspace.Selected selectDrawingResult(List<Point> points, String buffer) {
+    if (drawingMembers == null) drawingResult(element + " added.");
+    else if (session.placement() instanceof ToolClient.Box)
+      finishedBox =
+          new FinishedBox(
+              drawingFile,
+              buffer,
+              drawingMembers,
+              new MemberValue.BoxValue(new Span(points.getFirst(), points.getLast())));
+    else drawingResult(element + " updated.");
+    var selected = new Workspace.Element(element, Optional.of(drawingFile));
+    selectElement.accept(
+        selected, elementStart(Target.of(drawingFile, new WorkspaceEdit.Position(0, 0))));
+    return new Workspace.Selected(List.of(selected));
   }
 
   private void reportFinishedBox() {

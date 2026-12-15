@@ -1652,6 +1652,7 @@ public final class ToolSession implements AutoCloseable {
 
   private void finishWorkerApply(
       long owner, List<Point> points, String originalText, String refusal) {
+    // A connection replacement can retire the tool while the host is applying its edit.
     if (!owns(owner)) return;
     if (refusal != null && !points.isEmpty()) {
       if (!Objects.equals(baseline, host.text(path))) rebase(true);
@@ -1661,8 +1662,13 @@ public final class ToolSession implements AutoCloseable {
       }
       return;
     }
-    if (refusal == null && !points.isEmpty())
-      finished.accept(points, !Objects.equals(originalText, host.text(path)));
+    if (refusal == null) {
+      String appliedText = host.text(path);
+      boolean edited = appliedText != null && !Objects.equals(originalText, appliedText);
+      // Deliver before ending the tool so listeners can join the host's open undo step.
+      if (edited || !points.isEmpty()) finished.accept(points, edited);
+      if (!owns(owner)) return;
+    }
     endTool();
     if (refusal == null) say("");
     else problem(refusal, null, null);

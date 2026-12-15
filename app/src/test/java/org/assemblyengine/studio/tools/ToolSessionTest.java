@@ -667,6 +667,8 @@ class ToolSessionTest {
   @Test
   void hostOwnsCompletionAndItsRefusalIsNotReportedAsAnAppliedEdit() throws Exception {
     edt(() -> {
+      var finishes = new ArrayList<Boolean>();
+      session.onFinished((points, edited) -> finishes.add(edited));
       begin();
       host.hold = true;
       session.commit();
@@ -675,11 +677,73 @@ class ToolSessionTest {
       assertTrue(session.busy());
       assertNotNull(session.unavailableReason("begin"));
       assertNotNull(session.unavailableReason("cancel"));
+      assertTrue(finishes.isEmpty());
       host.completion.accept("Edit refused by workspace.");
       assertFalse(session.busy());
       assertEquals("Edit refused by workspace.", session.message());
       host.completion.accept(null);
       assertEquals("Edit refused by workspace.", session.message());
+      assertTrue(finishes.isEmpty());
+    });
+  }
+
+  @Test
+  void cancellingAPendingHandleCommitDiscardsItsLateSuccess() throws Exception {
+    edt(() -> {
+      var finishes = new ArrayList<Boolean>();
+      session.onFinished((points, edited) -> finishes.add(edited));
+      begin();
+      session.commit();
+      session.cancel();
+      channel.reply("ae/tool/commit", COMMITTED);
+      channel.reply("ae/tool/cancel", null);
+      assertTrue(host.applied.isEmpty());
+      assertTrue(finishes.isEmpty());
+    });
+  }
+
+  @Test
+  void aLateApplyCallbackCannotFinishOrEndAReplacementTool() throws Exception {
+    edt(() -> {
+      var finishes = new ArrayList<Boolean>();
+      session.onFinished((points, edited) -> finishes.add(edited));
+      begin();
+      host.hold = true;
+      session.commit();
+      channel.reply("ae/tool/commit", COMMITTED);
+      var completeOldEdit = host.completion;
+
+      channel.generation++;
+      session.connectionChanged("Engine restarted.");
+      begin();
+      long replacement = session.ownership();
+      host.text = "applied";
+      completeOldEdit.accept(null);
+
+      assertTrue(finishes.isEmpty());
+      assertEquals(replacement, session.ownership());
+      assertSame(TOOL, session.tool());
+    });
+  }
+
+  @Test
+  void aFinishListenerCanReplaceTheConnectionAndStartAnotherTool() throws Exception {
+    edt(() -> {
+      begin();
+      host.hold = true;
+      session.onFinished((points, edited) -> {
+        assertTrue(points.isEmpty());
+        assertTrue(edited);
+        channel.generation++;
+        session.connectionChanged("Engine restarted.");
+        begin();
+      });
+      session.commit();
+      channel.reply("ae/tool/commit", COMMITTED);
+      host.text = "applied";
+      host.completion.accept(null);
+      assertSame(TOOL, session.tool());
+      assertFalse(session.busy());
     });
   }
 
@@ -894,6 +958,8 @@ class ToolSessionTest {
   void malformedNotificationsAndRequestFailuresSurfaceTheirReasonsWithoutInventingSuccess()
       throws Exception {
     edt(() -> {
+      var finishes = new ArrayList<Boolean>();
+      session.onFinished((points, edited) -> finishes.add(edited));
       session.begin(TOOL, TARGET);
       channel
           .pending("ae/tool/begin")
@@ -923,6 +989,7 @@ class ToolSessionTest {
           .completeExceptionally(ServeError.of(-32801, "Content modified", Map.of()));
       assertNull(session.tool());
       assertTrue(host.applied.isEmpty());
+      assertTrue(finishes.isEmpty());
       assertEquals("The design changed. The tool edit was not applied.", session.message());
     });
   }
