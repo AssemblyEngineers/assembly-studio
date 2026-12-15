@@ -1243,17 +1243,11 @@ public final class LiveLanguageServer implements LanguageServer {
             || number > Integer.MAX_VALUE) return;
         version = number.intValue();
       }
-      boolean empty = raw instanceof List<?> values && values.isEmpty();
-      var publication = diagnosticPublication(file, version, empty, epoch);
-      if (publication == null) return;
-      var entries = arr(raw);
-      var repairText =
-          entries.stream().anyMatch(RepairLocation::advertised) ? repairText(publication) : null;
-      var path = SitePath.slashed(file);
-      var list = new ArrayList<Diagnostic>();
-      for (Object item : entries)
-        list.add(parseDiagnostic(path, publication.open(), document, repairText, obj(item)));
-      if (!publishDiagnostics(epoch, publication, list)) return;
+      boolean published =
+          raw instanceof List<?> values && values.isEmpty()
+              ? clearDiagnostics(file, version, epoch)
+              : parseAndPublishDiagnostics(file, version, document, raw, epoch);
+      if (!published) return;
       changed();
       refreshElements(epoch, false);
     } catch (RuntimeException malformed) {
@@ -1261,9 +1255,26 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
-  private synchronized Publication diagnosticPublication(
-      Path file, Integer version, boolean empty, long epoch) {
-    return currentConnection(epoch) ? documents.beginPublication(file, version, empty) : null;
+  private synchronized boolean clearDiagnostics(Path file, Integer version, long epoch) {
+    return currentConnection(epoch) && documents.clearFindings(file, version);
+  }
+
+  private boolean parseAndPublishDiagnostics(
+      Path file, Integer version, URI document, Object raw, long epoch) {
+    var publication = diagnosticPublication(file, version, epoch);
+    if (publication == null) return false;
+    var entries = arr(raw);
+    var repairText =
+        entries.stream().anyMatch(RepairLocation::advertised) ? repairText(publication) : null;
+    var path = SitePath.slashed(file);
+    var findings = new ArrayList<Diagnostic>();
+    for (Object item : entries)
+      findings.add(parseDiagnostic(path, publication.open(), document, repairText, obj(item)));
+    return publishDiagnostics(epoch, publication, findings);
+  }
+
+  private synchronized Publication diagnosticPublication(Path file, Integer version, long epoch) {
+    return currentConnection(epoch) ? documents.beginPublication(file, version) : null;
   }
 
   private String repairText(Publication publication) {

@@ -728,6 +728,7 @@ class LiveLanguageServerTest {
       long connection = server.connectionGeneration();
       String corrected = "corrected";
       server.changeDocument(file, corrected);
+      int correctedVersion = server.fileVersions().get("test.ae");
       Files.writeString(dir.resolve(file), corrected);
       server.saveDocument(file, corrected);
       server.closeDocument(file);
@@ -744,9 +745,9 @@ class LiveLanguageServerTest {
       assertFalse(server.holdingBackErrors());
 
       int reopened = server.fileVersions().get("test.ae");
-      assertTrue(reopened > current);
+      assertTrue(reopened > correctedVersion);
       publish(server, uri, reopened, List.of("current"));
-      publish(server, uri, firstOpen, List.of());
+      publish(server, uri, correctedVersion, List.of());
       assertEquals(List.of("current"), messages(server, "test.ae"));
     }
   }
@@ -1247,12 +1248,14 @@ class LiveLanguageServerTest {
     var file = Path.of("platform.ae");
     documents.open(file, "first overlay");
     documents.close(file);
-    var publication = documents.beginPublication(file, null, true);
+    var publication = documents.beginPublication(file, null);
     assertNotNull(publication);
     documents.open(file, "second overlay");
     documents.close(file);
 
-    assertFalse(documents.finishPublication(publication, List.of()));
+    var finding =
+        new LanguageServer.Diagnostic("platform.ae", 0, 0, 5, 1, "AE1", null, "test", "Invalid");
+    assertFalse(documents.finishPublication(publication, List.of(finding)));
   }
 
   @Test

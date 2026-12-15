@@ -138,7 +138,20 @@ final class DocumentLifecycle {
     updateFindingView();
   }
 
-  Publication beginPublication(Path file, Integer version, boolean empty) {
+  /// The engine may send this clear only once. Admit it and replace the findings before a tab can
+  /// close or reopen, so a change in buffer identity cannot discard an accepted clear.
+  boolean clearFindings(Path file, Integer version) {
+    var publication = admittedPublication(file, version, true);
+    if (publication == null) return false;
+    replaceFindings(publication, List.of());
+    return true;
+  }
+
+  Publication beginPublication(Path file, Integer version) {
+    return admittedPublication(file, version, false);
+  }
+
+  private Publication admittedPublication(Path file, Integer version, boolean empty) {
     var opened = open.get(file);
     // Versioned findings can still name the last overlay of a recently closed file.
     var compiled = opened != null || version == null ? opened : closing.get(file);
@@ -172,13 +185,18 @@ final class DocumentLifecycle {
     if (publication.open() == null
         && publication.version() != null
         && buffer(closing.get(file)) != publication.compiled()) return false;
+    replaceFindings(publication, entries);
+    return true;
+  }
+
+  private void replaceFindings(Publication publication, List<Diagnostic> entries) {
+    var file = publication.file();
     var checked = publication.checkedBuffer();
     findings.put(file, new FileFindings(List.copyOf(entries), checked));
     // A closed file now has findings for its last open text or its saved text.
     if (publication.open() == null && (checked != null || publication.version() == null))
       closing.remove(file);
     updateFindingView();
-    return true;
   }
 
   private static Buffer buffer(Document document) {

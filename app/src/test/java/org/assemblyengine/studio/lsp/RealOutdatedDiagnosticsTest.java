@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.lsp;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -14,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -24,8 +26,9 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Predicate;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.json.Json;
-import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 /// An edit sequence against an installed Engine: a valid file, an Undo that leaves it without its
 /// closing brace, Redo, seven Backspaces and a save. The engine sends a file's non-empty list after
@@ -45,8 +48,15 @@ class RealOutdatedDiagnosticsTest {
       """;
   @TempDir Path temp;
 
-  @Test
-  void theEmptyListForAnEarlierVersionClearsAnErrorThatNoLaterCompileRepeats() throws Exception {
+  enum TabState {
+    OPEN,
+    CLOSED,
+    REOPENED
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @EnumSource(TabState.class)
+  void theOnlyEmptyListReleasesAHeldError(TabState tab) throws Exception {
     assumeTrue(Files.isExecutable(AE), "runtime candidate not present at " + AE);
     var site = Files.createDirectories(temp.resolve("site")).toRealPath();
     Files.writeString(
@@ -82,8 +92,9 @@ class RealOutdatedDiagnosticsTest {
       awaitStatus(server, opened);
       assertEquals(List.of(), server.diagnostics());
 
-      // Undo leaves the file without its closing brace, and the engine says so.
-      String undone = SAVED.substring(0, SAVED.lastIndexOf('}'));
+      // Put the missing brace at the end of the last line so the correction still covers the
+      // finding when reopening compares the broken text with the saved file.
+      String undone = SAVED.substring(0, SAVED.lastIndexOf('}')).stripTrailing();
       var broken = output.passed(statusOf(2));
       server.changeDocument(FILE, undone);
       awaitStatus(server, broken);
@@ -95,7 +106,8 @@ class RealOutdatedDiagnosticsTest {
       // while seven Backspaces turn stone_bricks back into stone, and the file is saved.
       output.hold();
       server.changeDocument(FILE, SAVED);
-      output.awaitHeld(frame -> diagnosticsFor(frame, 3));
+      Predicate<Map<String, Object>> clear = frame -> emptyDiagnosticsFor(frame, 3);
+      output.awaitHeld(clear);
       String text = SAVED;
       for (int i = 0; i < "_bricks".length(); i++) {
         int at = text.indexOf("\"\n");
@@ -105,27 +117,45 @@ class RealOutdatedDiagnosticsTest {
       assertTrue(text.contains("\"minecraft:stone\""), text);
       Files.writeString(site.resolve(FILE), text);
       server.saveDocument(FILE, text);
-      var saved = output.passed(statusOf(3 + "_bricks".length()));
-      output.release();
-      awaitStatus(server, saved);
-
-      assertEquals(List.of(), server.diagnostics(), "the saved file is valid");
-
       int savedVersion = server.fileVersions().get(FILE.toString());
-      server.closeDocument(FILE);
-      var reopened = output.passed(statusOf(savedVersion + 1));
-      server.openDocument(FILE, text);
-      awaitStatus(server, reopened);
-      assertEquals(List.of(), server.diagnostics(), "the engine checked the reopened file");
+      var checked =
+          output.passed(
+              switch (tab) {
+                case OPEN -> statusOf(savedVersion);
+                case CLOSED -> closedStatus();
+                case REOPENED -> statusOf(savedVersion + 1);
+              });
+      if (tab != TabState.OPEN) {
+        server.closeDocument(FILE);
+        assertTrue(server.holdingBackErrors(), "closing retains the held error");
+      }
+      if (tab == TabState.REOPENED) server.openDocument(FILE, text);
+      assertTrue(server.holdingBackErrors(), "the error stays held until the empty list arrives");
+      assertEquals(List.of(), server.diagnostics(), "the old finding stays hidden");
+      output.releaseThrough(clear);
+      EngineWaits.await(server, () -> !server.holdingBackErrors(), "the only clearing list");
+      output.release();
+      awaitStatus(server, checked);
+
+      assertEquals("passed", server.status().orElseThrow().checks().get("source"));
+      assertEquals(List.of(), server.diagnostics());
+      assertFalse(server.holdingBackErrors(), "the engine completed the check");
     }
   }
 
-  private static boolean diagnosticsFor(Map<String, Object> frame, int version) {
+  private static boolean emptyDiagnosticsFor(Map<String, Object> frame, int version) {
     if (!"textDocument/publishDiagnostics".equals(frame.get("method"))) return false;
     var params = Json.object(frame.get("params"));
     return String.valueOf(params.get("uri")).endsWith("/platform.ae")
         && params.get("version") instanceof Number n
-        && n.intValue() == version;
+        && n.intValue() == version
+        && Json.array(params.get("diagnostics")).isEmpty();
+  }
+
+  private static Predicate<Map<String, Object>> closedStatus() {
+    return frame ->
+        "ae/status".equals(frame.get("method"))
+            && Json.object(Json.object(frame.get("params")).get("versions")).isEmpty();
   }
 
   private static Predicate<Map<String, Object>> statusOf(int version) {
@@ -165,7 +195,7 @@ class RealOutdatedDiagnosticsTest {
   private static final class HeldOutput extends Process {
     private final Process delegate;
     private final PipedInputStream stdout = new PipedInputStream(1 << 20);
-    private final List<byte[]> held = new ArrayList<>();
+    private final ArrayDeque<byte[]> held = new ArrayDeque<>();
     private final List<Watch> watches = new ArrayList<>();
     private final PipedOutputStream sink;
     private boolean holding;
@@ -234,6 +264,21 @@ class RealOutdatedDiagnosticsTest {
       var seen = new CompletableFuture<Map<String, Object>>();
       watches.add(new Watch(match, false, seen));
       return seen;
+    }
+
+    /// Passes the clear through while the status and every later frame still wait.
+    synchronized void releaseThrough(Predicate<Map<String, Object>> match) throws IOException {
+      while (!held.isEmpty()) {
+        var frame = held.removeFirst();
+        var message = message(frame);
+        sink.write(frame);
+        notice(message, false);
+        if (match.test(message)) {
+          sink.flush();
+          return;
+        }
+      }
+      throw new IllegalStateException("Expected a held engine frame");
     }
 
     /// Passes on the held frames in the order the engine wrote them, then stops holding.
