@@ -119,7 +119,12 @@ public final class ChildProcesses {
 
     /// A cancelled command signals descendants first while its launcher still identifies the tree.
     public void killDescendantsFirst() {
-      for (var child : entry.descendants.get()) signal(child, true);
+      for (var child : entry.descendants.get()) {
+        if (commandChildAlive(entry, child)) signal(child, true);
+      }
+      synchronized (entry) {
+        if (!commandParentAlive(entry)) return;
+      }
       try {
         entry.process.destroyForcibly();
       } catch (RuntimeException ignored) {
@@ -506,20 +511,24 @@ public final class ChildProcesses {
       if (!parentAlive) scanCommandDescendants(entry, false);
       boolean childAlive = false;
       var descendants = entry.descendants.get();
-      for (var child : descendants) {
-        try {
-          childAlive |= child.isAlive();
-        } catch (RuntimeException failure) {
-          entry.descendantObservationLost = true;
-          childAlive = true;
-        }
-      }
+      for (var child : descendants) childAlive |= commandChildAlive(entry, child);
       return new CommandLiveness(
           parentAlive,
           childAlive,
           entry.directObservationLost,
           entry.descendantObservationLost || entry.descendantLimitExceeded,
           !descendants.isEmpty());
+    }
+  }
+
+  private static boolean commandChildAlive(Entry entry, ProcessHandle child) {
+    try {
+      return child.isAlive();
+    } catch (RuntimeException failure) {
+      synchronized (entry) {
+        entry.descendantObservationLost = true;
+      }
+      return true;
     }
   }
 

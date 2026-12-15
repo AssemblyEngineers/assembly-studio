@@ -92,6 +92,7 @@ public final class RunLog {
     private State lastLocalState;
     private boolean lastLocalCancellation;
     private boolean lastLocalWaiting;
+    private boolean lastLocalTerminationUnconfirmed;
     private final long startNanos;
     private final Deque<Line> lines = new ArrayDeque<>();
     private int dropped;
@@ -204,13 +205,16 @@ public final class RunLog {
       var state = state();
       boolean cancellation = cancelRequested();
       boolean waiting = waitingToStart();
+      boolean terminationUnconfirmed = local.processTerminationUnconfirmed();
       boolean changed =
           state != lastLocalState
               || cancellation != lastLocalCancellation
-              || waiting != lastLocalWaiting;
+              || waiting != lastLocalWaiting
+              || terminationUnconfirmed != lastLocalTerminationUnconfirmed;
       lastLocalState = state;
       lastLocalCancellation = cancellation;
       lastLocalWaiting = waiting;
+      lastLocalTerminationUnconfirmed = terminationUnconfirmed;
       return changed;
     }
 

@@ -329,12 +329,18 @@ class LocalCommandRunsTest {
       var report = run.report();
       process.exitFirst();
       assertTrue(process.awaitFirstExitObservation());
+      var displayed = new CountDownLatch(1);
       SwingUtilities.invokeAndWait(() -> {
         view.requestClose(() -> fail("Close accepted while verification owns the site"), () -> {});
         assertNull(view.statusBar().actionLabel("server.recovery"));
         assertEquals("Open run", view.statusBar().actionLabel("view.runs"));
         view.statusBar().runAction("view.runs");
         assertSame(run, view.runLog().selected().localEntry());
+        view.runLog()
+            .onChange(() -> {
+              if (RunLog.summary(view.runLog().selected()).startsWith("Outcome unknown"))
+                displayed.countDown();
+            });
       });
       assertFalse(local.prepareQuit());
       CommandRunTestSignals.awaitHistoryChange(
@@ -343,10 +349,9 @@ class LocalCommandRunsTest {
       assertSame(report, run.report());
       assertTrue(report.lifecycle().releaseBlocked());
       assertFalse(run.succeeded());
-      SwingUtilities.invokeAndWait(() -> {
-        assertTrue(RunLog.summary(view.runLog().selected()).startsWith("Outcome unknown"));
-        view.requestClose(view::dispose, () -> fail("Close stayed blocked after verification"));
-      });
+      assertTrue(displayed.await(5, TimeUnit.SECONDS));
+      SwingUtilities.invokeAndWait(() ->
+          view.requestClose(view::dispose, () -> fail("Close stayed blocked after verification")));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
