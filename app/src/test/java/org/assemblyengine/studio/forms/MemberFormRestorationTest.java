@@ -23,10 +23,12 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import javax.swing.Action;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.LayoutFocusTraversalPolicy;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
@@ -35,13 +37,164 @@ import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.EditSaveProgress;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 final class MemberFormRestorationTest {
   private static final String SLOPE = "field-slope";
   private static final String REFUSAL = "The design changed during the save.";
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void aBusyTextFieldCanSaveItsDraftAfterTheEarlierSaveFinishes(boolean blur) throws Exception {
+    onEdt(focus -> {
+      var saves = new ArrayList<Save>();
+      var form =
+          form(
+              List.of(dataFile("first", "one.txt"), dataFile("second", "two.txt")),
+              focus::transfer,
+              null,
+              recordSaves(saves));
+      focus.afterCheck = form::dispose;
+      var first = named(form, "field-first", JTextField.class);
+      var second = named(form, "field-second", JTextField.class);
+      focus.transfer(first);
+      first.setText("new-one.txt");
+      focus.transfer(second);
+      assertSave(saves.getFirst(), "first", new MemberValue.TextValue("new-one.txt"));
+
+      second.setText("new-two.txt");
+      focus.press(second, KeyEvent.VK_ENTER, '\n');
+      assertEquals(1, saves.size());
+      saves.getFirst().finish().accept(MemberForm.Submission.APPLIED);
+      assertEquals("new-two.txt", second.getText());
+      assertSame(second, focus.getFocusOwner());
+      assertEquals(1, saves.size());
+
+      if (blur) focus.transfer(first);
+      else focus.press(second, KeyEvent.VK_ENTER, '\n');
+      assertEquals(2, saves.size());
+      assertSave(saves.getLast(), "second", new MemberValue.TextValue("new-two.txt"));
+      saves.getLast().finish().accept(MemberForm.Submission.APPLIED);
+      assertFalse(escapeAction(second).isEnabled());
+    });
+  }
+
+  @Test
+  void escapeCancelsAPrintAndStillRevertsTheUnacceptedText() throws Exception {
+    onEdt(focus -> {
+      var saves = new ArrayList<Save>();
+      var actions = new ArrayList<String>();
+      var form =
+          new MemberForm(
+              List.of(dataFile("source", "first.txt")),
+              List.of(),
+              null,
+              recordSaves(saves),
+              actions::add);
+      focus.afterCheck = form::dispose;
+      var field = named(form, "field-source", JTextField.class);
+      focus.transfer(field);
+      field.setText("submitted.txt");
+      focus.press(field, KeyEvent.VK_ENTER, '\n');
+      form.saveProgress("source", EditSaveProgress.PREPARING);
+      focus.press(field, KeyEvent.VK_ESCAPE, (char) 27);
+      assertEquals(List.of("design.cancel-save"), actions);
+      assertEquals("submitted.txt", field.getText());
+
+      form.saveProgress("source", EditSaveProgress.DONE);
+      saves.getFirst().finish().accept(MemberForm.Submission.NOT_APPLIED);
+      assertTrue(escapeAction(field).isEnabled());
+      focus.press(field, KeyEvent.VK_ESCAPE, (char) 27);
+      assertEquals("first.txt", field.getText());
+      assertEquals(1, saves.size());
+    });
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void settlingATextSaveKeepsTheNewerDraftAndSelection(boolean applied) throws Exception {
+    onEdt(focus -> {
+      var saves = new ArrayList<Save>();
+      var form =
+          form(List.of(dataFile("source", "first.txt")), focus::transfer, null, recordSaves(saves));
+      focus.afterCheck = form::dispose;
+      var field = named(form, "field-source", JTextField.class);
+      focus.transfer(field);
+      field.setText("submitted.txt");
+      focus.press(field, KeyEvent.VK_ENTER, '\n');
+      var save = saves.getFirst();
+      assertSave(save, "source", new MemberValue.TextValue("submitted.txt"));
+      field.setText("newer.txt");
+      field.setCaretPosition(6);
+      field.moveCaretPosition(2);
+      focus.press(field, KeyEvent.VK_ENTER, '\n');
+      assertEquals(1, saves.size());
+      assertFalse(save.current().getAsBoolean());
+
+      save.finish()
+          .accept(
+              applied ? MemberForm.Submission.APPLIED : new MemberForm.Submission(false, REFUSAL));
+      assertSame(field, focus.getFocusOwner());
+      assertEquals("newer.txt", field.getText());
+      assertEquals(6, field.getCaret().getMark());
+      assertEquals(2, field.getCaret().getDot());
+      assertFalse(named(form, "refusal-source", JTextComponent.class).isVisible());
+      assertTrue(escapeAction(field).isEnabled());
+      focus.press(field, KeyEvent.VK_ESCAPE, (char) 27);
+      assertEquals(applied ? "submitted.txt" : "first.txt", field.getText());
+      assertFalse(escapeAction(field).isEnabled());
+      assertEquals(1, saves.size());
+    });
+  }
+
+  @Test
+  void writingADefaultedTextSettingKeepsTheNewerDraftAcrossRelayout() throws Exception {
+    onEdt(focus -> {
+      var saves = new ArrayList<Save>();
+      var member =
+          new Member("source", MemberType.DATA_FILE, false, List.of(), List.of(), Optional.empty());
+      var fallback =
+          new WorkspaceClient.SettingValue(
+              Optional.of(new MemberValue.TextValue("site.txt")),
+              WorkspaceClient.ValueSource.DEFAULT);
+      var form =
+          MemberForm.siteSettings(
+              List.of(member),
+              List.of(),
+              null,
+              recordSaves(saves),
+              id -> fail("Unexpected action " + id),
+              MemberPresentation::fallback,
+              Map.of("source", fallback),
+              List.of(),
+              null);
+      focus.afterCheck = form::dispose;
+      var field = named(form, "field-source", JTextField.class);
+      focus.transfer(field);
+      field.setText("submitted.txt");
+      focus.press(field, KeyEvent.VK_ENTER, '\n');
+      assertSave(saves.getFirst(), "source", new MemberValue.TextValue("submitted.txt"));
+      field.setText("newer.txt");
+      field.setCaretPosition(6);
+      field.moveCaretPosition(2);
+      saves.getFirst().finish().accept(MemberForm.Submission.APPLIED);
+
+      var replacement = named(form, "field-source", JTextField.class);
+      assertNotSame(field, replacement);
+      assertEquals("newer.txt", replacement.getText());
+      assertEquals(6, replacement.getCaret().getMark());
+      assertEquals(2, replacement.getCaret().getDot());
+      focus.press(replacement, KeyEvent.VK_ESCAPE, (char) 27);
+      assertEquals("submitted.txt", replacement.getText());
+      assertEquals(1, saves.size());
+    });
+  }
 
   @Test
   void returnRetriesTheSameDraftAfterTabStartsAnEarlierSave() throws Exception {
@@ -387,6 +540,15 @@ final class MemberFormRestorationTest {
 
   private static Member integer(String name, long value) {
     return written(name, MemberType.INTEGER, new MemberValue.IntegerValue(value));
+  }
+
+  private static Member dataFile(String name, String path) {
+    return written(name, MemberType.DATA_FILE, new MemberValue.TextValue(path));
+  }
+
+  private static Action escapeAction(JTextField field) {
+    var key = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
+    return field.getActionMap().get(field.getInputMap().get(key));
   }
 
   private static Member written(String name, MemberType type, MemberValue value) {

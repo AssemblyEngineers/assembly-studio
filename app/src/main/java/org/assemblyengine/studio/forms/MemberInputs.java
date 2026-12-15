@@ -387,7 +387,6 @@ final class MemberInputs {
         if (text != null
             && text.getClientProperty("studio.numberField") instanceof NumberField number)
           number.refuseRange(validation.refusal());
-        ValueControl.refused(text);
         report(field.address(), validation.refusal());
         return;
       }

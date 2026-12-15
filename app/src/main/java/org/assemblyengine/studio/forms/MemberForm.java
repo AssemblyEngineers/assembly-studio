@@ -164,7 +164,7 @@ public final class MemberForm extends StudioPanel {
   private SubmittedInput submittedInput;
 
   /// The submitted spelling identifies a save even when a relayout replaces its text field.
-  private static final class SubmittedInput {
+  private final class SubmittedInput {
     final FocusTarget target;
     final String text;
     JTextField field;
@@ -177,10 +177,17 @@ public final class MemberForm extends StudioPanel {
 
     void rebind(JTextField replacement) {
       var previous = field;
+      boolean focused = previous.isFocusOwner();
+      var lifetime = inputs;
       // Replace the target before copying the text. Its document events belong to this save.
       field = replacement;
-      ValueControl.restoreSaveInput(previous, replacement);
-      ValueControl.cancelPendingSave(previous, null);
+      var selection = ValueControl.restoreSaveInput(previous, replacement);
+      if (focused && selection != null)
+        selection.restoreOnFocus(replacement, () -> lifetime.isOpen() && field == replacement);
+    }
+
+    void cancelWith(Runnable cancel) {
+      ValueControl.cancelPendingSave(field, text, cancel);
     }
 
     NumberField number() {
@@ -611,7 +618,7 @@ public final class MemberForm extends StudioPanel {
     disposed = true;
     releaseInheritedField();
     inputs.close();
-    if (submittedInput != null) ValueControl.cancelPendingSave(submittedInput.field, null);
+    if (submittedInput != null) submittedInput.cancelWith(null);
     inputChanged.run();
     unsubscribe.run();
   }
@@ -620,8 +627,7 @@ public final class MemberForm extends StudioPanel {
   public void saveProgress(String member, EditSaveProgress progress) {
     String message = progress.message();
     if (submittedInput != null)
-      ValueControl.cancelPendingSave(
-          submittedInput.field,
+      submittedInput.cancelWith(
           progress.awaitingPrint() && !disposed
               ? () -> actions.accept("design.cancel-save")
               : null);
@@ -2469,6 +2475,7 @@ public final class MemberForm extends StudioPanel {
       return;
     }
     if (unchanged(m, next)) {
+      if (edit.text() != null) ValueControl.accept(edit.text(), edit.text().getText());
       clearError(address);
       return;
     }
@@ -2530,23 +2537,34 @@ public final class MemberForm extends StudioPanel {
       inheritedRequest = null;
     if (disposed) return;
     if (!result.applied()) {
-      refuseChange(m, address, input, kit, currentNumber, current, result);
+      refuseChange(address, input, kit, currentNumber, current, result);
       return;
     }
     if (currentNumber != null) currentNumber.acceptInput();
     if (kit instanceof ReferenceList references
         && references.getClientProperty("studio.acceptReference") instanceof Runnable accept)
       accept.run();
+    applyChange(m, address, next, structural, input);
+    if (submittedInput == input) submittedInput = null;
+  }
+
+  private void applyChange(
+      Member m, ShapeId address, MemberValue next, boolean structural, SubmittedInput input) {
     // The existing controls are bound to the values before this save is applied.
     var focus = structural ? captureStructuralFocus() : null;
     boolean removedPoints = shortenedPath(m, next);
     expireShortenedListTarget(m, next);
+    // A text save can change the rows while the writer is finishing. Rebind its field through that
+    // render so a later draft and selection survive alongside the now-accepted spelling.
+    if (submittedInput == input
+        && (!structural || input == null || !ValueControl.tracksText(input.field)))
+      submittedInput = null;
     acceptValue(m, address, next, input);
     if (focus != null) refreshAfterStructuralChange(m, next, removedPoints, focus);
   }
 
   private void acceptValue(Member m, ShapeId address, MemberValue next, SubmittedInput input) {
-    if (submittedInput == input) submittedInput = null;
+    if (input != null) ValueControl.accept(input.field, input.text);
     if (next == null) values.remove(m.name());
     else values.put(m.name(), next);
     if (isDraft(m)) draft = null;
@@ -2556,15 +2574,12 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void refuseChange(
-      Member m,
       ShapeId address,
       SubmittedInput input,
       JComponent kit,
       NumberField currentNumber,
       boolean current,
       Submission result) {
-    if (input != null && (result.inlineError() != null || cellBlock(m)))
-      ValueControl.refused(input.field);
     if (result.inlineError() != null && (input == null || current)) {
       if (currentNumber != null) currentNumber.setInvalidMessage(result.inlineError());
       if (kit instanceof DescribedMenu<?> menu) menu.setInvalidMessage(result.inlineError());

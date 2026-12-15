@@ -21,9 +21,9 @@ import org.assemblyengine.studio.ui.kit.NumberField;
 
 final class ValueControl {
   private static final String CANCEL_PENDING_SAVE = "studio.cancelPendingSave";
-  private static final String LAST_SUBMITTED = "studio.lastSubmittedValue";
-  private static final String BEFORE_SUBMIT = "studio.valueBeforeSubmit";
-  private static final String REVERTED = "studio.valueReverted";
+  private static final String ACCEPTED_TEXT = "studio.acceptedText";
+
+  private record PendingCancellation(String spelling, Runnable cancel) {}
 
   private ValueControl() {}
 
@@ -83,7 +83,6 @@ final class ValueControl {
     } else if (type == MemberType.INTEGERS) {
       var entries = integers(source.getText());
       if (entries == null) {
-        refused(source);
         refusal.accept("Enter whole numbers separated by commas, such as [3, 0, 5].");
       } else save.accept(source, entries);
     } else save.accept(source, new MemberValue.TextValue(source.getText()));
@@ -113,15 +112,8 @@ final class ValueControl {
     return new MemberValue.IntegersValue(values);
   }
 
-  static void listen(JTextField field, Consumer<JTextField> commit) {
-    listen(field, commit, () -> {});
-  }
-
-  /// @param reverted runs after Escape puts back the last valid value, so a refusal of the text it
-  ///   replaced no longer stands
-  static void listen(JTextField field, Consumer<JTextField> commit, Runnable reverted) {
-    field.putClientProperty(LAST_SUBMITTED, field.getText());
-    field.putClientProperty(REVERTED, reverted);
+  private static void listen(JTextField field, Consumer<JTextField> commit, Runnable reverted) {
+    field.putClientProperty(ACCEPTED_TEXT, field.getText());
     field.addActionListener(e -> {
       if (field.getClientProperty(CANCEL_PENDING_SAVE) != null) return;
       submit(field, commit);
@@ -145,18 +137,13 @@ final class ValueControl {
             new AbstractAction() {
               @Override
               public boolean isEnabled() {
-                return !field.getText().equals(field.getClientProperty(LAST_SUBMITTED))
+                return !field.getText().equals(field.getClientProperty(ACCEPTED_TEXT))
                     || field.getClientProperty(CANCEL_PENDING_SAVE) != null;
               }
 
               @Override
               public void actionPerformed(java.awt.event.ActionEvent event) {
-                var submitted = (String) field.getClientProperty(LAST_SUBMITTED);
-                if (!field.getText().equals(submitted)) {
-                  field.setText(submitted);
-                  if (field.getClientProperty(REVERTED) instanceof Runnable revert) revert.run();
-                } else if (field.getClientProperty(CANCEL_PENDING_SAVE) instanceof Runnable cancel)
-                  cancel.run();
+                revertOrCancel(field, reverted);
               }
             });
     field.addFocusListener(
@@ -165,7 +152,7 @@ final class ValueControl {
           public void focusLost(FocusEvent e) {
             if (!e.isTemporary()
                 && field.getClientProperty(CANCEL_PENDING_SAVE) == null
-                && !field.getText().equals(field.getClientProperty(LAST_SUBMITTED))) {
+                && !field.getText().equals(field.getClientProperty(ACCEPTED_TEXT))) {
               submit(field, commit);
             }
           }
@@ -174,39 +161,53 @@ final class ValueControl {
 
   private static void submit(JTextField field, Consumer<JTextField> commit) {
     if (!field.isEnabled() || !field.isEditable()) return;
-    field.putClientProperty(BEFORE_SUBMIT, field.getClientProperty(LAST_SUBMITTED));
-    field.putClientProperty(LAST_SUBMITTED, field.getText());
     commit.accept(field);
   }
 
-  /// The text just submitted was refused, so it never became the field's value: the value before it
-  /// stays the one Escape puts back.
-  static void refused(JTextField field) {
-    if (field == null || !field.getText().equals(field.getClientProperty(LAST_SUBMITTED))) return;
-    field.putClientProperty(LAST_SUBMITTED, field.getClientProperty(BEFORE_SUBMIT));
-  }
-
-  static void cancelPendingSave(JTextField field, Runnable cancel) {
-    if (field != null) {
-      field.putClientProperty(CANCEL_PENDING_SAVE, cancel);
-      if (field.getClientProperty("studio.numberField")
-          instanceof org.assemblyengine.studio.ui.kit.NumberField number)
-        number.cancelPendingSave(cancel);
+  private static void revertOrCancel(JTextField field, Runnable reverted) {
+    var accepted = (String) field.getClientProperty(ACCEPTED_TEXT);
+    var text = field.getText();
+    if (field.getClientProperty(CANCEL_PENDING_SAVE) instanceof PendingCancellation pending
+        && (text.equals(pending.spelling()) || text.equals(accepted))) {
+      pending.cancel().run();
+    } else if (!text.equals(accepted)) {
+      field.setText(accepted);
+      reverted.run();
     }
   }
 
-  static void restoreSaveInput(JTextField previous, JTextField replacement) {
-    replacement.putClientProperty(LAST_SUBMITTED, previous.getClientProperty(LAST_SUBMITTED));
-    replacement.putClientProperty(BEFORE_SUBMIT, previous.getClientProperty(BEFORE_SUBMIT));
+  /// Escape and blur follow accepted text. Merely attempting a save leaves that baseline in place.
+  static void accept(JTextField field, String spelling) {
+    if (tracksText(field)) field.putClientProperty(ACCEPTED_TEXT, spelling);
+  }
+
+  static boolean tracksText(JTextField field) {
+    return field.getClientProperty(ACCEPTED_TEXT) != null;
+  }
+
+  static void cancelPendingSave(JTextField field, String spelling, Runnable cancel) {
+    field.putClientProperty(
+        CANCEL_PENDING_SAVE, cancel == null ? null : new PendingCancellation(spelling, cancel));
+    if (field.getClientProperty("studio.numberField")
+        instanceof org.assemblyengine.studio.ui.kit.NumberField number)
+      number.cancelPendingSave(cancel);
+  }
+
+  static FieldSelection restoreSaveInput(JTextField previous, JTextField replacement) {
+    var selection = tracksText(previous) ? new FieldSelection(previous) : null;
+    replacement.putClientProperty(ACCEPTED_TEXT, previous.getClientProperty(ACCEPTED_TEXT));
     replacement.putClientProperty(
         CANCEL_PENDING_SAVE, previous.getClientProperty(CANCEL_PENDING_SAVE));
-    previous.putClientProperty(CANCEL_PENDING_SAVE, null);
-    replacement.setText(previous.getText());
+    if (selection == null || !selection.matches(replacement))
+      replacement.setText(previous.getText());
+    if (selection != null) selection.apply(replacement);
     if (previous.getClientProperty("studio.numberField")
             instanceof org.assemblyengine.studio.ui.kit.NumberField oldNumber
         && replacement.getClientProperty("studio.numberField")
             instanceof org.assemblyengine.studio.ui.kit.NumberField newNumber)
       newNumber.copyPendingFrom(oldNumber);
+    cancelPendingSave(previous, null, null);
+    return selection;
   }
 
   static void listenText(JTextField field, Runnable listener) {

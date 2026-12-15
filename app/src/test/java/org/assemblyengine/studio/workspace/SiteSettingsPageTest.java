@@ -11,8 +11,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Container;
+import java.awt.event.FocusEvent;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -22,10 +25,12 @@ import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions.LevelSettings;
 import org.assemblyengine.studio.api.Jobs.Box;
 import org.assemblyengine.studio.api.Jobs.Cell;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
@@ -39,6 +44,7 @@ import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 class SiteSettingsPageTest {
   private static final String COMPONENT = "terrain";
@@ -50,6 +56,54 @@ class SiteSettingsPageTest {
       List.of(
           new Element("grade", "pad", COMPONENT, "grade.ae", 0, 2, null),
           new Element("berm", "pad", COMPONENT, "berm.ae", 0, 2, null));
+
+  @Test
+  void aSiteTextSaveDeclinedDuringAnElementSaveCanRetryOnBlur(@TempDir Path site) throws Exception {
+    var elementFile = Files.writeString(site.resolve("grade.ae"), "original.txt\n");
+    var settingsFile = Files.writeString(site.resolve("settings.ae"), "site.txt\n");
+    try (var fixture = onEdt(() -> new Fixture(true))) {
+      SwingUtilities.invokeAndWait(() -> fixture.deliverDataFile());
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.inspector.onNamedEdit((edit, name, done) -> {
+          var applied = new WorkspaceEditApplier(site, path -> Optional.empty()).apply(edit);
+          done.accept(assertInstanceOf(WorkspaceEditApplier.Applied.class, applied));
+        });
+        var element = assertInstanceOf(JTextField.class, named(fixture.inspector, "field-source"));
+        element.setText("element-edit.txt");
+        element.postActionEvent();
+        assertEquals(1, fixture.prints.size());
+
+        fixture.openSiteSettings();
+        var field = fixture.field("source");
+        field.setText("site-edit.txt");
+        field.postActionEvent();
+        assertEquals(1, fixture.prints.size());
+        assertNull(fixture.inspector.recoveryDetails());
+        var print = fixture.prints.getFirst();
+        assertEquals("element-edit.txt", print.parameters().get("value"));
+        print.reply().complete(fixture.filePrint(elementFile, "original.txt", "element-edit.txt"));
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(1, fixture.tabs().getSelectedIndex());
+        assertEquals("grade", fixture.selection.current());
+        var field = fixture.field("source");
+        assertEquals("site-edit.txt", field.getText());
+        var escape = field.getInputMap().get(KeyStroke.getKeyStroke("ESCAPE"));
+        assertTrue(field.getActionMap().get(escape).isEnabled());
+        var blur = new FocusEvent(field, FocusEvent.FOCUS_LOST, false, fixture.tabs());
+        for (var listener : field.getFocusListeners()) listener.focusLost(blur);
+        assertEquals(2, fixture.prints.size());
+        var print = fixture.prints.getLast();
+        assertEquals("source", print.parameters().get("member"));
+        assertEquals("site-edit.txt", print.parameters().get("value"));
+        assertEquals(Map.of("group", "layout"), print.parameters().get("target"));
+        print.reply().complete(fixture.filePrint(settingsFile, "site.txt", "site-edit.txt"));
+      });
+      SwingUtilities.invokeAndWait(() -> assertNull(fixture.inspector.recoveryDetails()));
+      assertEquals("element-edit.txt\n", Files.readString(elementFile));
+      assertEquals("site-edit.txt\n", Files.readString(settingsFile));
+    }
+  }
 
   @Test
   void elementSelectionsReadCurrentSiteFactsBeforeSiteControlsExist() throws Exception {
@@ -269,7 +323,7 @@ class SiteSettingsPageTest {
             return field;
           });
       SwingUtilities.invokeAndWait(() -> {
-        fixture.prints.getFirst().complete(fixture.printReply());
+        fixture.prints.getFirst().reply().complete(fixture.printReply());
         assertNull(fixture.inspector.recoveryDetails());
       });
       SwingUtilities.invokeAndWait(() -> {
@@ -330,10 +384,12 @@ class SiteSettingsPageTest {
     });
   }
 
+  private record PendingPrint(Map<String, Object> parameters, CompletableFuture<Object> reply) {}
+
   private static final class Fixture implements ServeChannel, AutoCloseable {
     private final UnavailableLanguageServer fallback = new UnavailableLanguageServer();
     private final List<CompletableFuture<Object>> loads = new ArrayList<>();
-    private final List<CompletableFuture<Object>> prints = new ArrayList<>();
+    private final List<PendingPrint> prints = new ArrayList<>();
     private int revision = 1;
     private long generation = 1;
     private long designCheckRevision = 1;
@@ -342,8 +398,14 @@ class SiteSettingsPageTest {
     private Optional<DesignCheck> completed = Optional.empty();
     private final ElementSelection selection = new ElementSelection();
     private final ElementInspector inspector;
+    private final boolean withDataFile;
 
     Fixture() {
+      this(false);
+    }
+
+    Fixture(boolean withDataFile) {
+      this.withDataFile = withDataFile;
       StudioTheme.install(Theme.DARK);
       inspector =
           new ElementInspector(
@@ -435,7 +497,11 @@ class SiteSettingsPageTest {
       return switch (method) {
         case "ae/workspace/settings" -> defer(loads);
         case "ae/workspace/members" -> CompletableFuture.completedFuture(members(params));
-        case "ae/workspace/print" -> defer(prints);
+        case "ae/workspace/print" -> {
+          var reply = new CompletableFuture<Object>();
+          prints.add(new PendingPrint(params, reply));
+          yield reply;
+        }
         default -> throw new AssertionError(method);
       };
     }
@@ -451,9 +517,29 @@ class SiteSettingsPageTest {
       return Json.parse(
           """
           {"compile":%d,"snapshot":"%s","versions":{},"stale":%b,
-           "element":{"name":"%s","kind":"pad","component":"terrain"},"members":[]}
+           "element":{"name":"%s","kind":"pad","component":"terrain"},"members":[%s]}
           """
-              .formatted(revision, snapshot(), stale, path.substring(0, path.lastIndexOf('.'))));
+              .formatted(
+                  revision,
+                  snapshot(),
+                  stale,
+                  path.substring(0, path.lastIndexOf('.')),
+                  withDataFile ? dataFile("original.txt", "") : ""));
+    }
+
+    void deliverDataFile() {
+      deliverSettings(
+          "",
+          "",
+          dataFile("site.txt", ",\"effectiveValue\":\"site.txt\",\"valueSource\":\"written\""));
+    }
+
+    private static String dataFile(String name, String effective) {
+      return """
+      {"name":"source","type":"DATA_FILE","presence":"optional","words":null,"fields":null,
+       "value":"%s","range":{"start":{"line":0,"character":0},"end":{"line":0,"character":%d}}%s}
+      """
+          .formatted(name, name.length(), effective);
     }
 
     void deliver(int interval) {
@@ -526,6 +612,24 @@ class SiteSettingsPageTest {
                        "newText":"settings grading { interval = 5 }"}]}]}}
           """
               .formatted(revision, snapshot()));
+    }
+
+    Object filePrint(Path file, String before, String value) {
+      return Json.parse(
+          """
+          {"compile":%d,"snapshot":"%s","versions":{},"stale":false,"text":%s,
+           "edit":{"documentChanges":[{
+             "textDocument":{"uri":"%s","version":null},
+             "edits":[{"range":{"start":{"line":0,"character":0},"end":{"line":0,"character":%d}},
+                       "newText":%s}]}]}}
+          """
+              .formatted(
+                  revision,
+                  snapshot(),
+                  Json.encode(value),
+                  file.toUri(),
+                  before.length(),
+                  Json.encode(value)));
     }
 
     @Override
