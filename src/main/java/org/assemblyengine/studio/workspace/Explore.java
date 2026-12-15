@@ -7,14 +7,12 @@ import java.awt.Component;
 import java.awt.Cursor;
 import java.awt.Dimension;
 import java.awt.Point;
-import java.awt.event.ComponentAdapter;
-import java.awt.event.ComponentEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.concurrent.CompletableFuture;
+import java.util.Optional;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.JLabel;
@@ -27,6 +25,9 @@ import javax.swing.SwingUtilities;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.extensions.ExtensionSession;
+import org.assemblyengine.studio.extensions.ExtensionSession.Recovery;
+import org.assemblyengine.studio.extensions.ExtensionSession.UnavailableExtension;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
@@ -148,14 +149,25 @@ final class Explore extends StudioPanel {
   private final StudioKit.Command trust;
   private final StudioKit.Command manage;
   private final StudioKit.Command findAction;
+  private final JPanel guidance = Ui.stack(px("space-2"));
   private final JPanel column = Ui.stack(px("space-2"));
   private final JPanel results =
       new StudioPanel(new BorderLayout()) {
         @Override
         public Dimension getPreferredSize() {
+          if (!(getParent() instanceof JViewport host)) return super.getPreferredSize();
+          int width = host.getExtentSize().width;
+          fitCopy(width);
           var size = super.getPreferredSize();
-          if (getParent() instanceof JViewport host) size.width = host.getExtentSize().width;
+          size.width = width;
           return size;
+        }
+
+        @Override
+        public void doLayout() {
+          // The scrollbar can narrow the view after its preferred size was measured.
+          fitCopy(getWidth());
+          super.doLayout();
         }
       };
 
@@ -173,7 +185,8 @@ final class Explore extends StudioPanel {
   private final List<Result> buttons = new ArrayList<>();
   private final List<Component> rows = new ArrayList<>();
   private List<Entry> catalog = List.of();
-  private CompletableFuture<Void> extensionChecks;
+  private ExtensionSession session;
+  private int extensionRows;
   private final JScrollPane scroll =
       new JScrollPane(
           results,
@@ -244,21 +257,16 @@ final class Explore extends StudioPanel {
     extensionHelp.setBorder(Ui.pad(0, inset, 0, inset));
     for (var item : List.of(noMatches, extensionHelp, trust, manage, findAction)) {
       item.setVisible(false);
-      column.add(item);
+      guidance.add(item);
     }
+    guidance.setVisible(false);
+    column.add(guidance);
     column.setBorder(Ui.pad(0, inset, px("space-16"), inset));
-    column.addComponentListener(
-        new ComponentAdapter() {
-          @Override
-          public void componentResized(ComponentEvent event) {
-            measureCopy();
-          }
-        });
     results.add(column, BorderLayout.NORTH);
   }
 
   void refresh() {
-    observeExtensionChecks();
+    observeSession();
     var entries = collectEntries();
     if (!catalog.equals(entries)) {
       catalog = List.copyOf(entries);
@@ -270,14 +278,10 @@ final class Explore extends StudioPanel {
     }
   }
 
-  private void observeExtensionChecks() {
-    if (extensionChecks != null) return;
-    var session = owner.extensionSession();
-    if (session == null) return;
-    extensionChecks = session.ready();
-    // A declined module can finish the check without registering or removing any commands.
-    if (!extensionChecks.isDone())
-      extensionChecks.thenRunAsync(refreshDesk, SwingUtilities::invokeLater);
+  private void observeSession() {
+    if (session != null) return;
+    session = owner.extensionSession();
+    if (session != null) session.onAvailabilityChanged(refreshDesk);
   }
 
   private List<Entry> collectEntries() {
@@ -303,7 +307,7 @@ final class Explore extends StudioPanel {
               tool == null ? "" : tool.description()));
     }
     entries.addAll(BUILTINS);
-    if (extensionChecks != null) entries.add(MANAGE);
+    if (session != null) entries.add(MANAGE);
     entries.add(FIND_ACTION);
     return entries;
   }
@@ -334,6 +338,7 @@ final class Explore extends StudioPanel {
     buttons.clear();
     rows.forEach(column::remove);
     rows.clear();
+    extensionRows = 0;
     String group = null;
     for (var entry : catalog) {
       if (!entry.matches(query)) continue;
@@ -346,10 +351,10 @@ final class Explore extends StudioPanel {
         rows.add(heading);
       }
       addResult(entry);
+      if (entry.id().startsWith("extension.")) extensionRows = rows.size();
     }
     rows.forEach(column::add);
     updateGuidance();
-    measureCopy();
     column.repaint();
     scroll.getViewport().setViewPosition(new Point());
     updateDrawing();
@@ -358,32 +363,83 @@ final class Explore extends StudioPanel {
   private void updateGuidance() {
     boolean browsing = search.getText().isBlank();
     boolean emptySearch = !browsing && buttons.isEmpty();
-    boolean offerExtensionHelp = (browsing || emptySearch) && extensionChecks != null;
-    boolean offerTrust = offerExtensionHelp && trust.refresh().isEmpty();
-    boolean checking = offerExtensionHelp && !extensionChecks.isDone();
-    boolean offerManage =
-        offerExtensionHelp && (browsing || !offerTrust && !checking) && manage.refresh().isEmpty();
-    // The live catalog can omit tools for many reasons. A saved decision alone applies across
-    // sites, so guidance must never attribute an empty search to a particular extension.
-    String help = "";
-    if (offerTrust) help = "Studio checks for extension tools after you trust this site.";
-    else if (checking) help = "Studio is checking for extension tools.";
-    else if (offerManage)
-      help = "If you chose Do not load for an extension, forget that decision and reopen the site.";
+    var extension = extensionGuidance(browsing, emptySearch);
+    String help = extension.text();
     if (!extensionHelp.getText().equals(help)) {
       extensionHelp.setText(help);
       extensionHelp.getAccessibleContext().setAccessibleName(help);
     }
-    extensionHelp.setVisible(!help.isEmpty());
     noMatches.setVisible(emptySearch);
-    showRecovery(trust, offerTrust);
-    showRecovery(manage, offerManage);
+    showRecovery(extensionHelp, !help.isEmpty());
+    showRecovery(trust, extension.trust());
+    showRecovery(manage, extension.manage());
     showRecovery(findAction, emptySearch && findAction.refresh().isEmpty());
+    guidance.setVisible(emptySearch || extension.manage() || !help.isEmpty());
+    // Show live extension tools first. Keep general settings after the catalog on a healthy site.
+    int position = emptySearch ? 0 : help.isEmpty() ? rows.size() : extensionRows;
+    if (column.getComponentZOrder(guidance) != position) {
+      column.setComponentZOrder(guidance, position);
+      column.revalidate();
+      column.repaint();
+    }
   }
 
-  private void showRecovery(StudioKit.Command button, boolean visible) {
-    if (!visible && button.isFocusOwner()) search.requestFocusInWindow();
-    button.setVisible(visible);
+  private record ExtensionGuidance(String text, boolean trust, boolean manage) {}
+
+  private ExtensionGuidance extensionGuidance(boolean browsing, boolean emptySearch) {
+    if (session == null || !browsing && !emptySearch)
+      return new ExtensionGuidance("", false, false);
+    var availability = session.availability();
+    boolean offerTrust = trust.refresh().isEmpty();
+    boolean checking = availability.checking();
+    boolean offerManage = (browsing || !offerTrust && !checking) && manage.refresh().isEmpty();
+    if (offerTrust)
+      return new ExtensionGuidance(
+          "Studio checks for extension tools after you trust this site.", true, offerManage);
+    if (checking)
+      return new ExtensionGuidance("Studio is checking for extension tools.", false, offerManage);
+    return new ExtensionGuidance(extensionHelp(availability.unavailable()), false, offerManage);
+  }
+
+  private static String extensionHelp(List<UnavailableExtension> unavailable) {
+    // These are site load outcomes. An empty query result does not establish why a tool is absent.
+    var messages = new ArrayList<String>();
+    var refused = recoveryNames(unavailable, Recovery.FORGET_DECISION);
+    if (!refused.isEmpty()) {
+      String permission = refused.size() == 1 ? "its saved permission" : "their saved permissions";
+      messages.add(
+          "Studio didn’t load "
+              + String.join(", ", refused)
+              + ". Forget "
+              + permission
+              + " in Manage extensions, then close and reopen this site.");
+    }
+    String reopen = String.join(", ", recoveryNames(unavailable, Recovery.REOPEN_SITE));
+    if (!reopen.isEmpty()) {
+      messages.add("Close and reopen this site to check for " + reopen + " again.");
+    } else if (unavailable.stream().anyMatch(item -> item.recovery() == Recovery.REOPEN_SITE)) {
+      messages.add("Close and reopen this site to check its extensions again.");
+    }
+    var failed = recoveryNames(unavailable, Recovery.REVIEW_NOTICE);
+    if (!failed.isEmpty()) messages.add("Studio couldn’t load " + String.join(", ", failed) + ".");
+    if (unavailable.stream().anyMatch(item -> item.recovery() == Recovery.REVIEW_NOTICE))
+      messages.add("See the workspace notice for extension details.");
+    return String.join(" ", messages);
+  }
+
+  private static List<String> recoveryNames(
+      List<UnavailableExtension> unavailable, Recovery recovery) {
+    return unavailable.stream()
+        .filter(item -> item.recovery() == recovery)
+        .map(UnavailableExtension::name)
+        .flatMap(Optional::stream)
+        .sorted()
+        .toList();
+  }
+
+  private void showRecovery(Component item, boolean visible) {
+    if (!visible && item.isFocusOwner()) search.requestFocusInWindow();
+    item.setVisible(visible);
   }
 
   private void addResult(Entry entry) {
@@ -439,12 +495,12 @@ final class Explore extends StudioPanel {
     return detail;
   }
 
-  private void measureCopy() {
-    int width = column.getWidth() - column.getInsets().left - column.getInsets().right;
+  private void fitCopy(int panelWidth) {
+    int width = panelWidth - column.getInsets().left - column.getInsets().right;
     if (width <= 0) return;
+    extensionHelp.setWidthHint(width);
     for (var item : column.getComponents())
       if (item instanceof Prose prose) prose.setWidthHint(width);
-    column.revalidate();
   }
 
   void focusSearch() {

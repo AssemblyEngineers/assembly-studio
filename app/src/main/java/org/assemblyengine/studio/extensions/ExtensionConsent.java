@@ -22,6 +22,7 @@ import java.util.concurrent.Executor;
 import java.util.function.BiPredicate;
 import java.util.function.Supplier;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.json.Json;
 
 /// Owns saved permissions and in-flight load decisions across sites using the same preferences.
@@ -115,6 +116,13 @@ final class ExtensionConsent {
       return revision == permission.revision;
     }
 
+    /// Registers on the EDT for one deferred notification when this revision retires. An already
+    /// retired revision also posts a notification. Admission retires the revision even if the
+    /// change later fails to save.
+    Registration onRetired(Runnable listener) {
+      return permission.onRetired(revision, listener);
+    }
+
     /// Commit only session bookkeeping here. Host and module callbacks can reenter the EDT.
     boolean publish(Runnable install) {
       synchronized (permission) {
@@ -131,6 +139,7 @@ final class ExtensionConsent {
     private final Path file;
     private final Path lockFile;
     private final Object disk = new Object();
+    private final List<Retirement> retirementListeners = new ArrayList<>();
     private volatile long revision;
     private LoadDecision pending;
     private CompletableFuture<Void> lastChange = CompletableFuture.completedFuture(null);
@@ -169,13 +178,29 @@ final class ExtensionConsent {
       else decision.answer.completeExceptionally(failure);
     }
 
+    private Registration onRetired(long observedRevision, Runnable listener) {
+      var retirement = new Retirement(listener);
+      synchronized (this) {
+        // Check and subscribe together so admission cannot pass an unregistered observer.
+        if (revision == observedRevision) {
+          retirementListeners.add(retirement);
+          return retirement;
+        }
+      }
+      retirement.post();
+      return retirement;
+    }
+
     CompletableFuture<Void> change(Change change, Executor io) {
       LoadDecision retired;
+      List<Retirement> notifications;
       CompletableFuture<Void> written;
       synchronized (this) {
         revision++;
         retired = pending;
         pending = null;
+        notifications = List.copyOf(retirementListeners);
+        retirementListeners.clear();
         // A failed change is reported to its caller. Later operations still read the saved state.
         written =
             lastChange.handleAsync(
@@ -188,7 +213,34 @@ final class ExtensionConsent {
         lastChange = written;
       }
       if (retired != null) retired.answer.complete(false);
+      notifications.forEach(Retirement::post);
       return written.copy();
+    }
+
+    private final class Retirement implements Registration {
+      // Only the EDT touches the listener. Closing releases it even after delivery is queued.
+      private Runnable listener;
+
+      private Retirement(Runnable listener) {
+        this.listener = listener;
+      }
+
+      private void post() {
+        SwingUtilities.invokeLater(() -> {
+          var delivery = listener;
+          listener = null;
+          if (delivery != null) delivery.run();
+        });
+      }
+
+      @Override
+      public void close() {
+        if (listener == null) return;
+        listener = null;
+        synchronized (Permission.this) {
+          retirementListeners.remove(this);
+        }
+      }
     }
 
     private Optional<Saved> readForLoad(LoadDecision decision, String name) {

@@ -842,6 +842,7 @@ class StudioDeskTest {
       recovery.complete(null);
       owner.extensionSession().ready().get(10, TimeUnit.SECONDS);
       verifyExplorePermission(owner, theme);
+      verifyForgottenExplorePermission(owner, theme);
       assertEquals(StudioPreferences.SiteTrust.UNASKED, preferences.siteTrust(site));
     } finally {
       recovery.complete(null);
@@ -926,15 +927,43 @@ class StudioDeskTest {
       var search = find(explore, JTextField.class, null);
       assertEquals("fixture.test", search.getText());
       assertTrue(owner.extensionSession().loadedModules().isEmpty());
-      assertTrue(exploreHelp(explore).contains("forget that decision"));
+      assertTrue(exploreHelp(explore).contains("Studio didn’t load fixture.test."));
+      assertTrue(exploreHelp(explore).contains("Forget its saved permission in Manage extensions"));
       assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
       assertNotNull(find(explore, JButton.class, "app.palette"));
       captureExplore(owner, "permission", theme);
       search.setText("");
-      assertTrue(exploreHelp(explore).contains("forget that decision"));
+      assertTrue(exploreHelp(explore).contains("Studio didn’t load fixture.test."));
       assertNotNull(find(explore, JButton.class, WorkspaceTextures.BUILD));
       paint(owner, "explore-browse-" + theme.id(), 960, 640);
       search.setText("fixture.test");
+    });
+  }
+
+  private static void verifyForgottenExplorePermission(WorkspaceView owner, Theme theme)
+      throws Exception {
+    var session = owner.extensionSession();
+    var saved = new FutureTask<>(session::rememberedDecisions);
+    SwingUtilities.invokeAndWait(saved);
+    var decision = saved.get().get(5, TimeUnit.SECONDS).getFirst();
+    var forget = new FutureTask<>(() -> session.forgetDecision(decision.fingerprint()));
+    SwingUtilities.invokeAndWait(() -> {
+      var dialog =
+          WorkspaceView.forgetExtensionDialog(decision.name(), decision.fingerprint(), forget);
+      dialog.primaryButton().doClick(0);
+    });
+    forget.get(5, TimeUnit.SECONDS).get(5, TimeUnit.SECONDS);
+    await(
+        "extension reopen guidance",
+        () ->
+            exploreHelp(find(owner, Explore.class, null))
+                .equals("Close and reopen this site to check for fixture.test again."));
+    SwingUtilities.invokeAndWait(() -> {
+      var explore = find(owner, Explore.class, null);
+      assertTrue(session.loadedModules().isEmpty());
+      assertNotNull(find(explore, JButton.class, "extensions.manage"));
+      assertNotNull(find(explore, JButton.class, "app.palette"));
+      captureExplore(owner, "forgot", theme);
       owner.run("language.forget-trust");
     });
     SwingUtilities.invokeAndWait(() -> {
@@ -1016,10 +1045,11 @@ class StudioDeskTest {
     var greet = "extension.fixture.test.action.greet";
     assertNotNull(find(explore, JButton.class, greet));
     assertNotNull(find(explore, JButton.class, "extensions.manage"));
+    captureExplore(owner, "mixed", Theme.DARK);
     search.setText("earthworks");
     assertNull(find(explore, JButton.class, greet));
-    assertTrue(exploreHelp(explore).contains("forget that decision"));
-    assertFalse(exploreHelp(explore).contains("earthworks"));
+    assertTrue(exploreHelp(explore).contains("Studio didn’t load earthworks."));
+    assertTrue(exploreHelp(explore).contains("Forget its saved permission"));
     assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
     search.setText("greet");
     assertTrue(find(explore, JButton.class, greet).isEnabled());
@@ -1131,10 +1161,17 @@ class StudioDeskTest {
         });
     SwingUtilities.invokeAndWait(started);
     started.get().get(10, TimeUnit.SECONDS);
+    await(
+        "extension tools in Explore",
+        () -> {
+          var explore = find(owner, Explore.class, null);
+          return explore != null && find(explore, JTextArea.class, "exploreExtensionHelp") == null;
+        });
     SwingUtilities.invokeAndWait(() -> {
       assertEquals(1, owner.extensionSession().loadedModules().size());
       var explore = find(owner, Explore.class, null);
       assertNotNull(explore);
+      verifyExploreWithoutRecovery(explore);
       var filter = find(explore, JTextField.class, null);
       filter.setText("textures");
       assertNotNull(find(explore, JButton.class, WorkspaceTextures.BUILD));
@@ -1158,6 +1195,68 @@ class StudioDeskTest {
         paint(explore, "terrain-dark", 320, 810);
       }
     });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void exploreNeedsNoRecoveryAfterOpeningASiteWithoutModules(Theme theme, @TempDir Path directory)
+      throws Exception {
+    var site = Files.createDirectory(directory.resolve("site")).toRealPath();
+    Files.writeString(
+        site.resolve("site.ae"),
+        """
+        site example {
+          language = 1
+          dimension = "minecraft:overworld"
+          bounds = { min = [-16, -64, -16] max = [-1, 319, -1] }
+        }
+        """);
+    var preferences = new StudioPreferences(directory.resolve("state/preferences.properties"));
+    var questions = new AtomicInteger();
+    for (String visit : List.of("first open", "reopen")) {
+      var create =
+          new FutureTask<>(() ->
+              openExploreSite(
+                  DemoSite.openLocal(site),
+                  preferences,
+                  theme,
+                  (path, answer) -> {
+                    questions.incrementAndGet();
+                    answer.accept(true);
+                  },
+                  CompletableFuture.completedFuture(null)));
+      SwingUtilities.invokeAndWait(create);
+      var owner = create.get();
+      try {
+        owner.extensionSession().ready().get(10, TimeUnit.SECONDS);
+        SwingUtilities.invokeAndWait(() -> {
+          owner.dockHost().focusPane("explore");
+          var explore = find(owner, Explore.class, null);
+          assertNotNull(explore);
+          verifyExploreWithoutRecovery(explore);
+          assertTrue(owner.extensionSession().loadedModules().isEmpty());
+          captureExplore(owner, "no-modules", theme);
+        });
+        assertEquals(1, questions.get(), visit);
+      } finally {
+        SwingUtilities.invokeAndWait(owner::dispose);
+      }
+    }
+  }
+
+  private static void verifyExploreWithoutRecovery(Explore explore) {
+    var search = find(explore, JTextField.class, null);
+    assertNull(find(explore, JTextArea.class, "exploreExtensionHelp"));
+    assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
+    assertTrue(find(explore, JButton.class, "app.palette").isEnabled());
+    search.setText("no matching tool");
+    assertNull(find(explore, JTextArea.class, "exploreExtensionHelp"));
+    assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
+    assertTrue(find(explore, JButton.class, "app.palette").isEnabled());
+    search.setText("manage extensions");
+    assertTrue(find(explore, JButton.class, "extensions.manage").isEnabled());
+    search.setText("");
+    assertNull(find(explore, JTextArea.class, "exploreExtensionHelp"));
   }
 
   private static void verifyLiveTerrainTools(

@@ -7,6 +7,7 @@ import java.nio.file.StandardWatchEventKinds;
 import java.nio.file.WatchService;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -35,6 +36,8 @@ public final class ExtensionSession implements AutoCloseable {
   private final Consumer<Notice> notice;
   private final Consumer<Notice> invalidated;
   private final List<Notice> loadNotices = new ArrayList<>();
+  private final List<LoadAttempt> attempts = new ArrayList<>();
+  private final List<Runnable> availabilityListeners = new ArrayList<>();
   private final ExecutorService io = Executors.newVirtualThreadPerTaskExecutor();
   private final List<Loaded> loaded = new ArrayList<>();
   private final CompletableFuture<Void> ready = new CompletableFuture<>();
@@ -42,6 +45,7 @@ public final class ExtensionSession implements AutoCloseable {
   private volatile boolean closed;
   private boolean started;
   private boolean stale;
+  private boolean checkIncomplete;
 
   public ExtensionSession(
       Path site,
@@ -144,6 +148,59 @@ public final class ExtensionSession implements AutoCloseable {
     return ready.copy();
   }
 
+  public enum Recovery {
+    FORGET_DECISION,
+    REOPEN_SITE,
+    REVIEW_NOTICE
+  }
+
+  /// The name is present only when the session verified the Studio module's identity.
+  public record UnavailableExtension(Optional<String> name, Recovery recovery) {}
+
+  public record Availability(boolean checking, List<UnavailableExtension> unavailable) {
+    public Availability {
+      unavailable = List.copyOf(unavailable);
+    }
+  }
+
+  /// Reports what happened in this site, using the original load decisions without rereading them.
+  public Availability availability() {
+    edt();
+    if (closed) return new Availability(false, List.of());
+    if (stale)
+      return new Availability(
+          false, List.of(new UnavailableExtension(Optional.empty(), Recovery.REOPEN_SITE)));
+    if (!ready.isDone()) return new Availability(true, List.of());
+    var unavailable = new ArrayList<UnavailableExtension>();
+    var active =
+        loaded.stream()
+            .map(module -> module.runtime().identity().name())
+            .collect(Collectors.toSet());
+    attempts.stream()
+        .filter(attempt -> !active.contains(attempt.name()))
+        .map(LoadAttempt::unavailable)
+        .forEach(unavailable::add);
+    if (checkIncomplete)
+      unavailable.add(new UnavailableExtension(Optional.empty(), Recovery.REVIEW_NOTICE));
+    return new Availability(false, unavailable);
+  }
+
+  /// Observes availability on the EDT for the lifetime of this site.
+  public void onAvailabilityChanged(Runnable listener) {
+    edt();
+    if (closed) return;
+    availabilityListeners.add(listener);
+  }
+
+  private void availabilityChanged() {
+    for (var listener : List.copyOf(availabilityListeners)) listener.run();
+  }
+
+  private void checksFinished() {
+    ready.complete(null);
+    availabilityChanged();
+  }
+
   /// The started modules and their live, application-owned contribution contexts.
   public List<LoadedModule> loadedModules() {
     edt();
@@ -153,6 +210,25 @@ public final class ExtensionSession implements AutoCloseable {
   /// Identifies a started module without exposing its class loader or implementation to UI
   /// adapters.
   public record LoadedModule(String name, String fingerprint, ModuleContext context) {}
+
+  private record LoadAttempt(
+      String name,
+      LoadDecision decision,
+      CompletableFuture<Boolean> answer,
+      Registration retirement) {
+    UnavailableExtension unavailable() {
+      return new UnavailableExtension(Optional.of(name), recovery());
+    }
+
+    private Recovery recovery() {
+      // A newer decision can come from another site. Retirement alone says nothing about
+      // which permission will be saved the next time this site opens.
+      if (!decision.current()) return Recovery.REOPEN_SITE;
+      if (!answer.isCompletedExceptionally() && Boolean.FALSE.equals(answer.getNow(null)))
+        return Recovery.FORGET_DECISION;
+      return Recovery.REVIEW_NOTICE;
+    }
+  }
 
   private record ModuleRuntime(
       ModuleClassLoader loader, ExtensionWatchdog.Identity identity, Registration reporter) {}
@@ -203,12 +279,13 @@ public final class ExtensionSession implements AutoCloseable {
         if (closed) return;
         if (wasPrepared) watchFailed(failure);
         else {
+          checkIncomplete = true;
           host.loadNotices(
               List.of(
                   new Notice(
                       "Studio couldn’t check this site’s extensions. Close and reopen the site after correcting the problem.",
                       ExtensionCalls.details(failure))));
-          ready.complete(null);
+          checksFinished();
         }
       });
     } finally {
@@ -221,26 +298,30 @@ public final class ExtensionSession implements AutoCloseable {
       ready.complete(null);
       return;
     }
+    checkIncomplete = !snapshot.notices().isEmpty();
     loadNotices.addAll(snapshot.notices());
     host.loadNotices(List.copyOf(loadNotices));
+    // The host can close or invalidate this session before it acquires its subscriptions.
+    if (!live()) return;
     var decisions =
         snapshot.modules().stream().map(this::requestLoad).toArray(CompletableFuture<?>[]::new);
-    CompletableFuture.allOf(decisions).whenComplete((unused, failure) -> ready.complete(null));
+    CompletableFuture.allOf(decisions).whenComplete((unused, failure) -> checksFinished());
   }
 
   private CompletableFuture<Void> requestLoad(LockedModules.Module module) {
     LoadDecision decision = consent.request(module.name(), module.fingerprint(), this::askConsent);
+    var answer = decision.answer();
+    var retirement = decision.onRetired(this::availabilityChanged);
+    attempts.add(new LoadAttempt(module.name(), decision, answer, retirement));
     var settled = new CompletableFuture<Void>();
-    decision
-        .answer()
-        .whenComplete((allowed, failure) ->
-            SwingUtilities.invokeLater(() -> {
-              try {
-                if (mayLoad(decision)) finishLoad(module, decision, allowed, failure);
-              } finally {
-                settled.complete(null);
-              }
-            }));
+    answer.whenComplete((allowed, failure) ->
+        SwingUtilities.invokeLater(() -> {
+          try {
+            if (mayLoad(decision)) finishLoad(module, decision, allowed, failure);
+          } finally {
+            settled.complete(null);
+          }
+        }));
     return settled;
   }
 
@@ -361,9 +442,15 @@ public final class ExtensionSession implements AutoCloseable {
   private void invalidate(Notice problem) {
     if (!live()) return;
     stale = true;
+    clearAttempts();
     closeModules();
     invalidated.accept(problem);
-    ready.complete(null);
+    checksFinished();
+  }
+
+  private void clearAttempts() {
+    for (var attempt : attempts) attempt.retirement().close();
+    attempts.clear();
   }
 
   private void closeModules() {
@@ -388,6 +475,8 @@ public final class ExtensionSession implements AutoCloseable {
     edt();
     if (closed) return;
     closed = true;
+    availabilityListeners.clear();
+    clearAttempts();
     closeModules();
     if (watchdog != null) watchdog.close();
     io.shutdownNow();

@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,10 +13,15 @@ import static org.junit.jupiter.api.Assertions.fail;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -80,6 +86,69 @@ class ExtensionConsentTest {
     assertTrue(reopened.answer().get(5, TimeUnit.SECONDS));
     assertTrue(other.remembered().stream().allMatch(ExtensionConsent.Remembered::allowed));
     assertEquals(2, other.remembered().size());
+  }
+
+  @Test
+  void aFailedWriteStillRetiresAllLoadDecisionsForTheOldRevision() throws Exception {
+    var store = new ExtensionConsent(preferences);
+    var first = store.request(NAME, FINGERPRINT, (name, digest) -> false);
+    assertFalse(first.answer().get(5, TimeUnit.SECONDS));
+    var repeated = store.request(NAME, FINGERPRINT, (name, digest) -> fail("A refusal is saved"));
+    assertNotSame(first, repeated);
+    assertFalse(repeated.answer().get(5, TimeUnit.SECONDS));
+    var unrelated = store.request(NAME, OTHER_FINGERPRINT, (name, digest) -> false);
+    assertFalse(unrelated.answer().get(5, TimeUnit.SECONDS));
+
+    var notifications = new ArrayList<String>();
+    SwingUtilities.invokeAndWait(() -> {
+      first.onRetired(() -> {
+        assertTrue(SwingUtilities.isEventDispatchThread());
+        notifications.add("first");
+      });
+      repeated.onRetired(() -> notifications.add("repeated"));
+      unrelated.onRetired(() -> notifications.add("unrelated"));
+    });
+    Files.writeString(decisionFile(), "{}");
+    var gated = new ExtensionConsent(preferences, diskTasks::add);
+    var disable = gated.disable(FINGERPRINT);
+    SwingUtilities.invokeAndWait(() -> assertEquals(List.of("first", "repeated"), notifications));
+    assertFalse(disable.isDone());
+    assertTrue(unrelated.current());
+
+    nextDiskTask().run();
+    var failure = assertThrows(ExecutionException.class, () -> disable.get(5, TimeUnit.SECONDS));
+    assertInstanceOf(UncheckedIOException.class, failure.getCause());
+    store.forget(FINGERPRINT).get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> assertEquals(List.of("first", "repeated"), notifications));
+    store.forget(OTHER_FINGERPRINT).get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(
+        () -> assertEquals(List.of("first", "repeated", "unrelated"), notifications));
+  }
+
+  @Test
+  void retirementCanBeUnsubscribedBeforeOrAfterDeliveryIsQueued() throws Exception {
+    var store = new ExtensionConsent(preferences);
+    var decision = store.request(NAME, FINGERPRINT, (name, digest) -> true);
+    assertTrue(decision.answer().get(5, TimeUnit.SECONDS));
+    var gated = new ExtensionConsent(preferences, diskTasks::add);
+    var written = new AtomicReference<CompletableFuture<Void>>();
+    var early = new AtomicInteger();
+    var late = new AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      decision.onRetired(early::incrementAndGet).close();
+      var queued = decision.onRetired(early::incrementAndGet);
+      written.set(gated.forget(FINGERPRINT));
+      queued.close();
+      decision.onRetired(early::incrementAndGet).close();
+      decision.onRetired(late::incrementAndGet);
+      assertEquals(0, late.get(), "Registration must never call the listener inline");
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(0, early.get());
+      assertEquals(1, late.get(), "A registration racing retirement still refreshes");
+    });
+    nextDiskTask().run();
+    written.get().get(5, TimeUnit.SECONDS);
   }
 
   @Test

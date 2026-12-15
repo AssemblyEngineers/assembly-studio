@@ -14,7 +14,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -28,6 +30,8 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.extensions.ExtensionCalls.Notice;
+import org.assemblyengine.studio.extensions.ExtensionSession.Recovery;
+import org.assemblyengine.studio.extensions.ExtensionSession.UnavailableExtension;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -76,6 +80,7 @@ class ExtensionSessionTest {
             },
             () -> fail("Lock did not change"));
     session.ready().get(10, TimeUnit.SECONDS);
+    assertTrue(edt(() -> session.availability().unavailable().isEmpty()));
     ModuleContext context = edt(() -> session.loadedModules().getFirst().context());
     JLabel label = edt(() -> label(context.panes().getFirst().content().get()));
     assertEquals("Studio module started", edt(label::getText));
@@ -177,6 +182,9 @@ class ExtensionSessionTest {
             () -> {});
     mismatch.ready().get(10, TimeUnit.SECONDS);
     assertTrue(edt(() -> mismatch.loadedModules().isEmpty()));
+    assertEquals(
+        List.of(new UnavailableExtension(Optional.empty(), Recovery.REVIEW_NOTICE)),
+        edt(() -> mismatch.availability().unavailable()));
     assertTrue(
         edt(() ->
             notices.stream()
@@ -352,10 +360,27 @@ class ExtensionSessionTest {
     assertTrue(decision.fingerprint().matches("sha256:[0-9a-f]{64}"));
     assertFalse(decision.allowed());
     assertFalse(decision.loaded());
+    Path otherSite = ExtensionFixtures.copy(temporary.resolve("other"));
+    var other = session(otherSite, state, (name, digest) -> fail("Refusal is saved"), () -> {});
+    other.ready().get(10, TimeUnit.SECONDS);
+    assertEquals(
+        List.of(new UnavailableExtension(Optional.of(decision.name()), Recovery.FORGET_DECISION)),
+        edt(() -> other.availability().unavailable()));
+    var refresh = new CompletableFuture<List<UnavailableExtension>>();
+    edt(() -> {
+      other.onAvailabilityChanged(() -> refresh.complete(other.availability().unavailable()));
+      return null;
+    });
     refused.forgetDecision(decision.fingerprint()).get(5, TimeUnit.SECONDS);
+    assertEquals(
+        List.of(new UnavailableExtension(Optional.of(decision.name()), Recovery.REOPEN_SITE)),
+        refresh.get(5, TimeUnit.SECONDS));
+    assertTrue(edt(() -> other.loadedModules().isEmpty()));
     assertTrue(edt(refused::rememberedDecisions).get(5, TimeUnit.SECONDS).isEmpty());
     edt(() -> {
       refused.close();
+      assertTrue(refused.availability().unavailable().isEmpty());
+      assertFalse(refused.availability().checking());
       return null;
     });
     var reopened =
@@ -372,6 +397,7 @@ class ExtensionSessionTest {
     reopened.ready().get(10, TimeUnit.SECONDS);
     assertEquals(2, questions.get());
     assertEquals(1, edt(() -> reopened.loadedModules().size()));
+    assertTrue(edt(() -> reopened.availability().unavailable().isEmpty()));
     var allowed = edt(reopened::rememberedDecisions).get(5, TimeUnit.SECONDS).getFirst();
     assertTrue(allowed.allowed());
     assertTrue(allowed.loaded());
@@ -379,6 +405,107 @@ class ExtensionSessionTest {
     assertEquals(
         List.of(new ExtensionConsent.Remembered("fixture.test", decision.fingerprint(), true)),
         new ExtensionConsent(state.resolve("extension-consent")).remembered());
+  }
+
+  @Test
+  void retiredDecisionRefreshesThisPreferencesDirectoryBeforeForgetFinishes() throws Exception {
+    Path state = temporary.resolve("state");
+    var refused = declinedSession("refused", state);
+    var independent = declinedSession("independent", temporary.resolve("other-state"));
+    var decision = edt(refused::rememberedDecisions).get(5, TimeUnit.SECONDS).getFirst();
+    var refresh = new CompletableFuture<List<UnavailableExtension>>();
+    var unrelatedRefreshes = new AtomicInteger();
+    SwingUtilities.invokeAndWait(() -> {
+      refused.onAvailabilityChanged(() -> refresh.complete(refused.availability().unavailable()));
+      independent.onAvailabilityChanged(unrelatedRefreshes::incrementAndGet);
+    });
+
+    var tasks = new LinkedBlockingQueue<Runnable>();
+    var store = new ExtensionConsent(state.resolve("extension-consent"), tasks::add);
+    var forget = store.forget(decision.fingerprint());
+    var write = nextConsentTask(tasks);
+    try {
+      assertEquals(
+          List.of(new UnavailableExtension(Optional.of(decision.name()), Recovery.REOPEN_SITE)),
+          refresh.get(5, TimeUnit.SECONDS));
+      assertFalse(forget.isDone());
+      assertEquals(
+          List.of(new UnavailableExtension(Optional.of(decision.name()), Recovery.FORGET_DECISION)),
+          edt(() -> independent.availability().unavailable()));
+    } finally {
+      write.run();
+    }
+    forget.get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> assertEquals(0, unrelatedRefreshes.get()));
+  }
+
+  @Test
+  void closingDuringForgetCancelsTheQueuedRefresh() throws Exception {
+    Path state = temporary.resolve("state");
+    var refused = declinedSession("refused", state);
+    String fingerprint =
+        edt(refused::rememberedDecisions).get(5, TimeUnit.SECONDS).getFirst().fingerprint();
+    var tasks = new LinkedBlockingQueue<Runnable>();
+    var store = new ExtensionConsent(state.resolve("extension-consent"), tasks::add);
+    var refreshes = new AtomicInteger();
+    var forget =
+        edt(() -> {
+          refused.onAvailabilityChanged(refreshes::incrementAndGet);
+          var pending = store.forget(fingerprint);
+          refused.close();
+          return pending;
+        });
+
+    SwingUtilities.invokeAndWait(() -> assertEquals(0, refreshes.get()));
+    assertFalse(forget.isDone());
+    nextConsentTask(tasks).run();
+    forget.get(5, TimeUnit.SECONDS);
+    SwingUtilities.invokeAndWait(() -> assertEquals(0, refreshes.get()));
+    assertTrue(store.remembered().isEmpty());
+  }
+
+  @Test
+  void forgettingDuringTheInitialPromptRetiresItsReply() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    Path state = temporary.resolve("state");
+    var tasks = new LinkedBlockingQueue<Runnable>();
+    var store = new ExtensionConsent(state.resolve("extension-consent"), tasks::add);
+    var forgotten = new AtomicReference<CompletableFuture<Void>>();
+    var opening =
+        edt(() -> {
+          var session =
+              create(
+                  site,
+                  state,
+                  (name, fingerprint) -> {
+                    forgotten.set(store.forget(fingerprint));
+                    return true;
+                  },
+                  () -> {},
+                  store);
+          session.start();
+          return session;
+        });
+    nextConsentTask(tasks).run();
+    var forget = nextConsentTask(tasks);
+    var saveReply = nextConsentTask(tasks);
+    opening.ready().get(10, TimeUnit.SECONDS);
+    assertFalse(forgotten.get().isDone());
+    assertTrue(edt(() -> opening.loadedModules().isEmpty()));
+    assertEquals(
+        List.of(new UnavailableExtension(Optional.of("fixture.test"), Recovery.REOPEN_SITE)),
+        edt(() -> opening.availability().unavailable()));
+    forget.run();
+    forgotten.get().get(5, TimeUnit.SECONDS);
+    saveReply.run();
+    assertTrue(store.remembered().isEmpty());
+  }
+
+  private ExtensionSession declinedSession(String folder, Path state) throws Exception {
+    var site = ExtensionFixtures.copy(temporary.resolve(folder));
+    var refused = session(site, state, (name, fingerprint) -> false, () -> {});
+    refused.ready().get(10, TimeUnit.SECONDS);
+    return refused;
   }
 
   @Test
