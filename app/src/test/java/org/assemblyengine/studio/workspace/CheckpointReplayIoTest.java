@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -24,6 +25,7 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.documents.StudioDocument.SaveResult;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -442,5 +444,143 @@ class CheckpointReplayIoTest {
             FileWrites.ATOMIC.delete(target);
           }
         });
+  }
+
+  @ParameterizedTest(name = "External replacement matches kept bytes = {0}")
+  @ValueSource(booleans = {true, false})
+  void openingAnAddedFileDuringPendingRedoKeepsOneEditor(boolean matching) throws Exception {
+    var added = Path.of("arbor.ae");
+    var bundled = Path.of("bench.ae");
+    var addedText = "# Accepted arbor\n";
+    var bundledText = "# Accepted bench\n";
+    var bundledDraft = bundledText + "# Pending draft café\t \n";
+    var panel = view.editorPanel();
+    keepAddedFiles(added, addedText, bundled, bundledText);
+    appendDraft(added, addedText, addedText + "# Already undone\n");
+    SwingUtilities.invokeAndWait(() -> panel.selectedEditor().area().undoLastAction());
+    assertTab(added, addedText, addedText);
+    assertEquals("Redo Typing", onEdt(() -> panel.historyName(true, false)));
+    appendDraft(bundled, bundledText, bundledDraft);
+    var bundledEditor = onEdt(panel::selectedEditor);
+    assertEquals(Optional.empty(), undoBoth().get(5, TimeUnit.SECONDS));
+    assertFalse(Files.exists(site.resolve(added)));
+    assertFalse(Files.exists(site.resolve(bundled)));
+    assertEquals(0, mountedEditors(added));
+    assertEquals(0, mountedEditors(bundled));
+
+    failOneCheckedPut(added);
+    assertEquals(Optional.of(FAILURE), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertPendingJournal();
+    var approval = Files.readString(journal());
+    assertFalse(Files.exists(site.resolve(added)));
+    assertFalse(Files.exists(site.resolve(bundled)));
+
+    var outside = matching ? addedText : "# Created outside Studio\n";
+    Files.writeString(site.resolve(added), outside);
+    SwingUtilities.invokeAndWait(() -> panel.open(added));
+    awaitState(() -> !panel.isBusy() && panel.selectPath(added), "the reopened file");
+    var opened = onEdt(panel::selectedEditor);
+    assertTab(added, outside, outside);
+    assertEquals(1, mountedEditors(added));
+    assertEquals(approval, Files.readString(journal()));
+
+    var result = onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS);
+    if (matching) {
+      assertEquals(Optional.empty(), result);
+      assertReplayFinished(kept);
+      assertEquals(bundledText, Files.readString(site.resolve(bundled)));
+    } else {
+      assertEquals(
+          "The files changed during the earlier restore. Review them again.", result.orElseThrow());
+      assertEquals(before, store.current().orElseThrow().id());
+      assertFalse(Files.exists(site.resolve(bundled)));
+    }
+    assertEquals(outside, Files.readString(site.resolve(added)));
+    assertEquals(1, mountedEditors(added));
+    assertTab(added, outside, outside);
+    assertSame(opened, onEdt(panel::selectedEditor));
+    if (matching)
+      assertEquals("Undo Keep agent changes", onEdt(() -> panel.historyName(false, false)));
+    assertEquals(1, mountedEditors(bundled));
+    assertTab(bundled, bundledText, bundledDraft);
+    assertSame(bundledEditor, onEdt(panel::selectedEditor));
+  }
+
+  @Test
+  void openingABundledDraftDuringPendingRedoKeepsItsMissingBaselineUntilRetry() throws Exception {
+    var first = Path.of("arbor.ae");
+    var second = Path.of("bench.ae");
+    var firstText = "# Accepted arbor\n";
+    var secondText = "# Accepted bench\n";
+    var firstDraft = firstText + "# Still parked\n";
+    var secondDraft = secondText + "# Pending draft café\t \n";
+    var continued = secondDraft + "# More typing\n";
+    var panel = view.editorPanel();
+    keepAddedFiles(first, firstText, second, secondText);
+    appendDraft(first, firstText, firstDraft);
+    appendDraft(second, secondText, secondDraft);
+    var original = onEdt(panel::selectedEditor);
+    assertEquals(Optional.empty(), undoBoth().get(5, TimeUnit.SECONDS));
+    failOneCheckedPut(first);
+    assertEquals(Optional.of(FAILURE), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    var approval = Files.readString(journal());
+    assertFalse(Files.exists(site.resolve(first)));
+    assertFalse(Files.exists(site.resolve(second)));
+
+    Files.writeString(site.resolve(second), secondText);
+    SwingUtilities.invokeAndWait(() -> panel.open(second));
+    awaitState(() -> !panel.isBusy() && panel.selectPath(second), "the recovered draft");
+    assertTab(second, secondText, secondDraft);
+    assertSame(original, onEdt(panel::selectedEditor));
+    assertEquals(secondText, onEdt(() -> panel.current().buffer.diskChange()));
+    typeAfterFailure(second, secondText, secondDraft, continued);
+
+    var save = new CompletableFuture<EditorPanel.SaveOutcome>();
+    SwingUtilities.invokeAndWait(() -> panel.saveCurrent(save::complete));
+    assertEquals(SaveResult.CONFLICT, save.get(5, TimeUnit.SECONDS).result());
+    assertEquals(secondText, Files.readString(site.resolve(second)));
+    assertEquals(approval, Files.readString(journal()));
+    assertEquals(0, mountedEditors(first));
+    awaitState(() -> !panel.writes().pending(), "completed save attempt");
+
+    assertEquals(Optional.empty(), onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS));
+    assertReplayFinished(kept);
+    assertEquals(firstText, Files.readString(site.resolve(first)));
+    assertEquals(secondText, Files.readString(site.resolve(second)));
+    assertEquals(1, mountedEditors(first));
+    assertEquals(1, mountedEditors(second));
+    assertTab(first, firstText, firstDraft);
+    assertTab(second, secondText, continued);
+    assertSame(original, onEdt(panel::selectedEditor));
+    assertNull(onEdt(() -> panel.current().buffer.diskChange()));
+  }
+
+  private void keepAddedFiles(Path added, String addedText, Path bundled, String bundledText)
+      throws Exception {
+    var panel = view.editorPanel();
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(panel.selectPath(FIRST));
+      panel.selectedEditor().area().undoLastAction();
+      assertTrue(panel.selectPath(SECOND));
+      panel.selectedEditor().area().undoLastAction();
+    });
+    var review = view.proposals();
+    awaitState(() -> review.agentTurnUnavailableReason() == null, "agent checkpoint controls");
+    var turn = onEdt(review::prepareAgentTurn).get(5, TimeUnit.SECONDS);
+    Files.writeString(site.resolve(added), addedText);
+    Files.writeString(site.resolve(bundled), bundledText);
+    onEdt(() -> review.finishAgentTurn(turn)).get(5, TimeUnit.SECONDS);
+    awaitState(() -> view.unavailableReason("proposal.accept") == null, "Keep changes");
+    SwingUtilities.invokeAndWait(() -> view.run("proposal.accept"));
+    awaitState(() -> !review.isOpen() && !review.busy(), "the kept additions");
+    before = store.previous().orElseThrow().id();
+    kept = store.current().orElseThrow().id();
+  }
+
+  private long mountedEditors(Path file) throws Exception {
+    return onEdt(() ->
+        view.editorPanel().openTabs().stream()
+            .filter(tab -> tab.editor.file().equals(file))
+            .count());
   }
 }

@@ -333,6 +333,44 @@ class MoveBlockUnsavedTest {
   }
 
   @Test
+  void refusedRedoRecoversTheDraftWithItsMissingSaveBaseline() throws Exception {
+    SwingUtilities.invokeAndWait(panel::discardCurrent);
+    moveToNewFile();
+    assertEquals(Optional.empty(), onEdt(() -> panel.openDesignText(SOURCE)));
+    open(DESTINATION);
+    var destination = onEdt(panel::selectedEditor);
+    SwingUtilities.invokeAndWait(() -> destination.area().append(NEWER));
+    undoBothFromPreview();
+    assertFalse(Files.exists(root.resolve(DESTINATION)));
+    assertEquals(ORIGINAL, Files.readString(root.resolve(SOURCE)));
+    open(SOURCE);
+
+    // With no watcher, Redo's disk check reloads the source and retires the branch.
+    Files.writeString(root.resolve(SOURCE), OUTSIDE);
+    var refusal = onEdt(() -> panel.replayDesign(true)).get(5, TimeUnit.SECONDS).orElseThrow();
+    DesignEditUndoTest.awaitIdle(operations);
+    assertTrue(refusal.contains("site.ae changed on disk, so Studio reloaded it."), refusal);
+    assertEquals("No design edit to redo.", onEdt(() -> panel.designHistoryReason(true)));
+    assertEquals(OUTSIDE, openText(SOURCE));
+    assertEquals(OUTSIDE, Files.readString(root.resolve(SOURCE)));
+    assertFalse(Files.exists(root.resolve(DESTINATION)));
+    assertEquals(BLOCK + NEWER, openText(DESTINATION));
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(panel.selectPath(DESTINATION));
+      assertSame(destination, panel.selectedEditor());
+      assertTrue(panel.currentDirty());
+      assertTrue(destination.area().isEditable());
+    });
+
+    Files.writeString(root.resolve(DESTINATION), BLOCK);
+    var save = saveCurrent();
+    assertEquals(SaveResult.CONFLICT, save.result());
+    assertNotNull(save.conflict());
+    assertEquals(BLOCK, Files.readString(root.resolve(DESTINATION)));
+    assertEquals(BLOCK + NEWER, openText(DESTINATION));
+  }
+
+  @Test
   void redoOfMoveToNewFileRestoresSourceRedoAndTheSaveGuard() throws Exception {
     var editor = undoMoveWithSourceRedo();
     assertEquals(ORIGINAL, openText(SOURCE));

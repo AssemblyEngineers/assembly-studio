@@ -1251,7 +1251,8 @@ final class EditorPanel extends ToolWindow {
   private void filesReplayed(
       List<Path> files, List<Path> gone, List<Tab> tabsToPark, List<Path> writes) {
     var deleted = new HashSet<>(gone);
-    var reopened = designHistory.reopenReplayDrafts(Set.copyOf(writes));
+    var reopened =
+        designHistory.reopenReplayEditors(Set.copyOf(writes), DesignHistory.ReopenReason.RECREATED);
     for (var editor : reopened) deleted.remove(editor.file());
     // The transaction detaches a tab for rollback before it removes the file. Only a committed
     // deletion transfers ownership of the tab and its source history to shared history.
@@ -1280,8 +1281,8 @@ final class EditorPanel extends ToolWindow {
     var deletedText = tab.buffer.liveText();
     designHistory.parkDeletedDraft(
         tab.editor,
-        () -> {
-          if (designHistory.replaying()) {
+        reason -> {
+          if (reason == DesignHistory.ReopenReason.RECREATED) {
             // The workspace edit recreated the exact text checked at detachment. A disk read
             // could adopt an outside replacement as the next save's baseline.
             tab.buffer.publishReload(tab.buffer.document().writtenSnapshot(deletedText));
@@ -2389,7 +2390,9 @@ final class EditorPanel extends ToolWindow {
 
   private TabRevisions reconcileReplayTabs(
       RestoredFiles files, TabRevisions approved, boolean completed) {
-    var reopened = designHistory.reopenReplayDrafts(files.written().keySet());
+    var reopened =
+        designHistory.reopenReplayEditors(
+            files.written().keySet(), DesignHistory.ReopenReason.RECREATED);
     if (completed) {
       for (var tab : List.copyOf(openTabs)) {
         if (approved.includes(tab)
@@ -2412,7 +2415,7 @@ final class EditorPanel extends ToolWindow {
 
   /// Replay confirmed deletion. Publish it before the draft can reopen against a recreated file.
   private void parkReplayTab(Tab tab) {
-    designHistory.parkDeletedDraft(tab.editor, () -> reopenReplayTab(tab));
+    designHistory.parkDeletedDraft(tab.editor, _ -> reopenReplayTab(tab));
     tab.buffer.removedDuringEdit();
     unmountTab(tab);
   }
@@ -3015,7 +3018,7 @@ final class EditorPanel extends ToolWindow {
   private Tab openOrRecoverTab(Path file, StudioDocument disk) {
     var existing = openTab(file);
     if (existing != null || disk == null) return existing;
-    designHistory.recoverDraftForOpen(file);
+    designHistory.resolveParkedEditorForOpen(file);
     var recovered = openTab(file);
     if (recovered != null) {
       // A parked draft expects absence. Any readable file is a replacement, even with equal text.

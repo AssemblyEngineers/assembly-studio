@@ -118,10 +118,15 @@ final class DesignHistory {
     }
   }
 
-  /// The step that deleted the file owns its editor until replay recreates the file or the step
-  /// retires. Native Redo alone keeps the editor alive but holds no unsaved text to recover.
+  enum ReopenReason {
+    RECREATED,
+    DRAFT_RECOVERY
+  }
+
+  /// History owns the unmounted editor until replay confirms recreation, Open encounters a
+  /// replacement, or the branch retires. Native Redo alone holds no unsaved text to recover.
   private record ParkedDraft(
-      Step step, AeEditor editor, Typing typing, String baseline, Runnable reopen) {
+      Step step, AeEditor editor, Typing typing, String baseline, Consumer<ReopenReason> reopen) {
     boolean hasDraft() {
       return typing != null;
     }
@@ -271,45 +276,59 @@ final class DesignHistory {
     return parked != null && parked.editor() == editor;
   }
 
-  void parkDeletedDraft(AeEditor editor, Runnable reopen) {
+  void parkDeletedDraft(AeEditor editor, Consumer<ReopenReason> reopen) {
     var file = editor.file();
     var draft = activeReplay.drafts.get(file);
     var baseline = draft == null ? editor.area().getText() : draft.before();
     parkedDrafts.put(file, new ParkedDraft(activeReplay.step, editor, draft, baseline, reopen));
   }
 
-  Set<AeEditor> reopenReplayDrafts(Set<Path> files) {
+  Set<AeEditor> reopenReplayEditors(Set<Path> files, ReopenReason reason) {
     var reopened = new LinkedHashSet<AeEditor>();
     for (var parked : List.copyOf(parkedDrafts.values())) {
       if (parked.step() != activeReplay.step || !files.contains(parked.editor().file())) continue;
-      reopen(parked);
+      reopen(parked, reason);
       reopened.add(parked.editor());
     }
     return reopened;
   }
 
-  /// Opening a later disk version retires the redo branch. A bundled draft returns to its tab,
-  /// where the caller can show the later version as a disk conflict on that same document.
-  void recoverDraftForOpen(Path file) {
-    if (parkedDrafts.containsKey(file)) invalidateRedo(List.of(file));
+  /// Open resolves the parked entry before a tab can be mounted for that path. A recovered draft
+  /// keeps its missing baseline so the caller can show the disk version as a conflict.
+  void resolveParkedEditorForOpen(Path file) {
+    if (!parkedDrafts.containsKey(file)) return;
+    invalidateRedo(List.of(file));
+    var parked = parkedDrafts.get(file);
+    if (parked == null) return;
+    // A pending journal keeps its step. Transfer only this file's typing to the visible editor
+    // so continuation can advance its saved baseline without replaying the draft a second time.
+    if (parked.hasDraft()) {
+      var hidden = new HashMap<>(parked.step().bundledTyping);
+      hidden.remove(file);
+      parked.step().bundledTyping = Map.copyOf(hidden);
+    }
+    retireParkedEditor(parked);
   }
 
   private void retireParkedDrafts(Step step) {
     for (var parked : List.copyOf(parkedDrafts.values())) {
-      if (parked.step() != step) continue;
-      if (!parked.hasDraft()) {
-        parkedDrafts.remove(parked.editor().file());
-        parked.editor().dispose();
-        continue;
-      }
-      reopen(parked);
-      restoreDraft(parked.editor(), parked.typing().after());
+      if (parked.step() == step) retireParkedEditor(parked);
     }
   }
 
-  private void reopen(ParkedDraft parked) {
+  private void retireParkedEditor(ParkedDraft parked) {
+    if (parked.hasDraft()) {
+      reopen(parked, ReopenReason.DRAFT_RECOVERY);
+      restoreDraft(parked.editor(), parked.typing().after());
+    } else {
+      parkedDrafts.remove(parked.editor().file());
+      parked.editor().dispose();
+    }
+  }
+
+  private void reopen(ParkedDraft parked, ReopenReason reason) {
     parkedDrafts.remove(parked.editor().file());
-    parked.reopen().run();
+    parked.reopen().accept(reason);
   }
 
   void remember(Step step) {
@@ -737,7 +756,7 @@ final class DesignHistory {
     // Once a baseline advances or the journal is refused, the shared link can no longer bring
     // the bundle back. Publish every draft, including those on their original baselines.
     var drafts = activeReplay.drafts.keySet();
-    reopenReplayDrafts(drafts);
+    reopenReplayEditors(drafts, ReopenReason.DRAFT_RECOVERY);
     var resetHistory = new LinkedHashSet<>(restored);
     resetHistory.addAll(drafts);
     resetHistory.forEach(this::restoreReplayDraft);
