@@ -11,12 +11,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.image.BufferedImage;
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
@@ -32,12 +36,16 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.PaneContent;
@@ -58,9 +66,13 @@ class AnnotationsPanelTest {
 
   private void open(Theme theme) throws Exception {
     Files.writeString(root.resolve("site.ae"), "site = {}\n");
+    open(DemoSite.openLocal(root), theme);
+  }
+
+  private void open(DemoSite site, Theme theme) throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(theme);
-      view = new WorkspaceView(DemoSite.openLocal(root));
+      view = new WorkspaceView(site);
       panel = find(view, AnnotationsPanel.class);
       assertNotNull(panel);
     });
@@ -121,7 +133,7 @@ class AnnotationsPanelTest {
   @Test
   void relinkUsesTheSelectedFileAndPreservesTheNoteAndPoint() throws Exception {
     open();
-    SwingUtilities.invokeAndWait(() -> panel.elementKnown(name -> true));
+    SwingUtilities.invokeAndWait(() -> panel.declarationPresent(note -> true));
     Files.createDirectories(Annotations.file(root).getParent());
     Files.writeString(
         Annotations.file(root),
@@ -161,7 +173,7 @@ class AnnotationsPanelTest {
     var present = new java.util.concurrent.atomic.AtomicBoolean(true);
     var target = new Annotations.Target("awning", Optional.of("a.ae"), Optional.empty());
     SwingUtilities.invokeAndWait(() -> {
-      panel.elementKnown(name -> present.get());
+      panel.declarationPresent(note -> present.get());
       panel.selection(() -> Optional.of(target));
     });
     var note =
@@ -186,6 +198,139 @@ class AnnotationsPanelTest {
     awaitAnnotation(
         () -> edtUnchecked(() -> !panel.saving() && !panel.lost(panel.notes().getFirst())));
     assertFalse(Annotations.read(root).getFirst().lostAssociation());
+  }
+
+  @Test
+  void replacementInOneCheckStaysLostThroughRenameAndReopenUntilRelink() throws Exception {
+    Files.writeString(root.resolve("site.ae"), "site example {}\n");
+    Files.writeString(root.resolve("a.ae"), "cells awning {}\n");
+    Files.writeString(root.resolve("b.ae"), "# Spare design file\n");
+    var design = new AnnotationDesign();
+    open(design.site(), Theme.DARK);
+    var point = new Annotation.Position(15, 88, 100);
+    var note =
+        edt(
+                () -> {
+                  view.selectElementForTest("awning");
+                  return panel.addAt(point, "Check the edge");
+                })
+            .get(5, TimeUnit.SECONDS);
+    assertEquals(Optional.of("a.ae"), note.file());
+    assertFalse(edt(() -> panel.lost(note)));
+
+    Files.writeString(root.resolve("a.ae"), "# The original declaration was removed\n");
+    Files.writeString(root.resolve("b.ae"), "road awning {}\n");
+    SwingUtilities.invokeAndWait(() -> {
+      // The first settled reply after both edits already contains an awning.
+      design.settle(
+          new LanguageServer.Element("awning", "road", "example.road", "b.ae", 0, 0, null));
+      assertTrue(panel.lost(note));
+    });
+    var lost = panel.refresh().get(5, TimeUnit.SECONDS).getFirst();
+    assertTrue(lost.lostAssociation());
+
+    renameReplacement();
+    assertEquals("road shelter {}\n", Files.readString(root.resolve("b.ae")));
+    assertEquals(lost, Annotations.read(root).getFirst());
+    SwingUtilities.invokeAndWait(view::dispose);
+    design.settle(
+        new LanguageServer.Element("shelter", "road", "example.road", "b.ae", 0, 0, null));
+
+    open(design.site(), Theme.DARK);
+    SwingUtilities.invokeAndWait(() -> {
+      panel.select(note.id());
+      assertEquals(lost, panel.selectedNote());
+      assertTrue(panel.lost(panel.selectedNote()));
+      view.selectElementForTest("shelter");
+      assertNull(view.unavailableReason("annotations.relink"));
+      view.run("annotations.relink");
+    });
+    awaitAnnotation(() -> edtUnchecked(() -> !panel.saving()));
+    var linked = Annotations.read(root).getFirst();
+    assertEquals(note.id(), linked.id());
+    assertEquals(note.note(), linked.note());
+    assertEquals(note.at(), linked.at());
+    assertEquals(Optional.of("shelter"), linked.element());
+    assertEquals(Optional.of("b.ae"), linked.file());
+    assertFalse(linked.lostAssociation());
+    assertFalse(edt(() -> panel.lost(linked)));
+  }
+
+  private void renameReplacement() throws Exception {
+    var prompt = new AtomicReference<DialogScaffold>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.selectElementForTest("awning");
+      view.renameDisplayForTest(prompt::set);
+      assertNull(view.unavailableReason(ElementRenameWorkflow.ACTION));
+      view.run(ElementRenameWorkflow.ACTION);
+      find(prompt.get(), JTextField.class).setText("shelter");
+      assertTrue(prompt.get().primaryButton().isEnabled());
+      prompt.get().primaryButton().doClick(0);
+    });
+    awaitAnnotation(() -> edtUnchecked(prompt.get()::dismissed));
+  }
+
+  private final class AnnotationDesign {
+    private final List<Runnable> listeners = new CopyOnWriteArrayList<>();
+    private volatile LanguageServer.Element declaration =
+        new LanguageServer.Element("awning", "cells", "core", "a.ae", 0, 0, null);
+    private final LanguageServer server = server();
+
+    DemoSite site() {
+      return DemoSiteFixture.localWithFakeLanguage(
+          root, server, List.of(Path.of("site.ae"), Path.of("a.ae"), Path.of("b.ae")));
+    }
+
+    void settle(LanguageServer.Element checked) {
+      declaration = checked;
+      listeners.forEach(Runnable::run);
+    }
+
+    private LanguageServer server() {
+      var fallback = new UnavailableLanguageServer();
+      return (LanguageServer)
+          Proxy.newProxyInstance(
+              LanguageServer.class.getClassLoader(),
+              new Class<?>[] {LanguageServer.class},
+              (proxy, method, args) -> {
+                var element = declaration;
+                var snapshot = element.path() + ":" + element.name();
+                return switch (method.getName()) {
+                  case "state" -> LanguageServer.State.READY;
+                  case "elements" -> List.of(element);
+                  case "elementsSnapshot" -> Optional.of(snapshot);
+                  case "retainedTarget" ->
+                      element.name().equals(args[0])
+                          ? Optional.of(
+                              new LanguageServer.ElementKey(element.path(), 0, 0, snapshot))
+                          : Optional.empty();
+                  case "onChange" -> listen((Runnable) args[0]);
+                  case "request" ->
+                      "textDocument/references".equals(args[0])
+                          ? CompletableFuture.completedFuture(List.of(reference(element)))
+                          : InvocationHandler.invokeDefault(proxy, method, args);
+                  default ->
+                      method.isDefault()
+                          ? InvocationHandler.invokeDefault(proxy, method, args)
+                          : method.invoke(fallback, args);
+                };
+              });
+    }
+
+    private Runnable listen(Runnable listener) {
+      listeners.add(listener);
+      return () -> listeners.remove(listener);
+    }
+
+    private Map<String, Object> reference(LanguageServer.Element element) {
+      long start = element.kind().length() + 1L;
+      return Map.of(
+          "uri", root.resolve(element.path()).toUri().toString(),
+          "range",
+              Map.of(
+                  "start", Map.of("line", 0L, "character", start),
+                  "end", Map.of("line", 0L, "character", start + element.name().length())));
+    }
   }
 
   private static org.assemblyengine.studio.shapes.ElementShapes.Shape shape(

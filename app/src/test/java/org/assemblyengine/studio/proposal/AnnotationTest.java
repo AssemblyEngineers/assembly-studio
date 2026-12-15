@@ -38,18 +38,32 @@ class AnnotationTest {
 
   @Test
   void renamedAwningKeepsItsNoteThroughUndoRedoAndReopening() throws Exception {
-    var target = new Annotations.Target("awning", Optional.of("plots/east.ae"), Optional.empty());
+    var file = "east/plots.ae";
+    var target = new Annotations.Target("awning", Optional.of(file), Optional.empty());
     var point = new Annotation.Position(15, 88, 100);
     var note = Annotations.appendAt(site, point, "Check the edge", Optional.of(target)).note();
-    var moved = Annotations.renameElement(site, "awning", "shelter", null);
-    assertEquals(List.of(note.id()), moved);
-    assertEquals(Optional.of("shelter"), Annotations.read(site).getFirst().element());
-    Annotations.renameElement(site, "shelter", "awning", moved);
-    assertEquals(note, Annotations.read(site).getFirst());
-    Annotations.renameElement(site, "awning", "shelter", moved);
-    var saved = Annotations.read(site.toRealPath()).getFirst();
-    assertEquals(Optional.of("shelter"), saved.element());
+    var otherFile =
+        new Annotations.Target("awning", Optional.of("west/plots.ae"), Optional.empty());
+    var other =
+        Annotations.appendAt(site, point, "Check the west plot", Optional.of(otherFile)).note();
+    var legacyTarget = new Annotations.Target("awning", Optional.empty(), Optional.empty());
+    var legacy =
+        Annotations.appendAt(site, point, "Check the cover", Optional.of(legacyTarget)).note();
+
+    var moved = Annotations.renameElement(site, file, "awning", "shelter", null);
+    assertEquals(List.of(note.id(), legacy.id()), moved);
+    var renamed = Annotations.read(site);
+    assertEquals(Optional.of("shelter"), renamed.getFirst().element());
+    assertEquals(other, renamed.get(1));
+    assertEquals(Optional.of("shelter"), renamed.getLast().element());
+    assertEquals(Optional.empty(), renamed.getLast().file());
+    Annotations.renameElement(site, file, "shelter", "awning", moved);
+    assertEquals(List.of(note, other, legacy), Annotations.read(site));
+    Annotations.renameElement(site, file, "awning", "shelter", moved);
+    assertEquals(renamed, Annotations.read(site.toRealPath()));
+    var saved = renamed.getFirst();
     assertEquals(note.id(), saved.id());
+    assertEquals(note.file(), saved.file());
     assertEquals(note.at(), saved.at());
     assertEquals(note.note(), saved.note());
     assertFalse(saved.lostAssociation());
@@ -69,7 +83,7 @@ class AnnotationTest {
     Annotations.markLost(site, List.of(original));
     var lost = Annotations.read(site).getFirst();
     assertTrue(lost.lostAssociation());
-    assertTrue(Annotations.renameElement(site, "awning", "shelter", null).isEmpty());
+    assertTrue(Annotations.renameElement(site, "a.ae", "awning", "shelter", null).isEmpty());
     assertEquals("awning", Annotations.read(site).getFirst().element().orElseThrow());
     var newPart =
         new Annotation.MemberAddress(
@@ -101,10 +115,11 @@ class AnnotationTest {
                     new Annotations.Target("awning", Optional.of("a.ae"), Optional.empty())))
             .note();
     Annotations.relink(
-        site, original, new Annotations.Target("shelter", Optional.of("b.ae"), Optional.empty()));
+        site, original, new Annotations.Target("awning", Optional.of("b.ae"), Optional.empty()));
     Annotations.markLost(site, List.of(original));
     var saved = Annotations.read(site).getFirst();
-    assertEquals(Optional.of("shelter"), saved.element());
+    assertEquals(Optional.of("awning"), saved.element());
+    assertEquals(Optional.of("b.ae"), saved.file());
     assertFalse(saved.lostAssociation());
   }
 

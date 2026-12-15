@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.swing.AbstractAction;
 import javax.swing.AbstractListModel;
@@ -118,9 +119,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
   private Function<Ray, Optional<Annotation.Position>> picker = ray -> Optional.empty();
   private Consumer<DialogScaffold> addPrompt = form -> form.showModal(this, "Add annotation");
   private Supplier<Optional<Annotations.Target>> selection = Optional::empty;
-  // Whether the design still declares an element. A note on one it no longer declares says so and
-  // is never moved to another element by its name; the builder links it again.
-  private java.util.function.Predicate<String> elementKnown = name -> true;
+  private Predicate<Annotation> declarationPresent = note -> true;
   private Function<ShapeId, Optional<ElementShapes.Shape>> addressedShape =
       part -> Optional.empty();
   private BiConsumer<String, DesignHistory.Replay> history = (name, replay) -> {};
@@ -341,11 +340,9 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     changed = listener;
   }
 
-  void elementKnown(java.util.function.Predicate<String> known) {
-    elementKnown = known;
-    rememberMissing();
-    list.repaint();
-    refreshButtons();
+  void declarationPresent(Predicate<Annotation> present) {
+    declarationPresent = present;
+    elementsChanged();
   }
 
   void elementsChanged() {
@@ -354,12 +351,12 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     refreshButtons();
   }
 
-  /// Whether the note names an element the design no longer declares.
+  /// Whether the note has lost its link to a declaration.
   boolean lost(Annotation note) {
     return note.element().isPresent()
         && (note.lostAssociation()
             || observedLost.containsKey(note.id())
-            || !elementKnown.test(note.element().get()));
+            || !declarationPresent.test(note));
   }
 
   private void rememberMissing() {
@@ -373,9 +370,7 @@ final class AnnotationsPanel extends StudioPanel implements AutoCloseable {
     if (observed != null && (note.lostAssociation() || !sameObservedAssociation(observed, note))) {
       observedLost.remove(note.id());
     }
-    if (!note.lostAssociation()
-        && note.element().isPresent()
-        && !elementKnown.test(note.element().get())) {
+    if (!note.lostAssociation() && note.element().isPresent() && !declarationPresent.test(note)) {
       observedLost.putIfAbsent(note.id(), note);
     }
   }

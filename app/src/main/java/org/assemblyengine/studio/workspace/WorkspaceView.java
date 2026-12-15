@@ -753,10 +753,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     annotations.onChanged(() -> stateChanged.run());
     annotations.selection(this::annotationTarget);
     planPane.designEmpty(() -> lsp.designCurrent() && lsp.elements().isEmpty());
-    // A design that is not yet read cannot say an element is gone, so every note counts as found.
-    annotations.elementKnown(name ->
+    // Only a settled binding can establish that a declaration is gone.
+    annotations.declarationPresent(note ->
         !lsp.designCurrent()
-            || lsp.elements().stream().anyMatch(element -> element.name().equals(name)));
+            || lsp.elements().stream()
+                .anyMatch(element ->
+                    Annotations.matchesDeclaration(note, element.name(), element.path())));
     annotations.addressedShape(this::annotationShape);
     annotations.onHistory((name, replay) ->
         editor.rememberHistory(

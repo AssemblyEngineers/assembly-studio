@@ -37,6 +37,7 @@ final class ElementRename {
   private final SitePath.Observation siteIdentity;
   private final Map<Path, TextChange> changes;
   private final List<Move> moves;
+  private final String declarationFile;
   private final String oldName;
   private final String newName;
 
@@ -108,12 +109,14 @@ final class ElementRename {
       SitePath.Observation siteIdentity,
       Map<Path, TextChange> changes,
       List<Move> moves,
+      String declarationFile,
       String oldName,
       String newName) {
     this.root = root;
     this.siteIdentity = siteIdentity;
     this.changes = changes;
     this.moves = moves;
+    this.declarationFile = declarationFile;
     this.oldName = oldName;
     this.newName = newName;
   }
@@ -170,6 +173,7 @@ final class ElementRename {
         siteIdentity,
         changes,
         namedData(root, element.name(), newName),
+        element.path(),
         element.name(),
         newName);
   }
@@ -498,8 +502,9 @@ final class ElementRename {
       verifyWritten(saved, forward);
       // Notes on the element follow its declaration both ways, last, so a refused note file
       // undoes the rename above rather than leaving notes on a name that no longer exists.
-      if (forward) movedNotes = Annotations.renameElement(root, oldName, newName, null);
-      else Annotations.renameElement(root, newName, oldName, movedNotes);
+      if (forward)
+        movedNotes = Annotations.renameElement(root, declarationFile, oldName, newName, null);
+      else Annotations.renameElement(root, declarationFile, newName, oldName, movedNotes);
     } catch (IOException | RuntimeException failed) {
       rollback(forward, discard, documents, moved, saved, failed);
       throw failed;

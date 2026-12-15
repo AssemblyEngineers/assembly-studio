@@ -14,6 +14,7 @@ import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -496,23 +497,30 @@ public final class Annotations {
         NO_INTERLEAVING);
   }
 
-  /// Moves notes from element `from` to `to`, as an explicit rename of that element does, keeping
-  /// every other field. With `only` given, just those notes move: undoing a rename takes back the
-  /// notes the rename moved, never a note that merely carries the same name.
+  /// Whether a declaration matches the note's saved element and design file. Notes saved without a
+  /// file still use the element name alone. A declaration can change lines within its file.
+  public static boolean matchesDeclaration(Annotation note, String element, String file) {
+    return note.element().equals(Optional.of(element))
+        && (note.file().isEmpty() || note.file().get().equals(file));
+  }
+
+  /// Carries links to the renamed declaration, keeping every other field. Undo supplies `only` so
+  /// it moves just the notes carried by the forward step.
   ///
   /// @return the ids of the notes that moved, in file order
   public static List<String> renameElement(
-      Path site, String from, String to, java.util.Collection<String> only) throws IOException {
+      Path site, String declarationFile, String from, String to, Collection<String> only)
+      throws IOException {
     return update(
         site,
         current -> {
           var moved = new ArrayList<String>();
-          for (var entry : current.entries().entrySet()) {
-            if (only != null && !only.contains(entry.getKey())) continue;
-            if (!from.equals(entry.getValue().get("element"))) continue;
-            if (Boolean.TRUE.equals(entry.getValue().get("studioAssociationLost"))) continue;
-            entry.getValue().put("element", to);
-            moved.add(entry.getKey());
+          for (var note : current.annotations()) {
+            if (only != null && !only.contains(note.id())) continue;
+            if (note.lostAssociation() || !matchesDeclaration(note, from, declarationFile))
+              continue;
+            current.entries().get(note.id()).put("element", to);
+            moved.add(note.id());
           }
           return new Change<>(List.copyOf(moved), !moved.isEmpty());
         },
