@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.MouseEvent;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -19,29 +18,31 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
-import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 
-/// Copy position puts the cell the pointer was last over on the clipboard as a design file writes a
-/// position, from its key, the View menu and the palette.
+/// Copy position puts the last exact cell on the clipboard as a design file writes a position.
 final class CopyPositionTest {
   private static final String COPY_POSITION = "view.copy-position";
   private static final String COPIED_POSITION = "[-14, 70, 99]";
-
-  @TempDir Path temporaryDirectory;
 
   @Test
   void thePointedCellIsCopiedInTheDesignLanguagesFormAndTheStatusSaysWhichCell() throws Exception {
     var copied = new ArrayList<String>();
     var view = openWorkspace(copied);
+    var pane = view.view3dPane();
     try {
       WorkspaceTestSupport.awaitLoaded(view);
+      SwingUtilities.invokeAndWait(() -> {
+        pane.setSize(800, 520);
+        WorkspaceModesTest.layoutAll(pane);
+      });
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
       SwingUtilities.invokeAndWait(() -> {
         var action = Actions.get(COPY_POSITION);
         assertEquals("Copy position", action.name());
@@ -52,9 +53,7 @@ final class CopyPositionTest {
         view.run(COPY_POSITION);
         assertEquals(List.of(), copied);
 
-        var pane = view.view3dPane();
-        pane.setSize(800, 520);
-        WorkspaceModesTest.layoutAll(pane);
+        // Fixed search results exercise signed coordinates and far ground with one rendered view.
         var hit = new AtomicReference<>(new View3dPane.Pointed(new Point(-14, 70, 99), null));
         pane.pointerCells(ray -> {
           var answer = hit.get();
@@ -70,25 +69,14 @@ final class CopyPositionTest {
     }
   }
 
-  private WorkspaceView openWorkspace(List<String> copied) throws Exception {
-    Files.writeString(temporaryDirectory.resolve("site.ae"), "site = {}\n");
-    var site = DemoSite.openLocal(temporaryDirectory);
-    var runs = new MutationRuns();
+  private static WorkspaceView openWorkspace(List<String> copied) throws Exception {
+    var root = Path.of(System.getProperty("studio.root", "."));
+    var site =
+        DemoSite.openSample(root.resolve("demo/starter/sites/pavilion"), Path.of("pavilion.ae"));
     var viewRef = new AtomicReference<WorkspaceView>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      var view =
-          new WorkspaceView(
-              site,
-              path -> {},
-              theme -> {},
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              new SessionOperations(),
-              LanguageStartup::forWorkspace,
-              WorkspaceEngine.none());
+      var view = new WorkspaceView(site);
       view.clipboard(copied::add);
       viewRef.set(view);
     });
