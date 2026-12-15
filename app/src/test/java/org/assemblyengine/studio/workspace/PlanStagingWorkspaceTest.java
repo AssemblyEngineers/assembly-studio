@@ -35,6 +35,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import javax.accessibility.AccessibleContext;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
@@ -75,6 +77,18 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 class PlanStagingWorkspaceTest {
+  private enum RepeatHandoff {
+    SAVE,
+    DEFAULTS,
+    SUBMISSION
+  }
+
+  private enum RepeatInterruption {
+    SOLVE_REPORTED,
+    DESIGN_CHANGED,
+    SITE_CLOSED
+  }
+
   private static final String SINGLE = "";
   private static final String LIMIT = "100";
   private static final String WIDER = "128";
@@ -83,6 +97,224 @@ class PlanStagingWorkspaceTest {
   private static final Path ONE_BOX = FIXTURES.resolve("one-box");
   private static final Path TEMPLATE = ONE_BOX.resolve(".ae/plans/p-49bcd844612d72ac");
   @TempDir Path temporary;
+
+  @Test
+  void aFailedDefaultsReadRequiresAnotherRequestToRepeat() throws Exception {
+    var site = Site.create(temporary);
+    var view = site.open(Theme.LIGHT);
+    try {
+      site.create(view, CommandFlow.PLAN, "", LIMIT);
+      site.awaitCurrent(view, LIMIT);
+      editFloor(view);
+      saveFloor(view);
+      var manifests = Files.writeString(site.root().resolve(".ae/manifests"), "Not a directory");
+      SwingUtilities.invokeAndWait(() -> view.run("plan.repeat"));
+      awaitState(
+          () ->
+              view.statusBar().hasAction("status.details")
+                  && view.statusBar().message().startsWith("Studio couldn’t read saved files"),
+          "Repeat to report the failed defaults read");
+      Files.delete(manifests);
+      SwingUtilities.invokeAndWait(view::refreshArtifacts);
+      awaitState(() -> !view.loading(), "the repaired site to refresh");
+      assertEquals(
+          1, onEdt(() -> view.commandRuns().history(site.root(), "planGeneration").size()));
+      var form = site.form(view, () -> view.run("plan.repeat"));
+      try {
+        assertNotNull(site.runs().poll(10, TimeUnit.SECONDS), "the new Repeat to launch");
+        assertEquals(
+            2, onEdt(() -> view.commandRuns().history(site.root(), "planGeneration").size()));
+      } finally {
+        SwingUtilities.invokeAndWait(form::close);
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void repeatedClicksDuringSaveAndOpeningSubmitThePreviousSettingsOnce() throws Exception {
+    var site = Site.create(temporary);
+    var view = site.open(Theme.LIGHT);
+    var saves = new LinkedBlockingQueue<Runnable>();
+    var forms = new LinkedBlockingQueue<PlanGenerationPanel>();
+    try {
+      site.create(view, CommandFlow.PLAN, "", LIMIT);
+      site.awaitCurrent(view, LIMIT);
+      editFloor(view);
+      SwingUtilities.invokeAndWait(() -> {
+        view.editorPanel().saveDeliveryForTest(saves::add);
+        view.configurePlanPanel(path -> {
+          var panel = new PlanGenerationPanel(path, site::adapter, () -> {});
+          forms.add(panel);
+          view.run("plan.repeat");
+          return panel;
+        });
+        view.run("plan.repeat");
+        view.run("plan.repeat");
+      });
+      var saved = saves.poll(10, TimeUnit.SECONDS);
+      assertNotNull(saved, "Repeat to write the edited design");
+      SwingUtilities.invokeAndWait(saved);
+      var run = site.runs().poll(10, TimeUnit.SECONDS);
+      assertNotNull(run, "Repeat to launch a plan");
+      assertEquals(
+          List.of(
+              "--json",
+              "plan",
+              "--snapshot",
+              site.snapshot(),
+              "--registry",
+              site.registry(),
+              "--stage",
+              LIMIT),
+          run.arguments());
+      assertEquals(
+          2, onEdt(() -> view.commandRuns().history(site.root(), "planGeneration").size()));
+      assertEquals(1, forms.size());
+      assertTrue(saves.isEmpty());
+      assertFalse(onEdt(() -> view.editorPanel().hasUnsavedDesignFiles()));
+      assertTrue(Files.readString(site.root().resolve("floor.ae")).endsWith("\n\n"));
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        forms.forEach(PlanGenerationPanel::close);
+        view.dispose();
+      });
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(RepeatHandoff.class)
+  void repeatStopsWhenASolveIsReportedAtAHandoff(RepeatHandoff handoff) throws Exception {
+    checkRepeatHandoff(handoff, RepeatInterruption.SOLVE_REPORTED);
+  }
+
+  @ParameterizedTest
+  @EnumSource(RepeatHandoff.class)
+  void repeatRejectsAChangedDesignWithoutOfferingItsSolve(RepeatHandoff handoff) throws Exception {
+    checkRepeatHandoff(handoff, RepeatInterruption.DESIGN_CHANGED);
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = RepeatHandoff.class,
+      names = {"SAVE", "SUBMISSION"})
+  void repeatDoesNotSubmitAfterTheSiteCloses(RepeatHandoff handoff) throws Exception {
+    checkRepeatHandoff(handoff, RepeatInterruption.SITE_CLOSED);
+  }
+
+  private void checkRepeatHandoff(RepeatHandoff handoff, RepeatInterruption interruption)
+      throws Exception {
+    var site = Site.create(temporary);
+    var findings = new AtomicReference<List<LanguageServer.Diagnostic>>(List.of());
+    var view = site.open(Theme.LIGHT, findings::get);
+    var saves = new LinkedBlockingQueue<Runnable>();
+    var forms = new LinkedBlockingQueue<PlanGenerationPanel>();
+    Runnable publish =
+        () -> {
+          if (interruption == RepeatInterruption.SITE_CLOSED) view.dispose();
+          else {
+            if (interruption == RepeatInterruption.DESIGN_CHANGED)
+              view.editorPanel().selectedEditor().area().append("\n");
+            findings.set(solveFinding());
+          }
+        };
+    try {
+      site.create(view, CommandFlow.PLAN, "", LIMIT);
+      site.awaitCurrent(view, LIMIT);
+      editFloor(view);
+      if (handoff != RepeatHandoff.SAVE) saveFloor(view);
+
+      SwingUtilities.invokeAndWait(() -> {
+        view.editorPanel().saveDeliveryForTest(saves::add);
+        view.configurePlanPanel(path -> {
+          var panel = new PlanGenerationPanel(path, site::adapter, () -> {});
+          forms.add(panel);
+          if (handoff == RepeatHandoff.SUBMISSION) publish.run();
+          return panel;
+        });
+        assertNull(view.unavailableReason("plan.repeat"));
+        view.run("plan.repeat");
+        if (handoff == RepeatHandoff.DEFAULTS) publish.run();
+      });
+      if (handoff == RepeatHandoff.SAVE) {
+        var saved = saves.poll(10, TimeUnit.SECONDS);
+        assertNotNull(saved, "Repeat to write the edited design");
+        SwingUtilities.invokeAndWait(() -> {
+          publish.run();
+          saved.run();
+        });
+      }
+
+      assertRepeatNotice(view, interruption);
+      assertEquals(
+          1, onEdt(() -> view.commandRuns().history(site.root(), "planGeneration").size()));
+      assertTrue(site.runs().isEmpty(), "Repeat must not launch a plan.");
+      if (handoff == RepeatHandoff.SUBMISSION) {
+        assertNotNull(forms.peek(), "Repeat to reach the form before submission");
+        assertTrue(onEdt(forms.peek()::dismissed));
+      } else {
+        assertTrue(forms.isEmpty(), "Repeat must stop before opening the form.");
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        forms.forEach(PlanGenerationPanel::close);
+        view.dispose();
+      });
+    }
+  }
+
+  private static void assertRepeatNotice(WorkspaceView view, RepeatInterruption interruption)
+      throws Exception {
+    if (interruption == RepeatInterruption.SITE_CLOSED) {
+      awaitState(
+          () -> "This site is closed.".equals(view.unavailableReason("plan.repeat")),
+          "the site to close");
+      return;
+    }
+    boolean changed = interruption == RepeatInterruption.DESIGN_CHANGED;
+    var notice = changed ? "The design or world data changed." : "Solve floor first.";
+    awaitState(() -> view.statusBar().message().startsWith(notice), notice);
+    assertEquals(changed, onEdt(() -> view.unavailableReason("solve.for-plan") != null));
+  }
+
+  private static List<LanguageServer.Diagnostic> solveFinding() {
+    return List.of(
+        new LanguageServer.Diagnostic(
+            "floor.ae",
+            0,
+            0,
+            1,
+            1,
+            "AE3005",
+            "",
+            "stale",
+            "Needs a solve.",
+            null,
+            "",
+            "",
+            "floor",
+            true,
+            "pending"));
+  }
+
+  private static void editFloor(WorkspaceView view) throws Exception {
+    var floor = Path.of("floor.ae");
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().open(floor));
+    awaitState(
+        () -> floor.equals(view.editorPanel().currentFile()) && !view.editorPanel().isBusy(),
+        "the floor design file to open");
+    SwingUtilities.invokeAndWait(() -> view.editorPanel().selectedEditor().area().append("\n"));
+  }
+
+  private static void saveFloor(WorkspaceView view) throws Exception {
+    SwingUtilities.invokeAndWait(() -> view.run("file.save"));
+    awaitState(
+        () ->
+            !view.editorPanel().hasUnsavedDesignFiles()
+                && view.unavailableReason("plan.repeat") == null,
+        "the saved design to be ready for Repeat");
+  }
 
   @ParameterizedTest
   @EnumSource(Theme.class)
@@ -850,7 +1082,11 @@ class PlanStagingWorkspaceTest {
       if (child instanceof Container nested) layout(nested);
   }
 
-  private static DemoSite localModel(Path root, String snapshot, String registry) {
+  private static DemoSite localModel(
+      Path root,
+      String snapshot,
+      String registry,
+      Supplier<List<LanguageServer.Diagnostic>> findings) {
     var context =
         new LanguageContext(
             1,
@@ -866,6 +1102,7 @@ class PlanStagingWorkspaceTest {
                     switch (method.getName()) {
                       case "state" -> LanguageServer.State.READY;
                       case "context", "chosenContext" -> Optional.of(context);
+                      case "diagnostics" -> findings.get();
                       default -> method.invoke(fallback, args);
                     });
     return DemoSiteFixture.localWithFakeLanguage(root, language, DemoSite.scanFiles(root));
@@ -912,7 +1149,12 @@ class PlanStagingWorkspaceTest {
     }
 
     WorkspaceView open(Theme theme) throws Exception {
-      var model = localModel(root, snapshot, registry);
+      return open(theme, List::of);
+    }
+
+    WorkspaceView open(Theme theme, Supplier<List<LanguageServer.Diagnostic>> findings)
+        throws Exception {
+      var model = localModel(root, snapshot, registry, findings);
       var view =
           onEdt(() -> {
             StudioTheme.install(theme);

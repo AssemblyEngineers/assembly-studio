@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -59,6 +60,7 @@ final class PlanGenerationPanel extends LocalCommandPanel {
   private Function<Settings, PlanOptions.Match> findMatch;
   private Supplier<String> stagingRefusal;
   private BiConsumer<SiteState.Planned, SiteArtifactReads.PlanDisplay> openPlan;
+  private BooleanSupplier repeatAdmission;
 
   private JTextField snapshot;
   private JTextField registry;
@@ -195,12 +197,17 @@ final class PlanGenerationPanel extends LocalCommandPanel {
     submitted = listener;
   }
 
-  /// Fills the form with earlier settings and starts the plan when they make a command.
+  /// Fills the form with earlier settings and requests one submission of the shown command.
   ///
-  /// @return whether the plan was started; when not, the form says why
-  boolean repeat(Settings settings) {
+  /// @return whether the form had a command to submit
+  boolean repeat(Settings settings, BooleanSupplier admission) {
     fill(settings);
-    return startShown();
+    repeatAdmission = admission;
+    try {
+      return startShown();
+    } finally {
+      repeatAdmission = null;
+    }
   }
 
   void changeStaging(
@@ -283,6 +290,13 @@ final class PlanGenerationPanel extends LocalCommandPanel {
   @Override
   protected void prepareSubmission(
       List<Invocation> frozen, BiConsumer<LocalCommandRuns.Entry, PreparationProblem> done) {
+    // Preparing the form can deliver Swing listeners. Check the live design after freezing the
+    // command, while this submission still belongs to the original Repeat request.
+    if (repeatAdmission != null && (!acceptingSubmission() || !repeatAdmission.getAsBoolean())) {
+      dismiss();
+      done.accept(null, null);
+      return;
+    }
     var refusal = options == null ? null : stagingRefusal.get();
     if (refusal == null) super.prepareSubmission(frozen, done);
     else done.accept(null, new PreparationProblem(refusal, null));

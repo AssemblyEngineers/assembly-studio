@@ -15,6 +15,7 @@ import java.awt.Container;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -38,16 +39,75 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Chip;
+import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class PlanFreshnessWorkspaceTest {
   private static final String SOLVED = "data/solved/grade.solved";
   private static final String GROUND = "data/stores/earthworks/grade/ground.aeground";
   private static final String SOLVE_STEP = "Solve grade first.";
   @TempDir Path temporary;
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void repeatAndCreateOfferTheSameSolveForASavedEdit(boolean saveBeforeRepeat) throws Exception {
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var model = DemoSite.openLocal(fixture.site());
+    var view = fixture.open(Theme.LIGHT, model);
+    var engine = (LanguageServerSession) model.lsp();
+    var forms = new LinkedBlockingQueue<PlanGenerationPanel>();
+    try {
+      openGrade(view, engine, fixture);
+      SwingUtilities.invokeAndWait(() ->
+          view.configurePlanPanel(path -> {
+            var panel = new PlanGenerationPanel(path, () -> {});
+            forms.add(panel);
+            return panel;
+          }));
+      runWhenAvailable(view, CommandFlow.PLAN);
+      var form = forms.poll(30, TimeUnit.SECONDS);
+      assertNotNull(form, "the first Create plan form");
+      try {
+        startForm(form, "planGenerationRun");
+        completed(view, fixture.site(), "planGeneration");
+      } finally {
+        SwingUtilities.invokeAndWait(form::close);
+      }
+
+      if (saveBeforeRepeat) {
+        saveWiderGrade(view, engine);
+        runWhenAvailable(view, "plan.repeat");
+      } else {
+        SwingUtilities.invokeAndWait(() -> {
+          widenGrade(view);
+          view.run("plan.repeat");
+        });
+      }
+      awaitState(
+          () -> SOLVE_STEP.equals(view.statusBar().message()) || !forms.isEmpty(),
+          "Repeat to offer the solve or open a planning form");
+      assertEquals(
+          1,
+          onEdt(() -> view.commandRuns().history(fixture.site(), "planGeneration").size()),
+          "Only the initial Create plan command should have launched.");
+      assertEquals(SOLVE_STEP, onEdt(() -> view.statusBar().message()));
+      assertNull(onEdt(() -> view.unavailableReason("solve.for-plan")));
+      SwingUtilities.invokeAndWait(() -> view.statusBar().message(null));
+      runWhenAvailable(view, CommandFlow.PLAN);
+      assertEquals(SOLVE_STEP, onEdt(() -> view.statusBar().message()));
+      assertNull(onEdt(() -> view.unavailableReason("solve.for-plan")));
+      assertTrue(forms.isEmpty(), "Neither command should open a planning form.");
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        forms.forEach(PlanGenerationPanel::close);
+        view.dispose();
+      });
+    }
+  }
 
   @ParameterizedTest
   @EnumSource(Theme.class)
@@ -174,12 +234,23 @@ class PlanFreshnessWorkspaceTest {
 
   private static void editAndAccept(WorkspaceView view, LanguageServerSession engine)
       throws Exception {
+    saveWiderGrade(view, engine);
+    runWhenAvailable(view, CommandFlow.PLAN);
+    runWhenAvailable(view, "solve.for-plan");
+    runWhenAvailable(view, "proposal.accept");
+    awaitState(
+        () ->
+            !needsSolve(engine)
+                && !view.proposals().isOpen()
+                && view.primaryCommand(CommandFlow.PLAN),
+        "the accepted solve to be ready for planning",
+        60);
+  }
+
+  private static void saveWiderGrade(WorkspaceView view, LanguageServerSession engine)
+      throws Exception {
     SwingUtilities.invokeAndWait(() -> {
-      var editor = view.editorPanel().selectedEditor().area();
-      String before = editor.getText();
-      String wider = before.replace("max = [10, -56, 10]", "max = [11, -56, 10]");
-      assertFalse(before.equals(wider), before);
-      editor.setText(wider);
+      widenGrade(view);
       view.run("file.save");
     });
     awaitState(
@@ -191,16 +262,14 @@ class PlanFreshnessWorkspaceTest {
                 && SOLVE_STEP.equals(view.currentDesignPlan().text()),
         "the engine to check the saved edit and report that grade needs a solve",
         60);
-    runWhenAvailable(view, CommandFlow.PLAN);
-    runWhenAvailable(view, "solve.for-plan");
-    runWhenAvailable(view, "proposal.accept");
-    awaitState(
-        () ->
-            !needsSolve(engine)
-                && !view.proposals().isOpen()
-                && view.primaryCommand(CommandFlow.PLAN),
-        "the accepted solve to be ready for planning",
-        60);
+  }
+
+  private static void widenGrade(WorkspaceView view) {
+    var editor = view.editorPanel().selectedEditor().area();
+    String before = editor.getText();
+    String wider = before.replace("max = [10, -56, 10]", "max = [11, -56, 10]");
+    assertFalse(before.equals(wider), before);
+    editor.setText(wider);
   }
 
   private static boolean needsSolve(LanguageServer engine) {
@@ -393,7 +462,13 @@ class PlanFreshnessWorkspaceTest {
         assertEquals("No servers file found.", server.getText());
         var picker = (JComboBox<?>) named(panel, "mutationArtifactPicker");
         assertEquals(id, picker.getSelectedItem());
-        assertEquals(id, picker.getToolTipText());
+        assertEquals(
+            "<html>Plan "
+                + id
+                + "<br>Confirmed "
+                + Dates.format(Instant.ofEpochMilli(state.planned().createdAt()))
+                + "<br>This site has no local receipts.</html>",
+            picker.getToolTipText());
         assertFalse(panel.button("mutationReview").isEnabled());
         assertEquals("", view.applyPlanNotice(target.inspected("sha256:" + "0".repeat(64))));
         panel.setSize(panel.getPreferredSize());

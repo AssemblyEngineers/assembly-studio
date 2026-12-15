@@ -33,6 +33,7 @@ final class CommandForms implements AutoCloseable {
   private final StudioPreferences preferences;
   private final MutationRuns mutations;
   private final CommandFormReads reads;
+  private final PlanWorkflow planning;
   private final EnumMap<CommandForm, JDialog> windows = new EnumMap<>(CommandForm.class);
   private ReviewOpener opener;
   private BiConsumer<CommandForm, CommandDefaults> localOpener;
@@ -52,6 +53,7 @@ final class CommandForms implements AutoCloseable {
     this.preferences = preferences;
     this.mutations = mutations;
     reads = new CommandFormReads(this::snapshot, this::failed);
+    planning = new PlanWorkflow(workspace, this, site.lsp());
   }
 
   /// Capture the accepted inputs on the event thread before reading the filesystem.
@@ -170,7 +172,7 @@ final class CommandForms implements AutoCloseable {
     return panel;
   }
 
-  private PlanGenerationPanel openPlan(CommandDefaults defaults, PlanOptions options) {
+  PlanGenerationPanel openPlan(CommandDefaults defaults, PlanOptions options) {
     var root = site.root();
     var panel =
         planPanelForTest == null
@@ -241,6 +243,10 @@ final class CommandForms implements AutoCloseable {
     return lastPlan != null && lastPlan.succeeded() ? lastSettings : null;
   }
 
+  PlanWorkflow planning() {
+    return planning;
+  }
+
   boolean showOpenPlan() {
     var dialog = window(CommandForm.PLAN);
     if (dialog == null) return false;
@@ -248,26 +254,10 @@ final class CommandForms implements AutoCloseable {
     return true;
   }
 
-  void repeatPlan(PlanGenerationPanel.Settings settings) {
-    if (showOpenPlan()) return;
-    request(
-        CommandForm.PLAN,
-        null,
-        selection -> {
-          var refusal = workspace.unavailableReason("plan.again");
-          if (refusal != null) {
-            workspace.status(refusal);
-            return;
-          }
-          var form = openPlan(selection.choices(), null);
-          if (form == null) return;
-          if (!settings.matches(selection.choices())) {
-            workspace.status(
-                "The world data changed since the last plan, so check it before planning.");
-          } else if (!form.repeat(settings)) {
-            workspace.status("Check the plan settings in the form.");
-          }
-        });
+  void readRepeatDefaults(Consumer<CommandDefaults> use) {
+    // A closing form's queued window event must not cancel this new read.
+    if (window(CommandForm.PLAN) == null) windows.remove(CommandForm.PLAN);
+    request(CommandForm.PLAN, null, selection -> use.accept(selection.choices()));
   }
 
   void refreshFetchSummary() {
@@ -401,6 +391,7 @@ final class CommandForms implements AutoCloseable {
 
   @Override
   public void close() {
+    planning.close();
     reads.close();
     closeReview.run();
     closeReview = () -> {};

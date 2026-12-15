@@ -1848,6 +1848,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     refreshCommandAvailability();
     revalidate();
     repaint();
+    commandForms.planning().languageChanged();
     stateChanged.run();
   }
 
@@ -2133,8 +2134,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : lsp.diagnostics().stream().map(SolveStanding::of).anyMatch(SolveStanding::direct);
   }
 
-  private void showPlanSolveStep() {
-    var names = solves.elementsBlockingPlan();
+  private void showPlanSolveStep(List<String> names) {
     String step = PlanEvents.solveNextStep(names);
     if (names.isEmpty()) status.message(step);
     else status.message(step, "solve.for-plan", "Solve", () -> solveForPlan(names));
@@ -4707,15 +4707,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             savedDetail.displayedPlan() != null && planPane.renders().canStopRender()
                 ? null
                 : "No render can be stopped for the selected plan.");
-    commands.bind(
-        "plan.again",
-        () -> {
-          if (hasPendingSolve()) showPlanSolveStep();
-          else commandForms.open(CommandForm.PLAN, null);
-        },
-        this::createPlanReason);
+    var planning = commandForms.planning();
+    commands.bind("plan.again", planning::create, this::createPlanReason);
     commands.bind(CommandFlow.STAGING, commandForms::openStaging, this::stagingReason);
-    commands.bind("plan.repeat", this::repeatPlan, () -> unavailableReason("plan.again"));
+    commands.bind("plan.repeat", planning::repeat, this::createPlanReason);
     commands.bindPlan(
         "plan.render",
         plan -> commandForms.open(CommandForm.RENDER, plan),
@@ -4776,12 +4771,37 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private String createPlanReason() {
-    var preparation = planPreparationReason();
-    if (preparation != null) return preparation;
-    return hasPendingSolve()
-        ? null
-        : planFreshness()
+    return planDecision() instanceof PlanWorkflow.PlanDecision.Refused refused
+        ? refused.reason()
+        : null;
+  }
+
+  private PlanWorkflow.PlanDecision planDecision() {
+    var refusal = planPreparationReason();
+    if (refusal != null) return new PlanWorkflow.PlanDecision.Refused(refusal);
+    // A solve is an available next action, but it terminates this request to create a plan.
+    if (hasPendingSolve()) return PlanWorkflow.PlanDecision.Next.SOLVE;
+    refusal =
+        planFreshness()
             .createRefusal(editor.hasUnsavedDesignFiles(), startup == null || startup.trusted());
+    return refusal == null
+        ? PlanWorkflow.PlanDecision.Next.PROCEED
+        : new PlanWorkflow.PlanDecision.Refused(refusal);
+  }
+
+  boolean proceedToPlan(BooleanSupplier current) {
+    return switch (planDecision()) {
+      case PlanWorkflow.PlanDecision.Next.PROCEED -> current.getAsBoolean();
+      case PlanWorkflow.PlanDecision.Next.SOLVE -> {
+        var elements = solves.elementsBlockingPlan();
+        if (current.getAsBoolean()) showPlanSolveStep(elements);
+        yield false;
+      }
+      case PlanWorkflow.PlanDecision.Refused refused -> {
+        if (current.getAsBoolean()) status.message(refused.reason());
+        yield false;
+      }
+    };
   }
 
   private String planPreparationReason() {
@@ -5163,26 +5183,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void pinInspector(boolean pinned) {
     workspaceLayout.pinInspector(pinned);
-  }
-
-  /// Save first. If the design changed during the save, let the builder check the inputs.
-  private void repeatPlan() {
-    if (commandForms.showOpenPlan()) return;
-    var settings = commandForms.previousPlan();
-    if (settings == null) {
-      run("plan.again");
-      status("Make a plan here once. Later plans can reuse its settings.");
-    } else if (!editor.hasUnsavedDesignFiles()) {
-      commandForms.repeatPlan(settings);
-    } else {
-      editor.saveDesignFiles(outcome -> {
-        if (disposed) return;
-        if (editor.hasUnsavedDesignFiles()) {
-          run("plan.again");
-          status("A design file was not saved, so check the plan in the form.");
-        } else commandForms.repeatPlan(settings);
-      });
-    }
   }
 
   /// The work surface, editor or preview, that last had the keys, for Escape in the drawer.

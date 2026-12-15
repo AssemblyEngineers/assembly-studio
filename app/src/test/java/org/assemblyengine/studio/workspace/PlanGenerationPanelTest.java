@@ -194,9 +194,9 @@ class PlanGenerationPanelTest {
       setEngine(p, temporary.resolve("ae"));
       p.onSubmitted((made, run) -> reported.set(made));
       assertFalse(
-          p.repeat(new PlanGenerationPanel.Settings("sha256:abc123", "def456", "0")),
+          p.repeat(new PlanGenerationPanel.Settings("sha256:abc123", "def456", "0"), () -> true),
           "a stage limit the form refuses is refused here too");
-      assertTrue(p.repeat(settings));
+      assertTrue(p.repeat(settings, () -> true));
     });
     try {
       assertTrue(entered.await(5, TimeUnit.SECONDS));
