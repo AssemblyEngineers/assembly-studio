@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.lsp;
 
+import static org.assemblyengine.studio.lsp.LspValues.integer;
+
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
 import java.io.EOFException;
@@ -43,6 +45,7 @@ import java.util.function.Consumer;
 import java.util.function.ObjLongConsumer;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.contracts.FindingCells;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lifecycle.ChildProcesses;
@@ -311,17 +314,14 @@ public final class LiveLanguageServer implements LanguageServer {
     }
   }
 
-  private record ElementView(
-      List<Element> elements,
-      List<ElementKey> keys,
-      Map<String, Integer> versions,
-      boolean stale,
-      String snapshot) {}
+  private record CellRead(long generation, ElementSnapshot.Binding binding, ElementKey key) {}
 
-  private volatile ElementView elementView =
-      new ElementView(List.of(), List.of(), Map.of(), true, null);
-  private volatile Map<ElementKey, ElementCells> cells = Map.of();
-  private final Set<ElementKey> loadingCells = ConcurrentHashMap.newKeySet();
+  private volatile ElementSnapshot elementView = ElementSnapshot.EMPTY;
+  // Under this server's lock, the cache belongs to elementView's binding and generation.
+  private final Map<ElementKey, ElementCells> cachedCells = new HashMap<>();
+  private final Set<CellRead> loadingCells = ConcurrentHashMap.newKeySet();
+  // Rows can remain visible during a restart. Only a report from the new engine can back reads.
+  private long elementGeneration;
   private volatile long generation;
   private final AtomicLong refreshSequence = new AtomicLong();
   private final AtomicLong designCheckSequence = new AtomicLong();
@@ -538,8 +538,8 @@ public final class LiveLanguageServer implements LanguageServer {
     transport = next;
     var earlier = enter(next);
     inherited.addAll(findings.keySet());
-    markStale();
-    cells = Map.of();
+    elementView = elementView.asStale();
+    cachedCells.clear();
     if (context != null) reselect = keptOver(context, reselect);
     context = null;
     status = null;
@@ -1075,8 +1075,8 @@ public final class LiveLanguageServer implements LanguageServer {
     var pending = counts.get("pendingSolves");
     status =
         new Status(
-            num(params.get("compile")),
-            num(params.get("context")),
+            integer(params.get("compile")),
+            integer(params.get("context")),
             checks,
             pending instanceof Number n && n.longValue() >= 0 && n.longValue() <= Integer.MAX_VALUE
                 ? java.util.OptionalInt.of(n.intValue())
@@ -1095,7 +1095,7 @@ public final class LiveLanguageServer implements LanguageServer {
         // A file closed before the restart, which this process's first check did not mention, is
         // one it found nothing in.
         for (var closed : List.copyOf(closing.keySet()))
-          if (inherited.contains(closed.toString().replace('\\', '/'))) {
+          if (inherited.contains(SitePath.slashed(closed))) {
             closing.remove(closed);
             edits.remove(closed);
           }
@@ -1123,7 +1123,7 @@ public final class LiveLanguageServer implements LanguageServer {
     if (!versions.equals(fileVersions())) return false;
     var chosen = context;
     if (chosen != null)
-      return num(params.get("context")) == chosen.generation() && choosesEverySaved(chosen);
+      return integer(params.get("context")) == chosen.generation() && choosesEverySaved(chosen);
     // Files still to be chosen again: this compile ran with none.
     return reselect == null;
   }
@@ -1281,7 +1281,7 @@ public final class LiveLanguageServer implements LanguageServer {
 
   private record DiagnosticPublication(Path file, Object version, Doc source, Doc compiled) {
     String path() {
-      return file.toString().replace('\\', '/');
+      return SitePath.slashed(file);
     }
 
     boolean matchesCompiledVersion() {
@@ -1343,11 +1343,11 @@ public final class LiveLanguageServer implements LanguageServer {
     var start = obj(range.get("start"));
     var end = obj(range.get("end"));
     var data = d.get("data") instanceof Map<?, ?> ? obj(d.get("data")) : Map.<String, Object>of();
-    int line = num(start.get("line"));
-    int column = num(start.get("character"));
-    int endLine = num(end.get("line"));
-    int endColumn = num(end.get("character"));
-    int severity = num(d.get("severity"));
+    int line = integer(start.get("line"));
+    int column = integer(start.get("character"));
+    int endLine = integer(end.get("line"));
+    int endColumn = integer(end.get("character"));
+    int severity = integer(d.get("severity"));
     if (line < 0
         || column < 0
         || endLine != line
@@ -1475,12 +1475,10 @@ public final class LiveLanguageServer implements LanguageServer {
       }
       if (!currentRefresh(stamp)) return;
       try {
-        var view = parseElementView(obj(result));
+        var view = ElementSnapshot.decode(result);
         if (publishElementView(stamp, view)) changed();
       } catch (RuntimeException malformed) {
-        var p = process;
-        if (stamp.generation() == generation && p != null)
-          fail("Invalid elements response: " + malformed.getMessage());
+        rejectElementView(stamp, malformed);
       }
     } finally {
       boolean wasWaiting = checkingDesign();
@@ -1495,97 +1493,20 @@ public final class LiveLanguageServer implements LanguageServer {
         && stamp.versions().equals(fileVersions());
   }
 
-  private synchronized boolean publishElementView(RefreshStamp stamp, ElementView view) {
+  private synchronized void rejectElementView(RefreshStamp stamp, RuntimeException malformed) {
+    if (currentRefresh(stamp) && process != null)
+      fail("Invalid elements response: " + malformed.getMessage());
+  }
+
+  private synchronized boolean publishElementView(RefreshStamp stamp, ElementSnapshot view) {
     if (!currentRefresh(stamp)) return false;
-    if (!Objects.equals(elementView.snapshot(), view.snapshot())) cells = Map.of();
-    elementView = view;
+    var retained = view.retainingBindingFrom(elementView);
+    if (retained.binding() != elementView.binding()) cachedCells.clear();
+    elementView = retained;
+    elementGeneration = stamp.generation();
     state = view.stale() ? State.PAUSED : State.READY;
     if (!view.stale()) compileNotice = null;
     return true;
-  }
-
-  private ElementView parseElementView(Map<String, Object> root) {
-    String snap = str(root.get("snapshot"));
-    if (!(root.get("stale") instanceof Boolean) || snap != null && !snap.matches("[0-9a-f]{64}"))
-      throw new IllegalArgumentException("Invalid snapshot");
-    if (snap == null
-        && (!Boolean.TRUE.equals(root.get("stale"))
-            || !arr(root.get("elements")).isEmpty()
-            || !obj(root.get("versions")).isEmpty()))
-      throw new IllegalArgumentException("Invalid empty snapshot");
-    var newElements = new ArrayList<Element>();
-    var newKeys = new ArrayList<ElementKey>();
-    for (Object item : arr(root.get("elements"))) {
-      var element = parseElement(obj(item));
-      newElements.add(element);
-      newKeys.add(new ElementKey(element.path(), element.first(), element.firstCharacter(), snap));
-    }
-    if (new HashSet<>(newKeys).size() != newKeys.size())
-      throw new IllegalArgumentException("Duplicate identity");
-    var vers = new LinkedHashMap<String, Integer>();
-    obj(root.get("versions")).forEach((k, v) -> vers.put(k, num(v)));
-    return new ElementView(
-        List.copyOf(newElements),
-        List.copyOf(newKeys),
-        Map.copyOf(vers),
-        Boolean.TRUE.equals(root.get("stale")),
-        snap);
-  }
-
-  private Element parseElement(Map<String, Object> e) {
-    if (!(e.get("name") instanceof String)
-        || !(e.get("kind") instanceof String)
-        || !(e.get("component") instanceof String)
-        || !(e.get("path") instanceof String)
-        || !(e.get("lowered") instanceof Boolean))
-      throw new IllegalArgumentException("Invalid element");
-    Path elementPath = path(Path.of((String) e.get("path")));
-    if (!elementPath.toString().replace('\\', '/').equals(e.get("path")))
-      throw new IllegalArgumentException("Invalid path");
-    if (Boolean.FALSE.equals(e.get("lowered")) && e.containsKey("box"))
-      throw new IllegalArgumentException("Invalid box");
-    var range = obj(e.get("range"));
-    var start = obj(range.get("start"));
-    var end = obj(range.get("end"));
-    validateElementRange(start, end);
-    Box box = e.get("box") instanceof Map<?, ?> b ? parseElementBox(obj(b)) : null;
-    return new Element(
-        str(e.get("name")),
-        str(e.get("kind")),
-        str(e.get("component")),
-        str(e.get("path")),
-        num(start.get("line")),
-        num(end.get("line")),
-        box,
-        num(start.get("character")),
-        num(end.get("character")));
-  }
-
-  private static void validateElementRange(Map<String, Object> start, Map<String, Object> end) {
-    if (num(start.get("line")) < 0
-        || num(start.get("character")) < 0
-        || num(end.get("line")) < num(start.get("line"))
-        || num(end.get("character")) < 0
-        || (num(end.get("line")) == num(start.get("line"))
-            && num(end.get("character")) < num(start.get("character"))))
-      throw new IllegalArgumentException("Invalid range");
-  }
-
-  private static Box parseElementBox(Map<String, Object> b) {
-    var min = arr(b.get("min"));
-    var max = arr(b.get("max"));
-    if (min.size() != 3
-        || max.size() != 3
-        || num(min.get(0)) > num(max.get(0))
-        || num(min.get(1)) > num(max.get(1))
-        || num(min.get(2)) > num(max.get(2))) throw new IllegalArgumentException("Invalid box");
-    return new Box(
-        num(min.get(0)),
-        num(min.get(1)),
-        num(min.get(2)),
-        num(max.get(0)),
-        num(max.get(1)),
-        num(max.get(2)));
   }
 
   /// Returns identities for the current elements snapshot in matching order.
@@ -1594,10 +1515,16 @@ public final class LiveLanguageServer implements LanguageServer {
   }
 
   /// Fetches cells by exact element identity and snapshot.
-  public CompletableFuture<ElementCells> elementCells(ElementKey key) {
-    if (!elementView.keys().contains(key) || key.snapshot() == null)
+  public synchronized CompletableFuture<ElementCells> elementCells(ElementKey key) {
+    if (!elementView.contains(key))
       return CompletableFuture.failedFuture(new IllegalArgumentException("Unknown element"));
-    long epoch = generation;
+    if (elementGeneration != generation)
+      return CompletableFuture.failedFuture(ServeRefusal.superseded());
+    return readElementCells(new CellRead(generation, elementView.binding(), key));
+  }
+
+  private CompletableFuture<ElementCells> readElementCells(CellRead read) {
+    var key = read.key();
     return sendRequest(
             "ae/elementCells",
             Map.of(
@@ -1607,54 +1534,28 @@ public final class LiveLanguageServer implements LanguageServer {
                 Map.of("line", key.line(), "character", key.character()),
                 "snapshot",
                 key.snapshot()))
-        .thenApply(value -> receiveElementCells(key, epoch, obj(value)));
+        .thenApply(value -> receiveElementCells(read, value));
   }
 
-  private ElementCells receiveElementCells(ElementKey key, long epoch, Map<String, Object> root) {
-    if (epoch != generation
-        || !Objects.equals(elementView.snapshot(), key.snapshot())
-        || !Objects.equals(root.get("snapshot"), key.snapshot()))
-      throw new CompletionException(ServeRefusal.superseded());
-    var runs = parseCellRuns(root.get("runs"));
-    var versions = new LinkedHashMap<String, Integer>();
-    obj(root.get("versions")).forEach((k, v) -> versions.put(k, num(v)));
-    synchronized (this) {
-      if (epoch != generation || !Objects.equals(elementView.snapshot(), key.snapshot()))
-        throw new CompletionException(ServeRefusal.superseded());
-      int index = elementView.keys().indexOf(key);
-      if (index < 0) throw new CompletionException(ServeRefusal.superseded());
-      if (!versions.equals(elementView.versions()) || !(root.get("stale") instanceof Boolean))
-        throw new CompletionException(new IOException("Mismatched cell versions"));
-      var result = new ElementCells(elementView.elements().get(index).name(), versions, runs);
-      var copy = new HashMap<>(cells);
-      copy.put(key, result);
-      cells = Map.copyOf(copy);
-      changed();
-      return result;
-    }
+  private boolean currentCellRead(CellRead read) {
+    return read.generation() == generation && read.binding() == elementView.binding();
   }
 
-  private static List<Run> parseCellRuns(Object value) {
-    var runs = new ArrayList<Run>();
-    for (Object item : arr(value)) {
-      var r = obj(item);
-      String role = str(r.get("role"));
-      String block = str(r.get("block"));
-      if (num(r.get("length")) <= 0
-          || !("adopt".equals(role) && block == null
-              || "clear".equals(role) && "minecraft:air".equals(block)
-              || "write".equals(role) && block != null && !block.isEmpty()))
-        throw new IllegalArgumentException("Invalid cell run");
-      runs.add(
-          new Run(
-              num(r.get("y")),
-              num(r.get("z")),
-              num(r.get("x")),
-              num(r.get("length")),
-              str(r.get("role")),
-              str(r.get("block"))));
+  private ElementCells receiveElementCells(CellRead read, Object value) {
+    if (!currentCellRead(read)) throw new CompletionException(ServeRefusal.superseded());
+    try {
+      var response = ElementSnapshot.CellResponse.decode(read.key(), value);
+      synchronized (this) {
+        // Restart and publication can both supersede the read while its runs are decoded.
+        if (!currentCellRead(read)) throw ServeRefusal.superseded();
+        var cells = elementView.cells(response);
+        cachedCells.put(read.key(), cells);
+        changed();
+        return cells;
+      }
+    } catch (IOException failure) {
+      throw new CompletionException(failure);
     }
-    return runs;
   }
 
   private Path path(Path file) {
@@ -1910,7 +1811,7 @@ public final class LiveLanguageServer implements LanguageServer {
       // Its edits stay with its last text, so a finding typed over stays held back, not shown as
       // current, until the engine says what it makes of the file. A file with no findings of an
       // open version has none to hold.
-      if (findingsSources.containsKey(p.toString().replace('\\', '/'))) closing.put(p, last);
+      if (findingsSources.containsKey(SitePath.slashed(p))) closing.put(p, last);
       else edits.remove(p);
       if (initialized)
         queueDocument(
@@ -2327,21 +2228,12 @@ public final class LiveLanguageServer implements LanguageServer {
     return Json.array(o);
   }
 
-  private static int num(Object o) {
-    if (!(o instanceof Long n) || n < Integer.MIN_VALUE || n > Integer.MAX_VALUE)
-      throw new IllegalArgumentException("Invalid integer");
-    return n.intValue();
-  }
-
   private static String str(Object o) {
     return o == null ? null : o.toString();
   }
 
   private synchronized void markStale() {
-    var view = elementView;
-    if (!view.stale())
-      elementView =
-          new ElementView(view.elements(), view.keys(), view.versions(), true, view.snapshot());
+    elementView = elementView.asStale();
   }
 
   private void changed() {
@@ -2409,26 +2301,21 @@ public final class LiveLanguageServer implements LanguageServer {
         || checkingDesign()
         || view.snapshot() == null
         || !view.versions().equals(fileVersions())) return Optional.empty();
-    ElementKey target = null;
-    for (int i = 0; i < view.elements().size(); i++) {
-      if (!view.elements().get(i).name().equals(name)) continue;
-      if (target != null) return Optional.empty();
-      target = view.keys().get(i);
-    }
-    return Optional.ofNullable(target);
+    return Optional.ofNullable(view.uniqueKey(name));
   }
 
   @Override
   public synchronized Optional<ElementCells> elementCells(String name) {
-    var matches = new ArrayList<ElementKey>();
     var view = elementView;
-    for (int i = 0; i < view.elements().size(); i++)
-      if (view.elements().get(i).name().equals(name)) matches.add(view.keys().get(i));
-    if (state == State.STOPPED || matches.size() != 1) return Optional.empty();
-    var key = matches.getFirst();
-    var result = cells.get(key);
-    if (result == null && loadingCells.add(key))
-      elementCells(key).whenComplete((v, e) -> loadingCells.remove(key));
+    var key = view.uniqueKey(name);
+    if (state == State.STOPPED || elementGeneration != generation || key == null)
+      return Optional.empty();
+    var result = cachedCells.get(key);
+    if (result == null) {
+      var read = new CellRead(generation, view.binding(), key);
+      if (loadingCells.add(read))
+        readElementCells(read).whenComplete((v, e) -> loadingCells.remove(read));
+    }
     return Optional.ofNullable(result);
   }
 
@@ -2476,7 +2363,7 @@ public final class LiveLanguageServer implements LanguageServer {
   @Override
   public synchronized Map<String, Integer> fileVersions() {
     var m = new LinkedHashMap<String, Integer>();
-    docs.forEach((p, d) -> m.put(p.toString().replace('\\', '/'), d.version()));
+    docs.forEach((p, d) -> m.put(SitePath.slashed(p), d.version()));
     return Map.copyOf(m);
   }
 

@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -15,10 +17,16 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
+import org.assemblyengine.studio.EarthworksSite;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class LiveLanguageServerTest {
   @RegisterExtension final FakeServers servers = new FakeServers();
@@ -181,16 +189,19 @@ class LiveLanguageServerTest {
     await(() -> server.state() == LanguageServer.State.STOPPED);
   }
 
-  @Test
-  void oldCellsCannotReplaceANewerSnapshotAndDuplicateNamesAreUnavailable() throws Exception {
+  private LiveLanguageServer cellsServer() throws Exception {
     Path script = dir.resolve("cells.py");
     Files.writeString(
         script,
         """
-        import sys,json
-        version=0; pending=None; mode="normal"
+        import sys,json,os
+        version=0; pending=[]; refreshes=[]
+        mode='hold-elements' if os.path.exists('hold-elements') else 'normal'
+        name='terrace'; line=2
         def send(v):
           b=json.dumps(v).encode(); sys.stdout.buffer.write(('Content-Length: %d\\r\\n\\r\\n'%len(b)).encode()+b);sys.stdout.buffer.flush()
+        def reply(i,result):
+          send({'jsonrpc':'2.0','id':i,'result':result})
         def recv():
           h={}
           while True:
@@ -199,27 +210,58 @@ class LiveLanguageServerTest {
             if l in (b'\\r\\n',b'\\n'): break
             k,v=l.decode().split(':',1);h[k.lower()]=v.strip()
           return json.loads(sys.stdin.buffer.read(int(h['content-length'])))
+        def element(name,line):
+          span={'start':{'line':line,'character':1},'end':{'line':line,'character':2}}
+          return dict(name=name,kind='cells',component='kernel',path='test.ae',range=span,lowered=True)
+        def release_cells(index=0):
+          j,snap,v=pending.pop(index)
+          runs=[{'x':0,'y':0,'z':0,'length':1,'role':'invalid'}] if mode=='malformed' else []
+          if mode in ('old','late'): runs=[{'x':0,'y':0,'z':0,'length':1,'role':'adopt'}]
+          if mode=='version': v+=1
+          if mode=='late': v=version
+          reply(j,{'snapshot':snap,'versions':{'test.ae':v},'stale':False,'runs':runs})
         while True:
           m=recv(); method=m.get('method'); i=m.get('id'); params=m.get('params',{})
           if method=='initialize': send({'jsonrpc':'2.0','id':i,'result':{'capabilities':{'positionEncoding':'utf-16'}}})
           elif method in ('textDocument/didOpen','textDocument/didChange'): version=params['textDocument']['version']
           elif method=='ae/elements':
             snap=('a' if version==1 else 'b')*64
-            elements=[{'name':'same' if line < 2 else 'terrace','kind':'cells','component':'kernel','path':'test.ae','range':{'start':{'line':line,'character':1},'end':{'line':line,'character':2}},'lowered':True} for line in (0,1,2)] if version else []
-            send({'jsonrpc':'2.0','id':i,'result':{'elements':elements,'versions':{'test.ae':version} if version else {},'stale':not bool(version),'snapshot':snap if version else None}})
-          elif method=='ae/elementCells': pending=(i,params['snapshot'],version)
+            elements=[element('same',0),element('same',1),element(name,line)] if version else []
+            result=dict(elements=elements,versions={'test.ae':version} if version else {},
+                        stale=not bool(version),snapshot=snap if version else None)
+            if mode=='hold-elements': refreshes.append((i,result))
+            else: reply(i,result)
+          elif method=='ae/elementCells': pending.append((i,params['snapshot'],version))
           elif method=='test/mode':
-            mode=params['mode']; send({'jsonrpc':'2.0','id':i,'result':None})
+            mode=params['mode']; reply(i,None)
+          elif method=='test/cell-reads': reply(i,len(pending))
+          elif method=='test/declaration':
+            name=params['name']; line=params['line']
+            send({'jsonrpc':'2.0','method':'ae/status','params':{'compile':2,'context':0,'checks':[]}})
+            reply(i,None)
+          elif method=='test/release-elements':
+            j,result=refreshes.pop(params['index'])
+            if params.get('alias'):
+              result['elements'][-1]['path']='./test.ae'
+              reply(i,None)
+              reply(j,result)
+            else:
+              reply(j,result)
+              reply(i,None)
           elif method=='test/release':
-            j,snap,v=pending
-            runs=[{'x':0,'y':0,'z':0,'length':1,'role':'invalid'}] if mode=='malformed' else []
-            send({'jsonrpc':'2.0','id':j,'result':{'snapshot':snap,'versions':{'test.ae':v+1 if mode=='version' else v},'stale':False,'runs':runs}})
-            send({'jsonrpc':'2.0','id':i,'result':'released'})
-          elif method=='shutdown': send({'jsonrpc':'2.0','id':i,'result':None})
+            release_cells(params.get('index',0))
+            reply(i,None)
+          elif method=='shutdown':
+            while pending: release_cells()
+            reply(i,None)
           elif method=='exit': sys.exit()
         """);
-    try (var server =
-        servers.track(new LiveLanguageServer(List.of("python3", script.toString()), dir))) {
+    return servers.track(new LiveLanguageServer(List.of("python3", script.toString()), dir));
+  }
+
+  @Test
+  void oldCellsCannotReplaceANewerSnapshotAndDuplicateNamesAreUnavailable() throws Exception {
+    try (var server = cellsServer()) {
       server.openDocument(Path.of("test.ae"), "one");
       await(() -> server.elementKeys().size() == 3);
       assertTrue(server.retainedTarget("same").isEmpty());
@@ -237,18 +279,252 @@ class LiveLanguageServerTest {
               && server.elementKeys().getFirst().snapshot().startsWith("b"));
       assertEquals("b".repeat(64), server.retainedTarget("terrace").orElseThrow().snapshot());
       server.request("test/release", Map.of()).get(3, TimeUnit.SECONDS);
-      var discarded =
-          assertThrows(
-              java.util.concurrent.ExecutionException.class, () -> old.get(3, TimeUnit.SECONDS));
+      var discarded = assertThrows(ExecutionException.class, () -> old.get(3, TimeUnit.SECONDS));
       assertTrue(assertInstanceOf(ServeRefusal.class, discarded.getCause()).contentModified());
       assertTrue(server.elementCells("same").isEmpty());
+
+      var sameKey = server.retainedTarget("terrace").orElseThrow();
+      var priorVersion = server.elementCells(sameKey);
+      server.changeDocument(Path.of("test.ae"), "three");
+      await(() -> server.elementVersions().equals(Map.of("test.ae", 3)));
+      assertEquals(sameKey, server.retainedTarget("terrace").orElseThrow());
+      server.request("test/release", Map.of()).get(3, TimeUnit.SECONDS);
+      var mismatch =
+          assertThrows(ExecutionException.class, () -> priorVersion.get(3, TimeUnit.SECONDS));
+      assertTrue(assertInstanceOf(ServeRefusal.class, mismatch.getCause()).contentModified());
+
       for (String mode : List.of("version", "malformed")) {
         server.request("test/mode", Map.of("mode", mode)).get(3, TimeUnit.SECONDS);
         var invalid = server.elementCells(server.elementKeys().getFirst());
         server.request("test/release", Map.of()).get(3, TimeUnit.SECONDS);
-        assertThrows(
-            java.util.concurrent.ExecutionException.class, () -> invalid.get(3, TimeUnit.SECONDS));
+        assertThrows(ExecutionException.class, () -> invalid.get(3, TimeUnit.SECONDS));
       }
+    }
+  }
+
+  @Test
+  void reacquiresCachedCellsWhenTheSameDigestReportsNewVersions() throws Exception {
+    try (var server = cellsServer()) {
+      var file = Path.of("test.ae");
+      server.openDocument(file, "one");
+      await(server::designCurrent);
+      server.changeDocument(file, "two");
+      await(server::designCurrent);
+      var key = server.retainedTarget("terrace").orElseThrow();
+      server.request("test/mode", Map.of("mode", "old")).get(3, TimeUnit.SECONDS);
+      assertTrue(server.elementCells("terrace").isEmpty());
+      server.request("test/release", Map.of()).get(3, TimeUnit.SECONDS);
+      var cached = server.elementCells("terrace").orElseThrow();
+      assertEquals(Map.of("test.ae", 2), cached.versions());
+      assertEquals(1, cached.runs().size());
+
+      server.changeDocument(file, "three");
+      await(server::designCurrent);
+      assertEquals(key, server.retainedTarget("terrace").orElseThrow());
+      assertTrue(server.elementCells("terrace").isEmpty());
+      server.request("test/mode", Map.of("mode", "normal")).get(3, TimeUnit.SECONDS);
+      server.request("test/release", Map.of()).get(3, TimeUnit.SECONDS);
+      var current = server.elementCells("terrace").orElseThrow();
+      assertEquals(Map.of("test.ae", 3), current.versions());
+      assertTrue(current.runs().isEmpty());
+    }
+  }
+
+  @Test
+  void anOutstandingNameReadDoesNotBlockTheSameKeyOnANewBinding() throws Exception {
+    try (var server = cellsServer()) {
+      var file = Path.of("test.ae");
+      server.openDocument(file, "one");
+      await(server::designCurrent);
+      server.changeDocument(file, "two");
+      await(server::designCurrent);
+      var key = server.retainedTarget("terrace").orElseThrow();
+      assertTrue(server.elementCells("terrace").isEmpty());
+      assertEquals(1L, server.request("test/cell-reads", Map.of()).get(3, TimeUnit.SECONDS));
+
+      server.changeDocument(file, "three");
+      await(server::designCurrent);
+      assertEquals(key, server.retainedTarget("terrace").orElseThrow());
+      assertTrue(server.elementCells("terrace").isEmpty());
+      assertEquals(2L, server.request("test/cell-reads", Map.of()).get(3, TimeUnit.SECONDS));
+      server.request("test/release", Map.of("index", 1)).get(3, TimeUnit.SECONDS);
+      var current = server.elementCells("terrace").orElseThrow();
+      assertEquals(Map.of("test.ae", 3), current.versions());
+      assertTrue(current.runs().isEmpty());
+
+      // By the time the old request is answered the engine can report the newer versions.
+      server.request("test/mode", Map.of("mode", "late")).get(3, TimeUnit.SECONDS);
+      server.request("test/release", Map.of()).get(3, TimeUnit.SECONDS);
+      assertEquals(current, server.elementCells("terrace").orElseThrow());
+    }
+  }
+
+  @Test
+  @EnabledOnOs({OS.MAC, OS.LINUX})
+  void pinnedEngineKeepsStaleCellsAndBindsAnUndoWithNewVersions() throws Exception {
+    var fixture = EarthworksSite.copyTo(dir.resolve("site"));
+    var site = fixture.site();
+    var file = Path.of("old\\landing.ae");
+    var original =
+        """
+        cells landing {
+          box = { min = [1, -60, 1] max = [1, -60, 1] }
+          block = "minecraft:stone"
+        }
+        """;
+    Files.writeString(site.resolve(file), original);
+    try (var server =
+        servers.track(
+            new LiveLanguageServer(List.of(fixture.engine().toString(), "serve"), site))) {
+      EngineWaits.awaitResponsive(server, 30);
+      server
+          .setContext(
+              LanguageContext.Change.select(EarthworksSite.selector(site.resolve(".ae/snapshots"))),
+              LanguageContext.Change.select(EarthworksSite.selector(site.resolve(".ae/registry"))))
+          .get(30, TimeUnit.SECONDS);
+      server.openDocument(file, original);
+      EngineWaits.await(server, server::designCurrent, "the original open design");
+
+      var key = server.retainedTarget("landing").orElseThrow();
+      assertEquals(file.toString(), key.path());
+      var originalCells = server.elementCells(key).get(30, TimeUnit.SECONDS);
+      assertEquals(Map.of(key.path(), 1), originalCells.versions());
+      assertEquals("minecraft:stone", originalCells.runs().getFirst().block());
+      assertSame(originalCells, server.elementCells("landing").orElseThrow());
+
+      server.changeDocument(file, "cells landing {");
+      EngineWaits.await(
+          server,
+          () ->
+              server.elementsStale()
+                  && !server.checkingDesign()
+                  && server.diagnostics().stream()
+                      .anyMatch(finding -> finding.file().equals(key.path())),
+          "the retained binding after a syntax finding");
+      assertEquals(key.snapshot(), server.elementsSnapshot().orElseThrow());
+      assertSame(originalCells, server.elementCells("landing").orElseThrow());
+
+      server.changeDocument(file, original);
+      EngineWaits.await(server, server::designCurrent, "the binding after undo");
+      assertNotEquals(key.snapshot(), server.elementsSnapshot().orElseThrow());
+      assertTrue(server.elementCells("landing").isEmpty());
+      EngineWaits.await(
+          server, () -> server.elementCells("landing").isPresent(), "the cells after undo");
+      var current = server.elementCells("landing").orElseThrow();
+      assertEquals(Map.of(key.path(), 3), current.versions());
+      assertEquals(originalCells.runs(), current.runs());
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({"landing,2", "terrace,3"})
+  void aChangedDeclarationCannotInheritCellsFromTheSameDigest(String name, int line)
+      throws Exception {
+    try (var server = cellsServer()) {
+      server.openDocument(Path.of("test.ae"), "one");
+      await(server::designCurrent);
+      var key = server.retainedTarget("terrace").orElseThrow();
+      server.request("test/mode", Map.of("mode", "old")).get(3, TimeUnit.SECONDS);
+      var first = server.elementCells(key);
+      server.request("test/release", Map.of()).get(3, TimeUnit.SECONDS);
+      assertSame(first.get(3, TimeUnit.SECONDS), server.elementCells("terrace").orElseThrow());
+      var pending = server.elementCells(key);
+
+      server
+          .request("test/declaration", Map.of("name", name, "line", line))
+          .get(3, TimeUnit.SECONDS);
+      await(() -> server.retainedTarget(name).map(target -> target.line() == line).orElse(false));
+      assertEquals(key.snapshot(), server.retainedTarget(name).orElseThrow().snapshot());
+      assertEquals(Map.of("test.ae", 1), server.elementVersions());
+      assertTrue(server.elementCells(name).isEmpty());
+      assertEquals(2L, server.request("test/cell-reads", Map.of()).get(3, TimeUnit.SECONDS));
+
+      server.request("test/mode", Map.of("mode", "normal")).get(3, TimeUnit.SECONDS);
+      server.request("test/release", Map.of("index", 1)).get(3, TimeUnit.SECONDS);
+      var current = server.elementCells(name).orElseThrow();
+      assertEquals(name, current.element());
+      assertTrue(current.runs().isEmpty());
+
+      server.request("test/mode", Map.of("mode", "old")).get(3, TimeUnit.SECONDS);
+      server.request("test/release", Map.of()).get(3, TimeUnit.SECONDS);
+      var obsolete = assertThrows(ExecutionException.class, () -> pending.get(3, TimeUnit.SECONDS));
+      assertTrue(assertInstanceOf(ServeRefusal.class, obsolete.getCause()).contentModified());
+      assertSame(current, server.elementCells(name).orElseThrow());
+    }
+  }
+
+  @Test
+  void theSameIdentityOnANewConnectionAcquiresItsOwnCells() throws Exception {
+    try (var server = cellsServer()) {
+      server.openDocument(Path.of("test.ae"), "terrace");
+      await(server::designCurrent);
+      var key = server.retainedTarget("terrace").orElseThrow();
+      long original = server.connectionGeneration();
+      server.request("test/mode", Map.of("mode", "old")).get(3, TimeUnit.SECONDS);
+      var cells = server.elementCells(key);
+      server.request("test/release", Map.of()).get(3, TimeUnit.SECONDS);
+      assertEquals(1, cells.get(3, TimeUnit.SECONDS).runs().size());
+      assertEquals(cells.get(), server.elementCells("terrace").orElseThrow());
+
+      var pending = server.elementCells(key);
+      assertEquals(1L, server.request("test/cell-reads", Map.of()).get(3, TimeUnit.SECONDS));
+      long lastRefresh = server.elementsRevision();
+      Files.createFile(dir.resolve("hold-elements"));
+      server.restart();
+      assertThrows(ExecutionException.class, () -> pending.get(3, TimeUnit.SECONDS));
+      await(() -> server.elementsRevision() > lastRefresh && server.checkingDesign());
+      assertEquals(key, server.elementKeys().getLast());
+      assertTrue(server.elementCells("terrace").isEmpty());
+      var refused =
+          assertThrows(
+              ExecutionException.class, () -> server.elementCells(key).get(3, TimeUnit.SECONDS));
+      assertTrue(assertInstanceOf(ServeRefusal.class, refused.getCause()).contentModified());
+      assertEquals(0L, server.request("test/cell-reads", Map.of()).get(3, TimeUnit.SECONDS));
+      server.request("test/release-elements", Map.of("index", 0)).get(3, TimeUnit.SECONDS);
+      await(server::designCurrent);
+      assertTrue(server.connectionGeneration() > original);
+      assertEquals(key, server.retainedTarget("terrace").orElseThrow());
+      assertTrue(server.elementCells("terrace").isEmpty());
+      server.request("test/release", Map.of()).get(3, TimeUnit.SECONDS);
+      var current = server.elementCells("terrace").orElseThrow();
+      assertEquals(Map.of("test.ae", 1), current.versions());
+      assertTrue(current.runs().isEmpty());
+    }
+  }
+
+  @Test
+  void onlyTheCurrentRefreshCanPublishAndMalformedElementsLeaveTheWholeViewIntact()
+      throws Exception {
+    try (var server = cellsServer()) {
+      var file = Path.of("test.ae");
+      server.openDocument(file, "one");
+      await(server::designCurrent);
+      server.request("test/mode", Map.of("mode", "hold-elements")).get(3, TimeUnit.SECONDS);
+      server.changeDocument(file, "two");
+      server.request("test/cell-reads", Map.of()).get(3, TimeUnit.SECONDS);
+      server.changeDocument(file, "three");
+      assertTrue(server.elementsStale());
+      assertEquals(Map.of("test.ae", 1), server.elementVersions());
+      assertTrue(server.retainedTarget("terrace").isEmpty());
+      server.request("test/release-elements", Map.of("index", 1)).get(3, TimeUnit.SECONDS);
+      await(server::designCurrent);
+      var elements = server.elements();
+      var keys = server.elementKeys();
+
+      server.request("test/release-elements", Map.of("index", 0)).get(3, TimeUnit.SECONDS);
+      assertEquals(Map.of("test.ae", 3), server.elementVersions());
+      assertEquals(keys, server.elementKeys());
+      server.changeDocument(file, "four");
+      server
+          .request("test/release-elements", Map.of("index", 0, "alias", true))
+          .get(3, TimeUnit.SECONDS);
+      await(() -> server.state() == LanguageServer.State.STOPPED);
+      assertTrue(
+          server.exit().orElseThrow().stderr().contains("Invalid elements response: Invalid path"));
+      assertEquals(elements, server.elements());
+      assertEquals(keys, server.elementKeys());
+      assertEquals(Map.of("test.ae", 3), server.elementVersions());
+      assertTrue(server.elementsStale());
     }
   }
 
