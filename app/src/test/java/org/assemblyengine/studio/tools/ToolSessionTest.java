@@ -1029,6 +1029,168 @@ class ToolSessionTest {
   }
 
   @Test
+  void aStartListenerCanReplaceTheConnectionAndStartAnotherJob() throws Exception {
+    edt(() -> {
+      session.onJobStarted((start, solver) -> {
+        session.onJobStarted((next, nextSolver) -> {});
+        session.connectionChanged("Engine restarted.");
+        session.runJob(SOLVER, JOB_TARGET);
+      });
+      startJob();
+      assertEquals("Starting job...", session.message());
+      assertTrue(session.jobPending());
+      assertNull(session.job());
+      assertEquals(0, channel.count("ae/job/result"));
+      assertEquals(0, channel.count("ae/job/cancel"));
+
+      channel.reply("ae/job/start", STARTED);
+      channel.reply("ae/job/result", RESULT);
+      assertFalse(session.jobPending());
+      assertNotNull(session.jobResult());
+    });
+  }
+
+  @Test
+  void aStartListenerCanCloseTheSessionWithoutLeavingItBusy() throws Exception {
+    edt(() -> {
+      session.onJobStarted((start, solver) -> session.close());
+      startJob();
+      assertFalse(session.busy());
+      assertEquals("Starting job...", session.message());
+      assertNull(session.job());
+      assertEquals(Map.of("job", JOB), channel.pending("ae/job/cancel").params());
+      assertEquals(0, channel.count("ae/job/result"));
+    });
+  }
+
+  @Test
+  void aCancellationNoticeCannotSendACancelForAReplacementJob() throws Exception {
+    edt(() -> {
+      startJob();
+      session.onChange(() -> {
+        if (!session.message().equals("Cancelling job...")) return;
+        channel.reply("ae/job/result", RESULT);
+        startJob();
+      });
+      session.cancelJob();
+      assertEquals(0, channel.count("ae/job/cancel"));
+      assertEquals(JOB, session.job());
+      assertEquals("Job running.", session.message());
+      assertNull(session.unavailableReason("cancel-job"));
+      channel.reply("ae/job/result", RESULT);
+      assertNotNull(session.jobResult());
+    });
+  }
+
+  @Test
+  void aCancellationAcknowledgedInsideTheStartListenerReleasesTheWorker() throws Exception {
+    edt(() -> {
+      session.onJobStarted((start, solver) -> {
+        session.cancelJob();
+        channel.reply("ae/job/cancel", null);
+      });
+      startJob();
+      assertFalse(session.jobPending());
+      assertNull(session.job());
+      assertEquals("Job cancelled.", session.message());
+      assertEquals(1, channel.count("ae/job/cancel"));
+      channel.reply("ae/job/result", cancelledResult());
+      assertEquals(JobClient.Outcome.CANCELLED, session.jobResult().outcome());
+    });
+  }
+
+  @Test
+  void aCancellationRefusedInsideTheStartListenerKeepsItsNoticeAndCanBeRetried() throws Exception {
+    edt(() -> {
+      session.onJobStarted((start, solver) -> {
+        session.cancelJob();
+        channel
+            .pending("ae/job/cancel")
+            .reply()
+            .completeExceptionally(new IOException("Cancel timed out"));
+      });
+      startJob();
+      assertTrue(session.jobPending());
+      assertEquals("Studio couldn’t cancel the job.", session.notice().text());
+      assertEquals("tools.cancel-job", session.notice().actionId());
+      session.cancelJob();
+      assertEquals(2, channel.count("ae/job/cancel"));
+      channel.reply("ae/job/cancel", null);
+      channel.reply("ae/job/result", cancelledResult());
+      assertEquals(JobClient.Outcome.CANCELLED, session.jobResult().outcome());
+    });
+  }
+
+  @Test
+  void aStartListenerObservesTheJobIdForWorkerStopMatching() throws Exception {
+    edt(() -> {
+      session.onJobStarted((start, solver) ->
+          channel.emit("ae/worker/stopped", stopped("exited", List.of(), List.of())));
+      startJob();
+      assertEquals(JOB, session.job());
+      channel.reply("ae/job/result", RESULT);
+      assertNotNull(session.jobResult());
+    });
+  }
+
+  @Test
+  void aWorkerStopRetiresAStartThatHasNoIdYet() throws Exception {
+    edt(() -> {
+      session.runJob(SOLVER, JOB_TARGET);
+      channel.emit("ae/worker/stopped", stopped("exited", List.of(), List.of()));
+      assertFalse(session.jobPending());
+      assertEquals("The job stopped.", session.notice().text());
+      channel.reply("ae/job/start", STARTED);
+      assertEquals(Map.of("job", JOB), channel.pending("ae/job/cancel").params());
+      assertEquals(0, channel.count("ae/job/result"));
+      assertEquals("exited", session.notice().details());
+    });
+  }
+
+  @Test
+  void aCancelledJobCanReportWhileTheHostDraftIsBeingEdited() throws Exception {
+    edt(() -> {
+      startJob();
+      session.cancelJob();
+      channel.emit("ae/job/progress", Map.of("job", JOB, "done", 4L, "total", 10L));
+      assertEquals("Cancelling job...", session.message());
+      channel.reply("ae/job/cancel", null);
+
+      var draft =
+          new ToolSession.HostDraft(
+              "Draw a box", new ToolClient.Box(), List.of(), (points, done) -> done.accept(null));
+      session.beginDrawing(draft);
+      var corner = new Point(1, 2, 3);
+      session.addCell(corner);
+      channel.emit("ae/worker/stopped", stopped("exited", List.of(), List.of(JOB)));
+      channel.reply("ae/job/result", cancelledResult());
+
+      assertEquals(JobClient.Outcome.CANCELLED, session.jobResult().outcome());
+      assertSame(draft, session.hostDraft());
+      assertEquals(List.of(corner), session.drawing());
+      assertNull(session.unavailableReason("place"));
+      assertNotNull(session.unavailableReason("job"));
+      assertTrue(host.applied.isEmpty());
+    });
+  }
+
+  @Test
+  void aNewJobSupersedesThePreviousJobsLateReportAfterCancellation() throws Exception {
+    edt(() -> {
+      startJob();
+      session.cancelJob();
+      channel.reply("ae/job/cancel", null);
+      startJob();
+      channel.reply("ae/job/result", cancelledResult());
+      assertEquals(JOB, session.job());
+      assertNull(session.jobResult());
+      assertEquals("Job running.", session.message());
+      channel.reply("ae/job/result", RESULT);
+      assertEquals(JobClient.Outcome.DONE, session.jobResult().outcome());
+    });
+  }
+
+  @Test
   void failedJobCancellationCanBeRetriedAndWorkerStopRejectsItsLateResult() throws Exception {
     edt(() -> {
       startJob();
@@ -1151,6 +1313,50 @@ class ToolSessionTest {
       channel.reply("ae/job/result", RESULT);
       assertNull(session.jobResult());
       assertFalse(session.busy());
+      assertEquals(0, channel.count("ae/job/cancel"));
+    });
+  }
+
+  @Test
+  void progressAndStopsFromAReplacementDoNotClaimAnOldJobId() throws Exception {
+    edt(() -> {
+      startJob();
+      channel.generation++;
+      channel.emit("ae/job/progress", Map.of("job", JOB, "done", 4L, "total", 10L));
+      channel.emit("ae/worker/stopped", stopped("exited", List.of(), List.of(JOB)));
+      assertEquals("Job running.", session.message());
+
+      session.cancelJob();
+      assertEquals(0, channel.count("ae/job/cancel"));
+      assertEquals(ToolSession.CONNECTION_CHANGED, session.message());
+      assertFalse(session.jobPending());
+      channel.reply("ae/job/result", RESULT);
+      assertNull(session.jobResult());
+
+      startJob();
+      session.connectionChanged(ToolSession.CONNECTION_CHANGED);
+      assertEquals(JOB, session.job());
+      channel.reply("ae/job/result", RESULT);
+      assertEquals(JobClient.Outcome.DONE, session.jobResult().outcome());
+    });
+  }
+
+  @Test
+  void aQueuedStartReplyCannotHandOffAnIdAfterItsConnectionIsReplaced() throws Exception {
+    var handedOff = new AtomicBoolean();
+    edt(() -> {
+      session.onJobStarted((start, solver) -> handedOff.set(true));
+      session.runJob(SOLVER, JOB_TARGET);
+      var reply = channel.pending("ae/job/start").reply();
+      // Finish reading the old reply while the EDT is still inside this action.
+      CompletableFuture.runAsync(() -> reply.complete(STARTED)).join();
+      channel.generation++;
+    });
+    edt(() -> {
+      assertFalse(handedOff.get());
+      assertFalse(session.jobPending());
+      assertEquals(ToolSession.CONNECTION_CHANGED, session.message());
+      assertEquals(0, channel.count("ae/job/result"));
       assertEquals(0, channel.count("ae/job/cancel"));
     });
   }
@@ -1579,8 +1785,14 @@ class ToolSessionTest {
     final List<Notification> notifications = new ArrayList<>();
     final List<String> order = new ArrayList<>();
     final Map<String, List<Consumer<Map<String, Object>>>> listeners = new HashMap<>();
+    volatile long generation;
     boolean ready = true;
     CountDownLatch notified;
+
+    @Override
+    public long generation() {
+      return generation;
+    }
 
     @Override
     public CompletableFuture<Object> request(String method, Map<String, Object> params) {

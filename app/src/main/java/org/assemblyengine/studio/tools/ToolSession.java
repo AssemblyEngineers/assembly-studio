@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.LongFunction;
 import javax.swing.SwingUtilities;
@@ -73,13 +74,6 @@ public final class ToolSession implements AutoCloseable {
     APPLYING
   }
 
-  private enum JobPhase {
-    IDLE,
-    STARTING,
-    RUNNING,
-    CANCELLING
-  }
-
   private record Key(String handle, long index) {}
 
   private static final Set<String> STOP_REASONS =
@@ -96,12 +90,10 @@ public final class ToolSession implements AutoCloseable {
 
   private final Host host;
   private final ServeChannel channel;
-  // Each tool and job keeps to the connection it was opened on: ids are per connection, and a
-  // replacement can hand out the same ones again.
+  // Tool session ids belong to the connection that handed them out.
   private ToolClient tools;
-  private JobClient jobs;
+  private final SolverJob solverJob;
   private long toolGeneration;
-  private long jobGeneration;
   // The connection the host last reported, and whether the channel has ever reported a change.
   private long seenGeneration;
   private boolean generationsReported;
@@ -113,7 +105,6 @@ public final class ToolSession implements AutoCloseable {
   // A preview carries no sequence. Keep the latest local intent until its exact acknowledgement.
   private final Map<Key, Point> desired = new LinkedHashMap<>();
   private Phase phase = Phase.IDLE;
-  private JobPhase jobPhase = JobPhase.IDLE;
   private ToolClient.ToolInfo tool;
   private String session;
   private List<HandlePoint> handles = List.of();
@@ -597,9 +588,7 @@ public final class ToolSession implements AutoCloseable {
   }
 
   public boolean canDismissError() {
-    return phase == Phase.IDLE
-        && jobPhase == JobPhase.IDLE
-        && (drawingError != null || notice != null);
+    return phase == Phase.IDLE && !solverJob.pending() && (drawingError != null || notice != null);
   }
 
   public Notice notice() {
@@ -1011,12 +1000,8 @@ public final class ToolSession implements AutoCloseable {
   private String path;
   private String baseline;
   private String message = "";
-  private String job;
-  private JobClient.Result jobResult;
-  private boolean cancelJobRequested;
   private boolean closed;
   private long ownership;
-  private long jobOwnership;
   private final List<Runnable> listeners = new ArrayList<>();
   private volatile long connectionOwnership;
 
@@ -1024,9 +1009,9 @@ public final class ToolSession implements AutoCloseable {
     requireEdt();
     this.host = host;
     this.channel = channel;
-    toolGeneration = jobGeneration = seenGeneration = channel.generation();
+    toolGeneration = seenGeneration = channel.generation();
     tools = new ToolClient(pinned(toolGeneration));
-    jobs = new JobClient(pinned(jobGeneration));
+    solverJob = new SolverJob(channel, this::solverJobUpdated);
     moves = new Timer(16, event -> flushMoves());
     moves.setRepeats(false);
     // Each notification comes with the connection it was read from. Ids are per connection, so
@@ -1043,9 +1028,7 @@ public final class ToolSession implements AutoCloseable {
             new JobClient(channel)
                 .subscribeProgressWithGeneration(
                     (progress, arrived) ->
-                        notification(() -> {
-                          if (arrived == jobGeneration) progress(progress);
-                        }),
+                        notification(() -> solverJob.progress(progress, arrived)),
                     failure -> notification(() -> notificationFailure(failure))),
             channel.subscribeWithGeneration(
                 "ae/worker/stopped",
@@ -1064,8 +1047,9 @@ public final class ToolSession implements AutoCloseable {
     long now = channel.generation();
     if (now == generation) return;
     boolean tool = toolActive() && toolGeneration == generation;
-    boolean job = jobPhase != JobPhase.IDLE && jobGeneration == generation;
-    if (tool || job) end(CONNECTION_CHANGED, toolGeneration != now, jobGeneration != now);
+    boolean job = solverJob.tracksRunOn(generation);
+    if (tool || job)
+      end(CONNECTION_CHANGED, toolGeneration != now, solverJob.hasStateFromAnotherConnection(now));
   }
 
   private boolean toolActive() {
@@ -1114,33 +1098,30 @@ public final class ToolSession implements AutoCloseable {
 
   public boolean busy() {
     requireEdt();
-    return (phase != Phase.IDLE && phase != Phase.ACTIVE) || jobPhase != JobPhase.IDLE;
+    return (phase != Phase.IDLE && phase != Phase.ACTIVE) || solverJob.pending();
   }
 
   public String job() {
     requireEdt();
-    return job;
+    return solverJob.jobId();
   }
 
   public boolean jobPending() {
     requireEdt();
-    return jobPhase != JobPhase.IDLE;
+    return solverJob.pending();
   }
 
   public JobClient.Result jobResult() {
     requireEdt();
-    return jobResult;
+    return solverJob.result();
   }
 
   /// Null means available. A pending start also owns the single worker slot.
   public String unavailableReason(String operation) {
     requireEdt();
     if (closed) return "This tool is closed.";
-    if (operation.equals("cancel-job")) {
-      if (jobPhase == JobPhase.IDLE) return "No tool job is running.";
-      return cancelJobRequested ? "Wait for the tool job to stop." : null;
-    }
-    if (jobPhase != JobPhase.IDLE) return "Wait for the extension job to finish.";
+    if (operation.equals("cancel-job")) return solverJob.cancelUnavailableReason();
+    if (solverJob.pending()) return "Wait for the extension job to finish.";
     return switch (operation) {
       case "begin", "scratch", "job" ->
           phase == Phase.IDLE ? null : "Finish or cancel the current edit first.";
@@ -1728,116 +1709,32 @@ public final class ToolSession implements AutoCloseable {
             }));
   }
 
-  private java.util.function.BiConsumer<JobClient.BoundStart, JobClient.Solver> jobStarted =
-      (start, solver) -> {};
+  private BiConsumer<JobClient.BoundStart, JobClient.Solver> jobStarted = (start, solver) -> {};
 
-  public void onJobStarted(
-      java.util.function.BiConsumer<JobClient.BoundStart, JobClient.Solver> listener) {
+  /// Hands the bound start to the listener on the EDT before asking for the result. The listener
+  /// can already act on the job id.
+  public void onJobStarted(BiConsumer<JobClient.BoundStart, JobClient.Solver> listener) {
     jobStarted = listener;
   }
 
   public void runJob(JobClient.Solver solver, Target target) {
     if (!available("job")) return;
     completedRedraw = null;
-    long owner = ++jobOwnership;
-    jobPhase = JobPhase.STARTING;
-    job = null;
-    jobResult = null;
-    cancelJobRequested = false;
-    say("Starting job...");
-    if (!ownsJob(owner)) return;
-    long connection = connectionOwnership;
-    jobGeneration = channel.generation();
-    var client = jobs = new JobClient(pinned(jobGeneration));
-    client
-        .startForReview(solver.component(), solver.name(), target)
-        .whenComplete((started, failure) ->
-            onEdt(() -> {
-              if (!ownsJob(owner)) {
-                if (started != null && connection == connectionOwnership)
-                  client.cancel(started.started().job());
-                return;
-              }
-              if (failure != null) {
-                endJob();
-                fail("The job couldn’t start.", failure, null);
-                return;
-              }
-              job = started.started().job();
-              jobStarted.accept(started, solver);
-              jobPhase = JobPhase.RUNNING;
-              say(cancelJobRequested ? "Cancelling job..." : "Job running.");
-              if (!ownsJob(owner)) return;
-              if (cancelJobRequested && jobPhase != JobPhase.CANCELLING) sendJobCancel(owner);
-              if (!ownsJob(owner)) return;
-              client
-                  .result(started.started().job())
-                  .whenComplete((result, failed) ->
-                      onEdt(() -> {
-                        if (!ownsJob(owner)) return;
-                        if (failed != null) {
-                          fail(
-                              "Studio couldn’t read the result. The job may still be running.",
-                              failed,
-                              "tools.cancel-job");
-                          return;
-                        }
-                        jobResult = result;
-                        endJob();
-                        say(resultMessage(result));
-                      }));
-            }));
+    solverJob.start(solver, target);
   }
 
   public void cancelJob() {
-    if (!available("cancel-job")) return;
-    cancelJobRequested = true;
-    say("Cancelling job...");
-    if (job != null) sendJobCancel(jobOwnership);
+    if (available("cancel-job")) solverJob.cancel();
   }
 
-  private void sendJobCancel(long owner) {
-    jobPhase = JobPhase.CANCELLING;
-    jobs.cancel(job)
-        .whenComplete((nothing, failure) ->
-            onEdt(() -> {
-              if (!ownsJob(owner)) return;
-              if (failure != null) {
-                cancelJobRequested = false;
-                jobPhase = JobPhase.RUNNING;
-                fail("Studio couldn’t cancel the job.", failure, "tools.cancel-job");
-              } else {
-                // The result request still owns the report, but cancel has ended the work.
-                jobPhase = JobPhase.IDLE;
-                job = null;
-                cancelJobRequested = false;
-                say("Job cancelled.");
-              }
-            }));
-  }
-
-  private void progress(JobClient.Progress progress) {
-    if (closed || jobPhase == JobPhase.IDLE || !Objects.equals(job, progress.job())) return;
-    if (cancelJobRequested) return;
-    say(
-        "Job progress: "
-            + progress.done()
-            + (progress.total().isPresent() ? " / " + progress.total().getAsLong() : "")
-            + ".");
-  }
-
-  private static String resultMessage(JobClient.Result result) {
-    String summary = result.report().summary();
-    String outcome =
-        switch (result.outcome()) {
-          case DONE -> "Job done.";
-          case STOPPED -> "Job stopped.";
-          case FAILED -> "Job failed.";
-          case CANCELLED -> "Job cancelled.";
-        };
-    String refused =
-        result.refused().map(reason -> " Edit unavailable: " + reason + ".").orElse("");
-    return outcome + (summary.isEmpty() ? "" : " " + summary) + refused;
+  private void solverJobUpdated(SolverJob.Update update) {
+    switch (update) {
+      case SolverJob.Update.Status status -> say(status.text());
+      case SolverJob.Update.Failure failure ->
+          fail(failure.text(), failure.cause(), failure.action());
+      case SolverJob.Update.Started started -> jobStarted.accept(started.start(), started.solver());
+      case SolverJob.Update.ConnectionLost lost -> connectionLost(lost.generation());
+    }
   }
 
   private void workerStopped(Map<String, Object> params, long arrived) {
@@ -1854,9 +1751,7 @@ public final class ToolSession implements AutoCloseable {
     var stoppedJobs = (List<?>) params.get("jobs");
     // Ids are per connection, so a stop read from another one says nothing about these.
     boolean toolStopped = workerToolStopped(arrived, sessions);
-    boolean jobStopped =
-        arrived == jobGeneration
-            && (jobPhase == JobPhase.STARTING || (job != null && stoppedJobs.contains(job)));
+    boolean jobStopped = solverJob.workerStopped(arrived, stoppedJobs);
     if (toolStopped) {
       if (placement() != null && !drawing.isEmpty()) {
         keepDraft("The drawing tool stopped. Your draft hasn’t been saved.", reason);
@@ -1870,7 +1765,6 @@ public final class ToolSession implements AutoCloseable {
         return;
       }
     }
-    if (jobStopped) endJob();
     if (toolStopped) problem("The tool stopped. The edit wasn’t saved.", reason, null);
     else if (jobStopped) problem("The job stopped.", reason, null);
   }
@@ -1917,10 +1811,6 @@ public final class ToolSession implements AutoCloseable {
     return !closed && owner == ownership;
   }
 
-  private boolean ownsJob(long owner) {
-    return !closed && owner == jobOwnership;
-  }
-
   private void endTool() {
     ownership++;
     moves.stop();
@@ -1952,13 +1842,6 @@ public final class ToolSession implements AutoCloseable {
     notice = null;
     path = null;
     baseline = null;
-  }
-
-  private void endJob() {
-    jobOwnership++;
-    jobPhase = JobPhase.IDLE;
-    job = null;
-    cancelJobRequested = false;
   }
 
   private void say(String text) {
@@ -2016,22 +1899,19 @@ public final class ToolSession implements AutoCloseable {
       generationsReported = true;
     }
     boolean all = !generationsReported;
-    end(reason, all || toolGeneration != now, all || jobGeneration != now);
+    end(reason, all || toolGeneration != now, all || solverJob.hasStateFromAnotherConnection(now));
   }
 
   private void end(String reason, boolean endsTool, boolean endsJob) {
     if (!endsTool && !endsJob) return;
     boolean tool = endsTool && toolActive();
-    boolean job = endsJob && jobPhase != JobPhase.IDLE;
+    boolean job = endsJob && solverJob.pending();
     boolean hadNotice = endsTool && hasNotice();
-    boolean hadResult = endsJob && jobResult != null;
+    boolean hadResult = endsJob && solverJob.result() != null;
     // The points are Studio's own, so they outlive the engine session, as when a worker stops.
     boolean draft = tool && hasWorkerDraft();
     connectionOwnership++;
-    if (endsJob) {
-      endJob();
-      jobResult = null;
-    }
+    if (endsJob) solverJob.disconnect();
     if (draft) {
       // A retry reopens the drawing on the connection there is now.
       toolGeneration = channel.generation();
@@ -2080,13 +1960,12 @@ public final class ToolSession implements AutoCloseable {
     requireEdt();
     if (closed) return;
     String abandonedSession = session;
-    String abandonedJob = jobPhase == JobPhase.IDLE ? null : job;
     closed = true;
-    endTool();
-    endJob();
     subscriptions.forEach(Runnable::run);
+    // Releasing a draft provider can call back while the session is closing.
+    solverJob.close();
+    endTool();
     if (abandonedSession != null) tools.cancel(abandonedSession);
-    if (abandonedJob != null) jobs.cancel(abandonedJob);
     listeners.clear();
   }
 }
