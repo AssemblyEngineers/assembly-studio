@@ -292,6 +292,11 @@ public final class ToolSession implements AutoCloseable {
     return levelCheck.range();
   }
 
+  /// Rechecks this pick when its bound element or site settings change.
+  public void refreshLevelRange() {
+    levelCheck.refresh();
+  }
+
   private void checkFootprintLevel() {
     if (!footprintLevelStep()) return;
     var first = drawing.getFirst();

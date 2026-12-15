@@ -23,6 +23,7 @@ import javax.swing.JButton;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Contributions.LevelSettings;
 import org.assemblyengine.studio.api.Jobs.Box;
 import org.assemblyengine.studio.api.Jobs.Cell;
 import org.assemblyengine.studio.json.Json;
@@ -166,6 +167,31 @@ class SiteSettingsPageTest {
       SwingUtilities.invokeAndWait(() -> {
         fixture.assertHiddenFacts("grade", "5");
         fixture.assertProtections(Optional.empty());
+      });
+    }
+  }
+
+  @Test
+  void anOvertakenSettingsReplyCannotPublishBeforeTheNextRequestStarts() throws Exception {
+    try (var fixture = onEdt(Fixture::new)) {
+      var published = new ArrayList<LevelSettings>();
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.inspector.onLevelSettingsChanged(
+            () -> published.add(fixture.inspector.levelSettings(COMPONENT, "grade").orElseThrow()));
+        fixture.deliver(3, PROTECTION_FIELD);
+        // The engine can start a closed-file check before the EDT sees its notification.
+        fixture.designCheckRevision++;
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(fixture.inspector.levelSettings(COMPONENT, "grade").isEmpty());
+        fixture.inspector.refreshFromLanguage();
+        fixture.deliver(5, ",\"protections\":[]");
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.assertHiddenFacts("grade", "5");
+        fixture.assertProtections(Optional.of(List.of()));
+        assertEquals(
+            List.of(fixture.inspector.levelSettings(COMPONENT, "grade").orElseThrow()), published);
       });
     }
   }

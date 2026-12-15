@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Queue;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.Callable;
@@ -276,6 +277,47 @@ class ModuleContextTest {
         assertEquals(List.of("unbound", "bound", "cancel"), calls);
       } finally {
         context.close();
+      }
+      return null;
+    });
+  }
+
+  @Test
+  void aPickerDiscardsAnAnswerIfItsProtectionsWereWithdrawnDuringTheRead() throws Exception {
+    var services = new TestModuleServices();
+    var host = new Host();
+    var address = new Jobs.Subject("grade", "pads", OptionalInt.of(1), Optional.of("level"));
+    var corners = Optional.of(new Contributions.Footprint(3, 5, 4, 6));
+    Optional<Contributions.ReachableLevels> unchecked =
+        Optional.of(new Contributions.UncheckedLevel("Protections are unavailable."));
+    edt(() -> {
+      try (var context =
+          new ModuleContext(
+              root, host.selection, host.camera, services.bindings(), ignored -> {})) {
+        services.levelSettings =
+            Optional.of(
+                new Contributions.LevelSettings(Map.of(), Map.of(), Optional.of(List.of())));
+        context.levelRanges(
+            new Contributions.LevelRanges() {
+              @Override
+              public Optional<Contributions.ReachableLevels> levelRange(
+                  Jobs.Subject asked, Optional<Contributions.Footprint> footprint) {
+                return unchecked;
+              }
+
+              @Override
+              public Optional<Contributions.ReachableLevels> levelRange(
+                  Jobs.Subject asked,
+                  Optional<Contributions.Footprint> footprint,
+                  Contributions.LevelSettings settings) {
+                assertEquals(Optional.of(List.of()), settings.protections());
+                services.levelSettings = Optional.empty();
+                return Optional.of(new Contributions.LevelRange(2, 4));
+              }
+            });
+        var query = context.levelRangeQuery(address).orElseThrow();
+        assertEquals(Optional.empty(), query.range(corners));
+        assertEquals(unchecked, query.range(corners));
       }
       return null;
     });

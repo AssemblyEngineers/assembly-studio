@@ -22,6 +22,8 @@ import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Contributions;
@@ -333,6 +335,93 @@ class ToolSessionTest {
       session.commit();
       assertEquals(1, kept.size());
     });
+  }
+
+  @Test
+  void anUncheckedFootprintRechecksTheSameDraftWhenSettingsArrive() throws Exception {
+    var unchecked = new Contributions.UncheckedLevel("Protections are unavailable.");
+    var restricted = new Contributions.LevelRange(1, 4);
+    var answer = new AtomicReference<Contributions.ReachableLevels>(unchecked);
+    var checked = new CountDownLatch(1);
+    var written = new ArrayList<MemberValue>();
+    var fill = new Point(2, 5, 3);
+    edt(() -> {
+      var level =
+          new ToolSession.FootprintLevel(
+              "Pad level", MemberType.INTEGER, null, corners -> Optional.ofNullable(answer.get()));
+      var draft =
+          new ToolSession.HostDraft(
+              "Add pad",
+              "",
+              false,
+              new ToolClient.Box(),
+              List.of(),
+              (points, value, done) -> {
+                written.add(value);
+                done.accept(null);
+              },
+              null,
+              "Add pad",
+              new ToolSession.Footprint(level, null),
+              null);
+      session.beginDrawing(draft);
+      session.addCell(new Point(1, 5, 2));
+      session.oppositeCorner(new Point(3, 5, 4));
+      session.addCell(fill);
+      assertEquals(Optional.of(unchecked), session.levelRange());
+      assertFalse(session.checkingLevelRange());
+      answer.set(null);
+      session.refreshLevelRange();
+      assertTrue(session.checkingLevelRange());
+      session.commit();
+      assertTrue(written.isEmpty());
+      assertSame(draft, session.hostDraft());
+      assertEquals(fill, session.levelPick());
+      session.onChange(() -> {
+        if (!session.checkingLevelRange()) checked.countDown();
+      });
+      answer.set(restricted);
+    });
+    assertTrue(checked.await(5, TimeUnit.SECONDS), "The refreshed footprint did not publish");
+    edt(() -> {
+      assertEquals(Optional.of(restricted), session.levelRange());
+      session.commit();
+      assertTrue(written.isEmpty());
+      assertEquals("Level 5 can't be reached. Reachable levels: 1 to 4.", session.drawingError());
+      session.addCell(new Point(2, 4, 3));
+      session.commit();
+      assertEquals(List.of(new MemberValue.IntegerValue(4)), written);
+    });
+  }
+
+  @Test
+  void aRetiredFootprintCheckCannotCompleteItsReplacement() throws Exception {
+    var previous = new Contributions.Footprint(1, 2, 3, 4);
+    var replacement = new Contributions.Footprint(1, 2, 5, 6);
+    var current = new Contributions.LevelRange(1, 4);
+    var withdrawn = new Contributions.LevelRange(1, 5);
+    var completed = new CompletableFuture<Optional<Contributions.ReachableLevels>>();
+    edt(() -> {
+      var check = new LevelRangeCheck(completed::complete);
+      var switchFootprint = new AtomicBoolean();
+      var replacementReady = new AtomicBoolean();
+      check.begin(
+          corners -> {
+            assertEquals(Optional.of(previous), corners);
+            if (!switchFootprint.get()) return Optional.empty();
+            check.begin(
+                next -> {
+                  assertEquals(Optional.of(replacement), next);
+                  return replacementReady.get() ? Optional.of(current) : Optional.empty();
+                },
+                Optional.of(replacement));
+            replacementReady.set(true);
+            return Optional.of(withdrawn);
+          },
+          Optional.of(previous));
+      switchFootprint.set(true);
+    });
+    assertEquals(Optional.of(current), completed.get(5, TimeUnit.SECONDS));
   }
 
   @Test

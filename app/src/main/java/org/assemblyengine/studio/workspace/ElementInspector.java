@@ -220,6 +220,7 @@ final class ElementInspector extends ToolWindow {
   private MemberSelection members;
   private EditSource memberSource;
   private Consumer<MemberSelection> membersChanged = value -> {};
+  private Runnable levelSettingsListener = () -> {};
   private SolveSource solveSource;
 
   private record SolveSource(String element, Optional<String> snapshot, long connection) {}
@@ -345,7 +346,9 @@ final class ElementInspector extends ToolWindow {
     body().remove(elementTab);
     tabs.setName("inspectorTabs");
     tabs.addTab("Element", elementTab);
-    siteSettings = new SiteSettingsPage(lsp, workspace, actions, this::editSiteSetting);
+    siteSettings =
+        new SiteSettingsPage(
+            lsp, workspace, actions, this::editSiteSetting, this::levelSettingsChanged);
     var settingsPage = new InspectorPage(PaneContent.fill(siteSettings.content()));
     siteSettings.add(scrollPage(settingsPage), BorderLayout.CENTER);
     tabs.addTab("Site settings", siteSettings);
@@ -760,6 +763,15 @@ final class ElementInspector extends ToolWindow {
 
   void refreshDrawingAvailability() {
     if (elementForm != null) elementForm.refreshDrawingAvailability();
+  }
+
+  void onLevelSettingsChanged(Runnable listener) {
+    levelSettingsListener = listener;
+  }
+
+  private void levelSettingsChanged() {
+    refreshDrawingAvailability();
+    levelSettingsListener.run();
   }
 
   void revealShape(ShapeId id) {

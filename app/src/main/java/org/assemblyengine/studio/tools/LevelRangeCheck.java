@@ -13,10 +13,11 @@ final class LevelRangeCheck {
 
   private final Timer retry = new Timer(80, event -> poll());
   private final Consumer<Optional<ReachableLevels>> completed;
-  private ToolSession.LevelReach source;
-  private Optional<Footprint> footprint = Optional.empty();
+  private Query current;
   private long deadline;
   private boolean expired;
+
+  private record Query(ToolSession.LevelReach source, Optional<Footprint> footprint) {}
 
   LevelRangeCheck(Consumer<Optional<ReachableLevels>> completed) {
     this.completed = completed;
@@ -24,13 +25,26 @@ final class LevelRangeCheck {
 
   void begin(ToolSession.LevelReach reach, Optional<Footprint> corners) {
     clear();
-    source = reach;
-    footprint = corners;
-    if (reach != null && range().isEmpty()) awaitAnswer();
+    if (reach == null) return;
+    current = new Query(reach, corners);
+    refresh();
+  }
+
+  void refresh() {
+    var query = current;
+    if (query == null || checking()) return;
+    // An unchecked answer can settle one binding. A later binding can start asynchronous work.
+    var answer = range();
+    if (current != query) return;
+    expired = false;
+    if (answer.isEmpty()) awaitAnswer();
   }
 
   Optional<ReachableLevels> range() {
-    return source == null ? Optional.empty() : source.of(footprint);
+    var query = current;
+    if (query == null) return Optional.empty();
+    var answer = query.source().of(query.footprint());
+    return current == query ? answer : Optional.empty();
   }
 
   boolean checking() {
@@ -48,7 +62,7 @@ final class LevelRangeCheck {
       expired = false;
       return false;
     }
-    if (source == null || expired) return false;
+    if (current == null || expired) return false;
     if (!checking()) awaitAnswer();
     return true;
   }
@@ -60,7 +74,10 @@ final class LevelRangeCheck {
 
   private void poll() {
     if (!checking()) return;
+    var query = current;
     var answer = range();
+    // A provider can publish changes synchronously and retire this query during its call.
+    if (current != query) return;
     if (answer.isEmpty() && System.nanoTime() - deadline < 0) return;
     retry.stop();
     expired = answer.isEmpty();
@@ -70,10 +87,8 @@ final class LevelRangeCheck {
   void clear() {
     retry.stop();
     expired = false;
-    var previous = source;
-    var corners = footprint;
-    source = null;
-    footprint = Optional.empty();
-    if (previous != null) previous.cancel(corners);
+    var previous = current;
+    current = null;
+    if (previous != null) previous.source().cancel(previous.footprint());
   }
 }

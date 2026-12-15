@@ -789,7 +789,13 @@ final class ToolPanel {
     selection = selected;
     reportFinishedBox();
     updatePick();
+    session.refreshLevelRange();
     changed.run();
+  }
+
+  void levelSettingsChanged() {
+    session.refreshLevelRange();
+    layer.drawingInputChanged();
   }
 
   boolean loading() {

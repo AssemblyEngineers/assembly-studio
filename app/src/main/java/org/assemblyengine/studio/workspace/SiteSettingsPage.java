@@ -69,6 +69,7 @@ final class SiteSettingsPage extends StudioPanel {
   private final WorkspaceClient workspace;
   private final Consumer<String> actions;
   private final Consumer<Edit> edit;
+  private final Runnable levelSettingsChanged;
   private final LevelSettingsBinding levels = new LevelSettingsBinding();
   private final JPanel content = new StudioPanel(new BorderLayout());
   private final EditNotice notice = new EditNotice();
@@ -139,12 +140,14 @@ final class SiteSettingsPage extends StudioPanel {
       LanguageServer lsp,
       WorkspaceClient workspace,
       Consumer<String> actions,
-      Consumer<Edit> edit) {
+      Consumer<Edit> edit,
+      Runnable levelSettingsChanged) {
     super(new BorderLayout());
     this.lsp = lsp;
     this.workspace = workspace;
     this.actions = actions;
     this.edit = edit;
+    this.levelSettingsChanged = levelSettingsChanged;
     setOpaque(false);
     int inset = PaneContent.inset();
     notice.setBorder(Ui.pad(0, inset, 0, inset));
@@ -220,7 +223,9 @@ final class SiteSettingsPage extends StudioPanel {
   private void deliver(long ticket, EditSource source, Settings settings, Throwable failure) {
     if (disposed || requestNumber != ticket) return;
     inFlight = null;
-    if (!source.current(lsp)) return;
+    // A new check of a closed file can precede both a new snapshot and its EDT notification.
+    if (!source.current(lsp) || requested.designCheckRevision() != lsp.designCheckRevision())
+      return;
     loading = false;
     if (failure != null || settings.retained().stale() && lsp.checkingDesign()) {
       clearReply();
@@ -247,6 +252,8 @@ final class SiteSettingsPage extends StudioPanel {
       revealPending();
     }
     notice.refresh();
+    // The last input to a level check can arrive while the Site settings tab is hidden.
+    levelSettingsChanged.run();
   }
 
   private void retireSupersededForms(Settings settings) {

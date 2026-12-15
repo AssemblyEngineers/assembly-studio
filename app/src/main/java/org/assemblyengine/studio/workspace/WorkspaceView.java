@@ -986,6 +986,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           file -> site.designFiles().contains(file),
           designFileWorkflow::moveToExisting);
     inspector.onMemberWritten(this::memberWritten);
+    inspector.onLevelSettingsChanged(tools::levelSettingsChanged);
     inspector.onAddressChanged(() -> {
       messages.refresh();
       presentation.changed();

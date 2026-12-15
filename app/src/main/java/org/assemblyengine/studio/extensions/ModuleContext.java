@@ -712,14 +712,18 @@ public final class ModuleContext implements StudioContext {
     requireEdt();
     if (closed || publication == null || publication.value == null) return Optional.empty();
     try {
-      var settings = services.shapes().settings().apply(address);
+      var settingsFor = services.shapes().settings();
+      var settings = settingsFor.apply(address);
       var source = publication.value;
       if (closed || source == null) return Optional.empty();
       var range =
           settings.isPresent()
               ? source.levelRange(address, footprint, settings.orElseThrow())
               : source.levelRange(address, footprint);
-      return closed || publication.value == null || range == null ? Optional.empty() : range;
+      if (closed || publication.value == null || range == null || range.isEmpty())
+        return Optional.empty();
+      // The Engine can withdraw the binding on its reader thread while the provider answers.
+      return settings.equals(settingsFor.apply(address)) ? range : Optional.empty();
     } catch (RuntimeException | LinkageError failure) {
       report(failure);
       return Optional.empty();
