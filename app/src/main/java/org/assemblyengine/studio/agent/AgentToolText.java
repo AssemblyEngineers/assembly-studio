@@ -11,14 +11,13 @@ import org.assemblyengine.studio.agent.AgentProtocol.ToolCall;
 import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.json.Json;
 
-/// What a tool call did, in words a transcript row and a permission request can show.
+/// Formats reported tool calls for the transcript and permission cards.
 ///
-/// Everything comes from the protocol's own tool-call fields: `kind`, `title`, `rawInput`,
-/// `locations` and `content`. An agent fills them in over several updates, so every method takes
-/// the fields merged so far and answers with what they say now.
+/// Tool-call updates can arrive separately. Callers pass the fields merged so far, so each view can
+/// show the latest command, locations and changes for the same call.
 ///
-/// The fields are the agent's account of itself and the agent is not trusted. Whatever of them this
-/// returns is an [AgentSaid], or a string that was made from one by its code mode.
+/// Agent-supplied text remains untrusted. Display values keep it as [AgentSaid] or use its code
+/// representation. A permission card describes the adapter's request using those fields.
 public final class AgentToolText {
   /// The most characters of a command or path a collapsed row shows. The rest is in the row's
   /// expanded text.
@@ -29,9 +28,7 @@ public final class AgentToolText {
 
   private AgentToolText() {}
 
-  /// What a call is, by one rule that the row of a call and a request for it both use, so the two
-  /// never name it differently: a call with a command runs it, whatever kind the agent gave it, and
-  /// a call with lines to write writes them.
+  /// The classification shared by the transcript and permission card.
   public enum Kind {
     TERMINAL("Terminal", "Run", "Run a command"),
     WRITE("Write file", "Edit", "Edit file"),
@@ -45,9 +42,8 @@ public final class AgentToolText {
     WEB_SEARCH("Search the web", "Search the web", "Search the web"),
     /// A command in the agent's sandbox that tries to reach a host, which Claude Code asks about.
     NETWORK("Connect to a network host", "Connect", "Connect to a network host"),
-    /// Claude Code's Agent tool, once called Task: a helper agent the agent starts for a part of
-    /// its work. The helper is the same process and works under the same permissions; its own calls
-    /// come as calls of their own, which [#parent] ties to this one.
+    /// Claude Code's Agent tool, also reported as Task. The helper shares the parent's permissions.
+    /// Its tool calls arrive separately and identify their parent through [AgentToolText#parent].
     HELPER("Start a helper agent", "Start a helper agent", "Start a helper agent"),
     OTHER("Agent tool", "Agent tool", "Agent tool");
 
@@ -68,8 +64,7 @@ public final class AgentToolText {
   }
 
   public static Kind kind(AgentFields fields) {
-    // What the call carries comes before its tool's name, which only the metadata gives: a call
-    // that carries a command or writes files is shown as that, whatever it is called.
+    // Prefer commands and then writes over a generic tool label.
     if (command(fields)) return Kind.TERMINAL;
     if (!changes(fields).isEmpty()) return Kind.WRITE;
     if (helper(fields)) return Kind.HELPER;
@@ -86,8 +81,7 @@ public final class AgentToolText {
     };
   }
 
-  /// Claude Code's own account of the call, which the protocol's fields don't carry: its tool's
-  /// name, and the call it was made under.
+  /// Claude-specific metadata supplies the tool name and parent call ID.
   private static Map<?, ?> claudeCode(AgentFields fields) {
     return fields.tree().get("_meta") instanceof Map<?, ?> metadata
             && metadata.get("claudeCode") instanceof Map<?, ?> claude
@@ -102,7 +96,7 @@ public final class AgentToolText {
         && (name.code().equals("Agent") || name.code().equals("Task"));
   }
 
-  /// The id of the helper agent's call that this call was made by, or empty for the agent's own.
+  /// The ID of the call that started the helper, if supplied.
   public static Optional<String> parent(AgentFields fields) {
     return claudeCode(fields).get("parentToolUseId") instanceof AgentSaid id && !id.isBlank()
         ? Optional.of(id.raw())
@@ -122,8 +116,9 @@ public final class AgentToolText {
     }
   }
 
-  /// The whole of what the call acts on: the command of a shell call, or the file of a read or a
-  /// write. Empty when the agent has not said.
+  /// The primary reported subject before row truncation. Commands take precedence over file paths.
+  /// Web calls use their URL or query. Helpers use the description, falling back to the title.
+  /// Other calls use the first reported path, if any.
   public static Optional<AgentSaid> subject(AgentFields fields, Path site) {
     if (command(fields)) return commandOf(fields);
     switch (kind(fields)) {
@@ -146,9 +141,9 @@ public final class AgentToolText {
     return places.isEmpty() ? Optional.empty() : Optional.of(places.getFirst());
   }
 
-  /// Every file the call says it acts on, each once. For a call that runs a command these are the
-  /// files it says it writes besides; for any other call, every file it names, in its locations,
-  /// its input and over its diffs. A request names all of them, never only the first.
+  /// Distinct files reported by the call, in display order. A shell call's paths come from its
+  /// diffs so its command remains the primary subject. Other calls combine locations, input and
+  /// diffs so a permission card can show every reported file.
   public static List<AgentSaid> files(AgentFields fields, Path site) {
     if (!command(fields)) return places(fields, site);
     var written = new LinkedHashSet<AgentSaid>();
@@ -208,8 +203,8 @@ public final class AgentToolText {
     return !fields.word("kind", "execute").isEmpty() || input(fields).get("command") != null;
   }
 
-  /// The command as the agent gave it. One that is not text, such as a list of arguments, is shown
-  /// as the JSON it came as: it is still what the agent says it will run.
+  /// The reported command, subject to display limits. Non-string values such as argument lists are
+  /// rendered as JSON so their structure stays visible.
   static Optional<AgentSaid> commandOf(AgentFields fields) {
     var command = input(fields).get("command");
     if (command == null) return Optional.empty();
@@ -233,25 +228,23 @@ public final class AgentToolText {
     return value;
   }
 
-  /// What a permission request asks for, in the words its card shows.
+  /// Display text for an adapter's permission request.
   ///
-  /// All of it is the agent's own account. Studio does not run the call and cannot check that the
-  /// agent will do what it says, so the card says "the agent says", and when the agent has not
-  /// said, the card says that and puts nothing in its place.
+  /// The card attributes the reported operation to the agent because Studio cannot verify what the
+  /// adapter will execute. The user responds to the permission request through the adapter.
   ///
-  /// @param kind what the call is, as its row says too
-  /// @param says the line over the exact text
-  /// @param exact the command or the file, whole, or empty when the agent gave none
-  /// @param unsaid the line shown in place of the exact text when there is none
-  /// @param described the agent's free-text title, for when there is no exact text: it is shown
-  ///   apart, as the agent's description, and never in the exact text's place. Blank when there is
-  ///   exact text, which says more and which a title could be written to talk past.
-  /// @param files every file the call says it acts on ([#files]), each once
-  /// @param changes the lines the agent says it will write, each with its own file
-  /// @param places every file the call names, when its locations, its input and its diffs do not
-  ///   name the same ones. Empty when they agree.
+  /// @param kind the call classification shared with its transcript row
+  /// @param says the heading that attributes the operation to the agent
+  /// @param exact the reported command, path or other subject within protocol display limits, or
+  ///   empty when absent
+  /// @param unsaid the message used when the subject is absent
+  /// @param described the agent's title when the subject is absent, displayed separately from the
+  ///   missing-subject message
+  /// @param files the distinct reported paths from [AgentToolText#files]
+  /// @param changes the proposed changes and their corresponding files
+  /// @param places the combined paths when at least two nonempty sources disagree, or an empty list
   /// @param moreContent how many content blocks past [AgentLimits#CONTENT_BLOCKS] were sent
-  /// @param caution what is worth knowing before allowing this kind of call, or an empty text
+  /// @param caution the consequence associated with allowing this kind of call, or an empty string
   public record Asked(
       Kind kind,
       String says,
@@ -264,15 +257,15 @@ public final class AgentToolText {
       int moreContent,
       String caution) {}
 
-  /// Reads a request's card from the fields of its call.
+  /// Formats a permission request without a sandbox network override.
   public static Asked asked(AgentFields fields, Path site) {
     return asked(fields, site, false);
   }
 
-  /// Reads a request's card from the fields of its call.
+  /// Formats a permission request using the tool-call fields merged so far.
   ///
-  /// @param network whether Claude Code asks this for a sandboxed command that tries to reach a
-  ///   host, which only the tool's name says
+  /// @param network whether Claude Code is asking for a sandboxed command to reach a host. This
+  ///   uses the host as the subject.
   public static Asked asked(AgentFields fields, Path site, boolean network) {
     var kind = network ? Kind.NETWORK : kind(fields);
     var exact = network ? given(fields, "host") : subject(fields, site);
@@ -303,8 +296,7 @@ public final class AgentToolText {
           case HELPER -> "The agent did not say what the helper agent is for.";
           case SEARCH, OTHER -> "The agent did not say what this tool does.";
         };
-    // Each card says what matters for its kind of request. One sentence on every card, even for
-    // ls, trained builders to read past it.
+    // Describe consequences specific to the operation so the warning adds to the heading.
     var caution =
         switch (kind) {
           case TERMINAL ->
@@ -465,7 +457,7 @@ public final class AgentToolText {
     }
     var kind = kind(fields);
     var subject = subject(fields, site).map(said -> said.codeLine(ROW_LIMIT)).orElse("");
-    // The agent's own title is the best account of a search or a fetch: it names the pattern.
+    // A file search title can name the pattern that the first reported path omits.
     if (kind == Kind.SEARCH || kind == Kind.OTHER) subject = title(fields).codeLine(ROW_LIMIT);
     var files = files(fields, site);
     if (kind != Kind.TERMINAL
@@ -523,7 +515,8 @@ public final class AgentToolText {
     return AgentSaid.of(text.toString());
   }
 
-  /// The path as the site knows it when the file is inside the site, and unchanged otherwise.
+  /// Displays an absolute path lexically inside the site as a relative path. Path resolution and
+  /// access checks are the adapter's responsibility.
   public static AgentSaid inSite(AgentSaid said, Path site) {
     if (site == null || said.isCut()) return said;
     try {

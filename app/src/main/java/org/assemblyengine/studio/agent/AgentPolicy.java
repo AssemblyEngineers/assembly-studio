@@ -15,34 +15,29 @@ import java.util.regex.Pattern;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.settings.StudioPreferences;
 
-/// What an agent may do in one site, in one place: the `_meta` of `session/new`, which the Claude
-/// adapter reads, and the environment of the agent's process, which every agent gets.
+/// Builds the session policy and filtered process environment for one site.
 ///
-/// Studio's rule is that it never writes to a world, and anything that reaches a server runs from a
-/// form the builder reads first. The agent is held to the same rule. It works in the site, runs
-/// Studio's engine by its path for the commands that change nothing, is asked before `ae plan`, and
-/// is refused the commands that reach a server or record what the builder looked at.
+/// The Claude adapter reads [#meta()] from `session/new`. Its rules allow selected local Engine
+/// commands, require the builder's permission for `ae plan`, and deny commands such as `apply`,
+/// `fetch` and `receipt`. Server access and world changes remain in Studio's separate command
+/// workflow, where the builder reviews and confirms the command.
 ///
-/// Claude Code reads settings files from the user's home and from the site. Those are where the
-/// rules came from that let an agent read other sites and run another `ae`, and where a hook sends
-/// requests to somewhere other than Studio. So no settings file is read, and everything the agent
-/// is allowed comes from [#meta()].
-///
-/// An agent other than Claude may ignore the `_meta`. It still gets only [#environment()].
+/// The policy disables Claude Code settings sources so user and site rules or hooks cannot widen
+/// the session's permissions. Every supervised agent receives [#environment()]. Other adapters may
+/// ignore the metadata.
 public final class AgentPolicy {
   /// Engine commands that change nothing and reach no server, so the agent runs them without
   /// asking. `fmt --check` is the one form of `fmt` that writes nothing.
   static final List<String> QUIET = List.of("check", "explain", "query");
 
-  /// The engine's command words whose help is allowed by its exact text: each prints its help and
-  /// runs nothing when given `--help`. `plan` and the refused commands are left out, so no
-  /// allowance ever names them, and their help is asked about or refused as they are.
+  /// Commands eligible for an exact `--help` allowance. These forms only print help. The help for
+  /// `plan` still requires permission, and deny rules also cover help for denied commands.
   static final List<String> HELP =
       List.of("fmt", "fix", "prune", "check", "render", "query", "assets", "index", "explain");
 
-  /// Engine commands that reach a server, change a world, or record what the builder looked at
-  /// before an apply. `info` and `fetch` reach a server; `component` reaches the host its index
-  /// names; `receipt` writes the record a live apply's gate reads, which is the builder's to write.
+  /// Engine commands reserved for the builder. `info` and `fetch` contact a server, and `component`
+  /// can contact the host named by its index. `receipt` can write the inspection record required
+  /// for a live apply.
   static final List<String> REFUSED =
       List.of("apply", "rollback", "fetch", "info", "component", "receipt");
 
@@ -89,10 +84,9 @@ public final class AgentPolicy {
           // Certificates a network that inspects its traffic needs Node.js to trust.
           "NODE_EXTRA_CA_CERTS");
 
-  /// Keeps the agent's shell in the site folder: each command starts there, and a `cd` lasts only
-  /// for its own command. Claude Code makes a `.claude/.cc-writes` folder, its staging place for
-  /// atomic writes, in the folder the shell is in before each sandboxed command. A shell left in a
-  /// plan's folder put one inside the plan, so the shell is never left anywhere but the site.
+  /// Starts each shell command in the site folder. Claude Code stages atomic writes in
+  /// `.claude/.cc-writes` under the command's starting directory. Resetting the directory keeps
+  /// that staging folder out of a plan even after a command runs `cd` into it.
   static final Map<String, String> SHELL_STAYS =
       Map.of("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "1");
 
@@ -132,25 +126,22 @@ public final class AgentPolicy {
     this.refused = List.copyOf(hidden);
   }
 
-  /// What of `folder` is refused so that `open` can still be read. The sandbox does not open a
-  /// folder inside one it is told to hide, Claude Code hides from the sandbox what a Read deny rule
-  /// names, and Studio installs engines in its preferences folder. So a refused folder that holds
-  /// an open one is refused by each of its entries, down to the open one, instead of whole. An
-  /// entry added after the session starts is not hidden this way; the servers files Studio knows
-  /// are each named on their own.
+  /// Builds deny paths around directories the sandbox must allow. A Read deny rule also hides the
+  /// path in the sandbox, so denying a parent would hide an allowed child, such as an Engine
+  /// installation in Studio's preferences directory. Enumerate the other entries down to that
+  /// child. The listing covers existing entries only. Known servers files have separate rules.
   private static List<Path> hiddenAround(Path folder, List<Path> open, int[] listed) {
     if (open.stream().noneMatch(path -> path.startsWith(folder) && !path.equals(folder)))
       return open.contains(folder) ? List.of() : List.of(folder);
     var hidden = new ArrayList<Path>();
     try (var entries = Files.list(folder)) {
       for (var entry : (Iterable<Path>) entries::iterator) {
-        // A folder with more entries than any Studio makes is not listed further.
+        // Bound the total number of entries visited for this deny path.
         if (++listed[0] > SITE_STATES) break;
         hidden.addAll(hiddenAround(entry, open, listed));
       }
     } catch (IOException | RuntimeException unlisted) {
-      // A folder Studio can't list is not hidden by its entries; the servers files Studio knows
-      // are still named on their own.
+      // Keep the entries already found. Known servers files still have separate rules.
     }
     return hidden;
   }
@@ -253,8 +244,8 @@ public final class AgentPolicy {
     return secrets;
   }
 
-  /// Whether the engine's folder also holds the home folder, Studio's preferences or a servers
-  /// file. The agent's commands are then not let read it, and each engine run asks.
+  /// Whether an Engine directory contains a protected path. This withholds the Engine directory
+  /// allowances and disables the rules for running quiet commands without asking.
   public boolean engineShut() {
     return engineShut;
   }
@@ -292,18 +283,17 @@ public final class AgentPolicy {
     var deny = new ArrayList<String>();
     for (var folder : sites()) {
       var named = "//" + gitignore(folder.toString().substring(1));
-      // Read also covers Glob and Grep, and Edit covers Write: Claude Code checks those tools
-      // against Read and Edit rules only. Edits Review shows, design files anywhere in the site
-      // and what is under data, are not asked about one by one, because the builder keeps or
-      // undoes each there. An edit to any other file is asked about.
+      // Claude Code checks Glob and Grep against Read rules and Write against Edit rules. Allow
+      // edits to design files and files under data because Review lets the builder keep or undo
+      // them afterward.
       allow.add("Read(" + named + "/**)");
       allow.add("Edit(" + named + "/**/*.ae)");
       allow.add("Edit(" + named + "/data/**)");
       // The engine's and Studio's own records are not the agent's to change by hand. Claude
       // Code's protected paths already ask for `.claude`.
       ask.add("Edit(//" + gitignore(folder.toString().substring(1)) + "/.ae/**)");
-      // Review doesn't show what is in a dot folder, so a design file there is asked about too.
-      // An ask wins over an allowance.
+      // Ask rules override allows. This covers design files and data files in hidden directories
+      // that Review omits.
       ask.add("Edit(" + named + "/**/.*/**)");
     }
     if (engineRunsUnasked()) {
@@ -313,7 +303,6 @@ public final class AgentPolicy {
         for (var command : QUIET) allow.add("Bash(" + form + " " + command + " *)");
         ask.add("Bash(" + form + " plan *)");
       }
-      // The agent read the engine's help through a shell, which asked each time.
       allow.add("Bash(" + program + " --help)");
       for (var command : HELP) allow.add("Bash(" + program + " " + command + " --help)");
     }
@@ -321,21 +310,16 @@ public final class AgentPolicy {
     for (var name : PROGRAMS) programs.add("*" + name);
     // An engine with another name is refused by that name too.
     engine.ifPresent(program -> programs.add("*" + program.getFileName()));
-    // The leading wildcard refuses these whatever folder the program is in and however the
-    // command is wrapped. A rule can't refuse every other `ae` while allowing Studio's, since a
-    // refusal wins over an allowance: any other `ae` is asked about instead, as every command
-    // with no rule is, and the sandbox keeps the home folder, where another one is likely to be,
-    // from being read.
+    // Deny rules take precedence over allowances. Match these subcommands by executable name
+    // across install directories. For other subcommands, only the selected path gets the
+    // allowances above. Unmatched commands remain subject to permission and sandbox checks.
     for (var command : REFUSED)
       for (var program : programs) {
         deny.add("Bash(" + program + " " + command + "*)");
         deny.add("Bash(" + program + " --json " + command + "*)");
       }
-    // A servers file holds keys. Reading it, by a file tool or by a command such as cat that
-    // Claude Code knows reads files, is refused rather than asked about: a read once allowed
-    // would put the keys in the pane and in what the model is sent.
-    // Claude Code also hides what a Read deny rule names from the sandbox, so these are the paths
-    // the sandbox hides: a folder that holds the site or the engine is refused by its entries.
+    // Deny reads of servers files because an approved read could expose keys to the transcript
+    // and model. Claude Code also hides Read deny paths from sandboxed commands.
     for (var secret : refused) {
       var named = "//" + gitignore(secret.toString().substring(1));
       for (var tool : List.of("Read", "Edit")) {
@@ -357,8 +341,7 @@ public final class AgentPolicy {
     return permissions;
   }
 
-  /// The sandbox of the agent's shell commands. It cannot be left off: Claude Code refuses to start
-  /// when it is not available, and Studio says so rather than run the agent without it.
+  /// Requires Claude Code's shell sandbox. The adapter refuses startup if it cannot enable it.
   private Map<String, Object> sandbox() {
     var readable = new ArrayList<String>();
     for (var folder : sites()) readable.add(folder.toString());
@@ -373,9 +356,8 @@ public final class AgentPolicy {
     for (var secret : refused) hidden.add(secret.toString());
     filesystem.put("denyRead", List.copyOf(new LinkedHashSet<>(hidden)));
     filesystem.put("allowRead", List.copyOf(new LinkedHashSet<>(readable)));
-    // The inspection records under .ae/reviews are what a live apply's gate reads as the builder
-    // having looked at a plan. A command can write in the site, so it is kept out of them; the
-    // file tools already ask before an edit under .ae.
+    // Protect the inspection records a live apply uses as evidence of the builder's review.
+    // Shell commands cannot write them, and file tools require permission to edit under .ae.
     var records = new ArrayList<String>();
     for (var folder : sites()) records.add(folder.resolve(".ae").resolve("reviews").toString());
     filesystem.put("denyWrite", records);
@@ -428,16 +410,14 @@ public final class AgentPolicy {
           .append(" plan --snapshot <snapshot> --registry <registry> with those two values. A")
           .append(" fetch stores several snapshots, such as the whole site and tiles of it, and")
           .append(" Studio compares a plan only with the one the site uses.\n\n")
-          // Run 8's agent said every leg replaced the snow layer; one leg started a block above
-          // it. The builder trusts the reply as a picture of what will be built.
+          // A height difference of one block can change which cells an element replaces.
           .append("Before you tell the builder what the world holds, such as the height of the")
           .append(" ground or what the site's world snapshot holds, or what a part of the design")
           .append(" replaces, check it with ")
           .append(program)
           .append(" query against the snapshot the site uses. If you didn't check something,")
           .append(" say so plainly rather than state it as fact.\n\n")
-          // The engine words a design whose cells are all in place as a warning on each element.
-          // The agent read that as a problem with the design and couldn't say why.
+          // Cells already in place can still be released when a built element is renamed.
           .append("Warning AE5007 with cause nothing_written means the element's cells already")
           .append(" hold its blocks in the world snapshot. If the plan releases no element, the")
           .append(" design is already in the world and nothing needs fixing: it is the expected")
@@ -459,12 +439,11 @@ public final class AgentPolicy {
     text.append("Never run apply, rollback, fetch, info, component or receipt, with this or any")
         .append(" other program. A change to a world, and anything that reaches a server, is the")
         .append(" builder's to make from Studio after reading it.\n\n")
-        // After a denied fetch the agent went on to other commands no one asked for.
         .append("When the builder denies a request, don't look for another way to do the same")
         .append(" thing and don't start on something else: say what you couldn't do, and ask")
         .append(" what they want instead.\n\n")
-        // Run 6's agent said that 20 blocks east left an 11-block gap; run 7's built the same
-        // design and said nothing, though the builder may well have meant the gap.
+        // For two nine-block-wide elements, a 20-block offset between corresponding edges leaves
+        // an 11-block gap.
         .append("If you notice spacing, overlap or ambiguity in a request, such as a distance")
         .append(" that could be measured from either edge, mention it briefly before or after")
         .append(" you do it.");
@@ -493,8 +472,8 @@ public final class AgentPolicy {
   }
 
   static boolean passes(String name) {
-    // Names only, never a prefix: a prefix also passes what a parent Claude Code session sets,
-    // such as its messaging token, and NODE_OPTIONS, which can load code into the agent.
+    // Limit prefix matching to locale and Anthropic settings. A broader match could pass a parent
+    // session's messaging token or NODE_OPTIONS, which can load code into the agent process.
     return PASSED.contains(name) || name.startsWith("LC_") || name.startsWith("ANTHROPIC_");
   }
 

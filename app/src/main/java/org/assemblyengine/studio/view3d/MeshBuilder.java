@@ -6,19 +6,18 @@ import java.util.ArrayDeque;
 import java.util.Arrays;
 import org.assemblyengine.studio.serve.SceneTile;
 
-/// Turns a [SceneTile] into the vertices of a [TileMesh], laid out as [VertexLayout] says.
+/// Packs [SceneTile] geometry into the [VertexLayout] used by [TileMesh].
 ///
-/// Pure CPU work, which a caller runs on a worker thread. The only shared state it touches is the
-/// atlas, which places the tile's textures as it goes. The tile's opaque quads are written first
-/// and its translucent ones after them, each in the tile's order, so that [TileMesh] can say where
-/// the translucent ones begin.
+/// Runs on a worker and uses the shared atlas to resolve texture slots. Source quads keep their
+/// relative order within each opacity group. Opaque quads, including generated geometry, precede
+/// translucent quads so each group can be drawn as a contiguous range.
 final class MeshBuilder {
   private MeshBuilder() {}
 
   /// A mesh and the count of quads that could not be put in it.
   ///
-  /// @param dropped quads left out because a vertex does not fit 16 bits, which is a block row
-  ///   outside -512 to 511 or a tile wider than the 4096 units the contract gives it
+  /// @param dropped selected quads skipped because a checked vertex coordinate exceeds the signed
+  ///   16-bit range. For y, this covers rows outside -512 through 511 at 64 units per block.
   record Built(TileMesh mesh, int dropped) {}
 
   /// The tile's units across a texture.
@@ -36,8 +35,7 @@ final class MeshBuilder {
     /// Every quad of the tile, as it is.
     ALL,
 
-    /// The quads within [#BURIED_DEPTH] of the open ground, with the cut side of the terrain closed
-    /// and a floor under it.
+    /// Near-surface geometry, with caps on enclosed openings at cut edges and a floor below.
     SHELL,
 
     /// The tops of the ground and the walls between them, for a far camera.
@@ -48,24 +46,19 @@ final class MeshBuilder {
     return build(key, tile, atlas, Form.ALL);
   }
 
-  /// The mesh of a tile in a form.
+  /// Builds the requested representation of a tile.
   ///
-  /// A [Form#SKIN] has only the faces that look up, cover their block and are highest in their
-  /// column of two by two blocks, of the opaque quads and of the translucent ones each, and each
-  /// stretched to fill its column: what a camera far above sees of the tile, at a few thousand
-  /// quads where the tile has tens of thousands. A wall is added wherever an opaque top stands
-  /// above the one beside it, or at the edge of what the tile holds, so the ground is closed from
-  /// every side and a camera that looks across it sees no gap between a cliff's top and its foot.
-  /// The mesh is of detail [TilePlan#SKIN].
+  /// A [Form#SKIN] stretches the highest qualifying opaque and translucent tops in each two by two
+  /// block cell across that cell. It adds walls where opaque tops drop in height so cliffs still
+  /// look solid from a distance. The result uses detail [TilePlan#SKIN].
   ///
-  /// A [Form#SHELL] leaves out the quads buried more than [#BURIED_DEPTH] blocks under the open
-  /// ground: a face of a cave or a vein that no one sees from above, which is most of the quads of
-  /// real terrain. The ground is the highest opaque face that looks up in each column. A face is
-  /// kept when it reaches within that depth of the ground of its own column, and for a wall of the
-  /// ground of the lower of the two columns it stands between, so a cliff keeps its whole wall.
+  /// A [Form#SHELL] uses the highest upward-facing opaque quad in a column as ground level. It
+  /// keeps a face whose highest vertex is less than [#BURIED_DEPTH] block rows below that level.
+  /// For a wall it uses the lower of the adjacent ground levels to preserve cliff faces. Faces with
+  /// insufficient ground information are retained if representable.
   ///
-  /// Caps cover cave openings at the cut edge of the terrain. A floor under the tile backs cave
-  /// mouths that remain visible from above, for both the shell and the skin.
+  /// The shell caps enclosed openings at a cut edge. Both forms add a floor behind cave mouths that
+  /// remain visible.
   static Built build(String key, SceneTile tile, AtlasBuilder atlas, Form form) {
     var quads = tile.quads();
     int[] slots = atlas.slots(tile.textures());
@@ -197,7 +190,7 @@ final class MeshBuilder {
         }
         out.putShort((short) flags);
         out.put((byte) (rgb >> 16)).put((byte) (rgb >> 8)).put((byte) rgb).put((byte) 0xff);
-        // The bounds are of the tile's own faces: the floor is a sixty-fourth under them.
+        // Ignore the artificial floor when reporting the scene's height bounds.
         if (!floor) {
           lowest = Math.min(lowest, y[k]);
           highest = Math.max(highest, y[k]);
@@ -222,13 +215,12 @@ final class MeshBuilder {
     }
   }
 
-  /// Quads a mesh has that its tile does not: the walls of a skin, and the caps and the floor of a
-  /// shell.
+  /// Generated walls, caps and floor quads.
   ///
   /// @param sources for each quad, the quad of the tile it takes its shade and mark from, or -1 for
   ///   one that is not shaded and has no mark
-  /// @param corners for each quad, the x, y and z of its four corners, in units from the tile's
-  ///   corner
+  /// @param corners four triples per quad in 1/64-block units, with tile-relative x and z and
+  ///   world-relative y
   /// @param colors for each quad its flat color as RGB, [#AS_SOURCE] for one drawn with the texture
   ///   and tint of its source, or [#FLOOR]
   private record Added(int[] sources, long[] corners, int[] colors) {
@@ -273,23 +265,17 @@ final class MeshBuilder {
   private static final int[] SIDE_X = {-1, 1, 0, 0};
   private static final int[] SIDE_Z = {0, 0, -1, 1};
 
-  /// The quads a skin keeps and the walls it adds. A top is, of the quads that face up and cover
-  /// their block, the one with the highest vertex in each cell of the tile, in each of the opaque
-  /// and translucent quads. A face that does not cover its block, such as the top of a torch or a
-  /// fence post, would be stretched over four blocks.
+  /// Selects the highest upward-facing quad per skin cell for each opacity group. A top must span
+  /// at least one block along both x and z so a torch or fence post cannot stretch across four
+  /// blocks.
   ///
-  /// A wall closes the side of an opaque top. Beside a lower top in the tile it goes down to that
-  /// top. Beside a cell with no top, and at the tile's edge, where the next tile's tops are not
-  /// known, it goes down to the lowest face the tile has on that side of the cell, and at the edge
-  /// at least to the lowest floor of the cell's own blocks along it, which is under a tree's leaves
-  /// and under any cave. The next tile's top there is no lower: under its lowest floor a block is
-  /// solid, and a solid block beside lower ground has its side in the tile.
+  /// A wall drops to the neighboring opaque top when there is one. Otherwise it uses the lowest
+  /// side face found in the cell. At a tile boundary it also considers the lowest qualifying opaque
+  /// tops along the edge, since the neighboring tile's heights are unavailable.
   private static Skin skinQuads(
       SceneTile.Quads quads, long tx, long tz, int[] slots, AtlasBuilder atlas) {
     long originX = tx * VertexLayout.TILE_UNITS;
     long originZ = tz * VertexLayout.TILE_UNITS;
-    // The cells of the tile's columns, for the opaque quads and then the translucent ones, so that
-    // a tile of tens of thousands of quads makes no garbage for the collector to stop for.
     int cells = (int) (VertexLayout.TILE_UNITS / SKIN_CELL);
     int columns = VertexLayout.TILE_UNITS / VertexLayout.UNITS;
     var tops = findSkinTops(quads, originX, originZ, cells, columns);
@@ -564,10 +550,9 @@ final class MeshBuilder {
     void on(int side, long low, long high, int quad);
   }
 
-  /// Calls `found` for each opaque face that stands on a side of a cell with an opaque top. A face
-  /// on the line between two cells is on a side of each. One through the middle of a cell is the
-  /// side of a block whose neighbor in the cell is empty, and it stands for both of the cell's
-  /// sides across it, since the cell's top is drawn out to them.
+  /// Uses opaque vertical faces on block boundaries as evidence for skin walls. A face between skin
+  /// cells contributes to both cells when they have opaque tops. A face inside a cell contributes
+  /// to both parallel sides because the top stretches to the cell edges.
   private static void standingFaces(
       SceneTile.Quads quads, long originX, long originZ, int[] best, StandingFace found) {
     int cells = (int) (VertexLayout.TILE_UNITS / SKIN_CELL);
@@ -592,7 +577,6 @@ final class MeshBuilder {
       long[] x,
       long[] y,
       long[] z) {
-    // The plane the face stands in, across it, and where it is along it.
     long plane = alongZ ? x[0] : z[0];
     long along = alongZ ? min(z) : min(x);
     if (Math.floorMod(plane, (long) VertexLayout.UNITS) != 0) return;
@@ -623,8 +607,8 @@ final class MeshBuilder {
     if (insideCell || beforeBoundary) found.on(first + 1, low, high, quad);
   }
 
-  /// Reads the corners of a quad, in units from the tile's corner, and says whether they all fit a
-  /// vertex.
+  /// Converts world coordinates in 1/64-block units to tile-relative x and z, preserving world y.
+  /// Fills all four corners and returns whether every coordinate fits a signed short.
   private static boolean corners(
       SceneTile.Quads quads, int q, long originX, long originZ, long[] x, long[] y, long[] z) {
     boolean fits = true;
@@ -645,8 +629,8 @@ final class MeshBuilder {
     return Math.max(Math.max(v[0], v[1]), Math.max(v[2], v[3]));
   }
 
-  /// How far under the open ground a face is, in blocks, before [#build] with a shell leaves it
-  /// out. A tree is under ten, and a ravine's wall is kept by the ground beside it.
+  /// Depth in block rows at which a shell drops buried geometry with known ground on each relevant
+  /// side.
   static final int BURIED_DEPTH = 16;
 
   /// The quads a shell keeps, as [#build] says.
@@ -954,18 +938,12 @@ final class MeshBuilder {
     }
   }
 
-  /// The floor a shell and a skin add: dark quads under every column of the tile that has ground, a
-  /// sixty-fourth of a block under the tile's lowest face.
+  /// Adds a dark floor to hide the canvas through caves where the mesh omits underground faces.
   ///
-  /// The mouth of a cave in the open ground shows what is behind the faces a shell leaves out,
-  /// which was the canvas: light blots in dark rock, in the light theme. Whatever a camera sees
-  /// through a mouth now ends on the floor, on the side of the terrain or on a face that was kept.
-  /// The floor lies at the bottom of the world, where the tile's lowest faces are, so the floors of
-  /// the tiles of a view meet, and no look between two of them goes under one. It is drawn in one
-  /// dark color with no shading ([VertexLayout#FLAG_BACKSTOP]), so it reads as the dark of a cave
-  /// and its depth does not show. Columns with no ground have none, so the floor does not stand out
-  /// past the side of the terrain. It is that little under the lowest face and not level with it,
-  /// since the lowest face of thin ground is one that is drawn, and two faces in one plane flicker.
+  /// Cover only columns with an opaque, horizontal, upward-facing quad, so the floor stays within
+  /// the terrain. Place it one unit (1/64 block) below the tile's lowest representable face to
+  /// avoid depth fighting. [VertexLayout#FLAG_BACKSTOP] gives it a uniform dark color and keeps it
+  /// out of terrain picking.
   private static Added floorQuads(SceneTile.Quads quads, long tx, long tz) {
     long originX = tx * VertexLayout.TILE_UNITS;
     long originZ = tz * VertexLayout.TILE_UNITS;
@@ -1074,11 +1052,9 @@ final class MeshBuilder {
     return position >= Short.MIN_VALUE && position <= Short.MAX_VALUE;
   }
 
-  /// The normalized 16-bit atlas coordinate of `t`, a tile coordinate in the texture of the cell at
-  /// `index` along the axis, where 0 to 1024 runs across the texture. A coordinate outside the
-  /// texture is held to its edge, because the atlas puts another texture beside it: a face that
-  /// repeats its texture shows its edge instead, which models from a resource pack do not do. The
-  /// far edge is one step inside, so a sampler that rounds up still reads this texture.
+  /// Maps source UV units (0 through 1024) to a normalized unsigned 16-bit atlas coordinate in cell
+  /// `index`. Clamp to the cell, with the far edge one representable step below the next cell's
+  /// first coordinate, so rounding cannot sample the neighboring texture.
   private static int atlasCoordinate(AtlasBuilder atlas, int index, int t) {
     long side = atlas.side();
     long size = atlas.cell();

@@ -41,48 +41,32 @@ import org.assemblyengine.studio.serve.SceneClient.TilesRequest;
 import org.assemblyengine.studio.serve.SceneTile;
 import org.assemblyengine.studio.serve.ServeError;
 
-/// A [SceneSource] that loads the tiles a camera needs, at the detail its distance calls for.
+/// Streams scene tiles at the detail level needed for the current view.
 ///
-/// The caller says where the camera is and how far it sees with [#view]. The streamer works out the
-/// tiles, asks the engine for the missing ones in requests of four tiles of a layer, several at
-/// once and nearest first, reads and meshes each tile file on a bounded pool of worker threads, and
-/// keeps the meshes in a [MeshCache] with a byte budget. Tiles near the point the camera looks at
-/// are whole and the others are skins, and both are made from the engine's tile of detail 0. From
-/// so far that a block is less than half a pixel of the picture, every tile is a skin.
+/// Requests missing tiles in batches of up to four per layer, prioritized by the distance from the
+/// camera target to the nearest point on a tile. Whole meshes and skins use Engine detail 0. Below
+/// half a projected pixel per block at the target, every tile uses a skin. A higher threshold
+/// restores near detail to prevent repeated switches during small changes in zoom.
 ///
-/// Threads. No call here reads a file, waits on the engine or parses, so [#view], [#meshes] and
-/// [#atlas] are safe on the event thread. The bounded reply and tile workers do filesystem work. A
-/// separate scheduler can expire work even if a read does not respond to interruption. Listeners
-/// run on one notifier thread, never on the thread that changed something.
+/// Reply and tile workers read files and build meshes. A separate scheduler can expire a load even
+/// if the read ignores interruption. Listeners run asynchronously on a notifier executor.
 ///
-/// The render thread never waits on a lock that other work holds. What it and the event thread read
-/// ([#atlas], [#meshes], [#designMeshes], [#designCells]) is an immutable snapshot that whoever
-/// changed the tiles published, in the same step as the change, through a volatile field. Reading
-/// it is a field read, however long a worker is parsing, meshing or reading an archive, or however
-/// long the machine has held a thread that owns the lock.
+/// Meshes and design cell status are published together in an immutable snapshot under the streamer
+/// lock. The render thread reads it without that lock. Atlas snapshots are published separately, so
+/// rendering can read them without waiting for archive construction.
 ///
-/// Superseded work is dropped, not queued. Each [#view] replaces the list of requests not yet sent.
-/// A request already sent cannot be taken back, but its reply asks for no tile the camera no longer
-/// wants, and a queued tile task that is no longer wanted when a worker takes it does nothing.
+/// Replanning replaces unsent work and retires requests with no tiles still wanted. A batch with
+/// any wanted tiles can still reply. Only its still-scheduled tiles can become loads, and a load
+/// must still own its tile when it settles. Late arrival cannot renew retired work.
 ///
-/// A mesh is shown while its tile is wanted at its detail, or at the other detail when that is the
-/// one in the cache, so moving does not leave a hole while the better mesh loads. The cache keeps
-/// such a stand-in as long as it keeps a wanted tile's own mesh, so a full cache does not open the
-/// hole either.
+/// A cached mesh at the other detail can stand in while its replacement loads. Under memory
+/// pressure the streamer reduces detail at the far edge of the view first, then drops distant tiles
+/// if needed. Temporary stand-ins can use up to another quarter of the cache budget.
 ///
-/// A cache too small for the view gives up detail before ground. The whole tiles farthest from the
-/// camera are drawn as skins from then on, each keeping its whole mesh on screen until its skin is
-/// in, so for that time the cache holds more than its budget, by a quarter of it at most. Only when
-/// the skins alone are more than the budget are the farthest tiles left out, and those are asked
-/// for again when the view next changes.
-///
-/// The design layer. When a [Config] lists it and [#setCompile] has given the identity of the
-/// retained compile, design tiles are requested beside the world's, with that identity. A new
-/// identity asks for every design tile in view again, and the old ones stay on screen until their
-/// replacements arrive. An engine that answers `Content modified` or `no_design` is not asked for
-/// design again until the identity changes, since asking again cannot change the answer. Each layer
-/// can be hidden with [#setVisible] without a request. The cells that picking and the highlight use
-/// are kept by a [DesignLayer], which follows the same view.
+/// Design requests name the retained compile. When it changes, older meshes can stay on screen
+/// while replacements load. A `Content modified` or `no_design` refusal blocks further requests for
+/// that compile, since retrying the same identity cannot change the answer. [DesignLayer] tracks
+/// the cells used for picking and highlighting.
 public final class TileStreamer implements SceneSource, AutoCloseable {
   /// What a streamer needs of its surroundings.
   ///
@@ -230,13 +214,12 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   private List<TilePlan.Wanted> nearestFirst = List.of();
   private List<TilePlan.Batch> pending = List.of();
   private volatile AtlasBuilder atlas;
-  // Several replies of a first view come at once, and each reading the archive for itself held an
-  // atlas of its own in direct memory. Only one makes an atlas at a time, and the one made waits
-  // here for the others until a reply puts it on screen.
+  // Serialize archive reads and share the prepared atlas before publication. Concurrent replies
+  // for the same archive would otherwise each allocate an atlas in direct memory.
   private final ReentrantLock atlasMaking = new ReentrantLock();
   private final AtomicReference<AtlasBuilder> atlasMade = new AtomicReference<>();
-  // An archive that could not be read, for the replies of the requests out when it failed, which
-  // would each have read it again in turn and reported a timeout. Guarded by atlasMaking.
+  // Share a read failure with requests already in flight so they avoid repeating the failed read.
+  // Guarded by atlasMaking.
   private AtlasFailure atlasFailed;
   private final AtlasMaker atlasMaker;
   private double cameraX;
@@ -335,15 +318,18 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     return thread;
   }
 
-  /// As [#view(double, double, double, double)] for a caller that does not know how large the
-  /// picture is: the tiles near the camera's point are whole however far the camera is from it.
+  /// Updates the view without a projected block size. Distance from the camera target and the cache
+  /// budget still govern which tiles use whole meshes.
   public void view(double x, double z, double distance) {
     view(x, z, distance, Double.POSITIVE_INFINITY);
   }
 
-  /// Says where the camera is, in blocks, how far it sees, and how many pixels of the picture a
-  /// block at the point it looks at is across. Tiles it no longer needs are dropped from the queue,
-  /// and the ones it newly needs are requested nearest first. Cheap and safe from any thread.
+  /// Updates the desired tiles without waiting for the engine or reading tile files.
+  ///
+  /// @param x the camera target's world x coordinate in blocks
+  /// @param z the camera target's world z coordinate in blocks
+  /// @param distance the requested view radius around the target in world blocks
+  /// @param blockPixels the projected width of one block at the target in device pixels
   public void view(double x, double z, double distance, double blockPixels) {
     boolean changed;
     List<TilePlan.Wanted> next;
@@ -363,8 +349,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     if (changed) fire();
   }
 
-  /// The tiles the view wants, with the lock held. A tile that is whole in the plan before this one
-  /// stays whole a little beyond the distance that makes one so.
+  /// Plans tiles under the lock. Whole tiles already in the plan have a wider distance threshold to
+  /// avoid swapping detail near the boundary, subject to zoom and the cache limit.
   private List<TilePlan.Wanted> plan() {
     double near = allSkins ? -1 : Math.min(config.near(), wholeReach);
     double keep = allSkins ? -1 : Math.min(config.near() + TilePlan.KEEP_MARGIN, wholeReach);
@@ -386,8 +372,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
         drawnLayers());
   }
 
-  /// Says which columns the snapshot holds, in blocks, the highest ones excluded, so that no world
-  /// tile beyond them is asked for. Until it is said, every tile in view may be.
+  /// Restricts requests to world tiles that intersect the snapshot's block bounds. The maximum
+  /// coordinates are exclusive. Until bounds are supplied, any world tile in view is eligible.
   public void worldArea(long minX, long minZ, long maxX, long maxZ) {
     if (maxX <= minX || maxZ <= minZ) return;
     long txMin = Math.floorDiv(minX, TilePlan.TILE_BLOCKS);
@@ -429,15 +415,11 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     return changed;
   }
 
-  /// How far whole tiles may reach in this view for its meshes to fit the cache, with the lock
-  /// held: infinitely, or to just short of the nearest tiles that would not fit whole.
+  /// Estimates how far whole detail can extend under the cache budget. Call with the lock held.
   ///
-  /// The tiles between the reach there is and the distance that makes a tile whole are taken
-  /// nearest first, those of one distance together since the reach is a distance, and each costs
-  /// its whole mesh in place of its skin. The bytes are those of the mesh in the cache, or of the
-  /// mesh when it last was. A tile never seen whole costs nothing here, so it is tried, and
-  /// [#relieve] draws the reach back in when it does not fit. Its bytes are known from then on, so
-  /// it is not tried again.
+  /// Consider upgrades nearest first. Tiles at the same distance share a threshold, so estimate the
+  /// added bytes for the entire group together. Sizes can come from the cache or an earlier load.
+  /// Allow a trial load when the whole size is unknown.
   private double roomiestReach() {
     double had = wholeReach;
     wholeReach = Double.POSITIVE_INFINITY;
@@ -632,9 +614,9 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     return shown.cells();
   }
 
-  /// Replaces what the readers see with what the tiles held are now. Called, with the lock held, by
-  /// every change to the tiles wanted, held, hidden or built for a compile, so that a reader never
-  /// sees less than the change that came before its read.
+  /// Publishes the drawable meshes and their design freshness together under the lock. A renderer
+  /// can see that a visible mesh belongs to an older compile without consulting mutable cache
+  /// state.
   private void publishShown() {
     var world = new ArrayList<TileMesh>();
     var design = new ArrayList<TileMesh>();
@@ -668,9 +650,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     return entry != null ? entry : loaded(id.withDetail(TilePlan.otherDetail(id.detail())));
   }
 
-  /// Whether the cache must keep `entry` for the view: it is a wanted tile's own mesh, or the mesh
-  /// drawn in its place while its own is not loaded. `arriving` is the tile being stored now, which
-  /// is not in `known` yet and needs no stand-in any more.
+  /// Protects wanted meshes and their visible stand-ins during cache eviction. Treat the arriving
+  /// mesh as available even before `known` records it, so its stand-in can be evicted.
   private boolean drawnForView(MeshCache.Entry entry, TilePlan.Id arriving) {
     var id = entry.id();
     if (wanted.containsKey(id)) return true;
@@ -832,7 +813,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
 
   private void cancelWork() {
     pending = List.of();
-    // A cancelled request settles at once on this thread, which must not find it still in flight.
+    // Cancelling a future can invoke its completion inline. Revoke batch ownership first so
+    // settlement ignores the cancellation callback.
     var out = List.copyOf(inFlight);
     inFlight.clear();
     for (var sent : out) sent.cancel();
@@ -842,6 +824,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   }
 
   private void retireUnwanted() {
+    // Revoke ownership before interrupting a read. A read can still finish after cancellation.
     for (var it = scheduled.entrySet().iterator(); it.hasNext(); ) {
       var entry = it.next();
       var id = entry.getKey();
@@ -907,8 +890,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     final TilePlan.Batch batch;
     final Optional<String> compile;
     volatile boolean reading;
-    // The engine's answer. Cancelling it cancels the request at the engine and frees its place on
-    // the connection, which six requests out at once would otherwise keep until it answered.
+    // Cancellation propagates to the connection. It frees the pending slot and signals the Engine
+    // if the request is still pending. Settlement still checks whether this batch owns the reply.
     private volatile CompletableFuture<Tiles> request;
     private volatile FutureTask<Void> replyTask;
     private volatile ScheduledFuture<?> deadline;
@@ -1046,9 +1029,9 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     settleBatch(sent, reply, target, null);
   }
 
-  /// The atlas of the archive with `fingerprint` for `sent`: the one shown, the one another reply
-  /// made, or a new one. Null once the streamer is closed. Throws what reading the archive threw
-  /// for a request out when it did.
+  /// Finds or builds the atlas for this fingerprint. Returns null if no atlas is published after
+  /// acquiring the lock, as on close. Shares the original failure with matching requests already in
+  /// flight, while interruption affects only this read.
   private AtlasBuilder atlasFor(Sent sent, String fingerprint, boolean archive) throws Throwable {
     atlasMaking.lockInterruptibly();
     try {
@@ -1068,7 +1051,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
                 fingerprint,
                 archive ? config.assets().map(a -> config.site().resolve(a)) : Optional.empty());
       } catch (Throwable unreadable) {
-        // A reply given up on is interrupted, which says nothing of the archive.
+        // Interruption belongs to this read. Share only archive failures with other requests.
         if (!(unreadable instanceof InterruptedException
             || unreadable instanceof java.io.InterruptedIOException
             || unreadable instanceof java.nio.channels.ClosedByInterruptException
@@ -1094,6 +1077,7 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
   }
 
   private void timeOut(Sent sent, String reason) {
+    // Publish the timeout before cancelling so the cancellation callback cannot win settlement.
     settleBatch(sent, null, null, new TimeoutException(reason));
     sent.cancel();
   }
@@ -1158,7 +1142,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
       sizes.clear();
       pending = TilePlan.batches(missing(false));
     }
-    // How each tile of the request is to be drawn. The reply does not say: its file serves both.
+    // Both mesh representations use the same detail-0 tile file. Recover the requested
+    // representation from the batch before looking up the mesh key.
     var asked = new HashMap<TilePlan.Id, TilePlan.Id>();
     for (var tile : sent.batch.missing())
       asked.put(tile.id().withDetail(TilePlan.WHOLE), tile.id());
@@ -1296,6 +1281,8 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
     private void settle(MeshBuilder.Built built, Throwable failure) {
       boolean replanned = false;
       synchronized (lock) {
+        // Only the current load can publish data or failure. Cancellation and timeout can revoke
+        // ownership while a read continues, or a newer request can take over this tile.
         if (!loads.remove(id, this)) return;
         scheduled.remove(id, sent);
         if (deadline != null) deadline.cancel(false);
@@ -1345,15 +1332,12 @@ public final class TileStreamer implements SceneSource, AutoCloseable {
       if (known.remove(gone.id(), gone.mesh().key())) builtFor.remove(gone.id());
   }
 
-  /// Makes room when the meshes the view draws are more than the cache may keep, with the lock
-  /// held, and returns whether the tiles wanted changed.
+  /// Enforces the cache budget under the lock. Reduce whole detail farthest first, keeping whole
+  /// meshes as stand-ins where possible. If exact-detail meshes still exceed the budget, omit the
+  /// farthest until the next view change. Cap stand-ins at a quarter of the budget in extra storage
+  /// so slow replacements cannot keep growing the cache.
   ///
-  /// The whole tiles farthest from the camera become skins first, as many as bring the view's own
-  /// meshes within the budget: [#wholeReach] is drawn in to just short of the nearest of them. Each
-  /// keeps its whole mesh on screen until its skin is in. If the view's skins alone are more than
-  /// the budget, the farthest tiles are left out, and they are asked for again when the view
-  /// changes. Last, what only stands in for another mesh may take a quarter of the budget more and
-  /// no more, the farthest going first, so a slow disk cannot fill the memory with them.
+  /// @return whether reducing whole detail changed the desired tiles
   private boolean relieve() {
     long budget = config.budgetBytes();
     if (cache.bytes() <= budget) return false;

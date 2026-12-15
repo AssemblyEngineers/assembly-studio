@@ -104,28 +104,18 @@ import java.util.Map;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.system.MemoryUtil;
 
-/// The GPU side of a scene: the shader, the atlas texture and one vertex buffer per tile.
+/// Owns a scene's OpenGL resources on the render thread, with the context current.
 ///
-/// It keeps the tiles it uploaded by key. [#sync] compares them with the source's meshes, frees the
-/// ones that are gone or replaced and uploads the new ones, so a changing scene costs only what
-/// changed. Every method runs on the render thread, with the context current.
+/// Draws the opaque world and design first, then their translucent geometry. A depth offset keeps
+/// the design visible where it coincides with a world block. Plan cells, highlights, finding
+/// markers and annotations follow without writing depth. Findings draw faintly behind terrain and
+/// at full opacity where visible. Annotations can bypass the depth test.
 ///
-/// Tiles are drawn in six passes: the opaque world, the design over it, the translucent quads of
-/// both (water), the plan's changed cells, the highlight and the finding markers. The design is
-/// pulled a little toward the camera so a cell that coincides with a world block is not fought
-/// over, and the last three are blended over what is there without writing depth. A finding marker
-/// is drawn twice, faintly where something in front hides it and fully where nothing does, so a
-/// marker inside a wall can still be found.
-///
-/// Translucent quads come last among the scene's own quads, since blending needs what lies behind
-/// them already drawn. They are drawn blended with the texture's own alpha, depth tested and not
-/// written, so water never hides what is behind it, nor the stone under it. They are drawn from far
-/// to near: the tiles by the distance of their centers, and within a tile the quads by the distance
-/// of their centers, which [Translucent] re-sorts when the camera has moved. Quads are sorted
-/// whole, not split, so two overlapping quads that cross each other, or a large quad that spans a
-/// small one, can still blend in the wrong order, and a tile with more than [#SORT_LIMIT]
-/// translucent quads keeps the order of its file. Across tiles the order is by center, so a quad at
-/// the near edge of a far tile can be drawn before a quad at the far edge of a near one.
+/// Water blends over the opaque scene while testing depth without writing it. Standalone
+/// translucent tiles draw farthest first within each layer, using tile centers for tile order and
+/// quad centers for quad order. This approximation can blend intersecting quads or quads at
+/// adjacent tile edges out of order. Large meshes above [#SORT_LIMIT] keep file order. Shared world
+/// skins draw before standalone water and are sorted in groups by [SkinArena].
 final class GlScene {
   /// Which pass draws a tile.
   private enum Pass {
@@ -143,15 +133,14 @@ final class GlScene {
 
   private record TileUpload(Pass pass, TileMesh mesh) {}
 
-  /// What the GPU holds for one tile.
+  /// A tile's GPU resources.
   ///
-  /// The mesh is held weakly, only to tell a replaced mesh from the one uploaded: its vertices are
-  /// direct memory, and a strong reference here kept every uploaded mesh alive after the source had
-  /// dropped it, which is the memory the cache's budget is meant to bound.
+  /// A weak reference lets sync compare mesh identity without retaining the source's direct vertex
+  /// buffer after eviction from the cache.
   ///
-  /// @param arena where the tile is when it is a skin in the shared buffers, or null
-  /// @param array the vertex array that draws the tile's opaque quads from the shared index buffer
-  /// @param translucent how the tile's translucent quads are drawn, or null when it has none
+  /// @param arena the slot for a shared world skin, or null for a standalone tile
+  /// @param array the vertex array for a standalone tile's opaque quads, or zero for a shared skin
+  /// @param translucent the standalone translucent draw state, or null if unused
   private record GpuTile(
       WeakReference<TileMesh> mesh,
       Bounds bounds,
@@ -194,45 +183,41 @@ final class GlScene {
     }
   }
 
-  /// The most translucent quads of a tile that are sorted each time the camera moves. A sea tile
-  /// has about four thousand, so this is a tile of a lake and more; a mesh past it costs more to
-  /// sort than the order is worth, and is drawn in the order of its file.
+  /// Maximum translucent quads to sort in a standalone tile. A sea surface takes about 4,000 quads.
+  /// Beyond this limit, keep file order to bound the cost of sorting dense meshes.
   static final int SORT_LIMIT = 1 << 16;
 
   /// The farthest a tile's middle may be from the eye, in blocks on the ground, for its water to be
   /// sorted again as the camera moves.
   private static final double SORT_RANGE = 4 * TilePlan.TILE_BLOCKS;
 
-  /// How far the camera must move, in blocks, before a tile's translucent quads are sorted again.
-  /// The order only changes where two quads are nearly as far from the camera as each other.
+  /// Minimum movement along any axis, in blocks, before sorting a tile again. Small movements
+  /// mostly affect quads at similar distances.
   private static final double SORT_STEP = 1.5;
 
-  /// The most vertex bytes of the world and design tiles that [#sync] sends to the GPU in one call.
-  /// The copy is the driver's and the GPU's to finish, and a frame that sent several MiB waited for
-  /// the rest in its readback, so a camera that suddenly needs a hundred tiles gets them over a few
-  /// seconds of frames and not in one that stalls. The first piece of a call is always sent.
+  /// Vertex upload threshold for world and design tiles in one [#sync]. Large uploads can stall
+  /// frame readback. Check the threshold between uploads so an individual piece or shared skin can
+  /// exceed it.
   static final long UPLOAD_BYTES_PER_SYNC = 1536L * 1024;
 
-  /// The time, in nanoseconds, after which [#sync] sends no more in a frame, as the bytes above say
-  /// too much about a slow driver: a tile of 6 MiB took 12 ms to send where 1 MiB took one.
+  /// A second upload threshold, in nanoseconds. Byte count alone can miss a slow driver. In one
+  /// measurement, a 6 MiB tile took 12 ms to upload and a 1 MiB tile took about 1 ms.
   static final long UPLOAD_NANOS_PER_SYNC = 2_000_000;
 
   /// The most of one tile sent in one piece. A larger tile is sent in pieces over several frames,
   /// into a buffer made whole when the first piece goes, and is drawn when the last is in.
   static final int UPLOAD_PIECE_BYTES = 256 * 1024;
 
-  /// The most tiles deleted in one frame, nearest to the front of the queue first. Deleting a
-  /// vertex buffer and its array took a quarter of a millisecond each on the machines measured, and
-  /// a camera that moves on drops a hundred at once.
+  /// Maximum retired tiles to free per sync. A camera move can retire many at once, and releasing
+  /// their GPU resources can stall the frame.
   static final int FREES_PER_SYNC = 6;
 
-  /// The most tiles whose translucent quads are sorted again in one frame. The rest keep the order
-  /// they have until a frame has room, which is a little wrong for a moment and never a stall.
+  /// Maximum tiles sorted per frame. Other tiles reuse their existing indices or wait for a first
+  /// sort if they have none.
   static final int SORTS_PER_FRAME = 6;
 
-  /// The time, in nanoseconds, after which no more water is sorted in a frame. A tile of a lake has
-  /// tens of thousands of quads, and sorting two of them took 7 ms; the first sort of the frame is
-  /// always done.
+  /// Time threshold for translucent sorts, in nanoseconds. The first eligible sort can start after
+  /// the threshold, so a frame with a backlog still makes progress.
   static final long SORT_NANOS_PER_FRAME = 1_500_000;
 
   /// The count of marks and swatches, which the shader has a color for each of: 1 to 5 are the
@@ -245,9 +230,11 @@ final class GlScene {
 
   private boolean annotationsThroughTerrain;
 
-  // Position is in sixty-fourths of a block, relative to the tile origin on x and z.
-  // Flags are read as an integer, since they are bit fields. Untextured quads take their color
-  // from the tint.
+  // The shader converts positions from 1/64-block units to blocks before adding uOrigin.
+  // Terrain shifts only x and z. Annotations also shift y because their anchors are tile-local
+  // along all three axes.
+  // Annotations reuse UVs for signed logical-pixel offsets. Multiplying the offsets by clip w
+  // before perspective division keeps the pin the same size at any camera distance.
   private static final String VERTEX_SHADER =
       """
       #version 410 core
@@ -485,10 +472,10 @@ final class GlScene {
     return shader;
   }
 
-  /// Brings the GPU's copy in line with the source: the atlas when its fingerprint changed, and the
-  /// tiles by key. Missing tiles stop drawing immediately and are queued for deletion. Uploads are
-  /// considered in pass and source order, with a shared budget for world and design tiles. A
-  /// replaced tile stays drawable until its replacement is in, so nothing blinks out.
+  /// Updates the atlas by fingerprint and considers tile uploads in pass and source order. World
+  /// and design tiles share an upload budget. A replaced mesh stays drawable under its key until
+  /// the replacement finishes. Removed tiles leave the draw map immediately, but shared skins can
+  /// still draw until the retirement queue releases their arena slots.
   ///
   /// @return whether more uploads or deletions need another sync
   boolean sync(
@@ -568,7 +555,8 @@ final class GlScene {
       var have = tiles.get(key);
       if (have != null && have.source() == request.mesh()) continue;
       boolean budgeted = request.pass().budgeted();
-      // Start at least one budgeted tile per sync. Marks bypass the budget when reached.
+      // Let the first world or design upload make progress. Overlays bypass the budget if
+      // iteration reaches them.
       if (budgeted
           && sent
           && (System.nanoTime() >= deadline || stats.uploadBytes >= UPLOAD_BYTES_PER_SYNC)) {
@@ -747,9 +735,9 @@ final class GlScene {
     return texture;
   }
 
-  /// Sends the atlas. An atlas that is the one the texture holds with more textures in it sends
-  /// only the rows from the last settled one, which a tile that names a few new textures changes.
-  /// Any other atlas replaces the texture's storage.
+  /// Updates only the rows after the previous settled boundary when the atlas lineage and size
+  /// match. Settled rows cannot change within a lineage. A different lineage or size requires new
+  /// texture storage.
   private void uploadAtlas(TextureAtlas atlas) {
     glBindTexture(GL_TEXTURE_2D, atlasTexture);
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -937,13 +925,15 @@ final class GlScene {
     static final SeeThrough OFF = new SeeThrough(0, 0, 0, 0);
   }
 
-  /// Draws every tile into the bound framebuffer.
+  /// Draws the visible scene into the bound framebuffer.
   ///
   /// @param matrix the camera's column-major view and projection
   /// @param cutLevel everything above this height is left out, in blocks
-  /// @param markRgb the color of each mark from 0 to [#MARKS], as red, green and blue from 0 to 1
+  /// @param markRgb [#MARKS] RGB triplets, with each channel from 0 to 1
   /// @param see where the world is drawn translucent
   /// @param eye the camera's position in blocks, which orders the translucent quads
+  /// @param pixelX horizontal normalized device coordinate units per logical pixel
+  /// @param pixelY vertical normalized device coordinate units per logical pixel
   void draw(
       float[] matrix,
       double[] eye,
@@ -1014,13 +1004,9 @@ final class GlScene {
     glDisable(GL_POLYGON_OFFSET_FILL);
   }
 
-  // The world is drawn whole, or in two draws when the see-through sphere is on. What lies outside
-  // the sphere is drawn opaque and writes depth. What lies inside is drawn over it, blended and
-  // without writing depth, so the design's cells and anything else drawn after it show through the
-  // terrain, and the opaque terrain beyond the sphere still hides what is behind it. Translucent
-  // terrain faces are not sorted, so where several overlap the order of blending is the order of
-  // the
-  // tiles, which is fine at a uniform low opacity.
+  // Draw opaque terrain outside the sphere first so it can still occlude terrain inside. Blend
+  // the inside faces in opaque-pass order with depth writes off, so later design cells can show
+  // through them. The separate water pass handles the scene's translucent geometry.
   private void drawWorld(float cutLevel, SeeThrough see) {
     if (see.radius() <= 0) {
       glUniform1i(seePass, 0);
@@ -1127,8 +1113,9 @@ final class GlScene {
     return dx * dx + dz * dz;
   }
 
-  /// Fills the tile's translucent index buffer with its quads from far to near, when the camera has
-  /// moved since it was last filled. A tile past [#SORT_LIMIT] is filled once, in file order.
+  /// Fills a standalone tile's translucent indices from far to near. After the initial sort, update
+  /// only nearby tiles when the camera moves far enough. A tile above [#SORT_LIMIT] gets indices in
+  /// file order once.
   ///
   /// @return whether the tile has indices to draw: false for a tile never sorted, which waits for a
   ///   frame that has room
@@ -1150,8 +1137,8 @@ final class GlScene {
     long sortBegun = System.nanoTime();
     int[] order = new int[t.count];
     if (t.count <= SORT_LIMIT) {
-      // Distances are positive floats, whose bits order as the numbers do, so each quad sorts as
-      // one long of its distance above its number.
+      // Nonnegative floats sort by their bit patterns. Pack squared distance in the high bits
+      // and the quad index in the low bits so one sort also resolves equal distances.
       long[] keys = new long[t.count];
       for (int quad = 0; quad < t.count; quad++) {
         double dx = bounds.ox() + t.centers[3 * quad] - eye[0];

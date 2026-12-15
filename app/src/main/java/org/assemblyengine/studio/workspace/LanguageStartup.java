@@ -31,15 +31,12 @@ import org.assemblyengine.studio.settings.StudioPreferences.SiteContext;
 
 /// Owns the workspace's site trust decision and starts its language service.
 ///
-/// A trusted site runs `ae serve` with the workspace's engine (see [WorkspaceEngine]) through the
-/// workspace's session and, once the service is ready, chooses the stored snapshot and registry
-/// dump it compiles against. A site the user has not trusted opens for editing only, as it always
-/// has. When the user chooses another engine the service starts again with it. The connection
-/// dialog stays the way to choose a different context, and this class remembers what that dialog
-/// chooses.
+/// Site trust permits Studio to start `ae serve` with the [WorkspaceEngine] selection. An untrusted
+/// site opens for editing only. Once the service is ready, Studio selects the saved world snapshot
+/// and block list for design checks.
 ///
-/// Everything here runs on the `foreground` executor, which is the event thread in the app. The
-/// file system runs on `background`.
+/// Startup decisions and selection updates run on the foreground executor, which is the event
+/// dispatch thread in Studio. Reads of saved inputs run on the background executor.
 final class LanguageStartup {
   private static final SiteContext NO_SELECTION = new SiteContext(null, null);
 
@@ -51,7 +48,7 @@ final class LanguageStartup {
     SEARCHING,
     /// No engine was found and none has been chosen.
     NO_ENGINE,
-    /// The language service runs, or a connection the user made did.
+    /// Studio has requested a connection or found a matching connection already open.
     RUNNING
   }
 
@@ -62,8 +59,8 @@ final class LanguageStartup {
     GRANTED
   }
 
-  /// Asks whether the Engine may run for a site. The answer is given on the foreground executor, or
-  /// never when nothing could ask.
+  /// Asks for permission to run the Engine for a site. A prompt can leave the decision pending when
+  /// no dialog can be shown. Any answer arrives on the foreground executor.
   interface Prompt {
     void ask(Path site, Consumer<Boolean> answer);
   }
@@ -106,27 +103,25 @@ final class LanguageStartup {
   private volatile boolean nothingStored;
   private String snapshotSummary = "Date unavailable";
   private long snapshotRequest;
-  // Whether the service has ever had a context in this window. Once it has, the session hands it to
-  // the next connection itself, so choosing defaults again would race with that.
+  // After the first accepted context, the session restores it on reconnect. Choosing defaults
+  // again would race with restoration.
   private boolean observedContext;
   private long defaultsFor = -1;
   private volatile BackgroundRead<SiteContext> defaultsRead;
   private BackgroundRead<String> snapshotRead;
-  // The last context seen, so one that is only handed over again, as after a restart, is not news.
+  // Remember the last accepted context so reconnecting with the same inputs skips the date read.
   private LanguageContext seen;
-  // What a fetch stored and the service has not been told about yet. It waits here for a running
-  // service, or for a choice of defaults already under way to finish.
+  // Fetched inputs wait here until the service is ready and any default or user choice settles.
   private FetchedInputs fetched = FetchedInputs.NONE;
-  // Choices the user made that the engine has not answered yet. A fetch waits for them rather than
-  // overrule one. Counted where the user's choices are sent, on the foreground, so nothing has to
-  // be told apart from the requests this class sends itself.
+  // Count only explicit user choices. A fetch waits for them so it can honor any newly remembered
+  // selection.
   private int userRequests;
   // Track each input independently: two fetches can be in flight together and store different
   // files. Only the newest request for an input can carry that input across a restart.
   private SentInput sendingSnapshot;
   private SentInput sendingRegistry;
   private WorkspaceEngine.Problem fetchedProblem;
-  // The connection that refused the fetched files. Another engine has not refused them.
+  // Keep a fetch failure attached to the connection that reported it.
   private long fetchedProblemFor = -1;
 
   private record SentInput(
@@ -160,8 +155,8 @@ final class LanguageStartup {
     unsubscribeEngine = engines.onChange(this::engineChanged);
   }
 
-  /// The startup a workspace window uses: the window's engine, the real dialog and the event
-  /// thread. Without a display nothing can ask, so the site stays untrusted until it is answered.
+  /// Wires startup to the workspace engine and the event dispatch thread. In headless mode the
+  /// trust prompt leaves the site untrusted.
   static LanguageStartup forWorkspace(
       Path site,
       LanguageServerSession session,
@@ -182,8 +177,7 @@ final class LanguageStartup {
         report);
   }
 
-  /// Runs once the window is up: starts a trusted site, and asks about one nobody has been asked
-  /// about.
+  /// Waits for saved preferences before deciding whether to start the service or prompt for trust.
   void begin() {
     var loaded = preferences.loaded();
     if (loaded.isDone()) beginWithPreferences();
@@ -211,8 +205,8 @@ final class LanguageStartup {
     ask();
   }
 
-  /// Forgets the answer, so the site is asked about again when it next opens. A service this class
-  /// started stops, since it ran on that answer.
+  /// Clears the saved trust decision so the next window can ask again. Disconnects the session if
+  /// its command matches the one startup launched under that grant.
   void forgetTrust() {
     if (closed) return;
     trustDecision = TrustDecision.WITHHELD;
@@ -380,7 +374,7 @@ final class LanguageStartup {
     phase = Phase.SEARCHING;
     changed();
     engines.locate();
-    // A search that ended before this one could start, or found nothing, says so here.
+    // Discovery can finish synchronously. Read its result even if no search remains active.
     if (!engines.searching()) engineChanged();
   }
 
@@ -473,14 +467,14 @@ final class LanguageStartup {
     }
   }
 
-  /// Sends a choice the user made, in the engine dialog or from the toolbar, and remembers it for
-  /// the site once the engine accepts it. An input the user chose is remembered even when the
-  /// engine already used that file, which is how a file that follows the newest fetch is kept
-  /// before the next fetch. An input left as it is keeps what was remembered for it, so a file
-  /// Studio chose is never taken for the user's.
+  /// Sends an explicit input choice and updates the site's in-memory preferences on acceptance.
+  /// Selecting the file already in use makes it a remembered choice for later fetches. A
+  /// [LanguageContext.Change#KEEP] preserves the existing preference for that input.
   ///
-  /// The future completes after the choice is remembered, so a caller that then asks [#chosen] is
-  /// told of it.
+  /// Foreground settlement updates preferences before completing the future so callers can query
+  /// [#chosen]. The future reports the engine's result. Persistence failures are reported
+  /// separately. If the workspace has closed or the foreground executor rejects settlement, the
+  /// caller still receives the engine's result.
   CompletableFuture<LanguageContext> choose(
       LanguageContext.Change snapshot, LanguageContext.Change registry) {
     if (closed) return session.setContext(snapshot, registry);
@@ -508,7 +502,7 @@ final class LanguageStartup {
                   pinned(snapshot, accepted.snapshot(), memory == null ? null : memory.snapshot()),
                   pinned(registry, accepted.registry(), memory == null ? null : memory.registry()));
             }
-            // A fetch that ended meanwhile waited for this answer, refused or not.
+            // Reconsider a waiting fetch after saving any accepted choice, even after a refusal.
             if (!fetched.empty()) selectFetched();
           }
           settle.run();
@@ -520,8 +514,8 @@ final class LanguageStartup {
     return result;
   }
 
-  /// What to remember for one input after a choice of the user's: what the engine accepted for an
-  /// input the user chose or cleared, and what was remembered already for one left as it was.
+  /// Preserves the remembered selector for KEEP. An explicit choice records the accepted selector,
+  /// or clears the preference if the engine accepted no input.
   private static String pinned(
       LanguageContext.Change change, LanguageContext.Input accepted, String remembered) {
     if (change == LanguageContext.Change.KEEP) return remembered;
@@ -569,8 +563,8 @@ final class LanguageStartup {
     return remembered != null && remembered.equals(current);
   }
 
-  /// Forgets the user's choice for the inputs named, so they follow the newest fetch as on a site
-  /// nobody has picked for, and uses the newest stored files for them now.
+  /// Clears the preference for each requested input before looking for its newest stored file.
+  /// Clearing first lets future fetches follow the new preference even if the read fails.
   void followNewest(boolean snapshot, boolean registry) {
     if (closed || !snapshot && !registry) return;
     var memory = preferences.siteContext(site).orElse(null);
@@ -580,7 +574,6 @@ final class LanguageStartup {
         new BackgroundRead<>(background, Duration.ofSeconds(10), () -> StoredInputs.list(site));
     read.result()
         .whenComplete((stored, failure) -> {
-          // Without the list the choice is still forgotten, and the next opening follows.
           if (failure != null) return;
           try {
             foreground.execute(() ->
@@ -629,36 +622,30 @@ final class LanguageStartup {
       applyDefaults(defaultsFor, failedDefaults.snapshot(), failedDefaults.registry());
   }
 
-  /// Puts what a fetch stored to use, by the rule a site opens with: an input the user chose for
-  /// this site keeps that choice, and any other follows the newest fetch. The fetch names its
-  /// files, so nothing is looked for again. A service that is not running takes them when it is.
+  /// Queues the digests reported by a fetch. Each supplied digest supersedes any queued digest for
+  /// that input. An active selection that matches the user's remembered choice takes precedence
+  /// when the service is ready to accept the fetch. A site choosing its initial inputs checks which
+  /// files are still stored.
   ///
-  /// @param snapshot the digest of the snapshot or manifest stored, or null when none was
-  /// @param registry the digest of the registry dump stored, or null when none was
+  /// @param snapshot the digest of the stored snapshot or manifest, or null if neither was stored
+  /// @param registry the digest of the stored block list, or null if none was stored
   void fetched(String snapshot, String registry) {
     if (closed || snapshot == null && registry == null) return;
     fetched = new FetchedInputs(snapshot, registry).over(fetched);
     selectFetched();
-    // Left waiting for an engine, the fetch already changes what the site will use, which the
-    // window says of its plans: there is no change of the session's to tell it.
+    // A queued fetch can change plan freshness before the session has an update to publish.
     if (!fetched.empty()) changed();
   }
 
-  /// What the site uses once the fetch that waits for an engine is put to use, by the rule
-  /// [#fetched(String, String)] follows: an input the user chose for this site keeps that choice,
-  /// and any other follows the fetch. With no fetch waiting it is `chosen` as given.
+  /// Projects the inputs for plan freshness while a fetch is queued or its reply is pending. A plan
+  /// from the previous snapshot can become stale before the engine accepts the new one.
   ///
-  /// While the engine is stopped a fetch is only kept here. Without this the window would call a
-  /// plan made from the earlier snapshot current and offer Apply, then call it out of date as soon
-  /// as the engine started.
-  ///
-  /// @param chosen the world snapshot and block list chosen for the site, each null when none is
-  /// @return the same with the fetched files in place. An input is null when it is not known: none
-  ///   is chosen and the user remembered one, which the next engine uses only if it is still
-  ///   stored.
+  /// @param chosen the selected world snapshot and block list, each null if none is selected
+  /// @return the projected selection, or `chosen` if there is no pending fetch or startup is
+  ///   closed. A fetched input remains unknown if it has a remembered choice and no current
+  ///   selection, since the engine may still restore it.
   SiteContext afterPendingFetch(SiteContext chosen) {
-    // One the engine is being asked for counts until it answers. A later fetch that waits is the
-    // newer word for the inputs it stored.
+    // A queued digest takes precedence over a request awaiting settlement for the same input.
     var inFlight =
         new FetchedInputs(
             sendingSnapshot == null ? null : sendingSnapshot.selector(),
@@ -685,8 +672,8 @@ final class LanguageStartup {
     }
   }
 
-  /// Puts to use what a finished **Fetch world** stored, which may be only the snapshot when the
-  /// block list was not fetched.
+  /// Queues only the digests a finished **Fetch world** reports as stored. A partial result can
+  /// supply just one input.
   void fetched(RenderBatch.Result result) {
     String snapshot = null;
     String registry = null;
@@ -713,14 +700,13 @@ final class LanguageStartup {
         || userRequests > 0) return;
     var context = session.context();
     if (context.isEmpty() && !observedContext) {
-      // Nothing is chosen yet, so choose again as opening the site does, with the fetch in view.
+      // Include the fetch in initial selection so a remembered file can still take precedence.
       cancelDefaults();
       defaultsFor = connection;
       chooseDefaults(connection);
       return;
     }
-    // A restarted engine is choosing again what the last one had. Its answer arrives with a change
-    // of the session's, and this runs again then.
+    // Wait for the session to publish the outcome of restoring inputs before selecting the fetch.
     if (context.isEmpty() && session.selectingSavedInputs()) return;
     fetched = FetchedInputs.NONE;
     var memory = preferences.siteContext(site).orElse(NO_SELECTION);
@@ -795,8 +781,8 @@ final class LanguageStartup {
     changed();
   }
 
-  /// Chooses, for each input, the file remembered for this site if it is still stored, then the
-  /// file a fetch in this window stored, else the newest one stored.
+  /// Selects initial inputs in priority order. For each input, prefer a remembered file still on
+  /// disk, then a fetched file still on disk, then the newest stored file.
   private void chooseDefaults(long connection) {
     var wanted = fetched;
     var attempt =
@@ -825,12 +811,14 @@ final class LanguageStartup {
         .whenComplete((selected, failure) -> {
           try {
             foreground.execute(() -> {
+              // Cancellation can race with completion. Only the current read owns this result.
               if (attempt != defaultsRead) return;
               defaultsRead = null;
               if (closed || connection != session.connectionGeneration() || observedContext) return;
               if (failure != null) {
                 reportDefaultsFailure(failure);
               } else {
+                // A newer fetch still needs selecting after the defaults are applied.
                 if (fetched == wanted) fetched = FetchedInputs.NONE;
                 applyDefaults(connection, selected.snapshot(), selected.registry());
               }
@@ -917,7 +905,7 @@ final class LanguageStartup {
                     case null, default -> "Retry";
                   });
         }
-        // A fetch that finished while these were sent waited for them.
+        // Resume any fetch that arrived while the engine was choosing defaults.
         if (!fetched.empty()) selectFetched();
         changed();
       });
@@ -972,9 +960,8 @@ final class LanguageStartup {
     return ArtifactDate.fileTime(saved);
   }
 
-  /// Whether Studio is still finding out which world snapshot the engine uses: the site's saved
-  /// files are being read, or the one chosen is on its way to the engine. A site the wizard had
-  /// just fetched said "No world snapshot yet" meanwhile, as if it had none.
+  /// Whether the UI should show snapshot selection in progress. Reading saved inputs or waiting for
+  /// the engine can leave the current snapshot unknown even when a file is already stored.
   boolean choosingSnapshot() {
     if (closed || phase != Phase.RUNNING || session.context().isPresent()) return false;
     if (contextProblem != null || fetchedProblem != null) return false;
