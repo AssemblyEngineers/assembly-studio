@@ -39,7 +39,6 @@ final class DocumentActions implements AutoCloseable {
     this.problems = problems;
     this.status = status;
     this.run = run;
-    conflictDecision = dialogs::askConflictDecision;
   }
 
   @Override
@@ -54,9 +53,13 @@ final class DocumentActions implements AutoCloseable {
   /// The banner's answer that drops the edits for the file's new text, without asking again: the
   /// banner already said what changed.
   void reloadFromDisk() {
-    if (disposed || editor.isBusy() || !editor.currentChangedOnDisk()) return;
+    if (disposed || editor.isBusy()) return;
+    var tab = editor.current();
+    var conflict = tab == null ? null : tab.buffer.conflict();
+    if (conflict == null) return;
     status.clearProblem("file.reload");
-    reloadSelected(editor.currentFile(), editor.selectionGeneration(), true);
+    editor.discardAndReloadCurrent(
+        disk -> conflict.text().equals(disk.text()), this::completeReload);
   }
 
   void keepMyVersion() {
@@ -107,10 +110,15 @@ final class DocumentActions implements AutoCloseable {
     reloadSaveContinuation = afterSave;
   }
 
-  /// Asks what to do with a local file that changed on disk under unsaved edits, as Save does for a
-  /// design file: 0 overwrites, 1 reloads from disk and 2 keeps editing.
+  /// Asks what to do with a local file that changed on disk under unsaved edits.
   int decideConflict(Path path) {
-    return conflictDecision.applyAsInt(path);
+    return decideConflict(path, false);
+  }
+
+  private int decideConflict(Path path, boolean canCompareText) {
+    return conflictDecision == null
+        ? dialogs.askConflictDecision(path, canCompareText)
+        : conflictDecision.applyAsInt(path);
   }
 
   void conflictTestHook(ToIntFunction<Path> decision) {
@@ -134,20 +142,20 @@ final class DocumentActions implements AutoCloseable {
           () -> retryFileAction("file.reload", target));
       return;
     }
-    Consumer<EditorPanel.SaveOutcome> completed =
-        outcome -> {
-          if (disposed) return;
-          if (outcome.error() != null) {
-            reloadFailureReporter.accept(outcome);
-          } else if (outcome.result() == StudioDocument.SaveResult.CONFLICT) {
-            showReloadConflict(target);
-          } else {
-            status.clearProblem("file.reload");
-            status.message("Reloaded " + outcome.path() + ".");
-          }
-        };
-    if (discard) editor.discardAndReloadCurrent(completed);
-    else editor.reloadCurrent(completed);
+    if (discard) editor.discardAndReloadCurrent(this::completeReload);
+    else editor.reloadCurrent(this::completeReload);
+  }
+
+  private void completeReload(EditorPanel.SaveOutcome outcome) {
+    if (disposed) return;
+    if (outcome.error() != null) {
+      reloadFailureReporter.accept(outcome);
+    } else if (outcome.result() == StudioDocument.SaveResult.CONFLICT) {
+      showReloadConflict(outcome.path());
+    } else {
+      status.clearProblem("file.reload");
+      status.message("Reloaded " + outcome.path() + ".");
+    }
   }
 
   private void retryFileAction(String id, Path target) {
@@ -283,14 +291,17 @@ final class DocumentActions implements AutoCloseable {
       request.cancel();
       return;
     }
-    long generation = editor.selectionGeneration();
     if (!conflictRevisionCurrent(outcome, request)) {
       newerEditsBeforeSave(file, request.approval() != null);
       request.cancel();
       return;
     }
-    var choice = DocumentDialogs.Conflict.from(decideConflict(file));
-    if (!reloadTargetCurrent(file, generation) || !conflictRevisionCurrent(outcome, request)) {
+    var draft = editor.current().buffer.guardReload(editor.selectionGeneration());
+    var choice = DocumentDialogs.Conflict.from(decideConflict(file, true));
+    if (disposed
+        || editor.fileOperationBlocked()
+        || !editor.isCurrentDraft(draft)
+        || !conflictRevisionCurrent(outcome, request)) {
       request.cancel();
       return;
     }
@@ -300,8 +311,13 @@ final class DocumentActions implements AutoCloseable {
       case OVERWRITE ->
           editor.overwriteCurrent(outcome.conflict(), retry -> finishOverwrite(retry, remaining));
       case RELOAD ->
-          editor.discardAndReloadCurrent(retry -> finishConflictReload(retry, remaining));
+          editor.discardAndReloadCurrent(
+              outcome.conflict()::matches, retry -> finishConflictReload(retry, remaining));
       case CANCEL -> request.cancel();
+      case COMPARE -> {
+        editor.compareSaveConflict(outcome.conflict(), draft);
+        request.cancel();
+      }
     }
   }
 

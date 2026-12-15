@@ -51,6 +51,7 @@ final class TabBanners extends StudioPanel {
             "Your edits are still open.",
             null,
             null,
+            answer(EditorPanel.COMPARE_WITH_DISK, dispatch),
             answer(EditorPanel.RELOAD_FROM_DISK, dispatch),
             answer(EditorPanel.KEEP_MY_VERSION, dispatch));
     banner.setName("editorDiskChanged");

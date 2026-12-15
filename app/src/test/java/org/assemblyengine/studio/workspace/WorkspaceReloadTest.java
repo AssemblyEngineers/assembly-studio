@@ -1,5 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.ExtensionUiFixture.named;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -10,7 +14,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.event.KeyEvent;
 import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -20,12 +26,18 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JTabbedPane;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.diff.DiffView;
+import org.assemblyengine.studio.diff.TextDiff;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
@@ -924,6 +936,225 @@ class WorkspaceReloadTest {
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  @Test
+  void comparingTheBannerReturnsToTheDraftAndASecondDiskChangeRetiresTheOldAnswers()
+      throws Exception {
+    var file = Files.writeString(directory.resolve("site.ae"), "original\n");
+    var other = Path.of("other.ae");
+    Files.writeString(directory.resolve(other), "other file\n");
+    var view = workspace();
+    var editor = view.editorPanel();
+    String draft = "my unsaved draft\n";
+    String first = "first external edit\r\n";
+    String second = "second external edit\n";
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        editor.open(other);
+      });
+      awaitState(() -> other.equals(editor.currentFile()), "another source tab");
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(editor.selectPath(Path.of("site.ae")));
+        setSelectedDraft(editor, draft);
+      });
+      Files.writeString(file, first);
+      SwingUtilities.invokeAndWait(editor::followDisk);
+      awaitState(editor::currentChangedOnDisk, "the first disk conflict");
+
+      var banner = onEdt(() -> (Container) named(editor, "editorDiskChanged"));
+      var compare = onEdt(() -> actionButton(banner, EditorPanel.COMPARE_WITH_DISK));
+      var reload = onEdt(() -> actionButton(banner, EditorPanel.RELOAD_FROM_DISK));
+      var keep = onEdt(() -> actionButton(banner, EditorPanel.KEEP_MY_VERSION));
+      SwingUtilities.invokeAndWait(() -> {
+        compare.doClick(0);
+        assertComparison(editor, first, draft);
+        assertSelectedDraft(editor, draft);
+      });
+      assertArrayEquals(first.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(file));
+      SwingUtilities.invokeAndWait(() -> {
+        pressComparisonEscape(editor);
+        assertSelectedDraft(editor, draft);
+        compare.doClick(0);
+      });
+      assertArrayEquals(first.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(file));
+
+      Files.writeString(file, second);
+      SwingUtilities.invokeAndWait(editor::followDisk);
+      awaitState(
+          () -> !editor.comparing() && second.equals(editor.current().buffer.diskChange()),
+          "the second disk conflict replacing the comparison");
+      SwingUtilities.invokeAndWait(() -> {
+        compare.doClick(0);
+        reload.doClick(0);
+        keep.doClick(0);
+        assertFalse(editor.comparing());
+        assertFalse(editor.isBusy());
+        assertEquals(second, editor.current().buffer.diskChange());
+        assertSelectedDraft(editor, draft);
+        view.run(EditorPanel.COMPARE_WITH_DISK);
+        assertComparison(editor, second, draft);
+        view.run("file.next-tab");
+        assertEquals(other, editor.currentFile());
+        assertFalse(editor.comparing());
+        assertEquals("other file\n", area(editor).getText());
+        assertTrue(editor.selectPath(Path.of("site.ae")));
+        assertSelectedDraft(editor, draft);
+      });
+      assertArrayEquals(second.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(file));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @ParameterizedTest
+  @EnumSource(
+      value = DocumentDialogs.Conflict.class,
+      names = {"COMPARE", "RELOAD", "OVERWRITE"})
+  void saveConflictComparisonFollowsTheCapturedRevision(DocumentDialogs.Conflict nextChoice)
+      throws Exception {
+    var file = Files.writeString(directory.resolve("site.ae"), "original\n");
+    var view = workspace();
+    var editor = view.editorPanel();
+    String draft = "my unsaved draft\n";
+    String first = "first external edit\n";
+    String second = "second external edit\n";
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        setSelectedDraft(editor, draft);
+      });
+      Files.writeString(file, first);
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(editor.currentChangedOnDisk());
+        view.conflictTestHook(WorkspaceReloadTest::chooseCompare);
+        view.run("file.save");
+      });
+      awaitState(editor::comparing, "the comparison opened from Save");
+      SwingUtilities.invokeAndWait(() -> {
+        assertComparison(editor, first, draft);
+        assertSelectedDraft(editor, draft);
+      });
+      assertArrayEquals(first.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(file));
+
+      if (nextChoice == DocumentDialogs.Conflict.OVERWRITE) {
+        SwingUtilities.invokeAndWait(() -> {
+          view.conflictTestHook(path -> 0);
+          view.run("file.save");
+        });
+        awaitState(() -> !editor.currentDirty(), "the approved overwrite");
+        SwingUtilities.invokeAndWait(() -> assertFalse(editor.comparing()));
+        assertArrayEquals(draft.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(file));
+        return;
+      }
+
+      SwingUtilities.invokeAndWait(() -> {
+        pressComparisonEscape(editor);
+        assertSelectedDraft(editor, draft);
+        view.conflictTestHook(path -> {
+          assertDoesNotThrow(() -> Files.writeString(file, second));
+          return nextChoice == DocumentDialogs.Conflict.COMPARE ? chooseCompare(path) : 1;
+        });
+        view.run("file.save");
+      });
+      awaitState(
+          () -> second.equals(editor.current().buffer.diskChange()),
+          "the new conflict after the prompt's revision expired");
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(editor.comparing());
+        assertFalse(editor.isBusy());
+        assertSelectedDraft(editor, draft);
+      });
+      assertArrayEquals(second.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(file));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  @Test
+  void saveConflictExplainsWhenTheDiskCopyCannotBeComparedAsText() throws Exception {
+    var file = Files.writeString(directory.resolve("site.ae"), "original\n");
+    var view = workspace();
+    var editor = view.editorPanel();
+    byte[] invalidUtf8 = {(byte) 0xff};
+    String draft = "my unsaved draft\n";
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        setSelectedDraft(editor, draft);
+        view.conflictTestHook(WorkspaceReloadTest::chooseCompare);
+      });
+      Files.write(file, invalidUtf8);
+      SwingUtilities.invokeAndWait(() -> view.run("file.save"));
+      awaitState(
+          () -> "Studio couldn’t read the file on disk as text.".equals(view.statusBar().message()),
+          "an explanation in the status bar");
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(editor.comparing());
+        assertSelectedDraft(editor, draft);
+      });
+      assertArrayEquals(invalidUtf8, Files.readAllBytes(file));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static int chooseCompare(Path path) {
+    var decision = new AtomicInteger(-1);
+    var dialog = WorkspaceView.saveConflictChoice(path, decision::set);
+    var compare = actionButton(dialog, EditorPanel.COMPARE_WITH_DISK);
+    assertNotNull(compare);
+    compare.doClick(0);
+    assertTrue(dialog.dismissed());
+    return decision.get();
+  }
+
+  private static JButton actionButton(Container root, String id) {
+    for (var child : root.getComponents()) {
+      if (child instanceof JButton button && id.equals(button.getClientProperty("studio.actionId")))
+        return button;
+      if (child instanceof Container container) {
+        var button = actionButton(container, id);
+        if (button != null) return button;
+      }
+    }
+    return null;
+  }
+
+  private static void setSelectedDraft(EditorPanel editor, String text) {
+    var source = area(editor);
+    source.setText(text);
+    source.setCaretPosition(7);
+    source.moveCaretPosition(3);
+  }
+
+  private static void assertSelectedDraft(EditorPanel editor, String text) {
+    var source = area(editor);
+    assertEquals(text, source.getText());
+    assertEquals(3, source.getCaret().getDot());
+    assertEquals(7, source.getCaret().getMark());
+    assertTrue(editor.currentDirty());
+  }
+
+  private static void assertComparison(EditorPanel editor, String disk, String draft) {
+    assertTrue(editor.comparing());
+    var diff = find(editor, DiffView.class);
+    assertNotNull(diff);
+    assertEquals(TextDiff.of(disk, draft).rows(), diff.diff().rows());
+    assertFalse(find(diff, RSyntaxTextArea.class).isEditable());
+  }
+
+  private static void pressComparisonEscape(EditorPanel editor) {
+    var diff = find(editor, DiffView.class);
+    var text = find(diff, RSyntaxTextArea.class);
+    var card = (JComponent) diff.getParent();
+    var key = KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0);
+    var action = card.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).get(key);
+    var pressed =
+        new KeyEvent(text, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED);
+    assertTrue(SwingUtilities.notifyAction(card.getActionMap().get(action), key, pressed, card, 0));
+    assertFalse(editor.comparing());
   }
 
   private enum WatcherBatch {

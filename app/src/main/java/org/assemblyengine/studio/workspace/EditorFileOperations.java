@@ -205,6 +205,14 @@ final class EditorFileOperations {
   }
 
   void reload(Tab tab, boolean discard, Consumer<SaveOutcome> done) {
+    reload(tab, discard, disk -> true, done);
+  }
+
+  void reload(
+      Tab tab,
+      boolean discard,
+      Predicate<StudioDocument.ReloadSnapshot> approved,
+      Consumer<SaveOutcome> done) {
     if (tab == null || editor.fileOperationBlocked()) return;
     if (!discard && tab.buffer.dirty()) {
       done.accept(new SaveOutcome(tab.editor.file(), SaveResult.CONFLICT, null));
@@ -215,16 +223,27 @@ final class EditorFileOperations {
     tab.editor.area().setEditable(false);
     editor.notifyStateChanged();
     queue.read(
-        () -> readReload(guard.document()),
+        () -> readReload(guard.document(), approved),
         reloadDelivery,
         read -> finishReload(tab, discard, guard, read, done));
   }
 
-  private record ReloadRead(StudioDocument.ReloadSnapshot staged, IOException error) {}
+  /// An empty result with no read error means the staged bytes failed the approval check.
+  record ReloadRead(StudioDocument.ReloadSnapshot staged, IOException error) {
+    boolean changedOnDisk() {
+      return staged == null && error == null;
+    }
+  }
 
-  private static ReloadRead readReload(StudioDocument document) {
+  void readConflict(StudioDocument document, SaveConflict conflict, Consumer<ReloadRead> done) {
+    queue.read(() -> readReload(document, conflict::matches), done);
+  }
+
+  private static ReloadRead readReload(
+      StudioDocument document, Predicate<StudioDocument.ReloadSnapshot> approved) {
     try {
-      return new ReloadRead(document.readReload(), null);
+      var staged = document.readReload();
+      return new ReloadRead(approved.test(staged) ? staged : null, null);
     } catch (IOException error) {
       return new ReloadRead(null, error);
     }
@@ -241,7 +260,7 @@ final class EditorFileOperations {
     var selected = editor.current();
     boolean stale =
         !guard.appliesTo(selected == null ? null : selected.buffer, editor.selectionGeneration());
-    if (read.error() == null && !stale) {
+    if (read.staged() != null && !stale) {
       publishReload(tab, discard, read.staged());
     } else if (stale && tab.buffer.document() == guard.document()) {
       // The staged read never changed the baseline. The live buffer still owns the text.
@@ -250,8 +269,12 @@ final class EditorFileOperations {
     tab.editor.area().setEditable(true);
     editor.refreshTab(tab);
     editor.notifyStateChanged();
-    var result = read.error() != null ? null : stale ? SaveResult.CONFLICT : SaveResult.SAVED;
+    var result =
+        read.error() != null
+            ? null
+            : stale || read.changedOnDisk() ? SaveResult.CONFLICT : SaveResult.SAVED;
     completeFileOperation(new SaveOutcome(tab.editor.file(), result, read.error()), done);
+    if (read.changedOnDisk()) editor.followDisk();
   }
 
   private void completeFileOperation(SaveOutcome outcome, Consumer<SaveOutcome> done) {

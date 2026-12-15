@@ -16,6 +16,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 /// that says what it means, and an optional detail, body and actions.
 public final class Banner extends StudioPanel {
   private final JPanel lines;
+  private final WrapRow actions;
   private boolean measuring;
 
   /// How serious the banner's news is, which picks its ground, text color and icon.
@@ -72,7 +73,8 @@ public final class Banner extends StudioPanel {
         BorderFactory.createCompoundBorder(Ui.line(0, 0, 1, 0), Ui.pad(gap, edge, gap, edge)));
 
     add(severityIcon(kind), BorderLayout.WEST);
-    lines = lines(kind, lead, text, detail, body, actions);
+    this.actions = actions.length == 0 ? null : new WrapRow(gap, actions);
+    lines = lines(kind, lead, text, detail, body, this.actions);
     add(lines, BorderLayout.CENTER);
     if (trailing != null) {
       var action = new StudioPanel(new java.awt.GridBagLayout());
@@ -110,6 +112,7 @@ public final class Banner extends StudioPanel {
     measuring = true;
     try {
       lines.setSize(contentWidth, Short.MAX_VALUE);
+      if (actions != null) actions.setSize(contentWidth, actions.getHeight());
       lines.invalidate();
       lineSize = lines.getPreferredSize();
       preferred = super.getPreferredSize();
@@ -146,7 +149,7 @@ public final class Banner extends StudioPanel {
   }
 
   private static JPanel lines(
-      Kind kind, String lead, String text, String detail, JComponent body, JComponent[] actions) {
+      Kind kind, String lead, String text, String detail, JComponent body, WrapRow actions) {
     var gap = StudioTheme.px("space-8");
     var lines = Ui.column(0, headline(kind, lead, text));
 
@@ -165,11 +168,10 @@ public final class Banner extends StudioPanel {
       lines.add(body);
     }
 
-    if (actions.length > 0) {
+    if (actions != null) {
       lines.add(Box.createVerticalStrut(gap));
-      var actionRow = Ui.row(gap, actions);
-      actionRow.setAlignmentX(LEFT_ALIGNMENT);
-      lines.add(actionRow);
+      actions.setAlignmentX(LEFT_ALIGNMENT);
+      lines.add(actions);
     }
 
     return lines;

@@ -14,6 +14,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.BoxLayout;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
@@ -25,6 +26,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Banner;
 import org.assemblyengine.studio.ui.PaneContent;
+import org.assemblyengine.studio.ui.WrapRow;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -58,6 +60,33 @@ class EditorPanelBannerLayoutTest {
       });
     } finally {
       dispose(reopened);
+    }
+  }
+
+  @Test
+  void diskConflictActionsWrapAtTheMinimumEditorWidth() throws Exception {
+    Files.writeString(temporaryDirectory.resolve("site.ae"), "site\n");
+    var panel = createPanel(DemoSite.openLocal(temporaryDirectory));
+    try {
+      openAndWait(panel);
+      SwingUtilities.invokeAndWait(() -> {
+        var tab = panel.current();
+        tab.buffer.showDiskChange("changed outside Studio");
+        panel.refreshTab(tab);
+        layoutPanel(panel, 760, 640);
+        layoutPanel(panel, StudioTheme.px("dock-editor-min-width"), 277);
+        var banner = find(tab, Banner.class);
+        var actions = find(banner, WrapRow.class);
+        assertEquals(3, actions.getComponentCount());
+        for (var child : actions.getComponents()) {
+          var button = (JButton) child;
+          assertEquals(button.getPreferredSize(), button.getSize());
+          assertWithin(banner, button);
+        }
+        assertTrue(actions.getComponent(2).getY() > actions.getComponent(0).getY());
+      });
+    } finally {
+      dispose(panel);
     }
   }
 

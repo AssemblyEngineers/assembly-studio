@@ -22,6 +22,7 @@ final class EditorBuffer {
   // Suppress a banner only for the exact text acknowledged by the builder or by Review.
   private String keptOver;
   private long editRevision;
+  private long baselineRevision;
   private long caretRevision;
   private long textRevision = -1;
   private String cachedText;
@@ -53,6 +54,7 @@ final class EditorBuffer {
   /// A restore removed the file after the builder resumed editing. Even undoing that typing cannot
   /// make the old saved text clean while the disk file is absent.
   void removedDuringEdit() {
+    baselineRevision++;
     removed = true;
     conflict = null;
     keptOver = null;
@@ -103,6 +105,7 @@ final class EditorBuffer {
   }
 
   void saved(String snapshot) {
+    baselineRevision++;
     savedText = snapshot;
     removed = false;
     conflict = null;
@@ -158,17 +161,23 @@ final class EditorBuffer {
     }
   }
 
-  /// A reload can discard only the revision and selection on which it was started.
+  /// A disk decision belongs to the draft, its saved baseline and the selection. A save can settle
+  /// a conflict without changing a single character of the draft.
   ReloadGuard guardReload(long selectionRevision) {
-    return new ReloadGuard(this, document, editRevision, selectionRevision);
+    return new ReloadGuard(this, document, editRevision, baselineRevision, selectionRevision);
   }
 
   record ReloadGuard(
-      EditorBuffer owner, StudioDocument document, long editRevision, long selectionRevision) {
+      EditorBuffer owner,
+      StudioDocument document,
+      long editRevision,
+      long baselineRevision,
+      long selectionRevision) {
     boolean appliesTo(EditorBuffer selected, long currentSelection) {
       return owner == selected
           && owner.document == document
           && owner.editRevision == editRevision
+          && owner.baselineRevision == baselineRevision
           && selectionRevision == currentSelection;
     }
   }

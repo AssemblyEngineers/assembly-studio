@@ -187,7 +187,7 @@ class WorkspaceAvailabilityTest {
   private static final Set<String> LOCAL_DISABLED =
       ids(
           """
-          file.next-tab file.start-from-server file.locate-recent-site file.reload-from-disk file.keep-my-version
+          file.next-tab file.start-from-server file.locate-recent-site file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.open-recent-site file.retry-recent-site file.remove-missing-sites
           file.toggle-missing-sites file.remove-missing-site
           app.reopen-sites go.source-change
@@ -280,7 +280,7 @@ class WorkspaceAvailabilityTest {
           """
           edit.undo edit.redo edit.complete edit.format edit.check-format file.start-from-server
           edit.rename-element file.new-design file.add-example-design
-          file.open-recent-site file.retry-recent-site file.remove-missing-sites file.reload-from-disk file.keep-my-version
+          file.open-recent-site file.retry-recent-site file.remove-missing-sites file.compare-with-disk file.reload-from-disk file.keep-my-version
           file.toggle-missing-sites file.remove-missing-site
           site.snapshots site.snapshot-details
           app.reopen-sites go.source-change

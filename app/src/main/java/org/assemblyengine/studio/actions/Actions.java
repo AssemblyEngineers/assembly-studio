@@ -49,7 +49,8 @@ public final class Actions {
     addKeyedLocal("file.save", "Save", "meta S", "ctrl S");
     addKeyedLocal("file.save-all", "Save all", "alt meta S", "ctrl alt S");
     addKeyedLocal("file.reload", "Reload file", "alt meta R", "ctrl alt R");
-    // The two answers to a design file that changed on disk under edits, from its banner.
+    // Disk conflicts can be inspected before either version is chosen.
+    addLocal("file.compare-with-disk", "Compare with disk", "conflict diff");
     addLocal("file.reload-from-disk", "Reload from disk");
     addLocal("file.keep-my-version", "Keep my version");
     addKeyedLocal("file.close-tab", "Close tab", "meta W", "ctrl W");

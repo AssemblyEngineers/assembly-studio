@@ -201,11 +201,15 @@ class ChangedOnDiskRealWorkspaceTest {
       Files.writeString(grade, outside);
       var banner = awaitBanner(view);
       assertEquals(
-          List.of("Reload from disk", "Keep my version"),
+          List.of("Compare with disk", "Reload from disk", "Keep my version"),
           edt(() -> buttonLabels(banner)),
-          "the banner's two answers");
+          "the banner's actions");
       assertTrue(edt(() -> labelText(banner)).contains("grade.ae changed on disk."));
       ReviewScreenshotTest.shoot("changed-on-disk-banner", theme, view, SIZE);
+      SwingUtilities.invokeAndWait(() -> button(banner, "Compare with disk").doClick(0));
+      assertTrue(edt(() -> view.editorPanel().comparing()));
+      ReviewScreenshotTest.shoot("changed-on-disk-comparison", theme, view, SIZE);
+      SwingUtilities.invokeAndWait(() -> button(view.editorPanel(), "Back to editor").doClick(0));
 
       SwingUtilities.invokeAndWait(() -> view.reveal("grade"));
       String refusal = moveArea(view);
@@ -343,7 +347,8 @@ class ChangedOnDiskRealWorkspaceTest {
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("grade.ae changed on disk. Your edits are still open.", dialog.headingText());
       assertEquals(
-          List.of("Overwrite disk file", "Cancel", "Reload from disk"), buttonLabels(dialog));
+          List.of("Overwrite disk file", "Compare", "Cancel", "Reload from disk"),
+          buttonLabels(dialog));
       assertSame(dialog.closeButton(), dialog.defaultButton(), "Cancel is the default");
       for (var label : List.of("Overwrite disk file", "Reload from disk"))
         assertEquals(

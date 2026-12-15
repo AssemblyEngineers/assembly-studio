@@ -42,6 +42,11 @@ public final class StudioDocument {
     public boolean belongsTo(StudioDocument document) {
       return owner == document;
     }
+
+    /// Compare and reload may only use a staged read of the bytes that blocked this save.
+    public boolean matches(ReloadSnapshot snapshot) {
+      return owner == snapshot.owner && disk.equals(versionOf(newDigest().digest(snapshot.bytes)));
+    }
   }
 
   private record DiskVersion(String sha256) {

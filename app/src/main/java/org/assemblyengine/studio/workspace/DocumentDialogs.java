@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntConsumer;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.DialogScaffold;
@@ -13,6 +14,8 @@ import org.assemblyengine.studio.ui.Messages;
 
 /// File decisions are modal. Callers must recheck the active document after the answer.
 final class DocumentDialogs {
+  private static final int COMPARE_CONFLICT_ANSWER = 3;
+
   enum Unsaved {
     SAVE,
     DISCARD,
@@ -30,12 +33,14 @@ final class DocumentDialogs {
   enum Conflict {
     OVERWRITE,
     RELOAD,
-    CANCEL;
+    CANCEL,
+    COMPARE;
 
     static Conflict from(int choice) {
       return switch (choice) {
         case 0 -> OVERWRITE;
         case 1 -> RELOAD;
+        case COMPARE_CONFLICT_ANSWER -> COMPARE;
         default -> CANCEL;
       };
     }
@@ -182,13 +187,29 @@ final class DocumentDialogs {
     return SitePath.slashed(path);
   }
 
-  int askConflictDecision(Path path) {
+  int askConflictDecision(Path path, boolean canCompareText) {
     var answer = new int[] {-1};
-    saveConflictChoice(path, choice -> answer[0] = choice).showModal(parent, "Save file");
+    IntConsumer choose = choice -> answer[0] = choice;
+    var dialog = canCompareText ? saveConflictChoice(path, choose) : conflictChoices(path, choose);
+    dialog.showModal(parent, "Save file");
     return answer[0] < 0 ? 2 : answer[0];
   }
 
   static DialogScaffold saveConflictChoice(Path path, IntConsumer choose) {
+    var dialog = conflictChoices(path, choose);
+    var compare = Buttons.secondary("Compare");
+    compare
+        .getAccessibleContext()
+        .setAccessibleName(Actions.get(EditorPanel.COMPARE_WITH_DISK).name());
+    compare.putClientProperty("studio.actionId", EditorPanel.COMPARE_WITH_DISK);
+    compare.addActionListener(event -> {
+      choose.accept(COMPARE_CONFLICT_ANSWER);
+      dialog.dismiss();
+    });
+    return dialog.secondary(compare);
+  }
+
+  private static DialogScaffold conflictChoices(Path path, IntConsumer choose) {
     return Messages.choicePanel(
         path + " changed on disk. Your edits are still open.",
         List.of("Overwrite disk file", "Reload from disk"),
