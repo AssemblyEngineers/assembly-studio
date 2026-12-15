@@ -26,6 +26,7 @@ public final class CommandPalette {
   private static final QuickPicker.Recents RECENTS = new QuickPicker.Recents(RECENT_ACTIONS);
   private static final Map<Window, JDialog> dialogs = new HashMap<>();
   private static final Object FOCUS_ORIGIN = new Object();
+  private static final String SITE_HISTORY_SUFFIX = " (site design)";
 
   private CommandPalette() {}
 
@@ -103,12 +104,7 @@ public final class CommandPalette {
             "Find action",
             () -> actions(context),
             action -> actionTitle(context, action, origin),
-            action ->
-                action.name()
-                    + " "
-                    + action.searchAlias()
-                    + " "
-                    + paths.getOrDefault(action.id(), ""),
+            action -> searchAliases(context, action, paths.getOrDefault(action.id(), "")),
             StudioAction::id,
             action -> cell(context, action, paths.get(action.id()), origin),
             recents,
@@ -157,9 +153,17 @@ public final class CommandPalette {
           : "Go to permission request to reject a command";
     }
     if (action.id().equals("solve.show-in-view")) return action.name() + ": solve stop";
-    return origin != null && (action.id().equals("edit.undo") || action.id().equals("edit.redo"))
+    return origin != null && isFocusedHistory(action.id())
         ? context.historyActionName(action.id().equals("edit.redo"), origin)
         : context.paletteActionName(action);
+  }
+
+  private static String searchAliases(ActionContext context, StudioAction action, String path) {
+    var aliases = action.name() + " " + action.searchAlias() + " " + path;
+    // The scope shown on a site history row is searchable without changing the rank of its name.
+    return isSiteHistory(action.id())
+        ? aliases + " " + context.paletteActionName(action) + SITE_HISTORY_SUFFIX
+        : aliases;
   }
 
   private static ListRows.Cell cell(
@@ -167,16 +171,33 @@ public final class CommandPalette {
     var reason = unavailableReason(context, action.id(), origin);
     var shortcut =
         String.join(" / ", Actions.shortcuts(action).stream().map(StudioAction::keyText).toList());
-    String explanation =
-        reason != null
-            ? reason
-            : isPermissionChoice(action.id()) ? "Choose what the agent can run." : null;
-    // An action with no menu item has nothing to say about where it lives: its shortcut is shown
-    // at the right, and a reason, if any, is all the second line holds.
+    var title = actionTitle(context, action, origin);
+    // A source step can have the site's history name even when the two histories point to
+    // different edits. Keep the action ids reachable independently and identify the site action.
+    if (isSiteHistory(action.id())) title += SITE_HISTORY_SUFFIX;
+    var explanation = reason == null ? actionDetail(context, action.id(), origin) : reason;
     String supporting =
         path == null ? explanation : explanation == null ? path : path + " · " + explanation;
-    return new ListRows.Cell(
-        actionTitle(context, action, origin), shortcut, null, reason, supporting, supporting);
+    return new ListRows.Cell(title, shortcut, null, reason, supporting, supporting);
+  }
+
+  private static String actionDetail(ActionContext context, String id, Component origin) {
+    if (isSiteHistory(id)) return "Uses this site’s design history from any pane.";
+    if (isFocusedHistory(id)) {
+      if (origin == null) return "Uses the open editor’s history.";
+      return context.designUndoAt(origin)
+          ? "Uses this site’s design history here."
+          : "Uses the history of the editor or text field that had focus.";
+    }
+    return isPermissionChoice(id) ? "Choose what the agent can run." : null;
+  }
+
+  private static boolean isFocusedHistory(String id) {
+    return id.equals("edit.undo") || id.equals("edit.redo");
+  }
+
+  private static boolean isSiteHistory(String id) {
+    return id.equals("edit.undo-workspace-edit") || id.equals("edit.redo-workspace-edit");
   }
 
   private static String unavailableReason(ActionContext context, String id, Component origin) {

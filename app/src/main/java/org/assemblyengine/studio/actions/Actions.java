@@ -260,9 +260,24 @@ public final class Actions {
     addLocal("scene.render-details", "Show render load details");
     // The 3D view's two layers and its keyboard way to pick. They read Studio's own scene and
     // change nothing in a world, so they may have keys.
-    addKeyedLocal("scene.toggle-world", "Show or hide world", "alt meta 1", "ctrl alt 1");
-    addKeyedLocal("scene.toggle-design", "Show or hide design", "alt meta 2", "ctrl alt 2");
-    addKeyedLocal("scene.toggle-outlines", "Show or hide outlines", "alt meta O", "ctrl alt O");
+    addKeyedLocal(
+        "scene.toggle-world",
+        "Show or hide world",
+        "alt meta 1",
+        "ctrl alt 1",
+        "world cells world layer");
+    addKeyedLocal(
+        "scene.toggle-design",
+        "Show or hide design",
+        "alt meta 2",
+        "ctrl alt 2",
+        "design cells design layer");
+    addKeyedLocal(
+        "scene.toggle-outlines",
+        "Show or hide outlines",
+        "alt meta O",
+        "ctrl alt O",
+        "element outlines outline layer outlines layer");
     // Preview modes only change the pane's state. The handler brings the pane forward first.
     addKeyedLocal("scene.mode-3d", "3D", "alt meta 6", "ctrl alt 6");
     addKeyedLocal("scene.mode-plan", "Top", "alt meta 7", "ctrl alt 7");

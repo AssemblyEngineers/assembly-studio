@@ -11,6 +11,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.event.ActionEvent;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -20,6 +23,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import javax.imageio.ImageIO;
 import javax.swing.JCheckBoxMenuItem;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -37,6 +41,7 @@ import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Popover;
 import org.assemblyengine.studio.ui.QuickPicker;
 import org.assemblyengine.studio.workspace.WorkspaceView;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
@@ -257,6 +262,36 @@ public final class CommandPaletteTest {
   }
 
   @Test
+  void previewTogglesMatchCellsAndLayersWithoutChangingTheSlicePriority() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var picker = CommandPalette.createPicker(new FakeContext(), new QuickPicker.Recents(5));
+      assertPreviewToggle(picker, "design cells", "scene.toggle-design", "Show or hide design");
+      assertPreviewToggle(picker, "world cells", "scene.toggle-world", "Show or hide world");
+      assertPreviewToggle(
+          picker, "outline layer", "scene.toggle-outlines", "Show or hide outlines");
+
+      picker.search().setText("layer");
+      var matches = picker.rows().stream().map(StudioAction::id).toList();
+      assertTrue(matches.contains("slice.toggle-below"), matches.toString());
+      for (var id : List.of("scene.toggle-world", "scene.toggle-design", "scene.toggle-outlines")) {
+        assertTrue(matches.indexOf(id) > matches.indexOf("slice.toggle-below"), matches.toString());
+      }
+    });
+  }
+
+  private static void assertPreviewToggle(
+      QuickPicker<StudioAction> picker, String query, String id, String title) {
+    picker.search().setText(query);
+    var row = picker.results().getSelectedIndex();
+    assertTrue(row >= 0, query);
+    var action = picker.results().getSelectedValue();
+    assertEquals(id, action.id());
+    var labels = paletteRowLabels(picker.results(), row);
+    assertTrue(labels.contains(title), labels.toString());
+    assertRenderedShortcut(action, labels);
+  }
+
+  @Test
   void availableActionsRankBeforeUnavailableRecentAndExactMatches() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       var context = new FakeContext();
@@ -427,39 +462,36 @@ public final class CommandPaletteTest {
             assertEquals("Show in view: plan", titles.get("view.show-selection"));
             assertEquals("Show in view: solve stop", titles.get("solve.show-in-view"));
           }
-          var surface = new org.assemblyengine.studio.ui.Popover(panel);
-          surface.setSize(surface.getPreferredSize());
-          layoutScreenshot(surface);
-          assertEquals(StudioTheme.px("dialog-width-wide"), panel.getWidth());
-          var image =
-              new java.awt.image.BufferedImage(
-                  surface.getWidth(),
-                  surface.getHeight(),
-                  java.awt.image.BufferedImage.TYPE_INT_ARGB);
-          var graphics = image.createGraphics();
-          surface.paint(graphics);
-          try {
-            javax.imageio.ImageIO.write(
-                image,
-                "png",
-                output
-                    .resolve(
-                        "command-palette-"
-                            + switch (query) {
-                              case "no matching action" -> "empty-";
-                              case "find action" -> "shortcuts-";
-                              case "Pick pad level" -> "unavailable-pad-";
-                              case "Show in view" -> "show-in-view-";
-                              default -> "";
-                            }
-                            + theme.id()
-                            + ".png")
-                    .toFile());
-          } catch (java.io.IOException failure) {
-            throw new java.io.UncheckedIOException(failure);
-          }
+          var scenario =
+              switch (query) {
+                case "no matching action" -> "empty-";
+                case "find action" -> "shortcuts-";
+                case "Pick pad level" -> "unavailable-pad-";
+                case "Show in view" -> "show-in-view-";
+                default -> "";
+              };
+          writePaletteScreenshot(
+              panel, output.resolve("command-palette-" + scenario + theme.id() + ".png"));
         }
       });
+    }
+  }
+
+  private static void writePaletteScreenshot(QuickPicker<StudioAction> picker, Path output) {
+    var surface = new Popover(picker);
+    surface.setSize(surface.getPreferredSize());
+    layoutScreenshot(surface);
+    assertEquals(StudioTheme.px("dialog-width-wide"), picker.getWidth());
+    var image =
+        new BufferedImage(surface.getWidth(), surface.getHeight(), BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    try {
+      surface.paint(graphics);
+      ImageIO.write(image, "png", output.toFile());
+    } catch (IOException failure) {
+      throw new UncheckedIOException(failure);
+    } finally {
+      graphics.dispose();
     }
   }
 
@@ -765,6 +797,57 @@ public final class CommandPaletteTest {
     invoke(picker.search(), "choose");
   }
 
+  /// Checks both history routes and chooses the source action through the palette's Enter binding.
+  public static void chooseReviewedFixHistory(
+      ActionContext context, Component origin, boolean redo) {
+    var id = redo ? "edit.redo" : "edit.undo";
+    var siteId = id + "-workspace-edit";
+    var title = context.historyActionName(redo, origin);
+    assertTrue(title.contains("minecraft:stone"), title);
+    assertEquals(context.paletteActionName(Actions.get(siteId)), title);
+    var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5), origin);
+    picker.search().setText(title);
+    assertEquals(List.of(id, siteId), picker.rows().stream().map(StudioAction::id).toList());
+
+    var focused = paletteRowLabels(picker.results(), 0);
+    assertTrue(focused.contains(title), focused.toString());
+    assertRenderedShortcut(Actions.get(id), focused);
+    assertTrue(
+        focused.contains("Edit · Uses the history of the editor or text field that had focus."),
+        focused.toString());
+    var site = paletteRowLabels(picker.results(), 1);
+    assertTrue(site.contains(title + " (site design)"), site.toString());
+    assertTrue(site.contains("Uses this site’s design history from any pane."), site.toString());
+    assertSame(origin, CommandPalette.focusBeforePalette(picker.search()));
+
+    picker.search().setText(title + " (site design)");
+    assertEquals(List.of(siteId), picker.rows().stream().map(StudioAction::id).toList());
+    picker.search().setText(siteId);
+    assertEquals(siteId, picker.results().getSelectedValue().id());
+    picker.search().setText(id);
+    assertEquals(id, picker.results().getSelectedValue().id());
+    captureReviewedFixPalette(context, origin, redo ? "redo" : "undo");
+    assertEquals("choose", focusedAction(picker.search(), "ENTER"));
+    invoke(picker.search(), "choose");
+  }
+
+  private static void captureReviewedFixPalette(
+      ActionContext context, Component origin, String direction) {
+    var output = Path.of(System.getProperty("studio.screenshots"));
+    var previous = StudioTheme.current();
+    try {
+      for (var theme : Theme.values()) {
+        StudioTheme.install(theme);
+        var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5), origin);
+        picker.search().setText(direction);
+        writePaletteScreenshot(
+            picker, output.resolve("command-palette-" + direction + "-" + theme.id() + ".png"));
+      }
+    } finally {
+      StudioTheme.install(previous);
+    }
+  }
+
   /// Proves an action without a key is discoverable and uses the real palette commit path.
   public static void chooseWithoutShortcut(ActionContext context, String id) {
     var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5));
@@ -794,7 +877,7 @@ public final class CommandPaletteTest {
         editor.replaceSelection("// palette edit\n");
         assertNull(view.unavailableReason("edit.undo"));
 
-        var panel = CommandPalette.createPicker(view, new QuickPicker.Recents(5));
+        var panel = CommandPalette.createPicker(view, new QuickPicker.Recents(5), editor);
         var search = find(panel, JTextField.class, "commandPaletteSearch");
         var actions = list(panel);
         search.setText("edit.undo");
@@ -809,6 +892,50 @@ public final class CommandPaletteTest {
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  @Test
+  void historyUsesTheOpeningFieldAndFollowsItsCurrentDraftOwnership() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var context = new FakeContext();
+      var origin = new JTextField();
+      MenuBars.installFieldUndo(origin);
+      origin.setText("Draft");
+      context.designHistoryOrigin = origin;
+      var picker = CommandPalette.createPicker(context, new QuickPicker.Recents(5), origin);
+      var search = picker.search();
+      search.setText("edit.undo");
+      assertEquals("edit.undo", picker.results().getSelectedValue().id());
+      assertEquals("Edit · Uses this site’s design history here.", search.getToolTipText());
+
+      invoke(search, focusedAction(search, "DOWN"));
+      assertEquals("edit.undo-workspace-edit", picker.results().getSelectedValue().id());
+      invoke(search, focusedAction(search, "UP"));
+      invoke(search, focusedAction(search, "ENTER"));
+      assertEquals(List.of("edit.undo-workspace-edit"), context.ran);
+      assertEquals("Draft", origin.getText());
+
+      context.designHistoryOrigin = null;
+      picker.refresh();
+      assertEquals(
+          "Edit · Uses the history of the editor or text field that had focus.",
+          search.getToolTipText());
+      invoke(search, focusedAction(search, "ENTER"));
+      assertEquals("", origin.getText());
+      assertEquals(List.of("edit.undo-workspace-edit"), context.ran);
+
+      search.setText("edit.redo");
+      assertEquals("edit.redo", picker.results().getSelectedValue().id());
+      invoke(search, focusedAction(search, "ENTER"));
+      assertEquals("Draft", origin.getText());
+      assertEquals(List.of("edit.undo-workspace-edit"), context.ran);
+
+      search.setText("edit.redo-workspace-edit");
+      assertEquals("edit.redo-workspace-edit", picker.results().getSelectedValue().id());
+      invoke(search, focusedAction(search, "ENTER"));
+      assertEquals(List.of("edit.undo-workspace-edit", "edit.redo-workspace-edit"), context.ran);
+      assertEquals("Draft", origin.getText());
+    });
   }
 
   @Test
@@ -993,6 +1120,7 @@ public final class CommandPaletteTest {
     private final SiteActions layer = new SiteActions();
     private final Set<String> selected = new HashSet<>();
     private final java.util.List<String> ran = new ArrayList<>();
+    private Component designHistoryOrigin;
     private String status;
 
     @Override
@@ -1023,6 +1151,11 @@ public final class CommandPaletteTest {
     @Override
     public String paletteActionName(StudioAction action) {
       return paletteNames.getOrDefault(action.id(), actionName(action));
+    }
+
+    @Override
+    public boolean designUndoAt(Component focused) {
+      return focused != null && focused == designHistoryOrigin;
     }
 
     @Override

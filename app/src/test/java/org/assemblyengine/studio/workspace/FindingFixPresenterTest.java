@@ -37,6 +37,7 @@ import javax.swing.text.BadLocationException;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.CommandPaletteTest;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.findings.Findings;
@@ -361,14 +362,31 @@ class FindingFixPresenterTest {
       assertEquals(SECOND, view.editorPanel().currentFile());
       assertTrue(view.editorPanel().dirtyFiles().contains(SECOND));
       assertTrue(view.editorPanel().openDesignText(FIRST).isEmpty());
-      view.run("edit.undo-workspace-edit");
     });
-    awaitState(
-        () -> view.editorPanel().openDesignText(SECOND).filter(saved::equals).isPresent(),
-        "the original working text after Undo");
-    assertEquals(saved, Files.readString(fixture.site().resolve(SECOND)));
+    replayReviewedFixInPalette(saved);
     assertTrue(Files.readString(fixture.site().resolve(FIRST)).contains("stnoe"));
     assertTrue(Files.readString(fixture.site().resolve(OTHER)).contains("stnoe"));
+  }
+
+  private void replayReviewedFixInPalette(String saved) throws Exception {
+    var editor = onEdt(() -> view.editorPanel().selectedEditor().area());
+    var fixed = onEdt(editor::getText);
+    SwingUtilities.invokeAndWait(
+        () -> CommandPaletteTest.chooseReviewedFixHistory(view, editor, false));
+    awaitState(
+        () ->
+            saved.equals(editor.getText())
+                && view.unavailableReason("edit.redo-workspace-edit") == null,
+        "the original working text after Undo");
+    assertEquals(saved, Files.readString(fixture.site().resolve(SECOND)));
+    SwingUtilities.invokeAndWait(
+        () -> CommandPaletteTest.chooseReviewedFixHistory(view, editor, true));
+    awaitState(
+        () ->
+            fixed.equals(editor.getText())
+                && view.unavailableReason("edit.undo-workspace-edit") == null,
+        "the corrected working text after Redo");
+    assertEquals(saved, Files.readString(fixture.site().resolve(SECOND)));
   }
 
   private void checkAppliedLayout(Rectangle filterBounds) throws Exception {
