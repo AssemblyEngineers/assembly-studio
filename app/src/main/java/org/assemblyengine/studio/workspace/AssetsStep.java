@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Function;
 import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -40,6 +41,8 @@ final class AssetsStep implements WizardStep {
   /// leaves the previous checked choice in place.
   private record ArchiveCheck(Path path, String game) {}
 
+  private record ArchiveRecall(String game) {}
+
   private final Journey journey;
   private final JPanel panel;
   private final JTextArea status = WizardStep.text("startAssetsStatus", "text-primary");
@@ -58,11 +61,14 @@ final class AssetsStep implements WizardStep {
   private String game;
   private Path archiveFolder;
   private ArchiveCheck check;
+  private ArchiveRecall recall;
+  private Function<String, Optional<Path>> readRememberedArchive;
   private BuildState buildState = BuildState.IDLE;
   private Invocation shown;
 
   AssetsStep(Journey journey) {
     this.journey = journey;
+    this.readRememberedArchive = journey.games::known;
     chooseExisting.setName("startAssetsChoose");
     buildNew.setName("startAssetsBuild");
     without.setName("startAssetsWithout");
@@ -134,6 +140,7 @@ final class AssetsStep implements WizardStep {
 
   private void openBuildForm() {
     if (!ready()) return;
+    discardRecall();
     form.setVisible(true);
     var jar = localLauncherJar();
     clientHint.setText(
@@ -213,9 +220,10 @@ final class AssetsStep implements WizardStep {
 
   @Override
   public void enter() {
-    // Back can leave a local check in flight. A return to this card starts from the last checked
-    // choice, even if the abandoned read has yet to report back.
+    // Returning to the same game keeps the last checked choice. Reads from the previous visit
+    // can already have posted their results, so retire them before the card accepts results again.
     check = null;
+    recall = null;
     clearProblem();
     if (!journey.info.game().equals(game)) selectGame(journey.info.game());
     refreshCommand();
@@ -224,13 +232,39 @@ final class AssetsStep implements WizardStep {
 
   private void selectGame(String version) {
     game = version;
-    journey.archive = journey.games.known(game).orElse(null);
-    journey.withoutArchive = false;
-    archiveFolder = journey.archive == null ? null : journey.archive.getParent();
+    journey.archive = null;
+    archiveFolder = null;
     form.setVisible(false);
     var jar = localLauncherJar();
     client.setText(jar != null && Files.isRegularFile(jar) ? jar.toString() : "");
     mods.setText("");
+    recallArchive(version);
+  }
+
+  private void recallArchive(String version) {
+    var requested = new ArchiveRecall(version);
+    recall = requested;
+    var read = readRememberedArchive;
+    journey.work(
+        "studio-recall-assets",
+        () -> {
+          var found = read.apply(requested.game());
+          journey.postIfOpen(() -> recalled(requested, found));
+        });
+  }
+
+  private void recalled(ArchiveRecall requested, Optional<Path> found) {
+    if (recall != requested) return;
+    recall = null;
+    if (!panel.isVisible()) return;
+    found.ifPresent(this::selectArchive);
+    showChoice();
+  }
+
+  private void discardRecall() {
+    if (recall == null) return;
+    recall = null;
+    showChoice();
   }
 
   private String choiceStatus() {
@@ -240,6 +274,7 @@ final class AssetsStep implements WizardStep {
     if (buildState == BuildState.BUILDING)
       return "Building the asset archive for game " + game + "…";
     if (check != null) return "Checking " + check.path().getFileName() + "…";
+    if (recall != null) return "Looking for a saved asset archive for game version " + game + "…";
     return journey.archive == null
         ? "No asset archive is selected for game version " + game + "."
         : "Selected for game version " + game + ": " + journey.archive;
@@ -263,6 +298,8 @@ final class AssetsStep implements WizardStep {
 
   private void chooseArchive() {
     if (!ready()) return;
+    // A chooser can keep dispatching events while it waits for a file.
+    discardRecall();
     journey
         .browser
         .file(panel, "Choose the asset archive", "Check archive", archiveFolder, "zip")
@@ -293,10 +330,7 @@ final class AssetsStep implements WizardStep {
     // An older read cannot speak for a newer check, even when both name the same file.
     if (check != requested || !panel.isVisible()) return;
     if (archiveGame.filter(requested.game()::equals).isPresent()) {
-      journey.archive = requested.path();
-      journey.withoutArchive = false;
-      archiveFolder = requested.path().getParent();
-      form.setVisible(false);
+      selectArchive(requested.path());
     } else {
       if (requested.path().equals(journey.archive)) journey.archive = null;
       problem.setText(
@@ -308,6 +342,12 @@ final class AssetsStep implements WizardStep {
                       + " Choose a compatible archive or build one."));
     }
     endCheck();
+  }
+
+  private void selectArchive(Path path) {
+    journey.archive = path;
+    archiveFolder = path.getParent();
+    form.setVisible(false);
   }
 
   private void endCheck() {
@@ -393,7 +433,6 @@ final class AssetsStep implements WizardStep {
   private void continueWithoutTextures() {
     if (journey.closed() || check != null || buildState == BuildState.SKIP_WHEN_FINISHED) return;
     journey.archive = null;
-    journey.withoutArchive = true;
     if (buildState == BuildState.BUILDING) {
       // The fetch review can open once Journey has delivered the build's final result.
       buildState = BuildState.SKIP_WHEN_FINISHED;
@@ -405,6 +444,7 @@ final class AssetsStep implements WizardStep {
   }
 
   private void finishChoice() {
+    recall = null;
     clearProblem();
     form.setVisible(false);
     journey.advance.run();
@@ -430,5 +470,9 @@ final class AssetsStep implements WizardStep {
     if (!ready()) return;
     if (journey.archive == null) continueWithoutTextures();
     else finishChoice();
+  }
+
+  void readRememberedArchiveWith(Function<String, Optional<Path>> read) {
+    readRememberedArchive = read;
   }
 }

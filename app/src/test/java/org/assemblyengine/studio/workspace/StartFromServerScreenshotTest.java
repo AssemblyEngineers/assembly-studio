@@ -100,6 +100,7 @@ class StartFromServerScreenshotTest {
     h.set("startRegionCountZ", "100");
     h.click("startNext");
 
+    awaitArchiveLookup(h);
     shoot("5-assets-unknown", theme, h.wizard);
     var jar = Files.writeString(temp.resolve("client.jar"), "jar");
     h.click("startAssetsBuild");
@@ -123,7 +124,9 @@ class StartFromServerScreenshotTest {
   void optionalTexturesAtCompactSize(Theme theme) throws Exception {
     var h = new StartHarness(temp, true, false, theme);
     try {
-      h.goTo(4);
+      h.goTo(3);
+      shootRecallAtCompactSize(h, theme);
+      awaitArchiveLookup(h);
       shootCompact(h, theme, "empty", "startAssetsChoose", "startAssetsBuild", "startNext");
       h.click("startAssetsBuild");
       h.set("startAssetsClient", "relative-client.jar");
@@ -147,6 +150,24 @@ class StartFromServerScreenshotTest {
     } finally {
       h.close();
     }
+  }
+
+  private static void shootRecallAtCompactSize(StartHarness h, Theme theme) throws Exception {
+    var frame =
+        StartHarness.onEdt(() -> {
+          h.wizard.primaryButton().doClick(0);
+          return ReviewScreenshotTest.capture(
+              h.wizard,
+              compactSize(),
+              () -> assertFullyVisible(h, "startAssetsChoose", "startAssetsBuild", "startNext"));
+        });
+    ReviewScreenshotTest.writeCapture("start-textures-compact-recalling", theme, frame);
+  }
+
+  private static void awaitArchiveLookup(StartHarness h) throws Exception {
+    h.await(
+        "the archive lookup to finish",
+        () -> h.shown("startAssetsStatus").startsWith("No asset archive is selected"));
   }
 
   private static void checkWrongArchiveAtCompactSize(StartHarness h, Theme theme) throws Exception {

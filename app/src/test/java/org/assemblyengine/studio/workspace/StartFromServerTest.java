@@ -186,9 +186,7 @@ class StartFromServerTest {
 
   private Path buildOfferedArchive(StartHarness h) throws Exception {
     // Step 5: no archive is known for 1.20.1, so Studio offers to build one, shown first.
-    assertTrue(
-        h.text("startAssetsStatus")
-            .contains("No asset archive is selected for game version 1.20.1"));
+    assertEquals("Continue without textures", h.wizardNextLabel());
     var jar = Files.writeString(temp.resolve("client.jar"), "jar");
     h.click("startAssetsBuild");
     // The form says where the official launcher keeps the jar for the server's version.
@@ -731,7 +729,7 @@ class StartFromServerTest {
     var archive = FakeAe.archive(temp.resolve("assets-1.20.1.zip"), "1.20.1");
     h.journey.games.remember("1.20.1", archive);
     h.goTo(4);
-    assertTrue(h.text("startAssetsStatus").contains(archive.toString()));
+    awaitRememberedArchive(h, archive);
     assertTrue(h.enabled("startNext"));
     assertEquals("Use asset archive", h.wizardNextLabel());
     h.click("startNext");
@@ -747,6 +745,7 @@ class StartFromServerTest {
     var archive = FakeAe.archive(temp.resolve("assets-1.20.1.zip"), "1.19");
     h.journey.games.remember("1.20.1", archive);
     h.goTo(4);
+    awaitNoArchive(h);
     assertEquals("Continue without textures", h.wizardNextLabel());
     assertNull(h.journey.archive);
   }
@@ -757,9 +756,7 @@ class StartFromServerTest {
     var archive = FakeAe.archive(temp.resolve("assets-1.19.zip"), "1.19");
     h.journey.games.remember("1.19", archive);
     h.goTo(4);
-    assertTrue(
-        h.text("startAssetsStatus")
-            .contains("No asset archive is selected for game version 1.20.1"));
+    awaitNoArchive(h);
     assertTrue(h.enabled("startNext"));
     assertNull(h.journey.archive);
   }
@@ -783,7 +780,6 @@ class StartFromServerTest {
     });
     assertFetchReview(h);
     assertNull(h.journey.archive);
-    assertTrue(h.journey.withoutArchive);
   }
 
   @Test
@@ -829,12 +825,26 @@ class StartFromServerTest {
     assertEquals(1, h.calls().size(), "only ae info ran");
   }
 
+  private static void awaitRememberedArchive(StartHarness h, Path archive) throws Exception {
+    h.await(
+        "the remembered archive", () -> h.shown("startAssetsStatus").contains(archive.toString()));
+  }
+
+  private static void awaitNoArchive(StartHarness h) throws Exception {
+    h.await(
+        "the archive lookup to finish",
+        () ->
+            h.shown("startAssetsStatus")
+                .contains("No asset archive is selected for game version 1.20.1"));
+  }
+
   @Test
   void optingOutOfARememberedArchiveSurvivesGoingBack() throws Exception {
     var h = start();
     var remembered = FakeAe.archive(temp.resolve("remembered.zip"), "1.20.1");
     h.journey.games.remember("1.20.1", remembered);
     h.goTo(4);
+    awaitRememberedArchive(h, remembered);
     assertEquals(remembered, h.journey.archive);
     h.click("startAssetsWithout");
     assertFetchReview(h);
@@ -845,7 +855,7 @@ class StartFromServerTest {
     h.chosenFile = remembered;
     h.click("startAssetsChoose");
     h.await("archive selected again", () -> remembered.equals(h.journey.archive));
-    assertFalse(h.journey.withoutArchive);
+    assertEquals("Use asset archive", h.wizardNextLabel());
   }
 
   @Test
@@ -881,6 +891,7 @@ class StartFromServerTest {
     var remembered = FakeAe.archive(temp.resolve("remembered.zip"), "1.20.1");
     h.journey.games.remember("1.20.1", remembered);
     h.goTo(4);
+    awaitRememberedArchive(h, remembered);
     var replacement = FakeAe.archive(temp.resolve("replacement.zip"), "1.20.1");
     h.chosenFile = replacement;
     StartHarness.onEdt(() -> {
@@ -913,6 +924,7 @@ class StartFromServerTest {
     var archive = FakeAe.archive(temp.resolve("assets.zip"), "1.20.1");
     h.journey.games.remember("1.20.1", archive);
     h.goTo(4);
+    awaitRememberedArchive(h, archive);
     assertEquals(archive, h.journey.archive);
     h.chosenFile = FakeAe.archive(archive, "1.19");
     h.click("startAssetsChoose");
@@ -928,6 +940,7 @@ class StartFromServerTest {
     var remembered = FakeAe.archive(temp.resolve("remembered.zip"), "1.20.1");
     h.journey.games.remember("1.20.1", remembered);
     h.goTo(4);
+    awaitRememberedArchive(h, remembered);
     h.chosenFile = FakeAe.archive(temp.resolve("another.zip"), "1.20.1");
     StartHarness.onEdt(() -> {
       h.find(JButton.class, "startAssetsChoose").doClick(0);
@@ -951,6 +964,7 @@ class StartFromServerTest {
     h.journey.games.remember("1.20.1", previous);
     h.journey.games.remember("1.19", current);
     h.goTo(4);
+    awaitRememberedArchive(h, previous);
     assertEquals(previous, h.journey.archive);
     h.click("startAssetsBuild");
     h.set("startAssetsClient", "old-client.jar");
@@ -962,6 +976,7 @@ class StartFromServerTest {
     h.await("the new game version", () -> h.journey.info.game().equals("1.19"));
     h.click("startNext");
     h.click("startNext");
+    awaitRememberedArchive(h, current);
     assertEquals(current, h.journey.archive);
     h.click("startAssetsBuild");
     assertFalse(h.text("startAssetsClient").contains("old-client.jar"));
@@ -992,6 +1007,7 @@ class StartFromServerTest {
     FakeAe.archive(output, "1.20.1");
     h.journey.games.remember("1.20.1", output);
     h.goTo(4);
+    awaitRememberedArchive(h, output);
     assertEquals(output, h.journey.archive);
     Files.writeString(temp.resolve("bin/archive-1.20.1.zip"), "not a zip");
     var jar = Files.writeString(temp.resolve("client.jar"), "jar");
@@ -1018,7 +1034,6 @@ class StartFromServerTest {
     h.click("startAssetsWithout");
     h.await("the build to finish and the fetch review to open", () -> h.wizard.index() == 5);
     assertNull(h.journey.archive);
-    assertTrue(h.journey.withoutArchive);
     assertTrue(h.enabled("startNext"));
     assertEquals("Fetch world", h.wizardNextLabel());
     assertEquals(2, h.calls().size(), "only ae info and the requested build ran");

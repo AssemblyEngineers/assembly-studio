@@ -122,7 +122,6 @@ final class Journey {
   final Map<String, SiteState.Region> saved = new LinkedHashMap<>();
 
   Path archive;
-  boolean withoutArchive;
 
   String manifest;
   String registry;
