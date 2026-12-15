@@ -383,10 +383,15 @@ public final class QuickPicker<T> extends StudioPanel {
     super.removeNotify();
   }
 
-  /// Adds a button shown under the empty message, such as the command that would fill the list.
+  /// Adds a command button under the empty message. Activating it dismisses the picker's own popup
+  /// as Escape does, then runs the command. An embedded picker runs the command in place.
   ///
-  /// @param shown asked after every refresh whether the button shows
-  public void emptyAction(JButton button, BooleanSupplier shown) {
+  /// @param shown whether to show the button, checked when added and after every refresh
+  public void emptyAction(JButton button, BooleanSupplier shown, Runnable command) {
+    button.addActionListener(event -> {
+      closePopup(popup, Choice.CLOSE);
+      command.run();
+    });
     emptyActionRows.add(new EmptyAction(button, shown));
     emptyActions.add(button);
     button.setVisible(shown.getAsBoolean());

@@ -71,12 +71,8 @@ final class ElementNavigator {
       var engine = Buttons.secondary(Actions.get("engine.settings").name());
       engine.putClientProperty("studio.actionId", "engine.settings");
       engine.setName("elementNavigatorEngine");
-      engine.addActionListener(event -> {
-        var window = javax.swing.SwingUtilities.getWindowAncestor(picker);
-        if (window != null) window.dispose();
-        MenuBars.dispatch(actions, "engine.settings");
-      });
-      picker.emptyAction(engine, snapshot::isEmpty);
+      picker.emptyAction(
+          engine, snapshot::isEmpty, () -> MenuBars.dispatch(actions, "engine.settings"));
     }
     return picker;
   }

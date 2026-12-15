@@ -146,6 +146,9 @@ class QuickPickerPopupTest {
       StudioTheme.install(Theme.DARK);
       var chosen = new ArrayList<String>();
       var picker = picker(ITEMS, chosen);
+      var commands = new ArrayList<String>();
+      var refresh = Buttons.secondary("Refresh");
+      picker.emptyAction(refresh, () -> true, () -> commands.add("refresh"));
       var host = new JFrame();
       try {
         host.setContentPane(picker);
@@ -158,10 +161,39 @@ class QuickPickerPopupTest {
         picker.chooseSelected();
         assertTrue(host.isDisplayable());
         assertEquals(List.of("Stone"), chosen);
+        picker.search().setText("missing");
+        assertTrue(picker.rows().isEmpty());
+        refresh.doClick(0);
+        assertEquals(List.of("refresh"), commands);
+        assertTrue(host.isDisplayable());
+        assertEquals(initialSize, host.getSize());
       } finally {
         host.dispose();
       }
     });
+  }
+
+  @Test
+  @EnabledIfSystemProperty(named = "java.awt.headless", matches = "false")
+  void emptyActionClosesThePopupBeforeRunningTheCommand() throws Exception {
+    var owner = onEdt(QuickPickerPopupTest::showOwner);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var picker = picker(List.of(), new ArrayList<>());
+        var events = new ArrayList<String>();
+        picker.whileShowing(() -> () -> events.add("detached"));
+        var refresh = Buttons.secondary("Refresh");
+        picker.emptyAction(refresh, () -> true, () -> events.add("refresh"));
+        var popup = picker.show(owner);
+        assertTrue(popup.isDisplayable());
+        refresh.doClick(0);
+        assertFalse(popup.isDisplayable());
+        assertTrue(owner.isDisplayable());
+        assertEquals(List.of("detached", "refresh"), events);
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(owner::dispose);
+    }
   }
 
   private record Session(QuickPicker<String> picker, JDialog window) {}

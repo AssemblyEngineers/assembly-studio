@@ -101,9 +101,15 @@ class ElementNavigatorTest {
   void emptyElementsOfferEngineSettingsThroughTheActionRegistry() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
+      var checked = new ArrayList<String>();
       var runs = new ArrayList<String>();
       var actions =
           new org.assemblyengine.studio.actions.ActionContext() {
+            public String unavailableReason(String id) {
+              checked.add(id);
+              return null;
+            }
+
             public void run(String id) {
               runs.add(id);
             }
@@ -129,6 +135,7 @@ class ElementNavigatorTest {
               .orElseThrow();
       assertTrue(engine.isVisible());
       engine.doClick();
+      assertEquals(List.of("engine.settings"), checked);
       assertEquals(List.of("engine.settings"), runs);
     });
   }

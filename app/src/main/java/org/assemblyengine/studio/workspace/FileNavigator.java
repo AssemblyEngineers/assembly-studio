@@ -49,24 +49,12 @@ final class FileNavigator {
               return true;
             });
     if (actions != null) {
+      var refresh = Buttons.secondary("Refresh site files");
+      refresh.setName("fileNavigatorRefresh");
       picker.emptyAction(
-          action(
-              picker, actions, "Refresh site files", "file.refresh-site", "fileNavigatorRefresh"),
-          files::isEmpty);
+          refresh, files::isEmpty, () -> MenuBars.dispatch(actions, "file.refresh-site"));
     }
     return picker;
-  }
-
-  private static javax.swing.JButton action(
-      QuickPicker<Path> picker, ActionContext actions, String label, String id, String name) {
-    var button = Buttons.secondary(label);
-    button.setName(name);
-    button.addActionListener(event -> {
-      var window = javax.swing.SwingUtilities.getWindowAncestor(picker);
-      if (window != null) window.dispose();
-      MenuBars.dispatch(actions, id);
-    });
-    return button;
   }
 
   private static ListRows.Cell cell(Path file) {
