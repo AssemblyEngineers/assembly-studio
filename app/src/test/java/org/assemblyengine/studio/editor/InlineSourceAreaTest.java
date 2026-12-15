@@ -35,6 +35,7 @@ import javax.swing.text.AbstractDocument;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultCaret;
 import javax.swing.text.DefaultEditorKit;
+import javax.swing.undo.AbstractUndoableEdit;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.Buttons;
@@ -216,6 +217,8 @@ class InlineSourceAreaTest {
 
         inputMethodDraft(target, null);
         assertSame(step, other.linkedEdit(true));
+        assertFalse(other.tryCompleteTyping(true));
+        assertSame(step, other.linkedEdit(true));
         initiating.area().redoLastAction();
         assertSame(step, initiating.linkedEdit(false));
         assertSame(step, other.linkedEdit(false));
@@ -319,18 +322,201 @@ class InlineSourceAreaTest {
       } finally {
         area.endAtomicEdit();
       }
+      typeGroup(area, "C");
+      area.undoLastAction();
       undo.withoutRecording(() -> area.replaceRange("X", 4, 5));
+      area.select(1, 3);
 
       area.pressUndo();
       assertEquals("baseXB", area.getText());
+      assertEquals("as", area.getSelectedText());
       assertTrue(area.canUndo());
-      assertFalse(area.canRedo());
+      assertTrue(area.canRedo());
 
       undo.withoutRecording(() -> area.replaceRange("A", 4, 5));
       area.pressUndo();
       assertEquals("base", area.getText());
       area.redoLastAction();
       assertEquals("baseAB", area.getText());
+      area.redoLastAction();
+      assertEquals("baseABC", area.getText());
+      assertFalse(area.canRedo());
+    });
+  }
+
+  @Test
+  void refusingAStaleTailKeepsItsAppliedGroupsAndPreexistingRedo() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var editor = AeEditor.plainText(Path.of("source.txt"), "base");
+      try {
+        var area = (InlineSourceArea) editor.area();
+        var step = new Object();
+        editor.appendHistoryStep(step, "Shared edit", editor::completeLinkedEdit);
+        typeGroup(area, "A");
+        typeGroup(area, "B");
+        typeGroup(area, "C");
+        area.undoLastAction();
+        editor.withoutHistory(() -> area.replaceRange("X", 4, 5));
+        area.select(1, 3);
+
+        int count = editor.typingAboveHistoryStep(step);
+        assertEquals(2, count);
+        assertFalse(editor.canRewindTyping(step, count));
+        assertEquals("baseXB", area.getText());
+        assertEquals("as", area.getSelectedText());
+        assertEquals(2, editor.typingAboveHistoryStep(step));
+
+        // If replay stops after one successful undo, only that group needs to be redone.
+        assertTrue(editor.tryCompleteTyping(false));
+        assertEquals("baseX", area.getText());
+        int caret = area.getCaretPosition();
+        assertFalse(editor.tryCompleteTyping(false));
+        assertEquals("baseX", area.getText());
+        assertEquals(caret, area.getCaretPosition());
+        assertEquals(1, editor.typingAboveHistoryStep(step));
+        assertTrue(editor.tryCompleteTyping(true));
+        assertEquals("baseXB", area.getText());
+        assertEquals(2, editor.typingAboveHistoryStep(step));
+        assertTrue(editor.tryCompleteTyping(true));
+        assertEquals("baseXBC", area.getText());
+        assertFalse(editor.tryCompleteTyping(true));
+      } finally {
+        editor.dispose();
+      }
+    });
+  }
+
+  @Test
+  void tailPreflightUsesTheSourceProducedByEachNewerGroup() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var editor = AeEditor.plainText(Path.of("source.txt"), "base");
+      try {
+        var area = (InlineSourceArea) editor.area();
+        var earlier = new Object();
+        var step = new Object();
+        editor.appendHistoryStep(earlier, "Earlier edit", editor::completeLinkedEdit);
+        editor.appendHistoryStep(step, "Shared edit", editor::completeLinkedEdit);
+        typeGroup(area, "A");
+        area.beginAtomicEdit();
+        try {
+          area.replaceRange("", 0, 2);
+          area.append("B");
+        } finally {
+          area.endAtomicEdit();
+        }
+        typeGroup(area, "C");
+        assertTrue(editor.tryCompleteTyping(false));
+
+        assertEquals("seAB", area.getText());
+        assertFalse(editor.canRewindTyping(earlier, 2));
+        assertFalse(editor.canRewindTyping(step, -1));
+        assertFalse(editor.canRewindTyping(step, 1));
+        assertFalse(editor.canRewindTyping(step, 3));
+        assertTrue(editor.canRewindTyping(step, 2));
+        assertEquals("seAB", area.getText());
+
+        assertTrue(editor.tryCompleteTyping(false));
+        assertEquals("baseA", area.getText());
+        assertTrue(editor.tryCompleteTyping(false));
+        assertEquals("base", area.getText());
+        assertTrue(editor.canRewindTyping(step, 0));
+        assertFalse(editor.tryCompleteTyping(false));
+        assertSame(step, editor.linkedEdit(false));
+
+        assertTrue(editor.tryCompleteTyping(true));
+        assertEquals("baseA", area.getText());
+        editor.withoutHistory(() -> area.replaceRange("X", 0, 1));
+        assertFalse(editor.tryCompleteTyping(true));
+        assertEquals("XaseA", area.getText());
+        assertEquals(1, editor.typingAboveHistoryStep(step));
+        editor.withoutHistory(() -> area.replaceRange("b", 0, 1));
+        assertTrue(editor.tryCompleteTyping(true));
+        assertEquals("seAB", area.getText());
+        area.redoLastAction();
+        assertEquals("seABC", area.getText());
+        assertFalse(area.canRedo());
+      } finally {
+        editor.dispose();
+      }
+    });
+  }
+
+  @Test
+  void workspaceTypingReplayWaitsForCompositionAndAtomicEdits() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var editor = AeEditor.plainText(Path.of("source.txt"), "base");
+      try {
+        var area = (InlineSourceArea) editor.area();
+        var step = new Object();
+        editor.appendHistoryStep(step, "Shared edit", editor::completeLinkedEdit);
+        typeGroup(area, "A");
+        typeGroup(area, "B");
+        assertTrue(editor.tryCompleteTyping(false));
+
+        area.setCaretPosition(2);
+        inputMethodDraft(area, "xy");
+        assertFalse(editor.canRewindTyping(step, 1));
+        assertFalse(editor.tryCompleteTyping(false));
+        assertFalse(editor.tryCompleteTyping(true));
+        assertEquals("baxyseA", area.getText());
+        inputMethodDraft(area, null);
+        assertEquals("baseA", area.getText());
+
+        area.beginAtomicEdit();
+        try {
+          assertFalse(editor.canRewindTyping(step, 1));
+          assertFalse(editor.tryCompleteTyping(false));
+          assertFalse(editor.tryCompleteTyping(true));
+        } finally {
+          area.endAtomicEdit();
+        }
+        assertTrue(editor.canRewindTyping(step, 1));
+        assertTrue(editor.tryCompleteTyping(true));
+        assertEquals("baseAB", area.getText());
+      } finally {
+        editor.dispose();
+      }
+    });
+  }
+
+  @Test
+  void workspaceTypingReplayRefusesToSkipAnInsignificantEdit() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var editor = AeEditor.plainText(Path.of("source.txt"), "base");
+      try {
+        var area = (InlineSourceArea) editor.area();
+        var step = new Object();
+        editor.appendHistoryStep(step, "Shared edit", editor::completeLinkedEdit);
+        typeGroup(area, "A");
+        var insignificant =
+            new AbstractUndoableEdit() {
+              @Override
+              public boolean isSignificant() {
+                return false;
+              }
+            };
+        area.linkedUndo().addEdit(insignificant);
+        typeGroup(area, "B");
+
+        assertFalse(editor.canRewindTyping(step, 2));
+        assertTrue(editor.tryCompleteTyping(false));
+        assertFalse(editor.tryCompleteTyping(false));
+        assertEquals("baseA", area.getText());
+        assertTrue(insignificant.canUndo());
+
+        area.undoLastAction();
+        assertTrue(insignificant.canRedo());
+        assertTrue(editor.tryCompleteTyping(true));
+        assertFalse(editor.tryCompleteTyping(true));
+        assertEquals("baseA", area.getText());
+        assertTrue(insignificant.canRedo());
+      } finally {
+        editor.dispose();
+      }
     });
   }
 

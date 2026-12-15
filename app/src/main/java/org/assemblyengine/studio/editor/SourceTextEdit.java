@@ -130,6 +130,7 @@ final class SourceTextEdit extends AbstractUndoableEdit {
   }
 
   boolean canReplay(boolean redo, boolean composing) {
+    if (document != area.getDocument()) return false;
     if (usesDraft()) return redo ? draft.swingEdit().canRedo() : draft.swingEdit().canUndo();
     // Let the input method finish the draft. Asking it to end here can commit new typing and
     // change the very history target the builder selected.

@@ -15,13 +15,9 @@ import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.geom.Rectangle2D;
-import java.lang.ref.WeakReference;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.function.BiFunction;
-import java.util.function.Consumer;
 import javax.accessibility.Accessible;
 import javax.accessibility.AccessibleContext;
 import javax.swing.AbstractAction;
@@ -31,11 +27,6 @@ import javax.swing.JLabel;
 import javax.swing.JPopupMenu;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
-import javax.swing.UIManager;
-import javax.swing.event.DocumentEvent;
-import javax.swing.event.UndoableEditEvent;
-import javax.swing.text.AbstractDocument.DefaultDocumentEvent;
-import javax.swing.text.AttributeSet;
 import javax.swing.text.BadLocationException;
 import javax.swing.text.DefaultEditorKit;
 import javax.swing.text.Document;
@@ -44,18 +35,10 @@ import javax.swing.text.Element;
 import javax.swing.text.JTextComponent;
 import javax.swing.text.Position;
 import javax.swing.text.Segment;
-import javax.swing.text.StyleConstants;
 import javax.swing.text.TabExpander;
 import javax.swing.text.View;
-import javax.swing.undo.AbstractUndoableEdit;
-import javax.swing.undo.CompoundEdit;
-import javax.swing.undo.UndoableEdit;
-import org.assemblyengine.studio.editor.AeEditor.AcceptanceMark;
-import org.assemblyengine.studio.editor.AeEditor.DraftMark;
 import org.assemblyengine.studio.editor.AeEditor.FindingMark;
-import org.assemblyengine.studio.editor.SourceTextEdit.Composition;
 import org.assemblyengine.studio.theme.StudioTheme;
-import org.fife.ui.rsyntaxtextarea.RSyntaxDocument;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaEditorKit;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextAreaUI;
@@ -91,7 +74,7 @@ class InlineSourceArea extends OffscreenTextArea {
 
   private final int sourceRightInset = getRightHandSideCorrection();
   private Map<Integer, FindingMark> findingMarks = Map.of();
-  private java.util.List<JLabel> accessibleMarks;
+  private List<JLabel> accessibleMarks;
   private JComponent card;
   private Position anchor;
   private int cardHeight;
@@ -121,13 +104,7 @@ class InlineSourceArea extends OffscreenTextArea {
     try {
       var caret = modelToView2D(offset);
       if (caret == null || point.y < caret.getY() || point.y >= caret.getMaxY()) return -1;
-      if (point.x < caret.getX()) {
-        if (offset == 0) return -1;
-        var previous = modelToView2D(offset - 1);
-        return previous != null && previous.getY() == caret.getY() && point.x >= previous.getX()
-            ? offset - 1
-            : -1;
-      }
+      if (point.x < caret.getX()) return precedingCharacterAt(point, offset, caret);
       if (offset == getDocument().getLength()) return -1;
       var next = modelToView2D(offset + 1);
       if (next == null) return -1;
@@ -137,6 +114,15 @@ class InlineSourceArea extends OffscreenTextArea {
     } catch (BadLocationException impossible) {
       throw new IllegalStateException(impossible);
     }
+  }
+
+  private int precedingCharacterAt(Point point, int offset, Rectangle2D caret)
+      throws BadLocationException {
+    if (offset == 0) return -1;
+    var previous = modelToView2D(offset - 1);
+    return previous != null && previous.getY() == caret.getY() && point.x >= previous.getX()
+        ? offset - 1
+        : -1;
   }
 
   private double wrappedCharacterRight(int offset, Rectangle2D caret) {
@@ -240,21 +226,20 @@ class InlineSourceArea extends OffscreenTextArea {
       super.processInputMethodEvent(event);
       return;
     }
-    var previousDraft = document.composition;
+    var previousDraft = document.composition();
     var text = event.getText();
     if (previousDraft != null
         || text != null
             && text.getEndIndex() - text.getBeginIndex() > event.getCommittedCharacterCount()) {
       linkedUndo().sealTyping();
     }
-    boolean wasUpdating = document.updatingComposition;
-    document.updatingComposition = true;
+    boolean wasUpdating = document.setUpdatingComposition(true);
     try {
       document.finishEmptyComposition();
       super.processInputMethodEvent(event);
     } finally {
-      document.updatingComposition = wasUpdating;
-      if (previousDraft != null && previousDraft != document.composition) {
+      document.setUpdatingComposition(wasUpdating);
+      if (previousDraft != null && previousDraft != document.composition()) {
         linkedUndo().releaseFinishedDrafts();
       }
     }
@@ -263,121 +248,23 @@ class InlineSourceArea extends OffscreenTextArea {
   @Override
   protected boolean saveComposedText(int position) {
     var document = (SourceDocument) getDocument();
-    boolean wasUpdating = document.updatingComposition;
-    document.updatingComposition = true;
+    boolean wasUpdating = document.setUpdatingComposition(true);
     try {
       return super.saveComposedText(position);
     } finally {
-      document.updatingComposition = wasUpdating;
+      document.setUpdatingComposition(wasUpdating);
     }
   }
 
   @Override
   protected void restoreComposedText() {
     var document = (SourceDocument) getDocument();
-    boolean wasUpdating = document.updatingComposition;
-    document.updatingComposition = true;
+    boolean wasUpdating = document.setUpdatingComposition(true);
     try {
       super.restoreComposedText();
     } finally {
-      document.updatingComposition = wasUpdating;
+      document.setUpdatingComposition(wasUpdating);
       linkedUndo().releaseFinishedDrafts();
-    }
-  }
-
-  private static final class SourceDocument extends RSyntaxDocument {
-    private boolean updatingComposition;
-    private boolean captureRemoval = true;
-    private Composition composition;
-    private DefaultDocumentEvent composedRemoval;
-    private SourceTextEdit.Change removedText;
-
-    SourceDocument() {
-      super(SYNTAX_STYLE_NONE);
-    }
-
-    @Override
-    protected void insertUpdate(DefaultDocumentEvent event, AttributeSet attributes) {
-      super.insertUpdate(event, attributes);
-      if (updatingComposition
-          && attributes != null
-          && attributes.isDefined(StyleConstants.ComposedTextAttribute)) {
-        finishComposition();
-        // Use the same positions as Swing, even if a deletion collapses the range or removes
-        // its element attributes. A native undo restores those positions with the text.
-        try {
-          int start = event.getOffset();
-          composition =
-              new Composition(createPosition(start), createPosition(start + event.getLength()));
-        } catch (BadLocationException invalidEvent) {
-          throw new IllegalStateException(invalidEvent);
-        }
-      }
-    }
-
-    @Override
-    protected void removeUpdate(DefaultDocumentEvent event) {
-      boolean startsComposed = startsInComposedText(event.getOffset());
-      boolean replacingDraft =
-          updatingComposition
-              && composition != null
-              && composition.isRange(event.getOffset(), event.getLength());
-      if (replacingDraft) finishComposition();
-      // Swing checks only the first character. When a real edit starts in composed text, it
-      // drops the undo event for the entire removal, including any committed source it removed.
-      if (startsComposed && !updatingComposition) composedRemoval = event;
-      // The undo event arrives after the text has already been removed.
-      removedText =
-          captureRemoval && !replacingDraft && !(startsComposed && updatingComposition)
-              ? snapshot(event)
-              : null;
-      super.removeUpdate(event);
-    }
-
-    private boolean startsInComposedText(int offset) {
-      Element leaf = getDefaultRootElement();
-      while (!leaf.isLeaf()) leaf = leaf.getElement(leaf.getElementIndex(offset));
-      return leaf.getAttributes().isDefined(StyleConstants.ComposedTextAttribute);
-    }
-
-    void finishEmptyComposition() {
-      if (composition != null && composition.length() == 0) finishComposition();
-    }
-
-    private void finishComposition() {
-      if (composition != null) composition.finish();
-      composition = null;
-    }
-
-    @Override
-    protected void fireRemoveUpdate(DocumentEvent event) {
-      // Undo and redo also notify document listeners; match only the original removal.
-      var missing = event == composedRemoval ? composedRemoval : null;
-      if (missing != null) composedRemoval = null;
-      super.fireRemoveUpdate(event);
-      if (missing != null) fireUndoableEditUpdate(new UndoableEditEvent(this, missing));
-    }
-
-    @Override
-    protected void fireUndoableEditUpdate(UndoableEditEvent event) {
-      try {
-        super.fireUndoableEditUpdate(event);
-      } finally {
-        removedText = null;
-      }
-    }
-
-    SourceTextEdit.Change changedText(DocumentEvent event) {
-      return event.getType() == DocumentEvent.EventType.REMOVE ? removedText : snapshot(event);
-    }
-
-    private SourceTextEdit.Change snapshot(DocumentEvent event) {
-      try {
-        int offset = event.getOffset();
-        return new SourceTextEdit.Change(offset, getText(offset, event.getLength()), composition);
-      } catch (BadLocationException invalidEvent) {
-        throw new IllegalStateException(invalidEvent);
-      }
     }
   }
 
@@ -388,398 +275,6 @@ class InlineSourceArea extends OffscreenTextArea {
 
   LinkedUndo linkedUndo() {
     return (LinkedUndo) getUndoManager();
-  }
-
-  /// Keep text changes in the editor's normal chronological undo history, but let the workspace
-  /// move the files before advancing any of the affected editors' undo cursors.
-  static final class LinkedUndo extends RUndoManager {
-    private record Link(Object key, Consumer<Boolean> replay) {}
-
-    private final InlineSourceArea area;
-    private boolean suppress;
-    private Group typing;
-    private int lastCaret;
-    private int atomicDepth;
-    private WeakReference<Admission> pendingAdmission = new WeakReference<>(null);
-    Runnable typed = () -> {};
-
-    private static final class Step extends AbstractUndoableEdit {
-      private final Link link;
-      private final String name;
-
-      Step(Object key, String name, Consumer<Boolean> replay) {
-        link = new Link(key, replay);
-        this.name = name;
-      }
-
-      @Override
-      public String getPresentationName() {
-        return name;
-      }
-    }
-
-    // Swing advances its cursor before invoking a compound edit. Own the group's members so
-    // we can check their offsets in replay order before changing either the cursor or the text.
-    private static final class Group extends CompoundEdit {
-      @Override
-      public boolean isInProgress() {
-        // Open typing is immediately undoable. Replay seals it before calling Swing.
-        return false;
-      }
-
-      boolean canReplay(InlineSourceArea area, boolean redo, boolean composing) {
-        if (redo ? !canRedo() : !canUndo()) return false;
-        if (edits.size() == 1) {
-          var edit = edits.getFirst();
-          return canReplay(edit, redo, composing)
-              && (!(edit instanceof SourceTextEdit text) || text.matchesCurrentSource(redo));
-        }
-        var preview = new StringBuilder(area.getText());
-        for (var edit : redo ? edits : edits.reversed()) {
-          if (!canReplay(edit, redo, composing)) return false;
-          if (edit instanceof SourceTextEdit text && !text.preview(preview, redo)) return false;
-        }
-        return true;
-      }
-
-      private static boolean canReplay(UndoableEdit edit, boolean redo, boolean composing) {
-        if (redo ? !edit.canRedo() : !edit.canUndo()) return false;
-        return !(edit instanceof SourceTextEdit text) || text.canReplay(redo, composing);
-      }
-
-      boolean releaseFinishedDrafts() {
-        boolean empty = true;
-        for (var edit : edits) {
-          if (!(edit instanceof SourceTextEdit text) || !text.releaseFinishedDraft()) empty = false;
-        }
-        return empty;
-      }
-    }
-
-    LinkedUndo(InlineSourceArea area) {
-      super(area);
-      this.area = area;
-    }
-
-    void append(Object key, String name, Consumer<Boolean> replay) {
-      var next = linkAt(true);
-      if (composing() && next != null && next.key().equals(key)) {
-        // Text-only workspace replay can publish a link that was hidden from the Redo check.
-        // Advance that link in place so publication keeps the following redo history intact.
-        complete(true);
-        return;
-      }
-      sealTyping();
-      super.addEdit(new Step(key, name, replay));
-      updateActions();
-    }
-
-    private void sealTyping() {
-      if (typing == null || atomicDepth != 0) return;
-      typing.end();
-      typing = null;
-    }
-
-    @Override
-    public void beginInternalAtomicEdit() {
-      if (!isEnabled()) return;
-      sealTyping();
-      atomicDepth++;
-    }
-
-    @Override
-    public void endInternalAtomicEdit() {
-      if (atomicDepth == 0 || --atomicDepth != 0 || typing == null) return;
-      var group = typing;
-      sealTyping();
-      if (!group.releaseFinishedDrafts()) super.addEdit(group);
-      updateActions();
-    }
-
-    private void record(UndoableEdit edit) {
-      int caret = area.getCaretPosition();
-      boolean newline = edit instanceof SourceTextEdit text && text.isSingleNewline();
-      if (newline || Math.abs(caret - lastCaret) > 1) sealTyping();
-      lastCaret = caret;
-      if (typing == null) {
-        typing = new Group();
-        typing.addEdit(edit);
-        if (atomicDepth == 0) {
-          super.addEdit(typing);
-          updateActions();
-        }
-      } else typing.addEdit(edit);
-      if (newline) sealTyping();
-    }
-
-    private void releaseFinishedDrafts() {
-      for (int i = edits.size() - 1; i >= 0; i--) {
-        if (edits.get(i) instanceof Group group && group.releaseFinishedDrafts()) trimEdits(i, i);
-      }
-      updateActions();
-    }
-
-    record Boundary(
-        WeakReference<LinkedUndo> owner, WeakReference<UndoableEdit> preceding, boolean empty)
-        implements DraftMark {}
-
-    // A Keep runs alone. Track its insertion point through branch changes and history eviction
-    // without holding on to an edit or the text it can restore.
-    static final class Admission implements AcceptanceMark {
-      private int position;
-      private int redoEnd;
-
-      Admission(int position, int redoEnd) {
-        this.position = position;
-        this.redoEnd = redoEnd;
-      }
-
-      void trimmed(int from, int to) {
-        position = afterTrim(position, from, to);
-        redoEnd = afterTrim(redoEnd, from, to);
-      }
-
-      private static int afterTrim(int position, int from, int to) {
-        return position - Math.max(0, Math.min(position, to + 1) - from);
-      }
-    }
-
-    DraftMark boundary() {
-      sealTyping();
-      var preceding = editToBeUndone();
-      return new Boundary(
-          new WeakReference<>(this), new WeakReference<>(preceding), preceding == null);
-    }
-
-    AcceptanceMark admitAcceptance() {
-      sealTyping();
-      var admission = new Admission(cursor(), edits.size());
-      pendingAdmission = new WeakReference<>(admission);
-      return admission;
-    }
-
-    @Override
-    protected void trimEdits(int from, int to) {
-      var admission = pendingAdmission.get();
-      if (admission != null) admission.trimmed(from, to);
-      int open = typing == null ? -1 : edits.indexOf(typing);
-      if (open >= 0 && open >= from && open <= to) typing = null;
-      super.trimEdits(from, to);
-    }
-
-    @Override
-    public void discardAllEdits() {
-      var admission = pendingAdmission.get();
-      if (admission != null) admission.trimmed(0, edits.size() - 1);
-      super.discardAllEdits();
-      typing = null;
-      atomicDepth = 0;
-    }
-
-    /// Once a draft is accepted, its checkpoint owns the file changes. Native edits that
-    /// implemented those changes must not also appear below the single acceptance step.
-    List<Object> coalesceAfter(Object token) {
-      int first = firstAfter(token);
-      if (first < 0) return List.of();
-      sealTyping();
-      var shared = new ArrayList<Object>();
-      trimHistory(first, edits.size(), shared);
-      updateActions();
-      return shared;
-    }
-
-    private int firstAfter(Object token) {
-      if (!(token instanceof Boundary boundary) || boundary.owner().get() != this) return -1;
-      if (boundary.empty()) return 0;
-      int index = edits.lastIndexOf(boundary.preceding().get());
-      return index < 0 ? -1 : index + 1;
-    }
-
-    List<Object> publishAcceptance(
-        Object key,
-        String name,
-        Consumer<Boolean> replay,
-        DraftMark draft,
-        AcceptanceMark admitted) {
-      sealTyping();
-      var admission = pendingAdmission.get();
-      var step = new Step(key, name, replay);
-      if (admission == null || admission != admitted) {
-        // A tab opened since admission has the shared links it opened with, then its own
-        // typing. None of that typing was part of the accepted revision.
-        insertApplied(firstNativeEdit(), step);
-        updateActions();
-        return List.of();
-      }
-      pendingAdmission.clear();
-      int cursor = cursor();
-      int boundary = Math.min(cursor, admission.position);
-      var shared = new ArrayList<Object>();
-      // As with a new edit, retire redo that already existed at admission. A redo created
-      // while Keep was in flight can still restore the builder's later typing.
-      trimHistory(Math.max(cursor, admission.position), admission.redoEnd, shared);
-      int first = firstAfter(draft);
-      if (first >= 0 && first < boundary) {
-        trimHistory(first, boundary, shared);
-        boundary = first;
-      }
-      insertApplied(boundary, step);
-      updateActions();
-      return shared;
-    }
-
-    private void trimHistory(int from, int to, List<Object> shared) {
-      if (from >= to) return;
-      for (int i = from; i < to; i++)
-        if (edits.get(i) instanceof Step step) shared.add(step.link.key());
-      trimEdits(from, to - 1);
-    }
-
-    private int cursor() {
-      var next = editToBeRedone();
-      return next == null ? edits.size() : edits.indexOf(next);
-    }
-
-    private int firstNativeEdit() {
-      int position = 0;
-      int cursor = cursor();
-      while (position < cursor && edits.get(position) instanceof Step) position++;
-      return position;
-    }
-
-    private void insertApplied(int position, Step step) {
-      // Redo the text-free link at Swing's cursor to advance it without replaying typing or
-      // dropping redo. Then move the link below the applied typing in the same history.
-      int cursor = cursor();
-      step.undo();
-      edits.add(cursor, step);
-      redoTo(step);
-      Collections.rotate(edits.subList(position, cursor + 1), 1);
-      trimForLimit();
-    }
-
-    void forget(Object key) {
-      boolean removed = false;
-      for (int i = edits.size() - 1; i >= 0; i--) {
-        if (edits.get(i) instanceof Step step && step.link.key().equals(key)) {
-          trimEdits(i, i);
-          removed = true;
-        }
-      }
-      if (removed) updateActions();
-    }
-
-    void withoutRecording(Runnable write) {
-      var source = area.getDocument() instanceof SourceDocument document ? document : null;
-      boolean wasCapturingRemoval = source != null && source.captureRemoval;
-      boolean previous = suppress;
-      suppress = true;
-      // Restores can replace entire buffers. No history entry needs a copy of that removal.
-      if (source != null) source.captureRemoval = false;
-      try {
-        write.run();
-      } finally {
-        if (source != null) source.captureRemoval = wasCapturingRemoval;
-        suppress = previous;
-      }
-    }
-
-    @Override
-    public boolean addEdit(UndoableEdit edit) {
-      return !suppress && super.addEdit(edit);
-    }
-
-    @Override
-    public void undoableEditHappened(UndoableEditEvent event) {
-      if (suppress || !isEnabled()) return;
-      var edit = event.getEdit();
-      if (edit instanceof DefaultDocumentEvent change
-          && change.getDocument() instanceof SourceDocument source
-          && change.getType() != DocumentEvent.EventType.CHANGE) {
-        var text = source.changedText(change);
-        if (text == null) return;
-        edit = new SourceTextEdit(area, change, text);
-      }
-      record(edit);
-      typed.run();
-    }
-
-    private Link linkAt(boolean redo) {
-      var edit = redo ? editToBeRedone() : editToBeUndone();
-      return edit instanceof Step step ? step.link : null;
-    }
-
-    String name(boolean redo) {
-      var edit = redo ? editToBeRedone() : editToBeUndone();
-      return edit == null ? null : edit instanceof Step step ? step.name : "Typing";
-    }
-
-    Object linkedEdit(boolean redo) {
-      if (redo && composing()) return null;
-      var link = linkAt(redo);
-      return link == null ? null : link.key();
-    }
-
-    int typingAbove(Object key) {
-      // Workspace Undo uses this count to rewind typing before replacing its source files.
-      if (composing()) return -1;
-      int count = 0;
-      for (int i = edits.indexOf(editToBeUndone()); i >= 0; i--) {
-        var edit = edits.get(i);
-        if (edit instanceof Step step) return step.link.key() == key ? count : -1;
-        if (edit.isSignificant()) count++;
-      }
-      return -1;
-    }
-
-    void discardRedoAfter(Object key) {
-      var next = editToBeRedone();
-      if (next instanceof Step step && step.link.key() == key) {
-        int first = edits.indexOf(next) + 1;
-        if (first < edits.size()) trimEdits(first, edits.size() - 1);
-        updateActions();
-      }
-    }
-
-    @Override
-    public void undo() {
-      replay(false);
-    }
-
-    @Override
-    public void redo() {
-      replay(true);
-    }
-
-    @Override
-    public void undoOrRedo() {
-      replay(editToBeRedone() != null);
-    }
-
-    private void replay(boolean redo) {
-      var link = linkAt(redo);
-      if (link == null) complete(redo);
-      else if (composing()) UIManager.getLookAndFeel().provideErrorFeedback(area);
-      else link.replay().accept(redo);
-    }
-
-    void complete(boolean redo) {
-      var target = redo ? editToBeRedone() : editToBeUndone();
-      if (target instanceof Group group && !group.canReplay(area, redo, composing())) {
-        UIManager.getLookAndFeel().provideErrorFeedback(area);
-        return;
-      }
-      sealTyping();
-      withoutRecording(() -> {
-        if (redo) super.redo();
-        else super.undo();
-      });
-    }
-
-    private boolean composing() {
-      return area.getDocument() instanceof SourceDocument source
-          && (source.updatingComposition || source.composition != null);
-    }
   }
 
   void showAfter(int line, JComponent component) throws BadLocationException {

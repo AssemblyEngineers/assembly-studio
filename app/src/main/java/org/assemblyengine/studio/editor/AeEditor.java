@@ -160,6 +160,20 @@ public final class AeEditor {
     return area.linkedUndo().typingAbove(step);
   }
 
+  /// Returns true if exactly `count` native typing groups are applied above this workspace step and
+  /// all can be undone in order. An empty tail requires the step to be next on Undo. Call on the
+  /// event thread before rewinding the editors. The check leaves source and history intact, and
+  /// refuses while input method composition or an atomic edit is in progress.
+  public boolean canRewindTyping(Object step, int count) {
+    return area.linkedUndo().canRewindTyping(step, count);
+  }
+
+  /// Replays one adjacent native typing group on the event thread. Returns true only when the
+  /// history cursor moved. A shared step, active composition or stale group leaves it in place.
+  public boolean tryCompleteTyping(boolean redo) {
+    return area.linkedUndo().tryCompleteTyping(redo);
+  }
+
   public void discardRedoAfterHistoryStep(Object step) {
     area.linkedUndo().discardRedoAfter(step);
   }
@@ -177,7 +191,7 @@ public final class AeEditor {
   }
 
   /// Marks native history before a proposal starts, without retaining its editor.
-  public sealed interface DraftMark permits InlineSourceArea.LinkedUndo.Boundary {}
+  public sealed interface DraftMark permits LinkedUndo.Boundary {}
 
   public DraftMark historyBoundary() {
     return area.linkedUndo().boundary();
@@ -188,7 +202,7 @@ public final class AeEditor {
   }
 
   /// Marks where a Keep can be published in one tab, without retaining its document.
-  public sealed interface AcceptanceMark permits InlineSourceArea.LinkedUndo.Admission {}
+  public sealed interface AcceptanceMark permits LinkedUndo.Admission {}
 
   /// Seals the typing covered by a Keep at the point when the file worker admits it.
   public AcceptanceMark admitHistoryAcceptance() {
