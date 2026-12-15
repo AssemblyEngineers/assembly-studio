@@ -229,6 +229,7 @@ final class ElementInspector extends ToolWindow {
       boolean trusted,
       long connection,
       long revision,
+      long designCheckRevision,
       boolean checking,
       Optional<String> snapshot,
       Map<String, Integer> versions) {
@@ -238,6 +239,7 @@ final class ElementInspector extends ToolWindow {
           trusted,
           lsp.connectionGeneration(),
           lsp.elementsRevision(),
+          lsp.designCheckRevision(),
           lsp.checkingDesign(),
           lsp.elementsSnapshot(),
           lsp.fileVersions());

@@ -1700,7 +1700,7 @@ public class ElementInspectorTest {
                 switch (method.getName()) {
                   case "state" -> LanguageServer.State.READY;
                   case "elementsSnapshot" -> snapshot;
-                  case "connectionGeneration", "elementsRevision" -> 0L;
+                  case "connectionGeneration", "elementsRevision", "designCheckRevision" -> 0L;
                   case "fileVersions" -> Map.of(versionedPath, 1);
                   case "checkingDesign" -> false;
                   case "elements" -> elements;

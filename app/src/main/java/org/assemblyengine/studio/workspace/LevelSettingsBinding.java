@@ -1,9 +1,11 @@
 package org.assemblyengine.studio.workspace;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.api.Contributions.LevelSettings;
+import org.assemblyengine.studio.api.Jobs.Box;
 import org.assemblyengine.studio.serve.MemberValue;
 import org.assemblyengine.studio.serve.WorkspaceClient.Members;
 import org.assemblyengine.studio.serve.WorkspaceClient.Settings;
@@ -16,17 +18,24 @@ final class LevelSettingsBinding {
   private LevelSettings projection;
 
   Optional<LevelSettings> resolve(
-      String component, String element, Members members, Settings settings) {
+      String component,
+      String element,
+      Members members,
+      Settings settings,
+      boolean bindingCurrent) {
     var owner = members.element();
     if (!owner.component().equals(component) || !owner.name().equals(element))
       return Optional.empty();
-    if (members != selection || settings != site) {
+    // The opt-in list certifies known protections for its binding. A finding can mark that same
+    // binding stale, and an overtaken binding can still supply scalars from its retained text.
+    Optional<List<Box>> protections = bindingCurrent ? settings.protections() : Optional.empty();
+    if (members != selection || settings != site || !projection.protections().equals(protections)) {
       var source = members.retained();
       var groupSource = settings.retained();
       if (source.compile() != groupSource.compile()
           || !source.snapshot().equals(groupSource.snapshot())
           || !source.versions().equals(groupSource.versions())) return Optional.empty();
-      projection = project(members, settings);
+      projection = project(members, settings, protections);
       selection = members;
       site = settings;
     }
@@ -39,7 +48,8 @@ final class LevelSettingsBinding {
     projection = null;
   }
 
-  private static LevelSettings project(Members members, Settings settings) {
+  private static LevelSettings project(
+      Members members, Settings settings, Optional<List<Box>> protections) {
     var values = new LinkedHashMap<String, String>();
     for (var member : members.members()) {
       members.effective(member).ifPresent(value -> putScalar(values, member.name(), value));
@@ -54,14 +64,7 @@ final class LevelSettingsBinding {
               setting.value().ifPresent(value -> putScalar(effective, name, value)));
       groups.put(group.group(), effective);
     }
-    // Matching stale replies can still supply scalars for the retained text. Protection facts
-    // require both replies to describe the current compile.
-    return new LevelSettings(
-        values,
-        groups,
-        members.retained().stale() || settings.retained().stale()
-            ? Optional.empty()
-            : settings.protections());
+    return new LevelSettings(values, groups, protections);
   }
 
   private static void putScalar(Map<String, String> fields, String name, MemberValue value) {

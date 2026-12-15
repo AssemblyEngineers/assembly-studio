@@ -11,6 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Container;
+import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
@@ -26,6 +27,7 @@ import org.assemblyengine.studio.api.Jobs.Box;
 import org.assemblyengine.studio.api.Jobs.Cell;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServer.DesignCheck;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.schematic.SchematicView;
@@ -37,6 +39,10 @@ import org.junit.jupiter.api.Test;
 
 class SiteSettingsPageTest {
   private static final String COMPONENT = "terrain";
+  private static final String PROTECTION_FIELD =
+      ",\"protections\":[{\"min\":[3,-1,5],\"max\":[4,0,6]}]";
+  private static final List<Box> PROTECTIONS =
+      List.of(new Box(new Cell(3, -1, 5), new Cell(4, 0, 6)));
   private static final List<Element> ELEMENTS =
       List.of(
           new Element("grade", "pad", COMPONENT, "grade.ae", 0, 2, null),
@@ -75,22 +81,91 @@ class SiteSettingsPageTest {
   @Test
   void anEngineReplacementInvalidatesLevelProtectionsEvenAtTheSameSnapshot() throws Exception {
     try (var fixture = onEdt(Fixture::new)) {
-      SwingUtilities.invokeAndWait(
-          () -> fixture.deliver(3, ",\"protections\":[{\"min\":[3,-1,5],\"max\":[4,0,6]}]"));
+      SwingUtilities.invokeAndWait(() -> fixture.deliver(3, PROTECTION_FIELD));
       SwingUtilities.invokeAndWait(() -> {
-        var settings = fixture.inspector.levelSettings(COMPONENT, "grade").orElseThrow();
-        assertEquals(
-            Optional.of(List.of(new Box(new Cell(3, -1, 5), new Cell(4, 0, 6)))),
-            settings.protections());
+        fixture.assertProtections(Optional.of(PROTECTIONS));
         fixture.generation++;
         assertTrue(fixture.inspector.levelSettings(COMPONENT, "grade").isEmpty());
         fixture.inspector.refreshFromLanguage();
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(fixture.inspector.levelSettings(COMPONENT, "grade").isEmpty());
         fixture.deliver(5, ",\"protections\":[]");
       });
       SwingUtilities.invokeAndWait(() -> {
         fixture.assertHiddenFacts("grade", "5");
-        var settings = fixture.inspector.levelSettings(COMPONENT, "grade").orElseThrow();
-        assertEquals(Optional.of(List.of()), settings.protections());
+        fixture.assertProtections(Optional.of(List.of()));
+      });
+    }
+  }
+
+  @Test
+  void aClosedFileCheckCanOvertakeProtectionsWithoutChangingOpenVersions() throws Exception {
+    try (var fixture = onEdt(Fixture::new)) {
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.stale = true;
+        fixture.completed = Optional.of(new DesignCheck(1, true));
+        fixture.inspector.refresh();
+        fixture.deliver(3, PROTECTION_FIELD);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.assertProtections(Optional.of(PROTECTIONS));
+        fixture.checking = true;
+        assertTrue(fixture.inspector.levelSettings(COMPONENT, "grade").isEmpty());
+
+        fixture.checking = false;
+        fixture.completed = Optional.of(new DesignCheck(2, false));
+        fixture.assertHiddenFacts("grade", "3");
+        fixture.assertProtections(Optional.empty());
+
+        // A newer status can arrive before the matching elements and inspector replies.
+        fixture.completed = Optional.of(new DesignCheck(3, true));
+        fixture.assertProtections(Optional.empty());
+      });
+    }
+  }
+
+  @Test
+  void aNewSourceCheckWithdrawsProtectionsBeforeStatusChanges() throws Exception {
+    try (var fixture = onEdt(Fixture::new)) {
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.completed = Optional.of(new DesignCheck(1, true));
+        fixture.deliver(3, PROTECTION_FIELD);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.assertProtections(Optional.of(PROTECTIONS));
+        // The elements read has settled, but Studio still has the previous compile's status.
+        fixture.designCheckRevision++;
+        fixture.assertProtections(Optional.empty());
+        fixture.inspector.refreshFromLanguage();
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.assertProtections(Optional.empty());
+        fixture.completed = Optional.of(new DesignCheck(2, true));
+        fixture.recheck();
+        fixture.deliver(7, ",\"protections\":[]");
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.assertHiddenFacts("grade", "7");
+        fixture.assertProtections(Optional.of(List.of()));
+      });
+    }
+  }
+
+  @Test
+  void aQueuedSettingsReplyCannotPublishAfterItsRequestIsSuperseded() throws Exception {
+    try (var fixture = onEdt(Fixture::new)) {
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.deliver(3, PROTECTION_FIELD);
+        fixture.inspector.refresh();
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(fixture.inspector.levelSettings(COMPONENT, "grade").isEmpty());
+        fixture.deliver(5);
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.assertHiddenFacts("grade", "5");
+        fixture.assertProtections(Optional.empty());
       });
     }
   }
@@ -211,6 +286,10 @@ class SiteSettingsPageTest {
     private final List<CompletableFuture<Object>> prints = new ArrayList<>();
     private int revision = 1;
     private long generation = 1;
+    private long designCheckRevision = 1;
+    private boolean stale;
+    private boolean checking;
+    private Optional<DesignCheck> completed = Optional.empty();
     private final ElementSelection selection = new ElementSelection();
     private final ElementInspector inspector;
 
@@ -238,7 +317,11 @@ class SiteSettingsPageTest {
                     case "elements" -> ELEMENTS;
                     case "elementsSnapshot" -> Optional.of(snapshot());
                     case "elementsRevision" -> (long) revision;
+                    case "designCheckRevision" -> designCheckRevision;
                     case "connectionGeneration" -> generation;
+                    case "completedDesignCheck" -> completed;
+                    case "checkingDesign" -> checking;
+                    case "designCurrent" -> InvocationHandler.invokeDefault(proxy, method, args);
                     default -> method.invoke(fallback, args);
                   });
     }
@@ -283,6 +366,11 @@ class SiteSettingsPageTest {
       assertEquals(interval, facts.groups().get("grading").get("interval"));
     }
 
+    void assertProtections(Optional<List<Box>> expected) {
+      var facts = inspector.levelSettings(COMPONENT, "grade").orElseThrow();
+      assertEquals(expected, facts.protections());
+    }
+
     @Override
     public long generation() {
       return generation;
@@ -308,10 +396,10 @@ class SiteSettingsPageTest {
       String path = (String) params.get("path");
       return Json.parse(
           """
-          {"compile":%d,"snapshot":"%s","versions":{},"stale":false,
+          {"compile":%d,"snapshot":"%s","versions":{},"stale":%b,
            "element":{"name":"%s","kind":"pad","component":"terrain"},"members":[]}
           """
-              .formatted(revision, snapshot(), path.substring(0, path.lastIndexOf('.'))));
+              .formatted(revision, snapshot(), stale, path.substring(0, path.lastIndexOf('.'))));
     }
 
     void deliver(int interval) {
@@ -339,7 +427,7 @@ class SiteSettingsPageTest {
       var settings =
           Json.parse(
               """
-              {"compile":%d,"snapshot":"%s","versions":{},"stale":false,
+              {"compile":%d,"snapshot":"%s","versions":{},"stale":%b,
                "groups":[
                  {"group":"grading","component":"terrain","block":null,"members":[
                    {"name":"interval","type":"INTEGER","presence":"optional","words":null,
@@ -349,7 +437,7 @@ class SiteSettingsPageTest {
                     "fields":null,"value":null,"range":null,
                     "default":4,"effectiveValue":4,"valueSource":"default"}]}]%s}
               """
-                  .formatted(revision, snapshot(), effective, protections));
+                  .formatted(revision, snapshot(), stale, effective, protections));
       assertTrue(loads.getLast().complete(settings));
     }
 

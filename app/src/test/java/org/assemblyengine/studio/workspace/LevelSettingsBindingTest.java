@@ -19,6 +19,8 @@ import org.junit.jupiter.api.Test;
 
 class LevelSettingsBindingTest {
   private static final Retained CURRENT = new Retained(5, "w5", Map.of("grade.ae", 7), false);
+  private static final Retained WITH_FINDINGS =
+      new Retained(CURRENT.compile(), CURRENT.snapshot(), CURRENT.versions(), true);
   private static final List<Box> PROTECTIONS =
       List.of(new Box(new Cell(1, -7, 2), new Cell(3, -5, 4)));
 
@@ -27,60 +29,72 @@ class LevelSettingsBindingTest {
     var binding = new LevelSettingsBinding();
     var selected = members();
     var settings = settings(CURRENT);
-    var bound = binding.resolve("terrain", "grade", selected, settings).orElseThrow();
+    var bound = binding.resolve("terrain", "grade", selected, settings, true).orElseThrow();
     assertEquals(Map.of("height", "15", "slope", "2/7", "shore", "hold"), bound.members());
     assertEquals(Map.of("grading", Map.of("interval", "3")), bound.groups());
     assertEquals(Optional.empty(), bound.protections());
-    assertSame(bound, binding.resolve("terrain", "grade", selected, settings).orElseThrow());
-    assertTrue(binding.resolve("road", "grade", selected, settings).isEmpty());
-    assertTrue(binding.resolve("terrain", "other", selected, settings).isEmpty());
+    assertSame(bound, binding.resolve("terrain", "grade", selected, settings, true).orElseThrow());
+    assertTrue(binding.resolve("road", "grade", selected, settings, true).isEmpty());
+    assertTrue(binding.resolve("terrain", "other", selected, settings, true).isEmpty());
   }
 
   @Test
   void aLaterReplyMustMatchTheCompileSnapshotAndTextRevisions() {
     var binding = new LevelSettingsBinding();
-    var selected = members();
+    var selected = members(WITH_FINDINGS);
+    var site = settings(WITH_FINDINGS, PROTECTIONS);
     assertEquals(
         Optional.of(PROTECTIONS),
-        binding
-            .resolve("terrain", "grade", selected, settings(CURRENT, PROTECTIONS))
-            .orElseThrow()
-            .protections());
+        binding.resolve("terrain", "grade", selected, site, true).orElseThrow().protections());
     for (var other :
         List.of(
-            new Retained(6, "w5", CURRENT.versions(), false),
-            new Retained(5, "w6", CURRENT.versions(), false),
-            new Retained(5, "w5", Map.of("grade.ae", 8), false))) {
+            new Retained(6, "w5", CURRENT.versions(), true),
+            new Retained(5, "w6", CURRENT.versions(), true),
+            new Retained(5, "w5", Map.of("grade.ae", 8), true))) {
       assertTrue(
-          binding.resolve("terrain", "grade", selected, settings(other, PROTECTIONS)).isEmpty());
+          binding
+              .resolve("terrain", "grade", selected, settings(other, PROTECTIONS), true)
+              .isEmpty());
+      assertTrue(binding.resolve("terrain", "grade", members(other), site, true).isEmpty());
     }
   }
 
   @Test
   void freshMatchingRepliesCanEstablishKnownAbsence() {
     var binding = new LevelSettingsBinding();
-    var bound = binding.resolve("terrain", "grade", members(), settings(CURRENT, List.of()));
+    var bound = binding.resolve("terrain", "grade", members(), settings(CURRENT, List.of()), true);
     assertEquals(Optional.of(List.of()), bound.orElseThrow().protections());
   }
 
   @Test
-  void stalenessOfEitherReplyMakesProtectionsUnknownEvenAtTheSameRevision() {
-    var stale = new Retained(CURRENT.compile(), CURRENT.snapshot(), CURRENT.versions(), true);
+  void findingsPreservePresentAndOmittedProtectionsForMatchingCurrentReplies() {
     var binding = new LevelSettingsBinding();
-    var fresh =
-        binding
-            .resolve("terrain", "grade", members(), settings(CURRENT, PROTECTIONS))
-            .orElseThrow();
-    var staleSite =
-        binding.resolve("terrain", "grade", members(), settings(stale, PROTECTIONS)).orElseThrow();
-    var staleMembers =
-        binding
-            .resolve("terrain", "grade", members(stale), settings(CURRENT, List.of()))
-            .orElseThrow();
-    assertEquals(Optional.empty(), staleSite.protections());
-    assertEquals(Optional.empty(), staleMembers.protections());
-    assertEquals(fresh.groups(), staleSite.groups());
-    assertEquals(fresh.members(), staleMembers.members());
+    var selected = members(WITH_FINDINGS);
+    var known = settings(WITH_FINDINGS, PROTECTIONS);
+    var empty = settings(WITH_FINDINGS, List.of());
+    var omitted = settings(WITH_FINDINGS);
+    assertEquals(
+        Optional.of(PROTECTIONS),
+        binding.resolve("terrain", "grade", selected, known, true).orElseThrow().protections());
+    assertEquals(
+        Optional.of(List.of()),
+        binding.resolve("terrain", "grade", selected, empty, true).orElseThrow().protections());
+    assertEquals(
+        Optional.empty(),
+        binding.resolve("terrain", "grade", selected, omitted, true).orElseThrow().protections());
+  }
+
+  @Test
+  void aRetainedProjectionLosesItsProtectionsWhenItsBindingIsOvertaken() {
+    var binding = new LevelSettingsBinding();
+    var selected = members(WITH_FINDINGS);
+    var site = settings(CURRENT, PROTECTIONS);
+    var current = binding.resolve("terrain", "grade", selected, site, true).orElseThrow();
+    var previous = binding.resolve("terrain", "grade", selected, site, false).orElseThrow();
+    assertEquals(Optional.of(PROTECTIONS), current.protections());
+    assertEquals(Optional.empty(), previous.protections());
+    assertEquals(current.groups(), previous.groups());
+    assertEquals(current.members(), previous.members());
   }
 
   private static WorkspaceClient.Members members() {

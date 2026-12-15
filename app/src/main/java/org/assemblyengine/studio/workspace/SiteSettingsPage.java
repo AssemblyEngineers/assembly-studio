@@ -236,15 +236,14 @@ final class SiteSettingsPage extends StudioPanel {
       acceptedRequest = ticket;
       var reply = new Reply(settings, source);
       boolean changed = !reply.equals(accepted);
+      boolean readChanged = !requested.equals(acceptedRead);
+      acceptedRead = requested;
       if (changed) {
         accepted = reply;
         retireSupersededForms(settings);
       }
       // A new check can change recovery actions and reference details on the same retained text.
-      if (changed || !requested.equals(acceptedRead)) {
-        acceptedRead = requested;
-        presentationChanged();
-      }
+      if (changed || readChanged) presentationChanged();
       revealPending();
     }
     notice.refresh();
@@ -275,9 +274,19 @@ final class SiteSettingsPage extends StudioPanel {
   Optional<LevelSettings> levelSettings(
       String component, String element, WorkspaceClient.Members members) {
     var reply = accepted;
-    return reply != null && reply.source().current(lsp)
-        ? levels.resolve(component, element, members, reply.settings())
-        : Optional.empty();
+    if (reply == null || !reply.source().current(lsp)) return Optional.empty();
+    var settings = reply.settings();
+    return levels.resolve(component, element, members, settings, protectionsCurrent(settings));
+  }
+
+  private boolean protectionsCurrent(Settings settings) {
+    // A check of a closed file can overtake this read before status publishes a new compile.
+    return settings.protections().isPresent()
+        && acceptedRead.designCheckRevision() == lsp.designCheckRevision()
+        && lsp.designCurrent()
+        && lsp.completedDesignCheck()
+            .map(check -> check.compile() == settings.retained().compile())
+            .orElse(true);
   }
 
   void clearLevelSettings() {
