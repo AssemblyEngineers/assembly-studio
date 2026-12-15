@@ -1421,11 +1421,23 @@ public class View3dPaneTest {
   /// Scroll keeps the ground point under the pointer and stops the camera short of that point.
   @Test
   void scrollZoomsTowardTheGroundUnderThePointerAndStopsShortOfIt() throws Exception {
-    // Flat ground whose top is at y 65, everywhere.
     double top = 65;
-    SwingUtilities.invokeAndWait(() -> {
-      var pane = sized(new TestScene());
-      try {
+    var terrain =
+        PickMeshes.tile(
+            "zoom-ground",
+            0,
+            0,
+            List.of(
+                new PickMeshes.Box(
+                    -256 * 64, 64 * 64, -256 * 64, 256 * 64, 65 * 64, 256 * 64, 0x556655)));
+    var camera = new Camera(20, 40, 20, Math.toRadians(145), Math.toRadians(35), 230);
+    var opened = new AtomicReference<View3dPane>();
+    SwingUtilities.invokeAndWait(
+        () -> opened.set(sized(PickMeshes.scene(List.of(terrain)), camera)));
+    var pane = opened.get();
+    try {
+      awaitCurrentSceneFrame(pane);
+      SwingUtilities.invokeAndWait(() -> {
         pane.pointerCells(ray ->
             cancelled -> {
               double t = (top - ray.origin()[1]) / ray.direction()[1];
@@ -1436,7 +1448,6 @@ public class View3dPaneTest {
                   new View3dPane.Pointed(
                       new org.assemblyengine.studio.serve.Point(x, 64, z), null));
             });
-        pane.moveTo(new Camera(20, 40, 20, Math.toRadians(145), Math.toRadians(35), 230));
         int px = 560;
         int py = 380;
         assertTrue(pane.editBounds().contains(px, py), pane.editBounds().toString());
@@ -1474,18 +1485,18 @@ public class View3dPaneTest {
                   1,
                   -1,
                   -1.0));
-          var camera = pane.camera();
-          assertTrue(camera.eye()[1] > top, "the camera stays above the ground: " + camera);
-          double[] under = groundUnder(camera, ndcX, ndcY, aspect, top);
+          var zoomed = pane.camera();
+          assertTrue(zoomed.eye()[1] > top, "the camera stays above the ground: " + zoomed);
+          double[] under = groundUnder(zoomed, ndcX, ndcY, aspect, top);
           for (int i = 0; i < 3; i++)
             assertEquals(ground[i], under[i], 1e-6, "the ground stays under the pointer");
         }
         assertTrue(pane.camera().distance() < before);
         assertEquals(Camera.MIN_DISTANCE, pane.camera().distance(), 1e-9);
-      } finally {
-        pane.close();
-      }
-    });
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
   }
 
   /// Where the ray through a spot of the view meets the plane y = `top`.
@@ -1744,9 +1755,10 @@ public class View3dPaneTest {
 
   @Test
   void acceptedScenePickDoesNotChangeWorkspaceSelection() throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      var pane = referencePane();
-      try {
+    var pane = openReferencePane();
+    try {
+      awaitCurrentSceneFrame(pane);
+      SwingUtilities.invokeAndWait(() -> {
         var selection = new AtomicReference<>("existing");
         var picked = new AtomicReference<String>();
         var cancelled = new AtomicInteger();
@@ -1774,10 +1786,10 @@ public class View3dPaneTest {
         assertEquals(0, cancelled.get());
         registration.close();
         assertEquals(0, cancelled.get());
-      } finally {
-        pane.close();
-      }
-    });
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
   }
 
   @Test
@@ -1835,11 +1847,12 @@ public class View3dPaneTest {
 
   @Test
   void cutLayerAndSubjectChangesRetireTheTargetWithoutEndingThePick() throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      var pane = referencePane();
-      try {
-        var picked = new AtomicReference<String>();
-        var cancelled = new AtomicInteger();
+    var pane = openReferencePane();
+    var picked = new AtomicReference<String>();
+    var cancelled = new AtomicInteger();
+    try {
+      awaitCurrentSceneFrame(pane);
+      SwingUtilities.invokeAndWait(() -> {
         var cell = new DesignLayer.Picked(1, 2, 3, List.of("grade"), null, false, false);
         pane.elementPickSource(() -> List.of("grade"), ray -> Optional.of(cell));
         pane.pickElement("Pick a landform.", name -> true, picked::set, cancelled::incrementAndGet);
@@ -1850,6 +1863,9 @@ public class View3dPaneTest {
         pane.designLayerShown(true);
         assertTargetRetired(pane, () -> pane.selectElement("bank"));
         assertTargetRetired(pane, pane::pointerSceneChanged);
+      });
+      awaitCurrentSceneFrame(pane);
+      SwingUtilities.invokeAndWait(() -> {
         assertTargetRetired(pane, () -> pane.setMode(ViewMode.PLAN));
         assertNull(picked.get());
         assertEquals(0, cancelled.get());
@@ -1858,17 +1874,18 @@ public class View3dPaneTest {
         firePickKey(pane, "DOWN");
         firePickKey(pane, "ENTER");
         assertEquals("grade", picked.get());
-      } finally {
-        pane.close();
-      }
-    });
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
   }
 
   @Test
   void enterChecksTheHoveredCellAgainstTheCurrentScene() throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      var pane = referencePane();
-      try {
+    var pane = openReferencePane();
+    try {
+      awaitCurrentSceneFrame(pane);
+      SwingUtilities.invokeAndWait(() -> {
         var cell =
             new AtomicReference<>(
                 new DesignLayer.Picked(1, 2, 3, List.of("grade"), null, false, false));
@@ -1885,10 +1902,10 @@ public class View3dPaneTest {
         moveToPickTarget(pane);
         firePickKey(pane, "ENTER");
         assertEquals("grade", picked.get());
-      } finally {
-        pane.close();
-      }
-    });
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(pane::close);
+    }
   }
 
   @Test
@@ -1939,10 +1956,16 @@ public class View3dPaneTest {
 
   private static View3dPane referencePane() {
     StudioTheme.install(Theme.DARK);
-    var pane = new View3dPane(new EmptyScene(), ignored -> {});
+    var pane = new View3dPane(new TestScene(), ignored -> {});
     pane.setSize(800, 520);
     layoutAll(pane);
     return pane;
+  }
+
+  private static View3dPane openReferencePane() throws Exception {
+    var pane = new AtomicReference<View3dPane>();
+    SwingUtilities.invokeAndWait(() -> pane.set(referencePane()));
+    return pane.get();
   }
 
   @Test
@@ -2216,7 +2239,7 @@ public class View3dPaneTest {
   /// Lays the pane out again from nothing, as a window does after a label's text changes. A pane in
   /// no window is never valid, so a label whose text grows does not reach the rows that hold it:
   /// they keep the sizes they worked out at the first layout, and the number is drawn cut short.
-  static void layoutAfresh(java.awt.Component component) {
+  public static void layoutAfresh(java.awt.Component component) {
     // Every row forgets its sizes before any is laid out, since a row is sized from the rows in it.
     invalidateAll(component);
     layoutAll(component);
@@ -2441,7 +2464,7 @@ public class View3dPaneTest {
     assertTrue(pane.framesDrawn() >= count, "the render thread drew again");
   }
 
-  static BufferedImage paint(View3dPane pane) throws Exception {
+  public static BufferedImage paint(View3dPane pane) throws Exception {
     // Lets the empty state's visibility, posted when the first frame arrived, take effect.
     SwingUtilities.invokeAndWait(() -> {});
     var image = new BufferedImage(pane.getWidth(), pane.getHeight(), BufferedImage.TYPE_INT_RGB);

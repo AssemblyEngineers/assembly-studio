@@ -21,11 +21,11 @@ import org.assemblyengine.studio.serve.SceneTile;
 
 /// Tiles and archives for the view3d tests: the Engine's conformance tiles, copied under the test
 /// resources, and tiles and archives written to order.
-final class TestTiles {
+public final class TestTiles {
   private TestTiles() {}
 
   /// The fingerprint the conformance archive `assets.zip` has in the tiles built from it.
-  static final String CONFORMANCE_ASSETS =
+  public static final String CONFORMANCE_ASSETS =
       "sha256:5bfeac6b3091e878888dc76a9d6ba78ac96998845f80141e872b24f561524db5";
 
   /// The fingerprint the liquids conformance archive has in the tiles built from it.
@@ -33,7 +33,7 @@ final class TestTiles {
       "sha256:69d91b3e844118ac04efe32f37d112eb6cd882736adc39a91179da8bb518524e";
 
   /// A quad of a tile as the file holds it. `translucent` is 1 for a quad of water.
-  record Quad(int mark, int shade, int texture, int tint, int translucent, int[] vertices) {
+  public record Quad(int mark, int shade, int texture, int tint, int translucent, int[] vertices) {
     Quad(int mark, int shade, int texture, int tint, int[] vertices) {
       this(mark, shade, texture, tint, 0, vertices);
     }
@@ -53,7 +53,7 @@ final class TestTiles {
     return fixtures().resolve(name);
   }
 
-  static Path conformanceArchive() {
+  public static Path conformanceArchive() {
     return fixtures().resolve("assets.zip");
   }
 
@@ -106,7 +106,8 @@ final class TestTiles {
 
   /// A flat square of `size` units facing up at (x, y, z), whose corners are the first quad's
   /// corners of the `up` face in the contract's order, with the texture corners of a whole texture.
-  static Quad flat(int mark, int shade, int texture, int tint, int x, int y, int z, int size) {
+  public static Quad flat(
+      int mark, int shade, int texture, int tint, int x, int y, int z, int size) {
     return new Quad(
         mark,
         shade,
@@ -123,7 +124,7 @@ final class TestTiles {
     return json("world", assets, detail, tx, tz, textures, quads);
   }
 
-  static String json(
+  public static String json(
       String layer,
       String assets,
       int detail,
@@ -160,13 +161,13 @@ final class TestTiles {
   }
 
   /// Writes `json` as a tile of `site`, under the digest of its text, and returns its path.
-  static String write(Path site, String json) {
+  public static String write(Path site, String json) {
     return writeIn(site, "tiles", json);
   }
 
   /// Writes `json` as a design cells file of `site`, under the digest of its text, and returns its
   /// path.
-  static String writeCells(Path site, String json) {
+  public static String writeCells(Path site, String json) {
     return writeIn(site, "cells", json);
   }
 

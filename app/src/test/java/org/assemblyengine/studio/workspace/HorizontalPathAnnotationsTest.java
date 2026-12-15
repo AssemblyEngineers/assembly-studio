@@ -175,6 +175,7 @@ class HorizontalPathAnnotationsTest {
         fixture.panel.addPromptForTest(
             at -> pin.set(fixture.panel.addForm(at, new JTextArea("Check here."))));
         fixture.panel.run("annotations.add-by-click");
+        org.assemblyengine.studio.view3d.View3dPaneTest.layoutAfresh(fixture.scene);
         fixture.scene.click(300, 200);
         assertEquals(List.of("9", "-42", "11"), coordinates(pin.get()));
         pin.get().primaryButton().doClick(0);

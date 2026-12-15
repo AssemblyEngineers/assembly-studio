@@ -9,13 +9,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.awt.Component;
 import java.awt.Container;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,19 +22,25 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.stream.IntStream;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.serve.SceneClient;
+import org.assemblyengine.studio.serve.SceneTile.Layer;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.Camera;
+import org.assemblyengine.studio.view3d.SceneSource.DesignCells;
 import org.assemblyengine.studio.view3d.SwitchingScene;
+import org.assemblyengine.studio.view3d.TestTiles;
 import org.assemblyengine.studio.view3d.TileStreamer;
+import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -46,16 +49,11 @@ import org.junit.jupiter.api.io.TempDir;
 /// source, a selection made anywhere marks its cells, and the readout says what is true of the
 /// layer, against a stand-in for `ae serve` that holds hand-written design cells.
 class SceneDesignTest {
-  private static final Path ROOT = Path.of(System.getProperty("studio.root", "."));
-  private static final Camera PICK_POSE = Camera.initial();
-  private static final String TILE_KEY =
-      "b427550bfcd0b3c0509d147bd023af44f7434766b8bd85a63de3e4c6528ac2cb";
-  private static final String DESIGN_TILE_KEY = "ab".repeat(32);
-  private static final String ASSETS =
-      "sha256:5bfeac6b3091e878888dc76a9d6ba78ac96998845f80141e872b24f561524db5";
-  private static final Path ARCHIVE =
-      ROOT.resolve(
-          "app/src/test/resources/org/assemblyengine/studio/view3d/scene-tiles/assets.zip");
+  private static final Camera PICK_POSE = Camera.initial().orbit(0, Math.toRadians(35));
+  private static final int WIDTH = 800;
+  private static final int HEIGHT = 520;
+  private static final int DESIGN_Y = 70;
+  private static final int DESIGN_Z = 5180;
   private static final String SNAPSHOT = "aa11";
   private static final String HEAD =
       "{\"box\":{\"count_x\":8,\"count_z\":8,\"cx\":640,\"cz\":320},\"chunks\":[]}";
@@ -88,7 +86,7 @@ class SceneDesignTest {
   @Test
   void aClickSelectsTheOwnerAndShowsItsSourceAndEmptyWorldClearsTheSelection() throws Exception {
     start();
-    look(10302.5, 70.5, 5180.5);
+    lookForPick(10302.5, 70.5, 5180.5);
     click();
     await(() -> "floor".equals(selection.current()));
     assertEquals(List.of("floor"), revealed);
@@ -96,20 +94,20 @@ class SceneDesignTest {
     assertTrue(text().contains("X 10302, Y 70, Z 5180."), text());
 
     // A cell of a conflict selects the first contender, and the readout names the others.
-    look(10310.5, 70.5, 5180.5);
+    lookForPick(10310.5, 70.5, 5180.5);
     click();
     await(() -> "road".equals(selection.current()));
     assertTrue(text().contains("Selected road. It overlaps wall, yard"), text());
 
     // A cell held out is picked as any other.
-    look(10320.5, 70.5, 5180.5);
+    lookForPick(10320.5, 70.5, 5180.5);
     click();
     await(() -> "annex".equals(selection.current()));
     assertTrue(text().contains("This cell is held back from the plan."), text());
 
     // Empty space away from declarations clears the pick without jumping to source.
     int shown = revealed.size();
-    look(10330.5, 70.5, 5190.5);
+    lookForPick(10330.5, 70.5, 5190.5);
     click();
     flush();
     assertNull(selection.current());
@@ -120,7 +118,7 @@ class SceneDesignTest {
   @Test
   void addAnnotationByClickUsesTheExistingCellPickAndDoesNotSelectItsElement() throws Exception {
     start();
-    look(10303.0, 70.5, 5180.5);
+    lookForPick(10303.0, 70.5, 5180.5);
     Files.writeString(channel.site.resolve("site.ae"), "site = {}\n");
     var saved =
         new AtomicReference<CompletableFuture<org.assemblyengine.studio.proposal.Annotation>>();
@@ -217,7 +215,7 @@ class SceneDesignTest {
   @Test
   void aSelectionThatMovesElsewhereDropsTheAccountOfTheLastPick() throws Exception {
     start();
-    look(10302.5, 70.5, 5180.5);
+    lookForPick(10302.5, 70.5, 5180.5);
     click();
     await(() -> text().contains("Selected floor at"));
     SwingUtilities.invokeAndWait(() -> selection.select("wall"));
@@ -227,13 +225,12 @@ class SceneDesignTest {
   @Test
   void theKeyboardPicksTheCellAtTheCameraTargetAndSaysWhenThereIsNone() throws Exception {
     start();
-    look(10302.5, 70.5, 5180.5);
-    await(() -> made.get(0).design().tilesHeld() > 0);
+    lookForPick(10302.5, 70.5, 5180.5);
     SwingUtilities.invokeAndWait(scene::selectAtTarget);
     assertEquals("floor", selection.current());
     assertEquals(List.of("floor"), revealed);
 
-    look(10330.5, 70.5, 5190.5);
+    lookForPick(10330.5, 70.5, 5190.5);
     SwingUtilities.invokeAndWait(scene::selectAtTarget);
     assertTrue(text().contains("No cell at the camera target."), text());
     assertEquals("floor", selection.current());
@@ -242,22 +239,89 @@ class SceneDesignTest {
   @Test
   void aHiddenDesignIsNotPickedAndShowingItAgainBringsPickingBack() throws Exception {
     start();
-    look(10302.5, 70.5, 5180.5);
-    await(() -> made.get(0).design().tilesHeld() > 0);
+    lookForPick(10302.5, 70.5, 5180.5);
+    int designPixel = centerPixel();
     SwingUtilities.invokeAndWait(scene::toggleDesign);
     assertTrue(text().contains("Hiding the design."), text());
+    await(() -> centerPixel() != designPixel);
     click();
     flush();
     assertNull(selection.current());
 
     SwingUtilities.invokeAndWait(scene::toggleDesign);
     assertFalse(text().contains("Hiding the design."), text());
+    await(() -> centerPixel() == designPixel);
     click();
     await(() -> "floor".equals(selection.current()));
 
     SwingUtilities.invokeAndWait(scene::toggleWorld);
     assertTrue(text().contains("Hiding the world."), text());
     assertTrue(made.get(0).meshes().isEmpty());
+  }
+
+  @Test
+  void theMouseAndKeyboardLeaveTheSelectionUntilTheCameraMoveIsDrawn() throws Exception {
+    start();
+    look(10302.5, 70.5, 5180.5);
+    SwingUtilities.invokeAndWait(() -> selection.select("annex"));
+    click();
+    SwingUtilities.invokeAndWait(scene::selectAtTarget);
+    assertEquals("annex", selection.current(), "loaded cells are not a published frame");
+    assertTrue(revealed.isEmpty());
+
+    lookForPick(10302.5, 70.5, 5180.5);
+    SwingUtilities.invokeAndWait(scene::selectAtTarget);
+    assertEquals("floor", selection.current());
+    SwingUtilities.invokeAndWait(() -> pane.updating(true));
+    look(10310.5, 70.5, 5180.5);
+    click();
+    SwingUtilities.invokeAndWait(() -> {
+      assertFalse(pane.canPickSceneCells());
+      assertTrue(scene.selectAtTargetUnavailable() != null);
+      scene.selectAtTarget();
+    });
+    assertEquals("floor", selection.current());
+    assertEquals(List.of("floor"), revealed);
+    assertTrue(text().contains("Selected floor at"), text());
+
+    SwingUtilities.invokeAndWait(() -> pane.updating(false));
+    awaitPickFrame();
+    SwingUtilities.invokeAndWait(scene::selectAtTarget);
+    assertEquals("road", selection.current());
+    assertEquals(List.of("floor", "road"), revealed);
+  }
+
+  @Test
+  void tilesFromAReplacementCompileCannotClearSelectionBeforeItsCellsArrive() throws Exception {
+    start();
+    lookForPick(10302.5, 70.5, 5180.5);
+    click();
+    assertEquals("floor", selection.current());
+
+    var cellsReady = new CompletableFuture<Void>();
+    channel.cellsReady = cellsReady;
+    try {
+      var replacement = "d".repeat(64);
+      channel.retained = replacement;
+      compile.set(Optional.of(replacement));
+      SwingUtilities.invokeAndWait(scene::reconcile);
+      var streamer = made.getFirst();
+      await(() ->
+          streamer.design().holdsOlderCells() && streamer.designCells() == DesignCells.CURRENT);
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      click();
+      SwingUtilities.invokeAndWait(scene::selectAtTarget);
+      assertEquals("floor", selection.current());
+      assertEquals(List.of("floor"), revealed);
+      assertTrue(text().contains("Selected floor at"), text());
+    } finally {
+      cellsReady.complete(null);
+    }
+
+    awaitPickFrame();
+    lookForPick(10310.5, 70.5, 5180.5);
+    click();
+    assertEquals("road", selection.current());
   }
 
   @Test
@@ -351,20 +415,16 @@ class SceneDesignTest {
 
   private void start(boolean cellsToo) throws Exception {
     var site = temp.resolve("site");
-    Files.createDirectories(site.resolve(".ae/scene/tiles"));
     Files.createDirectories(site.resolve(".ae/snapshots"));
-    var tile = ROOT.resolve("demo/serve/scene/.ae/scene/tiles/" + TILE_KEY + ".json");
-    Files.copy(tile, site.resolve(".ae/scene/tiles/" + TILE_KEY + ".json"));
-    Files.copy(tile, site.resolve(".ae/scene/tiles/" + DESIGN_TILE_KEY + ".json"));
     Files.writeString(site.resolve(".ae/snapshots/" + SNAPSHOT + ".json"), HEAD);
     channel.site = site;
     var archives = new AssetArchiveStore(temp.resolve("config/archive.txt"));
-    archives.save(ARCHIVE);
+    archives.save(TestTiles.conformanceArchive());
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var switching = new SwitchingScene(null);
       pane = new View3dPane(switching, text -> {});
-      pane.setSize(800, 520);
+      pane.setSize(WIDTH, HEIGHT);
       scene =
           new LocalScene(
               site,
@@ -382,6 +442,7 @@ class SceneDesignTest {
               },
               20);
       scene.bindSelection(selection, revealed::add);
+      View3dPaneTest.layoutAfresh(pane);
     });
     await(() -> !made.isEmpty());
     // The cells are read for the tiles the camera sees, which start at the snapshot's area.
@@ -396,7 +457,24 @@ class SceneDesignTest {
   }
 
   private void click() throws Exception {
-    SwingUtilities.invokeAndWait(() -> pane.click(400, 260));
+    SwingUtilities.invokeAndWait(() -> pane.click(WIDTH / 2, HEIGHT / 2));
+  }
+
+  private void lookForPick(double x, double y, double z) throws Exception {
+    look(x, y, z);
+    awaitPickFrame();
+  }
+
+  private void awaitPickFrame() throws Exception {
+    // Camera motion schedules tile requests on Swing. Let that turn and its requests settle
+    // before looking for the renderer's published pixels at the requested pose.
+    await(() -> onEventThread(() -> !scene.drivePending()) && made.getFirst().idle());
+    assertFalse(made.getFirst().designMeshes().isEmpty(), "the fixture supplies drawable cells");
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
+  }
+
+  private int centerPixel() throws Exception {
+    return View3dPaneTest.paint(pane).getRGB(WIDTH / 2, HEIGHT / 2);
   }
 
   private String text() throws Exception {
@@ -478,23 +556,50 @@ class SceneDesignTest {
         new LanguageServer.Box(minX, 70, 5180, maxX, 70, 5180));
   }
 
-  /// A stand-in for `ae serve` that answers each tile request with one tile of the real file, the
-  /// first of the region, and each design cells request with hand-written runs.
+  /// The cells and their painted faces share these runs, including the floor across a tile edge.
+  private record DesignRun(int x, int length, List<String> elements, boolean held) {
+    int mark() {
+      return elements.size() > 1 ? 5 : held ? 3 : 1;
+    }
+
+    Map<String, Object> cells() {
+      var run = new LinkedHashMap<String, Object>();
+      run.put("x", x);
+      run.put("y", DESIGN_Y);
+      run.put("z", DESIGN_Z);
+      run.put("length", length);
+      if (elements.size() > 1) {
+        run.put("role", "conflict");
+        run.put("elements", elements);
+      } else {
+        run.put("role", "write");
+        run.put("owner", elements.getFirst());
+        run.put("block", "minecraft:stone");
+        run.put("properties", Map.of());
+        run.put("held", held);
+        run.put("in_place", false);
+      }
+      return run;
+    }
+
+    IntStream columns() {
+      return IntStream.range(x, x + length);
+    }
+  }
+
+  /// Serves a ground surface and the design's top faces through the same files the Engine sends.
   private static final class Channel implements ServeChannel {
-    // The cells: a floor of five, a conflict of three elements, and a cell held out.
-    private static final List<String> RUNS =
+    private static final int TILE_SIZE = 64;
+    private static final int TILE_Z = Math.floorDiv(DESIGN_Z, TILE_SIZE);
+    private static final List<DesignRun> RUNS =
         List.of(
-            "{\"block\":\"minecraft:stone\",\"held\":false,\"in_place\":false,\"length\":5,"
-                + "\"owner\":\"floor\",\"properties\":{},\"role\":\"write\","
-                + "\"x\":10300,\"y\":70,\"z\":5180}",
-            "{\"elements\":[\"road\",\"wall\",\"yard\"],\"length\":2,\"role\":\"conflict\","
-                + "\"x\":10310,\"y\":70,\"z\":5180}",
-            "{\"block\":\"minecraft:stone\",\"held\":true,\"in_place\":false,\"length\":1,"
-                + "\"owner\":\"annex\",\"properties\":{},\"role\":\"write\","
-                + "\"x\":10320,\"y\":70,\"z\":5180}");
+            new DesignRun(10300, 5, List.of("floor"), false),
+            new DesignRun(10310, 2, List.of("road", "wall", "yard"), false),
+            new DesignRun(10320, 1, List.of("annex"), true));
 
     volatile Path site;
     volatile String retained = COMPILE;
+    volatile CompletableFuture<Void> cellsReady = CompletableFuture.completedFuture(null);
     private final List<Map<String, Object>> tiles = Collections.synchronizedList(new ArrayList<>());
     private final List<Map<String, Object>> cells = Collections.synchronizedList(new ArrayList<>());
 
@@ -521,7 +626,7 @@ class SceneDesignTest {
       if (method.equals("ae/scene/designCells")) {
         cells.add(params);
         if (refusal != null) return CompletableFuture.failedFuture(refusal);
-        return CompletableFuture.completedFuture(cellsResult(params));
+        return cellsReady.thenApply(ignored -> cellsResult(params));
       }
       tiles.add(params);
       boolean design = Json.array(params.get("layers")).contains("design");
@@ -533,12 +638,13 @@ class SceneDesignTest {
       boolean design =
           params.containsKey("layers") ? Json.array(params.get("layers")).contains("design") : true;
       if (!design) return null;
-      if (retained == null)
+      String checked = retained;
+      if (checked == null)
         return new org.assemblyengine.studio.lsp.ServeRefusal(
             -32602,
             "Invalid params",
             Map.of("finding", Map.of("cause", "no_design", "code", "AE7006", "message", "None.")));
-      if (!retained.equals(params.get("compile")))
+      if (!checked.equals(params.get("compile")))
         return new org.assemblyengine.studio.lsp.ServeRefusal(-32801, "Content modified", Map.of());
       return null;
     }
@@ -551,30 +657,18 @@ class SceneDesignTest {
       long x1 = (Long) max.get(0);
       long z0 = (Long) min.get(2);
       long z1 = (Long) max.get(2);
-      var inside = new ArrayList<String>();
-      for (String run : RUNS) {
-        long x = Long.parseLong(run.replaceAll(".*\"x\":(\\d+).*", "$1"));
-        long z = Long.parseLong(run.replaceAll(".*\"z\":(\\d+).*", "$1"));
-        if (x >= x0 && x <= x1 && z >= z0 && z <= z1) inside.add(run);
-      }
-      String text =
-          "{\"region\":{\"max\":"
-              + max
-              + ",\"min\":"
-              + min
-              + "},\"runs\":["
-              + String.join(",", inside)
-              + "]}";
-      String path = ".ae/scene/cells/" + digest(text) + ".json";
-      try {
-        Files.createDirectories(site.resolve(path).getParent());
-        Files.writeString(site.resolve(path), text);
-      } catch (java.io.IOException e) {
-        throw new java.io.UncheckedIOException(e);
-      }
+      var inside = new ArrayList<Map<String, Object>>();
+      if (z0 <= DESIGN_Z && z1 >= DESIGN_Z)
+        for (var run : RUNS) {
+          int from = (int) Math.max(run.x(), x0);
+          int until = (int) Math.min(run.x() + run.length(), x1 + 1);
+          if (from < until)
+            inside.add(new DesignRun(from, until - from, run.elements(), run.held()).cells());
+        }
+      var path = TestTiles.writeCells(site, Json.encode(Map.of("region", region, "runs", inside)));
       var result = new LinkedHashMap<String, Object>();
       result.put("built", true);
-      result.put("compile", retained);
+      result.put("compile", params.get("compile"));
       result.put("path", path);
       result.put("runs", (long) inside.size());
       result.put("stale", false);
@@ -582,36 +676,93 @@ class SceneDesignTest {
       return result;
     }
 
-    private static String digest(String text) {
-      try {
-        return HexFormat.of()
-            .formatHex(
-                MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-      } catch (java.security.NoSuchAlgorithmException e) {
-        throw new IllegalStateException(e);
-      }
-    }
-
-    private static Object tilesResult(Map<String, Object> params, boolean design) {
+    private Object tilesResult(Map<String, Object> params, boolean design) {
       var region = Json.object(params.get("region"));
       var min = Json.array(region.get("min"));
-      var tile = new LinkedHashMap<String, Object>();
-      String key = design ? DESIGN_TILE_KEY : TILE_KEY;
-      tile.put("built", true);
-      tile.put("detail", params.get("detail"));
-      tile.put("key", "sha256:" + key);
-      tile.put("layer", design ? "design" : "world");
-      tile.put("path", ".ae/scene/tiles/" + key + ".json");
-      tile.put("quads", 6L);
-      tile.put("tx", Math.floorDiv((Long) min.get(0), 64L));
-      tile.put("tz", Math.floorDiv((Long) min.get(2), 64L));
+      var max = Json.array(region.get("max"));
+      var layer = design ? Layer.DESIGN : Layer.WORLD;
+      int detail = Math.toIntExact((long) params.get("detail"));
+      var tiles = new ArrayList<Map<String, Object>>();
+      if ((long) min.get(2) <= (long) TILE_Z * TILE_SIZE
+          && (long) max.get(2) >= (long) TILE_Z * TILE_SIZE) {
+        int first = Math.floorDiv(RUNS.getFirst().x(), TILE_SIZE);
+        int last = Math.floorDiv(RUNS.getLast().x(), TILE_SIZE);
+        for (int tx = first; tx <= last; tx++) {
+          long x = (long) tx * TILE_SIZE;
+          if ((long) min.get(0) <= x && (long) max.get(0) >= x) tiles.add(tile(layer, detail, tx));
+        }
+      }
       var result = new LinkedHashMap<String, Object>();
-      result.put("assets", ASSETS);
+      result.put("assets", TestTiles.CONFORMANCE_ASSETS);
       result.put("compile", design ? params.get("compile") : null);
       result.put("stale", false);
-      result.put("tiles", List.of(tile));
+      result.put("tiles", tiles);
       result.put("versions", Map.of());
       return result;
+    }
+
+    private Map<String, Object> tile(Layer layer, int detail, int tx) {
+      var faces = layer == Layer.DESIGN ? designFaces(tx) : List.of(groundFace(tx));
+      var path =
+          TestTiles.write(
+              site,
+              TestTiles.json(
+                  layer.word(),
+                  TestTiles.CONFORMANCE_ASSETS,
+                  detail,
+                  tx,
+                  TILE_Z,
+                  List.of("minecraft:block/stone"),
+                  faces));
+      return Map.of(
+          "built",
+          true,
+          "detail",
+          (long) detail,
+          "key",
+          "sha256:" + Path.of(path).getFileName().toString().replace(".json", ""),
+          "layer",
+          layer.word(),
+          "path",
+          path,
+          "quads",
+          (long) faces.size(),
+          "tx",
+          (long) tx,
+          "tz",
+          (long) TILE_Z);
+    }
+
+    private static List<TestTiles.Quad> designFaces(int tx) {
+      int x0 = tx * TILE_SIZE;
+      int z = DESIGN_Z * VertexLayout.UNITS;
+      return RUNS.stream()
+          .flatMap(run ->
+              run.columns()
+                  .filter(x -> x >= x0 && x < x0 + TILE_SIZE)
+                  .mapToObj(x ->
+                      TestTiles.flat(
+                          run.mark(),
+                          0,
+                          0,
+                          -1,
+                          x * VertexLayout.UNITS,
+                          (DESIGN_Y + 1) * VertexLayout.UNITS,
+                          z,
+                          VertexLayout.UNITS)))
+          .toList();
+    }
+
+    private static TestTiles.Quad groundFace(int tx) {
+      return TestTiles.flat(
+          0,
+          0,
+          0,
+          -1,
+          tx * VertexLayout.TILE_UNITS,
+          (DESIGN_Y - 1) * VertexLayout.UNITS,
+          TILE_Z * VertexLayout.TILE_UNITS,
+          TILE_SIZE * VertexLayout.UNITS);
     }
 
     @Override

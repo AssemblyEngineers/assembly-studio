@@ -1091,7 +1091,10 @@ class ProposalWorkspaceTest {
     });
     var aimed = ui(() -> view.view3dPane().camera());
 
-    SwingUtilities.invokeAndWait(() -> view.view3dPane().click(400, 260));
+    SwingUtilities.invokeAndWait(() -> {
+      org.assemblyengine.studio.view3d.View3dPaneTest.layoutAfresh(view.view3dPane());
+      view.view3dPane().click(400, 260);
+    });
 
     var selected = ui(() -> pane.changeTree().selected()).orElseThrow();
     assertEquals(alone.name(), selected.element());

@@ -365,10 +365,13 @@ final class LocalScene implements AutoCloseable {
     pane.addPropertyChangeListener("graphicsConfiguration", event -> driveSoon());
     pane.elementPickSource(
         () -> active == null || !designShown ? List.of() : active.streamer.design().elements(),
-        ray -> active == null ? Optional.empty() : active.design.pickCell(ray));
+        ray ->
+            active == null || designPickPending(active)
+                ? Optional.empty()
+                : active.design.pickCell(ray));
     pane.pointerCells(this::cellAt);
     pane.onScenePick((ray, keepSelection) -> {
-      if (!closed && active != null) {
+      if (!closed && active != null && !designPickPending(active)) {
         var current = selection == null ? picked : selection.current();
         active.design.pick(ray, keepSelection, current);
       }
@@ -652,7 +655,8 @@ final class LocalScene implements AutoCloseable {
   /// design, whichever is nearer.
   private View3dPane.PointerPick cellAt(Ray ray) {
     var current = active;
-    if (closed || current == null) return cancelled -> Optional.empty();
+    if (closed || current == null || designPickPending(current))
+      return cancelled -> Optional.empty();
     // The streamer gives only the tiles it shows, so a hidden world has no face to point at. What
     // the scene holds is read here, on the event thread, and only the faces are read on the
     // worker.
@@ -704,13 +708,14 @@ final class LocalScene implements AutoCloseable {
 
   /// Selects the element at the camera's target, the keyboard's way to pick.
   void selectAtTarget() {
-    if (closed || pane.pickDeclarationAtTarget()) return;
+    if (closed || designPickPending(active) || pane.pickDeclarationAtTarget()) return;
     if (active != null && pane.canPickSceneCells()) active.design.pickAtTarget();
     else if (pane.hasSceneDeclarationsToPick())
       pane.pickNote("No declaration at the camera target.");
   }
 
   String selectAtTargetUnavailable() {
+    if (designPickPending(active)) return "The design cells are still being read.";
     return (hasScene() && pane.canPickSceneCells()) || pane.hasSceneDeclarationsToPick()
         ? null
         : "There are no design cells or outlines to select in the 3D view.";
@@ -718,13 +723,23 @@ final class LocalScene implements AutoCloseable {
 
   Optional<org.assemblyengine.studio.proposal.Annotation.Position> annotationAt(
       org.assemblyengine.studio.view3d.Ray ray) {
-    if (closed || active == null) return Optional.empty();
+    if (closed || active == null || designPickPending(active) || !pane.canPickSceneCells())
+      return Optional.empty();
     return active
         .design
         .pickCell(ray)
         .map(cell ->
             new org.assemblyengine.studio.proposal.Annotation.Position(
                 cell.x(), cell.y(), cell.z()));
+  }
+
+  private static boolean designPickPending(Active current) {
+    if (current == null) return false;
+    var streamer = current.streamer;
+    // The cells used to answer a ray and the tiles used to draw it arrive separately. A retained
+    // design during that handoff provides neither a current hit nor an authoritative miss.
+    return streamer.isVisible(SceneTile.Layer.DESIGN)
+        && (streamer.design().holdsOlderCells() || streamer.designCells() == DesignCells.OLDER);
   }
 
   /// Whether a tile scene is open. Declaration outlines can be drawn independently of it.

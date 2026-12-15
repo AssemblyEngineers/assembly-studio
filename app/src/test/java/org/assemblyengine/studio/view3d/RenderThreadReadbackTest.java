@@ -110,4 +110,19 @@ class RenderThreadReadbackTest {
       thread.close();
     }
   }
+
+  @Test
+  void aResizePreparedBeforeASceneChangeKeepsTheNewerSceneRevision() throws Exception {
+    var frames = new LinkedBlockingQueue<RenderThread.Frame>();
+    try (var thread = start(frames, params(64, 48, 1f, 0f))) {
+      assertEquals(0, lastWithin(frames, 64).params().sceneRevision());
+      var resize = params(96, 40, 0f, 1f);
+      thread.sceneChanged(2);
+      thread.sceneChanged(1);
+      thread.update(resize);
+      var drawn = lastWithin(frames, 96);
+      assertEquals(0x0000FF, pixel(drawn, 95, 39));
+      assertEquals(2, drawn.params().sceneRevision());
+    }
+  }
 }

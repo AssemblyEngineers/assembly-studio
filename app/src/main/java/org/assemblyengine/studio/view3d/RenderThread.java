@@ -39,6 +39,7 @@ final class RenderThread implements AutoCloseable {
   /// @param marks the color of each mark and swatch from 1, as `0xRRGGBB`: the design's five, the
   ///   highlight, then the layers' swatches. See [MarkStyle].
   /// @param placement the opening authority this draw belongs to
+  /// @param sceneRevision the scene change this draw includes, or [#INCOMPLETE_SCENE] during upload
   record Params(
       Camera camera,
       int cutLevel,
@@ -50,7 +51,8 @@ final class RenderThread implements AutoCloseable {
       float blue,
       float seeThrough,
       List<Integer> marks,
-      long placement) {
+      long placement,
+      long sceneRevision) {
     Params(
         Camera camera,
         int cutLevel,
@@ -62,7 +64,7 @@ final class RenderThread implements AutoCloseable {
         float blue,
         float seeThrough,
         List<Integer> marks) {
-      this(camera, cutLevel, width, height, scale, red, green, blue, seeThrough, marks, 0);
+      this(camera, cutLevel, width, height, scale, red, green, blue, seeThrough, marks, 0, 0);
     }
 
     Params {
@@ -70,6 +72,29 @@ final class RenderThread implements AutoCloseable {
       width = Math.max(MIN_SIZE, width);
       height = Math.max(MIN_SIZE, height);
       marks = List.copyOf(marks);
+    }
+
+    Params withSceneRevision(long revision) {
+      return new Params(
+          camera,
+          cutLevel,
+          width,
+          height,
+          scale,
+          red,
+          green,
+          blue,
+          seeThrough,
+          marks,
+          placement,
+          revision);
+    }
+
+    boolean matchesViewport(int pixelsWide, int pixelsHigh, float pixelScale, int cut) {
+      return width == Math.max(MIN_SIZE, pixelsWide)
+          && height == Math.max(MIN_SIZE, pixelsHigh)
+          && scale == pixelScale
+          && cutLevel == cut;
     }
   }
 
@@ -155,6 +180,8 @@ final class RenderThread implements AutoCloseable {
   /// A cut level meaning nothing is cut.
   static final int NO_CUT = Integer.MAX_VALUE;
 
+  private static final long INCOMPLETE_SCENE = -1;
+
   private static final int MIN_SIZE = 16;
 
   private static final float NOT_CUT = 1e9f;
@@ -205,10 +232,23 @@ final class RenderThread implements AutoCloseable {
   void update(Params next) {
     Objects.requireNonNull(next);
     synchronized (lock) {
+      // A source publication can reach the worker while Swing is assembling the next projection.
+      if (next.sceneRevision() < params.sceneRevision())
+        next = next.withSceneRevision(params.sceneRevision());
       if (next.equals(params)) return;
+      if (next.sceneRevision() != params.sceneRevision()) sceneChanged = true;
       params = next;
       dirty = true;
       lock.notifyAll();
+    }
+  }
+
+  /// Requests a sync for a source publication independently of the event thread's camera updates.
+  void sceneChanged(long revision) {
+    synchronized (lock) {
+      if (revision <= params.sceneRevision()) return;
+      params = params.withSceneRevision(revision);
+      sceneChanged();
     }
   }
 
@@ -364,7 +404,8 @@ final class RenderThread implements AutoCloseable {
                 source.annotationMeshes(),
                 source.annotationsThroughTerrain());
     long synced = System.nanoTime();
-    draw(scene, frameBuffer, turn.draw(), started);
+    var drawn = more ? turn.draw().withSceneRevision(INCOMPLETE_SCENE) : turn.draw();
+    draw(scene, frameBuffer, drawn, started);
     turns++;
     // Draw between upload batches so a camera change never waits for every tile.
     if (more) sceneChanged();

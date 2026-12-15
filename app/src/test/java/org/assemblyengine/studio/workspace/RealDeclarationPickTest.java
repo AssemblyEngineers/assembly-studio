@@ -81,7 +81,7 @@ class RealDeclarationPickTest {
       awaitState(() -> (PREFIX + "se").equals(inspector.shownElement()), "the picked leg", 30);
       SwingUtilities.invokeAndWait(() -> pickInSlices(view, pane));
       awaitState(() -> (PREFIX + "ne").equals(inspector.shownElement()), "the side's leg", 30);
-      SwingUtilities.invokeAndWait(() -> pickAtTargetAndCheckCellPriority(view, pane));
+      SwingUtilities.invokeAndWait(() -> pickAtTargetAndKeepWorldFreeOutlinesPickable(view, pane));
       checkRetainedDeclarations(view, pane, session);
       assertNull(session.context().orElseThrow().snapshot());
     } finally {
@@ -349,7 +349,8 @@ class RealDeclarationPickTest {
     pane.clearPlanCells();
   }
 
-  private static void pickAtTargetAndCheckCellPriority(WorkspaceView view, View3dPane pane) {
+  private static void pickAtTargetAndKeepWorldFreeOutlinesPickable(
+      WorkspaceView view, View3dPane pane) {
     pane.moveTo(pane.camera().lookingAt(42.5, 65.5, 107.5));
     assertNotNull(view.unavailableReason("scene.select-at-target"));
     assertSelected(view, "ne", 11);
@@ -372,8 +373,8 @@ class RealDeclarationPickTest {
     pane.elementPickSource(() -> List.of(cell.owner()), ray -> Optional.of(cell));
     pane.onScenePick((ray, keep) -> scenePicks.incrementAndGet());
     click(pane, southwest);
-    assertEquals(1, scenePicks.get());
-    assertSelected(view, "se", 21);
+    assertEquals(0, scenePicks.get(), "a cell source needs a published drawing");
+    assertSelected(view, "sw", 16);
     pane.elementPickSource(List::of, ray -> Optional.empty());
   }
 

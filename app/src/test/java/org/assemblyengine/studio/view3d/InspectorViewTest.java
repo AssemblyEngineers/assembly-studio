@@ -148,10 +148,17 @@ public class InspectorViewTest {
       value = ViewMode.class,
       names = {"PLAN", "ELEVATION", "SCENE"})
   void insideTheOutlineAndNearItsStrokeKeepTheSelection(ViewMode mode) throws Exception {
+    var opened = new java.util.concurrent.atomic.AtomicReference<Fixture>();
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      try (var fixture = new Fixture()) {
-        fixture.openOnPad(mode);
+      var fixture = new Fixture();
+      fixture.openOnPad(mode);
+      opened.set(fixture);
+    });
+    var fixture = opened.get();
+    try {
+      if (mode == ViewMode.SCENE) View3dPaneTest.awaitCurrentSceneFrame(fixture.pane);
+      SwingUtilities.invokeAndWait(() -> {
         paint(fixture.pane);
         var picked = new ArrayList<String>();
         fixture.pane.onElementPick(picked::add);
@@ -186,8 +193,10 @@ public class InspectorViewTest {
         click(canvas, away);
         assertFalse(picked.isEmpty(), "clicking away should reach world selection");
         assertNull(picked.getLast());
-      }
-    });
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(fixture::close);
+    }
   }
 
   @Test

@@ -85,15 +85,22 @@ class PointerReadoutTest {
         assertTrue(named(pane, "previewPointerCoordinates").isVisible());
       });
       // Resizing posts an event. Check the readout on the next EDT turn, after it is dispatched.
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
       SwingUtilities.invokeAndWait(() -> assertNarrowPaneNamesBlock(pane, picks));
       View3dPaneTest.write(View3dPaneTest.paint(pane), "view3d-pointer-cell-narrow-" + theme.id());
 
       SwingUtilities.invokeAndWait(() -> {
+        move(pane, MouseEvent.MOUSE_EXITED, 300, 220);
         pane.setSize(800, 520);
         layoutAll(pane);
       });
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      SwingUtilities.invokeAndWait(() -> moveCameraUnderPointedCell(pane, picks));
+      View3dPaneTest.awaitCurrentSceneFrame(pane);
+      awaitReadout(pane, "Pointer X ");
       SwingUtilities.invokeAndWait(() -> {
-        assertCameraMovementStalesReadout(pane, picks);
+        assertEquals(4, picks.size());
+        assertTrue(pane.readoutText().startsWith("Pointer X "), pane.readoutText());
         assertReadoutTracksPointerTravel(pane);
         assertReadoutClearsOutsideGround(pane, picks);
       });
@@ -163,7 +170,7 @@ class PointerReadoutTest {
     assertTrue(named(pane, "previewPointerCoordinates").isVisible());
   }
 
-  private static void assertCameraMovementStalesReadout(View3dPane pane, List<Ray> picks) {
+  private static void moveCameraUnderPointedCell(View3dPane pane, List<Ray> picks) {
     move(pane, MouseEvent.MOUSE_MOVED, 400, 260);
     pane.restPointerForTest();
     assertEquals(3, picks.size());
@@ -172,8 +179,7 @@ class PointerReadoutTest {
     pane.pan(40, 0);
     assertTrue(pane.readoutText().startsWith("3D X "), pane.readoutText());
     pane.restPointerForTest();
-    assertEquals(4, picks.size());
-    assertTrue(pane.readoutText().startsWith("Pointer X "), pane.readoutText());
+    assertEquals(3, picks.size(), "the frame has not caught up to the camera");
   }
 
   private static void assertReadoutTracksPointerTravel(View3dPane pane) {
@@ -548,9 +554,10 @@ class PointerReadoutTest {
           return Optional.of(new View3dPane.Pointed(new Point(request, 1, 3), null));
         };
       });
-      move(pane[0], MouseEvent.MOUSE_MOVED, 400, 260);
     });
     try {
+      View3dPaneTest.awaitCurrentSceneFrame(pane[0]);
+      SwingUtilities.invokeAndWait(() -> move(pane[0], MouseEvent.MOUSE_MOVED, 400, 260));
       // The first pick is running and has not answered. The event thread is not waiting on it.
       assertTrue(started.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS));
       assertEquals(List.of("studio-pointer-pick"), threads);
@@ -606,9 +613,10 @@ class PointerReadoutTest {
             cancels.add(cancelled.getAsBoolean());
             return Optional.of(new View3dPane.Pointed(new Point(5, 1, 3), null));
           });
-      move(pane[0], MouseEvent.MOUSE_MOVED, 400, 260);
     });
     try {
+      View3dPaneTest.awaitCurrentSceneFrame(pane[0]);
+      SwingUtilities.invokeAndWait(() -> move(pane[0], MouseEvent.MOUSE_MOVED, 400, 260));
       assertTrue(started.tryAcquire(5, java.util.concurrent.TimeUnit.SECONDS));
       assertFalse(onEventThread.get(), "the pick is a worker's");
       SwingUtilities.invokeAndWait(() -> pane[0].pan(40, 0));

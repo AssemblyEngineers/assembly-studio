@@ -31,6 +31,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -126,6 +127,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   private final Consumer<String> status;
   private final AtomicReference<RenderThread.Frame> latest = new AtomicReference<>();
   private final AtomicBoolean frameQueued = new AtomicBoolean();
+  private final AtomicLong sceneRevision = new AtomicLong();
   private final JLabel emptyTitle = Ui.title("No scene yet");
   private final JLabel emptyText = Ui.small("", "text-secondary");
   private final JButton emptyAction = Buttons.secondary("", Buttons.Height.COMPACT);
@@ -1433,6 +1435,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void sceneSourceChanged() {
     if (closed) return;
+    retireSceneFrame();
     pointer.scenePublished();
     if (SwingUtilities.isEventDispatchThread()) groundPaths.refresh();
     var pair = comparison;
@@ -1445,6 +1448,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           groundPaths.refresh();
           elementPicker.sceneCellsChanged();
           refreshSceneCaption();
+          publishSelectionVisibility();
         }
       });
   }
@@ -1540,12 +1544,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void start() {
     if (closed || thread != null || failure != null) return;
-    thread = new RenderThread(source, params(), new FrameSink());
-    // The listener is registered once and outlives the pane in the source, so it checks the pane.
-    source.onChange(() -> {
-      var running = thread;
-      if (!closed && running != null) running.sceneChanged();
-    });
+    var running = new RenderThread(source, params(), new FrameSink());
+    thread = running;
+    running.sceneChanged(sceneRevision.get());
   }
 
   /// Ends the render thread and its context, and waits for them to go. Safe to call twice.
@@ -2017,9 +2018,9 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     showReadout();
   }
 
-  /// Offers each click's ray to `claim` before the pick listeners see it. A claim that returns true
-  /// has taken the click and the listeners are not called, so a marker on top of a design cell wins
-  /// the click.
+  /// Offers the canvas click to `claim` before the selection listeners. A claim can consume the
+  /// click before it reaches a declaration or a design cell. Claims that read scene cells also
+  /// check [#canPickSceneCells].
   public void onPickClaim(Predicate<Ray> claim) {
     pickClaims.add(claim);
   }
@@ -2647,10 +2648,15 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// mode, since it has no meaning in the others.
   public void setSeeThrough(boolean on) {
     if (on) setMode(ViewMode.SCENE);
+    if (seeThrough != on) {
+      if (mode == ViewMode.SCENE) elementPicker.clearTarget();
+      pointer.sceneInputsChanged();
+    }
     seeThrough = on;
     seeThroughButton.setSelected(on);
     showReadout();
     push();
+    publishSelectionVisibility();
     for (var listener : optionListeners) listener.run();
   }
 
@@ -2970,8 +2976,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     Objects.requireNonNull(atRay);
     if (closed) return;
     pointer.sceneCells(
-        ray -> canPickSceneCells() ? atRay.apply(ray) : cancelled -> Optional.empty());
-    pointerSceneChanged();
+        ray -> canPickSceneCells() ? Optional.of(atRay.apply(ray)) : Optional.empty());
+    retireScenePointer();
   }
 
   /// The cell the pointer was last over in 3D, Top or Side, which Copy position copies.
@@ -3006,6 +3012,12 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   public void pointerSceneChanged() {
     requirePickEdt();
     if (closed) return;
+    retireSceneFrame();
+    retireScenePointer();
+    publishSelectionVisibility();
+  }
+
+  private void retireScenePointer() {
     if (handles != null) handles.cancelPathDrag();
     groundPaths.refresh();
     elementPicker.clearTarget();
@@ -3705,6 +3717,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     requestFocusInWindow();
   }
 
+  /// Handles a completed primary click in pane coordinates. Swing routes around controls before
+  /// calling this method. A direct caller must supply a point on the canvas.
   @Override
   public void click(int x, int y) {
     if (elementPicker.isActive()) {
@@ -3712,20 +3726,20 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       return;
     }
     if (scenePick == null && declarationPick == null && pickClaims.isEmpty()) return;
-    if (!sceneClickInDrawingArea(x, y)) return;
+    if (!sceneAllowsOverlayPicks() || !editBounds().contains(x, y)) return;
     var ray = rayAt(x, y);
-    for (var claim : pickClaims) if (claim.test(ray)) return;
+    if (openingPreview.picksMeshes()) {
+      for (var claim : pickClaims) if (claim.test(ray)) return;
+    }
     if (pickSceneDeclaration(x + 0.5, y + 0.5, ray)) return;
     if (scenePick != null && canPickSceneCells())
       scenePick.accept(ray, !hasToolSession() && outlines.protectsScene(x, y, ray));
   }
 
-  private boolean sceneClickInDrawingArea(int x, int y) {
+  private boolean sceneAllowsOverlayPicks() {
     return sceneAvailableForInput()
         && openingPreview.drawsLayers(drawingActive)
-        && getWidth() > 0
-        && getHeight() > 0
-        && (drawingPromptInset() == 0 || editBounds().contains(x, y));
+        && (!hasShownMesh() || frameMatchesPickInputs());
   }
 
   private boolean declarationPickingAllowed() {
@@ -3739,8 +3753,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   public boolean hasSceneDeclarationsToPick() {
-    return sceneAvailableForInput()
-        && openingPreview.drawsLayers(drawingActive)
+    return sceneAllowsOverlayPicks()
         && declarationPickingAllowed()
         && !declaredGeometry.sourceLines().isEmpty();
   }
@@ -3786,9 +3799,22 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return canPickSceneCells() && editBounds().contains(x, y);
   }
 
-  /// The single 3D view can pick its cells once the first drawing has taken over the opening.
+  /// Whether mesh-backed input can read the cells in the current view. It needs a published frame
+  /// drawn with the same scene, projection and visibility options as the live cell queries.
   public boolean canPickSceneCells() {
-    return sceneAvailableForInput() && openingPreview.picksMeshes();
+    return sceneAvailableForInput() && openingPreview.picksMeshes() && frameMatchesPickInputs();
+  }
+
+  private boolean frameMatchesPickInputs() {
+    // The retained pixels can outlive their projection or source. A frame from midway through an
+    // upload cannot authorize queries against the complete live scene either.
+    var frame = shown;
+    return frame != null
+        && !frame.isEmpty()
+        && frame.params().camera().equals(camera)
+        && (frame.params().seeThrough() > 0) == seeThrough
+        && frameMatchesViewport(frame.params())
+        && frame.params().sceneRevision() == sceneRevision.get();
   }
 
   private boolean sceneAvailableForInput() {
@@ -3805,10 +3831,13 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   // ---- render thread hand-off ----
 
-  private RenderThread.Params params() {
-    double scale = 1;
+  private double renderScale() {
     var configuration = getGraphicsConfiguration();
-    if (configuration != null) scale = configuration.getDefaultTransform().getScaleX();
+    return configuration == null ? 1 : configuration.getDefaultTransform().getScaleX();
+  }
+
+  private RenderThread.Params params() {
+    double scale = renderScale();
     Color background = StudioTheme.color("surface-canvas");
     return new RenderThread.Params(
         camera,
@@ -3821,12 +3850,19 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         background.getBlue() / 255f,
         seeThrough ? SEE_THROUGH_RADIUS : 0f,
         MarkStyle.fromTheme(),
-        openingPreview.placement());
+        openingPreview.placement(),
+        sceneRevision.get());
   }
 
   private void push() {
     var running = thread;
     if (running != null) running.update(params());
+  }
+
+  private void retireSceneFrame() {
+    long revision = sceneRevision.incrementAndGet();
+    var running = thread;
+    if (running != null) running.sceneChanged(revision);
   }
 
   /// Receives frames on the render thread.
@@ -3858,6 +3894,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     var fresh = latest.getAndSet(null);
     if (fresh == null) return;
     var running = thread;
+    boolean wasPickable = canPickSceneCells();
     var readback =
         openingPreview.readback(
             fresh.params().placement(),
@@ -3874,18 +3911,31 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       showReadout();
       pointer.sceneInputsChanged();
       SwingUtilities.invokeLater(this::refreshOutOfView);
+    } else {
+      updatePickingAfterReadback(wasPickable);
     }
     if (wasShown != hasShownMesh()) refreshEmptyState();
     else repaint();
   }
 
+  private void updatePickingAfterReadback(boolean wasPickable) {
+    boolean pickable = canPickSceneCells();
+    if (wasPickable == pickable) return;
+    if (pickable) pointer.sceneFrameReady();
+    else {
+      pointer.viewportChanged();
+      showReadout();
+    }
+    publishSelectionVisibility();
+  }
+
   private boolean frameMatchesViewport(RenderThread.Params drawn) {
-    if (getWidth() <= 0 || getHeight() <= 0) return false;
-    var expected = params();
-    return drawn.width() == expected.width()
-        && drawn.height() == expected.height()
-        && drawn.scale() == expected.scale()
-        && drawn.cutLevel() == expected.cutLevel();
+    int width = getWidth();
+    int height = getHeight();
+    if (width <= 0 || height <= 0) return false;
+    double scale = renderScale();
+    return drawn.matchesViewport(
+        (int) Math.round(width * scale), (int) Math.round(height * scale), (float) scale, cutLevel);
   }
 
   private boolean hasShownMesh() {

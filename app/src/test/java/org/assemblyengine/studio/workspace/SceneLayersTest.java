@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -24,6 +25,7 @@ import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.View3dPaneTest;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -359,7 +361,9 @@ class SceneLayersTest {
 
   @Test
   void clickingAMarkerSelectsItsFindingInTheListWithoutMovingTheCamera() throws Exception {
+    WorkspaceTestSupport.awaitLoaded(view);
     until(() -> view.sceneLayers().findings().count() == 1);
+    var pane = view.view3dPane();
     var withCells = new org.assemblyengine.studio.findings.Findings.Finding[1];
     var without = new org.assemblyengine.studio.findings.Findings.Finding[1];
     SwingUtilities.invokeAndWait(() -> {
@@ -372,19 +376,23 @@ class SceneLayersTest {
       view.allFindings().select(without[0]);
       // Looking straight at the marker's first cell, so the middle of the view is a click on
       // it.
-      var base = view.view3dPane().camera();
-      view.view3dPane()
-          .moveTo(new Camera(92.5, 65.5, -41.5, base.yaw(), base.pitch(), base.distance()));
+      var base = pane.camera();
+      pane.moveTo(new Camera(92.5, 65.5, -41.5, base.yaw(), base.pitch(), base.distance()));
+      View3dPaneTest.layoutAfresh(pane);
     });
     assertEquals(without[0], onUiThread(() -> view.allFindings().selectedFinding()));
+    until(() -> !view.sceneLayers().findings().meshes().isEmpty());
+    View3dPaneTest.awaitCurrentSceneFrame(pane);
 
-    SwingUtilities.invokeAndWait(() -> view.view3dPane().click(400, 260));
+    SwingUtilities.invokeAndWait(() -> pane.click(pane.getWidth() / 2, pane.getHeight() / 2));
 
     assertEquals(withCells[0], onUiThread(() -> view.allFindings().selectedFinding()));
     var camera = view.view3dPane().camera();
     assertEquals(92.5, camera.x(), 0.001, "a click on a marker does not recentre the view");
-    assertTrue(text().contains("Finding at X 92, Y 65, Z -42."), text());
-    assertFalse(text().contains("AE4090"), "the selection does not expose a code as its headline");
+    // The complete readout is what the tooltip and screen reader expose when layout elides it.
+    String readout = onUiThread(pane::readoutText);
+    assertTrue(readout.contains("Finding at X 92, Y 65, Z -42."), readout);
+    assertFalse(readout.contains("AE4090"), "the selection does not expose a code as its headline");
   }
 
   private static <T> T onUiThread(java.util.function.Supplier<T> read) throws Exception {

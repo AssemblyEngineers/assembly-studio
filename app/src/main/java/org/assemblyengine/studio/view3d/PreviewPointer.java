@@ -73,7 +73,7 @@ final class PreviewPointer implements AutoCloseable {
   private final Timer rest = new Timer(REST_MILLIS, event -> pick(worker));
 
   private long observedPublication;
-  private Function<Ray, PointerPick> sceneCells;
+  private Function<Ray, Optional<PointerPick>> sceneCells;
   private ViewMode mode = ViewMode.SCENE;
   private boolean comparing;
   private boolean closed;
@@ -90,8 +90,14 @@ final class PreviewPointer implements AutoCloseable {
     rest.setRepeats(false);
   }
 
-  void sceneCells(Function<Ray, PointerPick> atRay) {
+  void sceneCells(Function<Ray, Optional<PointerPick>> atRay) {
     sceneCells = atRay;
+  }
+
+  /// A readback can arrive after the pointer's rest timer. Retry the tracked pixel while preserving
+  /// any zoom anchor carried by the camera gesture.
+  void sceneFrameReady() {
+    if (sceneActive() && scenePixel != null && pending == null && !rest.isRunning()) rest.start();
   }
 
   Pointed shown() {
@@ -240,7 +246,12 @@ final class PreviewPointer implements AutoCloseable {
     var request = beginPick();
     if (expired) readoutChanged.run();
     if (request == null || isCancelled(request)) return;
-    var search = sceneCells.apply(request.ray());
+    var search = sceneCells.apply(request.ray()).orElse(null);
+    if (search == null) {
+      // An incompatible frame defers the query. It does not miss the cell or retire a zoom anchor.
+      if (request == pending) pending = null;
+      return;
+    }
     // Capturing a search can call back into the pane, including closing it.
     if (!isCancelled(request)) executor.execute(() -> search(request, search));
   }
