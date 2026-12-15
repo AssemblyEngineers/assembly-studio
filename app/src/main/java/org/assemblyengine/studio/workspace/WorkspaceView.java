@@ -1147,6 +1147,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           .forEach(start -> editor.open(start.file(), start.line(), start.column()));
     else if (!presentation.reopensTabs()) editor.open(Path.of("site.ae"));
     editor.onStateChanged(() -> {
+      // Workspace Undo is named for the history step at opening. Retire that menu before a
+      // different step can use the same action ID, even if the two steps have the same name.
+      toolbar.closeSolveMenu();
       tree.setDirtyFiles(editor.dirtyFiles());
       view3d.clearObsoleteEditRetry();
       var versions = lsp.fileVersions();
@@ -2345,9 +2348,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (selected != null) {
       var report = solves.currentReport();
       if (report == null)
-        return extensions == null
-            ? "The engine is not ready."
-            : extensions.missingSolveReason(true);
+        return extensions == null ? "The engine is not ready." : extensions.missingSolveReason();
       var reason = solveBlockedReason(report, null);
       return reason == null ? "Solve runs for the selected element, " + selected + "." : reason;
     }
@@ -2359,27 +2360,25 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return inspector.currentMembers() == null;
   }
 
-  boolean solveEngineReady() {
-    var state = engineState();
-    return state == ServerStatus.State.READY || state == ServerStatus.State.CHECKING;
-  }
-
-  boolean solveEngineStarting() {
-    var state = engineState();
-    return state == ServerStatus.State.STARTING || state == ServerStatus.State.SLOW_START;
+  ExtensionWorkspace.SolveEngine solveEngine() {
+    return switch (engineState()) {
+      case STARTING, SLOW_START -> ExtensionWorkspace.SolveEngine.STARTING;
+      case READY, CHECKING -> ExtensionWorkspace.SolveEngine.READY;
+      default -> ExtensionWorkspace.SolveEngine.UNAVAILABLE;
+    };
   }
 
   /// Keeps the disabled run widget in place while a site with solves waits for its selection or
   /// engine. A null reason leaves it hidden when the current selection has no solve controls.
   private String idleSolveReason() {
     if (extensions == null || !extensions.showsSolveSlot()) return null;
-    if (solveEngineStarting()) return "The engine is starting.";
+    if (solveEngine() == ExtensionWorkspace.SolveEngine.STARTING) return "The engine is starting.";
     var name = selection.current();
     if (name == null) return ElementSelection.SELECT_TO_SOLVE;
     if (!solveOwners.isEmpty())
       return org.assemblyengine.studio.ui.SolveOwnerText.disabledSolve(
           name, solveOwners.stream().map(LanguageServer.Element::name).toList());
-    return extensions.missingSolveReason(true);
+    return extensions.missingSolveReason();
   }
 
   /// Loader refusals persist above the workspace instead of disappearing with status messages.
@@ -4195,7 +4194,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "solve.for-plan",
         () -> status.runAction("solve.for-plan"),
         () -> status.hasAction("solve.for-plan") ? null : "No plan is waiting for a solve.");
-    commands.bind("solve.options", () -> toolbar.showSolveMenu(), this::solveOptionsReason);
+    commands.bind("solve.options", this::showSolveOptions, this::solveOptionsReason);
     commands.bind(
         "solve.cancel",
         () -> {
@@ -4215,11 +4214,31 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private String solveOptionsReason() {
     if (toolbar == null) return "This workspace is still opening.";
-    var report = solves.currentReport();
-    if (report != null && report.hasSolveOptions()) return null;
+    // A registered command can still explain its own refusal in the menu.
+    if (solves.options() != null) return null;
     return extensions == null
         ? "The engine is not ready."
-        : extensions.missingSolveReason(false, report != null);
+        : extensions.missingSolveOptionsReason(solves.currentReport() != null);
+  }
+
+  private void showSolveOptions() {
+    var options = solves.options();
+    if (options != null)
+      toolbar.showSolveMenu(options.actions(), action -> runSolveOption(options, action));
+  }
+
+  private void runSolveOption(ElementSolveWorkflow.Options options, StudioAction action) {
+    if (options != solves.options()) return;
+    String id = action.id();
+    if (Actions.has(id)) {
+      MenuBars.dispatch(this, id);
+      return;
+    }
+    findingFixes.commandStarted();
+    if (options != solves.options()) return;
+    var invoke = siteActions.availableInvocation(id);
+    // An extension's availability callback can change selection or replace a registration.
+    if (options == solves.options()) invoke.ifPresent(Runnable::run);
   }
 
   private void bindFiles(EditorCommands text) {
@@ -5169,6 +5188,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     findingFixes.close();
     engineIssues.close();
     if (startup != null) startup.close();
+    toolbar.closeSolveMenu();
     solves.close();
     elementRename.close();
     designFileWorkflow.close();

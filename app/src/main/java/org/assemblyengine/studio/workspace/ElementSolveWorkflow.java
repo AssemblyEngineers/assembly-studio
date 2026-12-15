@@ -7,7 +7,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.SiteActions;
 import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
@@ -27,17 +29,23 @@ final class ElementSolveWorkflow implements AutoCloseable {
   /// The standing describes the design. A reason explains unavailable controls, and a candidate can
   /// retain an exact registration while the catalog is still loading.
   record Report(
-      SolveStatus standing, Target target, String candidateAction, String unavailableReason) {
+      SolveStatus standing,
+      Target target,
+      String candidateAction,
+      String unavailableReason,
+      Target optionsTarget) {
     Report(SolveStatus standing) {
       this(standing, null, null, null);
     }
 
-    boolean hasSolveOptions() {
-      return unavailableReason == null
-          || standing.detailAction().isPresent()
-          || standing.undoAction().isPresent();
+    Report(SolveStatus standing, Target target, String candidateAction, String unavailableReason) {
+      this(standing, target, candidateAction, unavailableReason, null);
     }
   }
+
+  /// A popup borrows these registrations for one selection and one retained declaration. Its target
+  /// does not depend on the extension offering a command to start another solve.
+  record Options(Target target, long selectionRevision, List<StudioAction> actions) {}
 
   record Target(RetainedDeclaration declaration, long connection, long sourceRevision) {
     static Target find(LanguageServer language, String name, Path file) {
@@ -159,6 +167,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
   private final Runnable stopActions;
   private Intent remembered;
   private Report currentReport;
+  private Options currentOptions;
   private Request pending;
   private Request queued;
   private long selectionRevision;
@@ -200,6 +209,8 @@ final class ElementSolveWorkflow implements AutoCloseable {
     if (closed) return null;
     var report = selectedReport();
     currentReport = report;
+    // A new report can describe a different solve while reusing the same action IDs.
+    currentOptions = resolveOptions(report);
     var offer = registeredOffer(report);
     if (offer != null) remembered = offer;
     retireStaleRequest();
@@ -227,6 +238,31 @@ final class ElementSolveWorkflow implements AutoCloseable {
 
   Report currentReport() {
     return currentReport;
+  }
+
+  private Options resolveOptions(Report report) {
+    if (report == null || report.optionsTarget() == null) return null;
+    var standing = report.standing();
+    var commands =
+        Stream.concat(standing.detailAction().stream(), standing.undoAction().stream())
+            .distinct()
+            .map(id -> Actions.has(id) ? Actions.get(id) : registrations.get(id))
+            .filter(Objects::nonNull)
+            .toList();
+    return commands.isEmpty()
+        ? null
+        : new Options(report.optionsTarget(), selectionRevision, commands);
+  }
+
+  Options options() {
+    var options = currentOptions;
+    return options != null
+            && options.selectionRevision() == selectionRevision
+            && options.target().stillRetained(language)
+            && options.actions().stream()
+                .allMatch(action -> Actions.has(action.id()) || registered(action))
+        ? options
+        : null;
   }
 
   Recall rememberedSolve() {
@@ -392,6 +428,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
     closed = true;
     cancelPending();
     currentReport = null;
+    currentOptions = null;
     remembered = null;
     stopSelection.run();
     stopActions.run();

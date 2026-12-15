@@ -7,6 +7,7 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -17,12 +18,21 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JMenuItem;
+import javax.swing.JPopupMenu;
 import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.BasicPopupMenuUI;
 import org.assemblyengine.studio.EarthworksSite;
 import org.assemblyengine.studio.TestEngine;
 import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.actions.CommandPaletteTest;
 import org.assemblyengine.studio.api.Contributions;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -44,9 +54,209 @@ class SolveOwnershipLiveTest {
   private static final String PIER = "pier_0034";
   private static final String SPRUCE = "\"minecraft:spruce_planks\"";
   private static final String GRADE_ACTION = "extension.earthworks.action.solve";
+  private static final String GRADE_UNDO = "extension.earthworks.action.undo-grade";
+  private static final String HISTORY_UNDO = "edit.undo-workspace-edit";
   private static final Duration WAIT = Duration.ofSeconds(20);
 
   @TempDir Path temporary;
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void keyboardSolveOptionsUndoThePublishedResultWithAnUnrelatedTopEdit(Theme theme)
+      throws Exception {
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var unrelated = fixture.site().resolve("notes.ae");
+    Files.writeString(unrelated, "# before\n");
+    var model = DemoSite.openLocal(fixture.site());
+    var engine = (LanguageServerSession) model.lsp();
+    var view = fixture.open(theme, model);
+    try {
+      fixture.selectStoredInputs(engine);
+      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      awaitGradeSolve(view);
+      DesignEditUndoTest.apply(view, unrelated, "# before", "# after");
+      DesignEditUndoTest.awaitAction(view, "edit.undo-workspace-edit");
+      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      awaitGradeSolve(view);
+      assertPublishedUndo(view, theme);
+      assertEquals("# after\n", Files.readString(unrelated));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void assertPublishedUndo(WorkspaceView view, Theme theme) throws Exception {
+    var runs = new AtomicInteger();
+    var popup =
+        onEdt(() -> {
+          var earthworks = context(view, "earthworks");
+          var undo = gradeUndo(Optional::empty, runs::incrementAndGet);
+          earthworks.action(undo);
+          publishUndo(earthworks, undo.id());
+          assertEquals("Undo Edit design", view.actionName(Actions.get(HISTORY_UNDO)));
+          return keyboardSolveOptions(view);
+        });
+    ReviewScreenshotTest.shoot("solve-options", theme, popup, onEdt(popup::getPreferredSize));
+    onEdt(() -> {
+      var undo = onlyOption(popup, GRADE_UNDO);
+      assertEquals("Undo grade result (earthworks)", undo.getText());
+      assertTrue(undo.isEnabled());
+      undo.doClick(0);
+      undo.doClick(0);
+      assertEquals(1, runs.get());
+      return null;
+    });
+  }
+
+  @Test
+  void anOpenSolvePopupExpiresOnRegistrationSelectionOrConnectionChanges() throws Exception {
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var model = DemoSite.openLocal(fixture.site());
+    var engine = (LanguageServerSession) model.lsp();
+    var view = fixture.open(Theme.LIGHT, model);
+    try {
+      fixture.selectStoredInputs(engine);
+      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      awaitGradeSolve(view);
+      var runs = new AtomicInteger();
+      SwingUtilities.invokeAndWait(() -> {
+        assertReplacementDoesNotRun(view, runs);
+        var popup = keyboardSolveOptions(view);
+        // Swing supplies a headless popup. FlatLaf's screen placement needs a display.
+        popup.setUI(new BasicPopupMenuUI());
+        popup.setVisible(true);
+        popup.setVisible(false);
+        // Complete the normal dismissal before attempting to use the old item again.
+        SwingUtilities.invokeLater(() -> onlyOption(popup, GRADE_UNDO).doClick(0));
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(0, runs.get());
+        var stale = onlyOption(keyboardSolveOptions(view), GRADE_UNDO);
+        view.reveal("berm");
+        assertEquals("berm", view.elementInspector().shownElement());
+        stale.doClick(0);
+        assertEquals(0, runs.get());
+      });
+      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      awaitGradeSolve(view);
+      SwingUtilities.invokeAndWait(() -> {
+        publishUndo(context(view, "earthworks"), "undo-grade");
+        var stale = onlyOption(keyboardSolveOptions(view), GRADE_UNDO);
+        engine.disconnect();
+        stale.doClick(0);
+        assertEquals(0, runs.get());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void assertReplacementDoesNotRun(WorkspaceView view, AtomicInteger runs) {
+    var earthworks = context(view, "earthworks");
+    var undo = gradeUndo(Optional::empty, runs::incrementAndGet);
+    var registration = earthworks.action(undo);
+    publishUndo(earthworks, undo.id());
+    var stale = onlyOption(keyboardSolveOptions(view), GRADE_UNDO);
+    registration.close();
+    assertNotNull(view.unavailableReason("solve.options"));
+    var disabled = new AtomicBoolean(true);
+    earthworks.action(
+        gradeUndo(
+            () -> disabled.get() ? Optional.of("This result is still in use.") : Optional.empty(),
+            runs::incrementAndGet));
+    publishUndo(earthworks, undo.id());
+    var replacement = onlyOption(keyboardSolveOptions(view), GRADE_UNDO);
+    assertFalse(replacement.isEnabled());
+    assertEquals("This result is still in use.", replacement.getToolTipText());
+    disabled.set(false);
+    earthworks.refreshActionAvailability();
+    stale.doClick(0);
+    assertEquals(0, runs.get());
+  }
+
+  @Test
+  void workspaceUndoFallbackCannotReplayANewerStepWithTheSameName() throws Exception {
+    var fixture = EarthworksWorkspaceFixture.copy(temporary);
+    var unrelated = fixture.site().resolve("notes.ae");
+    Files.writeString(unrelated, "# before\n");
+    var model = DemoSite.openLocal(fixture.site());
+    var engine = (LanguageServerSession) model.lsp();
+    var view = fixture.open(Theme.LIGHT, model);
+    try {
+      fixture.selectStoredInputs(engine);
+      DesignEditUndoTest.apply(view, unrelated, "# before", "# first");
+      DesignEditUndoTest.awaitAction(view, HISTORY_UNDO);
+      openElement(view, engine, EarthworksWorkspaceFixture.DESIGN, "grade");
+      awaitGradeSolve(view);
+      var stale =
+          onEdt(() -> {
+            var fallback = workspaceUndo(view);
+            assertTrue(fallback.isEnabled());
+            assertEquals("Undo Edit design", fallback.getText());
+            return fallback;
+          });
+      DesignEditUndoTest.apply(view, unrelated, "# first", "# second");
+      DesignEditUndoTest.awaitAction(view, HISTORY_UNDO);
+      awaitGradeSolve(view);
+      SwingUtilities.invokeAndWait(() -> {
+        stale.doClick(0);
+        assertNull(view.unavailableReason(HISTORY_UNDO));
+        assertEquals("Undo Edit design", view.actionName(Actions.get(HISTORY_UNDO)));
+      });
+      assertEquals("# second\n", Files.readString(unrelated));
+      SwingUtilities.invokeAndWait(() -> workspaceUndo(view).doClick(0));
+      DesignEditUndoTest.awaitText(unrelated, "# first\n");
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static JMenuItem workspaceUndo(WorkspaceView view) {
+    var earthworks = context(view, "earthworks");
+    earthworks.publishSolveStatus(Optional.of(report("grade", "solve")));
+    earthworks.refreshActionAvailability();
+    return onlyOption(keyboardSolveOptions(view), HISTORY_UNDO);
+  }
+
+  private static Contributions.Action gradeUndo(
+      Supplier<Optional<String>> unavailable, Runnable run) {
+    return new Contributions.Action(
+        "undo-grade",
+        "Undo grade result",
+        "Restore the previous grade result.",
+        Optional.empty(),
+        Optional.empty(),
+        unavailable,
+        run);
+  }
+
+  private static void publishUndo(ModuleContext context, String action) {
+    context.publishSolveStatus(
+        Optional.of(
+            new SolveStatus(
+                "grade",
+                Contributions.SolveStanding.SOLVED,
+                Optional.empty(),
+                Optional.empty(),
+                Optional.of(action))));
+    context.refreshActionAvailability();
+  }
+
+  private static JMenuItem onlyOption(JPopupMenu popup, String id) {
+    assertEquals(1, popup.getComponentCount());
+    var item = assertInstanceOf(JMenuItem.class, popup.getComponent(0));
+    assertEquals(id, item.getClientProperty("studio.actionId"));
+    return item;
+  }
+
+  static JPopupMenu keyboardSolveOptions(WorkspaceView view) {
+    var toolbar = view.workspaceToolbar();
+    var shown = new AtomicReference<JPopupMenu>();
+    toolbar.solvePopupDisplayForTest(shown::set);
+    assertNull(view.unavailableReason("solve.options"));
+    CommandPaletteTest.chooseWithoutShortcut(view, "solve.options");
+    return assertInstanceOf(JPopupMenu.class, shown.get());
+  }
 
   @ParameterizedTest
   @EnumSource(Theme.class)

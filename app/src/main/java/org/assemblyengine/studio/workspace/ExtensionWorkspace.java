@@ -25,7 +25,7 @@ import org.assemblyengine.studio.extensions.ExtensionSession.LoadedModule;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.lsp.DesignState;
 import org.assemblyengine.studio.lsp.LanguageServer;
-import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.JobClient.Solver;
 import org.assemblyengine.studio.serve.WorkspaceClient.ElementRef;
 import org.assemblyengine.studio.serve.WorkspaceClient.ElementTarget;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
@@ -43,6 +43,8 @@ import org.assemblyengine.studio.workspace.ElementSolveWorkflow.Target;
 
 /// Keeps extension navigation on the same selection and camera as the workspace's built-in UI.
 final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.Solver {
+  private static final String WORKSPACE_UNDO = "edit.undo-workspace-edit";
+
   private final ExtensionCamera camera;
   private final View3dPane view;
   private final ExtensionSession session;
@@ -58,6 +60,22 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   private JComponent extensionProblem;
   private SolveOwner selectedSolveOwner;
   private boolean closed;
+
+  enum SolveControl {
+    SOLVE,
+    OPTIONS
+  }
+
+  enum SolveEngine {
+    STARTING,
+    READY,
+    UNAVAILABLE
+  }
+
+  enum PendingCatalog {
+    LOADING,
+    FAILED
+  }
 
   private record SolveOwner(
       LanguageServer.Element element,
@@ -383,13 +401,18 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     return found;
   }
 
-  String missingSolveReason(boolean solve) {
-    return missingSolveReason(solve, false);
+  String missingSolveReason() {
+    return missingSolveReason(SolveControl.SOLVE, false);
   }
 
-  String missingSolveReason(boolean solve, boolean hasStanding) {
-    if (selection.current() != null && !owner.solveElementLoading()) solvers.refresh();
+  String missingSolveOptionsReason(boolean hasStanding) {
+    return missingSolveReason(SolveControl.OPTIONS, hasStanding);
+  }
+
+  private String missingSolveReason(SolveControl control, boolean hasStanding) {
     String current = selection.current();
+    boolean loading = owner.solveElementLoading();
+    if (current != null && !loading) solvers.refresh();
     var selected = selectedElement(current);
     var options = solvers.current();
     if (hasStanding && selected != null) {
@@ -398,60 +421,37 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
       if (options != null && !declaresSolver(options, selected)) return noSolver(selected);
     }
     return missingSolveReason(
-        owner.solveEngineReady(),
-        owner.solveEngineStarting(),
+        owner.solveEngine(),
         current,
-        selected,
+        loading ? null : selected,
         options,
-        owner.solveElementLoading(),
-        solvers.failed(),
-        solve);
+        pendingCatalog(),
+        control);
   }
 
   static String missingSolveReason(
-      LanguageServer.State state,
+      SolveEngine engine,
       String name,
       LanguageServer.Element element,
-      List<JobClient.Solver> solvers,
-      boolean loading) {
-    return missingSolveReason(
-        state == LanguageServer.State.READY || state == LanguageServer.State.PAUSED,
-        state == LanguageServer.State.RELOADING,
-        name,
-        element,
-        solvers,
-        loading,
-        false,
-        false);
-  }
-
-  static String missingSolveReason(
-      boolean ready,
-      boolean starting,
-      String name,
-      LanguageServer.Element element,
-      List<JobClient.Solver> solvers,
-      boolean loading,
-      boolean failure,
-      boolean solve) {
-    if (starting) return "The engine is starting.";
+      List<Solver> solvers,
+      PendingCatalog pending,
+      SolveControl control) {
+    if (engine == SolveEngine.STARTING) return "The engine is starting.";
     if (name == null) return ElementSelection.SELECT_TO_SOLVE;
-    if (loading || element == null)
-      return "Loading " + name + ". Solve is offered when it has loaded.";
-    if (!ready) return "The engine is not ready.";
+    if (element == null) return "Loading " + name + ". Solve is offered when it has loaded.";
+    if (engine != SolveEngine.READY) return "The engine is not ready.";
     if (solvers == null)
-      return failure
+      return pending == PendingCatalog.FAILED
           ? "Studio couldn't load solve options for " + name + "."
           : "Loading solve options for " + name + ".";
     return declaresSolver(solvers, element)
-        ? solve
+        ? control == SolveControl.SOLVE
             ? "The extension doesn't offer Solve in Studio for " + name + "."
             : "Studio has no solve options for " + name + "."
         : "There is nothing to solve for " + name + " (" + element.kind() + ").";
   }
 
-  private static boolean declaresSolver(
-      List<JobClient.Solver> options, LanguageServer.Element element) {
+  private static boolean declaresSolver(List<Solver> options, LanguageServer.Element element) {
     return options.stream()
         .anyMatch(solver ->
             solver.component().equals(element.component())
@@ -490,20 +490,21 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
     return solveControlUnavailable(element, options);
   }
 
-  private String solveControlUnavailable(
-      LanguageServer.Element element, List<JobClient.Solver> options) {
+  private String solveControlUnavailable(LanguageServer.Element element, List<Solver> options) {
     // A missing catalog entry precludes a command, even when a saved result still describes
     // this declaration.
     if (options != null && !declaresSolver(options, element)) return noSolver(element);
     return missingSolveReason(
-        owner.solveEngineReady(),
-        owner.solveEngineStarting(),
+        owner.solveEngine(),
         element.name(),
         element,
         options,
-        false,
-        solvers.failed(),
-        true);
+        pendingCatalog(),
+        SolveControl.SOLVE);
+  }
+
+  private PendingCatalog pendingCatalog() {
+    return solvers.failed() ? PendingCatalog.FAILED : PendingCatalog.LOADING;
   }
 
   private static String missingSolveModule(LanguageServer.Element element) {
@@ -640,25 +641,10 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   private Report bindReport(SolveOwner solve, Contributions.SolveStatus report, DesignState state) {
     var module = solve.module();
     var local = report.solveAction().orElse(null);
-    var action =
-        local != null
-                && module.context().actions().stream()
-                    .anyMatch(registered -> local.equals(registered.id()))
-            ? ModuleContext.actionId(module.name(), local)
-            : null;
+    var action = registeredSolveAction(module, report.solveAction()).orElse(null);
     var target = solve.target();
     var published = publishedTarget(module.context(), target, local);
     var designStanding = standing(report, state);
-    // An in-flight check still supports the selected action's own admission workflow. Only a
-    // retained declaration can establish a target that outlives the selection.
-    var standing =
-        solve.declaredSolver()
-            ? withHostActions(
-                module.name(),
-                report,
-                designStanding,
-                target != null || language.checkingDesign() ? action : null)
-            : hostSolveStatus(report.element(), designStanding);
     var blocked =
         !solve.declaredSolver()
                 || action == null
@@ -666,7 +652,24 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
                         || designStanding == Contributions.SolveStanding.NEEDS_SOLVE)
             ? solveControlUnavailable(solve.element(), solvers.current())
             : null;
-    return new Report(standing, published, action, blocked);
+    // An in-flight check still supports the selected action's own admission workflow. Only a
+    // retained declaration can establish a target that outlives the selection.
+    var standing =
+        solve.declaredSolver()
+            ? withHostActions(
+                module,
+                report,
+                designStanding,
+                target != null || language.checkingDesign() ? action : null,
+                blocked)
+            : hostSolveStatus(report.element(), designStanding);
+    return new Report(standing, published, action, blocked, target);
+  }
+
+  private static Optional<String> registeredSolveAction(LoadedModule module, Optional<String> id) {
+    return id.filter(local ->
+            module.context().actions().stream().anyMatch(action -> action.id().equals(local)))
+        .map(local -> ModuleContext.actionId(module.name(), local));
   }
 
   private static Target publishedTarget(ModuleContext context, Target target, String action) {
@@ -706,18 +709,21 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
   }
 
   private Contributions.SolveStatus withHostActions(
-      String component,
+      LoadedModule module,
       Contributions.SolveStatus status,
       Contributions.SolveStanding standing,
-      String action) {
-    var detail = status.detailAction().map(id -> ModuleContext.actionId(component, id));
-    if (detail.isEmpty()
-        && status.state() == Contributions.SolveStanding.STOPPED
-        && owner.unavailableReason(DesignMessagePanel.DETAILS) == null)
+      String action,
+      String blocked) {
+    var detail = registeredSolveAction(module, status.detailAction());
+    if (status.detailAction().isEmpty() && status.state() == Contributions.SolveStanding.STOPPED)
       detail = Optional.of(DesignMessagePanel.DETAILS);
-    var undo = status.undoAction().map(id -> ModuleContext.actionId(component, id));
-    if (undo.isEmpty() && owner.unavailableReason(ProposalController.UNDO_ACCEPT) == null)
-      undo = Optional.of(ProposalController.UNDO_ACCEPT);
+    var undo = registeredSolveAction(module, status.undoAction());
+    // An omitted Undo leaves the workspace history entry in the menu. A contributed ID owns the
+    // slot even while its registration is missing or its command is disabled.
+    if (status.undoAction().isEmpty()
+        && (blocked == null
+            || detail.isPresent()
+            || owner.unavailableReason(WORKSPACE_UNDO) == null)) undo = Optional.of(WORKSPACE_UNDO);
     return new Contributions.SolveStatus(
         status.element(), standing, Optional.ofNullable(action), detail, undo);
   }

@@ -110,6 +110,23 @@ class ElementSolveWorkflowTest {
   }
 
   @Test
+  void solveOptionsRequireTheExactRetainedDeclarationEvenWithoutASolveAction() throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.reportedAction = null;
+      site.optionAction = "extension.example.action.undo";
+      site.actions.register(SiteAction.of(site.optionAction, "Undo solve", () -> {}));
+      site.selection.select(ELEMENT, DESIGN);
+      assertNull(site.solves.refresh().target());
+      var options = site.solves.options();
+      assertNotNull(options);
+      assertEquals(site.optionAction, options.actions().getFirst().id());
+      site.boundFile = OTHER;
+      assertNull(site.solves.options());
+    });
+  }
+
+  @Test
   void aRegistrationPublishedAfterTheCaretLeavesCannotAuthorizeAnUnregisteredOffer()
       throws Exception {
     var site = new Site();
@@ -379,6 +396,7 @@ class ElementSolveWorkflowTest {
     private boolean offered = true;
     private boolean agentWriting;
     private String reportedAction = SOLVE;
+    private String optionAction;
     private Runnable onReport = () -> {};
     private Runnable onElements = () -> {};
     private Runnable onCheckRevision = () -> {};
@@ -429,14 +447,16 @@ class ElementSolveWorkflowTest {
     public ElementSolveWorkflow.Report selectedSolve() {
       onReport.run();
       if (!offered || !ELEMENT.equals(selection.current())) return null;
+      var selected = target();
       var standing =
           new SolveStatus(
               ELEMENT,
               reportedAction == null ? SolveStanding.UNAVAILABLE : SolveStanding.NEEDS_SOLVE,
               Optional.ofNullable(catalogReady ? reportedAction : null),
               Optional.empty(),
-              Optional.empty());
-      return new ElementSolveWorkflow.Report(standing, target(), reportedAction, null);
+              Optional.ofNullable(optionAction));
+      return new ElementSolveWorkflow.Report(
+          standing, reportedAction == null ? null : selected, reportedAction, null, selected);
     }
 
     @Override

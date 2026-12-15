@@ -1,5 +1,13 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.ExtensionWorkspace.PendingCatalog.FAILED;
+import static org.assemblyengine.studio.workspace.ExtensionWorkspace.PendingCatalog.LOADING;
+import static org.assemblyengine.studio.workspace.ExtensionWorkspace.SolveControl.OPTIONS;
+import static org.assemblyengine.studio.workspace.ExtensionWorkspace.SolveControl.SOLVE;
+import static org.assemblyengine.studio.workspace.ExtensionWorkspace.SolveEngine.READY;
+import static org.assemblyengine.studio.workspace.ExtensionWorkspace.SolveEngine.STARTING;
+import static org.assemblyengine.studio.workspace.ExtensionWorkspace.SolveEngine.UNAVAILABLE;
+import static org.assemblyengine.studio.workspace.ExtensionWorkspace.missingSolveReason;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -128,12 +136,44 @@ class ExtensionContributionsTest {
       assertNull(ExtensionUiFixture.edt(() -> solveButton.getClientProperty("studio.actionId")));
       assertEquals(
           "Needs solve. " + NO_STUDIO_SOLVE, ExtensionUiFixture.edt(solveButton::getToolTipText));
+      ExtensionUiFixture.edt(() -> {
+        assertPublishedTestExtensionDetail(view);
+        return null;
+      });
     } finally {
       ExtensionUiFixture.edt(() -> {
         view.dispose();
         return null;
       });
     }
+  }
+
+  private static void assertPublishedTestExtensionDetail(WorkspaceView view) {
+    var module = view.extensionSession().loadedModules().getFirst().context();
+    module.publishSolveStatus(
+        Optional.of(
+            new Contributions.SolveStatus(
+                SAMPLE.name(),
+                Contributions.SolveStanding.NEEDS_SOLVE,
+                Optional.empty(),
+                Optional.of("greet"),
+                Optional.empty())));
+    module.refreshActionAvailability();
+    var menu = SolveOwnershipLiveTest.keyboardSolveOptions(view);
+    var details = assertInstanceOf(JMenuItem.class, menu.getComponent(0));
+    assertEquals(
+        "extension.fixture.test.action.greet", details.getClientProperty("studio.actionId"));
+    assertEquals("Greet from test extension (fixture.test)", details.getText());
+    assertTrue(details.isEnabled());
+    var undo = assertInstanceOf(JMenuItem.class, menu.getComponent(1));
+    assertEquals("edit.undo-workspace-edit", undo.getClientProperty("studio.actionId"));
+    assertFalse(undo.isEnabled());
+    details.doClick(0);
+    var activity =
+        assertInstanceOf(
+            JLabel.class,
+            ExtensionUiFixture.named(view.elementInspector(), "fixture.test.activity"));
+    assertEquals("Action invocations: 1", activity.getText());
   }
 
   private static void assertSampleSolverOwnership(
@@ -186,55 +226,44 @@ class ExtensionContributionsTest {
   }
 
   private static void assertSelectionAndSolverReasons(List<JobClient.Solver> solvers) {
-    var ready = LanguageServer.State.READY;
     var other =
         new LanguageServer.Element("other", "other_kind", "fixture.test", "piece.ae", 0, 1, null);
     var foreign =
         new LanguageServer.Element("foreign", "test_piece", "earthworks", "piece.ae", 0, 1, null);
     assertEquals(
         ElementSelection.SELECT_TO_SOLVE,
-        ExtensionWorkspace.missingSolveReason(ready, null, null, solvers, false));
+        missingSolveReason(READY, null, null, solvers, LOADING, OPTIONS));
     assertEquals(
-        ELEMENT_LOADING,
-        ExtensionWorkspace.missingSolveReason(ready, SAMPLE.name(), null, solvers, true));
+        ELEMENT_LOADING, missingSolveReason(READY, SAMPLE.name(), null, solvers, LOADING, OPTIONS));
     assertEquals(
         "Loading solve options for sample.",
-        ExtensionWorkspace.missingSolveReason(ready, SAMPLE.name(), SAMPLE, null, false));
-    assertEquals(
-        ELEMENT_LOADING,
-        ExtensionWorkspace.missingSolveReason(ready, SAMPLE.name(), SAMPLE, null, true));
+        missingSolveReason(READY, SAMPLE.name(), SAMPLE, null, LOADING, OPTIONS));
     assertEquals(
         "There is nothing to solve for other (other_kind).",
-        ExtensionWorkspace.missingSolveReason(ready, other.name(), other, solvers, false));
+        missingSolveReason(READY, other.name(), other, solvers, LOADING, OPTIONS));
     assertEquals(
         "There is nothing to solve for foreign (test_piece).",
-        ExtensionWorkspace.missingSolveReason(ready, foreign.name(), foreign, solvers, false),
+        missingSolveReason(READY, foreign.name(), foreign, solvers, LOADING, OPTIONS),
         "Matching the kind alone must not cross component namespaces");
     assertEquals(
-        NO_OPTIONS,
-        ExtensionWorkspace.missingSolveReason(ready, SAMPLE.name(), SAMPLE, solvers, false));
+        NO_OPTIONS, missingSolveReason(READY, SAMPLE.name(), SAMPLE, solvers, LOADING, OPTIONS));
   }
 
   private static void assertEngineAndCatalogFailureReasons() {
-    for (boolean loading : List.of(true, false)) {
-      assertEquals(
-          "The engine is starting.",
-          ExtensionWorkspace.missingSolveReason(
-              LanguageServer.State.RELOADING, SAMPLE.name(), SAMPLE, null, loading),
-          "selection loading=" + loading);
-    }
+    assertEquals(
+        "The engine is starting.", missingSolveReason(STARTING, null, null, null, LOADING, SOLVE));
+    assertEquals(
+        "The engine is starting.",
+        missingSolveReason(STARTING, SAMPLE.name(), SAMPLE, null, FAILED, OPTIONS));
     assertEquals(
         "Studio couldn't load solve options for sample.",
-        ExtensionWorkspace.missingSolveReason(
-            true, false, SAMPLE.name(), SAMPLE, null, false, true, false));
+        missingSolveReason(READY, SAMPLE.name(), SAMPLE, null, FAILED, OPTIONS));
     assertEquals(
         ELEMENT_LOADING,
-        ExtensionWorkspace.missingSolveReason(
-            false, false, SAMPLE.name(), SAMPLE, null, true, false, true));
+        missingSolveReason(UNAVAILABLE, SAMPLE.name(), null, null, LOADING, SOLVE));
     assertEquals(
         "The engine is not ready.",
-        ExtensionWorkspace.missingSolveReason(
-            false, false, SAMPLE.name(), SAMPLE, null, false, false, true));
+        missingSolveReason(UNAVAILABLE, SAMPLE.name(), SAMPLE, null, FAILED, SOLVE));
   }
 
   @Test

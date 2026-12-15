@@ -26,9 +26,13 @@ import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
+import javax.swing.event.PopupMenuEvent;
+import javax.swing.event.PopupMenuListener;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
+import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.api.Contributions.SolveStanding;
 import org.assemblyengine.studio.api.Contributions.SolveStatus;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -50,6 +54,12 @@ final class WorkspaceToolbar extends StudioPanel {
   private final javax.swing.AbstractButton select = Buttons.quietToggle("");
   private final JButton solve = Buttons.quiet("", Buttons.Height.COMPACT);
   private final JButton solveMenu = Buttons.quiet("", Buttons.Height.COMPACT);
+  private JPopupMenu solvePopup;
+  private Consumer<JPopupMenu> solvePopupDisplay =
+      menu -> {
+        if (solveMenu.isShowing()) menu.show(solveMenu, 0, solveMenu.getHeight());
+        else retireSolvePopup(menu);
+      };
   private final javax.swing.JLabel solveStanding = new javax.swing.JLabel();
   private final JPanel runWidget =
       new StudioPanel(new BorderLayout()) {
@@ -465,6 +475,7 @@ final class WorkspaceToolbar extends StudioPanel {
   ///   offers Cancel solve, as Review does for an Accept that waits for the same check
   /// @param target the element Solve selects and solves while none is selected, or null
   void solveStatus(SolveStatus current, String blocked, boolean waiting, String target) {
+    closeSolveMenu();
     solveBlocked = blocked;
     solveStatus = current;
     solveTarget = current == null ? target : null;
@@ -560,25 +571,61 @@ final class WorkspaceToolbar extends StudioPanel {
     solve.getAccessibleContext().setAccessibleName(accessibleName);
   }
 
-  void showSolveMenu() {
-    var current = solveStatus;
-    if (current == null || !solveMenu.isEnabled() || !solveMenu.isShowing()) return;
+  void showSolveMenu(List<StudioAction> actions, Consumer<StudioAction> invoke) {
+    if (actions.isEmpty()) return;
+    closeSolveMenu();
     var menu = new JPopupMenu();
-    solveMenuItem(
-        menu, current.detailAction().orElse(null), "Solve details", "No solve details yet.");
-    var undo = Actions.get("edit.undo-workspace-edit");
-    solveMenuItem(menu, undo.id(), context.actionName(undo), "Nothing to undo.");
-    if (menu.getComponentCount() != 0) menu.show(solveMenu, 0, solveMenu.getHeight());
+    solvePopup = menu;
+    menu.addPopupMenuListener(
+        new PopupMenuListener() {
+          @Override
+          public void popupMenuWillBecomeVisible(PopupMenuEvent event) {}
+
+          @Override
+          public void popupMenuWillBecomeInvisible(PopupMenuEvent event) {
+            // Swing clears the menu path before firing the selected item's action in the same turn.
+            SwingUtilities.invokeLater(() -> retireSolvePopup(menu));
+          }
+
+          @Override
+          public void popupMenuCanceled(PopupMenuEvent event) {
+            retireSolvePopup(menu);
+          }
+        });
+    for (var action : actions) {
+      if (solvePopup != menu) return;
+      menu.add(solveMenuItem(menu, action, invoke));
+    }
+    if (solvePopup == menu) solvePopupDisplay.accept(menu);
   }
 
-  private void solveMenuItem(JPopupMenu menu, String id, String label, String missing) {
-    var item = new JMenuItem(label);
-    item.putClientProperty("studio.actionId", id);
-    var reason = id == null ? missing : context.unavailableReason(id);
+  void solvePopupDisplayForTest(Consumer<JPopupMenu> display) {
+    solvePopupDisplay = display;
+  }
+
+  private JMenuItem solveMenuItem(
+      JPopupMenu menu, StudioAction action, Consumer<StudioAction> invoke) {
+    var item = new JMenuItem(context.actionName(action));
+    item.putClientProperty("studio.actionId", action.id());
+    var reason = context.unavailableReason(action.id());
     item.setEnabled(reason == null);
     item.setToolTipText(reason);
-    item.addActionListener(event -> MenuBars.dispatch(context, id));
-    menu.add(item);
+    item.addActionListener(event -> {
+      if (solvePopup != menu) return;
+      closeSolveMenu();
+      invoke.accept(action);
+    });
+    return item;
+  }
+
+  private void retireSolvePopup(JPopupMenu menu) {
+    if (solvePopup == menu) solvePopup = null;
+  }
+
+  void closeSolveMenu() {
+    var menu = solvePopup;
+    solvePopup = null;
+    if (menu != null) menu.setVisible(false);
   }
 
   void refreshAvailability() {

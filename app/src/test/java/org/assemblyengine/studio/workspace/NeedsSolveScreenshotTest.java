@@ -16,6 +16,7 @@ import java.awt.Container;
 import java.awt.Dimension;
 import java.awt.GraphicsEnvironment;
 import java.awt.event.MouseEvent;
+import java.awt.image.BufferedImage;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -115,28 +116,29 @@ class NeedsSolveScreenshotTest {
           () -> "The engine did not publish grade on startup: " + engine.diagnostics());
       SwingUtilities.invokeAndWait(() -> {
         assertNull(view.elementInspector().shownElement(), "This must be the first selection.");
+        view.dockHost().showPane(surface == SelectionSurface.SITE ? "site" : "inspector");
         view.view3dPane().setMode(ViewMode.PLAN);
         view.view3dPane().sliceView().setLayerY(-60);
         layout(view);
       });
       selectGrade(fixture, surface, failure);
+      // Inspect the selected element in the visible pane. The Site tree and Inspector share a
+      // dock, and the native dock does not accept a pane selection before the window is packed.
+      SwingUtilities.invokeAndWait(() -> view.dockHost().showPane("inspector"));
+      var captured = new AtomicReference<BufferedImage>();
       await(
           () -> {
             failOnEventException(failure);
             return edt(() -> {
-              var inspector = view.elementInspector();
-              return "grade".equals(inspector.shownElement())
-                  && new ShapeId("areas", 0, "box").equals(inspector.currentAddress())
-                  && named(inspector, "earthworks-solve") instanceof JButton solve
-                  && solve.isEnabled()
-                  && named(view, "workspaceSolve") instanceof JButton run
-                  && run.isVisible()
-                  && "Solve grade".equals(run.getText());
+              if (!engine.designCurrent() || !firstSelectionReady(view)) return false;
+              captured.set(
+                  ReviewScreenshotTest.capture(
+                      view, WINDOW, () -> assertFirstSelectionInspector(view)));
+              return true;
             });
           },
-          () -> "First selection did not settle from " + surface + ": " + engine.diagnostics());
-      ReviewScreenshotTest.shoot(screenshot, theme, view, WINDOW);
-      SwingUtilities.invokeAndWait(() -> assertFirstSelectionInspector(view));
+          () -> firstSelectionFailure(view, theme, screenshot, surface, engine));
+      ReviewScreenshotTest.writeCapture(screenshot, theme, captured.get());
     } finally {
       SwingUtilities.invokeAndWait(() -> {
         view.dispose();
@@ -147,7 +149,6 @@ class NeedsSolveScreenshotTest {
 
   private static JFrame prepareFirstSelectionWindow(WorkspaceView view) throws Exception {
     return edt(() -> {
-      view.dockHost().showPane("inspector");
       view.setSize(WINDOW);
       if (GraphicsEnvironment.isHeadless()) return null;
       var window = new JFrame("First selection test");
@@ -156,6 +157,47 @@ class NeedsSolveScreenshotTest {
       window.pack();
       assertInstanceOf(DockingHost.class, view.dockHost());
       return window;
+    });
+  }
+
+  private static boolean firstSelectionReady(WorkspaceView view) {
+    var inspector = view.elementInspector();
+    return "inspector".equals(view.dockHost().selectedTaskPane())
+        && "grade".equals(inspector.shownElement())
+        && new ShapeId("areas", 0, "box").equals(inspector.currentAddress())
+        && named(inspector, "earthworks-solve-state") instanceof JTextComponent state
+        && state.isVisible()
+        && "Solved".equals(state.getText())
+        && named(inspector, "earthworks-solve") instanceof JButton solve
+        && solve.isEnabled()
+        && named(view, "workspaceSolve") instanceof JButton run
+        && run.isVisible()
+        && run.getParent().isVisible()
+        && run.isEnabled()
+        && "Solve grade".equals(run.getText())
+        && state.getText().equals(run.getToolTipText());
+  }
+
+  private static String firstSelectionFailure(
+      WorkspaceView view,
+      Theme theme,
+      String screenshot,
+      SelectionSurface surface,
+      LanguageServer engine)
+      throws Exception {
+    ReviewScreenshotTest.shoot(screenshot + "-unsettled", theme, view, WINDOW);
+    return edt(() -> {
+      var run = (JButton) named(view, "workspaceSolve");
+      return "First selection did not settle from "
+          + surface
+          + ". Pane: "
+          + view.dockHost().selectedTaskPane()
+          + ". Inspector: "
+          + text(view.elementInspector(), "earthworks-solve-state")
+          + ". Toolbar: "
+          + run.getToolTipText()
+          + ". Findings: "
+          + engine.diagnostics();
     });
   }
 
@@ -204,10 +246,13 @@ class NeedsSolveScreenshotTest {
     var solve = named(fixed, "earthworks-solve");
     assertTrue(name.isVisible() && !name.getText().isBlank());
     assertTrue(source.isVisible() && source.getText().contains("grade.ae:"));
-    assertTrue(state.isVisible() && !state.getText().isBlank());
+    assertTrue(state.isVisible());
+    assertEquals("Solved", state.getText());
     assertTrue(SwingUtilities.isDescendingFrom(solve, fixed));
     assertTrue(fixed.isVisible() && solve.getWidth() > 0);
-    assertTrue(named(view, "workspaceSolve").getWidth() > 0);
+    var run = assertInstanceOf(JButton.class, named(view, "workspaceSolve"));
+    assertEquals(state.getText(), run.getToolTipText());
+    assertTrue(run.isEnabled() && run.getWidth() > 0);
     assertEquals("grade.ae:1", view.caretPlace());
   }
 
@@ -1135,8 +1180,13 @@ class NeedsSolveScreenshotTest {
       });
     });
     try {
+      var hint = "Solve stopped. The extension's solve controls are unavailable.";
       await(
-          () -> edt(() -> "Solve stopped".equals(text(inspector, "inspectorFallbackSolveState"))),
+          () ->
+              edt(() ->
+                  "Solve stopped".equals(text(inspector, "inspectorFallbackSolveState"))
+                      && named(view, "workspaceSolve") instanceof JButton solve
+                      && hint.equals(solve.getToolTipText())),
           () -> last.get() + " / " + edt(() -> view.statusBar().message()));
       SwingUtilities.invokeAndWait(() -> {
         assertNull(named(inspector, "brokenSolveState"));
@@ -1146,7 +1196,11 @@ class NeedsSolveScreenshotTest {
             assertInstanceOf(JTextComponent.class, named(view, "extensionProblemDetailsOutput"));
         assertTrue(details.getText().contains("solve state provider is incompatible"));
         var solve = assertInstanceOf(JButton.class, named(view, "workspaceSolve"));
-        assertEquals("Solve stopped", solve.getToolTipText());
+        assertEquals(hint, solve.getToolTipText());
+        assertEquals("Solve grade. " + hint, solve.getAccessibleContext().getAccessibleName());
+        assertTrue(solve.isVisible());
+        assertFalse(solve.isEnabled());
+        assertNull(solve.getClientProperty("studio.actionId"));
       });
     } finally {
       SwingUtilities.invokeAndWait(() -> released.get().close());
