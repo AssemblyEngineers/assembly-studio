@@ -878,10 +878,9 @@ class PlanPaneTest {
         var again = (javax.swing.JButton) find(pane, "selectedPlanAgain");
         again.doClick(0);
         assertEquals(List.of("plan.again"), ran);
-        // An older plan whose site has a current newest plan offers that plan.
-        pane.snapshot("The newest plan, p-12345678, was made from it.", "go.newest-plan");
+        pane.snapshot("Review plan p-12345678.", "go.newest-plan");
         assertTrue(again.getParent().isVisible());
-        assertEquals("Open newest plan", again.getText());
+        assertEquals("Open preferred plan", again.getText());
         again.doClick(0);
         assertEquals(List.of("plan.again", "go.newest-plan"), ran);
         // With nothing that would work, there is no button to sit disabled under the text.

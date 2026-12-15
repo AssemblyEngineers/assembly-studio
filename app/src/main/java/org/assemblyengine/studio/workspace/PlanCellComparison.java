@@ -64,7 +64,7 @@ final class PlanCellComparison {
     text.append("\nCounts are from the two saved plans.\n");
     var before = left.manifest().provenance();
     var after = right.manifest().provenance();
-    text.append("Design: ").append(match(before.model(), after.model())).append('\n');
+    text.append("Engine model ID: ").append(match(before.model(), after.model())).append('\n');
     text.append("World snapshot: ").append(match(before.snapshot(), after.snapshot())).append('\n');
     text.append("Block list: ").append(match(before.registry(), after.registry())).append('\n');
     text.append("Engine build: ")

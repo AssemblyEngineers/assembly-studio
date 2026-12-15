@@ -165,7 +165,7 @@ public final class Actions {
     addKeyedLocal("go.forward", "Forward", "ctrl shift MINUS", "alt RIGHT");
 
     addKeyedLocal("view.site", "Site", "meta 1", "alt 1");
-    addLocal("go.newest-plan", "Open newest plan");
+    addLocal("go.newest-plan", "Open preferred plan");
     addLocal("go.newest-receipt", "Open newest receipt");
     addKeyedLocal("view.plan", "Plan", "meta 4", "alt 4");
     addLocal("view.material", "Material");

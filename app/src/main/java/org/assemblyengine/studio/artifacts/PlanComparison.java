@@ -23,7 +23,7 @@ public final class PlanComparison {
     return header
         + "Saved plan details only. This does not compare individual cells or show which plan came first.\n\n"
         + difference("Blocking findings", a.blocking() ? "Yes" : "No", b.blocking() ? "Yes" : "No")
-        + "Design fingerprint: "
+        + "Engine model ID: "
         + match(a.provenance().model(), b.provenance().model())
         + "\n\n"
         + difference(

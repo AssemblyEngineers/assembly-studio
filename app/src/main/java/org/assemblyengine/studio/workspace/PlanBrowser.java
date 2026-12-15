@@ -185,7 +185,7 @@ public final class PlanBrowser extends ArtifactBrowser {
     var source = manifest.provenance();
     return List.of(
         new ManifestFact("Elements", Integer.toString(manifest.elementCount())),
-        new ManifestFact("Design fingerprint", source.model()),
+        new ManifestFact("Engine model ID", source.model()),
         new ManifestFact("World snapshot", source.snapshot()),
         new ManifestFact("Engine build", source.engineBuild()));
   }

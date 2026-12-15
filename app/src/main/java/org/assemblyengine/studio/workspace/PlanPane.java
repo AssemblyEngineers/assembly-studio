@@ -80,13 +80,13 @@ public final class PlanPane extends StudioPanel {
   private final JLabel title = Ui.label("", "text-primary");
   private final JLabel date = Ui.small("", "text-secondary");
   private final JLabel elements = exactValue("selectedPlanElements");
-  private final JLabel fingerprint = exactValue("selectedPlanFingerprint");
+  private final JLabel modelId = exactValue("selectedPlanFingerprint");
   private final JLabel snapshot = exactValue("selectedPlanSnapshot");
   private final JLabel engine = exactValue("selectedPlanEngine");
   private final JPanel facts =
       artifactFacts(
           artifactFact("Elements", elements),
-          artifactFact("Design fingerprint", fingerprint),
+          artifactFact("Engine model ID", modelId),
           artifactFact("World snapshot", snapshot),
           artifactFact("Engine build", engine));
   private final JPanel badge = new StudioPanel(new BorderLayout());
@@ -476,8 +476,8 @@ public final class PlanPane extends StudioPanel {
   }
 
   /// @param action the command the text points to and that can run now, put under it as a button:
-  ///   `plan.again` when it says to create a new plan, `go.newest-plan` when it names the newest
-  ///   plan, `language.restart` when it says the engine is stopped, or null for no button
+  ///   `plan.again` when it says to create a new plan, `go.newest-plan` when it offers the
+  ///   preferred plan, `language.restart` when it says the engine is stopped, or null for no button
   void snapshot(String text, String action) {
     if (!Objects.equals(action, snapshotAction)) {
       snapshotAction = action;
@@ -509,7 +509,7 @@ public final class PlanPane extends StudioPanel {
     facts.setVisible(manifest != null);
     if (manifest != null) {
       var values = PlanBrowser.manifestFacts(manifest);
-      var fields = List.of(elements, fingerprint, snapshot, engine);
+      var fields = List.of(elements, modelId, snapshot, engine);
       for (int i = 0; i < fields.size(); i++) {
         String value = values.get(i).value();
         exactText(fields.get(i), value, value);

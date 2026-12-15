@@ -453,7 +453,7 @@ final class PlanComparisonBrowser extends DialogScaffold {
     }
 
     String fingerprints() {
-      return "Design fingerprint\n  A: "
+      return "Engine model ID\n  A: "
           + first.result().manifest().provenance().model()
           + "\n  B: "
           + second.result().manifest().provenance().model();

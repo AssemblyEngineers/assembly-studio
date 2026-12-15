@@ -282,7 +282,7 @@ class PlanComparisonBrowserTest {
         List.of(
             "Blocking findings",
             "Element count",
-            "Design fingerprint",
+            "Engine model ID",
             "World snapshot fingerprint",
             "Engine build fingerprint")) assertTrue(comparison.contains(label + ": different"));
     var refused = new PlanInspection.Result(PlanInspection.Status.REFUSED, "Refused path", null);

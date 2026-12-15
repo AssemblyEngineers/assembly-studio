@@ -21,6 +21,12 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 
 final class PlanGenerationPanel extends LocalCommandPanel {
+  private static final String CREATE_PLAN_INTRO =
+      "Create a plan from saved design files and the world snapshot. This saves local plan files and"
+          + " protections without contacting a server or changing the world.";
+  private static final String OPEN_PLAN_INTRO =
+      "Keep these choices to verify and open the saved plan.";
+
   interface Run extends LocalCommandPanel.Run {}
 
   /// The inputs of a plan that was made, which Save and plan with last settings uses again.
@@ -92,7 +98,7 @@ final class PlanGenerationPanel extends LocalCommandPanel {
         deadlineMillis,
         "planGeneration",
         "Choose the world data for the new plan.",
-        "Create a plan from saved design files and the world snapshot. This saves local plan files and protections without contacting a server or changing the world.",
+        CREATE_PLAN_INTRO,
         "Create plan",
         "Cancel");
     createPlan = defaultButton();
@@ -153,7 +159,7 @@ final class PlanGenerationPanel extends LocalCommandPanel {
     if (snapshotProblem != null) return snapshotProblem;
     if (registryProblem != null) return registryProblem;
     if (badLimit) return "Correct the maximum cells per stage.";
-    return offeredMatch != null ? "A saved plan already uses these inputs." : null;
+    return offeredMatch != null ? "These choices match a saved plan." : null;
   }
 
   private PlanOptions.Match savedMatch() {
@@ -169,6 +175,9 @@ final class PlanGenerationPanel extends LocalCommandPanel {
     openSaved.setEnabled(!reuse.pending());
     var action = match == null ? createPlan : openSaved;
     if (defaultButton() == action) return;
+    var intro = match == null ? CREATE_PLAN_INTRO : OPEN_PLAN_INTRO;
+    introText().setText(intro);
+    introText().getAccessibleContext().setAccessibleName(intro);
     primary(action);
     var root = getRootPane();
     if (root != null) root.setDefaultButton(action);

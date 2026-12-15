@@ -164,6 +164,16 @@ public final class MutationReview {
     return Optional.ofNullable(artifacts.plan());
   }
 
+  /// Identifies the frozen Apply manifest for evidence shown beside the review, without a new read.
+  public Optional<String> planManifestFingerprint() {
+    if (mode != Mode.APPLY) return Optional.empty();
+    var manifest = Path.of(".ae", "plans", artifact, "manifest.json").toString();
+    var digest = snapshot.site().get(manifest);
+    return digest == null || digest.length == 0
+        ? Optional.empty()
+        : Optional.of("sha256:" + HexFormat.of().formatHex(digest));
+  }
+
   public Optional<MutationArtifactInspection.Receipt> receiptMetadata() {
     return Optional.ofNullable(artifacts.receipt());
   }

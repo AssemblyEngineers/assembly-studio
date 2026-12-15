@@ -2563,10 +2563,43 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return planFreshness().reviewConfirmation(plan);
   }
 
+  String planConfirmation(CommandTarget target) {
+    var freshness = planFreshness();
+    return matchesPlanVersion(freshness, target) ? freshness.reviewConfirmation(target.id()) : "";
+  }
+
   /// Why the plan `plan` is out of date, as its row, summary and render say it, or an empty text.
   String planOutOfDateSentence(String plan) {
     var outOfDate = planOutOfDate(plan);
     return outOfDate == null ? "" : outOfDate.sentence();
+  }
+
+  /// An Apply choice can name an inspected generation while the catalog already describes a
+  /// replacement. Only give advice when the comparison belongs to the chosen plan.
+  String applyPlanNotice(CommandTarget target) {
+    var freshness = planFreshness();
+    if (!matchesPlanVersion(freshness, target)) return "";
+    boolean dirty = editor.hasUnsavedDesignFiles();
+    var issue = freshness.compare(target.id(), dirty);
+    if (issue == null) return "";
+    return joinPlanNotes(issue.sentence(), applyPlanNextStep(freshness, target.id(), dirty));
+  }
+
+  private boolean matchesPlanVersion(PlanFreshness freshness, CommandTarget target) {
+    if (!target.site().equals(site.root().toAbsolutePath().normalize())) return false;
+    var saved = freshness.plan(target.id());
+    return saved != null
+        && !target.changed(PlanProvenance.fromCatalog(saved).manifestFingerprint());
+  }
+
+  private String applyPlanNextStep(PlanFreshness freshness, String id, boolean dirty) {
+    if (hasPendingSolve()) return planSolveStep();
+    if (!dirty && freshness.facts().design(id) == PlanDesignMatch.CHECKING) return "";
+    var current = freshness.currentPlan(dirty);
+    if (current != null && !current.equals(id)) return "Review the current plan in Plans.";
+    var blocked = unavailableReason(CommandFlow.PLAN);
+    if (blocked == null) return "Create a plan for the current design.";
+    return PlanSource.PLAN_NEEDS_ENGINE.equals(blocked) ? blocked : "";
   }
 
   /// The snapshot and block list the site uses, for an Apply review to hold and compare.
@@ -2617,7 +2650,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private static String joinPlanNotes(String first, String next) {
-    return first.isBlank() ? next : first + " " + next;
+    if (first.isBlank()) return next;
+    return next.isBlank() ? first : first + " " + next;
   }
 
   /// The world snapshot and block list the site uses ([#usedSelectors]), as a plan names them. A
@@ -5061,7 +5095,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           "plan-unavailable",
           text,
           "status.retry",
-          "Select newest plan",
+          "Select most recently modified plan",
           () -> {
             status.clearProblem("plan-unavailable");
             selectStoredPlan(defaults.plans().ids().getFirst());

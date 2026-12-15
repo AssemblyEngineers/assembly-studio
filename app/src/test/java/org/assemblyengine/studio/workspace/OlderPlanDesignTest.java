@@ -1,22 +1,20 @@
 package org.assemblyengine.studio.workspace;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.time.Instant;
 import java.util.List;
+import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.settings.SiteState;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
-/// An older plan's render says the design changed only when the design saved now is not the one it
-/// was made from. A design file edited, undone and saved is newer on disk but holds the same
-/// design, and after a restart, with everything read again from the site's files, it is still the
-/// same.
+/// A later file date can outlast the edit that caused it. Read the same files and confirmation a
+/// reopened workspace would use.
 class OlderPlanDesignTest {
   private static final String OLDER = "p-0384289e78dc43de";
   private static final String NEWEST = "p-2946c3aafc6437e4";
@@ -29,15 +27,11 @@ class OlderPlanDesignTest {
     PlanConfirmationTest.writeManifest(site, id, "a".repeat(64), model, null, modified);
   }
 
-  /// What the render notice decides for the older plan, read from the files as a restarted Studio
-  /// reads them.
-  private boolean olderSaysChanged(List<Path> designs, SiteState.Planned confirmed)
+  private PlanFreshness freshness(List<Path> designs, SiteState.Planned confirmed)
       throws Exception {
     var artifacts = SiteArtifacts.read(site);
     var facts = CommandFlowFacts.read(site, designs, artifacts, confirmed);
-    var freshness = new PlanFreshness(facts, artifacts, confirmed, CommandFlow.Inputs.UNKNOWN);
-    var change = freshness.compare(OLDER, false);
-    return change != null && change.design();
+    return new PlanFreshness(facts, artifacts, confirmed, CommandFlow.Inputs.UNKNOWN);
   }
 
   @Test
@@ -54,19 +48,19 @@ class OlderPlanDesignTest {
             NEWEST,
             DesignFingerprint.read(site, designs),
             Instant.parse("2026-12-10T20:36:00Z").toEpochMilli());
-    assertFalse(olderSaysChanged(designs, confirmed));
+    assertEquals(PlanDesignMatch.SAME_MODEL, freshness(designs, confirmed).facts().design(OLDER));
 
-    // Edit and save: the design differs from both plans.
+    // Without a matching confirmation, only the older plan's date gives evidence of the edit.
     Files.writeString(file, DESIGN + "\n");
     Files.setLastModifiedTime(file, FileTime.from(Instant.parse("2026-12-10T20:38:00Z")));
-    assertTrue(olderSaysChanged(designs, confirmed));
+    assertEquals(PlanDesignMatch.NEWER_FILES, freshness(designs, confirmed).facts().design(OLDER));
 
     // Undo and save: the file is newer than either plan, and holds the design they were made from.
     Files.writeString(file, DESIGN);
     Files.setLastModifiedTime(file, FileTime.from(Instant.parse("2026-12-10T20:39:00Z")));
     // A restart reads the plans and the design again, and the confirmation as the site's saved
     // state keeps it (SiteStateStoreTest round-trips it).
-    assertFalse(olderSaysChanged(designs, confirmed));
+    assertEquals(PlanDesignMatch.SAME_MODEL, freshness(designs, confirmed).facts().design(OLDER));
   }
 
   @Test
@@ -83,6 +77,49 @@ class OlderPlanDesignTest {
             DesignFingerprint.read(site, designs),
             Instant.parse("2026-12-10T20:36:00Z").toEpochMilli());
     // The older plan's manifest is newer than the design file, and still of another design.
-    assertTrue(olderSaysChanged(designs, confirmed));
+    var evidence = freshness(designs, confirmed);
+    assertEquals(PlanDesignMatch.CHANGED.note(), evidence.compare(OLDER, false).sentence());
+  }
+
+  @Test
+  void anOlderPlanWithRestoredDependentBytesReportsOnlyTheNewerFile() throws Exception {
+    var before = Instant.parse("2026-12-10T20:30:00Z");
+    var older = before.plusSeconds(60);
+    var newer = older.plusSeconds(60);
+    var design = Path.of("platform.ae");
+    Files.writeString(site.resolve(design), DESIGN);
+    Files.setLastModifiedTime(site.resolve(design), FileTime.from(before));
+    String dependency = "data/ground.json";
+    var data = site.resolve(dependency);
+    Files.createDirectories(data.getParent());
+    Files.writeString(data, "{}");
+    Files.setLastModifiedTime(data, FileTime.from(before));
+    String snapshot = "a".repeat(64);
+    PlanConfirmationTest.writeManifest(site, OLDER, snapshot, MODEL, dependency, older);
+    PlanConfirmationTest.writeManifest(site, NEWEST, snapshot, MODEL, dependency, newer);
+    var manifest = PlanDesignInputs.read(site, NEWEST);
+    var designs = List.of(design);
+    var confirmed =
+        new SiteState.Planned(
+            NEWEST,
+            DesignFingerprint.read(site, DesignFingerprint.source(site, designs), manifest),
+            newer.toEpochMilli(),
+            snapshot,
+            null,
+            manifest.manifestFingerprint());
+
+    Files.writeString(data, "{\"changed\":true}");
+    Files.setLastModifiedTime(data, FileTime.from(before));
+    var changed = freshness(designs, confirmed);
+    assertEquals(PlanDesignMatch.CHANGED, changed.facts().design(NEWEST));
+    assertEquals(PlanDesignMatch.CHANGED.note(), changed.compare(NEWEST, false).sentence());
+
+    Files.writeString(data, "{}");
+    Files.setLastModifiedTime(data, FileTime.from(newer.plusSeconds(60)));
+
+    var evidence = freshness(designs, confirmed);
+    assertEquals(PlanDesignMatch.CONFIRMED, evidence.facts().design(NEWEST));
+    assertEquals(PlanDesignMatch.NEWER_FILES, evidence.facts().design(OLDER));
+    assertEquals(evidence.designNote(OLDER, false), evidence.compare(OLDER, false).sentence());
   }
 }

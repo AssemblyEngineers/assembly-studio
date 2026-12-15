@@ -50,9 +50,9 @@ class PlanFreshnessTest {
     var edited = site.compare(SELECTED, true);
     assertTrue(edited.inputs());
     assertTrue(edited.design());
-    assertEquals("Design and world snapshot changed", edited.brief());
+    assertEquals("Unsaved design · Older world snapshot", edited.brief());
     assertTrue(edited.sentence().contains("older world snapshot"));
-    assertEquals(PlanOutOfDate.DESIGN, site.compare(NEWEST, true));
+    assertEquals(PlanOutOfDate.UNSAVED, site.compare(NEWEST, true));
   }
 
   @Test

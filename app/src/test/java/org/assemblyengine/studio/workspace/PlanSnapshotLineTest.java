@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.swing.AbstractButton;
 import javax.swing.JButton;
 import javax.swing.JList;
 import javax.swing.SwingUtilities;
@@ -80,6 +81,10 @@ class PlanSnapshotLineTest {
             .endsWith(
                 "with the same file time, and another block list. Create a new plan to compare"
                     + " the design with them."));
+    assertEquals(
+        "Another world snapshot and another block list",
+        SnapshotAge.pickerNote(planned, tile, otherList, whole));
+    assertEquals("Other world inputs", SnapshotAge.rowNote(planned, tile, otherList, whole));
   }
 
   @Test
@@ -129,16 +134,15 @@ class PlanSnapshotLineTest {
             planned, made, new CommandFlow.Inputs(FETCHED_LATER, "e".repeat(64)), later));
     assertEquals("", SnapshotAge.planLine(CommandFlow.Inputs.UNKNOWN, null, moved, later));
 
-    // An older plan whose site has a newest plan made from what it uses now has nothing to create.
+    // Offering the newest plan does not establish which inputs it was made from.
     assertEquals(
         plain
             + " The site now uses a newer world snapshot, file modified "
             + Dates.format(late)
-            + ". The newest plan, p-12345678, was made from it.",
+            + ". Review plan p-12345678.",
         SnapshotAge.planLine(planned, made, moved, later, "p-12345678"));
     assertEquals(
-        plain
-            + " The site now uses another block list. The newest plan, p-12345678, was made from it.",
+        plain + " The site now uses another block list. Review plan p-12345678.",
         SnapshotAge.planLine(planned, made, otherList, made, "p-12345678"));
 
     // The sentence for a tooltip tells older from different and names the block list with it.
@@ -208,13 +212,13 @@ class PlanSnapshotLineTest {
         PlanFreshness.PLAN_IS_CURRENT, PlanFreshness.currentReason(planned, planned, true));
     for (var used : List.of(unknown, new CommandFlow.Inputs(MADE_FROM, null))) {
       String open = PlanFreshness.currentReason(planned, used, true);
-      assertTrue(
-          open.startsWith("The saved design inputs match the last Create plan. Studio does"));
+      assertTrue(open.startsWith(PlanDesignMatch.CONFIRMED.note()));
+      assertTrue(open.contains("cannot confirm both the world snapshot and the block list"));
       assertTrue(
           open.endsWith("Use Change world snapshot… and Change block list… to choose them."), open);
       assertTrue(
           PlanFreshness.currentReason(planned, used, false)
-              .endsWith("Trust this site so the engine can say."));
+              .endsWith("Trust this site so the engine can report them."));
     }
     // A plan that does not record what it was made from cannot be shown to be current, so with
     // the site's side known Create plan is allowed: a new plan records them.
@@ -398,7 +402,7 @@ class PlanSnapshotLineTest {
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(
             PlanDesignMatch.LEGACY_SOURCE.note()
-                + " It uses the site's world snapshot and block list.",
+                + " The plan and site name the same world snapshot and block list.",
             view.unavailableReason("plan.again"));
         assertEquals(List.of("plan.render", "server.apply"), view.toolbarCommands());
         assertFalse(find(view, "selectedPlanAgain").getParent().isVisible());
@@ -479,7 +483,7 @@ class PlanSnapshotLineTest {
               + PLAN_AGAIN);
       SwingUtilities.invokeAndWait(() -> assertOlderSnapshotActions(view[0]));
 
-      awaitNote(view[0], "p-49bcd844 · World snapshot changed");
+      awaitNote(view[0], "p-49bcd844 · Older world snapshot");
 
       // While the engine is stopped the plan cannot be made, and no button sits disabled under a
       // sentence that says to make one. It is back with the engine.
@@ -497,7 +501,7 @@ class PlanSnapshotLineTest {
       listeners.forEach(Runnable::run);
       awaitLine(
           view[0], plain + " The site now uses another block list. Create a new plan to use it.");
-      awaitNote(view[0], "p-49bcd844 · Block list changed");
+      awaitNote(view[0], "p-49bcd844 · Another block list");
       SwingUtilities.invokeAndWait(
           () -> assertEquals(List.of("plan.again"), view[0].toolbarCommands()));
 
@@ -524,7 +528,8 @@ class PlanSnapshotLineTest {
   private static void assertSiteInputsUnknown(WorkspaceView view) {
     String reason = view.unavailableReason(CommandFlow.PLAN);
     assertTrue(reason.startsWith(PlanDesignMatch.DATES.note()), reason);
-    assertTrue(reason.contains("cannot tell whether they changed"), reason);
+    assertTrue(
+        reason.contains("cannot confirm both the world snapshot and the block list"), reason);
     assertEquals("", view.planOutOfDateSentence(PLAN));
     assertFalse(view.primaryCommand(CommandFlow.PLAN));
     assertTrue(((JButton) find(view.planPane(), "applyPlan")).isEnabled());
@@ -604,6 +609,9 @@ class PlanSnapshotLineTest {
   void anApplyReviewEndsWhenTheSiteComesToUseAnotherSnapshot() throws Exception {
     Path root = temporary.toRealPath();
     Path site = copyOneBoxSite();
+    Files.setLastModifiedTime(
+        site.resolve(".ae/plans").resolve(PLAN).resolve("manifest.json"),
+        FileTime.from(Instant.now().minus(1, ChronoUnit.HOURS)));
     Files.writeString(site.resolve(".ae/snapshots").resolve(FETCHED_LATER + ".json"), "{}");
     var config = Files.createDirectories(root.resolve("config"));
     var preferences =
@@ -647,6 +655,10 @@ class PlanSnapshotLineTest {
       });
       awaitReview(panel[0], true);
       SwingUtilities.invokeAndWait(() -> {
+        var notice = (JTextComponent) find(panel[0], "mutationPlanOutOfDate");
+        assertTrue(notice.isVisible());
+        assertTrue(
+            notice.getText().startsWith(PlanDesignMatch.NEWER_FILES.note()), notice::getText);
         // What the site uses is told again with nothing changed, and the review stays.
         listeners.forEach(Runnable::run);
       });
@@ -684,7 +696,7 @@ class PlanSnapshotLineTest {
   }
 
   @Test
-  void anOlderPlanPointsToTheNewestWhenThatOneIsCurrent() throws Exception {
+  void anOlderPlanPointsToThePreferredPlanWhenThatOneIsCurrent() throws Exception {
     Path site = copyOneBoxSite();
     // An older plan of the same site, made from a snapshot the site has moved on from.
     String older = "p-4013f2f5601069e5";
@@ -718,39 +730,42 @@ class PlanSnapshotLineTest {
         assertEquals(2, rows.getModel().getSize());
         rows.setSelectedIndex(1);
       });
+      String dateConcern = PlanDesignMatch.NEWER_FILES.note();
       awaitLine(
           view,
-          "The design changed since this plan was made. The site now uses another world snapshot, file modified "
+          dateConcern
+              + " The site now uses another world snapshot, file modified "
               + Dates.format(when)
-              + ". The newest plan, p-49bcd844, was made from it.");
+              + ". Review plan p-49bcd844.");
       SwingUtilities.invokeAndWait(() -> {
         var note = find(view.view3dPane(), "previewSourceState").getAccessibleContext();
         var description = note.getAccessibleDescription();
         assertTrue(description.contains(older), description);
-        assertTrue(
-            description.contains("The design changed since this plan was made"), description);
+        assertTrue(description.contains(dateConcern), description);
         assertTrue(description.contains("different world snapshot"), description);
+        ((AbstractButton) find(view, "planDetailsDisclosure")).doClick(0);
+        assertEquals(dateConcern, ((JTextComponent) find(view, "selectedPlanDesign")).getText());
       });
-      // The older plan's render keeps the same warning as its summary when a newer plan exists.
+      // The render still explains the older plan while the summary offers the preferred plan.
       SwingUtilities.invokeAndWait(() -> view.view3dPane().renders().showPlan(older));
-      // The design files were saved after this plan was made, so the design is named first.
       awaitWarning(
           view,
-          "The design changed since this plan was made, and it was made from a different world"
+          dateConcern
+              + " This plan was made from a different world"
               + " snapshot than the site uses now.");
       SwingUtilities.invokeAndWait(() ->
           assertNull(view.unavailableReason("server.apply"), "the older plan can be applied"));
       SwingUtilities.invokeAndWait(() -> {
         var button = (javax.swing.JButton) find(view, "selectedPlanAgain");
         assertTrue(button.getParent().isVisible() && button.isEnabled());
-        assertEquals("Open newest plan", button.getText());
+        assertEquals("Open preferred plan", button.getText());
         button.doClick(0);
       });
-      // The newest plan is the plan of what the site uses: its summary has nothing to offer.
+      // The offered plan's summary has no reason to recommend another plan.
       awaitLine(view, "World snapshot file modified " + Dates.format(when) + ".");
       SwingUtilities.invokeAndWait(
           () -> assertFalse(find(view, "selectedPlanAgain").getParent().isVisible()));
-      // The newest plan is current, and its render has no warning.
+      // The preferred plan's render has no warning either.
       SwingUtilities.invokeAndWait(() -> view.view3dPane().renders().showPlan(PLAN));
       awaitWarning(view, null);
     } finally {
@@ -758,9 +773,8 @@ class PlanSnapshotLineTest {
     }
   }
 
-  /// The row and render both give a newer design precedence over the recorded rollback.
   @Test
-  void aPlanRowSaysOutOfDateWhenTheDesignChanged() throws Exception {
+  void aPlanRowNamesNewerFilesWhenOnlyTheirDatesAreKnown() throws Exception {
     Path site = copyOneBoxSite();
     Files.setLastModifiedTime(
         site.resolve(".ae/plans").resolve(PLAN).resolve("manifest.json"),
@@ -774,12 +788,8 @@ class PlanSnapshotLineTest {
             new AtomicReference<>(LanguageServer.State.READY));
     try {
       WorkspaceTestSupport.awaitLoaded(view);
-      awaitRow(
-          view,
-          ", "
-              + PlanList.OUT_OF_DATE
-              + ". "
-              + org.assemblyengine.studio.ui.RenderPanel.DESIGN_CHANGED);
+      awaitRow(view, ". " + PlanDesignMatch.NEWER_FILES.note());
+      SwingUtilities.invokeAndWait(() -> assertEquals("Newer files", rowChip(view)));
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }

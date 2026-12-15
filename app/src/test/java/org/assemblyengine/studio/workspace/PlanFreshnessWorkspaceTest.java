@@ -16,6 +16,7 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -30,6 +31,8 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.RealTerrainFixture;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.artifacts.PlanDesignInputs;
+import org.assemblyengine.studio.cli.MutationReview;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
@@ -71,6 +74,7 @@ class PlanFreshnessWorkspaceTest {
       assertArrayEquals(
           source, Files.readAllBytes(site.resolve(EarthworksWorkspaceFixture.DESIGN)));
       assertUndoStatus(view, plan, theme);
+      assertApplySetup(view, fixture, engine, plan, theme);
 
       checkRedoWhileReading(view, engine, plan, theme);
       accepted.assertRestored(site);
@@ -147,7 +151,7 @@ class PlanFreshnessWorkspaceTest {
     assertTrue(view.planOutOfDateSentence(plan).contains(PlanDesignMatch.CHECKING.note()));
     var rows = (JList<?>) named(view.planPane(), "planRecords");
     var marker = WorkspaceTestSupport.component(firstRow(rows), Chip.class).getText();
-    assertTrue(List.of(PlanOutOfDate.DESIGN_UNCHECKED, "Not checked").contains(marker), marker);
+    assertTrue(List.of(PlanOutOfDate.CHECKING_DESIGN, "Checking").contains(marker), marker);
     assertFalse(view.toolbarCommands().contains(CommandFlow.APPLY));
     var savedApply = (JButton) named(view.planPane(), "applyPlan");
     assertTrue(savedApply.isEnabled(), "The saved plan remains available for deliberate review.");
@@ -334,7 +338,7 @@ class PlanFreshnessWorkspaceTest {
       assertFalse(view.toolbarCommands().contains(CommandFlow.APPLY));
       var savedApply = (JButton) named(view.planPane(), "applyPlan");
       assertTrue(savedApply.isEnabled(), "The saved plan remains available for deliberate review.");
-      assertTrue(view.planOutOfDateSentence(plan).contains("changed"));
+      assertEquals(PlanDesignMatch.CHANGED.note(), view.planOutOfDateSentence(plan));
       String summary = ((JTextArea) named(view.planPane(), "selectedPlanSnapshotLine")).getText();
       assertTrue(summary.contains(SOLVE_STEP), summary);
       assertTrue(summary.contains("Apply opens a review for this saved plan."), summary);
@@ -348,6 +352,58 @@ class PlanFreshnessWorkspaceTest {
     return ((JTextArea) named(view.planPane(), "selectedPlanDesign")).getText();
   }
 
+  private static void assertApplySetup(
+      WorkspaceView view,
+      EarthworksWorkspaceFixture fixture,
+      LanguageServerSession engine,
+      String id,
+      Theme theme)
+      throws Exception {
+    var target = onEdt(() -> view.commandTarget(CommandForm.APPLY, id));
+    var state = onEdt(() -> view.siteMemory().state());
+    var defaults =
+        CommandDefaults.load(
+            fixture.site(),
+            fixture.preferences(),
+            engine.context().orElseThrow(),
+            state,
+            Set.of(CommandForm.APPLY));
+    var selection = CommandForm.APPLY.readTarget(target, defaults);
+    assertNull(selection.refusal());
+    onEdt(() -> {
+      var panel =
+          new MutationPanel(
+              fixture.site(),
+              fixture.preferences(),
+              new MutationRuns(),
+              MutationReview.Mode.APPLY,
+              view.engines(),
+              (mode, engineChoice, site, config, server, artifact) -> {
+                throw new AssertionError("Server setup must come before command review.");
+              });
+      try {
+        panel.planNotice(view::applyPlanNotice);
+        panel.openSelection(selection);
+        var notice = (JTextArea) named(panel, "mutationSelectedPlanNotice");
+        assertTrue(notice.isVisible());
+        assertEquals(PlanDesignMatch.CHANGED.note() + " " + SOLVE_STEP, notice.getText());
+        var server = (JTextArea) named(panel, "mutationConfigurationProblem");
+        assertTrue(server.isVisible());
+        assertEquals("No servers file found.", server.getText());
+        var picker = (JComboBox<?>) named(panel, "mutationArtifactPicker");
+        assertEquals(id, picker.getSelectedItem());
+        assertEquals(id, picker.getToolTipText());
+        assertFalse(panel.button("mutationReview").isEnabled());
+        assertEquals("", view.applyPlanNotice(target.inspected("sha256:" + "0".repeat(64))));
+        panel.setSize(panel.getPreferredSize());
+        screenshotPanel(panel, theme, "apply-setup");
+      } finally {
+        panel.close();
+      }
+      return null;
+    });
+  }
+
   private static <E> String rowName(JList<E> list) {
     return firstRow(list).getAccessibleContext().getAccessibleName();
   }
@@ -359,11 +415,15 @@ class PlanFreshnessWorkspaceTest {
 
   private static void screenshot(WorkspaceView view, Theme theme, String state) throws Exception {
     view.setSize(1440, 900);
-    layout(view);
-    var image = new BufferedImage(view.getWidth(), view.getHeight(), BufferedImage.TYPE_INT_RGB);
+    screenshotPanel(view, theme, state);
+  }
+
+  private static void screenshotPanel(Container panel, Theme theme, String state) throws Exception {
+    layout(panel);
+    var image = new BufferedImage(panel.getWidth(), panel.getHeight(), BufferedImage.TYPE_INT_RGB);
     var graphics = image.createGraphics();
     try {
-      view.paint(graphics);
+      panel.paint(graphics);
     } finally {
       graphics.dispose();
     }

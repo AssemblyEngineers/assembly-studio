@@ -11,25 +11,23 @@ record PlanFreshness(
     SiteState.Planned confirmed,
     CommandFlow.Inputs used) {
 
-  static final String PLAN_IS_CURRENT =
-      "The saved design inputs, world snapshot and block list match the last Create plan.";
-  static final String PLAN_DATES_CURRENT =
-      "File dates show no saved design inputs newer than this plan."
-          + " It uses the site's world snapshot and block list.";
-  private static final String DESIGN_IS_CURRENT =
-      "The saved design inputs match the last Create plan.";
-  static final String SITE_INPUTS_UNKNOWN =
-      DESIGN_IS_CURRENT
-          + " Studio does not know which world snapshot and block list the site uses, so it"
-          + " cannot tell whether they changed. Use "
+  private static final String WORLD_INPUTS_MATCH =
+      "The plan and site name the same world snapshot and block list.";
+  static final String PLAN_IS_CURRENT = PlanDesignMatch.CONFIRMED.note() + " " + WORLD_INPUTS_MATCH;
+  static final String PLAN_DATES_CURRENT = PlanDesignMatch.DATES.note() + " " + WORLD_INPUTS_MATCH;
+  private static final String SITE_INPUTS_UNCERTAIN =
+      "Studio cannot confirm both the world snapshot and the block list in use.";
+  private static final String CHOOSE_SITE_INPUTS =
+      SITE_INPUTS_UNCERTAIN
+          + " Use "
           + Actions.get("engine.change-snapshot").name()
           + " and "
           + Actions.get("engine.change-block-list").name()
           + " to choose them.";
-  private static final String SITE_INPUTS_NEED_TRUST =
-      DESIGN_IS_CURRENT
-          + " Studio does not know which world snapshot and block list the site uses, so it"
-          + " cannot tell whether they changed. Trust this site so the engine can say.";
+  private static final String TRUST_SITE_FOR_INPUTS =
+      SITE_INPUTS_UNCERTAIN + " Trust this site so the engine can report them.";
+  static final String SITE_INPUTS_UNKNOWN =
+      PlanDesignMatch.CONFIRMED.note() + " " + CHOOSE_SITE_INPUTS;
 
   SiteArtifacts.Plan plan(String id) {
     for (var plan : catalog.plans()) if (plan.id().equals(id)) return plan;
@@ -50,7 +48,7 @@ record PlanFreshness(
     var now = snapshot(used.snapshot());
     return PlanOutOfDate.of(
         issue,
-        made.otherSnapshot(used) ? "World snapshot changed" : "Block list changed",
+        SnapshotAge.pickerNote(made, before, used, now),
         SnapshotAge.outOfDate(made, before, used, now),
         SnapshotAge.rowNote(made, before, used, now));
   }
@@ -127,22 +125,22 @@ record PlanFreshness(
     var id = currentPlan(dirty);
     if (id == null) return null;
     var match = facts.design(id);
-    if (match == PlanDesignMatch.CONFIRMED) return currentReason(facts.planInputs(), used, trusted);
-    if (!used.complete()) {
-      var reason = trusted ? SITE_INPUTS_UNKNOWN : SITE_INPUTS_NEED_TRUST;
-      return match.note() + reason.substring(DESIGN_IS_CURRENT.length());
-    }
-    if (!facts.planInputs().complete()) return null;
-    return match == PlanDesignMatch.DATES
-        ? PLAN_DATES_CURRENT
-        : match.note() + " It uses the site's world snapshot and block list.";
+    return currentReason(match, facts.planInputs(), used, trusted);
   }
 
   /// An unknown site input leaves Studio unable to say what changed. With both site inputs known,
   /// missing provenance can be filled in by making a new plan.
   static String currentReason(CommandFlow.Inputs made, CommandFlow.Inputs used, boolean trusted) {
-    if (!used.complete()) return trusted ? SITE_INPUTS_UNKNOWN : SITE_INPUTS_NEED_TRUST;
-    return made.complete() ? PLAN_IS_CURRENT : null;
+    return currentReason(PlanDesignMatch.CONFIRMED, made, used, trusted);
+  }
+
+  private static String currentReason(
+      PlanDesignMatch match, CommandFlow.Inputs made, CommandFlow.Inputs used, boolean trusted) {
+    if (!used.complete())
+      return match.note() + " " + (trusted ? CHOOSE_SITE_INPUTS : TRUST_SITE_FOR_INPUTS);
+    // The caller has ruled out known differences. Complete selectors are still needed on both
+    // sides before Studio can say they match.
+    return made.complete() ? match.note() + " " + WORLD_INPUTS_MATCH : null;
   }
 
   String reviewConfirmation(String id) {
@@ -158,13 +156,13 @@ record PlanFreshness(
   }
 
   /// The recorded date comes from the inspection on display. Freshness uses the latest confirmed
-  /// inputs, so a newer plan of the same design and inputs may already cover the site's change.
+  /// inputs, so the preferred plan may be available to open instead of creating one.
   SnapshotSummary snapshotSummary(PlanProvenance displayed, boolean dirty) {
     var made = displayed.lastMadeFrom(confirmed);
     boolean changed = made.differFrom(used);
     var issue = designIssue(displayed.id(), dirty);
-    var newest = changed || issue != null ? currentPlan(dirty) : null;
-    boolean covered = newest != null && !newest.equals(displayed.id());
+    var current = changed || issue != null ? currentPlan(dirty) : null;
+    boolean offerCurrent = current != null && !current.equals(displayed.id());
     String text =
         (issue == null ? "" : issue.sentence() + " ")
             + SnapshotAge.planLine(
@@ -174,10 +172,10 @@ record PlanFreshness(
                 snapshot(made.snapshot()),
                 used,
                 snapshot(used.snapshot()),
-                covered ? CommandDefaults.shortId(newest) : null);
+                offerCurrent ? CommandDefaults.shortId(current) : null);
     return new SnapshotSummary(
         text.stripTrailing(),
-        covered ? "go.newest-plan" : changed || issue != null ? CommandFlow.PLAN : null);
+        offerCurrent ? "go.newest-plan" : changed || issue != null ? CommandFlow.PLAN : null);
   }
 
   record SnapshotSummary(String text, String action) {
@@ -189,7 +187,7 @@ record PlanFreshness(
   }
 
   private PlanOutOfDate designIssue(String id, boolean dirty) {
-    if (dirty) return PlanOutOfDate.DESIGN;
+    if (dirty) return PlanOutOfDate.UNSAVED;
     return facts.newestPlan() == null ? null : facts.design(id).issue();
   }
 
@@ -198,7 +196,7 @@ record PlanFreshness(
   }
 
   String designNote(String id, boolean dirty) {
-    if (dirty) return "The design has unsaved changes.";
+    if (dirty) return PlanOutOfDate.UNSAVED.sentence();
     return facts.design(id).note();
   }
 }

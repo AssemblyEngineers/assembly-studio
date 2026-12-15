@@ -180,7 +180,10 @@ final class CommandForms implements AutoCloseable {
     });
     panel.bindResultAction(workspace::commandResultAction);
     if (planPanelForTest == null)
-      track(CommandForm.PLAN, LocalCommandPanel.showDialog(workspace, "Create plan", panel));
+      track(
+          CommandForm.PLAN,
+          LocalCommandPanel.showDialog(
+              workspace, options == null ? "Create plan" : "Change stage limit", panel));
     return panel;
   }
 
@@ -333,6 +336,7 @@ final class CommandForms implements AutoCloseable {
   void mutationForTest(MutationPanel panel) {
     mutation = panel;
     panel.siteUses(workspace::siteUses);
+    panel.planNotice(workspace::applyPlanNotice);
   }
 
   void refresh() {

@@ -39,15 +39,14 @@ final class SnapshotAge {
     return planLine(made, madeFile, used, usedFile, null);
   }
 
-  /// @param newest the short id of the site's newest plan when this is an older one and the newest
-  ///   was made from what the site uses now, so that there is nothing to create; otherwise null
+  /// @param current the short id of the plan offered in place of Create plan, or null
   static String planLine(
       CommandFlow.Inputs made,
       StoredInputs.Stored madeFile,
       CommandFlow.Inputs used,
       StoredInputs.Stored usedFile,
-      String newest) {
-    return planLine(madeFile, "", made, madeFile, used, usedFile, newest);
+      String current) {
+    return planLine(madeFile, "", made, madeFile, used, usedFile, current);
   }
 
   /// As above, for a plan Create plan has given again since its manifest was written. The line
@@ -65,13 +64,13 @@ final class SnapshotAge {
       StoredInputs.Stored madeFile,
       CommandFlow.Inputs used,
       StoredInputs.Stored usedFile,
-      String newest) {
+      String current) {
     String recorded =
         hasFileTime(recordedFile)
             ? "World snapshot file modified " + describe(recordedFile.modified()) + "."
             : "";
     return join(
-        join(recorded, confirmation), inputChangeLine(made, madeFile, used, usedFile, newest));
+        join(recorded, confirmation), inputChangeLine(made, madeFile, used, usedFile, current));
   }
 
   private static String inputChangeLine(
@@ -79,14 +78,14 @@ final class SnapshotAge {
       StoredInputs.Stored madeFile,
       CommandFlow.Inputs used,
       StoredInputs.Stored usedFile,
-      String newest) {
+      String current) {
     boolean snapshot = made.otherSnapshot(used);
     boolean registry = made.otherRegistry(used);
     if (!snapshot && !registry) return "";
     String target = snapshot && registry ? "them." : "it.";
     String nextStep =
-        newest != null
-            ? "The newest plan, " + newest + ", was made from " + target
+        current != null
+            ? "Review plan " + current + "."
             : snapshot
                 ? "Create a new plan to compare the design with " + target
                 : "Create a new plan to use it.";
@@ -152,7 +151,7 @@ final class SnapshotAge {
   /// snapshot in use, where it would explain nothing.
   ///
   /// @param plan the plan as its manifest gives it
-  /// @param confirmed the last plan Studio's Create plan returned, or null
+  /// @param confirmed Studio's saved confirmation, including any earlier choices, or null
   /// @param used what the site uses now
   static String confirmation(
       SiteArtifacts.Plan plan, SiteState.Planned confirmed, CommandFlow.Inputs used) {
@@ -197,11 +196,11 @@ final class SnapshotAge {
       StoredInputs.Stored madeFile,
       CommandFlow.Inputs used,
       StoredInputs.Stored usedFile) {
-    if (made.otherSnapshot(used))
-      return isOlderSnapshot(madeFile, usedFile)
-          ? "Older world snapshot"
-          : "Another world snapshot";
-    return made.otherRegistry(used) ? "Another block list" : "";
+    boolean otherBlockList = made.otherRegistry(used);
+    if (!made.otherSnapshot(used)) return otherBlockList ? "Another block list" : "";
+    var snapshot =
+        isOlderSnapshot(madeFile, usedFile) ? "Older world snapshot" : "Another world snapshot";
+    return otherBlockList ? snapshot + " and another block list" : snapshot;
   }
 
   /// The sentence that says what a plan was made from that the site no longer uses: an older or a
@@ -231,12 +230,10 @@ final class SnapshotAge {
       StoredInputs.Stored madeFile,
       CommandFlow.Inputs used,
       StoredInputs.Stored usedFile) {
-    return switch (pickerNote(made, madeFile, used, usedFile)) {
-      case "Older world snapshot" -> "Older snapshot";
-      case "Another world snapshot" -> "Other snapshot";
-      case "Another block list" -> "Other block list";
-      default -> "";
-    };
+    boolean otherBlockList = made.otherRegistry(used);
+    if (!made.otherSnapshot(used)) return otherBlockList ? "Other block list" : "";
+    if (otherBlockList) return "Other world inputs";
+    return isOlderSnapshot(madeFile, usedFile) ? "Older snapshot" : "Other snapshot";
   }
 
   /// A file's date, with its age in days once it is a day old.

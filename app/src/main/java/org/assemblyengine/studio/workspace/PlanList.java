@@ -145,6 +145,8 @@ final class PlanList extends StudioPanel {
           "Blocked",
           PlanOutOfDate.DESIGN_UNCHECKED,
           "Not checked",
+          PlanOutOfDate.CHECKING_DESIGN,
+          "Checking",
           "Has block changes",
           "Changes",
           "No block changes",
@@ -481,7 +483,7 @@ final class PlanList extends StudioPanel {
     var late = late(id);
     if (late != null
         && detail.getText().equals(late.row())
-        && !late.row().equals(PlanOutOfDate.DESIGN_UNCHECKED)
+        && !late.design()
         && cell.getPreferredSize().width > width) detail.setText(OUT_OF_DATE);
     if (detail.getText().equals(CommandDefaults.APPLY_RECORDED)
         && cell.getPreferredSize().width > width) detail.setText(APPLIED);

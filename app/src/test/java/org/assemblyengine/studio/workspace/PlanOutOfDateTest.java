@@ -10,7 +10,6 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
-import org.assemblyengine.studio.ui.RenderPanel;
 import org.junit.jupiter.api.Test;
 
 /// The list, render and summary share one explanation when both inputs and design changed.
@@ -21,31 +20,37 @@ class PlanOutOfDateTest {
 
   @Test
   void aPlanOfAnotherDesignAndAnOlderSnapshotSaysBothTheDesignFirst() {
-    var both = PlanOutOfDate.of(true, "World snapshot changed", OLDER, "Older snapshot");
-    assertEquals(
-        "The design changed since this plan was made, and it was made from an older world"
-            + " snapshot than the site uses now.",
-        both.sentence());
-    assertEquals("Design and world snapshot changed", both.brief());
+    var both = PlanOutOfDate.of(true, "Older world snapshot", OLDER, "Older snapshot");
+    assertEquals(PlanDesignMatch.CHANGED.note() + " " + OLDER, both.sentence());
+    assertEquals("Design differs · Older world snapshot", both.brief());
     assertEquals(PlanList.OUT_OF_DATE, both.row());
-    assertEquals(RenderPanel.DESIGN_CHANGED + " ", PlanOutOfDate.summary(both, true));
 
     // One reason alone is said alone.
-    var snapshot = PlanOutOfDate.of(false, "World snapshot changed", OLDER, "Older snapshot");
+    var snapshot = PlanOutOfDate.of(false, "Older world snapshot", OLDER, "Older snapshot");
     assertEquals(OLDER, snapshot.sentence());
     assertEquals("Older snapshot", snapshot.row());
-    assertEquals("", PlanOutOfDate.summary(snapshot, true));
-    assertEquals(RenderPanel.DESIGN_CHANGED, PlanOutOfDate.DESIGN.sentence());
-    // The summary says nothing of inputs that did not change, so nothing goes before it.
-    assertEquals("", PlanOutOfDate.summary(PlanOutOfDate.DESIGN, false));
-    assertEquals("", PlanOutOfDate.summary(null, true));
+    assertEquals(PlanDesignMatch.CHANGED.note(), PlanOutOfDate.DESIGN.sentence());
+  }
+
+  @Test
+  void newerFilesAndUncertainDesignMatchesKeepTheirOwnLabelsAndReasons() {
+    for (var match :
+        List.of(PlanDesignMatch.NEWER_FILES, PlanDesignMatch.CHECKING, PlanDesignMatch.UNKNOWN)) {
+      var issue = match.issue();
+      var combined = PlanOutOfDate.of(issue, "Older world snapshot", OLDER, "Older snapshot");
+      assertEquals(issue.row(), combined.row());
+      assertEquals(match.note() + " " + OLDER, combined.sentence());
+    }
+    assertEquals("Newer files", PlanDesignMatch.NEWER_FILES.issue().row());
+    assertEquals("Checking design", PlanDesignMatch.CHECKING.issue().row());
+    assertEquals("Design match not checked", PlanDesignMatch.UNKNOWN.issue().row());
   }
 
   /// The row's chip says "Out of date" and its tooltip and accessible name give the same sentence
   /// as the render, where before it said only that the snapshot differed.
   @Test
   void theRowGivesTheSameSentenceAsTheRender() throws Exception {
-    var both = PlanOutOfDate.of(true, "World snapshot changed", OLDER, "Older snapshot");
+    var both = PlanOutOfDate.of(true, "Older world snapshot", OLDER, "Older snapshot");
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       var list = new PlanList();

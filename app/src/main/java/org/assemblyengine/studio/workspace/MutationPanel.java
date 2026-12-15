@@ -9,8 +9,10 @@ import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
+import java.util.function.Function;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
@@ -108,10 +110,8 @@ final class MutationPanel extends DialogScaffold {
   private final JLabel stageProgress = new JLabel();
   private final javax.swing.Timer progressTimer = new javax.swing.Timer(250, e -> updateStage());
   private java.util.function.Consumer<String> openReceipt;
-  // What the workspace says of a plan Create plan has given again, by the plan's id.
-  private java.util.function.Function<String, String> planConfirmation = plan -> "";
-  // Why the workspace says a plan is out of date, by the plan's id, or an empty text.
-  private java.util.function.Function<String, String> planOutOfDate = plan -> "";
+  private Function<CommandTarget, String> planConfirmation = plan -> "";
+  private Function<CommandTarget, String> planNotice = plan -> "";
   // What the site uses, and what it used when the review on show was made.
   private java.util.function.Supplier<Object> siteUses = () -> "";
   private Object usedAtReview = "";
@@ -160,6 +160,7 @@ final class MutationPanel extends DialogScaffold {
       (operation, refresh) -> {};
   private final Prose buttonReason = Prose.small("", "text-secondary");
   private final Prose artifactHint;
+  private final Prose selectedPlanNotice = Prose.small("", "warning-text");
   private final Prose summary = Prose.of("", "text-primary");
   private final FormLayout.Form inputFields;
   private final Disclosure earlierRuns;
@@ -215,7 +216,7 @@ final class MutationPanel extends DialogScaffold {
       panel.onServerRecovery(workspace::recoverServerInputs);
       panel.openReceipt = workspace::openReceipt;
       panel.planConfirmation(workspace::planConfirmation);
-      panel.planOutOfDate(workspace::planOutOfDateSentence);
+      panel.planNotice(workspace::applyPlanNotice);
       panel.receiptDate(workspace::receiptDate);
       panel.siteUses(workspace::siteUses);
       panel.onCompleted(workspace::operationCompleted);
@@ -235,9 +236,11 @@ final class MutationPanel extends DialogScaffold {
   /// snapshot and what Create plan confirmed for the one in use, so one made before the change ends
   /// as it does when a file changes: nothing on a review that writes a world may be untrue.
   void siteInputsMayHaveChanged() {
-    if (closed || prepared == null || prepared.mode() != MutationReview.Mode.APPLY) return;
+    if (closed) return;
+    if (inputFields.isVisible() && updateSelectedPlanNotice()) fit();
+    if (prepared == null || prepared.mode() != MutationReview.Mode.APPLY) return;
     if (!java.util.Objects.equals(siteUses.get(), usedAtReview)) endReview(INPUTS_MOVED);
-    else if (facts.planFreshness(planOutOfDate.apply(prepared.artifact()))) fit();
+    else if (facts.planFreshness(reviewedPlan(prepared).map(planNotice).orElse(""))) fit();
   }
 
   private static java.time.Instant modified(Path file) {
@@ -269,16 +272,14 @@ final class MutationPanel extends DialogScaffold {
         + ".";
   }
 
-  /// @param confirmation what the window says of a plan that Create plan has given again, by the
-  ///   plan's id, or an empty text ([SnapshotAge#confirmation])
-  void planConfirmation(java.util.function.Function<String, String> confirmation) {
+  /// Supplies the earlier run's provenance for the plan version frozen in an Apply review.
+  void planConfirmation(Function<CommandTarget, String> confirmation) {
     planConfirmation = java.util.Objects.requireNonNull(confirmation);
   }
 
-  /// @param outOfDate the sentence the Plan pane and the render give for why a plan is out of date,
-  ///   by the plan's id, or an empty text when it is not ([PlanOutOfDate#sentence])
-  void planOutOfDate(java.util.function.Function<String, String> outOfDate) {
-    planOutOfDate = java.util.Objects.requireNonNull(outOfDate);
+  /// Supplies local plan evidence for both steps of Apply, independently of server setup.
+  void planNotice(Function<CommandTarget, String> notice) {
+    planNotice = Objects.requireNonNull(notice);
   }
 
   MutationPanel(
@@ -324,7 +325,11 @@ final class MutationPanel extends DialogScaffold {
         mode == MutationReview.Mode.APPLY ? "Plan" : "Receipt", FormLayout.slot(artifact), "");
     artifactHint = inputFields.hintAt(ServerInputs.ROWS, 0);
     artifactHint.setName("mutationArtifactHint");
-    if (mode != MutationReview.Mode.APPLY) {
+    if (mode == MutationReview.Mode.APPLY) {
+      selectedPlanNotice.setName("mutationSelectedPlanNotice");
+      selectedPlanNotice.setVisible(false);
+      inputFields.full(selectedPlanNotice);
+    } else {
       stagedRollback.setSelected(mode == MutationReview.Mode.ROLLBACK_STAGED);
       stagedRollback.addActionListener(e -> invalidateReview());
       inputFields.full(stagedRollback);
@@ -984,7 +989,10 @@ final class MutationPanel extends DialogScaffold {
     boolean canEdit = confirming || (step == Step.HISTORY && !busy);
     edit.setVisible(canEdit);
     edit.setEnabled(canEdit && !closed && !drying);
-    if (inputFields.isVisible()) updateArtifactHint();
+    if (inputFields.isVisible()) {
+      updateArtifactHint();
+      updateSelectedPlanNotice();
+    }
     refreshHistory.setVisible(earlierOpen && earlierRuns.isVisible());
     commandBlock.setVisible(
         !inputFields.isVisible() || (!serverInputs.blocked() && inputProblem() == null));
@@ -1124,6 +1132,24 @@ final class MutationPanel extends DialogScaffold {
     var reason = noPlans() || noReceipts() ? null : artifactProblem();
     LocalCommandPanel.inputHint(
         artifactHint, artifact, reason, reason != null && !artifact.getText().isBlank());
+  }
+
+  private boolean updateSelectedPlanNotice() {
+    if (mode != MutationReview.Mode.APPLY) return false;
+    String text =
+        artifactProblem() == null
+            ? planNotice.apply(CommandPickers.currentTarget(site, artifact))
+            : "";
+    if (text.equals(selectedPlanNotice.getText())) return false;
+    say(selectedPlanNotice, text);
+    selectedPlanNotice.setVisible(!text.isEmpty());
+    return true;
+  }
+
+  private static Optional<CommandTarget> reviewedPlan(MutationReview review) {
+    return review
+        .planManifestFingerprint()
+        .map(version -> new CommandTarget(review.site(), review.artifact(), version));
   }
 
   private boolean siteBusy() {
@@ -1522,12 +1548,13 @@ final class MutationPanel extends DialogScaffold {
   private void presentReview(PreparedReview review) {
     var frozen = review.command();
     boolean apply = frozen.mode() == MutationReview.Mode.APPLY;
+    var target = reviewedPlan(frozen);
     var prior = review.priorApply();
     facts.showReview(
         frozen,
         review.snapshotAge(),
-        apply ? planConfirmation.apply(frozen.artifact()) : "",
-        apply ? planOutOfDate.apply(frozen.artifact()) : "",
+        target.map(planConfirmation).orElse(""),
+        target.map(planNotice).orElse(""),
         review.recordDate(),
         prior.activeReceipt(),
         prior.reversed() == null ? "" : rolledBack(prior.reversed()),

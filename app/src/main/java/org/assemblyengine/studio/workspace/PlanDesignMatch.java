@@ -2,12 +2,14 @@ package org.assemblyengine.studio.workspace;
 
 /// What Studio can say about one saved plan and the files currently on disk.
 enum PlanDesignMatch {
-  CONFIRMED(true, "Matches the saved design inputs from the last Create plan."),
+  CONFIRMED(true, "The saved design inputs match the ones confirmed for this plan."),
   LEGACY_SOURCE(
-      true, "The design files match the last Create plan. The site lock was checked by file date."),
-  SAME_MODEL(true, "Same model as the plan confirmed by Create plan."),
+      true,
+      "The design files match the ones confirmed for this plan. Studio checked the site lock by file date."),
+  SAME_MODEL(true, "This plan and the confirmed plan record the same engine model ID."),
   DATES(true, "No saved design inputs are newer than this plan. Checked by file date."),
-  NEWER_FILES(false, "A saved design input is newer than this plan."),
+  NEWER_FILES(
+      false, "A design input file has a newer date than this plan. Its contents may have changed."),
   CHANGED(false, "Saved design inputs differ from those used by this plan."),
   UNCONFIRMED(false, "Create plan finished, but Studio could not confirm its saved design inputs."),
   UNREADABLE(false, "Studio could not read all the saved inputs used by this plan."),
@@ -37,8 +39,10 @@ enum PlanDesignMatch {
   PlanOutOfDate issue() {
     if (current) return null;
     return switch (this) {
-      case CHANGED, NEWER_FILES -> PlanOutOfDate.DESIGN;
-      default -> PlanOutOfDate.unchecked(note);
+      case CHANGED -> PlanOutOfDate.DESIGN;
+      case NEWER_FILES -> PlanOutOfDate.design("Newer files", note);
+      case CHECKING -> PlanOutOfDate.design(PlanOutOfDate.CHECKING_DESIGN, note);
+      default -> PlanOutOfDate.design(PlanOutOfDate.DESIGN_UNCHECKED, note);
     };
   }
 }

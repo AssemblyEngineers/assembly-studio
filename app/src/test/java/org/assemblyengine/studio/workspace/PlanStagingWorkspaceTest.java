@@ -586,6 +586,9 @@ class PlanStagingWorkspaceTest {
           assertEquals(LIMIT, limit(panel).getText());
           assertTrue(button(panel, "OpenSaved").getParent().isVisible());
           assertNull(named(panel, "planGenerationRun"));
+          String open = "Keep these choices to verify and open the saved plan.";
+          assertEquals(open, panel.introText().getText());
+          assertEquals(open, panel.introText().getAccessibleContext().getAccessibleName());
           limit(panel).setText("");
           var size = panel.getPreferredSize();
           screenshot(panel, "plan-staging-single-saved-" + theme.id(), size.width, size.height);
@@ -683,6 +686,7 @@ class PlanStagingWorkspaceTest {
       SwingUtilities.invokeAndWait(() -> {
         limit(panel).setText(stage);
         assertTrue(button(panel, "Run").isEnabled());
+        assertTrue(panel.introText().getText().startsWith("Create a plan from saved design files"));
         var command = (JTextArea) named(panel, "planGenerationPreview");
         assertTrue(command.getText().contains(String.join(" ", args)), command::getText);
         button(panel, "Run").doClick(0);

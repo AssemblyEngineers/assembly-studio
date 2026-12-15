@@ -323,7 +323,7 @@ class PlanConfirmationTest {
     SwingTestSignals.awaitState(
         () ->
             view.primaryCommand(CommandFlow.PLAN)
-                && view.planOutOfDateSentence(PLAN).contains("changed"),
+                && PlanDesignMatch.CHANGED.note().equals(view.planOutOfDateSentence(PLAN)),
         "the referenced data change to make Create plan the current-design step");
     SwingTestSignals.onEdt(() -> {
       var design = view.currentDesignPlan();

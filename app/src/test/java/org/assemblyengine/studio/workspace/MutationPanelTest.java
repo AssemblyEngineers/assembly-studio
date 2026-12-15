@@ -28,6 +28,7 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
@@ -366,9 +367,13 @@ class MutationPanelTest {
   @Test
   void theApplyReviewSaysWhyThePlanIsOutOfDate(@TempDir Path temporary) throws Exception {
     var fixture = reviewFixture(temporary);
+    String id = "p-49bcd844612d72ac";
     String older = "This plan was made from an older world snapshot than the site uses now.";
     var said = new String[] {older};
-    var asked = new java.util.ArrayList<String>();
+    String version = PlanInspection.inspect(fixture.site(), id).version();
+    assertNotNull(version);
+    var catalogVersion = new String[] {version};
+    var asked = new java.util.ArrayList<CommandTarget>();
     var panel = new MutationPanel[1];
     SwingUtilities.invokeAndWait(() -> {
       panel[0] =
@@ -379,17 +384,20 @@ class MutationPanelTest {
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(fixture.exe())),
               MutationReview::capture);
-      panel[0].planOutOfDate(plan -> {
+      panel[0].planNotice(plan -> {
         asked.add(plan);
-        return said[0];
+        return plan.changed(catalogVersion[0]) ? "" : said[0];
       });
       setReviewInputs(panel[0], fixture.config());
+      var selected = (javax.swing.JTextArea) named(panel[0], "mutationSelectedPlanNotice");
+      assertTrue(selected.isVisible());
+      assertEquals(older, selected.getText());
       ((JButton) named(panel[0], "mutationReview")).doClick();
     });
     awaitEnabled(panel[0], "mutationEdit");
     screenshots(panel[0], "review-out-of-date");
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals(List.of("p-49bcd844612d72ac"), asked);
+      assertEquals(new CommandTarget(fixture.site(), id, version), asked.getLast());
       var line = (javax.swing.JTextArea) named(panel[0], "mutationPlanOutOfDate");
       assertNotNull(line);
       assertEquals(older, line.getText());
@@ -402,9 +410,11 @@ class MutationPanelTest {
       panel[0].siteInputsMayHaveChanged();
       assertEquals(said[0], line.getText());
       assertTrue(((JButton) named(panel[0], "mutationEdit")).isEnabled());
-      said[0] = "";
+      // The same plan ID can point to replacement manifest bytes in the catalog.
+      catalogVersion[0] = "sha256:" + "0".repeat(64);
       panel[0].siteInputsMayHaveChanged();
       assertFalse(line.isVisible());
+      assertEquals(version, asked.getLast().version());
       assertTrue(((JButton) named(panel[0], "mutationEdit")).isEnabled());
       panel[0].close();
     });
@@ -436,7 +446,7 @@ class MutationPanelTest {
               WorkspaceEngine.fixed(new Engine(fixture.exe())),
               MutationReview::capture);
       panel[0].planConfirmation(plan -> {
-        asked.add(plan);
+        asked.add(plan.id());
         return said[0];
       });
       panel[0].siteUses(() -> uses[0]);
