@@ -25,6 +25,7 @@ import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileWrites;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
+import org.assemblyengine.studio.checkpoint.RestoreInterrupted;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.proposal.Proposal;
@@ -196,10 +197,11 @@ class ReviewDecisionsTest {
                 }));
     var backup = store.saveProposed(SCOPE);
     var approved = reviewedRestoreDigests(store);
-    assertSame(
-        failure,
+    var interrupted =
         assertThrows(
-            IOException.class, () -> store.restoreReviewed(SCOPE, true, approved, backup)));
+            RestoreInterrupted.class, () -> store.restoreReviewed(SCOPE, true, approved, backup));
+    assertSame(failure, interrupted.getCause());
+    assertEquals(new Restoration(List.of("gate.ae"), List.of()), interrupted.completed());
     var shown = proposal.view();
     var reviewed = proposal.review(Optional.empty(), "");
     var journal = store.directory().resolve("restore.json");

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertThrowsExactly;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.IOException;
@@ -19,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.TreeMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
@@ -27,6 +29,8 @@ import org.assemblyengine.studio.serve.MalformedReply;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class CheckpointStoreTest {
   private static final String CELLS_PATH = ".ae/scene/cells/" + "ab".repeat(32) + ".json";
@@ -334,7 +338,7 @@ class CheckpointStoreTest {
     var store = CheckpointStore.open(cache, site, failingAfter(0, Integer.MAX_VALUE));
     store.create(Optional.empty());
     write(site.resolve("floor.ae"), "the agent's text\n");
-    assertThrows(IOException.class, store::restore);
+    assertEquals("crash", assertThrowsExactly(IOException.class, store::restore).getMessage());
     assertTrue(Files.exists(store.directory().resolve("restore.json")));
 
     // The folder is replaced, at the same path, by files that match neither side of the restore.
@@ -359,7 +363,9 @@ class CheckpointStoreTest {
     write(site.resolve("b.ae"), "new\n");
     write(site.resolve("floor.ae"), "changed\n");
 
-    assertThrows(IOException.class, store::restore);
+    var failure = assertThrows(RestoreInterrupted.class, store::restore);
+    assertEquals(List.of("floor.ae"), failure.completed().written());
+    assertEquals(List.of("a.ae"), failure.completed().deleted());
     assertEquals("block floor {\n  box = [0, 0, 0]\n}\n", read("floor.ae"));
 
     var reopened = open();
@@ -1067,6 +1073,118 @@ class CheckpointStoreTest {
     assertEquals("after solve", read(solved));
     assertEquals("after ground", read(ground));
     assertFalse(Files.exists(reopened.directory().resolve("restore.json")));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void redoReportsConfirmedWritesAndLeavesTheThrowingPutForJournalRecovery(boolean afterMove)
+      throws Exception {
+    String first = "floor.ae";
+    String second = "plots/east.ae";
+    var io = new FileSystemException(second, null, "Could not finish the staged write");
+    var cleanup = new IOException("Could not remove the staging file");
+    io.addSuppressed(cleanup);
+    var fail = new AtomicBoolean();
+    var attempts = new ArrayList<String>();
+    var realSite = site.toRealPath();
+    var store =
+        CheckpointStore.open(
+            cache,
+            site,
+            new FileWrites() {
+              @Override
+              public void put(SitePath.Observation source, Path target, MutationCheck check)
+                  throws IOException {
+                String file = SiteFiles.relative(realSite, target);
+                attempts.add(file);
+                boolean interrupt = file.equals(second) && fail.getAndSet(false);
+                FileWrites.ATOMIC.put(
+                    source,
+                    target,
+                    () -> {
+                      check.verify();
+                      if (interrupt && !afterMove) throw io;
+                    });
+                if (interrupt) throw io;
+              }
+
+              @Override
+              public void put(SitePath.Observation source, Path target) throws IOException {
+                FileWrites.ATOMIC.put(source, target);
+              }
+
+              @Override
+              public void delete(Path target) throws IOException {
+                FileWrites.ATOMIC.delete(target);
+              }
+            });
+    var before = store.create(Optional.empty());
+    write(site.resolve(first), "kept first");
+    write(site.resolve(second), "kept second");
+    var after = store.accept(Optional.empty());
+    var replay = store.retainAcceptance(List.of(first, second));
+    store.replayReview(replay, false, null);
+    attempts.clear();
+    fail.set(true);
+
+    var failure =
+        assertThrows(RestoreInterrupted.class, () -> store.replayReview(replay, true, null));
+
+    assertEquals(new CheckpointStore.Restoration(List.of(first), List.of()), failure.completed());
+    assertEquals(io.getMessage(), failure.getMessage());
+    assertSame(io, failure.getCause());
+    assertSame(cleanup, failure.getCause().getSuppressed()[0]);
+    assertEquals(List.of(first, second), attempts);
+    assertEquals("kept first", read(first));
+    assertEquals(afterMove ? "kept second" : before.text(second), read(second));
+    assertEquals(before.id(), store.current().orElseThrow().id());
+    assertTrue(store.interruptedRestore().isEmpty());
+    var record = store.directory().resolve("restore.json");
+    assertTrue(Files.isRegularFile(record));
+
+    attempts.clear();
+    assertEquals(List.of(first, second), store.replayReview(replay, true, null).written());
+    assertEquals(afterMove ? List.of() : List.of(second), attempts);
+    assertEquals(after.id(), store.current().orElseThrow().id());
+    assertEquals("kept first", read(first));
+    assertEquals("kept second", read(second));
+    assertFalse(Files.exists(record));
+  }
+
+  @Test
+  void redoReportsAllAppliedFilesWhenPublishingCheckpointStateFails() throws Exception {
+    String file = "floor.ae";
+    var store = open();
+    var before = store.create(Optional.empty());
+    write(site.resolve(file), "kept floor");
+    var after = store.accept(Optional.empty());
+    var replay = store.retainAcceptance(List.of(file));
+    store.replayReview(replay, false, null);
+    var state = store.directory().resolve("state.json");
+    var parkedState = store.directory().resolve("parked-state.json");
+    var blocker = state.resolve("blocker");
+    Files.move(state, parkedState);
+    write(blocker, "prevent replacement of the state path");
+
+    var failure =
+        assertThrows(RestoreInterrupted.class, () -> store.replayReview(replay, true, null));
+
+    assertEquals(new CheckpointStore.Restoration(List.of(file), List.of()), failure.completed());
+    assertInstanceOf(IOException.class, failure.getCause());
+    assertEquals("kept floor", read(file));
+    assertEquals(before.id(), store.current().orElseThrow().id());
+    assertTrue(store.interruptedRestore().isEmpty());
+    var record = store.directory().resolve("restore.json");
+    assertTrue(Files.isRegularFile(record));
+
+    Files.delete(blocker);
+    Files.delete(state);
+    Files.move(parkedState, state);
+    var reopened = open();
+    assertTrue(reopened.recoveredHistory());
+    assertEquals(after.id(), reopened.current().orElseThrow().id());
+    assertEquals("kept floor", read(file));
+    assertFalse(Files.exists(record));
   }
 
   @Test

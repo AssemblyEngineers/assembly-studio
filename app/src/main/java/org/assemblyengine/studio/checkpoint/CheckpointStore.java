@@ -1036,9 +1036,12 @@ public final class CheckpointStore {
         if (checkFolderTarget(path)) removeFolder(path);
         removed.add(path);
       }
-    } catch (TargetChanged conflict) {
+    } catch (IOException failure) {
       var completed = new Restoration(written, deleted, created, removed);
-      throw new RestoreConflict(conflict.path, from, completed, backup, conflict);
+      if (failure instanceof TargetChanged conflict)
+        throw new RestoreConflict(conflict.path, from, completed, backup, conflict);
+      if (completed.empty()) throw failure;
+      throw new RestoreInterrupted(completed, failure);
     }
     removeTemporaries(from, folders);
   }
@@ -1424,8 +1427,16 @@ public final class CheckpointStore {
       }
       throw conflict;
     }
-    if (previousAfter != null) commit(from, before, held);
-    Files.deleteIfExists(record);
+    try {
+      if (previousAfter != null) commit(from, before, held);
+      Files.deleteIfExists(record);
+    } catch (IOException failure) {
+      // Site files have already been applied. Publishing state or retiring the journal can fail
+      // independently, and finishRestore still owns the retry.
+      var completed = journal.plan();
+      if (completed.empty()) throw failure;
+      throw new RestoreInterrupted(completed, failure);
+    }
     if (previousAfter != null) sweep();
   }
 

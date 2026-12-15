@@ -63,6 +63,7 @@ import org.assemblyengine.studio.actions.KeyBindings;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
+import org.assemblyengine.studio.checkpoint.RestoreInterrupted;
 import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
@@ -2276,6 +2277,7 @@ final class EditorPanel extends ToolWindow {
         restored = stopped.completed();
         failure = RestoreSummary.stopped(stopped);
       } catch (IOException | RuntimeException refused) {
+        if (refused instanceof RestoreInterrupted stopped) restored = stopped.completed();
         failure =
             refused.getMessage() == null
                 ? "This acceptance could not be replayed."
