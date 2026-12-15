@@ -7,6 +7,7 @@ import java.nio.file.StandardWatchEventKinds;
 import java.nio.file.WatchService;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -138,7 +139,7 @@ public final class ExtensionSession implements AutoCloseable {
     io.execute(this::readAndWatch);
   }
 
-  /// Completes after initial verification and all initial consent/start decisions, not at shutdown.
+  /// Completes when initial verification and load decisions finish, or when the session closes.
   public CompletableFuture<Void> ready() {
     return ready.copy();
   }
@@ -228,7 +229,7 @@ public final class ExtensionSession implements AutoCloseable {
   }
 
   private CompletableFuture<Void> requestLoad(LockedModules.Module module) {
-    LoadDecision decision = consent.request(module.name(), module.fingerprint(), prompt);
+    LoadDecision decision = consent.request(module.name(), module.fingerprint(), this::askConsent);
     var settled = new CompletableFuture<Void>();
     decision
         .answer()
@@ -241,6 +242,16 @@ public final class ExtensionSession implements AutoCloseable {
               }
             }));
     return settled;
+  }
+
+  private boolean askConsent(String name, String fingerprint) {
+    if (live()) {
+      boolean allowed = prompt.test(name, fingerprint);
+      if (live()) return allowed;
+    }
+    // A site can close while its question is queued or pumping a nested event loop.
+    // Cancel the request so another site can still ask about these bytes.
+    throw new CancellationException("The site stopped loading extensions");
   }
 
   private void finishLoad(

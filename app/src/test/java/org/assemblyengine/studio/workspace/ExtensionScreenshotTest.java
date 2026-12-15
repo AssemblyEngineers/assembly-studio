@@ -96,7 +96,7 @@ class ExtensionScreenshotTest {
                 JScrollPane.class, SwingUtilities.getAncestorOfClass(JScrollPane.class, activity));
         assertSame(scroll, SwingUtilities.getAncestorOfClass(JScrollPane.class, action));
         assertTrue(scroll.getVerticalScrollBar().isVisible());
-        assertEquals("Trust this site…", action.getText());
+        assertEquals("Choose engine…", action.getText());
         assertFullyVisible(action, inspector);
         assertTrue(
             SwingUtilities.convertPoint(activity, 0, 0, action).y > action.getHeight(),

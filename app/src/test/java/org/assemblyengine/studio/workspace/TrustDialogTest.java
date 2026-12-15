@@ -33,6 +33,7 @@ class TrustDialogTest {
         var intro = scaffold.introText();
         assertNotNull(intro);
         assertTrue(intro.getText().contains("can run code from this site's extensions"));
+        assertTrue(intro.getText().contains("you’ve already approved"));
         assertTrue(
             intro.getHeight() >= intro.getPreferredSize().height,
             "the extension-code warning must remain visible");

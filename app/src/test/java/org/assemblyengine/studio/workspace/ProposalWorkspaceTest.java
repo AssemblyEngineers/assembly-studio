@@ -1560,7 +1560,7 @@ class ProposalWorkspaceTest {
       view.proposals().noticeForTest(told::add);
     });
     WorkspaceTestSupport.awaitLoaded(view);
-    ui(() -> view.extensionSession().ready()).get(5, TimeUnit.SECONDS);
+    until(() -> ui(() -> !told.isEmpty()));
     assertEquals(1, told.size(), "The builder needs to know where the restore stopped");
     assertTrue(told.getFirst().contains("plots/west.ae"), told.toString());
     assertTrue(told.getFirst().contains("1 file"), told.toString());
@@ -1580,8 +1580,7 @@ class ProposalWorkspaceTest {
       view.proposals().noticeForTest(told::add);
     });
     WorkspaceTestSupport.awaitLoaded(view);
-    until(() -> !told.isEmpty());
-    ui(() -> view.extensionSession().ready()).get(5, TimeUnit.SECONDS);
+    until(() -> ui(() -> !told.isEmpty()));
 
     assertEquals(1, told.size());
     assertTrue(told.getFirst().contains("finished a restore that was cut short"), told.getFirst());

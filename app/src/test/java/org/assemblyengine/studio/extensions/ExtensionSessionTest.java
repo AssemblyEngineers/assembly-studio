@@ -236,6 +236,37 @@ class ExtensionSessionTest {
   }
 
   @Test
+  void closingBeforeQueuedConsentNeitherAsksNorRecordsAnAnswer() throws Exception {
+    Path site = ExtensionFixtures.copy(temporary.resolve("site"));
+    Path state = temporary.resolve("state");
+    var tasks = new LinkedBlockingQueue<Runnable>();
+    var consent = new ExtensionConsent(state.resolve("extension-consent"), tasks::add);
+    var asked = new AtomicInteger();
+    var session =
+        edt(() -> {
+          var opening =
+              create(
+                  site,
+                  state,
+                  (name, fingerprint) -> {
+                    asked.incrementAndGet();
+                    return false;
+                  },
+                  () -> {},
+                  consent);
+          opening.start();
+          return opening;
+        });
+    var readDecision = nextConsentTask(tasks);
+    SwingUtilities.invokeAndWait(() -> {
+      readDecision.run();
+      session.close();
+    });
+    SwingUtilities.invokeAndWait(() -> assertEquals(0, asked.get()));
+    assertTrue(tasks.isEmpty(), "Closing cannot save a refusal for another site");
+  }
+
+  @Test
   void disablingLoadedBytesPreventsTheNextSiteOpenFromLoadingThem() throws Exception {
     Path site = ExtensionFixtures.copy(temporary.resolve("site"));
     Path state = temporary.resolve("state");

@@ -190,6 +190,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private volatile boolean disposed;
   private final AtomicBoolean serverUpdateQueued = new AtomicBoolean();
   private final ExtensionWorkspace extensions;
+  private boolean checkpointsOpened;
   private KitPanes kitPanes;
   private final JPanel extensionNotices = new StudioPanel();
 
@@ -526,9 +527,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     assembleWorkspaceChrome();
 
     unsubscribeWorkspace = observeWorkspace();
-    scheduleLanguageStartupAndSiteRestore();
     extensions = createLocalExtensions();
-    recoverCheckpointsThenStartExtensions();
+    scheduleWorkspaceStartup();
     watchWorkspaceInputs();
   }
 
@@ -1153,16 +1153,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     });
   }
 
-  private void scheduleLanguageStartupAndSiteRestore() {
+  private void scheduleWorkspaceStartup() {
     // Before the language service starts, so the forms of a site nobody has trusted have it too.
     if (!site.isDemo()) this.engines.locate();
     if (startup != null) {
       startup.onChange(this::serverChanged);
+      startup.onTrustGranted(this::startExtensionsWhenReady);
       // After the window is shown, so a question has a window to sit over.
       SwingUtilities.invokeLater(startup::begin);
     }
     // After the window is built and the 3D view exists.
     if (memory != null) SwingUtilities.invokeLater(this::restoreSiteState);
+    SwingUtilities.invokeLater(() -> proposals.begin(this::checkpointsOpened));
   }
 
   private ExtensionWorkspace createLocalExtensions() {
@@ -1171,13 +1173,21 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         : null;
   }
 
-  private void recoverCheckpointsThenStartExtensions() {
-    // Register the extension watcher only after checkpoint recovery has finished moving site files.
-    // Both can run off the event thread, but watcher registration enumerates the site directory.
-    SwingUtilities.invokeLater(() ->
-        proposals.begin(() -> {
-          if (extensions != null) extensions.start();
-        }));
+  private void checkpointsOpened() {
+    checkpointsOpened = true;
+    startExtensionsWhenReady();
+  }
+
+  private void startExtensionsWhenReady() {
+    // Recovery can move the lock file. Trust must also be settled before even remembered
+    // extensions can be discovered and loaded. Either prerequisite can finish first.
+    if (!disposed
+        && extensions != null
+        && checkpointsOpened
+        && startup != null
+        && startup.initialTrustGranted()) {
+      extensions.start();
+    }
   }
 
   private void watchWorkspaceInputs() {
@@ -5077,6 +5087,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   public void dispose() {
     if (disposed) return;
     disposed = true;
+    if (startup != null) startup.close();
     solves.close();
     elementRename.close();
     designFileWorkflow.close();
@@ -5111,7 +5122,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       languageDialog.dispose();
     }
     unsubscribeWorkspace.run();
-    if (startup != null) startup.close();
     closeCommandDialogs();
     // Cancels any streaming command and drops its listeners, so a late event changes nothing.
     runPane.close();

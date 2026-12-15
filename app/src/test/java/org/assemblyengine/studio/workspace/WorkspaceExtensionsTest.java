@@ -7,19 +7,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.Callable;
 import java.util.concurrent.FutureTask;
-import java.util.concurrent.TimeUnit;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.Workspace;
-import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.extensions.ModuleContext;
-import org.assemblyengine.studio.json.Json;
-import org.assemblyengine.studio.settings.StudioPreferences;
-import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -31,34 +25,8 @@ class WorkspaceExtensionsTest {
 
   @Test
   void openingAndClosingARealWorkspaceOwnsModuleAndItsLiveNavigationServices() throws Exception {
-    Path source = Path.of(System.getProperty("studio.root"), "fixtures/test-extension/site");
-    Path site = temporary.resolve("site");
-    try (var files = Files.walk(source)) {
-      for (Path file : files.toList()) {
-        Path destination = site.resolve(source.relativize(file));
-        if (Files.isDirectory(file)) Files.createDirectories(destination);
-        else Files.copy(file, destination);
-      }
-    }
-    Path state = temporary.resolve("state");
-    var preferences = new StudioPreferences(state.resolve("preferences.properties"));
-    preferences.setSiteTrust(site, false);
-    String fingerprint =
-        (String)
-            Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"))
-                .get("fixture.test");
-    Files.createDirectories(state.resolve("extension-consent"));
-    Files.writeString(
-        state.resolve("extension-consent/" + fingerprint.substring(7) + ".decision"), "allowed\n");
-    WorkspaceView view =
-        edt(() -> {
-          StudioTheme.install(Theme.DARK);
-          return new WorkspaceView(
-              DemoSite.openLocal(site), path -> {}, StudioTheme::switchTo, () -> {}, preferences);
-        });
+    WorkspaceView view = ExtensionUiFixture.open(temporary, Theme.DARK).view();
     try {
-      assertNotNull(edt(view::extensionSession));
-      edt(view::extensionSession).ready().get(10, TimeUnit.SECONDS);
       ModuleContext context =
           edt(() -> view.extensionSession().loadedModules().getFirst().context());
       JLabel label = edt(() -> label(context.panes().getFirst().content().get()));

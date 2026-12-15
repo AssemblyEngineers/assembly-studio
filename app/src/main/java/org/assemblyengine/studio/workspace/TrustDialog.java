@@ -6,8 +6,9 @@ import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 
-/// The question Studio asks once per site before it runs the Engine there. A site that New site
-/// from a server made and finished is not asked about (see [Journey#trustMadeSite]).
+/// The question Studio asks before it starts a site's Engine or loads its approved extensions. A
+/// site that New site from a server made and finished is not asked about (see
+/// [Journey#trustMadeSite]).
 final class TrustDialog {
   private static final String RUN = "Trust this site";
 
@@ -27,7 +28,8 @@ final class TrustDialog {
     scaffold.heading("Trust " + site.getFileName() + " to run the engine?");
     scaffold.intro(
         "The engine checks your designs and builds the preview. It receives unsaved edits "
-            + "and can run code from this site's extensions. Trust only sites you know.");
+            + "and can run code from this site's extensions. Studio can also load extensions "
+            + "you’ve already approved. Trust only sites you know.");
     scaffold.introText().getAccessibleContext().setAccessibleName("What trusting this site allows");
     var path = Prose.mono(site.toString(), "text-primary");
     path.setName("trustSitePath");

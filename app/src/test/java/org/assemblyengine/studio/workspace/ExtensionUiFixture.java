@@ -9,6 +9,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JTabbedPane;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.extensions.ModuleContext;
 import org.assemblyengine.studio.json.Json;
@@ -32,15 +33,7 @@ final class ExtensionUiFixture {
 
   static Open open(Path temporary, Theme theme, Path earthworksComponent, Path engine)
       throws Exception {
-    Path source = Path.of(System.getProperty("studio.root"), "fixtures/test-extension/site");
-    Path site = temporary.resolve("site");
-    try (var files = Files.walk(source)) {
-      for (Path file : files.toList()) {
-        Path destination = site.resolve(source.relativize(file));
-        if (Files.isDirectory(file)) Files.createDirectories(destination);
-        else Files.copy(file, destination);
-      }
-    }
+    Path site = copySite(temporary.resolve("site"));
     if (earthworksComponent != null) {
       byte[] component = Files.readAllBytes(earthworksComponent);
       String digest =
@@ -57,6 +50,42 @@ final class ExtensionUiFixture {
     Path state = temporary.resolve("state");
     var preferences = new StudioPreferences(state.resolve("preferences.properties"));
     if (engine != null) preferences.setEnginePath(engine);
+    rememberConsent(site, state);
+    DemoSite model = DemoSite.openLocal(site);
+    preferences.setSiteTrust(model.root(), true);
+    WorkspaceView view =
+        edt(() -> {
+          StudioTheme.install(theme);
+          var runs = new MutationRuns();
+          return new WorkspaceView(
+              model,
+              path -> {},
+              StudioTheme::switchTo,
+              () -> {},
+              preferences,
+              runs,
+              new LocalCommandRuns(runs.ownership()),
+              new SessionOperations(),
+              LanguageStartup::forWorkspace,
+              engine == null ? WorkspaceEngine.none() : null);
+        });
+    edt(view::extensionSession).ready().get(10, TimeUnit.SECONDS);
+    return new Open(model, view);
+  }
+
+  static Path copySite(Path site) throws Exception {
+    Path source = Path.of(System.getProperty("studio.root"), "fixtures/test-extension/site");
+    try (var files = Files.walk(source)) {
+      for (Path file : files.toList()) {
+        Path destination = site.resolve(source.relativize(file));
+        if (Files.isDirectory(file)) Files.createDirectories(destination);
+        else Files.copy(file, destination);
+      }
+    }
+    return site;
+  }
+
+  static void rememberConsent(Path site, Path state) throws Exception {
     String fingerprint =
         (String)
             Json.object(Json.object(Json.read(site.resolve("ae.lock"))).get("components"))
@@ -64,15 +93,6 @@ final class ExtensionUiFixture {
     Files.createDirectories(state.resolve("extension-consent"));
     Files.writeString(
         state.resolve("extension-consent/" + fingerprint.substring(7) + ".decision"), "allowed\n");
-    DemoSite model = DemoSite.openLocal(site);
-    preferences.setSiteTrust(model.root(), engine != null);
-    WorkspaceView view =
-        edt(() -> {
-          StudioTheme.install(theme);
-          return new WorkspaceView(model, path -> {}, StudioTheme::switchTo, () -> {}, preferences);
-        });
-    edt(view::extensionSession).ready().get(10, TimeUnit.SECONDS);
-    return new Open(model, view);
   }
 
   static ModuleContext extra(Open open, String componentId) {

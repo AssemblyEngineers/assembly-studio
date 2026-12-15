@@ -29,7 +29,7 @@ import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.settings.StudioPreferences.SiteContext;
 
-/// Starts the language service for a site the user trusts, with nothing to set up.
+/// Owns the workspace's site trust decision and starts its language service.
 ///
 /// A trusted site runs `ae serve` with the workspace's engine (see [WorkspaceEngine]) through the
 /// workspace's session and, once the service is ready, chooses the stored snapshot and registry
@@ -53,6 +53,13 @@ final class LanguageStartup {
     NO_ENGINE,
     /// The language service runs, or a connection the user made did.
     RUNNING
+  }
+
+  private enum TrustDecision {
+    UNCHECKED,
+    ASKING,
+    WITHHELD,
+    GRANTED
   }
 
   /// Asks whether the Engine may run for a site. The answer is given on the foreground executor, or
@@ -83,7 +90,8 @@ final class LanguageStartup {
   private final Runnable unsubscribe;
   private final Runnable unsubscribeEngine;
   private volatile Phase phase = Phase.UNTRUSTED;
-  private boolean askingTrust;
+  private TrustDecision trustDecision = TrustDecision.UNCHECKED;
+  private Runnable onTrustGranted = () -> {};
   private volatile boolean closed;
   private volatile List<String> startedCommand = List.of();
   private volatile WorkspaceEngine.Problem contextProblem;
@@ -183,14 +191,17 @@ final class LanguageStartup {
   }
 
   private void beginWithPreferences() {
-    if (closed) return;
+    if (closed || trustDecision != TrustDecision.UNCHECKED) return;
     switch (preferences.siteTrust(site)) {
-      case TRUSTED -> start();
-      case DECLINED -> changed();
-      case UNASKED -> {
-        changed();
-        ask();
+      case TRUSTED -> {
+        trustDecision = TrustDecision.GRANTED;
+        startTrustedSite();
       }
+      case DECLINED -> {
+        trustDecision = TrustDecision.WITHHELD;
+        changed();
+      }
+      case UNASKED -> ask();
     }
   }
 
@@ -204,6 +215,7 @@ final class LanguageStartup {
   /// started stops, since it ran on that answer.
   void forgetTrust() {
     if (closed) return;
+    trustDecision = TrustDecision.WITHHELD;
     cancelDefaults();
     saveTrust(preferences.forgetSiteTrustObserved(site));
     if (session.connected() && session.command().equals(startedCommand)) session.disconnect();
@@ -218,6 +230,16 @@ final class LanguageStartup {
 
   boolean trusted() {
     return preferences.siteTrust(site) == StudioPreferences.SiteTrust.TRUSTED;
+  }
+
+  /// The workspace has processed a saved grant or returned from its own trust question.
+  boolean initialTrustGranted() {
+    return !closed && trustDecision == TrustDecision.GRANTED && trusted();
+  }
+
+  /// Lets the workspace admit its own work as soon as the site is trusted.
+  void onTrustGranted(Runnable listener) {
+    onTrustGranted = listener;
   }
 
   Phase phase() {
@@ -261,18 +283,19 @@ final class LanguageStartup {
   }
 
   private void ask() {
-    // A modal dialog runs a nested event loop. The banner can enter here before it closes.
-    if (closed || trusted() || askingTrust) return;
-    askingTrust = true;
-    prompt.ask(
-        site,
-        trusted -> {
-          askingTrust = false;
-          if (closed) return;
-          saveTrust(preferences.setSiteTrustObserved(site, trusted));
-          if (trusted) start();
-          else changed();
-        });
+    if (closed || trusted() || trustDecision == TrustDecision.ASKING) return;
+    // The dialog pumps the EDT. Checkpoint recovery and another Trust action can run inside it.
+    trustDecision = TrustDecision.ASKING;
+    changed();
+    if (!closed && trustDecision == TrustDecision.ASKING) prompt.ask(site, this::trustAnswered);
+  }
+
+  private void trustAnswered(boolean granted) {
+    if (closed || trustDecision != TrustDecision.ASKING) return;
+    trustDecision = granted ? TrustDecision.GRANTED : TrustDecision.WITHHELD;
+    saveTrust(preferences.setSiteTrustObserved(site, granted));
+    if (initialTrustGranted()) startTrustedSite();
+    else changed();
   }
 
   private void saveTrust(CompletionStage<Void> saved) {
@@ -347,7 +370,8 @@ final class LanguageStartup {
         problem.actionLabel());
   }
 
-  private void start() {
+  private void startTrustedSite() {
+    onTrustGranted.run();
     var engine = engines.current();
     if (engine.isPresent()) {
       launch(engine.get());
