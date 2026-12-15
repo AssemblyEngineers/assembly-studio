@@ -124,6 +124,31 @@ fun Test.exposeRuntimeClasspath() {
         listOf("-Dstudio.test.classpath=${runtime.asPath}")
     })
 }
+
+// ArchitectureTest inspects desktop bytecode alongside the shared library without linking it.
+fun Test.exposeDesktopClasses() {
+    for (task in listOf("compileJava", "compileTestJava")) {
+        val classes = rootProject.tasks.named<JavaCompile>(task).flatMap { it.destinationDirectory }
+        inputs.dir(classes).withPathSensitivity(PathSensitivity.RELATIVE)
+        systemProperty("studio.desktop.$task", classes.get().asFile.absolutePath)
+    }
+}
+
+fun Test.refuseSkippedTests(message: (Long) -> String) {
+    addTestListener(object : TestListener {
+        override fun beforeSuite(suite: TestDescriptor) = Unit
+        override fun beforeTest(test: TestDescriptor) = Unit
+        override fun afterTest(test: TestDescriptor, result: TestResult) = Unit
+
+        override fun afterSuite(suite: TestDescriptor, result: TestResult) {
+            // The root suite aggregates the results from all forks.
+            if (suite.parent == null && result.skippedTestCount > 0) {
+                throw GradleException(message(result.skippedTestCount))
+            }
+        }
+    })
+}
+
 val displayTests = listOf(
     "*ShellScreenshotTest",
     "*DockingHostTest",
@@ -500,12 +525,7 @@ tasks.test {
     inputs.file(rootProject.file("contracts/annotations.schema.json")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir(rootProject.file("src/main/java")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.dir("src/main/java").withPathSensitivity(PathSensitivity.RELATIVE)
-    // The architecture check covers the desktop sources and the shared library as one system.
-    for (task in listOf("compileJava", "compileTestJava")) {
-        val classes = rootProject.tasks.named<JavaCompile>(task).flatMap { it.destinationDirectory }
-        inputs.dir(classes).withPathSensitivity(PathSensitivity.RELATIVE)
-        systemProperty("studio.desktop.$task", classes.get().asFile.absolutePath)
-    }
+    exposeDesktopClasses()
     exposeRuntimeClasspath()
     // The tile budget's measurements take minutes; `tileBudget` runs them.
     useJUnitPlatform { excludeTags("bench") }
@@ -532,16 +552,20 @@ tasks.test {
 // client or reading a captured world. The regular test task also runs these cases.
 tasks.register<Test>("offlineTest") {
     group = "verification"
-    description = "Checks editing and recovery using only bundled fixtures."
+    description = "Checks architecture, editing and recovery using only bundled fixtures."
     testClassesDirs = sourceSets.test.get().output.classesDirs
     classpath = sourceSets.test.get().runtimeClasspath
     useJUnitPlatform()
+    exposeDesktopClasses()
+    exposeRuntimeClasspath()
+    displayTests.forEach { filter.excludeTestsMatching(it) }
     systemProperty("java.awt.headless", "true")
     systemProperty("studio.root", rootProject.projectDir.absolutePath)
     systemProperty("studio.screenshots", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
     inputs.dir(rootProject.file("fixtures/test-extension"))
     inputs.dir(rootProject.file("demo"))
     filter {
+        includeTestsMatching("*ArchitectureTest")
         includeTestsMatching("*PendingOperationStoreTest")
         includeTestsMatching("*DesignStateTest")
         includeTestsMatching("*OperationFollowThroughTest")
@@ -556,6 +580,11 @@ tasks.register<Test>("offlineTest") {
         includeTestsMatching("*FetchWorldTest")
         includeTestsMatching("*CompactCommandConfirmationTest")
         includeTestsMatching("*TestExtensionContractTest")
+        includeTestsMatching("*SourceChangeLayoutTest")
+        includeTestsMatching("*SourceChangeMarksTest")
+        includeTestsMatching("*EditorWorkspaceEditTest")
+        includeTestsMatching("*SessionOperationsTest")
+        includeTestsMatching("*QuitDuringPreviewTest")
     }
 }
 
@@ -593,11 +622,9 @@ val shellScreenshots = tasks.register<Test>("shellScreenshots") {
     onlyIf("display tests explicitly disabled") {
         !providers.gradleProperty("skipDisplayTests").map(String::toBoolean).getOrElse(false)
     }
-    afterSuite(KotlinClosure2<TestDescriptor, TestResult, Unit>({ suite, result ->
-        if (suite.parent == null && result.skippedTestCount > 0) {
-            throw GradleException("Display tests skipped ${result.skippedTestCount} tests; a working display is required.")
-        }
-    }))
+    refuseSkippedTests { skipped ->
+        "Display tests skipped $skipped tests; a working display is required."
+    }
     exposeRuntimeClasspath()
     systemProperty("java.awt.headless", "false")
     jvmArgs(
@@ -645,12 +672,9 @@ tasks.register<Test>("regionFrameBudget") {
     classpath = sourceSets.test.get().runtimeClasspath
     filter.includeTestsMatching("*RealRegionTest")
     // The budget is not kept by tests that did not run, whatever the build was told is absent.
-    afterSuite(KotlinClosure2<TestDescriptor, TestResult, Unit>({ suite, result ->
-        if (suite.parent == null && result.skippedTestCount > 0) {
-            throw GradleException(
-                "The region frame budget skipped ${result.skippedTestCount} tests; it needs the real terrain fixture.")
-        }
-    }))
+    refuseSkippedTests { skipped ->
+        "The region frame budget skipped $skipped tests; it needs the real terrain fixture."
+    }
     systemProperty("java.awt.headless", "true")
     systemProperty("studio.strictRegionWallClock", "true")
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-XX:MaxDirectMemorySize=1g")
