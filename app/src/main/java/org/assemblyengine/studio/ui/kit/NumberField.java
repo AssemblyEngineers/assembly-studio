@@ -459,6 +459,11 @@ public final class NumberField extends StudioPanel {
     return pending;
   }
 
+  /// Allows a later commit of the same draft when the owner declines to start a save.
+  public void submissionDeclined() {
+    if (!pending) submittedText = null;
+  }
+
   /// Sets the action used when Escape is pressed again during a pending save.
   public void cancelPendingSave(Runnable cancel) {
     cancelPendingSave = cancel;

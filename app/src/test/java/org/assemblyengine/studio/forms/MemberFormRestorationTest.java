@@ -3,6 +3,7 @@ package org.assemblyengine.studio.forms;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -10,9 +11,12 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.ContainerOrderFocusTraversalPolicy;
 import java.awt.DefaultKeyboardFocusManager;
 import java.awt.KeyboardFocusManager;
 import java.awt.event.FocusEvent;
+import java.awt.event.KeyEvent;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -21,12 +25,16 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.LayoutFocusTraversalPolicy;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.serve.Member;
 import org.assemblyengine.studio.serve.MemberType;
 import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
@@ -34,6 +42,110 @@ import org.junit.jupiter.api.Test;
 final class MemberFormRestorationTest {
   private static final String SLOPE = "field-slope";
   private static final String REFUSAL = "The design changed during the save.";
+
+  @Test
+  void returnRetriesTheSameDraftAfterTabStartsAnEarlierSave() throws Exception {
+    onEdt(focus -> {
+      var saves = new ArrayList<Save>();
+      var form =
+          form(
+              List.of(integer("width", 1), integer("depth", 2)),
+              focus::transfer,
+              null,
+              recordSaves(saves));
+      form.setFocusCycleRoot(true);
+      form.setFocusTraversalPolicy(headlessTraversal());
+      var host = new JPanel();
+      // Realize the controls for Swing traversal without exposing an on-screen location.
+      host.setVisible(false);
+      host.add(form);
+      host.addNotify();
+      focus.afterCheck =
+          () -> {
+            form.dispose();
+            host.removeNotify();
+          };
+
+      var width = named(form, "field-width", JTextField.class);
+      var depth = named(form, "field-depth", JTextField.class);
+      focus.transfer(width);
+      focus.typeOver(width, '3');
+      focus.tab(width);
+      assertSame(depth, focus.getFocusOwner());
+      assertSave(saves.getFirst(), "width", new MemberValue.IntegerValue(3));
+      assertFalse(width.isEditable());
+
+      focus.typeOver(depth, '4');
+      focus.press(depth, KeyEvent.VK_ENTER, '\n');
+      assertEquals(1, saves.size());
+      assertEquals("4", depth.getText());
+      assertTrue(depth.isEditable());
+      saves.getFirst().finish().accept(MemberForm.Submission.APPLIED);
+
+      focus.afterHandoff =
+          () -> {
+            assertSame(depth, focus.getFocusOwner());
+            assertEquals("4", depth.getText());
+            assertEquals(1, saves.size(), "Completing the first save must not submit the draft");
+            focus.press(depth, KeyEvent.VK_ENTER, '\n');
+            assertEquals(2, saves.size());
+            var retry = saves.getLast();
+            assertSave(retry, "depth", new MemberValue.IntegerValue(4));
+            focus.press(depth, KeyEvent.VK_ENTER, '\n');
+            assertEquals(2, saves.size(), "Return during an admitted save must not submit twice");
+            retry.finish().accept(MemberForm.Submission.APPLIED);
+            focus.press(depth, KeyEvent.VK_ENTER, '\n');
+            assertEquals(2, saves.size(), "Return after acceptance must not submit twice");
+          };
+    });
+  }
+
+  @Test
+  void completingABoxSaveRestoresAnotherFieldsDraftAndCaret() throws Exception {
+    onEdt(focus -> {
+      var saves = new ArrayList<Save>();
+      var area = written("area", MemberType.BOX, EarthworkFixture.box(0, 0, 0, 6, 6, 6));
+      var form =
+          form(List.of(area, integer("depth", 2)), focus::transfer, null, recordSaves(saves));
+      focus.afterCheck = form::dispose;
+      var coordinate = named(form, "Area Min X", JTextField.class);
+      var depth = named(form, "field-depth", JTextField.class);
+      focus.transfer(coordinate);
+      focus.typeOver(coordinate, '1');
+      focus.press(coordinate, KeyEvent.VK_ENTER, '\n');
+      assertEquals(1, saves.size());
+      assertSave(
+          saves.getFirst(),
+          "area",
+          new MemberValue.BoxValue(new Span(new Point(1, 0, 0), new Point(6, 6, 6))));
+
+      focus.transfer(depth);
+      focus.typeOver(depth, '4');
+      depth.setCaretPosition(1);
+      depth.moveCaretPosition(0);
+      saves.getFirst().finish().accept(MemberForm.Submission.APPLIED);
+
+      var restored = named(form, "field-depth", JTextField.class);
+      assertNotSame(depth, restored);
+      assertEquals("1", named(form, "Area Min X", JTextField.class).getText());
+      focus.afterGrant =
+          target -> {
+            if (target == restored) restored.selectAll();
+          };
+      focus.afterHandoff =
+          () -> {
+            assertSame(restored, focus.getFocusOwner());
+            assertEquals("4", restored.getText());
+            assertEquals(1, restored.getCaret().getMark());
+            assertEquals(0, restored.getCaret().getDot());
+            assertEquals(1, saves.size(), "Restoring a focused draft must not submit it");
+            focus.press(restored, KeyEvent.VK_ENTER, '\n');
+            assertEquals(2, saves.size());
+            assertSave(saves.getLast(), "depth", new MemberValue.IntegerValue(4));
+            saves.getLast().finish().accept(MemberForm.Submission.APPLIED);
+          };
+    });
+  }
 
   @Test
   void unchangedWrittenValueKeepsTheExactDraftRefusalAndSelection() throws Exception {
@@ -273,6 +385,10 @@ final class MemberFormRestorationTest {
     return written("slope", MemberType.NUMBER, new MemberValue.NumberValue(spelling));
   }
 
+  private static Member integer(String name, long value) {
+    return written(name, MemberType.INTEGER, new MemberValue.IntegerValue(value));
+  }
+
   private static Member written(String name, MemberType type, MemberValue value) {
     return new Member(
         name, type, true, List.of(), List.of(), Optional.of(EarthworkFixture.written(value)));
@@ -302,8 +418,16 @@ final class MemberFormRestorationTest {
 
   private static MemberForm form(
       Member member, TestFocus focus, MemberForm previous, MemberForm.Submit submit) {
+    return form(List.of(member), focus::grant, previous, submit);
+  }
+
+  private static MemberForm form(
+      List<Member> members,
+      Consumer<JComponent> requestFocus,
+      MemberForm previous,
+      MemberForm.Submit submit) {
     return MemberForm.elementSettings(
-        List.of(member),
+        members,
         new MemberForm.References(List.of()),
         null,
         submit,
@@ -311,10 +435,44 @@ final class MemberFormRestorationTest {
         MemberPresentation::fallback,
         null,
         null,
-        focus::grant,
+        requestFocus,
         new MemberForm.ElementControls(
             null, null, null, null, null, null, null, MemberForm.EditAvailability.ALL),
         previous);
+  }
+
+  private record Save(
+      String member,
+      MemberValue value,
+      BooleanSupplier current,
+      Consumer<MemberForm.Submission> finish) {}
+
+  private static MemberForm.Submit recordSaves(List<Save> saves) {
+    return (member, value, current, finish) ->
+        saves.add(new Save(member, value.orElseThrow(), current, finish));
+  }
+
+  private static void assertSave(Save save, String member, MemberValue value) {
+    assertEquals(member, save.member());
+    assertEquals(value, save.value());
+    assertTrue(save.current().getAsBoolean());
+  }
+
+  private static ContainerOrderFocusTraversalPolicy headlessTraversal() {
+    var eligibility =
+        new LayoutFocusTraversalPolicy() {
+          @Override
+          public boolean accept(Component component) {
+            return super.accept(component);
+          }
+        };
+    // Use Swing's component eligibility with tree order, which needs no window layout.
+    return new ContainerOrderFocusTraversalPolicy() {
+      @Override
+      protected boolean accept(Component component) {
+        return eligibility.accept(component);
+      }
+    };
   }
 
   private static <T extends Component> T named(Container root, String name, Class<T> type) {
@@ -362,14 +520,48 @@ final class MemberFormRestorationTest {
     private Consumer<JComponent> afterGrant = target -> {};
 
     void grant(JComponent next) {
+      grant(next, true);
+    }
+
+    void transfer(JComponent next) {
+      grant(next, false);
+    }
+
+    private void grant(JComponent next, boolean temporaryLoss) {
       var previous = getFocusOwner();
       setGlobalFocusOwner(next);
       if (previous != null)
         for (var listener : previous.getFocusListeners())
-          listener.focusLost(new FocusEvent(previous, FocusEvent.FOCUS_LOST, true, next));
+          listener.focusLost(new FocusEvent(previous, FocusEvent.FOCUS_LOST, temporaryLoss, next));
       for (var listener : next.getFocusListeners())
         listener.focusGained(new FocusEvent(next, FocusEvent.FOCUS_GAINED, false, previous));
       afterGrant.accept(next);
+    }
+
+    void typeOver(JTextField field, char character) {
+      field.selectAll();
+      redispatchEvent(
+          field, new KeyEvent(field, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, character));
+    }
+
+    void press(Component field, int code, char character) {
+      for (int event : List.of(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED))
+        redispatchEvent(field, new KeyEvent(field, event, 0, 0, code, character));
+    }
+
+    void tab(Component field) {
+      processKeyEvent(
+          field, new KeyEvent(field, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_TAB, '\t'));
+      var next = getFocusOwner();
+      processKeyEvent(
+          next, new KeyEvent(next, KeyEvent.KEY_TYPED, 0, 0, KeyEvent.VK_UNDEFINED, '\t'));
+      processKeyEvent(next, new KeyEvent(next, KeyEvent.KEY_RELEASED, 0, 0, KeyEvent.VK_TAB, '\t'));
+    }
+
+    @Override
+    public void focusNextComponent(Component from) {
+      var root = from.getFocusCycleRootAncestor();
+      transfer((JComponent) root.getFocusTraversalPolicy().getComponentAfter(root, from));
     }
   }
 }

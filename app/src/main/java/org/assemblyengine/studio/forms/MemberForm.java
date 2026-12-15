@@ -2428,12 +2428,17 @@ public final class MemberForm extends StudioPanel {
     return !disposed
         && !rendering
         && canEditValues()
-        && editAvailability.unavailable(member.name(), next == null) == null;
+        && editAvailability.unavailable(member.name(), next == null) == null
+        && !pending;
   }
 
   private void submitEdit(Member m, MemberInputs.Edit edit, boolean structural) {
     var next = edit.value();
-    if (!canSubmit(m, next)) return;
+    if (!canSubmit(m, next)) {
+      var number = numberOf(edit.text());
+      if (number != null) number.submissionDeclined();
+      return;
+    }
     var address = edit.address();
     if (staging()) {
       if (edit.text() != null || edit.kit() != null)
@@ -2441,7 +2446,6 @@ public final class MemberForm extends StudioPanel {
       stageChange(m, next, structural, address);
       return;
     }
-    if (pending) return;
     if (unchanged(m, next)) {
       clearError(address);
       return;
@@ -2509,10 +2513,13 @@ public final class MemberForm extends StudioPanel {
     if (kit instanceof ReferenceList references
         && references.getClientProperty("studio.acceptReference") instanceof Runnable accept)
       accept.run();
+    // The existing controls are bound to the values before this save is applied.
+    var owner = structural ? focusOwner() : null;
+    var focused = captureFocus(owner);
     boolean removedPoints = shortenedPath(m, next);
     expireShortenedListTarget(m, next);
     acceptValue(m, address, next, input);
-    if (structural) refreshAfterStructuralChange(m, next, removedPoints);
+    if (structural) refreshAfterStructuralChange(m, next, removedPoints, owner, focused);
   }
 
   private void acceptValue(Member m, ShapeId address, MemberValue next, SubmittedInput input) {
@@ -2557,23 +2564,24 @@ public final class MemberForm extends StudioPanel {
         && positions.points().size() < rowCount(member);
   }
 
-  private void refreshAfterStructuralChange(Member m, MemberValue next, boolean removedPoints) {
-    var focus = focusOwner();
-    var target = focusTarget(focus);
-    String prior =
-        focus == null || !SwingUtilities.isDescendingFrom(focus, this) ? null : focus.getName();
+  private void refreshAfterStructuralChange(
+      Member m, MemberValue next, boolean removedPoints, Component owner, FocusedControl focused) {
     if (localShapes) rebuildLocalShapes();
     if (removedPoints) resetPointSelection(m);
     render();
-    JComponent field = prior == null ? null : named(this, prior);
-    if (target != null && target.pointInPath())
-      field =
-          removedPoints && pathPoint(m, target.address())
-              ? addressTargets.get(target.row())
-              : focusDestination(target);
-    if (m.name().equals(requestedFocus)) field = focusTargets.get(requestedFocus);
-    if (field == null && next == null) field = focusTargets.getOrDefault(m.name(), addSetting);
-    if (field != null) focusAfterLayout(field);
+    var matching = structuralFocusDestination(m, removedPoints, focused);
+    var target = m.name().equals(requestedFocus) ? focusTargets.get(requestedFocus) : matching;
+    if (target == null && next == null) target = focusTargets.getOrDefault(m.name(), addSetting);
+    restoreFocus(focused, owner, matching, target);
+  }
+
+  private JComponent structuralFocusDestination(
+      Member m, boolean removedPoints, FocusedControl focused) {
+    if (focused == null) return null;
+    var target = focused.target();
+    if (removedPoints && target.pointInPath() && pathPoint(m, target.address()))
+      return addressTargets.get(target.row());
+    return focusDestination(target);
   }
 
   private void resetPointSelection(Member member) {
@@ -3191,9 +3199,14 @@ public final class MemberForm extends StudioPanel {
         && requestedFocus != null
         && (selectOnFocus == null || values.containsKey(selectOnFocus)))
       target = focusTargets.getOrDefault(requestedFocus, destination);
+    restoreFocus(focused, previousOwner, destination, target);
+  }
+
+  private void restoreFocus(
+      FocusedControl focused, Component previousOwner, JComponent matching, JComponent target) {
     if (target == null || !target.isEnabled()) return;
     FieldSelection selection = null;
-    if (target == destination && target instanceof JTextField field && selectOnFocus == null)
+    if (target == matching && target instanceof JTextField field && selectOnFocus == null)
       selection = restoreText(focused, field);
     revealAfterLayout(target, true, () -> canRestoreFocus(previousOwner), selection);
   }
@@ -3254,7 +3267,8 @@ public final class MemberForm extends StudioPanel {
   }
 
   private static NumberField numberOf(JTextField field) {
-    return field.getClientProperty("studio.numberField") instanceof NumberField number
+    return field != null
+            && field.getClientProperty("studio.numberField") instanceof NumberField number
         ? number
         : null;
   }
