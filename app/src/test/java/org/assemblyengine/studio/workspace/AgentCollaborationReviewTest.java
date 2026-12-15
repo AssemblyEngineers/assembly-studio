@@ -307,7 +307,7 @@ class AgentCollaborationReviewTest {
 
   private void assertPaletteRefusesMovedFile() throws Exception {
     chooseFile(PLATFORM);
-    var scoped = onEdt(view::capturePaletteTargets);
+    var scoped = onEdt(view::captureCommandTargets);
     var choices =
         onEdt(() ->
             List.of(

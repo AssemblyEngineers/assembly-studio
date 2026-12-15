@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.function.Function;
 import javax.swing.JDialog;
 import javax.swing.SwingUtilities;
-import org.assemblyengine.studio.actions.ActionContext.PaletteTargets;
+import org.assemblyengine.studio.actions.ActionContext.CommandTargets;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.ListRows;
 import org.assemblyengine.studio.ui.QuickPicker;
@@ -100,7 +100,7 @@ public final class CommandPalette {
   static QuickPicker<StudioAction> createPicker(
       ActionContext context, QuickPicker.Recents recents, Component origin) {
     var paths = new HashMap<>(MenuBars.actionPaths(context));
-    var targets = context.capturePaletteTargets();
+    var targets = context.captureCommandTargets();
     Function<StudioAction, String> reason =
         action -> unavailableReason(context, action.id(), origin, targets);
     var picker =
@@ -205,14 +205,16 @@ public final class CommandPalette {
   }
 
   private static String unavailableReason(
-      ActionContext context, String id, Component origin, PaletteTargets targets) {
+      ActionContext context, String id, Component origin, CommandTargets targets) {
     if (!Actions.has(id) && !context.siteActions().has(id))
       return "This action is no longer available.";
     if (!Actions.visible(id, context.demo())) return "This command is not available in this site.";
     var reason =
         MenuBars.actionReasonAtFocus(
             context, id, origin, origin != null && MenuBars.isFocusedTextAction(id));
-    return reason == null ? targets.unavailableReason(id) : reason;
+    if (reason != null) return reason;
+    var stale = targets.unavailableReason(id);
+    return stale == null ? null : stale + " Reopen Find action.";
   }
 
   private static boolean isPermissionChoice(String id) {

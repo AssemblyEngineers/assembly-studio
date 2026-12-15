@@ -1,6 +1,7 @@
 package org.assemblyengine.studio.actions;
 
 import java.util.List;
+import java.util.function.BooleanSupplier;
 
 /// What a window offers the menus and the palette: running an action and naming its command.
 ///
@@ -32,16 +33,30 @@ public interface ActionContext {
   }
 
   @FunctionalInterface
-  interface PaletteTargets {
-    PaletteTargets LIVE = id -> null;
+  interface CommandTargets {
+    CommandTargets LIVE = id -> null;
 
-    /// Why a scoped target can no longer be used by this picker, or null if it can.
-    String unavailableReason(String actionId);
+    /// The captured target for a scoped action, or null for an action that resolves when invoked.
+    DisplayedTarget target(String actionId);
+
+    default String unavailableReason(String actionId) {
+      var target = target(actionId);
+      return target == null ? null : target.unavailableReason();
+    }
   }
 
-  /// Captures the targets that must remain the same while this palette is open.
-  default PaletteTargets capturePaletteTargets() {
-    return PaletteTargets.LIVE;
+  /// The captured identity must remain verifiable until the choice is dispatched. The caller
+  /// supplies the instruction to reopen its own surface.
+  record DisplayedTarget(BooleanSupplier current, String changedReason) {
+    String unavailableReason() {
+      return current.getAsBoolean() ? null : changedReason;
+    }
+  }
+
+  /// Captures the targets a displayed menu or Find action choice must still refer to at dispatch.
+  /// Menus keep this across dismissal, so the snapshot uses lightweight identities.
+  default CommandTargets captureCommandTargets() {
+    return CommandTargets.LIVE;
   }
 
   default boolean isActionSelected(String id) {

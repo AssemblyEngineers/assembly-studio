@@ -1,0 +1,220 @@
+package org.assemblyengine.studio.actions;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Container;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JMenu;
+import javax.swing.JMenuBar;
+import javax.swing.JMenuItem;
+import javax.swing.KeyStroke;
+import javax.swing.MenuElement;
+import javax.swing.MenuSelectionManager;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.WorkspaceTestSupport;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.settings.StudioPreferences;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.QuickPicker;
+import org.assemblyengine.studio.workspace.RunLog.Run;
+import org.assemblyengine.studio.workspace.WorkspaceView;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class RunCancelTargetsTest {
+  private static final String STOP = "run.cancel";
+
+  @TempDir Path temporary;
+  private WorkspaceView view;
+  private Run first;
+  private Run second;
+
+  @BeforeEach
+  void openWorkspace() throws Exception {
+    var root = Files.createDirectory(temporary.resolve("site"));
+    Files.writeString(root.resolve("site.ae"), "site station {\n  language = 1\n}\n");
+    var site = DemoSite.openLocal(root);
+    var preferences = new StudioPreferences(temporary.resolve("state/preferences.properties"));
+    preferences.setSiteTrust(site.root(), false);
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      view = new WorkspaceView(site, path -> {}, StudioTheme::switchTo, null, preferences);
+    });
+    WorkspaceTestSupport.awaitLoaded(view);
+    SwingUtilities.invokeAndWait(() -> {
+      first = view.runLog().start("Check platform", "Check", () -> {});
+      second = view.runLog().start("Check approach", "Check", () -> {});
+      view.runLog().select(first);
+    });
+  }
+
+  @Test
+  void theViewMenuCannotStopTheRunSelectedAfterItOpened() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var menu = stopMenu(false);
+      menu.open();
+      view.runLog().select(second);
+      menu.click(Actions.get(STOP).keyStroke().getModifiers());
+
+      assertNeitherStopped();
+      assertEquals("The selected run changed. Reopen the View menu.", status());
+
+      menu.open();
+      menu.click(0);
+      assertTrue(second.cancelRequested());
+      assertFalse(first.cancelRequested());
+    });
+  }
+
+  @Test
+  void findActionCannotStopTheRunSelectedAfterItOpened() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var picker = stopPicker();
+      view.runLog().select(second);
+      choose(picker);
+
+      assertNeitherStopped();
+      assertEquals("The selected run changed. Reopen Find action.", status());
+
+      choose(stopPicker());
+      assertTrue(second.cancelRequested());
+      assertFalse(first.cancelRequested());
+    });
+  }
+
+  @Test
+  void aDismissedScreenMenuKeepsItsChoiceAndReleasesTheShortcut() throws Exception {
+    var displayed = new StopMenu[1];
+    SwingUtilities.invokeAndWait(() -> {
+      var menu = stopMenu(true);
+      displayed[0] = menu;
+      assertNull(menu.item().getAccelerator());
+      menu.open();
+      assertEquals(Actions.get(STOP).keyStroke(), menu.item().getAccelerator());
+      view.runLog().select(second);
+      MenuSelectionManager.defaultManager().clearSelectedPath();
+      assertNull(menu.item().getAccelerator());
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      // The native bridge can deliver the choice in an event after deselection.
+      displayed[0].item().doClick(0);
+      assertNeitherStopped();
+      assertEquals("The selected run changed. Reopen the View menu.", status());
+
+      var key = Actions.get(STOP).keyStroke();
+      var binding = view.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).get(key);
+      assertEquals(STOP, binding);
+      var press =
+          new KeyEvent(view, KeyEvent.KEY_PRESSED, 0, key.getModifiers(), key.getKeyCode(), '.');
+      assertTrue(
+          SwingUtilities.notifyAction(
+              view.getActionMap().get(binding), key, press, view, press.getModifiersEx()));
+      assertTrue(second.cancelRequested());
+      assertFalse(first.cancelRequested());
+    });
+  }
+
+  private void assertNeitherStopped() {
+    assertFalse(first.cancelRequested());
+    assertFalse(second.cancelRequested());
+  }
+
+  private StopMenu stopMenu(boolean screenMenu) {
+    var bar = MenuBars.build(view, () -> null, screenMenu);
+    var menu =
+        Arrays.stream(bar.getSubElements())
+            .map(JMenu.class::cast)
+            .filter(candidate -> candidate.getText().equals("View"))
+            .findFirst()
+            .orElseThrow();
+    var stop =
+        Arrays.stream(menu.getMenuComponents())
+            .filter(JMenuItem.class::isInstance)
+            .map(JMenuItem.class::cast)
+            .filter(item -> STOP.equals(item.getClientProperty("studio.actionId")))
+            .findFirst()
+            .orElseThrow();
+    return new StopMenu(bar, menu, stop);
+  }
+
+  private record StopMenu(JMenuBar bar, JMenu menu, JMenuItem item) {
+    void open() {
+      MenuSelectionManager.defaultManager().setSelectedPath(new MenuElement[] {bar, menu});
+      assertTrue(item.isEnabled());
+    }
+
+    void click(int modifiers) {
+      item.setSize(item.getPreferredSize());
+      item.dispatchEvent(
+          new MouseEvent(
+              item,
+              MouseEvent.MOUSE_RELEASED,
+              0,
+              modifiers,
+              1,
+              1,
+              1,
+              1,
+              1,
+              false,
+              MouseEvent.BUTTON1));
+      assertEquals(0, MenuSelectionManager.defaultManager().getSelectedPath().length);
+    }
+  }
+
+  private QuickPicker<StudioAction> stopPicker() {
+    var picker = CommandPalette.createPicker(view, new QuickPicker.Recents(5));
+    picker.search().setText(Actions.get(STOP).name());
+    assertEquals(STOP, picker.results().getSelectedValue().id());
+    return picker;
+  }
+
+  private static void choose(QuickPicker<StudioAction> picker) {
+    var search = picker.search();
+    var enter = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0);
+    var binding = search.getInputMap().get(enter);
+    assertNotNull(binding);
+    var press = new KeyEvent(search, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_ENTER, '\n');
+    assertTrue(
+        SwingUtilities.notifyAction(search.getActionMap().get(binding), enter, press, search, 0));
+  }
+
+  private String status() {
+    var status = statusLabel(view);
+    assertNotNull(status);
+    return status.getText();
+  }
+
+  private static JLabel statusLabel(Container container) {
+    for (var component : container.getComponents()) {
+      if (component instanceof JLabel label && "statusMessage".equals(label.getName()))
+        return label;
+      if (component instanceof Container child) {
+        var label = statusLabel(child);
+        if (label != null) return label;
+      }
+    }
+    return null;
+  }
+
+  @AfterEach
+  void closeWorkspace() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      MenuSelectionManager.defaultManager().clearSelectedPath();
+      if (view != null) view.dispose();
+    });
+  }
+}

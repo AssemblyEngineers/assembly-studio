@@ -22,7 +22,8 @@ import java.util.function.IntSupplier;
 import java.util.regex.Pattern;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
-import org.assemblyengine.studio.actions.ActionContext.PaletteTargets;
+import org.assemblyengine.studio.actions.ActionContext.CommandTargets;
+import org.assemblyengine.studio.actions.ActionContext.DisplayedTarget;
 import org.assemblyengine.studio.actions.CommandPalette;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
@@ -828,25 +829,36 @@ final class ProposalController implements AutoCloseable {
     return name + " for " + pane.proposalFiles.selectedPath();
   }
 
-  PaletteTargets captureReviewFileTarget() {
+  CommandTargets captureReviewFileTarget() {
     var owner = proposal;
     var generation = agentReviewGeneration;
-    var shown = owner == null ? null : owner.view();
-    var file = pane.showingAgent() ? pane.proposalFiles.selectedRow() : null;
-    var redo = redoKeep;
+    // A native menu choice can arrive after dismissal. Keep its identity without holding old
+    // file contents or checkpoint state alive in the menu.
+    var savedOwner = new WeakReference<>(owner);
+    var shown = new WeakReference<>(owner == null ? null : owner.view());
+    var file = new WeakReference<>(pane.showingAgent() ? pane.proposalFiles.selectedRow() : null);
+    var redo = new WeakReference<>(redoKeep);
     boolean visible = reviewSelected();
-    return id -> {
-      if (!targetsReviewFile(id)) return null;
-      boolean current =
-          pane.showingAgent()
-              && visible == reviewSelected()
-              && owner == proposal
-              && generation == agentReviewGeneration
-              && (owner == null || owner.view() == shown)
-              && Objects.equals(file, pane.proposalFiles.selectedRow())
-              && (!id.equals(REDO_KEEP) || redo == redoKeep);
-      return current ? null : "The selected review changed. Reopen Find action.";
-    };
+    var reason = "The selected review changed.";
+    var displayed =
+        new DisplayedTarget(
+            () -> {
+              var row = file.get();
+              return row != null
+                  && pane.showingAgent()
+                  && visible == reviewSelected()
+                  && proposal != null
+                  && savedOwner.get() == proposal
+                  && proposal.view() == shown.get()
+                  && generation == agentReviewGeneration
+                  && row.equals(pane.proposalFiles.selectedRow());
+            },
+            reason);
+    var displayedRedo =
+        new DisplayedTarget(
+            () -> displayed.current().getAsBoolean() && redoKeep != null && redo.get() == redoKeep,
+            reason);
+    return id -> !targetsReviewFile(id) ? null : id.equals(REDO_KEEP) ? displayedRedo : displayed;
   }
 
   private void retireReviewFileChoices() {

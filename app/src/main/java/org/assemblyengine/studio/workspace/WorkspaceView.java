@@ -3980,8 +3980,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   @Override
-  public PaletteTargets capturePaletteTargets() {
-    return proposals == null ? PaletteTargets.LIVE : proposals.captureReviewFileTarget();
+  public CommandTargets captureCommandTargets() {
+    var review = proposals == null ? CommandTargets.LIVE : proposals.captureReviewFileTarget();
+    var selected = runLog.selected();
+    Integer runId = selected == null ? null : selected.id();
+    var selectedRun =
+        new DisplayedTarget(
+            () -> {
+              var run = runLog.selected();
+              return Objects.equals(runId, run == null ? null : run.id());
+            },
+            "The selected run changed.");
+    return id -> id.equals("run.cancel") ? selectedRun : review.target(id);
   }
 
   @Override
