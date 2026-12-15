@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ae serve column probe",
-  "description": "The params and result of ae/scene/probeColumns. The request reads an exact saved snapshot or tiled manifest and registry from the session site. It needs no compile. Invalid parameters give JSON-RPC -32602. An unusable stored file gives the same error with a stored-file finding in data.finding, checking the snapshot before the registry.",
+  "description": "The params and result of ae/scene/probeColumns. The request reads an exact saved snapshot or tiled manifest and registry from the session site. It needs no compile and can run while open buffers await resynchronization. The shared JSON decoder requires numbers to be written as signed 64-bit integers. An out-of-range coordinate fails before dispatch with JSON-RPC -32700 (Parse error) and a null id, followed by an ae/resync notification. Each compile child admits at most one active and one queued probe. When both slots are occupied, the child refuses a new probe with -32803 (Column probe queue is full) before parameter validation. Invalid parameters of an admitted probe give -32602 (Invalid params). A stored-file refusal uses the same error and includes a finding in data.finding. The snapshot is checked before the registry. An I/O failure reading saved inputs gives -32803 (Could not read saved probe inputs). A successful cancellation gives -32800 (Request cancelled).",
   "oneOf": [
     { "$ref": "#/$defs/params" },
     { "$ref": "#/$defs/result" }

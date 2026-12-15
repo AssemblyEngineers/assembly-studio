@@ -1,5 +1,5 @@
 {
-  "source_revision": "2b6460dabbe1ecb27886079ddcffacba053c535b",
+  "source_revision": "c491acce3d2c16556bc09d9ab0a58911a43bc999",
   "launcher_sha256": "b9e46e1b2aed754a2ece126a0913b681cddddd9ac22ba0c08f5e8b5134e23a38",
   "jdk_files_sha256": {
     "bin/javac": "03fd68d028ed83887d734e85e337c5d3e1c8165aa8e80c0a97fd5feca0b2c7bb",
@@ -10,13 +10,13 @@
     "authoring.jar": "19dce343a583e650315bf487b5a711abd8c365cde6084255397380a89721ab77",
     "canonical-json.jar": "6bfcd24e26d8d9b60099c888dbfadd9d2949795d4435b1fb7389138e1b23b3ed",
     "cli.jar": "f66f078c5ba13e9577b84d1166925e93ab88977620f4f0af71fe5b3a95971525",
-    "engine.jar": "43a855988e6be3ff7bf1e10bf12c612ca3461932e79da2baac74b09c7843f7f6",
+    "engine.jar": "51baadc3a7bf7491b4acfbb63cfe2e285f97f72b293c2b6650e8dc527b71f546",
     "extension-api.jar": "ec2269e3a829e645fa02eef8950f28890e46f9d5a2df85b2474c8c6f23ae5991",
-    "lsp.jar": "b56df40520af2616ead637090ddea9817ddc86416771c5af875be6219d1cb243",
+    "lsp.jar": "9ea432f06209d4d1697c40aa00699362204bfbbc0bf0c53fe2dc5676fa94471e",
     "picocli-4.7.7.jar": "f86e30fffd10d2b13b8caa8d4b237a7ee61f2ffccf5b1941de718b765d235bf8",
     "serve.jar": "7fa30f9548be800c8180d9da0e1ec051b338b0dc4d9c779e19e0c051446681a1",
-    "sync-protocol.jar": "4d1ae868c31da8bf74abb55983af7ca655f4fe4b2e61a9a656b1a1b73c4e9db4",
+    "sync-protocol.jar": "057611612a395c1ca679e11b8152137252f745e1a79ce723aca9635273a7dfa4",
     "workspace.jar": "8917bb8a016fb3745b8adb56262524f87d668b5c0308c16728373339d7a83147",
-    "world.jar": "210e6e6dcc1060fa27a48360427d0bb9248718680c7e3f394992265a4e075067"
+    "world.jar": "81a3f11ddb068a9d01e154f98115336a87f200f2cbe6df9266806561747a8d7e"
   }
 }
