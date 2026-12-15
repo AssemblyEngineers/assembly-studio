@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.InvocationTargetException;
+import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalLong;
+import java.util.Set;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -33,6 +35,7 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.SliceSource.Extent;
 import org.junit.jupiter.api.Test;
 
 class GroundPathsTest {
@@ -119,6 +122,116 @@ class GroundPathsTest {
       sampler.show(exact, floor, far, simplified);
       sampler.finishSample();
       assertEquals(OptionalLong.of(-60), sampler.height(path));
+    }
+  }
+
+  @Test
+  void requiresHigherTerrainInEveryColumnAndWithinTheCut() throws Exception {
+    try (var sampler = new Sampler()) {
+      sampler.select(new Extent(-2, -63, -2, -1, -63, -2));
+      sampler.show(groundTile(-61));
+      sampler.finishSample();
+      assertFalse(sampler.buried(null), "one column is still unknown");
+
+      var levelWithSelection = adjacentGround(-63);
+      sampler.show(groundTile(-61), levelWithSelection);
+      sampler.finishSample();
+      assertFalse(sampler.buried(null), "the selected block's own top is not cover");
+
+      sampler.show(groundTile(-61), adjacentGround(-62));
+      sampler.finishSample();
+      assertTrue(sampler.buried(null));
+      assertFalse(sampler.buried(-62), "the cut removes the highest sampled top");
+      assertTrue(sampler.buried(-61));
+
+      sampler.select(new Extent(Integer.MIN_VALUE, -63, -2, Integer.MAX_VALUE, -63, -2));
+      assertFalse(sampler.buried(null));
+      assertTrue(sampler.worker.jobs.isEmpty(), "an oversized footprint makes no sample demand");
+    }
+  }
+
+  @Test
+  void simplifiedBlendedSyntheticAndPartialFacesDoNotSupplyTerrainEvidence() throws Exception {
+    try (var sampler = new Sampler()) {
+      sampler.select(new Extent(-2, -63, -2, -2, -63, -2));
+      var floor = groundTile(-60);
+      flagAsBackstop(floor);
+      var skin = withDetail(groundTile(-61), TilePlan.SKIN);
+      var block = groundTile(-59);
+      var blended =
+          new TileMesh(
+              block.key(),
+              block.detail(),
+              block.vertices(),
+              block.quadCount(),
+              block.quadCount(),
+              block.bounds());
+      var partial =
+          PickMeshes.tile(
+              "partial",
+              -64,
+              -64,
+              List.of(
+                  new PickMeshes.Box(
+                      62 * 64 + 16, -61 * 64, 62 * 64, 63 * 64 - 16, -60 * 64, 63 * 64, 0)));
+      sampler.show(floor, skin, blended, partial);
+      sampler.finishSample();
+      assertFalse(sampler.buried(null));
+    }
+  }
+
+  @Test
+  void aCutoutInTheTextureCannotProveSolidTerrain() {
+    var mesh = groundTile(-61);
+    var vertices = mesh.vertices();
+    for (int at = vertices.position(); at < vertices.limit(); at += TileMesh.VERTEX_BYTES) {
+      vertices.putShort(at + VertexLayout.OFFSET_FLAGS, (short) 0);
+      short u = vertices.getShort(at) == 62 * VertexLayout.UNITS ? 0 : (short) 0xffff;
+      vertices.putShort(at + VertexLayout.OFFSET_UV, u);
+    }
+    var column = new GroundPaths.Column(-2, -2);
+    var demand = Map.of(column, Set.of(mesh));
+    var pixels = ByteBuffer.allocateDirect(8);
+    pixels.put(3, (byte) 255);
+    var cutout = new TextureAtlas("cutout", 2, 1, pixels, "cutout", 1, 1);
+    var result = GroundColumns.sample(demand, cutout, () -> false).get(column);
+    assertEquals(OptionalLong.of(-60), result.path());
+    assertTrue(result.terrain().isEmpty());
+
+    var opaquePixels = ByteBuffer.allocateDirect(8);
+    opaquePixels.put(3, (byte) 255).put(7, (byte) 255);
+    var opaque = new TextureAtlas("opaque", 2, 1, opaquePixels);
+    assertEquals(
+        OptionalLong.of(-60),
+        GroundColumns.sample(demand, opaque, () -> false).get(column).terrain());
+  }
+
+  @Test
+  void aLateSampleCannotDescribeAReplacementTerrainOrSelection() throws Exception {
+    try (var sampler = new Sampler()) {
+      var first = new Extent(-2, -63, -2, -2, -63, -2);
+      sampler.select(first);
+      var higher = groundTile(-61);
+      sampler.show(higher);
+      var oldTerrain = sampler.takeWork();
+      sampler.show(groundTile(-63));
+      sampler.finishSample(oldTerrain);
+      sampler.finishSample();
+      assertFalse(sampler.buried(null));
+
+      sampler.show(higher);
+      var oldSelection = sampler.takeWork();
+      sampler.select(new Extent(-1, -63, -2, -1, -63, -2));
+      sampler.finishSample(oldSelection);
+      sampler.finishSample();
+      assertFalse(sampler.buried(null));
+      sampler.select(first);
+      sampler.finishSample();
+      assertTrue(sampler.buried(null));
+      SwingUtilities.invokeAndWait(() -> sampler.world.show(List.of(higher)));
+      assertTrue(sampler.buried(null), "republishing the same mesh keeps current evidence");
+      SwingUtilities.invokeAndWait(() -> sampler.world.show(List.of(groundTile(-63))));
+      assertFalse(sampler.buried(null), "replacement retires evidence before notification");
     }
   }
 
@@ -399,6 +512,11 @@ class GroundPathsTest {
     return PickMeshes.tile("ground", -64, -64, List.of(PickMeshes.Box.block(62, topBlock, 62, 0)));
   }
 
+  private static TileMesh adjacentGround(int topBlock) {
+    return PickMeshes.tile(
+        "adjacent", -64, -64, List.of(PickMeshes.Box.block(63, topBlock, 62, 0)));
+  }
+
   private static void flagAsBackstop(TileMesh mesh) {
     var vertices = mesh.vertices();
     for (int at = vertices.position(); at < vertices.limit(); at += TileMesh.VERTEX_BYTES) {
@@ -476,7 +594,7 @@ class GroundPathsTest {
     int changes;
 
     Sampler() throws Exception {
-      SwingUtilities.invokeAndWait(() -> ground.connect(world, () -> changes++));
+      SwingUtilities.invokeAndWait(() -> ground.connect(world, () -> changes++, () -> {}));
     }
 
     void track(Shape... shapes) throws Exception {
@@ -485,6 +603,14 @@ class GroundPathsTest {
 
     void draft(GroundPaths.Column column) throws Exception {
       SwingUtilities.invokeAndWait(() -> ground.trackDraft(column));
+    }
+
+    void select(Extent footprint) throws Exception {
+      SwingUtilities.invokeAndWait(() -> ground.trackSelection(footprint));
+    }
+
+    boolean buried(Integer cut) throws Exception {
+      return onEdt(() -> ground.selectionBelowTerrain(cut));
     }
 
     void show(TileMesh... meshes) throws Exception {
@@ -507,7 +633,11 @@ class GroundPathsTest {
     }
 
     void finishSample() throws Exception {
-      takeWork().run();
+      finishSample(takeWork());
+    }
+
+    void finishSample(Runnable work) throws Exception {
+      work.run();
       SwingUtilities.invokeAndWait(() -> {});
     }
 

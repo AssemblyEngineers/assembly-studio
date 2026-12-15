@@ -31,7 +31,7 @@ class ViewSelectionTest {
   @Test
   void aHiddenSelectionKeepsItsRecoveryMessageWhenAlsoOutOfView() {
     var selection = new ViewSelection(new OutlineLayer());
-    selection.select("post", new LanguageServer.Box(2, 80, 3, 2, 89, 3));
+    selection.select("post", null, new LanguageServer.Box(2, 80, 3, 2, 89, 3));
     var cutBelowPost = situation(ViewMode.SCENE, false, false, 70);
     var outside = selection.visibility(cutBelowPost, box -> Sight.OUT, () -> false);
     assertEquals(Sight.OUT, outside.sight());
@@ -56,13 +56,13 @@ class ViewSelectionTest {
   @Test
   void scaleMattersOnlyUntilAnElementHasBeenSeenAndPlansSuppressSelectionNotices() {
     var selection = new ViewSelection(new OutlineLayer());
-    selection.select("post", null);
+    selection.select("post", null, null);
     selection.unseen().add("post", POST);
     var scene = situation(ViewMode.SCENE, false, false, 500);
     assertEquals(Sight.TOO_SMALL, selection.sight(scene, box -> Sight.TOO_SMALL, () -> false));
     assertEquals(Sight.UNKNOWN, selection.sight(scene, box -> Sight.UNKNOWN, () -> false));
 
-    selection.select("post", new LanguageServer.Box(2, 80, 3, 2, 89, 3));
+    selection.select("post", null, new LanguageServer.Box(2, 80, 3, 2, 89, 3));
     selection.unseen().forget("post");
     assertEquals(Sight.IN, selection.sight(scene, box -> Sight.TOO_SMALL, () -> false));
     var slice = situation(ViewMode.PLAN, false, false, 500);
@@ -85,7 +85,7 @@ class ViewSelectionTest {
     outlines.use(List.of(new OutlineLayer.Declaration(file, "post", List.of(shape))));
     outlines.select("post", file);
     var selection = new ViewSelection(outlines);
-    selection.select("post", null);
+    selection.select("post", null, null);
     selection.designLayerShown(false);
     var scene = situation(ViewMode.SCENE, false, false, 70);
     assertNull(selection.obstruction(scene));

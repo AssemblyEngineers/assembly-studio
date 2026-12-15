@@ -66,12 +66,15 @@ class SelectionRevealTest {
   private static final String SNAPSHOT = "c".repeat(64);
   private static final String PATH = "bend";
   private static final String BOX = "platform";
+  private static final String FOUNDATION = "foundation";
+  private static final String BURIED = "scene.toggle-see-through";
   private static final Dimension NARROW = new Dimension(250, 520);
   private static final String COMBINED = "Show design and raise cutaway";
   private static final ShapeId VERTICES = new ShapeId("vertices", -1, null);
   // The outline is off screen, but the origin tile is still within streaming range.
   private static final Camera AWAY = new Camera(70, 25, 70, 2 + Math.PI, 0.5, 20);
   private static final Span SPAN = new Span(new Point(4, -61, 4), new Point(10, -58, 10));
+  private static final Span FOUNDATION_SPAN = new Span(new Point(7, -62, 7), new Point(7, -62, 7));
   private static final MemberValue.PositionsValue POINTS =
       new MemberValue.PositionsValue(List.of(new Point(4, 23, 4), new Point(10, -35, 10)));
 
@@ -247,6 +250,123 @@ class SelectionRevealTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void buriedCellsOfferTheExistingToggleAtBothWindowWidths(Theme theme) throws Exception {
+    try (var fixture = open(FOUNDATION, theme)) {
+      var view = fixture.view();
+      var pane = fixture.pane();
+      var camera = new Camera(7.5, -61.5, 7.5, 2, 0.5, 9);
+      SwingUtilities.invokeAndWait(() -> pane.moveTo(camera));
+      assertNull(onEdt(() -> named(pane, "previewTerrainNotice")));
+      fixture.showGround();
+      awaitBuried(pane);
+      for (int width : List.of(960, 1440))
+        ReviewScreenshotTest.shoot(
+            "buried-selection-" + width,
+            theme,
+            view,
+            new Dimension(width, 900),
+            () -> assertBuriedNoticeFits(pane));
+      verifyTerrainNoticeAfterThemeSwitch(fixture, theme);
+      verifyBuriedToggle(fixture, camera);
+    }
+  }
+
+  private static void awaitBuried(View3dPane pane) throws Exception {
+    awaitState(() -> named(pane, "previewToggleBuriedCells") != null, "the buried cells toggle");
+  }
+
+  private static JButton buriedToggle(View3dPane pane, String label) {
+    var button = (JButton) named(pane, "previewToggleBuriedCells");
+    assertNotNull(button);
+    assertEquals(label, button.getText());
+    assertEquals(BURIED, button.getClientProperty("studio.actionId"));
+    assertTrue(button.isFocusable());
+    return button;
+  }
+
+  private static void assertBuriedNoticeFits(View3dPane pane) {
+    var text = (JTextArea) named(pane, "previewTerrainNotice");
+    assertEquals("Selected cells are below terrain.", text.getText());
+    assertEquals(text.getText(), text.getAccessibleContext().getAccessibleName());
+    assertEquals(StudioTheme.color("text-secondary"), text.getForeground());
+    assertEquals(text.getSize(), text.getVisibleRect().getSize());
+    assertTrue(text.getHeight() >= text.getPreferredSize().height);
+    var button = buriedToggle(pane, "Show buried cells");
+    assertEquals(StudioTheme.color("accent-text"), button.getForeground());
+    assertTrue(button.getWidth() >= button.getPreferredSize().width);
+    assertEquals(button.getSize(), button.getVisibleRect().getSize());
+  }
+
+  private static void verifyTerrainNoticeAfterThemeSwitch(Fixture fixture, Theme initial)
+      throws Exception {
+    var pane = fixture.pane();
+    SwingUtilities.invokeAndWait(() -> {
+      fixture.view().run("scene.mode-plan");
+      assertNull(named(pane, "previewTerrainNotice"));
+      StudioTheme.switchTo(initial == Theme.LIGHT ? Theme.DARK : Theme.LIGHT);
+      fixture.view().run("scene.mode-3d");
+    });
+    try {
+      awaitBuried(pane);
+      SwingUtilities.invokeAndWait(() -> {
+        var text = (JTextArea) named(pane, "previewTerrainNotice");
+        assertEquals(StudioTheme.color("text-secondary"), text.getForeground());
+        var action = buriedToggle(pane, "Show buried cells");
+        assertEquals(StudioTheme.color("accent-text"), action.getForeground());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(() -> {
+        StudioTheme.switchTo(initial);
+        StudioTheme.refreshTree(fixture.view());
+      });
+    }
+  }
+
+  private static void verifyBuriedToggle(Fixture fixture, Camera camera) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = fixture.view();
+      var pane = fixture.pane();
+      pressSpace(buriedToggle(pane, "Show buried cells"));
+      assertTrue(pane.isSeeThrough());
+      assertEquals(camera, pane.camera());
+      view.reveal(BOX);
+      pressSpace(buriedToggle(pane, "Hide buried cells"));
+      assertFalse(pane.isSeeThrough());
+      assertNull(named(pane, "previewToggleBuriedCells"));
+      view.reveal(FOUNDATION);
+    });
+    awaitBuried(fixture.pane());
+    verifySelectionPriority(fixture);
+  }
+
+  private static void verifySelectionPriority(Fixture fixture) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      var view = fixture.view();
+      var pane = fixture.pane();
+      pane.showPlanCells(List.of());
+      assertNull(named(pane, "previewToggleBuriedCells"));
+      pane.clearPlanCells();
+      view.run("scene.mode-plan");
+      assertNull(named(pane, "previewToggleBuriedCells"));
+      view.run("scene.mode-3d");
+      pane.cutAbove(-63);
+      view.localScene().showLayers(true, false);
+      assertInlineAction(pane, REVEAL, COMBINED).doClick(0);
+      var restore = assertInlineAction(pane, RESTORE, "Restore view");
+      assertNull(named(pane, "previewToggleBuriedCells"));
+      restore.doClick(0);
+      view.localScene().showLayers(true, true);
+      pane.cutAbove(null);
+    });
+    awaitBuried(fixture.pane());
+    SwingUtilities.invokeAndWait(() -> {
+      fixture.view().localScene().showLayers(false, true);
+      assertNull(named(fixture.pane(), "previewToggleBuriedCells"));
+    });
+  }
+
   @Test
   void aBoxKeepsAnAlreadyVisibleCutAndALaterCameraMove() throws Exception {
     try (var fixture = open(BOX)) {
@@ -405,6 +525,9 @@ class SelectionRevealTest {
         volume platform {
           region = { min = [4, -61, 4] max = [10, -58, 10] }
         }
+        volume foundation {
+          region = { min = [7, -62, 7] max = [7, -62, 7] }
+        }
         """);
     var terrain = new Terrain(site);
     terrain.writeFiles();
@@ -456,7 +579,15 @@ class SelectionRevealTest {
                 FILE,
                 3,
                 5,
-                new LanguageServer.Box(4, -61, 4, 10, -58, 10)));
+                new LanguageServer.Box(4, -61, 4, 10, -58, 10)),
+            new LanguageServer.Element(
+                FOUNDATION,
+                "volume",
+                "example",
+                FILE,
+                6,
+                8,
+                new LanguageServer.Box(7, -62, 7, 7, -62, 7)));
     var versions = Map.of(FILE, 1, "site.ae", 1);
     var unavailable = new UnavailableLanguageServer();
     return (LanguageServer)
@@ -488,7 +619,9 @@ class SelectionRevealTest {
 
   private static Map<String, Object> members(Map<?, ?> params) {
     var start = (Map<?, ?>) params.get("start");
-    boolean path = ((Number) start.get("line")).intValue() == 0;
+    int line = ((Number) start.get("line")).intValue();
+    boolean path = line == 0;
+    var name = path ? PATH : line == 6 ? FOUNDATION : BOX;
     return Map.of(
         "compile",
         1L,
@@ -499,21 +632,21 @@ class SelectionRevealTest {
         "versions",
         Map.of(FILE, 1L, "site.ae", 1L),
         "element",
-        Map.of(
-            "name", path ? PATH : BOX, "kind", path ? "trail" : "volume", "component", "example"),
+        Map.of("name", name, "kind", path ? "trail" : "volume", "component", "example"),
         "members",
-        List.of(member(path)));
+        List.of(member(name, line + 1L)));
   }
 
-  private static Map<String, Object> member(boolean path) {
-    MemberValue value = path ? POINTS : new MemberValue.BoxValue(SPAN);
+  private static Map<String, Object> member(String name, long line) {
+    boolean path = name.equals(PATH);
+    MemberValue value =
+        path ? POINTS : new MemberValue.BoxValue(name.equals(FOUNDATION) ? FOUNDATION_SPAN : SPAN);
     var member = new HashMap<String, Object>();
     member.put("name", path ? "vertices" : "region");
     member.put("type", path ? "POSITIONS" : "BOX");
     member.put("presence", "required");
     member.put("words", null);
     member.put("fields", null);
-    long line = path ? 1L : 4L;
     member.put(
         "range",
         Map.of(
@@ -649,13 +782,17 @@ class SelectionRevealTest {
     }
 
     void loadGround() throws Exception {
+      showGround();
+      awaitGround();
+    }
+
+    void showGround() throws Exception {
       SwingUtilities.invokeAndWait(() -> {
         terrain.context =
             new LanguageContext(
                 1, new LanguageContext.Input(Terrain.WORLD_SNAPSHOT, "client"), null);
         view.localScene().reconcile();
       });
-      awaitGround();
     }
 
     void reloadGround() throws Exception {

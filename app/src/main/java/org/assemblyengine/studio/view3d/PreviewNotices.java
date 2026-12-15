@@ -8,6 +8,7 @@ import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import javax.swing.Box;
@@ -38,6 +39,18 @@ import org.assemblyengine.studio.view3d.View3dPane.SelectionNotice;
 final class PreviewNotices {
   private static final String CHOOSE_ASSETS = "scene.choose-assets";
   private static final String SHOW_SELECTION = "view.show-selection";
+  static final String TOGGLE_BURIED = "scene.toggle-see-through";
+
+  enum TerrainNotice {
+    BELOW_TERRAIN("Selected cells are below terrain.", Actions.get(TOGGLE_BURIED).name()),
+    SEE_THROUGH("Nearby terrain is partly transparent.", "Hide buried cells");
+    private final String message, label;
+
+    TerrainNotice(String message, String label) {
+      this.message = message;
+      this.label = label;
+    }
+  }
 
   private record AssetCopy(String status, String action) {}
 
@@ -109,6 +122,12 @@ final class PreviewNotices {
   private String selectionName;
   private String selectionMessage = "";
   private SelectionNotice selectionOverride;
+
+  private final Prose terrainText = Prose.small("", "text-secondary");
+  private final JButton terrainAction = Buttons.link("", Buttons.Height.COMPACT);
+  private final PaneContent terrainBar =
+      PaneContent.bar(new WrappingNoticeRow(terrainText, terrainAction, true));
+  private TerrainNotice terrainNotice;
 
   private final Prose solveText = Prose.small("", "text-secondary");
   private final JButton solveAction = Buttons.link("Go to element", Buttons.Height.COMPACT);
@@ -182,11 +201,22 @@ final class PreviewNotices {
     bind(saveCancel, "design.cancel-save", () -> {});
   }
 
-  void bindActions(Runnable showSelection, Runnable retryEdit, Supplier<ViewMode> mode) {
+  void bindActions(
+      Runnable showSelection,
+      Runnable retryEdit,
+      Supplier<ViewMode> mode,
+      Consumer<TerrainNotice> toggleBuried) {
     selectionAction.addActionListener(event -> {
       if (selectionBar.getParent() != slot) return;
       if (selectionOverride == null) dispatch.accept(SHOW_SELECTION, showSelection);
       else selectionOverride.invoke().run();
+    });
+    terrainText.setName("previewTerrainNotice");
+    terrainAction.setName("previewToggleBuriedCells");
+    terrainAction.putClientProperty("studio.actionId", TOGGLE_BURIED);
+    terrainAction.addActionListener(event -> {
+      if (terrainBar.getParent() == slot && terrainNotice != null)
+        toggleBuried.accept(terrainNotice);
     });
     bind(saveRetry, "scene.retry-edit", retryEdit);
     bind(
@@ -231,17 +261,28 @@ final class PreviewNotices {
     solveAction.setText(owners.size() > 1 ? "Go to element…" : "Go to element");
   }
 
-  boolean selection(String name, String message) {
-    if (Objects.equals(name, selectionName) && message.equals(selectionMessage)) return false;
+  void selection(String name, String message) {
+    if (Objects.equals(name, selectionName) && message.equals(selectionMessage)) return;
     selectionName = name;
     selectionMessage = message;
     if (selectionOverride == null) updateSelectionRow();
-    return true;
   }
 
   void selectionOverride(SelectionNotice notice) {
     selectionOverride = notice;
     updateSelectionRow();
+  }
+
+  void terrainNotice(TerrainNotice notice) {
+    if (terrainNotice == notice) return;
+    terrainNotice = notice;
+    cancelPress(terrainAction);
+    if (notice == null) return;
+    terrainText.setText(notice.message);
+    terrainText.getAccessibleContext().setAccessibleName(notice.message);
+    terrainAction.setText(notice.label);
+    terrainBar.revalidate();
+    terrainBar.repaint();
   }
 
   private void updateSelectionRow() {
@@ -251,9 +292,7 @@ final class PreviewNotices {
     var label = notice == null ? Actions.get(SHOW_SELECTION).name() : notice.label();
     // Keep focus on the button when its purpose changes. Cancel an in-progress press so its
     // release cannot activate a newly displayed action or a different selection.
-    var model = selectionAction.getModel();
-    model.setArmed(false);
-    model.setPressed(false);
+    cancelPress(selectionAction);
     selectionText.setText(message);
     selectionText.setToolTipText(message.isEmpty() ? null : message);
     selectionText.getAccessibleContext().setAccessibleName(message);
@@ -261,6 +300,12 @@ final class PreviewNotices {
     selectionAction.setText(label);
     selectionBar.revalidate();
     selectionBar.repaint();
+  }
+
+  private static void cancelPress(JButton action) {
+    var model = action.getModel();
+    model.setArmed(false);
+    model.setPressed(false);
   }
 
   void editSave(String message, BooleanSupplier stillCurrent, Runnable retry) {
@@ -386,6 +431,8 @@ final class PreviewNotices {
     var previous = hasNotice() ? slot.getComponent(0) : null;
     if (next != previous) {
       slot.removeAll();
+      // The terrain notice can be detached throughout a theme change.
+      if (next == terrainBar) StudioTheme.refreshTree(terrainBar);
       if (next != null) slot.add(next, BorderLayout.CENTER);
       slot.setVisible(next != null);
       slot.revalidate();
@@ -437,8 +484,14 @@ final class PreviewNotices {
     if (review != null) return review;
     var selection = selectionNotice(context);
     if (selection != null) return selection;
+    return secondaryNotice(context);
+  }
+
+  private Component secondaryNotice(Context context) {
     if (showSolveOwner(context)) return solveBar;
-    if (showBanner(context)) return bannerBar;
+    boolean bannerShown = showBanner(context);
+    if (terrainNotice != null && (!bannerShown || assetHint)) return terrainBar;
+    if (bannerShown) return bannerBar;
     return context.hasTools() && !context.gripReadout() && context.sliced()
         ? slices.sliceNotice()
         : null;

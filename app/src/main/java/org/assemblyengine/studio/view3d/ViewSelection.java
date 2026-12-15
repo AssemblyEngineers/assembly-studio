@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.view3d;
 
+import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
@@ -46,7 +48,9 @@ final class ViewSelection {
   private final OutlineLayer outlines;
   private final UnseenElements unseen = new UnseenElements();
   private String elementName;
+  private Path elementFile;
   private Extent elementBounds;
+  private Extent checkedCells;
   private ElementShapes shapes;
   private ElementShapes.Shape shape;
   private Extent site;
@@ -71,18 +75,39 @@ final class ViewSelection {
     return shape != null;
   }
 
-  void select(String element, LanguageServer.Box bounds) {
+  void select(String element, Path file, LanguageServer.Box bounds) {
     elementName = element;
-    elementBounds =
-        bounds == null
-            ? null
-            : new Extent(
-                bounds.minX(),
-                bounds.minY(),
-                bounds.minZ(),
-                bounds.maxX(),
-                bounds.maxY(),
-                bounds.maxZ());
+    elementFile = file;
+    elementBounds = extent(bounds);
+    checkedCells = element == null ? null : elementBounds;
+  }
+
+  // The framing bounds can outlive a check. Terrain evidence has to use the current binding.
+  void checkedCells(List<LanguageServer.Element> elements) {
+    checkedCells = null;
+    if (elementName == null) return;
+    var matching =
+        elements.stream()
+            .filter(e -> e.name().equals(elementName))
+            .filter(e -> elementFile == null || elementFile.equals(Path.of(e.path())))
+            .limit(2)
+            .toList();
+    if (matching.size() == 1) checkedCells = extent(matching.getFirst().box());
+  }
+
+  private static Extent extent(LanguageServer.Box box) {
+    return box == null
+        ? null
+        : new Extent(box.minX(), box.minY(), box.minZ(), box.maxX(), box.maxY(), box.maxZ());
+  }
+
+  Extent terrainFootprint(Situation situation) {
+    if (!situation.showsScene()
+        || situation.selectionSuppressed()
+        || !designLayerShown
+        || checkedCells == null
+        || outlines.selection().horizontal()) return null;
+    return SlicePane.union(checkedCells, outlines.selection().bounds());
   }
 
   String elementName() {

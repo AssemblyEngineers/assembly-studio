@@ -82,6 +82,7 @@ import org.assemblyengine.studio.ui.StudioLayers;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.view3d.PreviewNotices.TerrainNotice;
 import org.assemblyengine.studio.view3d.SceneProjection.Sight;
 
 /// The 3D view: scene geometry drawn on the GPU, with a camera driven by the pointer and the
@@ -803,7 +804,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
             && selection.siteOutOfView(situation, this::sceneSight);
     boolean offSiteChanged = offSite != siteOutOfView;
     siteOutOfView = offSite;
-    if (previewNotices.selection(name, text) || offSiteChanged) refreshNoticeSlot();
+    previewNotices.selection(name, text);
+    refreshNoticeSlot();
     var blocked = visibility.canShow() ? null : visibility.footerText();
     if (!Objects.equals(footprintStatus, blocked)) {
       footprintStatus = blocked;
@@ -953,6 +955,22 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void refreshNoticeSlot() {
     mountPreviewNotice(noticeContext());
+  }
+
+  private TerrainNotice terrainNotice() {
+    var situation = selectionSituation();
+    groundPaths.trackSelection(
+        updating || olderBinding || failure != null ? null : selection.terrainFootprint(situation));
+    if (!situation.showsScene()) return null;
+    if (seeThrough) return TerrainNotice.SEE_THROUGH;
+    if (siteOutOfView || openingShown()) return null;
+    return groundPaths.selectionBelowTerrain(cutLevel()) ? TerrainNotice.BELOW_TERRAIN : null;
+  }
+
+  private void toggleBuriedCells(TerrainNotice expected) {
+    if (terrainNotice() == expected)
+      dispatchPreviewAction(PreviewNotices.TOGGLE_BURIED, () -> setSeeThrough(!seeThrough));
+    else refreshNoticeSlot();
   }
 
   public void previewTools(JComponent strip) {
@@ -1200,7 +1218,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
         });
     getAccessibleContext().setAccessibleName("3D view");
     outlines.groundPaths(groundPaths);
-    groundPaths.connect(source, this::groundPathsChanged);
+    groundPaths.connect(source, this::groundPathsChanged, this::refreshNoticeSlot);
     source.onChange(this::sceneSourceChanged);
   }
 
@@ -1405,7 +1423,8 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private void mountFooterNotices() {
-    previewNotices.bindActions(this::showSelectionInView, this::retryEdit, this::mode);
+    previewNotices.bindActions(
+        this::showSelectionInView, this::retryEdit, this::mode, this::toggleBuriedCells);
     offSiteState.setName("previewSiteOutOfView");
     offSiteAction.setName("previewFitToSite");
     offSiteAction.putClientProperty("studio.actionId", "view.zoom-reset");
@@ -1454,7 +1473,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     if (closed) return;
     retireSceneFrame();
     pointer.scenePublished();
-    if (SwingUtilities.isEventDispatchThread()) groundPaths.refresh();
+    if (SwingUtilities.isEventDispatchThread()) {
+      groundPaths.refresh();
+      refreshNoticeSlot();
+    }
     var pair = comparison;
     if (pair != null) pair.worldChanged();
     if (captionQueued.compareAndSet(false, true))
@@ -1465,6 +1487,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
           groundPaths.refresh();
           elementPicker.sceneCellsChanged();
           refreshSceneCaption();
+          refreshNoticeSlot();
           publishSelectionVisibility();
         }
       });
@@ -2728,7 +2751,11 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     }
     engineStartingSlowly = lsp.startingSlowly();
     slices.engineStartingSlowly(engineStartingSlowly);
-    designCheck(lsp.state(), hasFindings, !bound);
+    var state = lsp.state();
+    boolean current =
+        bound && (state == LanguageServer.State.READY || state == LanguageServer.State.PAUSED);
+    selection.checkedCells(current ? lsp.elements() : List.of());
+    designCheck(state, hasFindings, !bound);
   }
 
   void designCheck(LanguageServer.State state, boolean findings, boolean stale) {
@@ -2982,7 +3009,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   public void selectElement(String element, Path file, LanguageServer.Box bounds) {
     elementPicker.clearTarget();
-    selection.select(element, bounds);
+    selection.select(element, file, bounds);
     slices.select(element);
     outlines.select(element, file);
     refreshSelectionBounds();
@@ -4144,6 +4171,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   private void mountPreviewNotice(PreviewNotices.Context context) {
     var owner = KeyboardFocusManager.getCurrentKeyboardFocusManager().getFocusOwner();
+    previewNotices.terrainNotice(terrainNotice());
     previewNotices.refresh(context, statusRow.getParent());
     syncOpeningActions();
     keepLoadingFocus(owner, openingStop, previewNotices.cancelLoadingButton());

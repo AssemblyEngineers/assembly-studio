@@ -60,7 +60,7 @@ class HorizontalPathViewTest {
     try {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(Theme.DARK);
-        ground.connect(world, layer::groundChanged);
+        ground.connect(world, layer::groundChanged, () -> {});
         layer.groundPaths(ground);
         layer.use(List.of(open, closed));
         assertTopClosure(layer, closed);
@@ -143,7 +143,7 @@ class HorizontalPathViewTest {
         StudioTheme.install(theme);
         var shapes = new ElementShapes();
         shapes.rebuild(reply);
-        ground.connect(terrain(-61), layer::groundChanged);
+        ground.connect(terrain(-61), layer::groundChanged, () -> {});
         layer.groundPaths(ground);
         layer.bind(shapes);
         layer.use(List.of(declaration));
