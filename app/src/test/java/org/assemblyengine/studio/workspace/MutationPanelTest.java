@@ -1082,7 +1082,7 @@ class MutationPanelTest {
     // A refreshed list of choices must leave the reported result on screen.
     SwingUtilities.invokeAndWait(() -> {
       panel.refreshDefaults(rollBackChoices(site, config, List.of()));
-      panel.siteFileChanged();
+      panel.siteFilesWritten(List.of(site.resolve("site.ae")));
       panel.siteFilesMayHaveChanged(null);
       // A later Fetch world changes what the site offers once more.
       panel.refreshDefaults(rollBackChoices(site, config, List.of("r-000000000002")));
@@ -1179,7 +1179,7 @@ class MutationPanelTest {
         p.refreshDefaults(rollBackChoices(site, config, List.of("r-000000000002")));
         assertEquals("r-000000000001", field.getText());
         assertTrue(named(p, "mutationAcknowledgement").isEnabled());
-        p.siteFileChanged();
+        p.siteFilesWritten(List.of(site.resolve("site.ae")));
         assertFalse(named(p, "mutationAcknowledgement").isEnabled(), "the review ended");
         assertTrue(named(p, "mutationInputFields").isVisible());
         assertReplacementRequiresChoice(p);

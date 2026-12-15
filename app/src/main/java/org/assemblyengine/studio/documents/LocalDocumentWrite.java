@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import org.assemblyengine.studio.contracts.DesignFiles;
+import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
 
 /// One guarded local file change. A rollback checks the proposed bytes again and removes only empty
 /// directories made by this write. Another writer may have populated them in the meantime.
@@ -41,21 +42,24 @@ final class LocalDocumentWrite {
     }
   }
 
-  void write(String expected, String text) throws IOException {
+  void write(String expected, String text, DiskWrites diskWrites) throws IOException {
     confined(root, file);
     var target = root.resolve(file);
     if (!Objects.equals(diskText(target), expected))
       throw new IOException("the saved document changed");
     if (text == null) {
       Files.delete(target);
+      diskWrites.changed(file);
       return;
     }
     if (expected != null) {
+      if (expected.equals(text)) return;
       var document = StudioDocument.openInSite(root, file);
       if (!document.text().equals(expected)) throw new IOException("the saved document changed");
       document.setText(text);
       if (document.save() == StudioDocument.SaveResult.CONFLICT)
         throw new IOException("the saved document changed");
+      diskWrites.changed(root.relativize(document.path()));
       return;
     }
     var missing = new ArrayDeque<Path>();
@@ -64,25 +68,29 @@ final class LocalDocumentWrite {
       for (var dir : missing) {
         Files.createDirectory(dir);
         made.add(dir);
+        // A review may include the parent directory while excluding the new file.
+        diskWrites.changed(root.relativize(dir));
       }
       var temporary = DesignFiles.temporaryBeside(target, ".studio-edit-");
       try {
         Files.writeString(temporary, text, StandardCharsets.UTF_8);
         confined(root, file);
         Files.move(temporary, target);
+        diskWrites.changed(file);
       } finally {
         Files.deleteIfExists(temporary);
       }
     } catch (IOException failed) {
-      removeMade();
+      removeMade(diskWrites);
       throw failed;
     }
   }
 
-  void removeMade() {
+  void removeMade(DiskWrites diskWrites) {
     for (int i = made.size() - 1; i >= 0; i--) {
       try {
-        Files.deleteIfExists(made.get(i));
+        var dir = made.get(i);
+        if (Files.deleteIfExists(dir)) diskWrites.changed(root.relativize(dir));
       } catch (IOException ignored) {
         // A directory populated by another writer is not ours to remove.
       }

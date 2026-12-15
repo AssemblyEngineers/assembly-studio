@@ -580,14 +580,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private DocumentActions createDocumentActions() {
-    return new DocumentActions(
-        site.root(),
-        editor,
-        dialogs,
-        problems,
-        status,
-        this::run,
-        () -> reviewedSiteChanged(false));
+    return new DocumentActions(site.root(), editor, dialogs, problems, status, this::run);
   }
 
   private WorkspaceClosing createClosing() {
@@ -1055,9 +1048,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             () -> this.engines.current().map(engine -> engine.executable()),
             proposals);
     editor.diskOwnedElsewhere(this::agentWriting);
-    // What the editor writes for an accepted proposal, a restored checkpoint, an undo or a fix
-    // is said to an open Apply form by the editor, without waiting for the watcher.
-    editor.onSiteWritten(() -> reviewedSiteChanged(true));
+    editor.onSiteDiskChange(this::reviewedSiteChanged);
     editor.onSiteFilesChanged(this::refreshSiteFiles);
     panel.annotations(annotations);
     return panel;
@@ -3203,17 +3194,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     refreshArtifacts();
   }
 
-  /// Tells an open Apply or Roll back form that the site's files changed, so a review frozen before
-  /// the change ends now. Every change is announced through [#siteFilesChanged]. A file Studio has
-  /// just written is also said here by its writer, since the watcher can be seconds behind or not
-  /// running at all.
-  ///
-  /// @param known whether a file is known to have changed, or only may have
-  void reviewedSiteChanged(boolean known) {
+  /// Studio writers report directly because the site watcher can lag or be disabled.
+  void reviewedSiteChanged(SiteDiskChange change) {
     var form = commandForms.mutation();
     if (form == null) return;
-    if (known) form.siteFileChanged();
-    else form.siteFilesMayHaveChanged(null);
+    switch (change) {
+      case SiteDiskChange.Written(var paths) ->
+          form.siteFilesWritten(paths.stream().map(site.root()::resolve).toList());
+      case SiteDiskChange.Recheck ignored -> form.siteFilesMayHaveChanged(List.of());
+    }
   }
 
   /// Stands in for opening Apply, which needs a window.

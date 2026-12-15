@@ -2,17 +2,20 @@ package org.assemblyengine.studio.workspace;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.AppliedRestore;
 import org.assemblyengine.studio.documents.ReviewDraft;
 
 /// A restored file has two versions to consider. The approved source determines the editor's saved
 /// baseline. An independent read of the site can reveal another writer's later change. Only open
 /// files need their text, so large binary stores never pass through the editor.
-record RestoredFiles(Map<Path, Source> written, Set<Path> deleted) {
+record RestoredFiles(Map<Path, Source> written, Set<Path> deleted, List<Path> changedFolders) {
   @FunctionalInterface
   interface Source {
     String text() throws IOException;
@@ -21,6 +24,11 @@ record RestoredFiles(Map<Path, Source> written, Set<Path> deleted) {
   RestoredFiles {
     written = Map.copyOf(written);
     deleted = Set.copyOf(deleted);
+    changedFolders = List.copyOf(changedFolders);
+  }
+
+  RestoredFiles(Map<Path, Source> written, Set<Path> deleted) {
+    this(written, deleted, List.of());
   }
 
   static RestoredFiles from(AppliedRestore restore) {
@@ -28,7 +36,11 @@ record RestoredFiles(Map<Path, Source> written, Set<Path> deleted) {
     for (var path : restore.plan().written())
       written.put(Path.of(path), () -> restore.source().text(path));
     var deleted = restore.plan().deleted().stream().map(Path::of).collect(Collectors.toSet());
-    return new RestoredFiles(written, deleted);
+    var folders =
+        Stream.concat(
+                restore.plan().createFolders().stream(), restore.plan().removeFolders().stream())
+            .map(Path::of);
+    return new RestoredFiles(written, deleted, folders.toList());
   }
 
   static RestoredFiles from(ReviewDraft draft) {
@@ -37,7 +49,9 @@ record RestoredFiles(Map<Path, Source> written, Set<Path> deleted) {
     return new RestoredFiles(written, Set.copyOf(draft.deleted()));
   }
 
-  boolean changed() {
-    return !written.isEmpty() || !deleted.isEmpty();
+  List<Path> diskWrites() {
+    return Stream.<Collection<Path>>of(written.keySet(), deleted, changedFolders)
+        .flatMap(Collection::stream)
+        .toList();
   }
 }

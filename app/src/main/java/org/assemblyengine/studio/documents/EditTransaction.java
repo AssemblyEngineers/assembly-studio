@@ -1,7 +1,9 @@
 package org.assemblyengine.studio.documents;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
@@ -13,29 +15,46 @@ final class EditTransaction {
 
   /// One reversible change. Apply and revert leave nothing behind when they fail.
   interface Write {
-    void apply() throws IOException;
+    void apply(DiskWrites diskWrites) throws IOException;
 
-    void revert() throws IOException;
+    void revert(DiskWrites diskWrites) throws IOException;
 
     /// The path the step changes, for what is said of it.
     String name();
   }
 
+  /// Records site-relative file and directory changes at the point they reach disk.
+  static final class DiskWrites {
+    private final LinkedHashSet<Path> paths = new LinkedHashSet<>();
+
+    void changed(Path path) {
+      paths.add(path);
+    }
+
+    private List<Path> paths() {
+      return List.copyOf(paths);
+    }
+  }
+
+  /// Paths describe a completed transaction. A refusal can leave disk changes if rollback fails.
+  record Result(Optional<Refused> refusal, List<Path> diskWrites) {}
+
   /// Runs the steps in order, and if one fails puts back those already made in the opposite order.
   /// `forward` false runs [Write#revert] and puts back with [Write#apply].
-  static Optional<Refused> run(List<? extends Write> order, boolean forward) {
+  static Result run(List<? extends Write> order, boolean forward) {
     var done = new ArrayList<Write>();
+    var diskWrites = new DiskWrites();
     for (Write step : order) {
       try {
-        if (forward) step.apply();
-        else step.revert();
+        if (forward) step.apply(diskWrites);
+        else step.revert(diskWrites);
         done.add(step);
       } catch (IOException | RuntimeException e) {
         var stuck = new ArrayList<String>();
         for (int i = done.size() - 1; i >= 0; i--) {
           try {
-            if (forward) done.get(i).revert();
-            else done.get(i).apply();
+            if (forward) done.get(i).revert(diskWrites);
+            else done.get(i).apply(diskWrites);
           } catch (IOException | RuntimeException again) {
             stuck.add(done.get(i).name());
           }
@@ -54,9 +73,9 @@ final class EditTransaction {
               done.isEmpty()
                   ? " Nothing was changed."
                   : " Studio restored the files it had changed.";
-        return Optional.of(new Refused(message, e.toString()));
+        return new Result(Optional.of(new Refused(message, e.toString())), List.of());
       }
     }
-    return Optional.empty();
+    return new Result(Optional.empty(), diskWrites.paths());
   }
 }

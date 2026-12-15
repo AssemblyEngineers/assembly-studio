@@ -19,7 +19,6 @@ final class DocumentActions implements AutoCloseable {
   private final WorkspaceProblems problems;
   private final StatusBar status;
   private final Consumer<String> run;
-  private final Runnable savedFilesChanged;
   private boolean disposed;
   private ToIntFunction<Path> reloadDecision = this::askReloadDecision;
   private ToIntFunction<Path> conflictDecision;
@@ -33,15 +32,13 @@ final class DocumentActions implements AutoCloseable {
       DocumentDialogs dialogs,
       WorkspaceProblems problems,
       StatusBar status,
-      Consumer<String> run,
-      Runnable savedFilesChanged) {
+      Consumer<String> run) {
     this.root = root;
     this.editor = editor;
     this.dialogs = dialogs;
     this.problems = problems;
     this.status = status;
     this.run = run;
-    this.savedFilesChanged = savedFilesChanged;
     conflictDecision = dialogs::askConflictDecision;
   }
 
@@ -266,8 +263,6 @@ final class DocumentActions implements AutoCloseable {
       resolveConflict(outcome, request);
     } else {
       status.clearProblem("file.save");
-      // The save might have been a no-op. Ask an open review to compare the inputs it froze.
-      savedFilesChanged.run();
       resume(request);
     }
   }

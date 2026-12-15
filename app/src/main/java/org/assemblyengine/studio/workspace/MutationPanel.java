@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
@@ -790,13 +791,14 @@ final class MutationPanel extends DialogScaffold {
     inputCheck = check;
   }
 
-  /// A file of the site is known to have been made or written, so a frozen review no longer shows
-  /// what a run would use. It is ended now and not when Apply is pressed: the person would have
-  /// ticked the box and confirmed a review that could only be refused.
-  void siteFileChanged() {
-    if (closed) return;
+  /// A writer has changed these paths on disk. A new path can change the frozen inventory even when
+  /// the review had no file to read there before.
+  void siteFilesWritten(List<Path> paths) {
+    if (closed || paths.isEmpty()) return;
     if (worker != null) changedWhilePreparing = true;
-    if (prepared != null) endReview(SITE_CHANGED);
+    var frozen = prepared;
+    if (frozen != null && paths.stream().anyMatch(path -> !frozen.leavesOut(path)))
+      endReview(SITE_CHANGED);
   }
 
   /// The site's files may have changed. A frozen review is checked against them, off this thread
@@ -808,7 +810,7 @@ final class MutationPanel extends DialogScaffold {
   ///
   /// @param paths what changed, or null or empty when that is not known, as after a command
   ///   finishes
-  void siteFilesMayHaveChanged(java.util.List<Path> paths) {
+  void siteFilesMayHaveChanged(List<Path> paths) {
     if (closed) return;
     // The review being prepared may have read the file before it changed. It is checked once it
     // is there to check.

@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -10,6 +11,10 @@ import java.awt.event.ActionEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -23,6 +28,9 @@ import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.RecordingLocalSite;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier.Applied;
+import org.assemblyengine.studio.documents.WorkspaceEditApplier.Outcome;
+import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -30,6 +38,8 @@ import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 /// A frozen Apply review shows the site's files as they were. A change to them ends it when it
 /// happens, and not when Apply is pressed on a review that could only be refused.
@@ -70,13 +80,21 @@ class FrozenReviewSiteChangeTest {
 
   /// An Apply form for the site, open on its review.
   private MutationPanel reviewed() throws Exception {
-    var panel = form(MutationReview::capture);
+    return reviewed(null);
+  }
+
+  private MutationPanel reviewed(WorkspaceView view) throws Exception {
+    var panel = form(MutationReview::capture, view);
     await("the review", () -> reviewing(panel));
     return panel;
   }
 
   /// An Apply form for the site that has been asked for its review.
   private MutationPanel form(MutationPanel.Capture capture) throws Exception {
+    return form(capture, null);
+  }
+
+  private MutationPanel form(MutationPanel.Capture capture, WorkspaceView view) throws Exception {
     var exe = Files.writeString(temp.resolve("exe"), "#!/bin/sh\nexit 1\n");
     assertTrue(exe.toFile().setExecutable(true));
     var defaults = CommandDefaults.load(site, preferences, null, null, null, SiteState.empty());
@@ -90,6 +108,7 @@ class FrozenReviewSiteChangeTest {
               MutationReview.Mode.APPLY,
               WorkspaceEngine.fixed(new Engine(exe)),
               capture));
+      if (view != null) view.mutationFormForTest(panel.get());
       panel.get().open(defaults);
     });
     return panel.get();
@@ -135,7 +154,7 @@ class FrozenReviewSiteChangeTest {
 
       reviewAgain(panel);
       SwingUtilities.invokeAndWait(() -> {
-        panel.siteFileChanged();
+        panel.siteFilesWritten(List.of(site.resolve("site.ae")));
         assertTrue(ended(panel), "a known change does not wait for a check");
       });
     } finally {
@@ -407,114 +426,168 @@ class FrozenReviewSiteChangeTest {
 
   @Test
   void aNewDesignFileAndASaveEachEndAnOpenReviewInTheWorkspace() throws Exception {
-    var recording = RecordingLocalSite.open(site);
-    var view = new WorkspaceView[1];
-    SwingUtilities.invokeAndWait(() -> {
-      view[0] = new WorkspaceView(recording.site());
-      // The watcher would end the review too, seconds later. What is tested is that the
-      // writer does.
-      view[0].stopWatchingSiteForTest();
-    });
-    WorkspaceTestSupport.awaitLoaded(view[0]);
-    var panel = reviewed();
+    var view = unwatchedWorkspace();
+    var panel = reviewed(view);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        view[0].mutationFormForTest(panel);
-        view[0].newDesignFileAskForTest((suggested, blocked, io, created) -> {
+        view.newDesignFileAskForTest((suggested, blocked, io, created) -> {
           var asked =
               NewDesignFileDialog.createScaffold(
                   site, suggested, blocked, NewDesignFileDialogTest.INLINE, created, file -> {});
           ((javax.swing.JTextField) find(asked, NewDesignFileDialog.FIELD)).setText("platform");
           asked.primaryButton().doClick();
         });
-        view[0].run("file.new-design");
+        view.run("file.new-design");
         assertTrue(Files.isRegularFile(site.resolve("platform.ae")));
         assertTrue(ended(panel), "the review ends as the file is made");
       });
-      WorkspaceTestSupport.awaitLoaded(view[0]);
-      await("the new file's tab", () -> "platform.ae:1".equals(view[0].caretPlace()));
+      WorkspaceTestSupport.awaitLoaded(view);
+      await("the new file's tab", () -> "platform.ae:1".equals(view.caretPlace()));
 
       reviewAgain(panel);
       SwingUtilities.invokeAndWait(() -> {
-        view[0].editorPanel().selectedEditor().area().setText("// a platform\n");
-        view[0].run("file.save");
+        view.editorPanel().selectedEditor().area().setText("// a platform\n");
+        view.run("file.save");
       });
       await("the save to end the review", () -> ended(panel));
       assertEquals("// a platform\n", Files.readString(site.resolve("platform.ae")));
       SwingUtilities.invokeAndWait(() -> assertFalse(reviewing(panel)));
     } finally {
-      SwingUtilities.invokeAndWait(() -> {
-        panel.close();
-        view[0].dispose();
-      });
+      closeWorkspace(view, panel);
     }
   }
 
   @Test
   void whatTheEditorWritesForARestoreOrAnAcceptedEditEndsAnOpenReviewAtOnce() throws Exception {
-    // A design file with no tab, which an edit made for the text on disk can be applied to.
-    Files.writeString(site.resolve("yard.ae"), "");
-    var recording = RecordingLocalSite.open(site);
-    var view = new WorkspaceView[1];
-    SwingUtilities.invokeAndWait(() -> {
-      view[0] = new WorkspaceView(recording.site());
-      view[0].stopWatchingSiteForTest();
-    });
-    WorkspaceTestSupport.awaitLoaded(view[0]);
-    var panel = reviewed();
+    var closed = Path.of("yard.ae");
+    Files.writeString(site.resolve(closed), "");
+    var view = unwatchedWorkspace();
+    var panel = reviewed(view);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        view[0].mutationFormForTest(panel);
         // A restore that wrote nothing has nothing to say.
-        view[0]
-            .editorPanel()
-            .syncAfterStartup(
-                new RestoredFiles(java.util.Map.of(), java.util.Set.of()), failures -> {});
+        view.editorPanel().syncAfterStartup(new RestoredFiles(Map.of(), Set.of()), failures -> {});
         assertTrue(reviewing(panel));
-        // A checkpoint put site.ae back: the editor is told which files, and says so.
-        view[0]
-            .editorPanel()
+      });
+      var restored = "site restored {}\n";
+      Files.writeString(site.resolve("site.ae"), restored);
+      SwingUtilities.invokeAndWait(() -> {
+        view.editorPanel()
             .syncAfterStartup(
-                new RestoredFiles(
-                    java.util.Map.of(
-                        Path.of("site.ae"), () -> Files.readString(site.resolve("site.ae"))),
-                    java.util.Set.of()),
+                new RestoredFiles(Map.of(Path.of("site.ae"), () -> restored), Set.of()),
                 failures -> {});
         assertTrue(ended(panel), "a restore ends the review as it is synced");
       });
-      WorkspaceTestSupport.awaitLoaded(view[0]);
+      WorkspaceTestSupport.awaitLoaded(view);
 
       reviewAgain(panel);
-      var outcome = new AtomicReference<Object>();
-      SwingUtilities.invokeAndWait(() -> {
-        var file = Path.of("yard.ae");
-        var start = new org.assemblyengine.studio.serve.WorkspaceEdit.Position(0, 0);
-        var edit =
-            new org.assemblyengine.studio.serve.WorkspaceEdit.FileEdit(
-                site.resolve(file).toUri().toString(),
-                null,
-                java.util.List.of(
-                    new org.assemblyengine.studio.serve.WorkspaceEdit.TextEdit(
-                        new org.assemblyengine.studio.serve.WorkspaceEdit.Range(start, start),
-                        "// accepted\n")));
-        view[0]
-            .editorPanel()
-            .applyWorkspaceEdit(
-                new org.assemblyengine.studio.serve.WorkspaceEdit(java.util.List.of(edit)),
-                outcome::set);
-      });
-      await("the edit to be applied", () -> outcome.get() != null);
-      assertFalse(
-          outcome.get() instanceof org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused,
-          String.valueOf(outcome.get()));
+      printAtStart(view, closed, "// accepted\n");
+      assertEquals("// accepted\n", Files.readString(site.resolve(closed)));
       SwingUtilities.invokeAndWait(
           () -> assertTrue(ended(panel), "an accepted edit ends the review as it is written"));
     } finally {
-      SwingUtilities.invokeAndWait(() -> {
-        panel.close();
-        view[0].dispose();
-      });
+      closeWorkspace(view, panel);
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void anInspectorPrintKeepsTheReviewUntilTheBufferIsSaved(int language) throws Exception {
+    var file = Path.of("site.ae");
+    var original = "site s { language = 1 }\n";
+    Files.writeString(site.resolve(file), original);
+    var view = unwatchedWorkspace();
+    var panel = reviewed(view);
+    try {
+      var replacement = "site s { language = " + language + " }\n";
+      var block =
+          new WorkspaceEdit.Range(
+              new WorkspaceEdit.Position(0, 0), new WorkspaceEdit.Position(1, 0));
+      print(view, file, block, replacement);
+      assertEquals(original, Files.readString(site.resolve(file)));
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(replacement, view.editorPanel().currentText());
+        assertTrue(reviewing(panel), "the print did not change the reviewed files on disk");
+        assertTrue(find(panel, "mutationDryRun").isEnabled(), "the review is still ready");
+      });
+      if (!replacement.equals(original)) {
+        SwingUtilities.invokeAndWait(() -> view.run("file.save"));
+        await("the save to end the review", () -> ended(panel));
+        assertEquals(replacement, Files.readString(site.resolve(file)));
+      }
+    } finally {
+      closeWorkspace(view, panel);
+    }
+  }
+
+  @Test
+  void aNewUnrelatedFileKeepsTheReviewAndANewDesignFileEndsIt() throws Exception {
+    var view = unwatchedWorkspace();
+    var panel = reviewed(view);
+    try {
+      createWithEdit(view, Path.of(".claude/session.txt"));
+      SwingUtilities.invokeAndWait(() -> {
+        assertTrue(reviewing(panel), "the review leaves out the new file");
+        assertTrue(find(panel, "mutationDryRun").isEnabled(), "the review is still ready");
+      });
+
+      createWithEdit(view, Path.of("new.ae"));
+      SwingUtilities.invokeAndWait(() -> assertTrue(ended(panel), "the review includes new files"));
+    } finally {
+      closeWorkspace(view, panel);
+    }
+  }
+
+  private WorkspaceView unwatchedWorkspace() throws Exception {
+    var recording = RecordingLocalSite.open(site);
+    var result = new AtomicReference<WorkspaceView>();
+    SwingUtilities.invokeAndWait(() -> {
+      var view = new WorkspaceView(recording.site());
+      // These cases check the writer's publication without eventual help from the watcher.
+      view.stopWatchingSiteForTest();
+      result.set(view);
+    });
+    WorkspaceTestSupport.awaitLoaded(result.get());
+    await("the site file's tab", () -> "site.ae:1".equals(result.get().caretPlace()));
+    return result.get();
+  }
+
+  private void printAtStart(WorkspaceView view, Path file, String insertion) throws Exception {
+    var start = new WorkspaceEdit.Position(0, 0);
+    print(view, file, new WorkspaceEdit.Range(start, start), insertion);
+  }
+
+  private void print(WorkspaceView view, Path file, WorkspaceEdit.Range range, String text)
+      throws Exception {
+    var printed = new CompletableFuture<Outcome>();
+    SwingUtilities.invokeAndWait(() -> {
+      var editor = view.editorPanel();
+      var edit =
+          new WorkspaceEdit.FileEdit(
+              site.resolve(file).toUri().toString(),
+              editor.openVersion(file),
+              List.of(new WorkspaceEdit.TextEdit(range, text)));
+      editor.applyPrintedEdit(new WorkspaceEdit(List.of(edit)), "Edit site", printed::complete);
+    });
+    assertInstanceOf(Applied.class, printed.get(10, TimeUnit.SECONDS));
+  }
+
+  private void createWithEdit(WorkspaceView view, Path file) throws Exception {
+    var edit =
+        new WorkspaceEdit.LocalFile(
+            site.resolve(file).toUri().toString(), null, null, null, "// new file\n");
+    var applied = new CompletableFuture<Outcome>();
+    SwingUtilities.invokeAndWait(() ->
+        view.editorPanel().applyWorkspaceEdit(new WorkspaceEdit(List.of(edit)), applied::complete));
+    assertInstanceOf(Applied.class, applied.get(10, TimeUnit.SECONDS));
+    assertEquals("// new file\n", Files.readString(site.resolve(file)));
+  }
+
+  private static void closeWorkspace(WorkspaceView view, MutationPanel panel) throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      panel.close();
+      view.dispose();
+    });
   }
 
   private static Component find(Container root, String name) {

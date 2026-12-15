@@ -848,7 +848,7 @@ class ProposalWorkspaceTest {
     var external = GATE + "# saved outside Studio after the restore\n";
     if (saveAgain)
       SwingUtilities.invokeAndWait(() ->
-          editor.onSiteWritten(() -> {
+          editor.onSiteDiskChange(change -> {
             try {
               write("gate.ae", external);
             } catch (IOException failure) {

@@ -121,6 +121,8 @@ final class EditorFileOperations {
     document.setText(tab.buffer.liveText());
     editor.refreshTab(tab);
     editor.notifyStateChanged();
+    // Save can publish identical bytes. Check each completed file even if Save all later stops.
+    if (outcome.result() == SaveResult.SAVED) editor.recheckSiteFiles();
     completeFileOperation(outcome, done);
   }
 

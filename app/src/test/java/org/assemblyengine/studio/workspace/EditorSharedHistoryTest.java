@@ -106,7 +106,7 @@ class EditorSharedHistoryTest {
       var edit = new WorkspaceEdit(List.of(replace(FIRST, 1L)));
       var outcome = new CompletableFuture<org.assemblyengine.studio.documents.ReviewDraft>();
       SwingUtilities.invokeAndWait(() -> {
-        panel.onSiteWritten(() -> {
+        panel.onSiteDiskChange(change -> {
           try {
             Files.writeString(root.resolve(FIRST), external);
             first.area().append(TYPED);

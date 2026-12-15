@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.function.BooleanSupplier;
+import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.OpenBuffers;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
 import org.assemblyengine.studio.serve.WorkspaceEdit.LocalFile;
@@ -50,7 +51,7 @@ public record ReviewDraft(
               failure.toString()));
     }
     if (steps.isEmpty()) return refused(new Refused("The proposal has no changes."));
-    var failure = EditTransaction.run(steps, true);
+    var result = EditTransaction.run(steps, true);
     var written = new java.util.LinkedHashMap<Path, String>();
     var deleted = new ArrayList<Path>();
     for (var step : steps) {
@@ -58,7 +59,7 @@ public record ReviewDraft(
       if (step.change.text() == null) deleted.add(step.path);
       else written.put(step.path, step.change.text());
     }
-    return new ReviewDraft(written, deleted, failure);
+    return new ReviewDraft(written, deleted, result.refusal());
   }
 
   private static final class DraftWrite implements EditTransaction.Write {
@@ -103,19 +104,19 @@ public record ReviewDraft(
     }
 
     @Override
-    public void apply() throws IOException {
+    public void apply(DiskWrites diskWrites) throws IOException {
       if (!active.getAsBoolean())
         throw new IOException("The extension or its engine connection closed.");
       checkBuffer();
-      target.write(change.diskText(), change.text());
+      target.write(change.diskText(), change.text(), diskWrites);
       applied = true;
     }
 
     @Override
-    public void revert() throws IOException {
-      target.write(change.text(), change.diskText());
+    public void revert(DiskWrites diskWrites) throws IOException {
+      target.write(change.text(), change.diskText(), diskWrites);
       applied = false;
-      target.removeMade();
+      target.removeMade(diskWrites);
     }
   }
 }

@@ -145,9 +145,48 @@ class WorkspaceEditApplierTest {
 
     var result = applied(outcome);
     assertEquals(List.of(Path.of("a.ae"), Path.of("b.ae")), result.files());
+    assertEquals(List.of(Path.of("a.ae")), result.diskWrites());
     assertEquals("alpha\nBETA\n", read("a.ae"));
     assertEquals("ONE\ntWO\n", open.get(Path.of("b.ae")).text);
     assertEquals("one\ntwo\n", read("b.ae"), "an open file is left unsaved in its editor");
+  }
+
+  @Test
+  void creatingAndReplayingAFileReportsItsAddedAndRemovedDirectories() {
+    var file = Path.of("parts/north/piece.ae");
+    var result =
+        applied(
+            applier.apply(
+                of(
+                    new WorkspaceEdit.LocalFile(
+                        uri(file.toString()), null, null, null, "piece {}\n"))));
+    var paths = List.of(Path.of("parts"), Path.of("parts/north"), file);
+    assertEquals(paths, result.diskWrites());
+
+    var undo = result.replay(false, "Create piece");
+    assertTrue(undo.refusal().isEmpty());
+    assertEquals(paths.reversed(), undo.diskWrites());
+    assertFalse(Files.exists(site.resolve("parts")));
+
+    var redo = result.replay(true, "Create piece");
+    assertTrue(redo.refusal().isEmpty());
+    assertEquals(paths, redo.diskWrites());
+    assertTrue(Files.exists(site.resolve(file)));
+  }
+
+  @Test
+  void replayReportsWhereTheEditLandsNow() throws IOException {
+    var file = Path.of("a.ae");
+    write("a.ae", "alpha\n");
+    var result = applied(applier.apply(of(edit("a.ae", null, replacing(0, 0, 5, "beta")))));
+    assertEquals(List.of(file), result.diskWrites());
+    open.put(file, new Buffer("beta\n", 1));
+
+    var undo = result.replay(false, "Edit design");
+    assertTrue(undo.refusal().isEmpty());
+    assertTrue(undo.diskWrites().isEmpty());
+    assertEquals("alpha\n", open.get(file).text);
+    assertEquals("beta\n", read("a.ae"));
   }
 
   @Test

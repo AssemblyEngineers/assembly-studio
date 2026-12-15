@@ -199,7 +199,7 @@ final class DesignFileWorkflow {
   }
 
   private void list(Path file) {
-    workspace.reviewedSiteChanged(true);
+    workspace.reviewedSiteChanged(new SiteDiskChange.Written(List.of(file)));
     // List before opening the tab, even if a previously started scan missed the new file.
     site.addDesignFile(file);
     tree.refresh();

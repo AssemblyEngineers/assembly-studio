@@ -10,10 +10,10 @@ import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -22,6 +22,7 @@ import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import org.assemblyengine.studio.diff.TextPatch;
+import org.assemblyengine.studio.documents.EditTransaction.DiskWrites;
 import org.assemblyengine.studio.documents.EditTransaction.Write;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
@@ -115,15 +116,32 @@ public final class WorkspaceEditApplier {
     }
   }
 
+  /// The outcome of a history replay, with the disk paths changed on success.
+  public record Replay(Optional<String> refusal, List<Path> diskWrites) {
+    public Replay {
+      diskWrites = List.copyOf(diskWrites);
+    }
+
+    private static Replay refused(String reason) {
+      return new Replay(Optional.of(reason), List.of());
+    }
+
+    private static Replay from(EditTransaction.Result result) {
+      return new Replay(result.refusal().map(Refused::message), result.diskWrites());
+    }
+  }
+
   /// The edit is applied.
   public static final class Applied implements Outcome {
     private final List<Path> files;
     private final List<Step> steps;
+    private final List<Path> diskWrites;
     private boolean undone;
 
-    private Applied(List<Path> files, List<Step> steps) {
+    private Applied(List<Path> files, List<Step> steps, List<Path> diskWrites) {
       this.files = List.copyOf(files);
       this.steps = steps;
+      this.diskWrites = List.copyOf(diskWrites);
     }
 
     /// The site-relative paths the edit changed.
@@ -131,24 +149,35 @@ public final class WorkspaceEditApplier {
       return files;
     }
 
+    /// The site-relative paths written, created or removed on disk by the original edit.
+    public List<Path> diskWrites() {
+      return diskWrites;
+    }
+
     /// Joins edits already applied in order, including successive edits of the same buffer.
     public Applied followedBy(Applied next) {
       var joined = new ArrayList<>(steps);
       joined.addAll(next.steps);
-      var paths = new java.util.LinkedHashSet<>(files);
-      paths.addAll(next.files);
+      var paths = joinedPaths(files, next.files);
+      var writes = joinedPaths(diskWrites, next.diskWrites);
       if (textOnly() && next.textOnly()) {
         var combined = new LinkedHashMap<Path, TextStep>();
         for (Step step : joined) {
           var text = (TextStep) step;
           var first = combined.putIfAbsent(text.file, text);
           if (first == null) continue;
-          if (!first.after.equals(text.before)) return new Applied(List.copyOf(paths), joined);
+          if (!first.after.equals(text.before)) return new Applied(paths, joined, writes);
           combined.put(text.file, first.joinedWith(text));
         }
-        return new Applied(List.copyOf(paths), new ArrayList<>(combined.values()));
+        return new Applied(paths, new ArrayList<>(combined.values()), writes);
       }
-      return new Applied(List.copyOf(paths), joined);
+      return new Applied(paths, joined, writes);
+    }
+
+    private static List<Path> joinedPaths(List<Path> first, List<Path> next) {
+      var paths = new LinkedHashSet<>(first);
+      paths.addAll(next);
+      return List.copyOf(paths);
     }
 
     /// Reverts every document in the edit. Nothing is reverted when a file has changed since, and a
@@ -156,34 +185,40 @@ public final class WorkspaceEditApplier {
     ///
     /// @return empty when the edit is reverted, or why it was not
     public synchronized Optional<String> undo() {
-      if (undone) return Optional.of("The edit has been undone already.");
-      var changedOnDisk = diskRefusal();
-      if (changedOnDisk.isPresent()) return changedOnDisk;
+      return undoEdit().refusal();
+    }
+
+    private Replay undoEdit() {
+      if (undone) return Replay.refused("The edit has been undone already.");
+      var blocked = diskRefusal();
+      if (blocked.isPresent()) return Replay.refused(blocked.orElseThrow());
       var checked = new HashSet<Path>();
       for (Step step : steps.reversed()) {
         // Earlier edits of this path have intermediate postconditions. Each guarded revert
         // checks those as it goes, with rollback if any intermediate state doesn't match.
         if (!checked.add(step.file())) continue;
         var blocker = step.revertBlocker();
-        if (blocker != null) return Optional.of(blocker + " The edit was not undone.");
+        if (blocker != null) return Replay.refused(blocker + " The edit was not undone.");
       }
-      var reversed = new ArrayList<>(steps);
-      Collections.reverse(reversed);
-      var failure = run(reversed, false);
-      if (failure.isEmpty()) undone = true;
-      return failure.map(Refused::message);
+      var result = run(steps.reversed(), false);
+      if (result.refusal().isEmpty()) undone = true;
+      return Replay.from(result);
     }
 
     /// Reapplies an undone edit only while every file still matches what undo left behind.
     public synchronized Optional<String> redo() {
-      if (!undone) return Optional.of("Undo the design edit before redoing it.");
+      return redoEdit().refusal();
+    }
+
+    private Replay redoEdit() {
+      if (!undone) return Replay.refused("Undo the design edit before redoing it.");
       var changedOnDisk = diskRefusal();
-      if (changedOnDisk.isPresent()) return changedOnDisk;
+      if (changedOnDisk.isPresent()) return Replay.refused(changedOnDisk.orElseThrow());
       var blocker = redoBlocker();
-      if (blocker.isPresent()) return blocker;
-      var failure = run(steps, true);
-      if (failure.isEmpty()) undone = false;
-      return failure.map(Refused::message);
+      if (blocker.isPresent()) return Replay.refused(blocker.orElseThrow());
+      var result = run(steps, true);
+      if (result.refusal().isEmpty()) undone = false;
+      return Replay.from(result);
     }
 
     public synchronized Optional<String> redoBlocker() {
@@ -201,24 +236,35 @@ public final class WorkspaceEditApplier {
       return steps.size() == files.size() && steps.stream().allMatch(TextStep.class::isInstance);
     }
 
+    /// Replays an editor history entry. A file can switch between an open tab and disk between
+    /// runs, so the replay reports its own writes.
+    public synchronized Replay replay(boolean redo, String title) {
+      if (textOnly()) return replayTextEdit(redo, title);
+      return redo ? redoEdit() : undoEdit();
+    }
+
     /// Replays a text change across later edits of an open buffer. A closed file still has to match
     /// what Studio last left there, and all files are checked before any is changed.
     public synchronized Optional<String> replayText(boolean redo, String title) {
+      return replayTextEdit(redo, title).refusal();
+    }
+
+    private Replay replayTextEdit(boolean redo, String title) {
       if (!textOnly()) throw new IllegalStateException("This edit is not a text edit.");
       if (redo != undone)
-        return Optional.of(
+        return Replay.refused(
             redo ? "Undo the design edit before redoing it." : "The edit has been undone already.");
       var changedOnDisk = diskRefusal();
-      if (changedOnDisk.isPresent()) return changedOnDisk;
+      if (changedOnDisk.isPresent()) return Replay.refused(changedOnDisk.orElseThrow());
       var plan = new ArrayList<TextReplay>(steps.size());
       for (var change : redo ? steps : steps.reversed()) {
         var step = (TextStep) change;
         try {
           var replay = step.planReplay(redo);
-          if (replay.isEmpty()) return Optional.of(blockedMessage(redo, title, step.name()));
+          if (replay.isEmpty()) return Replay.refused(blockedMessage(redo, title, step.name()));
           plan.add(replay.get());
         } catch (IOException failure) {
-          return Optional.of(
+          return Replay.refused(
               step.name()
                   + (redo
                       ? " changed after undo. The edit was not redone."
@@ -226,11 +272,11 @@ public final class WorkspaceEditApplier {
         }
       }
       var result = run(plan, true);
-      if (result.isEmpty()) {
+      if (result.refusal().isEmpty()) {
         for (var replay : plan) replay.step().rememberReplay(redo, replay);
         undone = !redo;
       }
-      return result.map(Refused::message);
+      return Replay.from(result);
     }
 
     /// Undo and redo write the design files as the edit did, so each open file is checked against
@@ -296,11 +342,12 @@ public final class WorkspaceEditApplier {
   private Outcome apply(WorkspaceEdit edit, boolean printed) {
     try {
       var plan = plan(edit, printed);
-      var failure = run(plan.steps(), true);
-      if (failure.isPresent()) return failure.orElseThrow();
+      var result = run(plan.steps(), true);
+      if (result.refusal().isPresent()) return result.refusal().orElseThrow();
       created.addAll(plan.created());
       created.removeAll(plan.removed());
-      return new Applied(plan.steps().stream().map(Step::file).toList(), plan.steps());
+      return new Applied(
+          plan.steps().stream().map(Step::file).toList(), plan.steps(), result.diskWrites());
     } catch (Refusal refusal) {
       return new Refused(refusal.getMessage(), refusal.details);
     }
@@ -723,7 +770,7 @@ public final class WorkspaceEditApplier {
     }
 
     @Override
-    public void apply() throws IOException {
+    public void apply(DiskWrites diskWrites) throws IOException {
       var buffer = liveBuffer();
       if (!appliedBefore) {
         confined(root, file);
@@ -733,19 +780,20 @@ public final class WorkspaceEditApplier {
         if (buffer != null && !matchesVersion(buffer, change.version()))
           throw new IOException("the open document version changed");
       }
-      if (replacement()) replace(buffer, change.expectedText(), change.text());
-      else if (change.text() == null) remove(buffer, change.expectedText(), change.diskText());
-      else restore(buffer, change.text());
+      if (replacement()) replace(buffer, change.expectedText(), change.text(), diskWrites);
+      else if (change.text() == null)
+        remove(buffer, change.expectedText(), change.diskText(), diskWrites);
+      else restore(buffer, change.text(), diskWrites);
       appliedBefore = true;
     }
 
     @Override
-    public void revert() throws IOException {
+    public void revert(DiskWrites diskWrites) throws IOException {
       var buffer = liveBuffer();
-      if (replacement()) replace(buffer, change.text(), change.expectedText());
-      else if (change.text() == null) restore(buffer, change.diskText());
-      else remove(buffer, change.text(), change.text());
-      diskWrite.removeMade();
+      if (replacement()) replace(buffer, change.text(), change.expectedText(), diskWrites);
+      else if (change.text() == null) restore(buffer, change.diskText(), diskWrites);
+      else remove(buffer, change.text(), change.text(), diskWrites);
+      diskWrite.removeMade(diskWrites);
     }
 
     private OpenBuffer liveBuffer() {
@@ -757,17 +805,19 @@ public final class WorkspaceEditApplier {
       return change.expectedText() != null && change.text() != null;
     }
 
-    private void replace(OpenBuffer live, String expected, String next) throws IOException {
-      if (live == null) diskWrite.write(expected, next);
+    private void replace(OpenBuffer live, String expected, String next, DiskWrites diskWrites)
+        throws IOException {
+      if (live == null) diskWrite.write(expected, next, diskWrites);
       else if (!live.replace(expected, next)) throw new IOException("the open document changed");
     }
 
-    private void remove(OpenBuffer live, String expected, String disk) throws IOException {
+    private void remove(OpenBuffer live, String expected, String disk, DiskWrites diskWrites)
+        throws IOException {
       if (live != null && (!(live instanceof RemovableBuffer tab) || !tab.detach(expected)))
         throw new IOException("the open document changed or cannot be removed");
       var removed = (RemovableBuffer) live;
       try {
-        diskWrite.write(disk, null);
+        diskWrite.write(disk, null, diskWrites);
         detached = removed;
       } catch (IOException | RuntimeException failure) {
         if (removed != null && !removed.restore())
@@ -776,12 +826,12 @@ public final class WorkspaceEditApplier {
       }
     }
 
-    private void restore(OpenBuffer live, String text) throws IOException {
+    private void restore(OpenBuffer live, String text, DiskWrites diskWrites) throws IOException {
       if (live != null) throw new IOException("the document is open");
-      diskWrite.write(null, text);
+      diskWrite.write(null, text, diskWrites);
       if (detached == null) return;
       if (!detached.restore()) {
-        diskWrite.write(text, null);
+        diskWrite.write(text, null, diskWrites);
         throw new IOException("the removed editor could not be restored");
       }
       detached = null;
@@ -878,23 +928,24 @@ public final class WorkspaceEditApplier {
     }
 
     @Override
-    public void apply() throws IOException {
+    public void apply(DiskWrites diskWrites) throws IOException {
       var patch =
           printed && initialVersion != null && !applied ? TextPatch.between(before, after) : null;
-      write(before, after, !applied, patch);
+      write(before, after, !applied, patch, diskWrites);
       applied = true;
     }
 
     @Override
-    public void revert() throws IOException {
-      write(after, before, false);
+    public void revert(DiskWrites diskWrites) throws IOException {
+      write(after, before, false, null, diskWrites);
     }
 
-    private void write(String expected, String text, boolean initial) throws IOException {
-      write(expected, text, initial, null);
-    }
-
-    private void write(String expected, String text, boolean initial, List<TextPatch.Change> patch)
+    private void write(
+        String expected,
+        String text,
+        boolean initial,
+        List<TextPatch.Change> patch,
+        DiskWrites diskWrites)
         throws IOException {
       if (expected.equals(text)) return;
       var buffer = open.find(file);
@@ -916,6 +967,7 @@ public final class WorkspaceEditApplier {
       document.setText(text);
       if (document.save() == StudioDocument.SaveResult.CONFLICT)
         throw new IOException("the file changed on disk");
+      diskWrites.changed(root.relativize(document.path()));
     }
 
     private boolean matches(String text) {
@@ -954,13 +1006,18 @@ public final class WorkspaceEditApplier {
   private record TextReplay(
       TextStep step, String before, String after, List<TextPatch.Change> patch) implements Write {
     @Override
-    public void apply() throws IOException {
-      step.write(before, after, false, patch);
+    public void apply(DiskWrites diskWrites) throws IOException {
+      step.write(before, after, false, patch, diskWrites);
     }
 
     @Override
-    public void revert() throws IOException {
-      step.write(after, before, false, patch == null ? null : TextPatch.between(after, before));
+    public void revert(DiskWrites diskWrites) throws IOException {
+      step.write(
+          after,
+          before,
+          false,
+          patch == null ? null : TextPatch.between(after, before),
+          diskWrites);
     }
 
     @Override

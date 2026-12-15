@@ -428,13 +428,19 @@ final class EditorPanel extends ToolWindow {
 
   // Review already reports an agent turn's writes against the builder's edits.
   private java.util.function.BooleanSupplier diskOwnedElsewhere = () -> false;
-  private Runnable siteWritten = () -> {};
+  private Consumer<SiteDiskChange> siteDiskChanged = change -> {};
 
-  /// Sets what is told, on the event thread, each time this editor has written files of the site
-  /// other than by a save: an applied edit, an undo or redo of one, a rename, an accepted solve,
-  /// and the files a restored checkpoint put back.
-  void onSiteWritten(Runnable told) {
-    siteWritten = told;
+  /// Reports editor disk activity on the event thread.
+  void onSiteDiskChange(Consumer<SiteDiskChange> listener) {
+    siteDiskChanged = listener;
+  }
+
+  void recheckSiteFiles() {
+    siteDiskChanged.accept(SiteDiskChange.Recheck.REQUIRED);
+  }
+
+  private void publishDiskWrites(List<Path> paths) {
+    if (!paths.isEmpty()) siteDiskChanged.accept(new SiteDiskChange.Written(paths));
   }
 
   void diskOwnedElsewhere(java.util.function.BooleanSupplier owned) {
@@ -1259,14 +1265,14 @@ final class EditorPanel extends ToolWindow {
           if (disposed) return;
           if (draft.refusal().isPresent()) {
             finishFileReconciliation();
-            if (draft.changed()) {
-              siteWritten.run();
-              followDisk();
-            }
+            recheckSiteFiles();
+            if (draft.changed()) followDisk();
             done.accept(draft);
             return;
           }
-          syncAfterRestore(
+          // The draft identifies the files to reconcile, but its result omits created folders.
+          if (draft.changed()) recheckSiteFiles();
+          reconcileRestoredFiles(
               RestoredFiles.from(draft),
               revisions,
               true,
@@ -1295,8 +1301,7 @@ final class EditorPanel extends ToolWindow {
             (redo, discard, done) -> {
               formatEditing(false);
               fileQueue.submit(deliver -> {
-                var result =
-                    textOnly ? edit.replayText(redo, title) : redo ? edit.redo() : edit.undo();
+                var result = edit.replay(redo, title);
                 // An edit that made a file, as Move block does, takes it away again on undo
                 // and brings it back on redo.
                 var gone =
@@ -1310,12 +1315,12 @@ final class EditorPanel extends ToolWindow {
                     SwingUtilities::invokeLater,
                     () -> {
                       formatEditing(true);
-                      if (result.isEmpty()) {
+                      if (result.refusal().isEmpty()) {
                         if (!textOnly) filesReplayed(edit.files(), gone);
                         lsp.watchedFilesChanged();
-                        siteWritten.run();
-                      }
-                      done.accept(result.orElse(null));
+                        publishDiskWrites(result.diskWrites());
+                      } else recheckSiteFiles();
+                      done.accept(result.refusal().orElse(null));
                     });
               });
             },
@@ -1578,7 +1583,9 @@ final class EditorPanel extends ToolWindow {
       deliver.accept(
           SwingUtilities::invokeLater,
           () -> {
-            if (!(result instanceof WorkspaceEditApplier.Refused)) siteWritten.run();
+            if (result instanceof WorkspaceEditApplier.Applied applied)
+              publishDiskWrites(applied.diskWrites());
+            else recheckSiteFiles();
             done.accept(result);
           });
     });
@@ -2179,7 +2186,7 @@ final class EditorPanel extends ToolWindow {
                           replayElementRename(edit, redo, confirmed, result),
                       () -> {},
                       edit.edit()::checkDiscard);
-              }
+              } else recheckSiteFiles();
             } finally {
               busy = false;
               formatEditing(true);
@@ -2209,7 +2216,8 @@ final class EditorPanel extends ToolWindow {
     if (initial) selectPath(undo.file());
     undo.select().accept(forward ? undo.newName() : undo.oldName(), undo.file());
     lsp.watchedFilesChanged();
-    siteWritten.run();
+    // Rename also moves store directories and annotations outside its text edit list.
+    recheckSiteFiles();
   }
 
   private static void replaceChangedMiddle(
@@ -2267,11 +2275,19 @@ final class EditorPanel extends ToolWindow {
       TabRevisions approved,
       boolean keepHistory,
       Consumer<List<String>> done) {
+    if (!disposed) publishDiskWrites(files.diskWrites());
+    reconcileRestoredFiles(files, approved, keepHistory, done);
+  }
+
+  private void reconcileRestoredFiles(
+      RestoredFiles files,
+      TabRevisions approved,
+      boolean keepHistory,
+      Consumer<List<String>> done) {
     if (disposed) {
       done.accept(List.of());
       return;
     }
-    if (files.changed()) siteWritten.run();
     for (var tab : List.copyOf(openTabs)) {
       if (!files.deleted().contains(tab.editor.file())) continue;
       if (approved.includes(tab)) removeTab(tab);
@@ -2466,7 +2482,7 @@ final class EditorPanel extends ToolWindow {
             } finally {
               release.run();
             }
-            if (failed == null) siteWritten.run();
+            recheckSiteFiles();
             if (failed == null)
               for (var offer : offers)
                 lsp.watchedFileChanged(
