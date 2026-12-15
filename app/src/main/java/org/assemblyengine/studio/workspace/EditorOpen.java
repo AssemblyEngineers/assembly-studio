@@ -69,7 +69,7 @@ final class EditorOpen {
   }
 
   sealed interface Jump extends Request permits DiagnosticJump, Language {
-    boolean fits(String text);
+    Location checkedDestination(String text);
 
     @Override
     default boolean needsAvailableEditor() {
@@ -87,8 +87,11 @@ final class EditorOpen {
     }
 
     @Override
-    default boolean fits(String text) {
-      return target().fits(text);
+    default Location checkedDestination(String text) {
+      var location = target().in(text);
+      return location == null
+          ? null
+          : new Location(location.file(), location.line(), location.column());
     }
   }
 
@@ -127,8 +130,8 @@ final class EditorOpen {
     }
 
     @Override
-    public boolean fits(String text) {
-      return jump.location().range().fits(text);
+    public Location checkedDestination(String text) {
+      return jump.location().range().fits(text) ? destination() : null;
     }
 
     @Override

@@ -3,6 +3,7 @@ package org.assemblyengine.studio.editor;
 import java.awt.Font;
 import java.awt.Point;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiFunction;
@@ -366,23 +367,26 @@ public final class AeEditor {
     var marked = new java.util.BitSet();
     errorLines.clear();
     var elements = lsp.elements();
-    for (var diagnostic : lsp.diagnostics()) {
+    var diagnostics = lsp.diagnostics();
+    var text = repairText(diagnostics);
+    for (var diagnostic : diagnostics) {
       if (!org.assemblyengine.studio.lsp.SolveStanding.designError(diagnostic)
           || !isInThisFile(diagnostic)) {
         continue;
       }
 
-      if (diagnostic.line() < 0 || diagnostic.line() >= area.getLineCount()) {
+      int line = diagnostic.displayRange(text).line();
+      if (line < 0 || line >= area.getLineCount()) {
         continue;
       }
       try {
-        area.addLineHighlight(diagnostic.line(), StudioTheme.color("danger-bg"));
-        errorLines.set(diagnostic.line());
-        int first = diagnostic.line(), last = first;
+        area.addLineHighlight(line, StudioTheme.color("danger-bg"));
+        errorLines.set(line);
+        int first = line, last = line;
         for (var element : elements) {
           if (element.path().equals(diagnostic.file())
-              && element.first() <= first
-              && element.last() >= first) {
+              && element.first() <= diagnostic.line()
+              && element.last() >= diagnostic.line()) {
             first = Math.max(0, element.first());
             last = Math.min(area.getLineCount() - 1, element.last());
             break;
@@ -441,6 +445,16 @@ public final class AeEditor {
     return diagnostic.file().equals(file.toString());
   }
 
+  private String repairText(List<Diagnostic> diagnostics) {
+    int length = area.getDocument().getLength();
+    for (var diagnostic : diagnostics) {
+      var repair = diagnostic.repairLocation();
+      if (repair != null && repair.sourceLength() == length && isInThisFile(diagnostic))
+        return area.getText();
+    }
+    return null;
+  }
+
   /// Paints a text area in the design system's editor colors, type and syntax scheme.
   ///
   /// The diff view uses it too, so it reads like the editor.
@@ -492,33 +506,32 @@ public final class AeEditor {
     public ParseResult parse(RSyntaxDocument doc, String style) {
       var result = new DefaultParseResult(this);
       var root = doc.getDefaultRootElement();
+      var diagnostics = lsp.diagnostics();
+      var text = repairText(diagnostics);
 
-      for (var diagnostic : lsp.diagnostics()) {
+      for (var diagnostic : diagnostics) {
         // The server can report a line the editor's text has not caught up to yet.
         if (!isInThisFile(diagnostic)
-            || org.assemblyengine.studio.lsp.SolveStanding.of(diagnostic).needed()
-            || diagnostic.line() < 0
-            || diagnostic.line() >= root.getElementCount()) {
+            || org.assemblyengine.studio.lsp.SolveStanding.of(diagnostic).needed()) {
           continue;
         }
 
-        int lineStart = root.getElement(diagnostic.line()).getStartOffset();
-        int lineEnd = Math.min(doc.getLength(), root.getElement(diagnostic.line()).getEndOffset());
-        int start = Math.max(0, Math.min(diagnostic.start(), lineEnd - lineStart));
-        int end = Math.max(start, Math.min(diagnostic.end(), lineEnd - lineStart));
-        result.addNotice(notice(diagnostic, lineStart, start, end));
+        var range = diagnostic.displayRange(text);
+        int line = range.line();
+        if (line < 0 || line >= root.getElementCount()) continue;
+        var row = root.getElement(line);
+        int lineStart = row.getStartOffset();
+        int length = Math.min(doc.getLength(), row.getEndOffset()) - lineStart;
+        int start = Math.clamp(range.start(), 0, length);
+        int end = Math.clamp(range.end(), start, length);
+        result.addNotice(notice(diagnostic, line, lineStart + start, end - start));
       }
       return result;
     }
 
-    private ParserNotice notice(Diagnostic diagnostic, int lineStart, int start, int end) {
+    private ParserNotice notice(Diagnostic diagnostic, int line, int offset, int length) {
       var notice =
-          new DefaultParserNotice(
-              this,
-              HoverCard.headline(diagnostic),
-              diagnostic.line(),
-              lineStart + start,
-              end - start);
+          new DefaultParserNotice(this, HoverCard.headline(diagnostic), line, offset, length);
       notice.setLevel(diagnostic.error() ? ParserNotice.Level.ERROR : ParserNotice.Level.WARNING);
       notice.setColor(StudioTheme.color(diagnostic.error() ? "danger-text" : "warning-text"));
       notice.setToolTipText(HoverCard.html(diagnostic, lsp.catalog(diagnostic.code()), file));

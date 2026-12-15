@@ -4,11 +4,18 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Optional;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.findings.Findings.SourceLocation;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic.SourceRange;
+import org.assemblyengine.studio.lsp.RepairLocation;
 
-/// A diagnostic start in editor coordinates (one-based line and column), retaining the zero-based
-/// exclusive end column for validation against the actual document.
-record DiagnosticLocation(Path file, int line, int column, int end) {
+/// The primary source location in editor coordinates, with an optional checked repair range. Keep
+/// the primary location for a file that opens with different text.
+record DiagnosticLocation(Path file, int line, int column, int end, RepairLocation repair) {
+  DiagnosticLocation(Path file, int line, int column, int end) {
+    this(file, line, column, end, null);
+  }
+
   static Optional<DiagnosticLocation> fromFinding(Finding finding) {
     return finding.diagnostic() == null
         ? from(finding.sourceLocation())
@@ -16,21 +23,22 @@ record DiagnosticLocation(Path file, int line, int column, int end) {
   }
 
   boolean fits(String text) {
-    int startOffset = 0;
-    for (int i = 1; i < line; i++) {
-      int newline = text.indexOf('\n', startOffset);
-      if (newline < 0) return false;
-      startOffset = newline + 1;
-    }
-    int newline = text.indexOf('\n', startOffset);
-    int lineEnd = newline < 0 ? text.length() : newline;
-    if (lineEnd > startOffset && text.charAt(lineEnd - 1) == '\r') lineEnd--;
-    int length = lineEnd - startOffset;
-    return column - 1 <= length && end <= length;
+    return new SourceRange(line - 1, column - 1, end).offsetIn(text) >= 0;
   }
 
-  static Optional<DiagnosticLocation> from(
-      org.assemblyengine.studio.findings.Findings.SourceLocation location) {
+  DiagnosticLocation in(String text) {
+    if (repair != null && repair.matches(text)) {
+      var range = repair.range();
+      return new DiagnosticLocation(file, range.line() + 1, range.start() + 1, range.end());
+    }
+    return fits(text) ? this : null;
+  }
+
+  DiagnosticLocation primary() {
+    return repair == null ? this : new DiagnosticLocation(file, line, column, end);
+  }
+
+  static Optional<DiagnosticLocation> from(SourceLocation location) {
     if (location == null || location.path() == null || location.line() < 1 || location.column() < 1)
       return Optional.empty();
     var path = location.path();
@@ -61,7 +69,8 @@ record DiagnosticLocation(Path file, int line, int column, int end) {
               Path.of(diagnostic.file()),
               diagnostic.line() + 1,
               diagnostic.start() + 1,
-              diagnostic.end()));
+              diagnostic.end(),
+              diagnostic.repairLocation()));
     } catch (InvalidPathException | NullPointerException e) {
       return Optional.empty();
     }

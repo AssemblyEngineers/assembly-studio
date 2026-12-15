@@ -2522,40 +2522,42 @@ final class EditorPanel extends ToolWindow {
 
   /// Validate before pausing a comparison. Its pause can dispatch another source action, so recheck
   /// ownership and range before moving the caret or mounting a tab.
-  private boolean prepareLocation(OpenAttempt attempt, Supplier<String> text) {
-    if (!checkLocation(attempt, text)) return false;
+  private Location prepareLocation(OpenAttempt attempt, Supplier<String> text) {
+    var destination = checkLocation(attempt, text);
+    if (destination == null) return null;
     if (comparing() && attempt.intent().takesFocus()) {
       long selection = navigation.selectionRevision();
       pauseComparison.run();
       if (selection != navigation.selectionRevision()) {
         refuseOpen(attempt.request(), Outcome.SUPERSEDED);
-        return false;
+        return null;
       }
-      if (!checkLocation(attempt, text)) return false;
+      destination = checkLocation(attempt, text);
+      if (destination == null) return null;
     }
     if (attempt.request().needsAvailableEditor()) rememberCurrentPosition(current());
-    return true;
+    return destination;
   }
 
-  private boolean checkLocation(OpenAttempt attempt, Supplier<String> text) {
+  private Location checkLocation(OpenAttempt attempt, Supplier<String> text) {
     var request = attempt.request();
     if (!owns(attempt) || !request.originMatches()) {
       refuseOpen(request, Outcome.SUPERSEDED);
-      return false;
+      return null;
     }
     if (request.needsAvailableEditor() && fileOperationBlocked()) {
       refuseOpen(request, Outcome.UNAVAILABLE);
-      return false;
+      return null;
     }
-    if (request instanceof Jump jump && !jump.fits(text.get())) {
-      refuseOpen(request, Outcome.INVALID);
-      return false;
-    }
-    return true;
+    if (!(request instanceof Jump jump)) return request.destination();
+    var destination = jump.checkedDestination(text.get());
+    if (destination == null) refuseOpen(request, Outcome.INVALID);
+    return destination;
   }
 
   private void openExistingLocation(OpenAttempt attempt, Tab tab) {
-    if (!prepareLocation(attempt, tab.buffer::liveText)) return;
+    var location = prepareLocation(attempt, tab.buffer::liveText);
+    if (location == null) return;
     var request = attempt.request();
     if (!hasOpenTab(tab)) {
       refuseOpen(request, Outcome.SUPERSEDED);
@@ -2563,7 +2565,7 @@ final class EditorPanel extends ToolWindow {
     }
     var before = current();
     long selection = navigation.selectionRevision();
-    var destination = new CaretDestination(tab, request.destination());
+    var destination = new CaretDestination(tab, location);
     navigation.changeSelection(destination::place);
     // Setting the caret can call out to listeners before we are ready to select the target.
     // Its origin is still observable unless we just moved the source caret itself.
@@ -2598,10 +2600,12 @@ final class EditorPanel extends ToolWindow {
     var existing = openTab(request.destination().file());
     if (existing != null) openExistingLocation(attempt, existing);
     else if (read.error() != null) failedOpen(attempt, read.error());
-    else if (prepareLocation(attempt, read.document()::text))
-      mountLocation(attempt, read.document());
-    else if (!disposed && !disposeRequested && request instanceof Visit)
-      backgroundOpen(attempt, read);
+    else {
+      var location = prepareLocation(attempt, read.document()::text);
+      if (location != null) mountLocation(attempt, read.document(), location);
+      else if (!disposed && !disposeRequested && request instanceof Visit)
+        backgroundOpen(attempt, read);
+    }
   }
 
   private void backgroundOpen(OpenAttempt attempt, EditorFileOperations.OpenResult read) {
@@ -2652,7 +2656,7 @@ final class EditorPanel extends ToolWindow {
     if (request instanceof Rename || !disposed && !disposeRequested) request.finish(outcome);
   }
 
-  private void mountLocation(OpenAttempt attempt, StudioDocument loaded) {
+  private void mountLocation(OpenAttempt attempt, StudioDocument loaded, Location location) {
     var request = attempt.request();
     long selection = navigation.selectionRevision();
     var tab = createLocationTab(request.destination().file(), loaded);
@@ -2667,7 +2671,7 @@ final class EditorPanel extends ToolWindow {
       discardUnpublishedTab(tab, request, Outcome.UNAVAILABLE);
       return;
     }
-    var destination = new CaretDestination(tab, request.destination());
+    var destination = new CaretDestination(tab, location);
     destination.place();
     long mounted = selection + (current() == null ? 1 : 0);
     navigation.changeSelection(() -> appendTab(tab));

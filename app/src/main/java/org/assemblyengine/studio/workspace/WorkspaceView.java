@@ -74,6 +74,7 @@ import org.assemblyengine.studio.contracts.ServerConfiguration;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.demo.RecordedSite;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.editor.AeEditor.FindingMark;
 import org.assemblyengine.studio.extensions.ExtensionSession;
 import org.assemblyengine.studio.findings.Findings;
@@ -230,7 +231,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final AllFindings findings;
   private Findings.Finding inlineFinding;
   private FindingCard inlineCard;
-  private org.assemblyengine.studio.editor.AeEditor inlineEditor;
+  private AeEditor inlineEditor;
+  private int inlineLine;
   private final PreviewData preview;
   private final PlanPane planPane;
   private final ReceiptSummary receiptSummary;
@@ -1532,8 +1534,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private void syncInlineFinding() {
     var active = editor.selectedEditor();
-    if (inlineEditor != null
-        && (inlineEditor != active || !lsp.diagnostics().contains(inlineFinding.diagnostic()))) {
+    var text = active == null ? null : inlineRepairText(active);
+    if (inlineEditor != null && (inlineEditor != active || !inlineFindingCurrent(text))) {
       inlineEditor.hideCard();
       inlineEditor = null;
       inlineFinding = null;
@@ -1541,13 +1543,28 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
     if (inlineCard != null && active != null && active.cardOpen())
       inlineCard.refreshMove(messages.finding(inlineFinding).action());
-    if (active == null) return;
+    if (active != null) syncFindingMarks(active, text);
+  }
+
+  private String inlineRepairText(AeEditor active) {
+    String path = active.file().toString();
+    int length = active.area().getDocument().getLength();
+    for (var finding : findings.live()) {
+      var diagnostic = finding.diagnostic();
+      var repair = diagnostic.repairLocation();
+      if (repair != null && repair.sourceLength() == length && path.equals(diagnostic.file()))
+        return active.area().getText();
+    }
+    return null;
+  }
+
+  private void syncFindingMarks(AeEditor active, String text) {
     var byLine = new HashMap<Integer, Findings.Finding>();
     String path = active.file().toString();
     int lines = active.area().getLineCount();
     for (var finding : findings.live()) {
       var diagnostic = finding.diagnostic();
-      int line = diagnostic.line();
+      int line = diagnostic.displayRange(text).line();
       if (!diagnostic.positioned() || !path.equals(diagnostic.file()) || line < 0 || line >= lines)
         continue;
       byLine.merge(
@@ -1572,6 +1589,12 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     active.findingMarks(lineMarks);
   }
 
+  private boolean inlineFindingCurrent(String text) {
+    var diagnostic = inlineFinding.diagnostic();
+    return diagnostic.displayRange(text).line() == inlineLine
+        && lsp.diagnostics().contains(diagnostic);
+  }
+
   private FindingCard showInline(Findings.Finding f) {
     var active = editor.selectedEditor();
     var d = f.diagnostic();
@@ -1579,10 +1602,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (inlineEditor != null && inlineEditor != active) inlineEditor.hideCard();
     inlineFinding = f;
     inlineEditor = active;
+    inlineLine = active.area().getCaretLineNumber();
     var card = new FindingCard(messages.finding(f), () -> run("finding.close"));
     inlineCard = card;
     card.bindFindingKeys(this::run);
-    active.showCard(d.line(), card, false);
+    active.showCard(inlineLine, card, false);
     card.scrollRectToVisible(new Rectangle(card.getSize()));
     return card;
   }
@@ -3582,7 +3606,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Opens the diagnostic's file with the caret on the start of its range.
   void goTo(LanguageServer.Diagnostic diagnostic) {
-    navigateFinding(DiagnosticLocation.from(diagnostic), null, FindingPresentation.SOURCE);
+    var location = DiagnosticLocation.from(diagnostic);
+    if (location.isPresent() && !lsp.diagnostics().contains(diagnostic))
+      location = location.map(DiagnosticLocation::primary);
+    navigateFinding(location, null, FindingPresentation.SOURCE);
   }
 
   private enum FindingPresentation {
@@ -3624,7 +3651,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     var diagnostic = finding == null ? null : finding.diagnostic();
     boolean live = diagnostic != null && lsp.diagnostics().contains(diagnostic);
     editor.openFindingLocation(
-        location,
+        diagnostic != null && !live ? location.map(DiagnosticLocation::primary) : location,
         () ->
             !disposed
                 && origin.equals(findingOrigin())

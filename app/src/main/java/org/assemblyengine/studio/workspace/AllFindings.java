@@ -8,7 +8,9 @@ import java.awt.Point;
 import java.awt.Rectangle;
 import java.awt.event.FocusAdapter;
 import java.awt.event.FocusEvent;
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -32,6 +34,7 @@ import org.assemblyengine.studio.cli.PlanEvents;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
 import org.assemblyengine.studio.findings.Findings.Finding;
+import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic.SourceRange;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
@@ -52,9 +55,12 @@ final class AllFindings {
     }
 
     String place() {
-      var d = finding.diagnostic();
-      // The site-relative path, since two design files in different folders can share a name.
-      return live() ? d.file() + ":" + (d.line() + 1) : source;
+      return live() ? place(finding.diagnostic().displayRange()) : source;
+    }
+
+    String place(SourceRange range) {
+      // The site-relative path distinguishes design files with the same name.
+      return finding.diagnostic().file() + ":" + (range.line() + 1);
     }
   }
 
@@ -149,13 +155,14 @@ final class AllFindings {
         row -> {
           var f = row.finding();
           String title = FindingCopy.title(f);
+          String place = place(row);
           return new ListRows.Cell(
               FindingCopy.headline(f),
-              row.place(),
+              place,
               Icons.get(
                   SeverityStyle.iconName(f), StudioTheme.px("icon-sm"), SeverityStyle.textToken(f)),
               false,
-              title + " · " + row.place(),
+              title + " · " + place,
               null,
               true,
               true);
@@ -379,20 +386,33 @@ final class AllFindings {
     }
   }
 
-  private static boolean matches(Row row, String words) {
+  private boolean matches(Row row, String words) {
     var f = row.finding();
     var text =
         String.join(
                 "\n",
                 FindingCopy.headline(f),
                 FindingCopy.title(f),
-                row.place(),
+                place(row),
                 row.source(),
                 f.code() == null ? "" : f.code(),
                 f.name(),
                 f.message() == null ? "" : f.message())
             .toLowerCase(java.util.Locale.ROOT);
     return text.contains(words);
+  }
+
+  private String place(Row row) {
+    return row.live() ? row.place(sourceRange(row.finding())) : row.place();
+  }
+
+  private SourceRange sourceRange(Finding finding) {
+    var diagnostic = finding.diagnostic();
+    if (diagnostic.repairLocation() == null) return diagnostic.primaryRange();
+    return site.lsp()
+        .buffer(Path.of(diagnostic.file()))
+        .map(diagnostic::displayRange)
+        .orElseGet(diagnostic::displayRange);
   }
 
   /// The live findings the filter leaves, in file and range order, which Next and Previous walk.
@@ -402,9 +422,10 @@ final class AllFindings {
     for (int i = 0; i < model.getSize(); i++)
       if (model.getElementAt(i).live()) out.add(model.getElementAt(i).finding());
     out.sort(
-        java.util.Comparator.comparing((Finding f) -> f.diagnostic().file())
-            .thenComparingInt(f -> f.diagnostic().line())
-            .thenComparingInt(f -> f.diagnostic().start()));
+        Comparator.comparing((Finding f) -> f.diagnostic().file())
+            .thenComparing(
+                this::sourceRange,
+                Comparator.comparingInt(SourceRange::line).thenComparingInt(SourceRange::start)));
     return out;
   }
 

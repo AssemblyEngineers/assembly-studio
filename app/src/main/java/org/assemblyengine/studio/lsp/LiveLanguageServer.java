@@ -8,6 +8,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.net.URI;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -70,6 +71,8 @@ import org.assemblyengine.studio.lifecycle.ChildProcesses;
 /// the polite shutdown's bound. Two processes Studio started never write one site's files together.
 public final class LiveLanguageServer implements LanguageServer {
   private static final int MAX_BODY = 8 * 1024 * 1024;
+  // An optional source location must not monopolize the protocol reader or retain a large buffer.
+  private static final int MAX_REPAIR_SOURCE = 1024 * 1024;
 
   /// The compile limit Studio asks `ae serve` for, in seconds. It is the contract's default, sent
   /// explicitly so the request timeout below can be derived from it.
@@ -1314,14 +1317,17 @@ public final class LiveLanguageServer implements LanguageServer {
   private void diagnosticsMessage(Map<String, Object> params, long epoch) {
     var target = transport;
     try {
-      var file = path(Path.of(URI.create((String) params.get("uri"))).toAbsolutePath());
-      var publication =
-          diagnosticPublication(file, params.get("version"), params.get("diagnostics"), epoch);
+      var document = URI.create((String) params.get("uri"));
+      var file = path(Path.of(document).toAbsolutePath());
+      var entries = arr(params.get("diagnostics"));
+      var publication = diagnosticPublication(file, params.get("version"), entries, epoch);
       if (publication == null) return;
+      var repairText =
+          entries.stream().anyMatch(RepairLocation::advertised) ? repairText(publication) : null;
       var path = publication.path();
       var list = new ArrayList<Diagnostic>();
-      for (Object item : arr(params.get("diagnostics")))
-        list.add(parseDiagnostic(path, publication.source(), obj(item)));
+      for (Object item : entries)
+        list.add(parseDiagnostic(path, publication.source(), document, repairText, obj(item)));
       if (!publishDiagnostics(target, epoch, publication, list)) return;
       changed();
       refreshElements();
@@ -1354,32 +1360,47 @@ public final class LiveLanguageServer implements LanguageServer {
     return number.intValue() == compiled.version() || arr(diagnostics).isEmpty();
   }
 
-  private static Diagnostic parseDiagnostic(String path, Doc source, Map<String, Object> d) {
-    var range = obj(d.get("range"));
-    var start = obj(range.get("start"));
-    var end = obj(range.get("end"));
+  private String repairText(DiagnosticPublication publication) {
+    if (publication.source() != null) {
+      var text = publication.source().text();
+      return text.length() <= MAX_REPAIR_SOURCE ? text : null;
+    }
+    // A late publication of a closed overlay does not say what is in the saved file.
+    return publication.version() == null ? readRepairText(site, publication.file()) : null;
+  }
+
+  /// Read the same strict UTF-8 text as the editor, including any BOM and original line endings.
+  static String readRepairText(Path site, Path file) {
+    try {
+      var bytes = SitePath.readBytes(site, file, MAX_REPAIR_SOURCE);
+      return bytes == null
+          ? null
+          : StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+    } catch (IOException | IllegalArgumentException unreadable) {
+      return null;
+    }
+  }
+
+  private static Diagnostic parseDiagnostic(
+      String path, Doc source, URI document, String repairText, Map<String, Object> d) {
+    var primary = primaryDiagnosticRange(d.get("range"));
     var data = d.get("data") instanceof Map<?, ?> ? obj(d.get("data")) : Map.<String, Object>of();
-    int line = integer(start.get("line"));
-    int column = integer(start.get("character"));
-    int endLine = integer(end.get("line"));
-    int endColumn = integer(end.get("character"));
     int severity = integer(d.get("severity"));
-    if (line < 0
-        || column < 0
-        || endLine != line
-        || endColumn < column
-        || (severity != 1
+    if ((severity != 1
             && severity != 2
             && (severity != 3 || !"pending".equals(data.get("standing"))))
         || !(d.get("code") instanceof String)
         || !(d.get("message") instanceof String))
       throw new IllegalArgumentException("Invalid diagnostic");
-    var choiceSource = diagnosticChoiceSource(source, data, line, column, endColumn);
+    boolean positioned =
+        data.containsKey("line")
+            ? data.get("line") != null
+            : primary.line() != 0 || primary.start() != 0 || primary.end() != 0;
     return new Diagnostic(
         path,
-        line,
-        column,
-        endColumn,
+        primary.line(),
+        primary.start(),
+        primary.end(),
         severity,
         str(d.get("code")),
         str(data.get("member")),
@@ -1389,22 +1410,34 @@ public final class LiveLanguageServer implements LanguageServer {
         firstText(data.get("steps"), "text"),
         fixTitle(data.get("fixes")),
         str(data.get("name")),
-        data.containsKey("line")
-            ? data.get("line") != null
-            : line != 0 || column != 0 || endColumn != 0,
+        positioned,
         str(data.get("standing")),
-        choiceSource);
+        diagnosticChoiceSource(source, data, primary),
+        positioned ? RepairLocation.checked(document, d, primary, repairText) : null);
+  }
+
+  private static Diagnostic.SourceRange primaryDiagnosticRange(Object value) {
+    var range = obj(value);
+    var start = obj(range.get("start"));
+    var end = obj(range.get("end"));
+    int line = integer(start.get("line"));
+    int column = integer(start.get("character"));
+    int endLine = integer(end.get("line"));
+    int endColumn = integer(end.get("character"));
+    if (line < 0 || column < 0 || endLine != line || endColumn < column)
+      throw new IllegalArgumentException("Invalid diagnostic range");
+    return new Diagnostic.SourceRange(line, column, endColumn);
   }
 
   private static Diagnostic.ChoiceSource diagnosticChoiceSource(
-      Doc source, Map<String, Object> data, int line, int column, int endColumn) {
+      Doc source, Map<String, Object> data, Diagnostic.SourceRange range) {
     if (source == null || !"unsupported_choice".equals(data.get("cause"))) return null;
     var text = source.text();
-    int from = Diagnostic.sourceOffset(text, line, column, endColumn);
+    int from = range.offsetIn(text);
+    int length = range.end() - range.start();
     // The held value is the bare word the finding marks.
-    if (from < 0 || endColumn - column < 1) return null;
-    return new Diagnostic.ChoiceSource(
-        text.substring(from, from + endColumn - column), source.version());
+    if (from < 0 || length < 1) return null;
+    return new Diagnostic.ChoiceSource(text.substring(from, from + length), source.version());
   }
 
   private synchronized boolean publishDiagnostics(

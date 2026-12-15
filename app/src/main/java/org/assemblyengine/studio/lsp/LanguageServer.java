@@ -218,6 +218,7 @@ public interface LanguageServer extends AutoCloseable {
   /// @param end the 0-based column where it ends, exclusive
   /// @param severity the LSP severity: 1 is an error, 2 a warning
   /// @param cells the world cells the finding points at, from its data, or none
+  /// @param repairLocation the checked source location for presentation, when the engine gives one
   record Diagnostic(
       String file,
       int line,
@@ -234,7 +235,8 @@ public interface LanguageServer extends AutoCloseable {
       String namedPart,
       boolean positioned,
       String standing,
-      ChoiceSource choiceSource) {
+      ChoiceSource choiceSource,
+      RepairLocation repairLocation) {
     public Diagnostic {
       if (cells == null) cells = FindingCells.none();
       step = step == null ? "" : step;
@@ -243,6 +245,78 @@ public interface LanguageServer extends AutoCloseable {
 
     /// The offending source token from the open document version that reported it.
     public record ChoiceSource(String literal, int version) {}
+
+    /// A single-line range in zero-based UTF-16 coordinates, with an exclusive end.
+    public record SourceRange(int line, int start, int end) {
+      public int offsetIn(String text) {
+        int offset = sourceOffset(text, line, start, end);
+        if (offset < 0
+            || splitsSurrogate(text, offset)
+            || splitsSurrogate(text, offset + (end - start))) return -1;
+        return offset;
+      }
+
+      private static boolean splitsSurrogate(String text, int offset) {
+        return offset > 0
+            && offset < text.length()
+            && Character.isHighSurrogate(text.charAt(offset - 1))
+            && Character.isLowSurrogate(text.charAt(offset));
+      }
+    }
+
+    /// The Engine finding's range, used when matching and requesting code actions.
+    public SourceRange primaryRange() {
+      return new SourceRange(line, start, end);
+    }
+
+    /// The range to show beside the finding when no editor buffer is being consulted.
+    public SourceRange displayRange() {
+      return repairLocation == null ? primaryRange() : repairLocation.range();
+    }
+
+    /// Uses the repair range only in the same source text it was checked against.
+    public SourceRange displayRange(String text) {
+      return repairLocation != null && repairLocation.matches(text)
+          ? repairLocation.range()
+          : primaryRange();
+    }
+
+    public Diagnostic(
+        String file,
+        int line,
+        int start,
+        int end,
+        int severity,
+        String code,
+        String name,
+        String cause,
+        String message,
+        FindingCells cells,
+        String step,
+        String fixTitle,
+        String namedPart,
+        boolean positioned,
+        String standing,
+        ChoiceSource choiceSource) {
+      this(
+          file,
+          line,
+          start,
+          end,
+          severity,
+          code,
+          name,
+          cause,
+          message,
+          cells,
+          step,
+          fixTitle,
+          namedPart,
+          positioned,
+          standing,
+          choiceSource,
+          null);
+    }
 
     public Diagnostic(
         String file,
