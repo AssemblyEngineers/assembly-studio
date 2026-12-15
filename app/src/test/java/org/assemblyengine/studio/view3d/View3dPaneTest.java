@@ -33,6 +33,7 @@ import javax.swing.InputMap;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
+import javax.swing.JTextArea;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoScene;
@@ -2121,13 +2122,13 @@ public class View3dPaneTest {
         view.moveTo(new Camera(3, -64, 3, 2, 0.5, 60));
         view.selectElement("platform", new LanguageServer.Box(400, -64, 400, 408, -64, 408));
         assertEquals(
-            "platform is out of view", ((JLabel) named(view, "previewOutOfView")).getText());
+            "platform is out of view", ((JTextArea) named(view, "previewOutOfView")).getText());
         view.elementsChecked(newPosts(2000, 2010));
         assertNull(view.newElementsUnavailable());
         assertEquals("2 new elements are out of view", view.newElementsNotice());
         // The builder's own selection is still said in the row under the view.
         assertEquals(
-            "platform is out of view", ((JLabel) named(view, "previewOutOfView")).getText());
+            "platform is out of view", ((JTextArea) named(view, "previewOutOfView")).getText());
       });
     } finally {
       SwingUtilities.invokeAndWait(pane[0]::close);

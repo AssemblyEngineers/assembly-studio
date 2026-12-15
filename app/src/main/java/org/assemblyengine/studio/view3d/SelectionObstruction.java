@@ -24,6 +24,11 @@ public record SelectionObstruction(Shown selection, Integer cut, boolean designH
         : new SelectionObstruction(selection, cut, designHidden);
   }
 
+  public String revealLabel() {
+    if (cut == null) return "Show design layer";
+    return designHidden ? "Show design and raise cutaway" : "Reveal above cutaway";
+  }
+
   public String message() {
     if (cut == null)
       return "The design layer is hidden, including the cells for " + selection.name() + ".";

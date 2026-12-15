@@ -934,7 +934,7 @@ class LiveCameraTest {
     return edt(() -> {
       var notice = view.view3dPane().newElementsNotice();
       if (notice != null) return notice;
-      return named(view.view3dPane(), "previewOutOfView") instanceof javax.swing.JLabel label
+      return named(view.view3dPane(), "previewOutOfView") instanceof javax.swing.JTextArea label
           ? label.getText()
           : null;
     });
@@ -1419,7 +1419,7 @@ class LiveCameraTest {
       // The empty view offers Fit to site while the status row keeps the camera distance.
       assertFalse(
           edt(() ->
-              named(view.view3dPane(), "previewOutOfView") instanceof javax.swing.JLabel row
+              named(view.view3dPane(), "previewOutOfView") instanceof javax.swing.JTextArea row
                   && shownIn(view.view3dPane(), row)),
           "The row under the view says it as well");
       var fit = (AbstractButton) edt(() -> named(view.view3dPane(), "previewFitToSite"));

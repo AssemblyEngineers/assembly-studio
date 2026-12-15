@@ -8,10 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.Dimension;
+import java.awt.event.ActionEvent;
+import java.awt.event.HierarchyEvent;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Proxy;
@@ -24,9 +28,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicLong;
+import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.JMenu;
 import javax.swing.JMenuItem;
+import javax.swing.JTextArea;
+import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.MenuBars;
@@ -47,6 +54,8 @@ import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 class SelectionRevealTest {
   private static final String SHOW = "view.show-selection";
@@ -57,6 +66,8 @@ class SelectionRevealTest {
   private static final String SNAPSHOT = "c".repeat(64);
   private static final String PATH = "bend";
   private static final String BOX = "platform";
+  private static final Dimension NARROW = new Dimension(250, 520);
+  private static final String COMBINED = "Show design and raise cutaway";
   private static final ShapeId VERTICES = new ShapeId("vertices", -1, null);
   // The outline is off screen, but the origin tile is still within streaming range.
   private static final Camera AWAY = new Camera(70, 25, 70, 2 + Math.PI, 0.5, 20);
@@ -76,7 +87,9 @@ class SelectionRevealTest {
         view.localScene().showLayers(true, false);
         pane.cutAbove(-62);
         var shared = "The 3D cutaway at Y -62 hides bend at Y -60.";
-        assertEquals(shared, label(pane, "previewOutOfView"));
+        assertEquals(shared, previewText(pane).getText());
+        assertInlineAction(pane, REVEAL, "Reveal above cutaway");
+        assertEquals(AWAY, pane.camera());
         assertEquals(shared + " Use Show in view first.", view.unavailableReason(REVEAL));
         var show = viewMenuItem(view, SHOW);
         assertTrue(show.isEnabled());
@@ -157,9 +170,14 @@ class SelectionRevealTest {
 
         view.run(SHOW);
         assertNull(view.unavailableReason(REVEAL));
+        var framed = pane.camera();
+        var button = assertInlineAction(pane, REVEAL, "Reveal above cutaway");
+        space(button, "pressed SPACE");
         view.selectElementForTest(BOX);
+        space(button, "released SPACE");
         view.run(REVEAL);
-        assertEquals(-62, pane.cutLevel(), "a request for bend cannot reveal platform");
+        assertView(fixture, framed, -62, true);
+        assertFalse(view.statusBar().hasAction(RESTORE));
         assertNotNull(view.unavailableReason(RESTORE));
       });
     }
@@ -186,28 +204,45 @@ class SelectionRevealTest {
     }
   }
 
-  @Test
-  void aBoxRevealsItsWholeVolumeAndRestoresTheCameraCutAndLayer() throws Exception {
-    try (var fixture = open(BOX)) {
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aBoxRevealsItsWholeVolumeAndRestoresInTheSameNarrowNotice(Theme theme) throws Exception {
+    try (var fixture = open(BOX, theme)) {
+      var view = fixture.view();
+      var pane = fixture.pane();
       SwingUtilities.invokeAndWait(() -> {
-        var view = fixture.view();
-        var pane = fixture.pane();
         view.localScene().showLayers(true, false);
         pane.cutAbove(-62);
-        view.run(SHOW);
-        var framed = pane.camera();
-        assertNotEquals(AWAY, framed);
+        assertView(fixture, AWAY, -62, false);
         assertEquals(
             "The design layer is hidden and the 3D cutaway at Y -62 is below platform.",
-            label(view.statusBar(), "statusMessage"));
-        view.run(REVEAL);
-        assertEquals(-58, pane.cutLevel());
-        assertTrue(view.localScene().designShown());
-        assertEquals(framed, pane.camera());
-        view.run(RESTORE);
-        assertEquals(-62, pane.cutLevel());
-        assertFalse(view.localScene().designShown());
-        assertEquals(AWAY, pane.camera());
+            previewText(pane).getText());
+        assertFalse(view.statusBar().hasAction(REVEAL));
+      });
+      captureNotice(theme, pane, "selection-reveal", REVEAL, COMBINED);
+      var button = onEdt(() -> assertInlineAction(pane, REVEAL, COMBINED));
+      var reparented = new AtomicLong();
+      SwingUtilities.invokeAndWait(() -> {
+        button.addHierarchyListener(event -> {
+          if ((event.getChangeFlags() & HierarchyEvent.PARENT_CHANGED) != 0)
+            reparented.incrementAndGet();
+        });
+        pressSpace(button);
+        var framed = pane.camera();
+        assertNotEquals(AWAY, framed);
+        assertView(fixture, framed, -58, true);
+        assertTrue(view.statusBar().hasAction(RESTORE));
+        view.statusBar().message(null);
+        assertSame(button, assertInlineAction(pane, RESTORE, "Restore view"));
+        assertEquals(
+            "Design layer shown and cutaway raised to Y -58.", previewText(pane).getText());
+      });
+      captureNotice(theme, pane, "selection-restore", RESTORE, "Restore view");
+      SwingUtilities.invokeAndWait(() -> {
+        pressSpace(button);
+        assertView(fixture, AWAY, -62, false);
+        assertSame(button, assertInlineAction(pane, REVEAL, COMBINED));
+        assertEquals(0L, reparented.get(), "the link must keep its place in the focus order");
       });
     }
   }
@@ -221,21 +256,122 @@ class SelectionRevealTest {
         view.localScene().showLayers(true, false);
         pane.cutAbove(-62);
         view.run(SHOW);
+        var framed = pane.camera();
+        var button = assertInlineAction(pane, REVEAL, COMBINED);
+        space(button, "pressed SPACE");
         pane.cutAbove(-61);
         assertEquals(
             "The design layer is hidden, including the cells for platform.",
             label(view.statusBar(), "statusMessage"));
-        view.run(REVEAL);
-        assertEquals(-61, pane.cutLevel());
-        assertTrue(view.localScene().designShown());
+        assertSame(button, assertInlineAction(pane, REVEAL, "Show design layer"));
+        space(button, "released SPACE");
+        assertView(fixture, framed, -61, false);
+        button.doClick(0);
+        assertView(fixture, framed, -61, true);
         var manual = AWAY.lookingAt(20, -59, 20);
         pane.moveTo(manual);
-        view.run(RESTORE);
-        assertEquals(-61, pane.cutLevel());
-        assertFalse(view.localScene().designShown());
-        assertEquals(manual, pane.camera());
+        assertInlineAction(pane, RESTORE, "Restore view").doClick(0);
+        assertView(fixture, manual, -61, false);
       });
     }
+  }
+
+  @Test
+  void aStatusRevealCannotChangeASettingHiddenAfterShowInView() throws Exception {
+    try (var fixture = open(BOX)) {
+      SwingUtilities.invokeAndWait(() -> {
+        var view = fixture.view();
+        var pane = fixture.pane();
+        pane.cutAbove(-62);
+        view.run(SHOW);
+        var framed = pane.camera();
+        view.localScene().showLayers(true, false);
+        assertInlineAction(pane, REVEAL, COMBINED);
+        view.statusBar().runAction(REVEAL);
+        assertView(fixture, framed, -58, false);
+        view.statusBar().runAction(RESTORE);
+        assertView(fixture, AWAY, -62, false);
+      });
+    }
+  }
+
+  @Test
+  void restoreTracksWhatRemainsAfterTheBuilderChangesTheView() throws Exception {
+    try (var fixture = open(BOX)) {
+      SwingUtilities.invokeAndWait(() -> {
+        var pane = fixture.pane();
+        pane.cutAbove(-62);
+        assertInlineAction(pane, REVEAL, "Reveal above cutaway").doClick(0);
+        var framed = pane.camera();
+        pane.cutAbove(-57);
+        assertInlineAction(pane, RESTORE, "Restore view");
+        pane.moveTo(AWAY);
+        assertEquals(
+            "There are no earlier view settings to restore.",
+            fixture.view().unavailableReason(RESTORE));
+        var button = (JButton) named(pane, "previewShowSelection");
+        if (button != null) assertEquals(SHOW, button.getClientProperty("studio.actionId"));
+        pane.moveTo(framed);
+        assertInlineAction(pane, RESTORE, "Restore view").doClick(0);
+        assertView(fixture, AWAY, -57, true);
+      });
+    }
+  }
+
+  private static JTextArea previewText(View3dPane pane) {
+    return (JTextArea) named(pane, "previewOutOfView");
+  }
+
+  private static JButton assertInlineAction(View3dPane pane, String id, String label) {
+    var button = (JButton) named(pane, "previewShowSelection");
+    assertNotNull(button);
+    assertEquals(id, button.getClientProperty("studio.actionId"));
+    assertEquals(label, button.getText());
+    assertEquals(label, button.getAccessibleContext().getAccessibleName());
+    assertTrue(button.isFocusable());
+    return button;
+  }
+
+  private static void captureNotice(
+      Theme theme, View3dPane pane, String image, String id, String label) throws Exception {
+    ReviewScreenshotTest.shoot(
+        image,
+        theme,
+        pane,
+        NARROW,
+        () -> {
+          var action = assertInlineAction(pane, id, label);
+          assertTrue(
+              action.getWidth() >= action.getPreferredSize().width,
+              () ->
+                  label
+                      + " is "
+                      + action.getWidth()
+                      + " wide, needs "
+                      + action.getPreferredSize().width);
+          assertEquals(action.getSize(), action.getVisibleRect().getSize());
+          var text = previewText(pane);
+          assertEquals(text.getText(), text.getAccessibleContext().getAccessibleName());
+          assertTrue(text.getHeight() >= text.getPreferredSize().height);
+          assertEquals(text.getSize(), text.getVisibleRect().getSize());
+        });
+  }
+
+  private static void pressSpace(JButton button) {
+    space(button, "pressed SPACE");
+    space(button, "released SPACE");
+  }
+
+  private static void space(JButton button, String key) {
+    var binding = button.getInputMap().get(KeyStroke.getKeyStroke(key));
+    assertNotNull(binding);
+    button.getActionMap().get(binding).actionPerformed(new ActionEvent(button, 0, key));
+  }
+
+  private static void assertView(Fixture fixture, Camera camera, int cut, boolean design) {
+    assertEquals(camera, fixture.pane().camera());
+    assertEquals(cut, fixture.pane().cutLevel());
+    assertEquals(design, fixture.view().localScene().designShown());
   }
 
   private static JMenuItem viewMenuItem(WorkspaceView view, String id) {
@@ -254,6 +390,10 @@ class SelectionRevealTest {
   }
 
   private Fixture open(String name) throws Exception {
+    return open(name, Theme.DARK);
+  }
+
+  private Fixture open(String name, Theme theme) throws Exception {
     var site = root.toRealPath();
     Files.writeString(site.resolve("site.ae"), "site sample {}\n");
     Files.writeString(
@@ -273,7 +413,7 @@ class SelectionRevealTest {
             site, language(terrain), List.of(Path.of("site.ae"), Path.of(FILE)));
     var view =
         onEdt(() -> {
-          StudioTheme.install(Theme.DARK);
+          StudioTheme.install(theme);
           var workspace = new WorkspaceView(local, path -> {}, StudioTheme::switchTo, null, null);
           workspace.setSize(1440, 900);
           layout(workspace);
@@ -339,6 +479,7 @@ class SelectionRevealTest {
   private static CompletableFuture<Object> reply(String method, Map<?, ?> params, Terrain terrain) {
     return switch (method) {
       case "ae/workspace/members" -> CompletableFuture.completedFuture(members(params));
+      case "ae/tool/list" -> CompletableFuture.completedFuture(Map.of("tools", List.of()));
       case "ae/scene/tiles" -> CompletableFuture.completedFuture(terrain.tiles(params));
       case "ae/scene/designCells" -> terrain.designCells(params);
       default -> CompletableFuture.failedFuture(new UnsupportedOperationException(method));

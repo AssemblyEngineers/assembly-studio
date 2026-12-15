@@ -32,10 +32,12 @@ import org.assemblyengine.studio.ui.SolveOwnerText;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
+import org.assemblyengine.studio.view3d.View3dPane.SelectionNotice;
 
 /// Owns the shared footer slot and the notices that compete for it on the event thread.
 final class PreviewNotices {
   private static final String CHOOSE_ASSETS = "scene.choose-assets";
+  private static final String SHOW_SELECTION = "view.show-selection";
 
   private record AssetCopy(String status, String action) {}
 
@@ -99,13 +101,14 @@ final class PreviewNotices {
   private BooleanSupplier canRetryEdit;
   private Runnable editRetry;
 
-  private final JLabel selectionText = Ui.small("", "text-secondary");
+  private final Prose selectionText = Prose.small("", "text-secondary");
   private final JButton selectionAction =
-      Buttons.link(Actions.get("view.show-selection").name(), Buttons.Height.COMPACT);
-  private final JPanel selectionRow =
-      new StudioPanel(new BorderLayout(StudioTheme.px("space-8"), 0));
-  private final PaneContent selectionBar = PaneContent.bar(selectionRow);
+      Buttons.link(Actions.get(SHOW_SELECTION).name(), Buttons.Height.COMPACT);
+  private final PaneContent selectionBar =
+      PaneContent.bar(new WrappingNoticeRow(selectionText, selectionAction, true));
   private String selectionName;
+  private String selectionMessage = "";
+  private SelectionNotice selectionOverride;
 
   private final Prose solveText = Prose.small("", "text-secondary");
   private final JButton solveAction = Buttons.link("Go to element", Buttons.Height.COMPACT);
@@ -155,12 +158,10 @@ final class PreviewNotices {
   }
 
   private void mountSelection() {
-    selectionRow.setOpaque(false);
-    selectionText.putClientProperty("html.disable", true);
     selectionText.setName("previewOutOfView");
+    selectionText.setFocusable(false);
     selectionAction.setName("previewShowSelection");
-    selectionRow.add(selectionText, BorderLayout.CENTER);
-    selectionRow.add(selectionAction, BorderLayout.LINE_END);
+    selectionAction.putClientProperty("studio.actionId", SHOW_SELECTION);
   }
 
   private void mountSolve() {
@@ -182,7 +183,11 @@ final class PreviewNotices {
   }
 
   void bindActions(Runnable showSelection, Runnable retryEdit, Supplier<ViewMode> mode) {
-    bind(selectionAction, "view.show-selection", showSelection);
+    selectionAction.addActionListener(event -> {
+      if (selectionBar.getParent() != slot) return;
+      if (selectionOverride == null) dispatch.accept(SHOW_SELECTION, showSelection);
+      else selectionOverride.invoke().run();
+    });
     bind(saveRetry, "scene.retry-edit", retryEdit);
     bind(
         cancelLoading, PreviewLoading.CANCEL, () -> runProgress(mode.get(), PreviewLoading.CANCEL));
@@ -227,12 +232,35 @@ final class PreviewNotices {
   }
 
   boolean selection(String name, String message) {
-    if (Objects.equals(name, selectionName) && message.equals(selectionText.getText()))
-      return false;
+    if (Objects.equals(name, selectionName) && message.equals(selectionMessage)) return false;
     selectionName = name;
+    selectionMessage = message;
+    if (selectionOverride == null) updateSelectionRow();
+    return true;
+  }
+
+  void selectionOverride(SelectionNotice notice) {
+    selectionOverride = notice;
+    updateSelectionRow();
+  }
+
+  private void updateSelectionRow() {
+    var notice = selectionOverride;
+    var message = notice == null ? selectionMessage : notice.message();
+    var id = notice == null ? SHOW_SELECTION : notice.actionId();
+    var label = notice == null ? Actions.get(SHOW_SELECTION).name() : notice.label();
+    // Keep focus on the button when its purpose changes. Cancel an in-progress press so its
+    // release cannot activate a newly displayed action or a different selection.
+    var model = selectionAction.getModel();
+    model.setArmed(false);
+    model.setPressed(false);
     selectionText.setText(message);
     selectionText.setToolTipText(message.isEmpty() ? null : message);
-    return true;
+    selectionText.getAccessibleContext().setAccessibleName(message);
+    selectionAction.putClientProperty("studio.actionId", id);
+    selectionAction.setText(label);
+    selectionBar.revalidate();
+    selectionBar.repaint();
   }
 
   void editSave(String message, BooleanSupplier stillCurrent, Runnable retry) {
@@ -417,6 +445,7 @@ final class PreviewNotices {
   }
 
   private Component selectionNotice(Context context) {
+    if (selectionOverride != null) return selectionBar;
     if (selectionName == null) return null;
     // With only declarations to draw, the selected outline's cut is the useful destination.
     if (context.sliced()

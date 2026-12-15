@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JTextArea;
 import javax.swing.JTree;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
@@ -239,7 +240,7 @@ class RealDeclarationPickTest {
   private static void assertSelectionReveal(WorkspaceView view, String direction) {
     var pane = view.view3dPane();
     layout(view);
-    var notice = (JLabel) visible(pane, c -> "previewOutOfView".equals(c.getName()));
+    var notice = (JTextArea) visible(pane, c -> "previewOutOfView".equals(c.getName()));
     assertNotNull(notice, direction);
     assertTrue(notice.getText().endsWith(direction), notice.getText());
     var button = selectionAction(pane);

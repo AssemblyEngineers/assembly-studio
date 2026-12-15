@@ -19,8 +19,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
-import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.lsp.DesignState;
@@ -598,7 +598,7 @@ class ModesTest {
         var camera = pane.camera();
         pane.selectElement("canopy", new LanguageServer.Box(0, 88, 0, 1, 88, 0));
         pane.cutAbove(70);
-        var notice = componentNamed(pane, "previewOutOfView", JLabel.class);
+        var notice = componentNamed(pane, "previewOutOfView", JTextArea.class);
         assertNotNull(notice);
         assertEquals(
             "The 3D cutaway at Y 70 hides canopy, which starts at Y 88.", notice.getText());

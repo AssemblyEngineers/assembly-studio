@@ -157,8 +157,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private static final String UNDO_DESIGN_EDIT = "edit.undo-workspace-edit";
-  private static final String REVEAL_SELECTION = "view.reveal-selection";
-  private static final String RESTORE_REVEAL = "view.restore-reveal";
+  private static final String REVEAL_SELECTION = SelectionReveal.REVEAL;
+  private static final String RESTORE_REVEAL = SelectionReveal.RESTORE;
 
   // How long the 3D camera rests before the tile streamer is told where it is.
   private static final int SCENE_PAUSE_MILLIS = 120;
@@ -207,7 +207,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final CommandBindings commands = new CommandBindings();
   private final PreviewCommands previewCommands;
   private final DrawingCommands drawingCommands;
-  private SelectionReveal selectionReveal;
+  private final SelectionReveal selectionReveal = new SelectionReveal();
+  private SelectionReveal.InlineAction revealNotice;
+  private boolean changingRevealView;
 
   private JDialog languageDialog;
   private final DocumentDialogs dialogs = new DocumentDialogs(this);
@@ -3809,6 +3811,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("scene.show-finding", () -> showFindingInPreview(findings.selectedFinding()));
     shapeNavigation.bind(commands);
     view3d.onSelectionVisibilityChange(this::selectionVisibilityChanged);
+    view3d.onCameraChange(camera -> refreshRestoreNotice());
+    view3d.onOptionChange(this::refreshRestoreNotice);
   }
 
   private boolean planSelectedForPreview() {
@@ -3857,18 +3861,20 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void retireStaleReveal() {
-    if (selectionReveal == null || selectionReveal.target().equals(selectionRevealTarget())) return;
-    selectionReveal = null;
-    if (status.hasAction(REVEAL_SELECTION) || status.hasAction(RESTORE_REVEAL))
-      status.message(null);
-    arrangementChanged();
+    var target = selectionRevealTarget();
+    if (selectionReveal.retire(target)) {
+      if (status.hasAction(REVEAL_SELECTION) || status.hasAction(RESTORE_REVEAL))
+        status.message(null);
+      arrangementChanged();
+    }
+    refreshRevealNotice(target);
   }
 
   private void selectionVisibilityChanged() {
     if (disposed) return;
     retireStaleReveal();
-    if (selectionReveal instanceof SelectionReveal.Request request
-        && status.hasAction(REVEAL_SELECTION)) {
+    var request = selectionReveal.request(selectionRevealTarget());
+    if (request != null && status.hasAction(REVEAL_SELECTION)) {
       var remaining = request.remaining(view3d.selectionObstruction());
       if (remaining == null) status.message(SelectionReveal.NO_LONGER_HIDDEN);
       else noteObstruction(request, remaining);
@@ -3876,15 +3882,55 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     arrangementChanged();
   }
 
-  private boolean currentReveal(SelectionReveal expected) {
-    return expected == selectionReveal && expected.target().equals(selectionRevealTarget());
+  private SelectionReveal.InlineAction inlineRevealFor(SelectionReveal.Target target) {
+    return selectionReveal.inline(target, view3d.selectionObstruction(), selectionView());
+  }
+
+  private void refreshRevealNotice(SelectionReveal.Target target) {
+    if (disposed || changingRevealView) return;
+    var next = inlineRevealFor(target);
+    if (next == revealNotice || next instanceof SelectionReveal.Offer && next.equals(revealNotice))
+      return;
+    revealNotice = next;
+    view3d.selectionNotice(
+        next == null
+            ? null
+            : new View3dPane.SelectionNotice(
+                next.message(), next.id(), next.label(), () -> runInlineReveal(next)));
+  }
+
+  private void refreshRestoreNotice() {
+    if (disposed) return;
+    var target = selectionRevealTarget();
+    if (selectionReveal.restore(target) != null) refreshRevealNotice(target);
+  }
+
+  private void runInlineReveal(SelectionReveal.InlineAction expected) {
+    if (disposed || changingRevealView || expected != revealNotice) return;
+    if (expected instanceof SelectionReveal.Restore restore) {
+      runSelectionReveal(restore, RESTORE_REVEAL);
+    } else if (expected instanceof SelectionReveal.Offer offer) {
+      dispatch(REVEAL_SELECTION, () -> revealOffered(offer));
+    }
+  }
+
+  private String revealOffered(SelectionReveal.Offer offer) {
+    // The inline link already names its settings, so it can frame and reveal in one command.
+    changeRevealView(() -> {
+      if (revealNotice != offer || !offer.equals(inlineRevealFor(selectionRevealTarget()))) return;
+      var request = selectionReveal.framedFor(offer);
+      if (request == null) request = frameSelectionReveal(offer.target(), offer.obstruction());
+      if (request != null) applyReveal(request);
+    });
+    return null;
   }
 
   private String revealSelectionUnavailable() {
     var blocked = view3d.selectionFramingUnavailable();
     if (blocked != null) return blocked;
     var current = view3d.selectionObstruction();
-    if (!(selectionReveal instanceof SelectionReveal.Request request) || !currentReveal(request))
+    var request = selectionReveal.request(selectionRevealTarget());
+    if (request == null)
       return current == null
           ? "Nothing hides the selection."
           : current.message() + " Use Show in view first.";
@@ -3901,31 +3947,29 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// The link belongs to the request that produced its text, even if a later Show in view makes the
   /// same command available for a different selection.
-  private void runSelectionReveal(SelectionReveal expected, String command) {
-    if (!disposed && expected == selectionReveal) run(command);
+  private void runSelectionReveal(SelectionReveal.State expected, String command) {
+    if (!disposed && selectionReveal.owns(expected, selectionRevealTarget())) run(command);
   }
 
   private void revealSelection() {
-    if (!(selectionReveal instanceof SelectionReveal.Request request)) return;
-    previewCommands.move(() -> applyReveal(request));
-    arrangementChanged();
+    var request = selectionReveal.request(selectionRevealTarget());
+    if (request == null) return;
+    changeRevealView(() -> applyReveal(request));
   }
 
   private void applyReveal(SelectionReveal.Request request) {
-    if (!currentReveal(request)) return;
     var hidden = request.remaining(view3d.selectionObstruction());
-    if (hidden == null) return;
-    selectionReveal = null;
+    if (hidden == null || !selectionReveal.take(request, selectionRevealTarget())) return;
     var before = selectionView();
     if (hidden.designHidden()) showDesignLayer(true);
     if (hidden.cut() != null) view3d.cutAbove(hidden.selection().revealCut());
     var after = selectionView();
     var restore = request.revealed(before, after);
-    selectionReveal = restore;
+    selectionReveal.remember(restore);
     status.message(
-        SelectionReveal.revealedMessage(before, after),
-        RESTORE_REVEAL,
-        "Restore view",
+        restore.message(),
+        restore.id(),
+        restore.label(),
         () -> runSelectionReveal(restore, RESTORE_REVEAL));
   }
 
@@ -3939,8 +3983,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private String restoreRevealUnavailable() {
-    if (!(selectionReveal instanceof SelectionReveal.Restore restore) || !currentReveal(restore))
-      return "Nothing was revealed to put back.";
+    var restore = selectionReveal.restore(selectionRevealTarget());
+    if (restore == null) return "Nothing was revealed to put back.";
     var current = selectionView();
     return restore.restore(current).equals(current)
         ? "There are no earlier view settings to restore."
@@ -3948,14 +3992,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void restoreReveal() {
-    if (!(selectionReveal instanceof SelectionReveal.Restore restore)) return;
-    previewCommands.move(() -> applyRestore(restore));
-    arrangementChanged();
+    var restore = selectionReveal.restore(selectionRevealTarget());
+    if (restore == null) return;
+    changeRevealView(() -> applyRestore(restore));
   }
 
   private void applyRestore(SelectionReveal.Restore restore) {
-    if (!currentReveal(restore)) return;
-    selectionReveal = null;
+    if (!selectionReveal.take(restore, selectionRevealTarget())) return;
     var current = selectionView();
     var prior = restore.restore(current);
     if (prior.equals(current)) return;
@@ -3968,16 +4011,40 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void showElementInPreview() {
     var target = selectionRevealTarget();
     previewCommands.move(() -> {
-      if (!target.equals(selectionRevealTarget())) return;
-      var before = view3d.camera();
-      view3d.showSelectionInView();
-      var hidden = view3d.selectionObstruction();
-      if (hidden == null || !target.equals(selectionRevealTarget())) return;
-      var request = new SelectionReveal.Request(target, hidden, before, view3d.camera());
-      selectionReveal = request;
-      noteObstruction(request, hidden);
+      var request = frameSelectionReveal(target, null);
+      if (request != null) noteObstruction(request, request.obstruction());
     });
+    revealChanged();
+  }
+
+  private void revealChanged() {
+    refreshRevealNotice(selectionRevealTarget());
     arrangementChanged();
+  }
+
+  private void changeRevealView(Runnable change) {
+    // Keep the focused link mounted while changing the layer and cut publishes visibility.
+    changingRevealView = true;
+    try {
+      previewCommands.move(change);
+    } finally {
+      changingRevealView = false;
+      revealChanged();
+    }
+  }
+
+  private SelectionReveal.Request frameSelectionReveal(
+      SelectionReveal.Target target, SelectionObstruction offered) {
+    if (!target.equals(selectionRevealTarget())) return null;
+    var before = view3d.camera();
+    view3d.showSelectionInView();
+    var hidden = view3d.selectionObstruction();
+    if (hidden == null || !target.equals(selectionRevealTarget())) return null;
+    if (offered != null) hidden = hidden.remainingFrom(offered);
+    if (hidden == null) return null;
+    var request = new SelectionReveal.Request(target, hidden, before, view3d.camera());
+    selectionReveal.remember(request);
+    return request;
   }
 
   private void showSelectionInPreview() {

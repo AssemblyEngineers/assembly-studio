@@ -698,6 +698,14 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
     return selection.obstruction(selectionSituation());
   }
 
+  /// A workspace action scoped to the selection described in the preview footer.
+  public record SelectionNotice(String message, String actionId, String label, Runnable invoke) {}
+
+  public void selectionNotice(SelectionNotice notice) {
+    previewNotices.selectionOverride(notice);
+    refreshNoticeSlot();
+  }
+
   private record SelectionVisibility(
       Shown shown,
       SelectionObstruction obstruction,
