@@ -12,9 +12,11 @@ import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.TreeMap;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -159,14 +161,30 @@ class MutationEvidenceTest {
         MutationEvidence.inspect(
             review, reported(ROLLBACK_EVENTS, MutationReview.Mode.ROLLBACK_STAGED, ORIGINAL));
     assertEquals(MutationEvidence.Status.CONSISTENT, result.status(), result.reason());
+    assertEquals(
+        List.of(
+            transaction(site, "r-000000000003", "r-000000000002"),
+            transaction(site, "r-000000000004", ORIGINAL)),
+        result.reversals());
     String wrong =
         ROLLBACK_EVENTS.replace(
             "\"rolls_back\":\"r-000000000002\"", "\"rolls_back\":\"r-000000000009\"");
-    assertEquals(
-        MutationEvidence.Status.MISMATCH,
+    var mismatch =
         MutationEvidence.inspect(
-                review, reported(wrong, MutationReview.Mode.ROLLBACK_STAGED, ORIGINAL))
-            .status());
+            review, reported(wrong, MutationReview.Mode.ROLLBACK_STAGED, ORIGINAL));
+    assertEquals(MutationEvidence.Status.MISMATCH, mismatch.status());
+    assertTrue(mismatch.reversals().isEmpty());
+  }
+
+  private static Receipt transaction(Path site, String id, String original) throws Exception {
+    Path request = site.resolve(Path.of("receipts", id, "request.json"));
+    return new Receipt(id, original, Optional.of(fingerprint(request)));
+  }
+
+  private static String fingerprint(Path file) throws Exception {
+    return "sha256:"
+        + HexFormat.of()
+            .formatHex(MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(file)));
   }
 
   @Test
@@ -236,6 +254,7 @@ class MutationEvidenceTest {
     assertEquals(MutationEvidence.Status.CONSISTENT, result.status(), result.reason());
     assertEquals(java.util.List.of(NEW), result.newReceipts());
     assertEquals(java.util.List.of(ORIGINAL), result.changedReceipts());
+    assertEquals(List.of(transaction(site, NEW, ORIGINAL)), result.reversals());
     assertEquals(
         MutationEvidence.Status.MISMATCH, MutationEvidence.inspect(review, outcome(255)).status());
     var complete = outcome(256);
@@ -360,6 +379,28 @@ class MutationEvidenceTest {
   }
 
   @Test
+  void aRewrittenOriginalRequestCannotBindEvenWhenTheStoreAndReportAgree() throws Exception {
+    Path site = baseline();
+    var review = review(site);
+    try (var walk = Files.walk(site.resolve("index"))) {
+      for (Path p : walk.sorted(Comparator.reverseOrder()).toList()) Files.delete(p);
+    }
+    copy(Path.of("src/test/resources/ownership-index/unmerged"), site);
+    Path original = site.resolve("receipts").resolve(ORIGINAL);
+    Path request = original.resolve("request.json");
+    String before = fingerprint(request);
+    var rewritten = Json.object(Json.read(request));
+    rewritten.compute("not_after_tick", (field, tick) -> (Long) tick + 1);
+    Files.writeString(request, Json.encode(rewritten));
+    Path receipt = original.resolve("receipt.json");
+    Files.writeString(receipt, Files.readString(receipt).replace(before, fingerprint(request)));
+
+    var result = MutationEvidence.inspect(review, outcome(256));
+    assertEquals(MutationEvidence.Status.CONSISTENT, result.status(), result.reason());
+    assertTrue(result.reversals().isEmpty());
+  }
+
+  @Test
   void pendingAndConcurrentChangesRemainUnknown() throws Exception {
     Path site = baseline();
     var review = review(site);
@@ -376,6 +417,7 @@ class MutationEvidenceTest {
             });
     assertEquals(MutationEvidence.Status.UNKNOWN, changed.status());
     assertEquals("Saved files changed while being read", changed.reason());
+    assertTrue(changed.reversals().isEmpty());
     Files.delete(site.resolve("receipts/extra"));
     Files.createDirectories(site.resolve(".ae/index"));
     Files.writeString(site.resolve(".ae/index/pending.json"), "{}");
@@ -447,6 +489,7 @@ class MutationEvidenceTest {
     var outcome = reported(text, MutationReview.Mode.ROLLBACK, original);
     var result = MutationEvidence.inspect(review, outcome);
     assertEquals(MutationEvidence.Status.CONSISTENT, result.status(), result.reason());
+    assertEquals(List.of(new Receipt(rollback, original, Optional.empty())), result.reversals());
     assertEquals(
         MutationEvidence.Status.MISMATCH,
         MutationEvidence.inspect(

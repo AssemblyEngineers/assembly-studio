@@ -86,6 +86,7 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.schematic.SchematicView;
+import org.assemblyengine.studio.serve.RollbackComparison.Compared;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.Span;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -3078,8 +3079,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
               followedFetches::add,
               (snapshot, registry) -> {
                 if (!disposed && startup != null) startup.fetched(snapshot, registry);
-              });
-      followThrough = new OperationFollowThrough(reader, this::operationChanged);
+              },
+              lsp);
+      followThrough = new OperationFollowThrough(reader, () -> !disposed, this::operationChanged);
     }
     return followThrough;
   }
@@ -3087,7 +3089,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   /// Carries an Apply or Roll back the engine reported finished through to its check, or keeps it
   /// pending when the builder chose to read the world later.
   void operationCompleted(OperationFollowThrough.Operation operation, Boolean refresh) {
-    if (!operation.site().equals(site.root().toAbsolutePath().normalize())) return;
+    if (disposed || !operation.site().equals(site.root().toAbsolutePath().normalize())) return;
     followThrough().completed(operation, refresh);
   }
 
@@ -3131,16 +3133,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       PendingOperationStore.WRITES;
 
   private void operationChanged(OperationFollowThrough.State state) {
-    saveOperation(state);
     if (disposed) return;
+    saveOperation(state);
     dock.operationChanged(state);
     switch (state.phase()) {
-      case READ_FAILED, CHECK_FAILED ->
+      case READ_FAILED, CHECK_FAILED, COMPARISON_FAILED ->
           status.problem(
               "operation",
               state.text(),
               "operation.verify",
-              "Check completed operation",
+              state.retryLabel(),
               () -> run("operation.verify"));
       case DEFERRED, INCOMPLETE, DIFFERENCES -> {
         status.clearProblem("operation");
@@ -3161,13 +3163,29 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
                           ? "view.runs"
                           : "operation.verify"));
       }
-      case REFRESHING, VERIFYING -> status.message(state.text());
-      case MATCH, ROLLED_BACK -> {
+      case REFRESHING, VERIFYING -> {
+        status.clearProblem("operation");
+        status.message(state.text());
+      }
+      case MATCH -> {
         status.clearProblem("operation");
         status.result(state.text());
       }
+      case ROLLED_BACK -> rollbackStatus(state);
     }
     refreshCommandAvailability();
+  }
+
+  private void rollbackStatus(OperationFollowThrough.State state) {
+    status.clearProblem("operation");
+    if (state.restoration().orElse(null) instanceof Compared compared
+        && OperationStatusText.fullMatch(compared)) {
+      status.result(state.text());
+    } else if (siteActions.has("studio.results")) {
+      status.message(state.text(), "studio.results", "Results", () -> run("studio.results"));
+    } else {
+      status.message(state.text());
+    }
   }
 
   void openReceipt(String id) {

@@ -62,6 +62,9 @@ final class StagedOperationFixture {
             #!/bin/sh
             set -eu
             root=${0%/*}
+            if [ "$1" = serve ]; then
+              exec python3 -u "$root/compare.py" "$root"
+            fi
             [ "$PWD" = "$root/site" ] && [ "$1" = --json ] || exit 2
             printf '%s\\n' "$@" >> "$root/arguments"
             case "$2:$3:$4" in
@@ -80,6 +83,53 @@ final class StagedOperationFixture {
             """);
     assertTrue(executable.toFile().setExecutable(true));
     engines = WorkspaceEngine.fixed(new Engine(executable));
+  }
+
+  /// Runs the comparison over the same engine connection as the workspace, with no network.
+  void comparisonReply(Map<String, Object> result) throws IOException {
+    Files.writeString(root.resolve("comparison.json"), Json.encode(result));
+    Files.writeString(
+        root.resolve("compare.py"),
+        """
+        import json, pathlib, sys
+        root = pathlib.Path(sys.argv[1])
+        stream = sys.stdin.buffer
+        while line := stream.readline():
+            length = int(line.split(b':', 1)[1])
+            while stream.readline().strip():
+                pass
+            request = json.loads(stream.read(length))
+            method = request['method']
+            if method == 'exit':
+                break
+            if 'id' not in request:
+                continue
+            response = dict(jsonrpc='2.0', id=request['id'])
+            if method == 'initialize':
+                response['result'] = {'capabilities': {'positionEncoding': 'utf-16'}}
+            elif method == 'ae/elements':
+                response['result'] = dict(elements=[], versions={}, stale=True, snapshot=None)
+            elif method == 'ae/receipts/compareRollback':
+                params = request['params']
+                with (root / 'comparisons').open('a') as log:
+                    log.write(json.dumps(params) + '\\n')
+                result = json.loads((root / 'comparison.json').read_text())
+                if result:
+                    response['result'] = dict(params, **result)
+                else:
+                    response['error'] = dict(code=-32601, message='Method not found')
+            else:
+                response['result'] = None
+            data = json.dumps(response).encode()
+            sys.stdout.buffer.write(f'Content-Length: {len(data)}\\r\\n\\r\\n'.encode() + data)
+            sys.stdout.buffer.flush()
+        """);
+  }
+
+  List<Map<String, Object>> comparisons() throws IOException {
+    var log = root.resolve("comparisons");
+    if (Files.notExists(log)) return List.of();
+    return Files.readAllLines(log).stream().map(line -> Json.object(Json.parse(line))).toList();
   }
 
   record Plan(String id, List<List<Map<String, Object>>> units) {}
@@ -271,7 +321,9 @@ final class StagedOperationFixture {
     return saveSnapshot(site.resolve(".ae"), 5, List.of());
   }
 
-  Snapshot allowRefresh() throws IOException {
+  record Refresh(String manifestDigest, Snapshot storedSnapshot) {}
+
+  Refresh allowRefresh() throws IOException {
     var snapshot = saveSnapshot(root.resolve("snapshot"), 40, List.of());
     var box = new TreeMap<>(Map.of("count_x", 1, "count_z", 1, "cx", 0, "cz", 0));
     String manifest =
@@ -307,8 +359,11 @@ final class StagedOperationFixture {
         {"event":"finished","path":".ae/registry/%s.json"}
         """
             .formatted(registryId));
-    return new Snapshot(
-        snapshot.digest(), site.resolve(".ae/snapshots").resolve(snapshot.tile().getFileName()));
+    var storedTile =
+        new Snapshot(
+            snapshot.digest(),
+            site.resolve(".ae/snapshots").resolve(snapshot.tile().getFileName()));
+    return new Refresh(manifestId, storedTile);
   }
 
   private Snapshot saveSnapshot(Path store, int tick, List<Integer> runs) throws IOException {

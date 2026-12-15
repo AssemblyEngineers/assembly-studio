@@ -15,12 +15,15 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.LongStream;
 import org.assemblyengine.studio.artifacts.OwnershipIndexInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
 import org.assemblyengine.studio.artifacts.ReceiptStoreInspection;
 import org.assemblyengine.studio.contracts.RollbackLeft;
+import org.assemblyengine.studio.serve.RollbackComparison.Receipt;
 
 /** A frozen local observation, not proof of provenance, server identity, or world state. */
 public final class MutationEvidence {
@@ -35,6 +38,7 @@ public final class MutationEvidence {
 
   public record Match(String receiptId, Status status, String reason) {}
 
+  /// Reversal bindings are all-or-nothing and retain the order of the completed report.
   public record Result(
       Instant observedAt,
       Status status,
@@ -43,11 +47,34 @@ public final class MutationEvidence {
       OwnershipIndexInspection.Result index,
       List<Match> events,
       List<String> newReceipts,
-      List<String> changedReceipts) {
+      List<String> changedReceipts,
+      List<Receipt> reversals) {
+    public Result(
+        Instant observedAt,
+        Status status,
+        String reason,
+        ReceiptStoreInspection.Result store,
+        OwnershipIndexInspection.Result index,
+        List<Match> events,
+        List<String> newReceipts,
+        List<String> changedReceipts) {
+      this(
+          observedAt,
+          status,
+          reason,
+          store,
+          index,
+          events,
+          newReceipts,
+          changedReceipts,
+          List.of());
+    }
+
     public Result {
       events = List.copyOf(events);
       newReceipts = List.copyOf(newReceipts);
       changedReceipts = List.copyOf(changedReceipts);
+      reversals = List.copyOf(reversals);
     }
   }
 
@@ -68,7 +95,8 @@ public final class MutationEvidence {
     try {
       var before = inventory(review.site());
       var saved = SavedReceipts.read(review.site());
-      var changes = ReceiptChanges.between(review.receiptFileFingerprints(), before);
+      var reviewedFiles = review.receiptFileFingerprints();
+      var changes = ReceiptChanges.between(reviewedFiles, before);
       var events = outcome.reportedEvents();
       if (events != null && events.reportedStages().size() > MAX_EVENTS)
         return unknown(observed, "Event inspection limit");
@@ -80,6 +108,10 @@ public final class MutationEvidence {
         return unknown(observed, "Saved files changed while being read");
 
       var status = classify(review, outcome, saved.usable(), matches);
+      var reversals =
+          status == Status.CONSISTENT && review.mode() != MutationReview.Mode.APPLY
+              ? reversalBindings(review, saved.store(), matches, changes, reviewedFiles, before)
+              : List.<Receipt>of();
       return new Result(
           observed,
           status,
@@ -88,10 +120,59 @@ public final class MutationEvidence {
           saved.index(),
           matches,
           changes.added(),
-          changes.changed());
+          changes.changed(),
+          reversals);
     } catch (IOException | SecurityException | DirectoryIteratorException e) {
       return unknown(observed, "Could not read saved results within the file limits");
     }
+  }
+
+  private static List<Receipt> reversalBindings(
+      MutationReview review,
+      ReceiptStoreInspection.Result store,
+      List<Match> matches,
+      ReceiptChanges changes,
+      Map<String, String> reviewedFiles,
+      Map<String, String> inventory) {
+    var candidates = newReversals(review, store, changes);
+    if (candidates.size() != matches.size()) return List.of();
+    var bindings = new ArrayList<Receipt>();
+    for (var match : matches) {
+      var reversal = candidates.remove(match.receiptId());
+      if (reversal == null) return List.of();
+      String original = reversal.rollsBack();
+      String originalRequest = requestPath(original);
+      // The original receipt changes state on completion. Its request must keep the reviewed bytes.
+      if (!Objects.equals(reviewedFiles.get(originalRequest), inventory.get(originalRequest)))
+        return List.of();
+      String fingerprint = inventory.get(requestPath(reversal.id()));
+      if (reversal.hasRequest() != (fingerprint != null)) return List.of();
+      bindings.add(
+          new Receipt(
+              reversal.id(),
+              original,
+              Optional.ofNullable(fingerprint).map(hash -> "sha256:" + hash)));
+    }
+    return List.copyOf(bindings);
+  }
+
+  private static Map<String, ReceiptStoreInspection.Receipt> newReversals(
+      MutationReview review, ReceiptStoreInspection.Result store, ReceiptChanges changes) {
+    var original = review.receiptMetadata().orElseThrow();
+    var added = Set.copyOf(changes.added());
+    // An extra reversal in the same scope would leave it unclear which receipts this run produced.
+    return byId(
+        store.receipts().stream()
+            .filter(receipt -> added.contains(receipt.id()))
+            .filter(receipt -> receipt.kind().equals("rollback"))
+            .filter(receipt -> receipt.planId().equals(original.planId()))
+            .filter(receipt -> receipt.server().equals(review.server().name()))
+            .filter(receipt -> receipt.dimension().equals(original.dimension()))
+            .toList());
+  }
+
+  private static String requestPath(String receipt) {
+    return Path.of("receipts", receipt, "request.json").toString();
   }
 
   private record SavedReceipts(
@@ -322,7 +403,7 @@ public final class MutationEvidence {
 
   private static Result unknown(Instant observed, String reason) {
     return new Result(
-        observed, Status.UNKNOWN, reason, null, null, List.of(), List.of(), List.of());
+        observed, Status.UNKNOWN, reason, null, null, List.of(), List.of(), List.of(), List.of());
   }
 
   private static Map<String, String> inventory(Path site) throws IOException {

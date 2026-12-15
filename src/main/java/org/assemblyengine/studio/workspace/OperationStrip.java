@@ -7,16 +7,8 @@ import static org.assemblyengine.studio.workspace.StudioKit.command;
 import java.awt.BorderLayout;
 import java.util.ArrayList;
 import java.util.List;
-import javax.swing.DefaultListModel;
-import javax.swing.JComboBox;
-import javax.swing.JList;
-import javax.swing.JScrollPane;
-import javax.swing.JTextArea;
-import javax.swing.ListSelectionModel;
 import org.assemblyengine.studio.actions.SiteActions.SiteAction;
 import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.ui.Buttons;
-import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.StudioPanel;
@@ -27,8 +19,8 @@ final class OperationStrip extends StudioPanel {
   private final WorkspaceView owner;
   private final Prose title = Prose.small("", "text-primary");
   private final Command retry, details;
-  private OperationFollowThrough.State current;
   private final List<OperationFollowThrough.State> history = new ArrayList<>();
+  private OperationResults openResults;
 
   OperationStrip(WorkspaceView owner) {
     super(new BorderLayout());
@@ -58,9 +50,10 @@ final class OperationStrip extends StudioPanel {
   }
 
   void update(OperationFollowThrough.State state) {
-    if (current != null && current.operation() == state.operation()) history.removeFirst();
-    history.addFirst(state);
-    current = state;
+    if (!history.isEmpty() && history.getFirst().operation() == state.operation())
+      history.set(0, state);
+    else history.addFirst(state);
+    if (openResults != null) openResults.update(state);
     title.setText(state.text());
     title.getAccessibleContext().setAccessibleName(state.text());
     title.setToolTipText(Html.literal(state.text()));
@@ -69,64 +62,28 @@ final class OperationStrip extends StudioPanel {
             && state.phase() != OperationFollowThrough.Phase.REFRESHING
             && state.phase() != OperationFollowThrough.Phase.VERIFYING;
     retry.setVisible(offer);
-    if (offer) retry.refresh();
+    if (offer) {
+      String label = state.retryLabel();
+      retry.setText(Html.literal(label));
+      retry.getAccessibleContext().setAccessibleName(label);
+      retry.describe(label);
+      retry.refresh();
+    }
     setVisible(true);
     revalidate();
   }
 
   private void results() {
-    if (history.isEmpty()) return;
-    var saved = List.copyOf(history);
-    var results = new DefaultListModel<String>();
-    for (var state : saved)
-      results.addElement(Html.literal(OperationResultText.label(state.operation())));
-    var pick = new JList<>(results);
-    pick.getAccessibleContext().setAccessibleName("World operations, newest first");
-    pick.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-    pick.setVisibleRowCount(Math.min(4, saved.size()));
-    var text = new JTextArea(8, 42);
-    text.setEditable(false);
-    text.setLineWrap(true);
-    text.setWrapStyleWord(true);
-    text.getAccessibleContext().setAccessibleName("Verification result");
-    var receipt = new JComboBox<String>();
-    receipt.getAccessibleContext().setAccessibleName("Receipt to open");
-    pick.addListSelectionListener(event -> {
-      if (event.getValueIsAdjusting()) return;
-      int at = pick.getSelectedIndex();
-      if (at >= 0) showResult(saved.get(at), receipt, text);
-    });
-    pick.setSelectedIndex(0);
-    var body = Ui.stack(px("space-8"), new JScrollPane(pick), new JScrollPane(text), receipt);
-    var dialog = new DialogScaffold(DialogScaffold.Width.WIDE, DialogScaffold.Risk.ORDINARY);
-    dialog.heading("Review plans and receipts").body(body).initialFocus(pick).cancelByDefault();
-    var plan = Buttons.secondary("Show plan");
-    var open = Buttons.secondary("Open receipt");
-    dialog.secondary(plan, open);
-    plan.addActionListener(event -> {
-      int index = pick.getSelectedIndex();
-      if (index < 0 || !owner.isDisplayable()) return;
-      var id = saved.get(index).operation().plan();
-      dialog.dismiss();
-      if (id == null) owner.status("The saved result has no plan ID.");
-      else owner.selectStoredPlan(id);
-    });
-    open.addActionListener(event -> {
-      if (pick.getSelectedIndex() < 0 || !owner.isDisplayable()) return;
-      var selected = receipt.getSelectedItem();
-      dialog.dismiss();
-      if (selected instanceof String id) owner.openReceipt(id);
-      else owner.status("No saved receipt is available for this operation.");
-    });
-    dialog.showModal(owner, "World operation results");
+    if (history.isEmpty() || openResults != null) return;
+    openResults = resultsDialog();
+    try {
+      openResults.showModal(owner, "World operation results");
+    } finally {
+      openResults = null;
+    }
   }
 
-  private static void showResult(
-      OperationFollowThrough.State state, JComboBox<String> receipt, JTextArea text) {
-    receipt.removeAllItems();
-    String report = OperationResultText.verification(state);
-    state.operation().receipts().forEach(receipt::addItem);
-    text.setText(report);
-    text.setCaretPosition(0);
+  OperationResults resultsDialog() {
+    return new OperationResults(owner, List.copyOf(history));
   }
 }

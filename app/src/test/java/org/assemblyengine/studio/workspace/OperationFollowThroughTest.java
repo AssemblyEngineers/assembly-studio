@@ -285,7 +285,7 @@ class OperationFollowThroughTest {
         false);
 
     assertEquals(OperationFollowThrough.Phase.DEFERRED, follow.state().phase());
-    assertTrue(follow.state().text().contains("Verification is pending"));
+    assertTrue(follow.state().text().contains("Snapshot refresh is pending"));
     assertTrue(runner.reads.isEmpty());
 
     runner.snapshots.add(SNAPSHOT);
@@ -293,7 +293,7 @@ class OperationFollowThroughTest {
 
     assertEquals(OperationFollowThrough.Phase.ROLLED_BACK, follow.state().phase());
     assertTrue(runner.checked.isEmpty());
-    assertTrue(follow.state().text().contains("Check takes Apply receipts only"));
+    assertTrue(follow.state().text().contains("The saved rollback receipt details are incomplete"));
   }
 
   @Test

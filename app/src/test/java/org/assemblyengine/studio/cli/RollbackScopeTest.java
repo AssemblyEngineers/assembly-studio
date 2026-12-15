@@ -186,6 +186,10 @@ class RollbackScopeTest {
   @Test
   void aFinishedRollbackDoesNotLeadToCheck() {
     assertFalse(MutationOutcome.ROLLBACK_REPORTED.contains("check the receipt"));
-    assertTrue(MutationOutcome.ROLLBACK_REPORTED.contains("Check takes Apply receipts only"));
+    assertTrue(
+        MutationOutcome.ROLLBACK_REPORTED.contains("fresh block samples from the reviewed reads"));
+    assertTrue(
+        MutationOutcome.ROLLBACK_REPORTED.contains(
+            "original block states at recorded rollback positions"));
   }
 }

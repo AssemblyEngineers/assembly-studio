@@ -1,8 +1,12 @@
 package org.assemblyengine.studio.workspace;
 
+import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
 import javax.swing.SwingUtilities;
@@ -13,6 +17,17 @@ import org.assemblyengine.studio.cli.FetchTiles;
 import org.assemblyengine.studio.cli.FetchWorld;
 import org.assemblyengine.studio.cli.Invocation;
 import org.assemblyengine.studio.cli.RenderBatch;
+import org.assemblyengine.studio.lifecycle.BackgroundRead;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
+import org.assemblyengine.studio.serve.MalformedReply;
+import org.assemblyengine.studio.serve.ReceiptClient;
+import org.assemblyengine.studio.serve.RollbackComparison;
+import org.assemblyengine.studio.serve.RollbackComparison.Query;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.workspace.OperationFollowThrough.ComparisonFailure;
+import org.assemblyengine.studio.workspace.OperationFollowThrough.Operation;
+import org.assemblyengine.studio.workspace.OperationFollowThrough.ReadResult;
 
 /// Routes post-write reads through the same queue as manual commands so they share the site's
 /// scheduling and cancellation rules. A stored snapshot may survive a failed registry read. Only a
@@ -23,75 +38,74 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
   private final LocalCommandRuns localCommandRuns;
   private final LongConsumer claimFetch;
   private final BiConsumer<String, String> publishPair;
+  private final LanguageServer server;
 
   OperationReadRunner(
       LocalCommandRuns localCommandRuns,
       LongConsumer claimFetch,
-      BiConsumer<String, String> publishPair) {
+      BiConsumer<String, String> publishPair,
+      LanguageServer server) {
     this.localCommandRuns = localCommandRuns;
     this.claimFetch = claimFetch;
     this.publishPair = publishPair;
+    this.server = server;
   }
 
   @Override
-  public void read(
-      List<Invocation> reads, String staged, Consumer<OperationFollowThrough.ReadResult> done) {
+  public void read(List<Invocation> reads, String staged, Consumer<ReadResult> done) {
     var fetch = new FetchWorld(reads);
-    LocalCommandRuns.Entry entry;
     try {
-      if (staged != null) {
-        entry =
-            localCommandRuns.submit(
-                "fetchRegistry",
-                reads.getLast(),
-                new LocalCommandPanel.Run() {
-                  @Override
-                  public CommandReport run(Invocation invocation) {
-                    return fetch.resumeRegistry(invocation);
-                  }
-
-                  @Override
-                  public void cancel() {
-                    fetch.cancel();
-                  }
-                },
-                FETCH_TIMEOUT_MS);
-        whenFinished(
-            entry,
-            () -> {
-              String registry = storedDigest(entry.report(), true);
-              boolean complete = entry.succeeded() && registry != null;
-              if (complete) publishPair.accept(staged, registry);
-              done.accept(new OperationFollowThrough.ReadResult(staged, complete));
-            });
-        return;
-      }
-      entry =
-          localCommandRuns.submitBatch(
-              "fetchWorld",
-              reads,
-              new LocalCommandRuns.BatchRun() {
-                @Override
-                public List<Invocation> invocations() {
-                  return reads;
-                }
-
-                @Override
-                public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
-                  return fetch.run(progress::fetchProgress);
-                }
-
-                @Override
-                public void cancel() {
-                  fetch.cancel();
-                }
-              },
-              FETCH_TIMEOUT_MS,
-              () -> null);
+      if (staged == null) fetchPair(fetch, done);
+      else fetchMissingRegistry(fetch, staged, done);
     } catch (RuntimeException refused) {
-      done.accept(new OperationFollowThrough.ReadResult(staged, false));
-      return;
+      done.accept(new ReadResult(staged, false));
     }
+  }
+
+  private void fetchMissingRegistry(FetchWorld fetch, String staged, Consumer<ReadResult> done) {
+    var entry =
+        localCommandRuns.submit(
+            "fetchRegistry",
+            fetch.invocations().getLast(),
+            new LocalCommandPanel.Run() {
+              @Override
+              public CommandReport run(Invocation invocation) {
+                return fetch.resumeRegistry(invocation);
+              }
+
+              @Override
+              public void cancel() {
+                fetch.cancel();
+              }
+            },
+            FETCH_TIMEOUT_MS);
+    whenFinished(
+        entry, () -> done.accept(readResult(entry, staged, storedDigest(entry.report(), true))));
+  }
+
+  private void fetchPair(FetchWorld fetch, Consumer<ReadResult> done) {
+    var entry =
+        localCommandRuns.submitBatch(
+            "fetchWorld",
+            fetch.invocations(),
+            new LocalCommandRuns.BatchRun() {
+              @Override
+              public List<Invocation> invocations() {
+                return fetch.invocations();
+              }
+
+              @Override
+              public RenderBatch.Result run(LocalCommandRuns.Entry progress) {
+                return fetch.run(progress::fetchProgress);
+              }
+
+              @Override
+              public void cancel() {
+                fetch.cancel();
+              }
+            },
+            FETCH_TIMEOUT_MS,
+            () -> null);
     // A partial operation refresh must not change the working pair.
     claimFetch.accept(entry.id);
     whenFinished(
@@ -103,10 +117,74 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
               children.isEmpty() ? null : storedDigest(children.getFirst().report(), false);
           String registry =
               children.size() == 2 ? storedDigest(children.getLast().report(), true) : null;
-          boolean complete = entry.succeeded() && snapshot != null && registry != null;
-          if (complete) publishPair.accept(snapshot, registry);
-          done.accept(new OperationFollowThrough.ReadResult(snapshot, complete));
+          done.accept(readResult(entry, snapshot, registry));
         });
+  }
+
+  private static ReadResult readResult(
+      LocalCommandRuns.Entry entry, String snapshot, String registry) {
+    return entry.succeeded() && snapshot != null && registry != null
+        ? new ReadResult(snapshot, true, registry)
+        : new ReadResult(snapshot, false);
+  }
+
+  @Override
+  public void publishRead(ReadResult result) {
+    publishPair.accept(result.snapshot(), result.registry());
+  }
+
+  @Override
+  public void compare(
+      Operation operation,
+      Query query,
+      BooleanSupplier current,
+      BiConsumer<RollbackComparison, ComparisonFailure> done) {
+    var channel = ServeChannel.over(server);
+    long generation = channel.generation();
+    if (!usesReviewedEngine(operation)) {
+      done.accept(null, ComparisonFailure.CONNECTION);
+      return;
+    }
+    // Fix the connection before checking files. A replacement would otherwise be able to
+    // receive a request whose inputs were reviewed for a different process.
+    var client = new ReceiptClient(ServeChannel.pinned(channel, generation, () -> {}));
+    new BackgroundRead<>(
+            BackgroundRead.readers(), Duration.ofSeconds(10), operation::matchesReviewedTarget)
+        .result()
+        .whenCompleteAsync(
+            (matches, failure) -> {
+              if (!current.getAsBoolean()) return;
+              if (failure != null) done.accept(null, comparisonFailure(failure));
+              else if (!matches) done.accept(null, ComparisonFailure.TARGET);
+              else
+                // ServeChannel.over uses LiveLanguageServer's request deadline and cancellation.
+                client
+                    .compareRollback(query)
+                    .whenCompleteAsync(
+                        (result, error) -> {
+                          if (channel.generation() != generation)
+                            done.accept(null, ComparisonFailure.CONNECTION);
+                          else if (error != null) done.accept(null, comparisonFailure(error));
+                          else done.accept(result, null);
+                        },
+                        SwingUtilities::invokeLater);
+            },
+            SwingUtilities::invokeLater);
+  }
+
+  private static ComparisonFailure comparisonFailure(Throwable failure) {
+    while (failure instanceof CompletionException && failure.getCause() != null) {
+      failure = failure.getCause();
+    }
+    if (failure instanceof TimeoutException) return ComparisonFailure.TIMEOUT;
+    if (failure instanceof MalformedReply) return ComparisonFailure.REPLY;
+    return ComparisonFailure.CONNECTION;
+  }
+
+  private boolean usesReviewedEngine(Operation operation) {
+    return server instanceof LanguageServerSession session
+        && session.connected()
+        && session.command().equals(List.of(operation.executable().toString(), "serve"));
   }
 
   @Override

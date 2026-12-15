@@ -472,7 +472,8 @@ class StudioDeskTest {
     SwingUtilities.invokeLater(() -> owner.run("studio.results"));
     var results = sheet(frame, "World operation results");
     SwingUtilities.invokeAndWait(() -> {
-      assertEquals("r-000000000001", find(results, JComboBox.class, null).getSelectedItem());
+      assertEquals(
+          "r-000000000001", find(results, JComboBox.class, null).getSelectedItem().toString());
       paint(results, "results-light", results.getWidth(), results.getHeight());
       results.closeButton().doClick(0);
     });

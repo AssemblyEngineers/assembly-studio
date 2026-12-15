@@ -50,6 +50,7 @@ import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -409,26 +410,41 @@ class StagedOperationTest {
           "recorded rollback r-4");
       assertEquals(rollbackArguments(THIRD, false), fixture.arguments());
       assertRecorded(runs, List.of(FOURTH), List.of(THIRD));
-      assertTrue(onEdt(summary::getText).contains("Check takes Apply receipts only"));
+      assertTrue(onEdt(summary::getText).contains("This result has no block comparison."));
+      assertTrue(fixture.comparisons().isEmpty());
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
     }
   }
 
   @Test
-  void aggregateRollbackRefreshRetriesAsReadsAndCheckUsesTheApplyReceipt() throws Exception {
+  void aggregateRollbackRetriesTheReviewedReadsWhenComparisonIsUnsupported() throws Exception {
     var plan = fixture.savePlan(27, 10, 10, 7);
     fixture.saveApplied(plan, 10, 10, 7);
     fixture.prepareReversal(plan, true);
     var original = fixture.saveOriginalSnapshot();
     var applied = fixture.saveAppliedSnapshot();
     var runs = new MutationRuns();
-    var view = workspace(runs);
+    fixture.comparisonReply(Map.of());
+    var site = DemoSite.openLocal(fixture.site);
+    var view = workspace(runs, site);
     try {
+      connectComparison(site);
       awaitLoaded(view);
       checkBeforeRollback(view, plan.id(), applied.digest(), original.digest());
       reverseAllStages(view, runs);
-      var restored = retryRefresh(view);
+      awaitState(
+          () ->
+              view.statusBar()
+                  .message()
+                  .startsWith("Rolled back on sandbox. Studio couldn’t refresh"),
+          "the automatic snapshot read to fail after rollback");
+      var attempted = new ArrayList<>(rollbackArguments(THIRD, true));
+      attempted.addAll(fetchArguments("snapshot"));
+      assertEquals(attempted, fixture.arguments());
+      assertTrue(fixture.comparisons().isEmpty());
+      var refreshed = retryRefresh(view);
+      assertComparisonQuery(plan.id(), refreshed.manifestDigest());
       var originalBlocks = Json.object(Json.read(original.tile())).get("chunks");
       var appliedBlocks = Json.object(Json.read(applied.tile())).get("chunks");
       assertEquals(
@@ -436,13 +452,67 @@ class StagedOperationTest {
           List.of(
               SiteArtifacts.snapshotTick(fixture.site, original.digest()),
               SiteArtifacts.snapshotTick(fixture.site, applied.digest()),
-              SiteArtifacts.snapshotTick(fixture.site, restored.digest())));
+              SiteArtifacts.snapshotTick(fixture.site, refreshed.storedSnapshot().digest())));
       assertNotEquals(originalBlocks, appliedBlocks);
-      assertEquals(originalBlocks, Json.object(Json.read(restored.tile())).get("chunks"));
+      assertEquals(
+          originalBlocks, Json.object(Json.read(refreshed.storedSnapshot().tile())).get("chunks"));
       checkAfterRollback(view, applied.digest());
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  @Test
+  void defaultRollbackComparesTheSavedSamplesAfterBothReviewedReads() throws Exception {
+    var plan = fixture.savePlan(27, 10, 10, 7);
+    fixture.saveApplied(plan, 10, 10, 7);
+    fixture.prepareReversal(plan, true);
+    var read = fixture.allowRefresh();
+    fixture.comparisonReply(
+        Map.of(
+            "outcome", "compared",
+            "dimension", DIMENSION,
+            "tick", 40,
+            "compared", 27,
+            "different", 0,
+            "left", 0,
+            "examples", List.of()));
+    var runs = new MutationRuns();
+    var site = DemoSite.openLocal(fixture.site);
+    var view = workspace(runs, site);
+    try {
+      connectComparison(site);
+      awaitLoaded(view);
+      reverseAllStages(view, runs);
+      awaitState(
+          () -> view.statusBar().message().contains("27 rollback positions match"),
+          "the result for the saved block samples");
+      var expected = new ArrayList<>(rollbackArguments(THIRD, true));
+      expected.addAll(fetchArguments("snapshot"));
+      expected.addAll(fetchArguments("registry"));
+      assertEquals(expected, fixture.arguments());
+      assertComparisonQuery(plan.id(), read.manifestDigest());
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private void assertComparisonQuery(String plan, String snapshot) throws Exception {
+    assertEquals(
+        List.of(
+            Map.of(
+                "plan_id", plan,
+                "server", SERVER,
+                "snapshot", snapshot,
+                "receipts",
+                    List.of(pair(FOURTH, THIRD), pair(FIFTH, SECOND), pair(REVERSAL, FIRST)))),
+        fixture.comparisons());
+  }
+
+  private Map<String, Object> pair(String reversal, String original) {
+    var saved = ReceiptInspection.inspect(fixture.site, reversal).receipt();
+    return Map.of(
+        "receipt_id", reversal, "rolls_back", original, "request", saved.requestFingerprint());
   }
 
   private void reverseAllStages(WorkspaceView view, MutationRuns runs) throws Exception {
@@ -459,26 +529,30 @@ class StagedOperationTest {
       SwingUtilities.invokeAndWait(() -> panel.onCompleted(view::operationCompleted));
       review(panel);
       assertRollbackReview(panel, "Roll back 27 cells across 3 stages on sandbox.", THIRD, true);
-      SwingUtilities.invokeAndWait(() -> panel.button("mutationSubmit").doClick(0));
-      awaitState(
-          () ->
-              view.statusBar()
-                  .message()
-                  .startsWith("Rolled back on sandbox. Studio couldn’t refresh"),
-          "the automatic refresh to fail after rollback");
+      var summary = onEdt(() -> text(panel, "mutationSummary"));
+      awaitText(
+          summary,
+          value -> value.contains("open Results"),
+          () -> {
+            var note = text(panel, "mutationFollowNote").getText();
+            assertTrue(note.contains("saved block samples"));
+            assertTrue(note.contains("uses local files"));
+            assertTrue(
+                named(panel, JCheckBox.class, it -> "mutationFollowUp".equals(it.getName()))
+                    .isSelected());
+            panel.button("mutationSubmit").doClick(0);
+          },
+          "the default rollback completion guidance");
       assertRecorded(runs, List.of(FOURTH, FIFTH, REVERSAL), List.of(FIRST, SECOND, THIRD));
-      var expected = new ArrayList<>(rollbackArguments(THIRD, true));
-      expected.addAll(fetchArguments("snapshot"));
-      assertEquals(expected, fixture.arguments());
     } finally {
       SwingUtilities.invokeAndWait(panel::close);
     }
   }
 
-  private StagedOperationFixture.Snapshot retryRefresh(WorkspaceView view) throws Exception {
+  private StagedOperationFixture.Refresh retryRefresh(WorkspaceView view) throws Exception {
     var reviewed = new AtomicReference<String>();
     var before = fixture.arguments();
-    var restored = fixture.allowRefresh();
+    var refreshed = fixture.allowRefresh();
     SwingUtilities.invokeAndWait(() -> {
       view.confirmFollowReadsForTest(command -> {
         reviewed.set(command);
@@ -499,14 +573,13 @@ class StagedOperationTest {
         () ->
             view.statusBar()
                 .message()
-                .equals(
-                    "Rollback finished and the world was read again. Studio can’t compare the original blocks. Check takes Apply receipts only."),
-        "a completed refresh without a claim of restoration");
+                .contains("engine version doesn’t support rollback comparison"),
+        "the older engine's comparison refusal");
     var expected = new ArrayList<>(before);
     expected.addAll(fetchArguments("snapshot"));
     expected.addAll(fetchArguments("registry"));
     assertEquals(expected, fixture.arguments());
-    return restored;
+    return refreshed;
   }
 
   private List<String> fetchArguments(String kind) {
@@ -685,7 +758,10 @@ class StagedOperationTest {
   }
 
   private WorkspaceView workspace(MutationRuns mutations) throws Exception {
-    var site = DemoSite.openLocal(fixture.site);
+    return workspace(mutations, DemoSite.openLocal(fixture.site));
+  }
+
+  private WorkspaceView workspace(MutationRuns mutations, DemoSite site) throws Exception {
     return onEdt(() -> {
       return new WorkspaceView(
           site,
@@ -699,6 +775,14 @@ class StagedOperationTest {
           LanguageStartup::forWorkspace,
           fixture.engines);
     });
+  }
+
+  private void connectComparison(DemoSite site) throws Exception {
+    var session = (LanguageServerSession) site.lsp();
+    var engine = fixture.engines.current().orElseThrow();
+    session.connect(
+        List.of(engine.executable().toString(), "serve"), fixture.site, engine.environment());
+    awaitState(() -> EngineReadiness.accepts(session.state()), "the fixture engine's readiness");
   }
 
   private MutationPanel applyPanel(String plan) throws Exception {

@@ -145,12 +145,11 @@ public final class MutationOutcome {
     }
   }
 
-  /// What a finished rollback leads to: Check takes an Apply receipt only, so the restored blocks
-  /// are compared through a fetched snapshot.
+  /// The process report can establish completion. A comparison needs saved block samples.
   public static final String ROLLBACK_REPORTED =
-      "The engine reported that the rollback finished. This report does not prove the world's"
-          + " current state. Check takes Apply receipts only, so fetch a world snapshot and compare"
-          + " it with the snapshot from before the Apply.";
+      "The engine reported that the rollback finished. Verification needs fresh block samples"
+          + " from the reviewed reads and a supported engine. It compares the samples with the"
+          + " original block states at recorded rollback positions.";
 
   private static Result result(
       Status status, Completeness completeness, MutationEvents.Evidence events) {

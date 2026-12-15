@@ -424,6 +424,7 @@ final class MutationPanel extends DialogScaffold {
     followCommand.withDetails("Full arguments and environment");
     followCommand.setVisible(false);
     followUp.setName("mutationFollowUp");
+    if (mode != MutationReview.Mode.APPLY) followUp.setText("Read the world again after rollback");
     // What follows the command is part of what was confirmed, so changing it asks again.
     followUp.addItemListener(e -> {
       if (prepared == null) return;
@@ -1021,8 +1022,9 @@ final class MutationPanel extends DialogScaffold {
     submit.setEnabled(admission.write() == null);
     submit.setToolTipText(confirming ? blocker : null);
     String action = mode == MutationReview.Mode.APPLY ? "Apply" : "Roll back";
-    submit.setText(
-        !followReads.isEmpty() && followUp.isSelected() ? action + " and verify" : action);
+    if (!followReads.isEmpty() && followUp.isSelected())
+      action += mode == MutationReview.Mode.APPLY ? " and verify" : " and read world";
+    submit.setText(action);
     acknowledge.setVisible(confirming);
     acknowledge.setEnabled(admission.review() == null);
     say(buttonReason, blocker == null ? "" : blocker);
@@ -1492,7 +1494,10 @@ final class MutationPanel extends DialogScaffold {
       MutationRuns.Run run,
       MutationRuns.Observation observation,
       java.util.List<org.assemblyengine.studio.cli.Invocation> reads) {
-    if (run.ownershipUnresolved() || !savedResultMatches(run)) return null;
+    var evidence = run.evidence().orElse(null);
+    if (run.ownershipUnresolved()
+        || evidence == null
+        || evidence.status() != MutationEvidence.Status.CONSISTENT) return null;
     var result =
         MutationOutcome.interpret(
             observation, review.mode(), review.artifact(), review.server().name());
@@ -1516,7 +1521,8 @@ final class MutationPanel extends DialogScaffold {
         review.site(),
         plan,
         review.planMetadata().map(p -> p.snapshot()).orElse(null),
-        reads.isEmpty() ? null : review.readTarget());
+        reads.isEmpty() ? null : review.readTarget(),
+        evidence.reversals());
   }
 
   private static boolean savedResultMatches(MutationRuns.Run run) {
@@ -1576,6 +1582,10 @@ final class MutationPanel extends DialogScaffold {
             followReads.stream()
                 .map(org.assemblyengine.studio.cli.Invocation::preview)
                 .collect(java.util.stream.Collectors.joining("\n\n")));
+        if (frozen.mode() != MutationReview.Mode.APPLY)
+          note =
+              "With a supported engine, Studio then compares saved block samples with the original"
+                  + " block states at rollback positions. The comparison uses local files.";
       } catch (IllegalArgumentException unusable) {
         followReads = java.util.List.of();
         note = "The saved region cannot be read again, so fetch the world afterwards.";
@@ -1985,17 +1995,18 @@ final class MutationPanel extends DialogScaffold {
       return "Some cells may already have changed on "
           + review.server().name()
           + ". Nothing here proves what the world holds now.";
-    if (deferred.contains(run))
-      return "Verification is pending. Check completed operation shows the reads"
-          + " that were reviewed with this command.";
     boolean applying = review.mode() == MutationReview.Mode.APPLY;
+    if (deferred.contains(run))
+      return (applying ? "Verification is pending." : "Rollback verification is pending.")
+          + " Check completed operation shows the reads that were reviewed with this command.";
     if (followed.contains(run))
       return applying
           ? "Studio is reading the world again and checking the receipts, as the review showed. The status bar and Run say what the check finds."
-          : "Studio is reading the world again, as the review showed. Check takes Apply receipts only, so compare the new snapshot with the one from before the Apply.";
+          : "Close this review and open Results to see whether Studio could compare saved block"
+              + " samples after the reviewed reads.";
     return applying
         ? "This report does not prove the world's current state. Fetch a world snapshot and check the Apply receipt."
-        : "This report does not prove the world's current state. Check takes Apply receipts only, so fetch a world snapshot and compare it with the snapshot from before the Apply.";
+        : "This result has no block comparison. Fetch a world snapshot to inspect the affected region.";
   }
 
   private void previewInputs() {
