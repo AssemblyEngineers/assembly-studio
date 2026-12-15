@@ -10,6 +10,7 @@ import static org.assemblyengine.studio.workspace.StudioKit.surface;
 
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
+import java.awt.Dimension;
 import java.awt.EventQueue;
 import java.awt.GraphicsEnvironment;
 import java.awt.KeyboardFocusManager;
@@ -32,6 +33,7 @@ import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
+import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingConstants;
@@ -63,6 +65,8 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private final PaneRegistry registry;
   private final Explore explore;
   private final JPanel rail = surface(null, "surface-base");
+  private final JScrollPane railScroll = sidebar(rail);
+  private final JPanel top = surface(new BorderLayout(), "surface-panel");
   private final Map<String, Command> nav = new LinkedHashMap<>();
   private final Map<String, JComponent> pages = new HashMap<>();
   private final List<Command> contextual = new ArrayList<>();
@@ -97,7 +101,8 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   private final JPanel surfaces;
   private final Command editHere, previewHere;
   private String maximized, lastFocus, lastSurface = "editor";
-  private boolean automatic = true, previewOpen = true, previewOnly, fullDrawer;
+  private boolean automatic = true, previewOpen = true, previewOnly;
+  private VisiblePanes shown;
   private Runnable arranged = () -> {};
   private Map<String, Object> beforeInspect;
   private long revision;
@@ -190,11 +195,10 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   }
 
   private boolean canRestoreWork() {
-    return maximized != null || expanded || previewOnly || fullDrawer;
+    return maximized != null || previewOnly || bottomExpanded();
   }
 
   private void mountToolbar() {
-    var top = surface(new BorderLayout(), "surface-panel");
     top.add(restoreBar, BorderLayout.NORTH);
     surfaces.setVisible(false);
     top.add(surfaces);
@@ -335,7 +339,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     rail.setLayout(new BoxLayout(rail, BoxLayout.Y_AXIS));
     int gutter = px("space-4");
     rail.setBorder(Ui.pad(gutter, gutter, gutter, gutter));
-    add(sidebar(rail), BorderLayout.WEST);
+    add(railScroll, BorderLayout.WEST);
     add(body);
     for (var pane : registry.panes()) mount(pane);
   }
@@ -615,7 +619,8 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   }
 
   private void sync() {
-    visibility();
+    applyVisibility(fit().panes());
+    updateRailSelection();
     revalidate();
     repaint();
     scheduleRefresh();
@@ -625,39 +630,41 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     return id != null && (maximized == null || id.equals(maximized));
   }
 
-  private void visibility() {
-    boolean focused = maximized != null;
-    boolean bottom = allowed(output);
-    boolean zoom = bottom && (expanded || fullDrawer || focused);
-    var visible = workSurfaces(focused, zoom);
-    surfaces.setVisible(visible.switcher());
-    if (visible.switcher()) {
-      editHere.setSelected(visible.source());
-      previewHere.setSelected(visible.preview());
-    }
-    select(left, visibleTask() && allowed(active) ? active : null);
-    select(right, allowed(pinned) ? pinned : null);
-    select(drawer, bottom ? output : null);
-    select(source, visible.source() ? document : null);
-    select(sceneDeck, visible.preview() ? "view3d" : null);
-    pair.setVisible(visible.source() || visible.preview());
-    work.setVisible(pair.isVisible() || bottom);
+  private boolean applyVisibility(VisiblePanes visible) {
+    if (visible.equals(shown)) return false;
+    shown = visible;
+    var main = visible.surfaces();
+    surfaces.setVisible(main.switcher());
+    editHere.setSelected(main.switcher() && main.source());
+    previewHere.setSelected(main.switcher() && main.preview());
+    select(left, visible.task());
+    select(right, visible.pinned());
+    select(drawer, visible.drawer());
+    select(source, main.source() ? visible.document() : null);
+    select(sceneDeck, main.preview() ? "view3d" : null);
+    pair.setVisible(main.source() || main.preview());
+    work.setVisible(pair.isVisible() || drawer.isVisible());
     tools.setVisible(work.isVisible() || right.isVisible());
-    for (var entry : nav.entrySet()) entry.getValue().setSelected(isOpen(entry.getKey()));
-    showRestore(focused, zoom);
+    showRestore(visible.restoreLabel());
+    return true;
   }
 
-  private WorkSurfaces workSurfaces(boolean focused, boolean drawerTakesWorkArea) {
-    if (drawerTakesWorkArea) return new WorkSurfaces(false, false, false);
+  private void updateRailSelection() {
+    for (var entry : nav.entrySet()) entry.getValue().setSelected(isOpen(entry.getKey()));
+  }
+
+  private WorkSurfaces workSurfaces(int width, boolean focused) {
     boolean doc = allowed(document) && (!previewOnly || focused || !previewOpen);
     boolean scene = previewOpen && allowed("view3d") && preview.getParent() == sceneDeck;
     int minimumPairWidth =
         px("dock-editor-min-width") + px("layout-preview-compact-min-width") + px("pane-gap");
-    boolean compact = pair.getWidth() > 0 && pair.getWidth() < minimumPairWidth;
+    boolean compact = getWidth() > 0 && width < minimumPairWidth;
     return WorkSurfaces.fit(doc, scene, compact, "view3d".equals(lastSurface));
   }
 
   private record WorkSurfaces(boolean source, boolean preview, boolean switcher) {
+    private static final WorkSurfaces NONE = new WorkSurfaces(false, false, false);
+
     private static WorkSurfaces fit(
         boolean source, boolean preview, boolean compact, boolean preferPreview) {
       if (source && preview && compact)
@@ -666,10 +673,9 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
     }
   }
 
-  private void showRestore(boolean focused, boolean drawerTakesWorkArea) {
-    restoreBar.setVisible(focused || previewOnly || drawerTakesWorkArea);
-    String title = focused ? "Restore pane" : previewOnly ? "Return to editing" : "Restore work";
-    if (!title.equals(restore.getText())) {
+  private void showRestore(String title) {
+    restoreBar.setVisible(title != null);
+    if (title != null && !title.equals(restore.getText())) {
       restore.setText(title);
       restore.getAccessibleContext().setAccessibleName(title);
       restore.setToolTipText(title);
@@ -873,7 +879,7 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
       }
     } else if (output != null) {
       expanded = false;
-      if (fullDrawer) hideDrawer();
+      if (shown.fullDrawer()) hideDrawer();
     }
     sync();
     arranged.run();
@@ -1153,19 +1159,22 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
 
   @Override
   public boolean toggleBottom() {
-    if (output == null) showPane("run");
-    if (fullDrawer) {
+    if (output == null) {
+      showPane("run");
+      if (bottomExpanded()) return true;
+    }
+    if (shown.fullDrawer()) {
       hideDrawer();
       return false;
     }
     expanded = !expanded;
     sync();
-    return expanded || fullDrawer;
+    return bottomExpanded();
   }
 
   @Override
   public boolean bottomExpanded() {
-    return expanded || fullDrawer;
+    return allowed(output) && (expanded || shown != null && shown.fullDrawer());
   }
 
   @Override
@@ -1245,70 +1254,165 @@ public final class StudioDesk extends StudioPanel implements DockHost, PaneRegis
   }
 
   private void place(Splitter split, int distance) {
-    var first = split.getLeftComponent();
-    var second = split.getRightComponent();
-    boolean both = first.isVisible() && second.isVisible();
+    if (!split.isVisible()) return;
+    boolean both = split.getLeftComponent().isVisible() && split.getRightComponent().isVisible();
     int gap = both ? px("pane-gap") : 0;
     if (split.getDividerSize() != gap) split.setDividerSize(gap);
     if (both && split.getDividerLocation() != distance) split.setDividerLocation(distance);
     split.doLayout();
+    // After its first paint, BasicSplitPaneUI can apply the resize weight before the requested
+    // location. Correct only that case, once its new axis length has been recorded.
+    if (both
+        && split.getWidth() > 0
+        && split.getHeight() > 0
+        && split.getUI().getDividerLocation(split) != distance) {
+      split.setDividerLocation(distance);
+      split.doLayout();
+    }
   }
 
   @Override
   public void doLayout() {
     placing = true;
     try {
-      super.doLayout();
-      int gap = px("pane-gap");
-      int window = getWidth();
-      int clientHeight = owner.getHeight();
-      int requested = saved.left();
-      if (requested == PaneLayout.Sizes.defaults().left()) {
-        requested =
-            "plan".equals(active)
-                ? px("layout-plan-width")
-                : "site".equals(active)
-                    ? PaneLayout.defaultNavigationWidth(window)
-                    : px("layout-task-width");
-      }
-      int task =
-          Math.min(
-              body.getWidth() / 2,
-              Math.max(active == null ? 0 : PaneLayout.taskMinimum(active), requested));
-      int room = body.getWidth() - (visibleTask() && allowed(active) ? task + gap : 0);
-      int rightWidth = Math.min(room / 2, Math.max(px("dock-properties-min-width"), saved.right()));
-
-      int height = body.getHeight();
-      int minDrawer = px("drawer-min-height");
-      int maxDrawer = WorkspaceFit.drawerCap(height);
-      fullDrawer = output != null && maxDrawer < minDrawer && height > 0;
-      int desired =
-          saved.bottom() == PaneLayout.BOTTOM_SHARE
-              ? WorkspaceFit.drawer(clientHeight)
-              : (int) Math.round((height - gap) * saved.bottom());
-      int drawerHeight = Math.clamp(desired, minDrawer, Math.max(minDrawer, maxDrawer));
-      visibility();
-      place(body, task);
-      place(tools, tools.getWidth() - rightWidth - gap);
-      place(work, height - gap - drawerHeight);
-      visibility();
-      int extent = pair.getWidth() - gap;
-      double fraction =
-          Double.isNaN(saved.editor())
-              ? (owner.editorPanel().comparing()
-                  ? 0.53
-                  : PaneLayout.freshEditorShare(extent, window))
-              : saved.editor();
-      int editor = (int) Math.round(extent * fraction);
+      // The header and splits must use the same decision about which cards fit.
+      var fit = fit();
+      if (applyVisibility(fit.panes())) updateRailSelection();
+      placeFrame(fit);
+      place(body, fit.columns().task());
+      int center = fit.columns().work();
+      place(tools, center);
+      int height = fit.bodyHeight();
       place(
-          pair,
-          Math.clamp(
-              editor,
-              px("dock-editor-min-width"),
-              Math.max(
-                  px("dock-editor-min-width"), extent - px("layout-preview-compact-min-width"))));
+          work,
+          drawer.isVisible() && pair.isVisible()
+              ? height - px("pane-gap") - drawerHeight(height)
+              : 0);
+      var main = fit.panes().surfaces();
+      place(pair, main.source() && main.preview() ? editorWidth(center - px("pane-gap")) : 0);
     } finally {
       placing = false;
     }
+  }
+
+  private record VisiblePanes(
+      String task,
+      String pinned,
+      String drawer,
+      String document,
+      WorkSurfaces surfaces,
+      String restoreLabel,
+      boolean fullDrawer) {}
+
+  private record Columns(int rail, int body, int task, int work) {}
+
+  private record DeskFit(int topHeight, int bodyHeight, Columns columns, VisiblePanes panes) {}
+
+  private DeskFit fit() {
+    var insets = getInsets();
+    int width = Math.max(0, getWidth() - insets.left - insets.right);
+    int height = Math.max(0, getHeight() - insets.top - insets.bottom);
+    String task = visibleTask() && allowed(active) ? active : null;
+    String pin = allowed(pinned) ? pinned : null;
+    String openDrawer = allowed(output) ? output : null;
+    boolean focused = maximized != null;
+    String restoreLabel = focused ? "Restore pane" : previewOnly ? "Return to editing" : null;
+    int operationHeight = operations.isVisible() ? operations.getPreferredSize().height : 0;
+    int restoreHeight = restoreBar.getPreferredSize().height;
+    int base = operationHeight + (restoreLabel != null ? restoreHeight : 0);
+    var railSize = rail.getPreferredSize();
+    var columns = columns(width, railWidth(railSize, width, height - base), task, pin);
+    var main = workSurfaces(columns.work(), focused);
+    int header = base + (main.switcher() ? surfaces.getPreferredSize().height : 0);
+    boolean full = needsFullDrawer(openDrawer, height, header);
+    if (drawerTakesWorkArea(openDrawer, full)) {
+      main = WorkSurfaces.NONE;
+      if (restoreLabel == null) restoreLabel = "Restore work";
+      header = operationHeight + restoreHeight;
+    }
+    int bodyHeight = Math.max(0, height - header);
+    // A shorter rail may need a scrollbar. That can only reduce the room for an already
+    // compact pair, so adding the switcher cannot reverse the decision to show it.
+    int finalRailWidth = railWidth(railSize, width, bodyHeight);
+    if (finalRailWidth != columns.rail()) columns = columns(width, finalRailWidth, task, pin);
+    return new DeskFit(
+        Math.min(height, header),
+        bodyHeight,
+        columns,
+        new VisiblePanes(task, pin, openDrawer, document, main, restoreLabel, full));
+  }
+
+  private static boolean needsFullDrawer(String drawer, int height, int splitHeader) {
+    // Decide against the split layout's header. The full drawer's restore bar cannot keep it
+    // expanded after enough space returns for the split.
+    return drawer != null
+        && height > 0
+        && WorkspaceFit.drawerCap(height - splitHeader) < px("drawer-min-height");
+  }
+
+  private boolean drawerTakesWorkArea(String drawer, boolean fullDrawer) {
+    return drawer != null && (expanded || maximized != null || fullDrawer);
+  }
+
+  private int railWidth(Dimension railSize, int width, int height) {
+    int scrollbar =
+        railSize.height > height ? railScroll.getVerticalScrollBar().getPreferredSize().width : 0;
+    return Math.min(width, railSize.width + scrollbar);
+  }
+
+  private Columns columns(int width, int railWidth, String task, String pin) {
+    int bodyWidth = width - railWidth;
+    int taskWidth = task == null ? 0 : Math.min(bodyWidth / 2, requestedTaskWidth(task));
+    int gap = px("pane-gap");
+    int room = task == null ? bodyWidth : Math.max(0, bodyWidth - taskWidth - gap);
+    int rightWidth =
+        pin == null
+            ? 0
+            : Math.min(room / 2, Math.max(px("dock-properties-min-width"), saved.right()));
+    int center = pin == null ? room : Math.max(0, room - rightWidth - gap);
+    return new Columns(railWidth, bodyWidth, taskWidth, center);
+  }
+
+  private int requestedTaskWidth(String task) {
+    int requested = saved.left();
+    if (requested == PaneLayout.Sizes.defaults().left()) {
+      requested =
+          switch (task) {
+            case "plan" -> px("layout-plan-width");
+            case "site" -> PaneLayout.defaultNavigationWidth(getWidth());
+            default -> px("layout-task-width");
+          };
+    }
+    return Math.max(PaneLayout.taskMinimum(task), requested);
+  }
+
+  private void placeFrame(DeskFit fit) {
+    var insets = getInsets();
+    int x = insets.left;
+    int y = insets.top + fit.topHeight();
+    var columns = fit.columns();
+    top.setBounds(x, insets.top, columns.rail() + columns.body(), fit.topHeight());
+    railScroll.setBounds(x, y, columns.rail(), fit.bodyHeight());
+    body.setBounds(x + columns.rail(), y, columns.body(), fit.bodyHeight());
+  }
+
+  private int drawerHeight(int height) {
+    int minimum = px("drawer-min-height");
+    int desired =
+        saved.bottom() == PaneLayout.BOTTOM_SHARE
+            ? WorkspaceFit.drawer(owner.getHeight())
+            : (int) Math.round((height - px("pane-gap")) * saved.bottom());
+    return Math.clamp(desired, minimum, Math.max(minimum, WorkspaceFit.drawerCap(height)));
+  }
+
+  private int editorWidth(int extent) {
+    double fraction = saved.editor();
+    if (Double.isNaN(fraction)) {
+      fraction =
+          owner.editorPanel().comparing() ? 0.53 : PaneLayout.freshEditorShare(extent, getWidth());
+    }
+    int minimum = px("dock-editor-min-width");
+    int maximum = Math.max(minimum, extent - px("layout-preview-compact-min-width"));
+    return Math.clamp((int) Math.round(extent * fraction), minimum, maximum);
   }
 }

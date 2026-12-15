@@ -2,12 +2,18 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
 import java.awt.Component;
+import java.awt.Dimension;
 import java.awt.GridLayout;
+import java.awt.Point;
+import java.awt.Rectangle;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import javax.swing.AbstractAction;
+import javax.swing.AbstractButton;
 import javax.swing.Box;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
@@ -15,6 +21,7 @@ import javax.swing.JList;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
+import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.ScrollPaneConstants;
@@ -57,6 +64,16 @@ final class AllFindings {
   private final Consumer<LocalCommandRuns.Entry> showRun;
   private Function<Finding, DesignMessage> present;
   private final JPanel detail = new StudioPanel(new BorderLayout());
+  private DetailCard detailCard;
+  private DetailScroll detailScroll;
+  private final FocusAdapter revealDetailAction =
+      new FocusAdapter() {
+        @Override
+        public void focusGained(FocusEvent event) {
+          if (detailScroll != null && event.getComponent() instanceof AbstractButton button)
+            button.scrollRectToVisible(new Rectangle(button.getSize()));
+        }
+      };
   private final JPanel counts = Ui.row(StudioTheme.px("space-4"));
   private final JComboBox<String> filter =
       new JComboBox<>(new String[] {"Live and saved", "Live", "Saved"});
@@ -208,19 +225,12 @@ final class AllFindings {
     // The drawer tab already says Findings, so the heading leaves the pane: a hidden one would
     // still be a second title in the tree a screen reader walks.
     if (heading.getParent() != null) heading.getParent().remove(heading);
-    int gap = StudioTheme.px("space-8"), pad = StudioTheme.px("space-8");
+    int pad = StudioTheme.px("space-8");
     panel.setBorder(Ui.pad(pad, StudioTheme.px("space-12"), pad, StudioTheme.px("space-12")));
     body.removeAll();
     body.setLayout(new GridLayout(1, 2, StudioTheme.px("space-12"), 0));
     body.add(scroll);
-    var detailScroll =
-        new JScrollPane(
-            detail,
-            ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
-            ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
-    detailScroll.setBorder(null);
-    detailScroll.setOpaque(false);
-    detailScroll.getViewport().setOpaque(false);
+    detailScroll = new DetailScroll();
     body.add(detailScroll);
     list.setVisibleRowCount(3);
     // The drawer can be as short as three rows, so the empty note is a compact pair of lines at
@@ -410,50 +420,107 @@ final class AllFindings {
 
   private void renderDetail(Row row) {
     detail.removeAll();
-    if (row != null) {
-      var f = row.finding();
-      var message = present == null || !row.live() ? defaultMessage(row) : present.apply(f);
-      if (message.action() != null) {
-        var repair = message.action();
-        message =
-            new DesignMessage(
-                message.kind(),
-                message.text(),
-                message.details(),
-                repair.before(popover::dismiss),
-                message.secondary() == null || !f.cells().isEmpty()
-                    ? null
-                    : message.secondary().before(popover::dismiss));
-      }
-      var detailMessage = new DesignMessagePanel(message);
-      if (!message.text().contains(f.message())) detailMessage.toggleDetails();
-      var body = Ui.column(StudioTheme.px("space-6"), detailMessage);
-      if (!f.cells().isEmpty()) {
-        var show = Buttons.quiet("Show in view", Buttons.Height.COMPACT);
-        show.setActionCommand("scene.show-finding");
-        show.setAlignmentX(Component.LEFT_ALIGNMENT);
-        show.addActionListener(e -> {
-          selected = f;
-          popover.dismiss();
-          showInView.accept(f);
-        });
-        body.add(show);
-      }
-      if (row.run() != null && message.action() == null) {
-        var run = Buttons.quiet("Open run", Buttons.Height.COMPACT);
-        run.setActionCommand("view.runs");
-        run.setAlignmentX(Component.LEFT_ALIGNMENT);
-        run.addActionListener(e -> {
-          popover.dismiss();
-          showRun.accept(row.run());
-        });
-        body.add(run);
-      }
-      detail.add(body, BorderLayout.NORTH);
-    }
+    detailCard = row == null ? null : createDetailCard(row);
+    if (detailCard != null) detail.add(detailCard.column(), BorderLayout.NORTH);
+    if (detailScroll != null) detailScroll.getViewport().setViewPosition(new Point());
     detail.revalidate();
     detail.repaint();
     refit();
+  }
+
+  private DetailCard createDetailCard(Row row) {
+    var f = row.finding();
+    var message = present == null || !row.live() ? defaultMessage(row) : present.apply(f);
+    if (message.action() != null) {
+      var repair = message.action();
+      message =
+          new DesignMessage(
+              message.kind(),
+              message.text(),
+              message.details(),
+              repair.before(popover::dismiss),
+              message.secondary() == null || !f.cells().isEmpty()
+                  ? null
+                  : message.secondary().before(popover::dismiss));
+    }
+    var messagePanel = new DesignMessagePanel(message);
+    messagePanel.addActionFocusListener(revealDetailAction);
+    if (!message.text().contains(f.message())) messagePanel.toggleDetails();
+    var column = Ui.column(StudioTheme.px("space-6"), messagePanel);
+    if (!f.cells().isEmpty()) {
+      var show = Buttons.quiet("Show in view", Buttons.Height.COMPACT);
+      show.setActionCommand("scene.show-finding");
+      show.setAlignmentX(Component.LEFT_ALIGNMENT);
+      show.addFocusListener(revealDetailAction);
+      show.addActionListener(e -> {
+        selected = f;
+        popover.dismiss();
+        showInView.accept(f);
+      });
+      column.add(show);
+    }
+    if (row.run() != null && message.action() == null) {
+      var run = Buttons.quiet("Open run", Buttons.Height.COMPACT);
+      run.setActionCommand("view.runs");
+      run.setAlignmentX(Component.LEFT_ALIGNMENT);
+      run.addFocusListener(revealDetailAction);
+      run.addActionListener(e -> {
+        popover.dismiss();
+        showRun.accept(row.run());
+      });
+      column.add(run);
+    }
+    return new DetailCard(column, messagePanel);
+  }
+
+  private record DetailCard(JPanel column, DesignMessagePanel message) {
+    void fitWidth(int width) {
+      if (message.fitScrollWidth(width)) column.invalidate();
+    }
+  }
+
+  private final class DetailScroll extends JScrollPane {
+    private int columnWidth;
+
+    DetailScroll() {
+      super(
+          detail,
+          ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+          ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+      setBorder(null);
+      setOpaque(false);
+      getViewport().setOpaque(false);
+      getAccessibleContext().setAccessibleName("Finding details");
+    }
+
+    @Override
+    public void doLayout() {
+      var insets = getInsets();
+      // Reserve room for the scrollbar so toggling Details does not change the wrapping width.
+      columnWidth =
+          Math.max(
+              1,
+              getWidth()
+                  - insets.left
+                  - insets.right
+                  - getVerticalScrollBar().getPreferredSize().width);
+      if (detailCard != null) detailCard.fitWidth(columnWidth);
+      super.doLayout();
+    }
+
+    @Override
+    protected JViewport createViewport() {
+      return new JViewport() {
+        @Override
+        public void doLayout() {
+          var extent = getExtentSize();
+          int height = Math.max(extent.height, detail.getPreferredSize().height);
+          int y = Math.clamp(getViewPosition().y, 0, height - extent.height);
+          setViewSize(new Dimension(Math.max(0, Math.min(extent.width, columnWidth)), height));
+          setViewPosition(new Point(0, y));
+        }
+      };
+    }
   }
 
   /// Wrapped text only knows its height once it has a width, so the first fit measures the detail

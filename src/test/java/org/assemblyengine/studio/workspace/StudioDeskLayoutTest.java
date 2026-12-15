@@ -1,0 +1,280 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Rectangle;
+import java.awt.event.FocusEvent;
+import java.awt.image.BufferedImage;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Objects;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
+import javax.imageio.ImageIO;
+import javax.swing.AbstractButton;
+import javax.swing.JList;
+import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
+import javax.swing.JTree;
+import javax.swing.JViewport;
+import javax.swing.SwingUtilities;
+import javax.swing.tree.DefaultMutableTreeNode;
+import javax.swing.tree.TreePath;
+import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.theme.StudioTheme;
+import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.view3d.ViewMode;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+
+class StudioDeskLayoutTest {
+  private WorkspaceView owner;
+
+  @AfterEach
+  void dispose() throws Exception {
+    if (owner != null) SwingUtilities.invokeAndWait(owner::dispose);
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void switcherFitsOnTheFirstLayoutInBothDirections(Theme theme) throws Exception {
+    openProfile(theme);
+    SwingUtilities.invokeAndWait(() -> {
+      var desk = (StudioDesk) owner.dockHost();
+      var sizes = new PaneLayout.Sizes(desk.sizes().left(), desk.sizes().right(), .51, .3);
+      desk.sizes(sizes);
+      resize(owner, 1440, 900);
+      int originalEditorWidth = owner.editorPanel().getWidth();
+      int originalTop = topOfWork(owner);
+      assertTrue(desk.isOpen("view3d"));
+      paint(owner, "desk-wide-" + theme.id());
+      for (var width : List.of(960, 1024)) {
+        resize(owner, width, width == 960 ? 640 : 680);
+        assertSwitcher(owner, false);
+        assertTrue(topOfWork(owner) > originalTop);
+        assertEquals("inspector", desk.selectedTaskPane());
+        assertFalse(desk.isOpen("view3d"));
+        paint(owner, "desk-compact-" + width + "-" + theme.id());
+
+        find(owner, AbstractButton.class, DockActions.focusId("view3d")).doClick(0);
+        layout(owner);
+        assertSwitcher(owner, true);
+        assertFalse(desk.isOpen("editor"));
+        assertEquals(ViewMode.PROFILE, owner.view3dPane().mode());
+        assertTrue(owner.view3dPane().getWidth() > originalEditorWidth);
+        find(owner, AbstractButton.class, "view.editor").doClick(0);
+        layout(owner);
+        assertSwitcher(owner, false);
+
+        resize(owner, 1280, 800);
+        assertTrue(desk.isOpen("view3d"));
+        assertTrue(desk.isOpen("editor"));
+        assertEquals(originalTop, topOfWork(owner));
+        assertEquals(sizes, desk.sizes());
+        paint(owner, "desk-return-" + width + "-" + theme.id());
+        resize(owner, 1440, 900);
+        assertEquals(originalEditorWidth, owner.editorPanel().getWidth());
+      }
+    });
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void compactFindingsDetailCanScrollToBothActions(Theme theme) throws Exception {
+    openProfile(theme);
+    SwingUtilities.invokeAndWait(() -> {
+      owner.run("view.findings");
+      assertEquals(List.of("2 errors", "1 warning"), owner.allFindings().countChips());
+      var pane = owner.allFindings().surface();
+      find(pane, JList.class, null).setSelectedIndex(0);
+      for (var width : List.of(960, 1024)) {
+        resize(owner, width, width == 960 ? 640 : 680);
+        assertFindingActions(pane);
+        paint(owner, "desk-findings-" + width + "-" + theme.id());
+      }
+    });
+  }
+
+  @Test
+  void drawerFitReversesAtTheSameHeightAndClearsWhenClosed() throws Exception {
+    openProfile(Theme.DARK);
+    SwingUtilities.invokeAndWait(() -> {
+      var desk = (StudioDesk) owner.dockHost();
+      owner.run("view.runs");
+      resize(owner, 960, 640);
+      var body = find(desk, JSplitPane.class, null);
+      int minSplitHeight =
+          640
+              - body.getHeight()
+              + StudioTheme.px("layout-preview-min-height")
+              + StudioTheme.px("drawer-min-height")
+              + StudioTheme.px("pane-gap");
+      for (int i = 0; i < 2; i++) {
+        resize(owner, 960, minSplitHeight - 1);
+        assertTrue(desk.bottomExpanded());
+        assertEquals("run", desk.selectedDrawerPane());
+        assertFalse(desk.isOpen("editor"));
+        resize(owner, 960, minSplitHeight);
+        assertFalse(desk.bottomExpanded());
+        assertEquals("run", desk.selectedDrawerPane());
+        assertSwitcher(owner, false);
+      }
+      resize(owner, 960, minSplitHeight - 1);
+      owner.run("studio.close-drawer");
+      assertFalse(desk.bottomExpanded());
+      assertNull(desk.selectedDrawerPane());
+      assertTrue(desk.isOpen("editor"));
+      owner.run("view.runs");
+      assertTrue(desk.bottomExpanded());
+      owner.run("studio.restore-work");
+      assertFalse(desk.bottomExpanded());
+      assertTrue(desk.isOpen("editor"));
+    });
+  }
+
+  private static void assertFindingActions(Container pane) {
+    var source = find(pane, AbstractButton.class, "designMessageAction");
+    var details = find(pane, AbstractButton.class, "designMessageDetails");
+    assertEquals("Go to source", source.getText());
+    var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, source);
+    assertNotNull(viewport);
+    var scroll = (JScrollPane) viewport.getParent();
+    var controls =
+        boundsIn(source, viewport.getView()).union(boundsIn(details, viewport.getView()));
+    assertTrue(source.isFocusable() && details.isFocusable());
+    assertTrue(viewport.getHeight() >= controls.height);
+    assertEquals(0, viewport.getViewPosition().y);
+    assertTrue(
+        viewport.getViewRect().contains(controls), () -> viewport.getViewRect() + " " + controls);
+    scroll.getVerticalScrollBar().setValue(scroll.getVerticalScrollBar().getMaximum());
+    assertTrue(viewport.getViewPosition().y > 0);
+    var copy = find(pane, AbstractButton.class, "designMessageCopy");
+    assertTrue(viewport.getViewRect().contains(boundsIn(copy, viewport.getView())));
+    for (var listener : details.getFocusListeners())
+      listener.focusGained(new FocusEvent(details, FocusEvent.FOCUS_GAINED));
+    assertTrue(viewport.getViewRect().contains(boundsIn(details, viewport.getView())));
+    scroll.getVerticalScrollBar().setValue(0);
+  }
+
+  private static void assertSwitcher(WorkspaceView owner, boolean previewSelected) {
+    var source = find(owner, AbstractButton.class, "view.editor");
+    var preview = find(owner, AbstractButton.class, DockActions.focusId("view3d"));
+    for (var chip : List.of(source, preview)) {
+      var bounds = boundsIn(chip, owner);
+      assertTrue(bounds.width > 0 && bounds.height > 0, bounds::toString);
+      assertTrue(bounds.y + bounds.height <= topOfWork(owner), bounds::toString);
+      for (Container parent = chip.getParent(); parent != owner; parent = parent.getParent())
+        assertTrue(
+            parent.getBounds().contains(boundsIn(chip, parent.getParent())), bounds::toString);
+    }
+    assertEquals("Source", source.getAccessibleContext().getAccessibleName());
+    assertEquals("Preview", preview.getAccessibleContext().getAccessibleName());
+    assertEquals(!previewSelected, source.isSelected());
+    assertEquals(previewSelected, preview.isSelected());
+  }
+
+  private static int topOfWork(WorkspaceView owner) {
+    return boundsIn(owner.extensionPanes().find("inspector").component(), owner).y;
+  }
+
+  private static Rectangle boundsIn(Component component, Component ancestor) {
+    return SwingUtilities.convertRectangle(component.getParent(), component.getBounds(), ancestor);
+  }
+
+  private static void prepareProfile(WorkspaceView owner) {
+    resize(owner, 1440, 900);
+    var tree = find(owner, JTree.class, null);
+    var root = (DefaultMutableTreeNode) tree.getModel().getRoot();
+    var nodes = root.breadthFirstEnumeration();
+    while (nodes.hasMoreElements()) {
+      var row = (DefaultMutableTreeNode) nodes.nextElement();
+      if (!"platform_deck".equals(row.toString())) continue;
+      var path = new TreePath(row.getPath());
+      tree.expandPath(path.getParentPath());
+      tree.setSelectionPath(path);
+      break;
+    }
+    assertEquals("platform_deck", owner.selectedElementForTest());
+    for (var id :
+        List.of(
+            "view.inspector",
+            "scene.mode-3d",
+            "scene.mode-plan",
+            "scene.mode-elevation",
+            "scene.mode-profile")) owner.run(id);
+    assertEquals(ViewMode.PROFILE, owner.view3dPane().mode());
+    // The preview has no native showing state in this test, so mode commands also reveal it.
+    owner.run("view.editor");
+    layout(owner);
+  }
+
+  private static void paint(WorkspaceView owner, String name) {
+    var image = new BufferedImage(owner.getWidth(), owner.getHeight(), BufferedImage.TYPE_INT_RGB);
+    var graphics = image.createGraphics();
+    try {
+      owner.printAll(graphics);
+    } finally {
+      graphics.dispose();
+    }
+    try {
+      var folder = Files.createDirectories(Path.of("app/build/screenshots/workspace"));
+      ImageIO.write(image, "png", folder.resolve(name + ".png").toFile());
+    } catch (IOException failure) {
+      throw new AssertionError(failure);
+    }
+  }
+
+  private void openProfile(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> owner = open(theme));
+    // Select the tree row after the demo's initial open, so the pending file change cannot
+    // replace the selection during setup.
+    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+    while (true) {
+      var ready = new FutureTask<>(() -> owner.editorPanel().currentFile());
+      SwingUtilities.invokeAndWait(ready);
+      var file = ready.get();
+      if (Path.of("plots/east.ae").equals(file)) break;
+      assertTrue(System.nanoTime() < deadline, "The demo source did not open: " + file);
+      Thread.sleep(10);
+    }
+    SwingUtilities.invokeAndWait(() -> prepareProfile(owner));
+  }
+
+  private static WorkspaceView open(Theme theme) {
+    StudioTheme.install(theme);
+    var previous = WorkspaceView.hostFactory;
+    StudioDesk.install();
+    try {
+      return new WorkspaceView(
+          DemoSite.open(Path.of("demo/sites/neotrains-east").toAbsolutePath()));
+    } finally {
+      WorkspaceView.hostFactory = previous;
+    }
+  }
+
+  private static void resize(Container panel, int width, int height) {
+    panel.setSize(width, height);
+    layout(panel);
+  }
+
+  private static void layout(Container panel) {
+    panel.doLayout();
+    for (var child : panel.getComponents())
+      if (child.isVisible() && child instanceof Container container) layout(container);
+  }
+
+  private static <T extends Container> T find(Container root, Class<T> type, String name) {
+    return Objects.requireNonNull(
+        StudioDeskTest.find(root, type, name), type.getSimpleName() + " " + name);
+  }
+}

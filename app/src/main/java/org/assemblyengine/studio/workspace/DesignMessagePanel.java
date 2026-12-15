@@ -2,6 +2,7 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.BorderLayout;
 import java.awt.Dimension;
+import java.awt.event.FocusListener;
 import javax.swing.AbstractButton;
 import javax.swing.BorderFactory;
 import javax.swing.JComponent;
@@ -26,7 +27,7 @@ final class DesignMessagePanel extends StudioPanel {
   private final JLabel icon;
   private final WrapRow controls;
   private final JToggleButton details;
-  private final AbstractButton primary;
+  private final AbstractButton primary, secondary, copy;
   private DesignMessage.Action primaryAction;
   private final String stopActionId;
   private final int gap = StudioTheme.px("space-6");
@@ -48,6 +49,7 @@ final class DesignMessagePanel extends StudioPanel {
     title.setFocusable(false);
     icon = messageIcon(message.kind());
     raw = detailsText(message.details());
+    copy = copyButton();
     rawDetails = detailsBody();
     details = Buttons.linkToggle("Details", Buttons.Height.COMPACT);
     details.setName("designMessageDetails");
@@ -57,7 +59,11 @@ final class DesignMessagePanel extends StudioPanel {
     var action = message.action();
     stopActionId = message.kind().stop() && action != null ? action.id() : null;
     primary = action == null ? null : primaryButton(action);
-    controls = actionRow(message.secondary());
+    secondary =
+        primary == null || message.secondary() == null
+            ? null
+            : secondaryButton(message.secondary());
+    controls = actionRow();
     var row =
         new StudioPanel(null) {
           @Override
@@ -111,7 +117,7 @@ final class DesignMessagePanel extends StudioPanel {
     return raw;
   }
 
-  private JComponent detailsBody() {
+  private AbstractButton copyButton() {
     var copy = Buttons.link("Copy", Buttons.Height.COMPACT);
     copy.setName("designMessageCopy");
     copy.setActionCommand("edit.copy");
@@ -120,6 +126,10 @@ final class DesignMessagePanel extends StudioPanel {
       raw.selectAll();
       raw.copy();
     });
+    return copy;
+  }
+
+  private JComponent detailsBody() {
     var body = Ui.column(StudioTheme.px("space-4"), raw, Ui.row(0, copy));
     body.setVisible(false);
     return body;
@@ -151,15 +161,27 @@ final class DesignMessagePanel extends StudioPanel {
     button.getAccessibleContext().setAccessibleDescription(description);
   }
 
-  private WrapRow actionRow(DesignMessage.Action secondary) {
+  private WrapRow actionRow() {
     if (primary == null) return new WrapRow(0, details);
     int actionGap = StudioTheme.px("space-2");
     if (secondary == null) return new WrapRow(actionGap, primary, details);
-    var link = Buttons.link(secondary.label(), Buttons.Height.COMPACT);
+    return new WrapRow(actionGap, primary, secondary, details);
+  }
+
+  private static AbstractButton secondaryButton(DesignMessage.Action action) {
+    var link = Buttons.link(action.label(), Buttons.Height.COMPACT);
     link.setName("designMessageSecondary");
-    link.setActionCommand(secondary.id());
-    link.addActionListener(e -> secondary.invoke());
-    return new WrapRow(actionGap, primary, link, details);
+    link.setActionCommand(action.id());
+    link.addActionListener(e -> action.invoke());
+    return link;
+  }
+
+  /// Binds the host's focus handling to the actions this message creates.
+  void addActionFocusListener(FocusListener listener) {
+    details.addFocusListener(listener);
+    copy.addFocusListener(listener);
+    if (primary != null) primary.addFocusListener(listener);
+    if (secondary != null) secondary.addFocusListener(listener);
   }
 
   /// Tells the message the width its host gives it, when the host shares its own width with
@@ -169,6 +191,18 @@ final class DesignMessagePanel extends StudioPanel {
   /// @param width the width in pixels, or 0 to measure from the containers above
   void widthHint(int width) {
     widthHint = width;
+  }
+
+  /// Supplies the column width before the scroll pane asks for the height of wrapped output.
+  /// Returns whether the host's cached preferred height needs to be measured again.
+  boolean fitScrollWidth(int width) {
+    if (widthHint == width) return false;
+    widthHint(width);
+    // Swing uses the text area's width for wrapping only after it has a positive height.
+    raw.setSize(width, Math.max(1, raw.getHeight()));
+    rawDetails.invalidate();
+    invalidate();
+    return true;
   }
 
   void addressHint(String address) {
