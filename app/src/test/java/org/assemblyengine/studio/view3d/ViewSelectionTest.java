@@ -5,12 +5,19 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.MemberValue;
+import org.assemblyengine.studio.serve.Point;
+import org.assemblyengine.studio.serve.Span;
+import org.assemblyengine.studio.shapes.ElementShapes.Shape;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.shapes.ElementShapes.ShapeKind;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.SceneProjection.Sight;
@@ -29,14 +36,14 @@ class ViewSelectionTest {
     var cutBelowPost = situation(ViewMode.SCENE, false, false, 70);
     var outside = selection.visibility(cutBelowPost, box -> Sight.OUT, () -> false);
     assertEquals(Sight.OUT, outside.sight());
-    assertEquals("The cutaway at Y 70 hides post, which starts at Y 80.", outside.footerText());
+    assertEquals("The 3D cutaway at Y 70 hides post, which starts at Y 80.", outside.footerText());
     assertEquals("post", outside.footerName());
 
     selection.designLayerShown(false);
     selection.unseen().add("post", POST);
     var hiddenNew = selection.visibility(cutBelowPost, box -> Sight.OUT, () -> false);
     assertEquals(
-        "The design layer is hidden and the cutaway at Y 70 is below post.",
+        "The design layer is hidden and the 3D cutaway at Y 70 is below post.",
         hiddenNew.footerText());
     assertEquals("post", hiddenNew.footerName(), "the new-elements overlay has no layer recovery");
 
@@ -68,6 +75,26 @@ class ViewSelectionTest {
 
     selection.unseen().add("post", POST);
     assertEquals("post", selection.visibility(slice, box -> Sight.IN, () -> true).footerName());
+  }
+
+  @Test
+  void aStandaloneBoxUsesTheOutlineControlWithoutACellObstruction() {
+    var file = Path.of("design.ae");
+    var box = new MemberValue.BoxValue(new Span(new Point(2, 80, 3), new Point(2, 89, 3)));
+    var shape =
+        new Shape(
+            new ShapeId("box", -1, null), ShapeKind.BOX, "Box", 0, box, false, false, 0, false);
+    var outlines = new OutlineLayer();
+    outlines.use(List.of(new OutlineLayer.Declaration(file, "post", List.of(shape))));
+    outlines.select("post", file);
+    var selection = new ViewSelection(outlines);
+    selection.select("post", null);
+    selection.designLayerShown(false);
+    var scene = situation(ViewMode.SCENE, false, false, 70);
+    assertNull(selection.obstruction(scene));
+    assertNull(selection.framingUnavailable(scene));
+    outlines.toggle();
+    assertEquals("Design outlines are hidden.", selection.framingUnavailable(scene));
   }
 
   @Test

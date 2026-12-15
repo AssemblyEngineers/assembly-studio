@@ -847,7 +847,37 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// A footprint can be framed in Top while its saved-world plane is unavailable elsewhere.
   public String footprintSelectionUnavailable() {
-    return selection.pathUnavailable(selectionSituation());
+    return footprintMessage(selection.pathUnavailable(selectionSituation()));
+  }
+
+  /// Why Show in view cannot frame the selected geometry.
+  public String selectionFramingUnavailable() {
+    return sliceSelectionHiddenByOutlines()
+        ? "Design outlines are hidden."
+        : footprintMessage(selection.framingUnavailable(selectionSituation()));
+  }
+
+  /// The same settings that the preview names when the selection is hidden.
+  public SelectionObstruction selectionObstruction() {
+    return selection.obstruction(selectionSituation());
+  }
+
+  private record SelectionVisibility(
+      Shown shown, SelectionObstruction obstruction, String blocked) {}
+
+  private SelectionVisibility selectionVisibility;
+
+  /// Reports changes even when an unavailable reference becomes available again at the same Y.
+  public void onSelectionVisibilityChange(Runnable listener) {
+    addPropertyChangeListener("selectionVisibility", event -> listener.run());
+  }
+
+  private void publishSelectionVisibility() {
+    var previous = selectionVisibility;
+    selectionVisibility =
+        new SelectionVisibility(
+            selectionShown(), selectionObstruction(), selectionFramingUnavailable());
+    firePropertyChange("selectionVisibility", previous, selectionVisibility);
   }
 
   /// Why the overlay's Show and Dismiss commands are unavailable, or null when they can run. A
@@ -917,6 +947,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
       showReadout();
     }
     if (offSiteChanged) refreshEmptyState();
+    publishSelectionVisibility();
   }
 
   private String selectionMessage(ViewSelection.Visibility visibility, String name) {
@@ -1019,7 +1050,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// Show in view: frames only the selection, at the builder's request.
   public void showSelectionInView() {
-    if (footprintSelectionUnavailable() != null) return;
+    if (selectionFramingUnavailable() != null) return;
     selection.unseen().forget(selection.elementName());
     if (mode == ViewMode.PLAN || mode == ViewMode.ELEVATION) {
       slices.showSelection();
@@ -4251,7 +4282,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   }
 
   private String[] readoutParts(boolean leads) {
-    if (footprintReadout()) return new String[] {footprintMessage()};
+    if (footprintReadout()) return new String[] {footprintMessage(footprintStatus)};
     var parts =
         switch (mode) {
           case SCENE -> sceneNote();
@@ -4276,10 +4307,10 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
 
   /// A hidden outline needs its own explanation. For an editable path without a surface, the grip
   /// message also tells the builder where they can still work.
-  private String footprintMessage() {
-    if (!outlines.shown()) return footprintStatus;
+  private String footprintMessage(String reason) {
+    if (reason == null || !outlines.shown()) return reason;
     String guidance = gripEditingGuidance();
-    return guidance.isEmpty() ? footprintStatus : guidance;
+    return guidance.isEmpty() ? reason : guidance;
   }
 
   private boolean footprintReadout() {
@@ -4311,7 +4342,7 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// hover.
   private void fitReadout() {
     if (footprintReadout()) {
-      readout.setText(footprintMessage());
+      readout.setText(footprintMessage(footprintStatus));
       return;
     }
     var metrics = readout.getFontMetrics(readout.getFont());

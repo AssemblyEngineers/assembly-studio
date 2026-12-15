@@ -418,10 +418,11 @@ class ModesTest {
         pane.cutAbove(70);
         var notice = componentNamed(pane, "previewOutOfView", JLabel.class);
         assertNotNull(notice);
-        assertEquals("The cutaway at Y 70 hides canopy, which starts at Y 88.", notice.getText());
+        assertEquals(
+            "The 3D cutaway at Y 70 hides canopy, which starts at Y 88.", notice.getText());
         pane.designLayerShown(false);
         assertEquals(
-            "The design layer is hidden and the cutaway at Y 70 is below canopy.",
+            "The design layer is hidden and the 3D cutaway at Y 70 is below canopy.",
             notice.getText());
         assertEquals(camera, pane.camera());
         assertEquals(70, pane.cutLevel());

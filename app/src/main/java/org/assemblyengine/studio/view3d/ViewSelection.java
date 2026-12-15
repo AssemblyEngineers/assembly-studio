@@ -199,7 +199,7 @@ final class ViewSelection {
     if (pathUnavailable(situation) != null) return Sight.IN;
     return switch (situation.mode()) {
       case SCENE -> {
-        if (pathCut(situation) != null) yield Sight.IN;
+        if (obstruction(situation) != null) yield Sight.IN;
         yield sceneSight.apply(bounds());
       }
       case PLAN, ELEVATION -> sliceAway.getAsBoolean() ? Sight.OUT : Sight.IN;
@@ -209,13 +209,14 @@ final class ViewSelection {
 
   Visibility visibility(
       Situation situation, Function<Extent, Sight> sceneSight, BooleanSupplier sliceAway) {
-    var unavailable = pathUnavailable(situation);
+    var unavailable = framingUnavailable(situation);
     if (unavailable == null && namesMissingGround(situation))
       unavailable = "Saved ground height is unavailable for the outlines.";
+    var obstruction = obstruction(situation);
     return new Visibility(
         name(),
         sight(situation, sceneSight, sliceAway),
-        unavailable != null ? unavailable : hidden(situation),
+        unavailable != null ? unavailable : obstruction == null ? null : obstruction.message(),
         situation.showsScene() && unseen.contains(elementName),
         unavailable == null);
   }
@@ -239,29 +240,24 @@ final class ViewSelection {
         outlines.selection().horizontal());
   }
 
-  private String hidden(Situation situation) {
-    if (situation.selectionSuppressed()) return null;
-    if (outlines.selection().horizontal()) return pathCut(situation);
+  SelectionObstruction obstruction(Situation situation) {
+    if (situation.selectionSuppressed() || framingUnavailable(situation) != null) return null;
     var selection = shown(situation.mode(), situation.comparing());
     if (selection == null || name() == null) return null;
-    int cut = situation.cut();
-    boolean cutHides = selection.bottom() > cut;
-    if (!designLayerShown && cutHides)
-      return "The design layer is hidden and the cutaway at Y "
-          + cut
-          + " is below "
-          + selection.name()
-          + ".";
-    if (!designLayerShown)
-      return "The design layer is hidden, including the cells for " + selection.name() + ".";
-    return cutHides
-        ? "The cutaway at Y "
-            + cut
-            + " hides "
-            + selection.name()
-            + ", which starts at Y "
-            + selection.bottom()
-            + "."
+    Integer cut = situation.cut() == RenderThread.NO_CUT ? null : situation.cut();
+    // Ordinary outlines are drawn over the cutaway. Their lowered cells, if any, are cut.
+    if (elementBounds == null && !selection.horizontalPath()) return null;
+    return SelectionObstruction.at(selection, cut, !designLayerShown);
+  }
+
+  String framingUnavailable(Situation situation) {
+    var path = pathUnavailable(situation);
+    if (path != null) return path;
+    return situation.showsScene()
+            && elementBounds == null
+            && !outlines.shown()
+            && outlines.selection().bounds() != null
+        ? "Design outlines are hidden."
         : null;
   }
 
@@ -271,23 +267,8 @@ final class ViewSelection {
         || !outlines.selection().horizontal()) return null;
     if (!outlines.shown()) return "Design outlines are hidden.";
     return situation.mode() != ViewMode.PLAN && bounds() == null
-        ? "Saved ground height is unavailable for " + name() + "."
+        ? "Saved ground height is unavailable. Use Top to see the outline."
         : null;
-  }
-
-  private String pathCut(Situation situation) {
-    var geometry = outlines.selection();
-    if (situation.mode() != ViewMode.SCENE
-        || geometry.bounds() == null
-        || situation.cut() == RenderThread.NO_CUT) return null;
-    for (var path : geometry.footprints()) if (path.visibleAtCut(situation.cut())) return null;
-    return "The 3D cutaway at Y "
-        + situation.cut()
-        + " hides "
-        + name()
-        + " at Y "
-        + geometry.bounds().minY()
-        + ".";
   }
 
   boolean designLayerShown(boolean shown) {

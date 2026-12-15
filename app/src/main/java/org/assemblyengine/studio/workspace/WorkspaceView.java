@@ -105,12 +105,12 @@ import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.StudioPanel;
-import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.ElementDiscovery;
 import org.assemblyengine.studio.view3d.HandleLayer;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.Ray;
 import org.assemblyengine.studio.view3d.RecordedScene;
+import org.assemblyengine.studio.view3d.SelectionObstruction;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TestProfile;
 import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
@@ -155,6 +155,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private static final String UNDO_DESIGN_EDIT = "edit.undo-workspace-edit";
+  private static final String REVEAL_SELECTION = "view.reveal-selection";
+  private static final String RESTORE_REVEAL = "view.restore-reveal";
 
   // How long the 3D camera rests before the tile streamer is told where it is.
   private static final int SCENE_PAUSE_MILLIS = 120;
@@ -203,6 +205,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final CommandBindings commands = new CommandBindings();
   private final PreviewCommands previewCommands;
   private final DrawingCommands drawingCommands;
+  private SelectionReveal selectionReveal;
 
   private JDialog languageDialog;
   private final DocumentDialogs dialogs = new DocumentDialogs(this);
@@ -1038,7 +1041,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         SwingUtilities.invokeLater(() -> finishAddressAction(pending, selected));
       }
     });
-    shapes.listen(shapeNavigation::shapesChanged);
+    shapes.listen((model, source) -> {
+      shapeNavigation.shapesChanged(model, source);
+      retireStaleReveal();
+    });
   }
 
   private void connectSolverJobReporting() {
@@ -1394,6 +1400,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void showSelectedElement(String name) {
+    retireStaleReveal();
     shapeNavigation.elementSelected(name);
     rememberedSelection.selected(name);
     presentation.changed();
@@ -1771,6 +1778,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     }
     if (disposed) return;
     followUsedSnapshot();
+    retireStaleReveal();
     // Notes on a renamed or removed element are labelled as soon as the design says so.
     annotations.elementsChanged();
     if (localScene != null) localScene.reconcile();
@@ -3666,6 +3674,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             previewCommands.move(
                 () -> marks.showFinding(findings.selectedFinding(), status::message)));
     shapeNavigation.bind(commands);
+    view3d.onSelectionVisibilityChange(this::selectionVisibilityChanged);
   }
 
   private boolean planSelectedForPreview() {
@@ -3691,118 +3700,156 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       if (!preview.planReason().isEmpty()) return "This plan contains no cells.";
       return previewShowing() && inPlanPreviewMode() ? "The plan is already in the preview." : null;
     }
-    // A visible out-of-view notice already identifies a frameable selection.
-    if (view3d.selectionOutOfView() != null) return null;
     if (selection.current() == null) return "Select an element or plan to show in the preview.";
-    if (view3d.sliceSelectionHiddenByOutlines()) return "Design outlines are hidden.";
-    // Framed but hidden by the cutaway or the design layer is not in view: Show in view is how
-    // the builder learns what hides it.
-    if (selectionHidden()) return null;
+    var blocked = view3d.selectionFramingUnavailable();
+    if (blocked != null) return blocked;
+    if (view3d.selectionOutOfView() != null || view3d.selectionObstruction() != null) return null;
     return previewShowing() ? "The selection is already in view." : "The preview is hidden.";
   }
 
-  /// What hides the selection after Show in view framed it, and what Reveal changed, so Restore can
-  /// put back exactly that. Null when nothing is hidden or nothing was revealed.
-  private record Obstruction(
-      String name, Integer cut, boolean designHidden, int top, Camera before) {}
+  private SelectionReveal.Target selectionRevealTarget() {
+    var snapshot =
+        lsp.context()
+            .map(LanguageContext::snapshot)
+            .map(LanguageContext.Input::selector)
+            .orElse(null);
+    return new SelectionReveal.Target(
+        selection.current(),
+        selection.file(),
+        shapes.current().orElse(null),
+        shapes.currentShape().orElse(null),
+        snapshot,
+        view3d.selectionShown());
+  }
 
-  private Obstruction obstruction, revealed;
+  private void retireStaleReveal() {
+    if (selectionReveal == null || selectionReveal.target().equals(selectionRevealTarget())) return;
+    selectionReveal = null;
+    if (status.hasAction(REVEAL_SELECTION) || status.hasAction(RESTORE_REVEAL))
+      status.message(null);
+    arrangementChanged();
+  }
 
-  /// Says what keeps the framed selection out of sight: the design layer hidden, or a cutaway below
-  /// its lowest block. Neither is changed until the builder asks, as a filter is not.
-  private void noteObstruction(Camera before) {
-    obstruction = null;
-    var shown = view3d.selectionShown();
-    if (shown == null) return;
-    Integer cut = view3d.cutLevel();
-    boolean cutHides = cut != null && shown.bottom() > cut;
-    boolean designHidden = localScene != null && !localScene.designShown();
-    if (!cutHides && !designHidden) {
-      refreshCommandAvailability();
-      return;
+  private void selectionVisibilityChanged() {
+    if (disposed) return;
+    retireStaleReveal();
+    if (selectionReveal instanceof SelectionReveal.Request request
+        && status.hasAction(REVEAL_SELECTION)) {
+      var remaining = request.remaining(view3d.selectionObstruction());
+      if (remaining == null) status.message(SelectionReveal.NO_LONGER_HIDDEN);
+      else noteObstruction(request, remaining);
     }
-    String text =
-        designHidden && cutHides
-            ? "The design layer is hidden and the 3D cutaway at Y "
-                + cut
-                + " is below "
-                + shown.name()
-                + "."
-            : designHidden
-                ? "The design layer is hidden, so " + shown.name() + " is not drawn."
-                : "The 3D cutaway at Y "
-                    + cut
-                    + " hides "
-                    + shown.name()
-                    + ", which starts at Y "
-                    + shown.bottom()
-                    + ".";
-    obstruction =
-        new Obstruction(shown.name(), cutHides ? cut : null, designHidden, shown.top(), before);
-    status.message(text, "view.reveal-selection", "Reveal", () -> run("view.reveal-selection"));
-    refreshCommandAvailability();
+    arrangementChanged();
   }
 
-  private boolean selectionHidden() {
-    var shown = view3d.selectionShown();
-    if (shown == null) return false;
-    Integer cut = view3d.cutLevel();
-    return cut != null && shown.bottom() > cut || localScene != null && !localScene.designShown();
+  private boolean currentReveal(SelectionReveal expected) {
+    return expected == selectionReveal && expected.target().equals(selectionRevealTarget());
   }
 
-  /// Lifts only what Show in view named, and keeps what it changed for Restore view.
+  private String revealSelectionUnavailable() {
+    var blocked = view3d.selectionFramingUnavailable();
+    if (blocked != null) return blocked;
+    var current = view3d.selectionObstruction();
+    if (!(selectionReveal instanceof SelectionReveal.Request request) || !currentReveal(request))
+      return current == null
+          ? "Nothing hides the selection."
+          : current.message() + " Use Show in view first.";
+    return request.remaining(current) == null ? SelectionReveal.NO_LONGER_HIDDEN : null;
+  }
+
+  private void noteObstruction(SelectionReveal.Request request, SelectionObstruction hidden) {
+    status.message(
+        hidden.message(),
+        REVEAL_SELECTION,
+        "Reveal",
+        () -> runSelectionReveal(request, REVEAL_SELECTION));
+  }
+
+  /// The link belongs to the request that produced its text, even if a later Show in view makes the
+  /// same command available for a different selection.
+  private void runSelectionReveal(SelectionReveal expected, String command) {
+    if (!disposed && expected == selectionReveal) run(command);
+  }
+
   private void revealSelection() {
-    var hidden = obstruction;
-    if (hidden == null) return;
-    obstruction = null;
-    previewCommands.move(() -> {
-      boolean layer = hidden.designHidden() && localScene != null && !localScene.designShown();
-      if (layer) localScene.toggleDesign();
-      // The builder may have moved the cut since, so it is raised only while it still hides.
-      Integer cut = view3d.cutLevel();
-      boolean raised = hidden.cut() != null && cut != null && cut < hidden.top();
-      if (raised) view3d.cutAbove(hidden.top());
-      revealed =
-          new Obstruction(hidden.name(), raised ? cut : null, layer, hidden.top(), hidden.before());
-      status.message(
-          raised && layer
-              ? "Design layer shown and cutaway raised to Y " + hidden.top() + "."
-              : layer
-                  ? "Design layer shown."
-                  : raised
-                      ? "Cutaway raised to Y " + hidden.top() + " to show " + hidden.name() + "."
-                      : hidden.name() + " is no longer hidden.",
-          "view.restore-reveal",
-          "Restore view",
-          () -> run("view.restore-reveal"));
-    });
-    refreshCommandAvailability();
+    if (!(selectionReveal instanceof SelectionReveal.Request request)) return;
+    previewCommands.move(() -> applyReveal(request));
+    arrangementChanged();
   }
 
-  /// Puts back the cutaway, layer and camera from before Show in view, and nothing else.
+  private void applyReveal(SelectionReveal.Request request) {
+    if (!currentReveal(request)) return;
+    var hidden = request.remaining(view3d.selectionObstruction());
+    if (hidden == null) return;
+    selectionReveal = null;
+    var before = selectionView();
+    if (hidden.designHidden()) showDesignLayer(true);
+    if (hidden.cut() != null) view3d.cutAbove(hidden.selection().revealCut());
+    var after = selectionView();
+    var restore = request.revealed(before, after);
+    selectionReveal = restore;
+    status.message(
+        SelectionReveal.revealedMessage(before, after),
+        RESTORE_REVEAL,
+        "Restore view",
+        () -> runSelectionReveal(restore, RESTORE_REVEAL));
+  }
+
+  private SelectionReveal.View selectionView() {
+    return new SelectionReveal.View(
+        view3d.camera(), view3d.cutLevel(), localScene == null || localScene.designShown());
+  }
+
+  private void showDesignLayer(boolean show) {
+    if (localScene != null) localScene.showLayers(localScene.worldShown(), show);
+  }
+
+  private String restoreRevealUnavailable() {
+    if (!(selectionReveal instanceof SelectionReveal.Restore restore) || !currentReveal(restore))
+      return "Nothing was revealed to put back.";
+    var current = selectionView();
+    return restore.restore(current).equals(current)
+        ? "There are no earlier view settings to restore."
+        : null;
+  }
+
   private void restoreReveal() {
-    var changed = revealed;
-    if (changed == null) return;
-    revealed = null;
+    if (!(selectionReveal instanceof SelectionReveal.Restore restore)) return;
+    previewCommands.move(() -> applyRestore(restore));
+    arrangementChanged();
+  }
+
+  private void applyRestore(SelectionReveal.Restore restore) {
+    if (!currentReveal(restore)) return;
+    selectionReveal = null;
+    var current = selectionView();
+    var prior = restore.restore(current);
+    if (prior.equals(current)) return;
+    if (!Objects.equals(current.cut(), prior.cut())) view3d.cutAbove(prior.cut());
+    if (current.designShown() != prior.designShown()) showDesignLayer(prior.designShown());
+    if (!current.camera().equals(prior.camera())) view3d.moveTo(prior.camera());
+    status.result(SelectionReveal.restoredMessage(current, prior));
+  }
+
+  private void showElementInPreview() {
+    var target = selectionRevealTarget();
     previewCommands.move(() -> {
-      if (changed.cut() != null) view3d.cutAbove(changed.cut());
-      if (changed.designHidden() && localScene != null && localScene.designShown())
-        localScene.toggleDesign();
-      if (changed.before() != null) view3d.moveTo(changed.before());
-      status.result(
-          changed.cut() != null
-              ? "Cutaway back at Y " + changed.cut() + "."
-              : "Design layer hidden again.");
+      if (!target.equals(selectionRevealTarget())) return;
+      var before = view3d.camera();
+      view3d.showSelectionInView();
+      var hidden = view3d.selectionObstruction();
+      if (hidden == null || !target.equals(selectionRevealTarget())) return;
+      var request = new SelectionReveal.Request(target, hidden, before, view3d.camera());
+      selectionReveal = request;
+      noteObstruction(request, hidden);
     });
-    refreshCommandAvailability();
+    arrangementChanged();
   }
 
   private void showSelectionInPreview() {
     // New elements have their own framing command. Here the selected plan owns the camera.
     if (!planSelectedForPreview()) {
-      var before = view3d.camera();
-      previewCommands.move(view3d::showSelectionInView);
-      noteObstruction(before);
+      showElementInPreview();
       return;
     }
     Runnable showPlan =
@@ -4353,17 +4400,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     commands.bind("view.copy-position", this::copyPosition, view3d::copyPositionUnavailable);
     commands.bind(
         "view.show-selection", this::showSelectionInPreview, this::showSelectionUnavailable);
-    commands.bind(
-        "view.reveal-selection",
-        this::revealSelection,
-        () ->
-            obstruction == null
-                ? "Nothing hides the selection. Show in view says when something does."
-                : null);
-    commands.bind(
-        "view.restore-reveal",
-        this::restoreReveal,
-        () -> revealed == null ? "Nothing was revealed to put back." : null);
+    commands.bind(REVEAL_SELECTION, this::revealSelection, this::revealSelectionUnavailable);
+    commands.bind(RESTORE_REVEAL, this::restoreReveal, this::restoreRevealUnavailable);
   }
 
   private void bindEngine() {
