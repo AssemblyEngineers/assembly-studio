@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
@@ -8,9 +9,11 @@ import java.awt.Graphics;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.GridLayout;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.beans.PropertyChangeListener;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -31,6 +34,7 @@ import javax.swing.JScrollPane;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextArea;
 import javax.swing.JToggleButton;
+import javax.swing.JViewport;
 import javax.swing.KeyStroke;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
@@ -130,6 +134,7 @@ final class ReviewPane extends ToolWindow {
   private static final int COMMENT_ROWS = 3;
   // The most file rows the list shows before it scrolls.
   private static final int FILE_ROWS = 5;
+  private static final int EMBEDDED_DIFF_LINES = 5;
   private static final String SOLVE_SAFETY =
       "Accept saves files in this site. It does not change the world.";
   private static final KeyStroke ESCAPE = KeyStroke.getKeyStroke("ESCAPE");
@@ -197,6 +202,7 @@ final class ReviewPane extends ToolWindow {
   private final JList<Review.FileDiff> fileList = fitList(fileModel);
   private final JScrollPane fileScroll = new JScrollPane(fileList);
   private final JPanel files = new StudioPanel(new BorderLayout());
+  private final JComponent fileTab = PaneContent.fill(files);
   private final JPanel diffHolder = new StudioPanel(new BorderLayout());
   private final JButton resumeComparison =
       Buttons.secondary("Resume comparison", Buttons.Height.COMPACT);
@@ -270,12 +276,6 @@ final class ReviewPane extends ToolWindow {
     reviewTitle.setName("reviewSourceTitle");
     extension.setName("reviewSourceExtension");
 
-    var reviewPanel = new StudioPanel(new BorderLayout());
-    reviewPanel.setOpaque(false);
-    reviewPanel.add(PaneContent.header(header(gap)), BorderLayout.NORTH);
-    reviewPanel.add(buildTabs(), BorderLayout.CENTER);
-    reviewPanel.add(PaneContent.fill(footer(gap)), BorderLayout.SOUTH);
-
     content.setOpaque(false);
     content.add(nonePanel, NONE_CARD);
     acceptedAt.setName("solveAcceptedAt");
@@ -284,7 +284,7 @@ final class ReviewPane extends ToolWindow {
     content.add(
         PaneContent.top(Ui.column(StudioTheme.px("space-8"), acceptedAt, Ui.row(0, undoSolve))),
         "acceptedSolve");
-    content.add(reviewPanel, REVIEW_CARD);
+    content.add(reviewCard(gap), REVIEW_CARD);
     content.add(storeReview, "solverStore");
     setupSolveReview();
     content.add(proposalFiles, "agentReview");
@@ -296,6 +296,21 @@ final class ReviewPane extends ToolWindow {
     // around that group from moving; its content scrolls when there is little room.
     setMinimumSize(new Dimension(0, 0));
     cards.show(content, NONE_CARD);
+  }
+
+  private JComponent reviewCard(int gap) {
+    var page = new ReviewPage(PaneContent.header(header(gap)), PaneContent.fill(footer(gap)));
+    page.add(buildTabs(), BorderLayout.CENTER);
+    var scroll =
+        new JScrollPane(
+            page, JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+    scroll.setName("reviewPageScroll");
+    scroll.getAccessibleContext().setAccessibleName("Review content");
+    scroll.setBorder(null);
+    scroll.setOpaque(false);
+    scroll.getViewport().setOpaque(false);
+    tabs.addChangeListener(event -> scroll.revalidate());
+    return scroll;
   }
 
   private JComponent emptyCard() {
@@ -409,7 +424,7 @@ final class ReviewPane extends ToolWindow {
     setupFindingList();
     tabs.setName("reviewTabs");
     tabs.addTab("Changes", comparisonTab());
-    tabs.addTab("Files", PaneContent.fill(files));
+    tabs.addTab("Files", fileTab);
     tabs.addTab("Findings", findingTab());
     tabs.addChangeListener(e -> {
       if (!quiet && showingCheckpoint()) checkpointTabSettled = true;
@@ -500,6 +515,9 @@ final class ReviewPane extends ToolWindow {
     boolean checkpoint = showingCheckpoint();
     files.removeAll();
     fileScroll.setBorder(checkpoint ? null : Ui.line(0, 0, 1, 0));
+    fileList
+        .getAccessibleContext()
+        .setAccessibleName(checkpoint ? "Files changed since the checkpoint" : "Changed files");
     files.add(fileScroll, checkpoint ? BorderLayout.CENTER : BorderLayout.NORTH);
     files.add(diffHolder, checkpoint ? BorderLayout.NORTH : BorderLayout.CENTER);
   }
@@ -574,7 +592,7 @@ final class ReviewPane extends ToolWindow {
             SEND_BACK, Buttons.secondary("Send back", Buttons.Height.COMPACT), "reviewSendBack");
     var reject =
         actionButton(REJECT, Buttons.quiet("Reject", Buttons.Height.COMPACT), "reviewReject");
-    var buttonRow = Ui.row(StudioTheme.px("space-4"), accept, reject);
+    var buttonRow = new WrapRow(StudioTheme.px("space-4"), accept, reject);
 
     var footer = decisionFooter;
     ((BorderLayout) footer.getLayout()).setVgap(gap);
@@ -910,6 +928,114 @@ final class ReviewPane extends ToolWindow {
       int most = MOST_ROWS * 2 * ListRows.height();
       var wanted = getViewport().getView().getPreferredSize().height;
       return new Dimension(size.width, Math.min(wanted, most));
+    }
+  }
+
+  /// Files with an embedded comparison need room for both the list and the reading surface. Give
+  /// that page a reading height so a short dock scrolls the review instead of clipping it.
+  private final class ReviewPage extends StudioPanel implements Scrollable {
+    private final JComponent header;
+    private final JComponent footer;
+    private final PropertyChangeListener revealFocus =
+        event -> {
+          if (event.getNewValue() instanceof Component focus) reveal(focus);
+        };
+
+    ReviewPage(JComponent header, JComponent footer) {
+      super(new BorderLayout());
+      this.header = header;
+      this.footer = footer;
+      setOpaque(false);
+      add(header, BorderLayout.NORTH);
+      add(footer, BorderLayout.SOUTH);
+    }
+
+    private boolean embeddedFiles() {
+      return review != null
+          && !agentReview
+          && !showingCheckpoint()
+          && tabs.getSelectedComponent() == fileTab;
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+      if (!embeddedFiles()) return super.getPreferredSize();
+      var insets = fileTab.getInsets();
+      var tabInsets = tabs.getInsets();
+      int chromeHeight =
+          UIScale.scale(StudioTheme.px("header-height"))
+              + insets.top
+              + insets.bottom
+              + tabInsets.top
+              + tabInsets.bottom;
+      int listHeight = fileScroll.isVisible() ? fileScroll.getPreferredSize().height : 0;
+      // The dock assigns the width. Hidden tabs and the diff's full document length have no say
+      // in how far the Review page scrolls.
+      return new Dimension(
+          0,
+          header.getPreferredSize().height
+              + chromeHeight
+              + listHeight
+              + diffReadingHeight()
+              + footer.getPreferredSize().height);
+    }
+
+    private int diffReadingHeight() {
+      var diff = fileComparison.text();
+      if (diff == null) return diffHolder.getPreferredSize().height;
+      return diff.getMinimumSize().height
+          + EMBEDDED_DIFF_LINES * getFontMetrics(StudioTheme.font("code")).getHeight();
+    }
+
+    @Override
+    public Dimension getPreferredScrollableViewportSize() {
+      return getPreferredSize();
+    }
+
+    @Override
+    public int getScrollableUnitIncrement(Rectangle bounds, int orientation, int direction) {
+      return ListRows.height();
+    }
+
+    @Override
+    public int getScrollableBlockIncrement(Rectangle bounds, int orientation, int direction) {
+      return Math.max(ListRows.height(), bounds.height - ListRows.height());
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportWidth() {
+      return true;
+    }
+
+    @Override
+    public boolean getScrollableTracksViewportHeight() {
+      return !embeddedFiles()
+          || getParent() instanceof JViewport viewport
+              && viewport.getHeight() >= getPreferredSize().height;
+    }
+
+    @Override
+    public void addNotify() {
+      super.addNotify();
+      KeyboardFocusManager.getCurrentKeyboardFocusManager()
+          .addPropertyChangeListener("focusOwner", revealFocus);
+    }
+
+    @Override
+    public void removeNotify() {
+      KeyboardFocusManager.getCurrentKeyboardFocusManager()
+          .removePropertyChangeListener("focusOwner", revealFocus);
+      super.removeNotify();
+    }
+
+    private void reveal(Component focus) {
+      if (!embeddedFiles() || !SwingUtilities.isDescendingFrom(focus, this)) return;
+      var innerViewport = SwingUtilities.getAncestorOfClass(JViewport.class, focus);
+      // For a list or a text area, bring its viewport into view. Its own scrolling still owns
+      // the selected row or line, which can be much farther down than the outer page.
+      var target = innerViewport == null || innerViewport == getParent() ? focus : innerViewport;
+      scrollRectToVisible(
+          SwingUtilities.convertRectangle(target, new Rectangle(target.getSize()), this));
     }
   }
 
