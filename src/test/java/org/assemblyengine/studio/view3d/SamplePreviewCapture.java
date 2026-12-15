@@ -15,16 +15,19 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import javax.imageio.ImageIO;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.schematic.SchematicView;
 import org.assemblyengine.studio.serve.Point;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.view3d.SliceSource.Extent;
 import org.assemblyengine.studio.workspace.WorkspaceView;
 
-/// Exercises the installed workspace and its real offscreen renderer without mounting a window.
+/// Exercises the installed workspace preview without mounting a window.
 public final class SamplePreviewCapture {
   private static final Dimension COMPACT = new Dimension(960, 640);
   private static final Dimension ROOMY = new Dimension(1440, 900);
+  private static final int SECTION_Z = 8;
+  private static final Point RIDGE_CELL = new Point(8, 9, SECTION_Z);
 
   private SamplePreviewCapture() {}
 
@@ -123,6 +126,27 @@ public final class SamplePreviewCapture {
     return view.hasCurrentSceneFrame();
   }
 
+  /// Moves and clicks at the same recorded ridge cell in the preview the distribution can draw.
+  public static void pickRidge(WorkspaceView workspace, View3dPane view) throws Exception {
+    // The distribution ships only macOS arm64 natives, and the renderer creates a CGL context.
+    var arch = System.getProperty("os.arch", "");
+    if (StudioAction.MAC && ("aarch64".equals(arch) || "arm64".equals(arch))) {
+      pickRoof(workspace, view);
+      return;
+    }
+    onEdt(() -> {
+      var slice = side(workspace, view);
+      var pixel = slice.placementPixel(RIDGE_CELL.x(), RIDGE_CELL.y(), RIDGE_CELL.z());
+      int x = (int) pixel[0], y = (int) pixel[1];
+      if (!slice.drawingBounds().contains(x, y))
+        throw new AssertionError("The ridge is outside the Side drawing area");
+      move(slice, x, y);
+      checkRidgeReadout(view);
+      click(slice, x, y);
+      return null;
+    });
+  }
+
   /// Checks the pointer readout and picks the finished roof at the same screen position.
   public static void pickRoof(WorkspaceView workspace, View3dPane view) throws Exception {
     onEdt(() -> {
@@ -146,29 +170,31 @@ public final class SamplePreviewCapture {
   private static void pickRoofInFrame(View3dPane view) {
     int width = view.getWidth(), height = view.getHeight();
     var matrix = view.camera().viewProjection((double) width / height);
-    double x = 8.5, y = 10, z = 8;
+    double x = RIDGE_CELL.x() + 0.5, y = RIDGE_CELL.y() + 1, z = RIDGE_CELL.z() + 0.5;
     double depth = matrix[3] * x + matrix[7] * y + matrix[11] * z + matrix[15];
     double px = (matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12]) / depth;
     double py = (matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13]) / depth;
     int screenX = (int) ((1 + px) * width / 2), screenY = (int) ((1 - py) * height / 2);
     if (!view.editBounds().contains(screenX, screenY))
       throw new AssertionError("The roof is outside the drawing area");
-    view.dispatchEvent(
-        new MouseEvent(
-            view, MouseEvent.MOUSE_MOVED, 0, 0, screenX, screenY, 0, false, MouseEvent.NOBUTTON));
+    move(view, screenX, screenY);
     view.restPointerForTest();
-    var point = view.pointedCell();
-    if (point.filter(cell -> cell.y() == 9).isEmpty()
-        || !view.readoutText().contains("Design cell of ridge"))
-      throw new AssertionError("The roof pointer reached " + point + ": " + view.readoutText());
+    checkRidgeReadout(view);
     click(view, screenX, screenY);
+  }
+
+  private static void checkRidgeReadout(View3dPane view) {
+    var point = view.pointedCell();
+    if (point.filter(RIDGE_CELL::equals).isEmpty()
+        || !view.readoutText().contains("Design cell of ridge"))
+      throw new AssertionError("The ridge pointer reached " + point + ": " + view.readoutText());
   }
 
   /// The cross-section picks the authored inlay from the element cells.
   public static void pickInlayInSide(WorkspaceView workspace, View3dPane view) throws Exception {
     onEdt(() -> {
       var slice = side(workspace, view);
-      var cell = new Point(10, 1, 8);
+      var cell = new Point(10, 1, SECTION_Z);
       var screen = slice.placementPixel(cell.x(), cell.y(), cell.z());
       int x = (int) screen[0], y = (int) screen[1];
       click(slice, x, y);
@@ -176,6 +202,11 @@ public final class SamplePreviewCapture {
         throw new AssertionError("Side selected " + slice.selected());
       return null;
     });
+  }
+
+  private static void move(Container view, int x, int y) {
+    view.dispatchEvent(
+        new MouseEvent(view, MouseEvent.MOUSE_MOVED, 0, 0, x, y, 0, false, MouseEvent.NOBUTTON));
   }
 
   private static void click(Container view, int x, int y) {
@@ -196,7 +227,7 @@ public final class SamplePreviewCapture {
 
   private static SchematicView side(WorkspaceView workspace, View3dPane view) {
     var slice = view.sliceView();
-    slice.setSectionZ(8);
+    slice.setSectionZ(SECTION_Z);
     workspace.run("scene.mode-elevation");
     layout(workspace);
     slice.fit();

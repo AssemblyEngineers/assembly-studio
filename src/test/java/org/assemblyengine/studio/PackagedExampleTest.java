@@ -363,7 +363,7 @@ class PackagedExampleTest {
           return null;
         });
         inspectSource(workspace, source);
-        SamplePreviewCapture.pickRoof(workspace, view);
+        SamplePreviewCapture.pickRidge(workspace, view);
         browseRidge(workspace, source, sampleBlocks(site), screenshots);
         require(
             Files.readString(file).equals(source), "Browsing must leave the design file intact");
@@ -371,7 +371,9 @@ class PackagedExampleTest {
         saveSource(workspace, source, edit);
         await(() -> Files.readString(file).equals(source + edit));
         await(() -> onEdt(() -> !workspace.loading()));
-        SamplePreviewCapture.pickRoof(workspace, view);
+        // Saving moves the caret, so select the inlay again to prove the next click selects ridge.
+        SamplePreviewCapture.pickInlayInSide(workspace, view);
+        SamplePreviewCapture.pickRidge(workspace, view);
         await(() -> onEdt(() -> "ridge".equals(view.sliceView().selected())));
         checkPlans(workspace);
         closeWorkspace(workspace);
