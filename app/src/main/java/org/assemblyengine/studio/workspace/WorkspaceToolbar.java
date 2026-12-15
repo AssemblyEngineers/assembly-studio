@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -9,6 +10,7 @@ import java.awt.Insets;
 import java.awt.RenderingHints;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
 import java.util.Objects;
 import java.util.TreeSet;
@@ -22,9 +24,11 @@ import javax.swing.ButtonGroup;
 import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
+import javax.swing.JToggleButton;
 import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.event.PopupMenuEvent;
@@ -39,6 +43,7 @@ import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.Icons;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
@@ -134,9 +139,10 @@ final class WorkspaceToolbar extends StudioPanel {
     add(Box.createHorizontalStrut(StudioTheme.px("space-4")));
     extensionArea.getAccessibleContext().setAccessibleName("Preview tools");
     extensionArea.setToolTipText("Preview tools");
-    selectEntry = toolEntry(select, "tools.select", "Select", "cursor", "Esc");
+    selectEntry =
+        new ToolEntry(
+            select, new ExtensionCommand("tools.select", "Select", "", "cursor", "Esc", null));
     extensionTools.add(select);
-    select.setToolTipText("Select (Esc)");
     select.setSelected(true);
     extensionArea.add(selectEntry);
     configureRunWidget();
@@ -428,36 +434,17 @@ final class WorkspaceToolbar extends StudioPanel {
   }
 
   void previewLabels(boolean show) {
+    var previous = extensionArea.below;
+    if (Objects.equals(previous, show)) return;
     extensionArea.below = show;
     extensionArea.labeled = show;
-    for (var entry : extensionArea.entries) entry.mode(show);
+    for (var entry : extensionArea.entries) {
+      entry.layoutForLabels(show);
+      if (previous == null) entry.updateTooltip();
+    }
     extensionArea.invalidate();
     extensionArea.revalidate();
     extensionArea.repaint();
-  }
-
-  private ToolEntry toolEntry(
-      AbstractButton button, String id, String label, String icon, String shortcut) {
-    toolButton(button, id, label, icon);
-    return new ToolEntry(button, label, icon, shortcut);
-  }
-
-  private void toolButton(AbstractButton button, String id, String label, String icon) {
-    int size = StudioTheme.px("toolbar-button");
-    var bounds = new Dimension(size, size);
-    button.setMinimumSize(bounds);
-    button.setPreferredSize(bounds);
-    button.setMaximumSize(bounds);
-    button.putClientProperty("studio.toolIcon", icon);
-    button.setFocusable(true);
-    button.getAccessibleContext().setAccessibleName(label);
-    button.putClientProperty("studio.actionId", id);
-    button.setName("extension-action-" + id);
-    button.addActionListener(event -> {
-      if (extensionArea.below != null || context.unavailableReason(id) == null)
-        MenuBars.dispatch(context, id);
-      refreshExtensionAvailability();
-    });
   }
 
   void solveStatus(SolveStatus current) {
@@ -696,8 +683,7 @@ final class WorkspaceToolbar extends StudioPanel {
 
   private void addTool(ExtensionCommand command) {
     AbstractButton button = command.active() == null ? Buttons.quiet("") : Buttons.quietToggle("");
-    var entry =
-        toolEntry(button, command.id(), command.title(), command.icon(), command.shortcut());
+    var entry = new ToolEntry(button, command);
     extensionTools.add(button);
     extensionButtons.put(command, entry);
     extensionArea.add(entry);
@@ -709,9 +695,9 @@ final class WorkspaceToolbar extends StudioPanel {
       var command = item.getKey();
       boolean active = command.active() != null && command.active().getAsBoolean();
       drawingToolActive |= active;
-      item.getValue().state(context.unavailableReason(command.id()), active, command.description());
+      item.getValue().state(context.unavailableReason(command.id()), active);
     }
-    selectEntry.state(context.unavailableReason("tools.select"), !drawingToolActive, "");
+    selectEntry.state(context.unavailableReason("tools.select"), !drawingToolActive);
   }
 
   private final class ToolRail extends StudioPanel {
@@ -733,7 +719,7 @@ final class WorkspaceToolbar extends StudioPanel {
     void add(ToolEntry entry) {
       addGap();
       entries.add(entry);
-      entry.mode(labeled);
+      entry.layoutForLabels(labeled);
       super.add(entry);
     }
 
@@ -785,7 +771,7 @@ final class WorkspaceToolbar extends StudioPanel {
                   >= StudioTheme.px("dock-preview-min-width") + requiredLabeledWidth();
       if (labeled == next) return;
       labeled = next;
-      entries.forEach(entry -> entry.mode(next));
+      entries.forEach(entry -> entry.layoutForLabels(next));
       // The parent may already have asked for this rail's minimum size, and BoxLayout keeps the
       // entry widths it read then until the rail itself is invalidated.
       invalidate();
@@ -803,7 +789,10 @@ final class WorkspaceToolbar extends StudioPanel {
         int width = StudioTheme.px("stripe-width");
         for (var entry : entries) {
           var metrics = entry.button.getFontMetrics(entry.button.getFont());
-          width = Math.max(width, metrics.stringWidth(entry.title) + 2 * StudioTheme.px("space-8"));
+          width =
+              Math.max(
+                  width,
+                  metrics.stringWidth(entry.command.title()) + 2 * StudioTheme.px("space-8"));
         }
         return width + getInsets().left + getInsets().right;
       }
@@ -844,27 +833,54 @@ final class WorkspaceToolbar extends StudioPanel {
     }
   }
 
+  private enum ToolInk {
+    IDLE("text-secondary"),
+    ACTIVE("text-primary"),
+    UNAVAILABLE("text-disabled");
+
+    private final String token;
+
+    ToolInk(String token) {
+      this.token = token;
+    }
+  }
+
   private final class ToolEntry extends StudioPanel {
     private final AbstractButton button;
-    private final String title;
-    private final String icon;
-    private final String shortcut;
-    private final javax.swing.JLabel key = new javax.swing.JLabel();
-    private String description = "";
+    private final ExtensionCommand command;
+    private final String description;
+    private final String tooltipLabel;
+    private final JLabel key = new JLabel();
+    // Each registration fixes the name and the design token fixes the logical size. Icons resolve
+    // theme colors and FlatLaf scale at use, so each mounted entry needs at most three variants.
+    private final EnumMap<ToolInk, Icon> icons = new EnumMap<>(ToolInk.class);
     private String reason;
     private boolean active;
     private int labeledWidth = -1;
+    private float labeledScale;
 
-    ToolEntry(AbstractButton button, String title, String icon, String shortcut) {
+    ToolEntry(AbstractButton button, ExtensionCommand command) {
       this.button = button;
-      this.title = title;
-      this.icon = icon;
-      this.shortcut = shortcut == null ? "" : shortcut;
+      this.command = command;
+      description = command.description() == null ? "" : command.description();
+      String shortcut = command.shortcut() == null ? "" : command.shortcut();
+      tooltipLabel = command.title() + (shortcut.isBlank() ? "" : " (" + shortcut + ")");
+      var id = command.id();
+      button.putClientProperty("studio.toolIcon", command.icon());
+      button.setFocusable(true);
+      button.getAccessibleContext().setAccessibleName(command.title());
+      button.putClientProperty("studio.actionId", id);
+      button.setName("extension-action-" + id);
+      // Keep unavailable tools in the focus order so their explanations can be reached.
+      button.addActionListener(event -> {
+        if (extensionArea.below != null || context.unavailableReason(id) == null)
+          MenuBars.dispatch(context, id);
+        refreshExtensionAvailability();
+      });
       setLayout(null);
       setOpaque(false);
       add(button);
       key.setFont(StudioTheme.font("ui-caption"));
-      StudioTheme.fg(key, "text-muted");
       key.setHorizontalAlignment(SwingConstants.CENTER);
       key.setBorder(
           BorderFactory.createCompoundBorder(
@@ -878,104 +894,107 @@ final class WorkspaceToolbar extends StudioPanel {
                   StudioTheme.px("space-4"),
                   StudioTheme.px("space-2"),
                   StudioTheme.px("space-4"))));
-      key.setText(this.shortcut);
+      key.setText(shortcut);
       key.setVisible(false);
       add(key);
-      button.setToolTipText(title + (this.shortcut.isBlank() ? "" : " (" + this.shortcut + ")"));
     }
 
-    void state(String unavailable, boolean selected, String detail) {
+    void state(String unavailable, boolean selected) {
+      boolean explanationChanged = button.getIcon() == null || !Objects.equals(reason, unavailable);
+      boolean activeChanged = active != selected;
       reason = unavailable;
       active = selected;
-      description = detail == null ? "" : detail;
+      // A click can select a Swing toggle before its tool accepts activation.
       if (!selected && extensionTools.getSelection() == button.getModel())
         extensionTools.clearSelection();
       button.setSelected(selected);
-      boolean pressed = selected && unavailable == null;
-      button.setOpaque(pressed);
-      if (pressed) button.setBackground(StudioTheme.color("surface-pressed"));
-      button.setEnabled(true);
-      button.setForeground(
-          StudioTheme.color(
-              unavailable != null
-                  ? "text-disabled"
-                  : selected ? "text-primary" : "text-secondary"));
-      StudioTheme.fg(key, unavailable != null ? "text-disabled" : "text-muted");
-      String explanation = description;
-      if (unavailable != null)
-        explanation = (description.isBlank() ? title + "." : description) + " " + unavailable;
+      if (explanationChanged || activeChanged) updateInk();
+      if (explanationChanged) {
+        updateTooltip();
+        String explanation =
+            reason == null
+                ? description
+                : (description.isBlank() ? command.title() + "." : description) + " " + reason;
+        button.getAccessibleContext().setAccessibleDescription(explanation);
+      }
+      if (activeChanged) repaint();
+    }
+
+    private void updateInk() {
+      var ink = reason != null ? ToolInk.UNAVAILABLE : active ? ToolInk.ACTIVE : ToolInk.IDLE;
+      var icon = icons.get(ink);
+      if (icon == null) {
+        icon = Icons.get(command.icon(), StudioTheme.px("icon-md"), ink.token);
+        icons.put(ink, icon);
+      }
+      if (button.getIcon() == icon) return;
+      if (button.getIcon() == null) labeledWidth = -1;
+      button.setIcon(icon);
+      StudioTheme.fg(button, ink.token);
+      StudioTheme.fg(key, ink == ToolInk.UNAVAILABLE ? ink.token : "text-muted");
+      if (ink == ToolInk.ACTIVE) StudioTheme.bg(button, "surface-pressed");
+      else button.setOpaque(false);
+    }
+
+    void updateTooltip() {
       button.setToolTipText(tooltip());
-      button.getAccessibleContext().setAccessibleDescription(explanation);
-      mode(extensionArea.labeled);
-      repaint();
     }
 
     private String tooltip() {
-      String label = title + (shortcut.isBlank() ? "" : " (" + shortcut + ")");
-      if (extensionArea.below == null) return reason == null ? label : label + "\n" + reason;
-      if (description.isBlank() && reason == null)
-        return org.assemblyengine.studio.ui.Html.literal(label);
+      if (extensionArea.below == null)
+        return reason == null ? tooltipLabel : tooltipLabel + "\n" + reason;
+      if (description.isBlank() && reason == null) return Html.literal(tooltipLabel);
       return "<html>"
-          + org.assemblyengine.studio.ui.Html.escape(label)
-          + (description.isBlank()
-              ? ""
-              : "<br>" + org.assemblyengine.studio.ui.Html.escape(description))
-          + (reason == null ? "" : "<br>" + org.assemblyengine.studio.ui.Html.escape(reason))
+          + Html.escape(tooltipLabel)
+          + (description.isBlank() ? "" : "<br>" + Html.escape(description))
+          + (reason == null ? "" : "<br>" + Html.escape(reason))
           + "</html>";
     }
 
-    void mode(boolean labeled) {
-      button.setText(labeled ? title : "");
-      button.setMinimumSize(null);
-      button.setPreferredSize(null);
-      button.setMaximumSize(null);
-      button.setHorizontalAlignment(labeled ? SwingConstants.LEADING : SwingConstants.CENTER);
-      button.setHorizontalTextPosition(SwingConstants.TRAILING);
-      button.setIconTextGap(StudioTheme.px("space-8"));
-      button.setMargin(
-          labeled
-              ? new Insets(0, StudioTheme.px("space-4"), 0, StudioTheme.px("space-4"))
-              : new Insets(0, 0, 0, 0));
-      if (!labeled) {
-        int size = StudioTheme.px("toolbar-button");
-        var bounds = new Dimension(size, size);
-        button.setMinimumSize(bounds);
-        button.setPreferredSize(bounds);
-        button.setMaximumSize(bounds);
-      }
-      button.setIcon(
-          Icons.get(
-              icon,
-              StudioTheme.px("icon-md"),
-              reason != null ? "text-disabled" : active ? "text-primary" : "text-secondary"));
-      key.setVisible(labeled && !shortcut.isBlank() && button != select);
-      if (extensionArea.below != null) {
+    void layoutForLabels(boolean labeled) {
+      boolean belowIcon = extensionArea.below != null;
+      boolean inline = labeled && !belowIcon;
+      button.setText(labeled ? command.title() : "");
+      int size = StudioTheme.px("toolbar-button");
+      var bounds = labeled ? null : new Dimension(size, size);
+      button.setMinimumSize(bounds);
+      button.setPreferredSize(bounds);
+      button.setMaximumSize(bounds);
+      button.setHorizontalAlignment(inline ? SwingConstants.LEADING : SwingConstants.CENTER);
+      button.setHorizontalTextPosition(belowIcon ? SwingConstants.CENTER : SwingConstants.TRAILING);
+      button.setVerticalTextPosition(belowIcon ? SwingConstants.BOTTOM : SwingConstants.CENTER);
+      button.setIconTextGap(StudioTheme.px(belowIcon ? "space-4" : "space-8"));
+      int inset = labeled ? StudioTheme.px("space-4") : 0;
+      button.setMargin(new Insets(0, inset, 0, inset));
+      key.setVisible(inline && showsShortcut());
+      if (belowIcon) {
         button.setFont(StudioTheme.font("ui-small"));
-        button.setHorizontalTextPosition(SwingConstants.CENTER);
-        button.setVerticalTextPosition(SwingConstants.BOTTOM);
-        button.setHorizontalAlignment(SwingConstants.CENTER);
-        button.setIconTextGap(StudioTheme.px("space-4"));
         button.setBorder(Ui.pad(0, 0, 0, 0));
-        key.setVisible(false);
       }
       revalidate();
+    }
+
+    private boolean showsShortcut() {
+      return button != select && !key.getText().isBlank();
     }
 
     /// The width the entry needs to show its whole name, measured on a button styled as the labeled
     /// one is. Adding up font metrics and insets by hand missed the look and feel's own padding, so
     /// names were cut in a rail that believed they fit.
     int labeledWidth() {
-      if (labeledWidth < 0) {
+      float scale = UIScale.getUserScaleFactor();
+      if (labeledWidth < 0 || labeledScale != scale) {
         AbstractButton probe =
-            button instanceof javax.swing.JToggleButton
-                ? Buttons.quietToggle(title)
-                : Buttons.quiet(title);
+            button instanceof JToggleButton
+                ? Buttons.quietToggle(command.title())
+                : Buttons.quiet(command.title());
         probe.setFont(button.getFont());
         probe.setIcon(button.getIcon());
         probe.setIconTextGap(StudioTheme.px("space-8"));
         probe.setMargin(new Insets(0, StudioTheme.px("space-4"), 0, StudioTheme.px("space-4")));
         labeledWidth = probe.getPreferredSize().width;
-        if (!shortcut.isBlank() && button != select)
+        labeledScale = scale;
+        if (showsShortcut())
           labeledWidth += key.getPreferredSize().width + StudioTheme.px("space-4");
       }
       return labeledWidth;
@@ -986,6 +1005,9 @@ final class WorkspaceToolbar extends StudioPanel {
       super.updateUI();
       // Fonts and padding change with the theme, so the measured width does too.
       labeledWidth = -1;
+      if (button == null) return;
+      key.setFont(StudioTheme.font("ui-caption"));
+      if (extensionArea.below != null) button.setFont(StudioTheme.font("ui-small"));
     }
 
     @Override

@@ -4,10 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import com.formdev.flatlaf.util.UIScale;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Container;
@@ -18,12 +21,15 @@ import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import javax.imageio.ImageIO;
 import javax.swing.AbstractButton;
+import javax.swing.Icon;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
@@ -31,6 +37,7 @@ import javax.swing.JMenuItem;
 import javax.swing.JPanel;
 import javax.swing.JRadioButtonMenuItem;
 import javax.swing.KeyStroke;
+import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.actions.Actions;
@@ -366,6 +373,176 @@ class WorkspaceToolbarTest {
     assertTrue(grade.isSelected());
     assertFalse(select.isSelected());
   }
+
+  @Test
+  void availabilityRefreshReusesIconsAndRepairsSelection() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fixture = createChangingTool();
+      var toolbar = fixture.toolbar();
+      var rail = toolbar.previewTools();
+      var tool = toolButton(rail, "extension.test.grade");
+      var select = toolButton(rail, "tools.select");
+      var idle = tool.getIcon();
+      var selectIcon = select.getIcon();
+      var tooltip = tool.getToolTipText();
+      var layoutChanged = new AtomicBoolean();
+      tool.addPropertyChangeListener("preferredSize", event -> layoutChanged.set(true));
+
+      for (int i = 0; i < 10; i++) toolbar.refreshExtensionAvailability();
+      assertSame(idle, tool.getIcon());
+      assertSame(selectIcon, select.getIcon());
+      assertSame(tooltip, tool.getToolTipText());
+      assertFalse(layoutChanged.get());
+      assertTrue(tool.isEnabled() && tool.isFocusable());
+      tool.getModel().setRollover(true);
+      tool.doClick(0);
+      assertTrue(tool.getModel().isRollover());
+      assertFalse(tool.isSelected());
+      assertTrue(select.isSelected());
+
+      fixture.active().set(true);
+      toolbar.refreshExtensionAvailability();
+      var active = tool.getIcon();
+      assertNotSame(idle, active);
+      assertTrue(tool.isSelected());
+      assertTrue(tool.isOpaque());
+      fixture.reason().set("Open a design file.");
+      toolbar.refreshExtensionAvailability();
+      var unavailable = tool.getIcon();
+      assertNotSame(active, unavailable);
+      assertNotSame(idle, unavailable);
+      assertFalse(tool.isOpaque());
+      assertTrue(tool.isEnabled());
+      assertEquals("Grade area (A)\nOpen a design file.", tool.getToolTipText());
+      fixture.reason().set("Select an element.");
+      toolbar.refreshExtensionAvailability();
+      assertSame(unavailable, tool.getIcon());
+      assertEquals("Grade area (A)\nSelect an element.", tool.getToolTipText());
+      assertEquals(
+          "Set a grade. Select an element.",
+          tool.getAccessibleContext().getAccessibleDescription());
+
+      fixture.reason().set(null);
+      toolbar.refreshExtensionAvailability();
+      assertSame(active, tool.getIcon());
+      fixture.active().set(false);
+      toolbar.refreshExtensionAvailability();
+      assertSame(idle, tool.getIcon());
+      assertSame(selectIcon, select.getIcon());
+      assertTrue(select.isSelected());
+      assertFalse(layoutChanged.get());
+    });
+  }
+
+  @Test
+  void toolIconsAndHelpFollowLabelsThemeAndRegistration() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.DARK);
+      var fixture = createChangingTool();
+      var toolbar = fixture.toolbar();
+      var rail = toolbar.previewTools();
+      var tool = toolButton(rail, "extension.test.grade");
+      var select = toolButton(rail, "tools.select");
+      var icon = tool.getIcon();
+
+      toolbar.previewLabels(true);
+      assertSame(icon, tool.getIcon());
+      assertEquals("Grade area", tool.getText());
+      assertEquals(SwingConstants.BOTTOM, tool.getVerticalTextPosition());
+      assertEquals("<html>Grade area (A)<br>Set a grade.</html>", tool.getToolTipText());
+      toolbar.previewLabels(false);
+      assertSame(icon, tool.getIcon());
+      assertEquals("", tool.getText());
+      assertEquals(SwingConstants.CENTER, tool.getHorizontalAlignment());
+      assertEquals("<html>Grade area (A)<br>Set a grade.</html>", tool.getToolTipText());
+      fixture.reason().set("Select an element.");
+      toolbar.refreshExtensionAvailability();
+      var unavailable = tool.getIcon();
+      var active = select.getIcon();
+
+      for (var theme : Theme.values()) {
+        StudioTheme.switchTo(theme);
+        StudioTheme.refreshTree(rail);
+        assertSame(unavailable, tool.getIcon());
+        assertSame(active, select.getIcon());
+        assertEquals(StudioTheme.color("text-disabled"), tool.getForeground());
+        assertEquals(StudioTheme.color("surface-pressed"), select.getBackground());
+        assertIconInk(unavailable, tool, "text-disabled");
+        assertIconInk(active, select, "text-primary");
+      }
+      fixture.reason().set(null);
+      toolbar.refreshExtensionAvailability();
+      assertSame(icon, tool.getIcon());
+      assertIconInk(icon, tool, "text-secondary");
+
+      toolbar.extensionGroups(
+          List.of(changingTool(fixture.active(), "Set a grade & slope.", "cursor", "G")));
+      var replacement = toolButton(rail, "extension.test.grade");
+      assertNotSame(tool, replacement);
+      assertNotSame(icon, replacement.getIcon());
+      assertEquals("cursor", replacement.getClientProperty("studio.toolIcon"));
+      assertFalse(
+          Arrays.equals(iconPixels(icon, tool), iconPixels(replacement.getIcon(), replacement)));
+      assertEquals(
+          "<html>Grade area (G)<br>Set a grade &amp; slope.</html>", replacement.getToolTipText());
+      assertEquals("Grade area", replacement.getAccessibleContext().getAccessibleName());
+      assertEquals(
+          "Set a grade & slope.", replacement.getAccessibleContext().getAccessibleDescription());
+      toolbar.extensionGroups(List.of());
+      assertNull(ExtensionUiFixture.named(rail, "extension-action-extension.test.grade"));
+      assertTrue(toolButton(rail, "tools.select").isSelected());
+    });
+  }
+
+  private static void assertIconInk(Icon icon, AbstractButton button, String token) {
+    int ink = StudioTheme.color(token).getRGB();
+    assertTrue(Arrays.stream(iconPixels(icon, button)).anyMatch(pixel -> pixel == ink));
+  }
+
+  private static int[] iconPixels(Icon icon, AbstractButton button) {
+    int width = icon.getIconWidth();
+    int height = icon.getIconHeight();
+    assertEquals(UIScale.scale(StudioTheme.px("icon-md")), width);
+    assertEquals(width, height);
+    var image = new BufferedImage(2 * width, 2 * height, BufferedImage.TYPE_INT_ARGB);
+    var graphics = image.createGraphics();
+    try {
+      graphics.scale(2, 2);
+      icon.paintIcon(button, graphics, 0, 0);
+    } finally {
+      graphics.dispose();
+    }
+    return image.getRGB(0, 0, 2 * width, 2 * height, null, 0, 2 * width);
+  }
+
+  private static ChangingTool createChangingTool() {
+    var reason = new AtomicReference<String>();
+    var active = new AtomicBoolean();
+    var context =
+        new ToolbarActions(List.of(), new ArrayList<>()) {
+          @Override
+          public String unavailableReason(String id) {
+            return id.equals("extension.test.grade") ? reason.get() : null;
+          }
+        };
+    var toolbar = new WorkspaceToolbar("Depot", WorkspaceToolbar.Mode.LOCAL, context);
+    toolbar.extensionGroups(List.of(changingTool(active, "Set a grade.", "area", "A")));
+    return new ChangingTool(toolbar, active, reason);
+  }
+
+  private static WorkspaceToolbar.ExtensionGroup changingTool(
+      AtomicBoolean active, String description, String icon, String shortcut) {
+    return new WorkspaceToolbar.ExtensionGroup(
+        "test",
+        "Test",
+        List.of(
+            new WorkspaceToolbar.ExtensionCommand(
+                "extension.test.grade", "Grade area", description, icon, shortcut, active::get)));
+  }
+
+  private record ChangingTool(
+      WorkspaceToolbar toolbar, AtomicBoolean active, AtomicReference<String> reason) {}
 
   private static AbstractButton toolButton(JComponent rail, String id) {
     return (AbstractButton) named(rail, "extension-action-" + id);
