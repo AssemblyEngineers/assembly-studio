@@ -74,8 +74,16 @@ final class SiteArtifactReads implements AutoCloseable {
     catalog.deliveryForTest(delivery);
   }
 
+  void detailDeliveryForTest(Consumer<Runnable> delivery) {
+    details.deliveryForTest(delivery);
+  }
+
   boolean readingPlan() {
     return details.pending() && readingPlan;
+  }
+
+  boolean readingReceipt() {
+    return details.pending() && !readingPlan;
   }
 
   /// Retire a read that could have passed an affected input before the write. Keep the artifact

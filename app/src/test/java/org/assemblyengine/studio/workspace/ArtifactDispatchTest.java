@@ -29,7 +29,9 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
+import javax.swing.JLabel;
 import javax.swing.JTextArea;
+import javax.swing.JToggleButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.ReceiptInspection;
@@ -225,6 +227,101 @@ class ArtifactDispatchTest {
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  @Test
+  void aLateDefaultPlanAndReceiptRefreshCannotTakeOverTheSelectedDetail() throws Exception {
+    var site = createSite();
+    var empty = savePlans(site);
+    copyTree(
+        Path.of("src/test/resources/contracts/receipt-store/rolled-back/receipts"),
+        site.resolve("receipts"));
+    var applied = site.resolve("receipts").resolve(APPLY).resolve("receipt.json");
+    Files.setLastModifiedTime(applied, FileTime.fromMillis(1));
+    var view = workspace(site);
+    try {
+      awaitLoaded(view);
+      awaitState(() -> view.planPane().readWhole(BOX), "the first default plan");
+      var details = new LinkedBlockingQueue<Runnable>();
+      SwingUtilities.invokeAndWait(() -> {
+        view.stopWatchingSiteForTest();
+        view.detailDeliveryForTest(details::add);
+      });
+      var plans = site.resolve(".ae/plans");
+      var manifest = plans.resolve(empty).resolve("manifest.json");
+      var box = plans.resolve(BOX).resolve("manifest.json");
+      Files.setLastModifiedTime(
+          manifest, FileTime.from(Files.getLastModifiedTime(box).toInstant().plusSeconds(1)));
+      SwingUtilities.invokeAndWait(view::refreshArtifacts);
+      switchToReceiptWithPlanReadsQueued(view, details, empty);
+      var receipt = completedRead(details);
+      SwingUtilities.invokeAndWait(() -> {
+        receipt.run();
+        assertEquals(ReceiptEligibility.CHECK_ROLLBACK, view.unavailableReason("server.check"));
+        named(view.planPane(), "receiptDetailsDisclosure", JToggleButton.class).doClick(0);
+        view.refreshArtifacts();
+      });
+      var refresh = completedRead(details);
+      SwingUtilities.invokeAndWait(() -> {
+        refresh.run();
+        assertTrue(
+            named(view.planPane(), "receiptDetailsDisclosure", JToggleButton.class).isSelected());
+        view.refreshArtifacts();
+      });
+      var oldReceipt = completedRead(details);
+      SwingUtilities.invokeAndWait(() -> {
+        view.run("go.newest-plan");
+        assertNull(view.selectedReceiptId());
+        assertNull(view.unavailableReason("server.check"));
+        assertNull(view.commandTarget(CommandForm.CHECK, ROLLBACK).version());
+      });
+      var inspectedPlan = completedRead(details);
+      SwingUtilities.invokeAndWait(() -> {
+        inspectedPlan.run();
+        oldReceipt.run();
+        assertFalse(view.planPane().isReceiptShowing());
+        assertEquals(empty, view.planPane().selectedPlanId());
+        assertEquals(empty, view.previewData().displayedPlan());
+        view.run("go.newest-receipt");
+        view.clearInspectedPlan();
+      });
+      var reopened = completedRead(details);
+      SwingUtilities.invokeAndWait(() -> {
+        reopened.run();
+        assertTrue(view.planPane().isReceiptShowing());
+        assertEquals(ROLLBACK, named(view.planPane(), "receiptId", JLabel.class).getToolTipText());
+        assertEquals(ReceiptEligibility.CHECK_ROLLBACK, view.unavailableReason("server.check"));
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void switchToReceiptWithPlanReadsQueued(
+      WorkspaceView view, LinkedBlockingQueue<Runnable> details, String selected) throws Exception {
+    var defaultPlan = completedRead(details);
+    var previewMode = onEdt(() -> view.view3dPane().mode());
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(selected, view.selectedPlanId());
+      assertEquals(BOX, view.planPane().selectedPlanId());
+      view.run("view.show-selection");
+    });
+    var queuedPreview = completedRead(details);
+    SwingUtilities.invokeAndWait(() -> {
+      view.run("go.newest-receipt");
+      defaultPlan.run();
+      queuedPreview.run();
+      assertEquals(ROLLBACK, view.selectedReceiptId());
+      assertTrue(view.planPane().isReceiptShowing());
+      assertEquals(previewMode, view.view3dPane().mode());
+    });
+  }
+
+  private static Runnable completedRead(LinkedBlockingQueue<Runnable> deliveries)
+      throws InterruptedException {
+    var delivery = deliveries.poll(5, TimeUnit.SECONDS);
+    assertNotNull(delivery, "a completed detail awaiting publication");
+    return delivery;
   }
 
   @Test

@@ -192,6 +192,7 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
 
   private void present(SiteArtifacts.Receipt metadata, ReceiptInspection.Result result) {
     var receipt = result == null ? null : result.receipt();
+    boolean sameReadableReceipt = receipt != null && receipt.receiptId().equals(selectedReceiptId);
     receiptActions = receipt == null ? null : ReceiptActions.of(result);
     receiptReason = result == null ? READING : ReceiptEligibility.readReason(result);
     selectedReceiptId = receipt == null ? metadata.id() : receipt.receiptId();
@@ -206,7 +207,7 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
     updateActions();
     note.getAccessibleContext().setAccessibleName(note.getText());
     details.setVisible(receipt != null);
-    details.setExpanded(false);
+    if (!sameReadableReceipt) details.setExpanded(false);
     revalidate();
     repaint();
   }
@@ -225,7 +226,7 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
     var receipt = result.receipt();
     showSavedState(receipt);
     showCounts(result);
-    var checkRefusal = receiptActions.checkRefusal();
+    var checkRefusal = checkRefusal(selectedReceiptId);
     note.setText(
         checkRefusal == null
             ? "This receipt does not show what is in the world now."
@@ -310,7 +311,7 @@ final class ReceiptSummary extends StudioPanel implements Scrollable {
     } else {
       rollbackExplanation = receiptActions.rollbackRefusal();
       if (rollbackExplanation == null) rollbackExplanation = rollbackStoreProblem;
-      var checkRefusal = receiptActions.checkRefusal();
+      var checkRefusal = checkRefusal(selectedReceiptId);
       setAvailable(rollback, rollbackExplanation == null ? rollbackReason : rollbackExplanation);
       setAvailable(check, checkRefusal == null ? checkReason : checkRefusal);
     }

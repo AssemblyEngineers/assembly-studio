@@ -118,6 +118,7 @@ import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.assemblyengine.studio.view3d.WorldCellPick;
+import org.assemblyengine.studio.workspace.SavedArtifactSelection.PlanPresentation;
 
 /// The workspace of one site: toolbar, docked tool windows around the editor, status bar.
 ///
@@ -233,11 +234,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private final PreviewData preview;
   private final PlanPane planPane;
   private final ReceiptSummary receiptSummary;
-  private String selectedPlanId;
-  private String selectedReceiptId;
+  private final SavedArtifactSelection savedDetail = new SavedArtifactSelection();
   private CommandFlow.Facts commandFacts = CommandFlow.Facts.EMPTY;
   private boolean siteFilesLoaded;
-  private boolean inspectingPlan;
   private final PlanConfirmations confirmations;
   private SiteServerChoice serverChoice;
   // Fetches whose stored files the engine has been told about, or that ended before this window.
@@ -264,8 +263,6 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private PlanResult planResult;
-
-  private PlanProvenance displayedPlanProvenance;
 
   private final View3dPane view3d;
   private final HandleLayer handles;
@@ -712,7 +709,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     planPane.world(this::planInPlace, this::planWorld);
     planPane.records.applicable(this::planApplicable);
     planPane.records.onSelection(
-        id -> selectStoredPlan(id, PlanPresentation.INSPECT, null), this::openReceipt);
+        id -> selectStoredPlan(id, PlanOpening.IN_PLACE, null), this::openReceipt);
     planPane
         .renders()
         .onOpen((view, image) ->
@@ -735,7 +732,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         id -> receiptCommand(id, "server.rollback"),
         id -> receiptCommand(id, "server.check"),
         id -> {
-          if (id.equals(selectedReceiptId)) run("receipt.retry-read");
+          if (id.equals(selectedReceiptId())) run("receipt.retry-read");
         });
   }
 
@@ -1247,6 +1244,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void catalogDeliveryForTest(Consumer<Runnable> delivery) {
     artifactReads.catalogDeliveryForTest(delivery);
+  }
+
+  void detailDeliveryForTest(Consumer<Runnable> delivery) {
+    artifactReads.detailDeliveryForTest(delivery);
   }
 
   private void artifactWatchFailed(Exception failure) {
@@ -2034,7 +2035,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private PlanUse planUse(String id) {
-    return planPane.use(id, id != null && id.equals(selectedPlanId) && artifactReads.readingPlan());
+    return planPane.use(
+        id, id != null && id.equals(selectedPlanId()) && artifactReads.readingPlan());
   }
 
   private CommandFlow commandFlow(boolean designErrors) {
@@ -2452,10 +2454,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     boolean dirty = editor.hasUnsavedDesignFiles();
     planPane.records.showFreshness(freshness, dirty);
     // Selecting another plan requests a read. The summary still belongs to the inspection on view.
-    var recorded = displayedPlanProvenance;
-    if (recorded == null
-        || planPane.isReceiptShowing()
-        || !recorded.id().equals(planPane.selectedPlanId())) return;
+    var recorded = savedDetail.displayedPlan();
+    if (recorded == null) return;
     var summary = freshness.snapshotSummary(recorded, dirty);
     planPane.stagingPlan(freshness.offersStaging(recorded) ? recorded.id() : null);
     if (hasPendingSolve()) {
@@ -2663,14 +2663,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     refreshSliceNotice();
     refreshRenderNotice();
     view3d.renders().savedPlanAvailable(!siteArtifacts.plans().isEmpty());
+    var subject = savedDetail.subject();
     planPane.records.showRecords(
-        siteArtifacts,
-        artifactDates,
-        planPane.isReceiptShowing() ? selectedReceiptId : selectedPlanId);
-    var displayed = displayedPlanProvenance;
-    if (displayed != null
-        && displayed.id().equals(planPane.selectedPlanId())
-        && !planPane.isReceiptShowing()) planPane.updateMetadata(planMetadata(displayed));
+        siteArtifacts, artifactDates, subject == null ? null : subject.id());
+    var displayed = savedDetail.displayedPlan();
+    if (displayed != null) planPane.updateMetadata(planMetadata(displayed));
     else planPane.records.refreshStatus();
     planPane.setActionAvailability(renderCommandReason(), applyCommandReason());
     var compared = activeComparison();
@@ -2699,9 +2696,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void openCheck(String receipt) {
-    var refusal = receiptSummary.checkRefusal(receipt);
+    var refusal = selectedReceiptCheckRefusal(receipt);
     if (refusal == null) commandForms.open(CommandForm.CHECK, receipt);
     else status.message(refusal);
+  }
+
+  private String selectedReceiptCheckRefusal(String receipt) {
+    return receipt != null && receipt.equals(selectedReceiptId())
+        ? receiptSummary.checkRefusal(receipt)
+        : null;
   }
 
   private void commandsChanged() {
@@ -2843,28 +2846,29 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     site.publishDesignFiles(state.designs());
     tree.setDeclaredComponents(state.components());
     tree.refresh();
-    if (planPane.isReceiptShowing() && selectedReceiptId != null) {
-      loadReceipt(selectedReceiptId, false);
-    }
     if (languageDialog != null && languageDialog.isDisplayable())
       ((LanguageConnectionPanel) languageDialog.getContentPane()).refreshStored();
     planPane.refreshRenders();
     view3d.renders().refresh();
-    var newest = defaultSavedPlan();
-    // A plan read while it was being written reads as not valid. Its files have
-    // changed since, so until it is read whole it is read again, and a read under way
-    // may be of the files as they were.
-    if (displayedPlanReplaced())
-      loadPlan(
-          selectedPlanId,
-          inspectingPlan ? PlanPresentation.INSPECT : PlanPresentation.SUMMARY,
-          null);
-    else if (newest != null
-        && (!newest.equals(selectedPlanId) || !planPane.readWhole(newest))
-        && !planPane.isReceiptShowing()
-        && !inspectingPlan) showDefaultPlan(newest);
+    refreshSavedDetail();
     refreshCommandAvailability();
     commandForms.refresh();
+  }
+
+  private void refreshSavedDetail() {
+    if (savedDetail.subject() instanceof SavedArtifactSelection.Receipt receipt) {
+      if (savedDetail.refreshReceiptNow(artifactReads.readingReceipt())) loadReceipt(receipt);
+      return;
+    }
+    var preferred = defaultSavedPlan();
+    var selected = selectedPlanId();
+    var plan =
+        savedDetail.followPlanCatalog(
+            preferred,
+            preferred != null && planPane.readWhole(preferred),
+            selected == null ? null : planFreshness().planVersion(selected),
+            artifactReads.readingPlan());
+    if (plan != null) loadPlan(plan, PlanOpening.IN_PLACE, null);
   }
 
   private String defaultSavedPlan() {
@@ -2876,25 +2880,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return siteArtifacts.plans().isEmpty() ? null : siteArtifacts.plans().getFirst().id();
   }
 
-  private boolean displayedPlanReplaced() {
-    var displayed = displayedPlanProvenance;
-    if (displayed == null
-        || planPane.isReceiptShowing()
-        || artifactReads.readingPlan()
-        || !displayed.id().equals(selectedPlanId)) return false;
-    var version = planFreshness().planVersion(selectedPlanId);
-    return !Objects.equals(displayed.manifestFingerprint(), version);
-  }
-
-  private enum PlanPresentation {
-    SUMMARY,
-    INSPECT,
-    REVEAL
-  }
-
-  /// A default plan supplies the saved summary and render without overriding the 3D or Top mode.
-  private void showDefaultPlan(String id) {
-    loadPlan(id, PlanPresentation.SUMMARY, null);
+  /// A catalog reread updates the plan wherever the pane is. An explicit opening can reveal it.
+  private enum PlanOpening {
+    IN_PLACE,
+    REVEAL_PANE
   }
 
   void selectStoredPlan(String id) {
@@ -2902,22 +2891,31 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void selectStoredPlan(String id, Runnable afterSelection) {
-    selectStoredPlan(id, PlanPresentation.REVEAL, afterSelection);
+    selectStoredPlan(id, PlanOpening.REVEAL_PANE, afterSelection);
   }
 
-  private void selectStoredPlan(String id, PlanPresentation presentation, Runnable afterSelection) {
-    inspectingPlan = true;
+  private void selectStoredPlan(String id, PlanOpening opening, Runnable afterSelection) {
+    if (disposed) return;
+    var plan = selectPlanForInspection(id);
+    loadPlan(plan, opening, afterSelection);
+    notifyCommandAvailability();
+  }
+
+  private SavedArtifactSelection.Plan selectPlanForInspection(String id) {
+    boolean leavingReceipt = savedDetail.subject() instanceof SavedArtifactSelection.Receipt;
+    var plan = savedDetail.selectPlan(id, PlanPresentation.INSPECTION);
     artifactReads.clearDetails();
-    selectedReceiptId = null;
-    if (planPane.isReceiptShowing()) {
-      planPane.clearPlan();
-    }
-    loadPlan(id, presentation, afterSelection);
+    if (leavingReceipt) planPane.clearPlan();
+    if (savedDetail.isCurrent(plan)) planPane.records.highlight(id);
+    status.clearProblem("read-receipt");
+    return plan;
   }
 
-  private void loadPlan(String id, PlanPresentation presentation, Runnable afterSelection) {
+  private void loadPlan(
+      SavedArtifactSelection.Plan plan, PlanOpening opening, Runnable afterSelection) {
+    if (disposed || !savedDetail.isCurrent(plan)) return;
     status.clearProblem("read-plan");
-    selectedPlanId = id;
+    var id = plan.id();
     var requestedVersion = planFreshness().planVersion(id);
     artifactReads.plan(
         id,
@@ -2926,37 +2924,36 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
           // A catalog that arrived during this read may already have retired its result.
           if (!Objects.equals(requestedVersion, publishedVersion)
               && !Objects.equals(display.plan().version(), publishedVersion))
-            loadPlan(id, presentation, afterSelection);
-          else showPlanDisplay(id, presentation, display, afterSelection);
+            loadPlan(plan, opening, afterSelection);
+          else showPlanDisplay(plan, opening, display, afterSelection);
         },
-        failure ->
-            showWorkspaceProblem(
-                "read-plan",
-                "Open plan",
-                "Studio couldn’t open plan " + CommandDefaults.shortId(id) + ".",
-                failure,
-                () -> loadPlan(id, presentation, afterSelection)));
+        failure -> {
+          if (disposed || !savedDetail.isCurrent(plan)) return;
+          showWorkspaceProblem(
+              "read-plan",
+              "Open plan",
+              "Studio couldn’t open plan " + CommandDefaults.shortId(id) + ".",
+              failure,
+              () -> loadPlan(plan, opening, afterSelection));
+        });
   }
 
   private void showPlanDisplay(
-      String id,
-      PlanPresentation presentation,
+      SavedArtifactSelection.Plan plan,
+      PlanOpening opening,
       SiteArtifactReads.PlanDisplay display,
       Runnable afterSelection) {
-    status.clearProblem("read-plan");
+    var id = plan.id();
     var inspected = PlanProvenance.fromInspection(id, display.modified(), display.plan());
-    if (presentation != PlanPresentation.SUMMARY) {
-      showInspectedPlan(inspected, display.plan());
-      if (presentation == PlanPresentation.REVEAL) dock.showPane("plan");
-    } else {
-      planPane.showPlan(id, display.plan(), planMetadata(inspected), inspected.modified());
-      view3d.renders().showPlan(id);
-      refreshRenderNotice();
-    }
+    if (disposed || !savedDetail.publishPlan(plan, inspected)) return;
+    status.clearProblem("read-plan");
+    presentPlan(plan, inspected, display.plan());
+    if (!savedDetail.isCurrent(plan)) return;
+    if (opening == PlanOpening.REVEAL_PANE) dock.showPane("plan");
+    if (!savedDetail.isCurrent(plan)) return;
     if (afterSelection != null) afterSelection.run();
-    if (disposed || !id.equals(selectedPlanId) || planPane.isReceiptShowing()) return;
+    if (disposed || !savedDetail.isCurrent(plan)) return;
     planPane.showInspectionRecord(id, PlanBrowser.formatRecord(display.record()));
-    displayedPlanProvenance = inspected;
     refreshCommandAvailability();
     stateChanged.run();
   }
@@ -3189,9 +3186,18 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   void openReceipt(String id) {
+    if (disposed) return;
+    var receipt = savedDetail.selectReceipt(id);
     artifactReads.clearDetails();
-    selectedReceiptId = id;
-    loadReceipt(id, true);
+    receiptSummary.loading(receiptMetadata(id));
+    status.clearProblem("read-plan");
+    status.clearProblem("read-receipt");
+    planPane.showReceipt(receiptSummary);
+    planPane.records.highlight(id);
+    loadReceipt(receipt);
+    if (!savedDetail.isCurrent(receipt)) return;
+    dock.showPane("plan");
+    notifyCommandAvailability();
   }
 
   SiteFiles.AppliedReceipt appliedReceipt(Path root, String element) {
@@ -3235,47 +3241,55 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return true;
   }
 
-  private void loadReceipt(String id, boolean focus) {
-    var metadata =
-        siteArtifacts.receipts().stream()
-            .filter(receipt -> receipt.id().equals(id))
-            .findFirst()
-            .orElse(new SiteArtifacts.Receipt(id, "", "", "unavailable", "", Instant.EPOCH));
-    if (focus) {
-      receiptSummary.loading(metadata);
-      planPane.showReceipt(receiptSummary);
-      planPane.records.highlight(id);
-      dock.showPane("plan");
-      notifyCommandAvailability();
-    }
+  private SiteArtifacts.Receipt receiptMetadata(String id) {
+    return siteArtifacts.receipts().stream()
+        .filter(receipt -> receipt.id().equals(id))
+        .findFirst()
+        .orElse(new SiteArtifacts.Receipt(id, "", "", "unavailable", "", Instant.EPOCH));
+  }
+
+  private void loadReceipt(SavedArtifactSelection.Receipt receipt) {
+    if (disposed || !savedDetail.isCurrent(receipt)) return;
+    var id = receipt.id();
     artifactReads.receipt(
         id,
-        result -> {
-          receiptSummary.showReceipt(metadata, result.receipt(), result.rollbackStoreProblem());
-          status.clearProblem("read-receipt");
-          receiptSummary.recordDate(
-              ArtifactDate.label(artifactDates, metadata.id(), metadata.modified()));
-          siteArtifacts.plans().stream()
-              .filter(p -> p.id().equals(metadata.planId()))
-              .findFirst()
-              .ifPresent(p ->
-                  receiptSummary.showPlanDate(
-                      p.id(), ArtifactDate.label(artifactDates, p.id(), p.modified())));
-          receiptSummary.availability(
-              unavailableReason("server.rollback"), commands.unavailableReason("server.check"));
-          notifyCommandAvailability();
-          stateChanged.run();
-        },
-        failure ->
-            showWorkspaceProblem(
-                "read-receipt",
-                "Open receipt",
-                "Studio couldn’t open receipt " + CommandDefaults.shortId(id) + ".",
-                failure,
-                () -> {
-                  if (!focus && id.equals(selectedReceiptId)) loadReceipt(id, false);
-                  else openReceipt(id);
-                }));
+        result -> showReceiptDisplay(receipt, result),
+        failure -> receiptReadFailed(receipt, failure));
+  }
+
+  private void showReceiptDisplay(
+      SavedArtifactSelection.Receipt receipt, SiteArtifactReads.ReceiptDisplay result) {
+    if (disposed || !savedDetail.isCurrent(receipt)) return;
+    var metadata = receiptMetadata(receipt.id());
+    receiptSummary.showReceipt(metadata, result.receipt(), result.rollbackStoreProblem());
+    status.clearProblem("read-receipt");
+    receiptSummary.recordDate(
+        ArtifactDate.label(artifactDates, metadata.id(), metadata.modified()));
+    var inspected = result.receipt().receipt();
+    var plan = planFreshness().plan(inspected == null ? metadata.planId() : inspected.planId());
+    if (plan != null)
+      receiptSummary.showPlanDate(
+          plan.id(), ArtifactDate.label(artifactDates, plan.id(), plan.modified()));
+    receiptSummary.availability(
+        unavailableReason("server.rollback"), commands.unavailableReason("server.check"));
+    followReceiptRead(receipt);
+    notifyCommandAvailability();
+    stateChanged.run();
+  }
+
+  private void receiptReadFailed(SavedArtifactSelection.Receipt receipt, Throwable failure) {
+    if (disposed || !savedDetail.isCurrent(receipt)) return;
+    showWorkspaceProblem(
+        "read-receipt",
+        "Open receipt",
+        "Studio couldn’t open receipt " + CommandDefaults.shortId(receipt.id()) + ".",
+        failure,
+        () -> loadReceipt(receipt));
+    followReceiptRead(receipt);
+  }
+
+  private void followReceiptRead(SavedArtifactSelection.Receipt receipt) {
+    if (savedDetail.takeReceiptRefresh(receipt)) loadReceipt(receipt);
   }
 
   private ServerStatus.State engineState() {
@@ -3453,14 +3467,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return localScene;
   }
 
-  /// The plan the Plan pane shows, for tests.
+  /// The selected command target can change before the Plan pane has read it.
   String selectedPlanId() {
-    return selectedPlanId;
+    return savedDetail.subject() instanceof SavedArtifactSelection.Plan plan ? plan.id() : null;
   }
 
-  /// The receipt a receipt command was last opened for, for tests.
   String selectedReceiptId() {
-    return selectedReceiptId;
+    return savedDetail.subject() instanceof SavedArtifactSelection.Receipt receipt
+        ? receipt.id()
+        : null;
   }
 
   /// The Plan pane, for tests.
@@ -3502,33 +3517,37 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   void clearInspectedPlan() {
     if (disposed) return;
-    artifactReads.clearDetails();
+    if (savedDetail.leavePlan()) {
+      artifactReads.clearDetails();
+      status.clearProblem("read-plan");
+      planPane.clearPlan();
+    }
     marks.clearPlan();
     preview.showLanguage();
-    selectedPlanId = null;
-    inspectingPlan = false;
-    planPane.clearPlan();
     view3d.renders().clearPlan();
+    refreshCommandAvailability();
     stateChanged.run();
   }
 
   void showInspectedPlan(String id, PlanInspection.Result result) {
     if (disposed) return;
-    artifactReads.clearDetails();
+    var plan = selectPlanForInspection(id);
     var inspected = PlanProvenance.fromInspection(id, null, result);
-    showInspectedPlan(inspected, result);
-    displayedPlanProvenance = inspected;
+    if (!savedDetail.publishPlan(plan, inspected)) return;
+    presentPlan(plan, inspected, result);
+    refreshCommandAvailability();
     stateChanged.run();
   }
 
-  private void showInspectedPlan(PlanProvenance inspected, PlanInspection.Result result) {
-    if (disposed) return;
+  private void presentPlan(
+      SavedArtifactSelection.Plan plan, PlanProvenance inspected, PlanInspection.Result result) {
     var id = inspected.id();
-    inspectingPlan = true;
-    selectedPlanId = id;
     planPane.showPlan(id, result, planMetadata(inspected), inspected.modified());
+    if (disposed || !savedDetail.isCurrent(plan)) return;
     view3d.renders().showPlan(id);
     refreshRenderNotice();
+    // The default summary supplies a saved render while the live preview keeps its subject.
+    if (plan.presentation() == PlanPresentation.SUMMARY) return;
     if (result.status() == PlanInspection.Status.UNVERIFIED) marks.showPlan(site.root(), id);
     else marks.clearPlan();
     preview.showPlan(site.root(), id, result);
@@ -3549,7 +3568,10 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   CommandTarget commandTarget(CommandForm form, String id) {
     if (id == null) return null;
-    var version = form.readsPlanTarget() ? planPane.version(id) : receiptSummary.version(id);
+    var version =
+        form.readsPlanTarget()
+            ? planPane.version(id)
+            : id.equals(selectedReceiptId()) ? receiptSummary.version(id) : null;
     return new CommandTarget(site.root(), id, version);
   }
 
@@ -3708,7 +3730,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private boolean planSelectedForPreview() {
-    return selectedPlanId != null && !planPane.isReceiptShowing() && selection.current() == null;
+    return selectedPlanId() != null && selection.current() == null;
   }
 
   private boolean inPlanPreviewMode() {
@@ -3725,7 +3747,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   private String showSelectionUnavailable() {
     if (planSelectedForPreview()) {
-      if (!preview.isPlan(selectedPlanId)) return null;
+      if (!preview.isPlan(selectedPlanId())) return null;
       if (!preview.isPlanAvailable()) return "Studio couldn't show this plan's cells.";
       if (!preview.planReason().isEmpty()) return "This plan contains no cells.";
       return previewShowing() && inPlanPreviewMode() ? "The plan is already in the preview." : null;
@@ -3889,8 +3911,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
             if (!inPlanPreviewMode()) view3d.setMode(ViewMode.PLAN);
           });
         };
-    if (preview.isPlan(selectedPlanId)) showPlan.run();
-    else selectStoredPlan(selectedPlanId, showPlan);
+    var plan = selectedPlanId();
+    if (preview.isPlan(plan)) showPlan.run();
+    else selectStoredPlan(plan, showPlan);
   }
 
   private void showStopInView(Span span, Span setting) {
@@ -4049,7 +4072,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   @Override
   public void run(String id) {
-    dispatch(id, selectedPlanId, selectedReceiptId);
+    dispatch(id, selectedPlanId(), selectedReceiptId());
   }
 
   private void run(String id, String plan) {
@@ -4410,7 +4433,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "view.material",
         this::showMaterial,
         () ->
-            planPane.selectedPlanId() != null && !planPane.isReceiptShowing()
+            savedDetail.displayedPlan() != null
                 ? null
                 : "Select a plan in the Plan tab to view its material counts.");
     commands.bind("view.pin-inspector", () -> pinInspector(!inspectorPinned()));
@@ -4579,38 +4602,33 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         this::comparePlans,
         () -> siteArtifacts.plans().size() >= 2 ? null : "Needs two plans in this site.");
     commands.bind(
-        "plan.retry-read",
-        () -> selectStoredPlan(selectedPlanId),
-        () ->
-            !artifactReads.readingPlan() && planPane.retryReadAvailable()
-                ? null
-                : "There is no plan to read again.");
+        "plan.retry-read", () -> selectStoredPlan(selectedPlanId()), this::planReadRetryReason);
     commands.bind(
         "plan.cancel-materials",
         () -> planPane.material().cancel(),
         () ->
-            !planPane.isReceiptShowing() && planPane.material().canCancel()
+            savedDetail.displayedPlan() != null && planPane.material().canCancel()
                 ? null
                 : "No material count is running.");
     commands.bind(
         "plan.retry-materials",
         () -> planPane.material().retry(),
         () ->
-            !planPane.isReceiptShowing() && planPane.material().canRetry()
+            savedDetail.displayedPlan() != null && planPane.material().canRetry()
                 ? null
                 : "There is no material count to retry.");
     commands.bind(
         "plan.retry-renders",
         planPane::refreshRenders,
         () ->
-            !planPane.isReceiptShowing() && planPane.renders().canRetrySavedRenders()
+            savedDetail.displayedPlan() != null && planPane.renders().canRetrySavedRenders()
                 ? null
                 : "There are no saved renders to retry.");
     commands.bind(
         "plan.stop-render",
         () -> planPane.renders().stopRender(),
         () ->
-            !planPane.isReceiptShowing() && planPane.renders().canStopRender()
+            savedDetail.displayedPlan() != null && planPane.renders().canStopRender()
                 ? null
                 : "No render can be stopped for the selected plan.");
     commands.bind(
@@ -4633,6 +4651,16 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "plan.note",
         plan -> commandForms.open(CommandForm.NOTE, plan),
         () -> site.isDemo() ? "Adding a receipt note requires a local site." : null);
+  }
+
+  private String planReadRetryReason() {
+    var displayed = savedDetail.displayedPlan();
+    return displayed != null
+            && displayed.id().equals(selectedPlanId())
+            && !artifactReads.readingPlan()
+            && planPane.retryReadAvailable()
+        ? null
+        : "There is no plan to read again.";
   }
 
   private void comparePlans(String plan) {
@@ -4701,9 +4729,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   private void bindRuns() {
     commands.bind(
         "receipt.retry-read",
-        () -> loadReceipt(selectedReceiptId, true),
+        () -> openReceipt(selectedReceiptId()),
         () ->
-            planPane.isReceiptShowing() && receiptSummary.retryAvailable()
+            selectedReceiptId() != null && receiptSummary.retryAvailable()
                 ? null
                 : "There is no receipt to read again.");
     commands.bind(
@@ -4843,10 +4871,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       // A catalog already reading the previous active choice must not replace this decision.
       if (artifactReads.scanning()) refreshArtifacts();
     }
-    artifactReads.clearDetails();
-    selectedReceiptId = null;
-    if (planPane.isReceiptShowing()) planPane.clearPlan();
-    showPlanDisplay(id, PlanPresentation.REVEAL, display, null);
+    var plan = selectPlanForInspection(id);
+    showPlanDisplay(plan, PlanOpening.REVEAL_PANE, display, null);
     planResult(id, "Opened the saved plan with these inputs.");
   }
 
@@ -4973,7 +4999,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (siteActions.has(id)) return siteActions.unavailableReason(id);
     var refusal = commands.unavailableReason(id);
     return refusal == null && id.equals("server.check")
-        ? receiptSummary.checkRefusal(selectedReceiptId)
+        ? selectedReceiptCheckRefusal(selectedReceiptId())
         : refusal;
   }
 

@@ -644,11 +644,13 @@ class StagedOperationTest {
     assertEquals("rolled_back", ReceiptInspection.inspect(fixture.site, THIRD).receipt().state());
     fixture.reply("");
     var opened = routeCheck(view);
+    openReceiptDuringCatalogPublication(view, REVERSAL);
     assertCheckUnavailable(view, REVERSAL, ReceiptEligibility.CHECK_ROLLBACK);
     SwingUtilities.invokeAndWait(() -> view.run("server.rollback"));
     awaitState(
         () -> "A roll back cannot itself be rolled back.".equals(view.statusBar().message()),
         "Roll back to refuse the rollback receipt");
+    SwingUtilities.invokeAndWait(() -> view.openReceipt(THIRD));
     assertCheckUnavailable(view, THIRD, ReceiptEligibility.CHECK_ROLLED_BACK);
     assertTrue(opened.isEmpty());
 
@@ -668,12 +670,59 @@ class StagedOperationTest {
     }
   }
 
+  private static void openReceiptDuringCatalogPublication(WorkspaceView view, String receipt)
+      throws Exception {
+    var catalogs = new LinkedBlockingQueue<Runnable>();
+    var details = new LinkedBlockingQueue<Runnable>();
+    SwingUtilities.invokeAndWait(() -> {
+      view.stopWatchingSiteForTest();
+      view.catalogDeliveryForTest(catalogs::add);
+      view.detailDeliveryForTest(details::add);
+      view.refreshArtifacts();
+    });
+    var catalog = completedRead(catalogs);
+    SwingUtilities.invokeAndWait(() -> view.openReceipt(receipt));
+    var explicitRead = completedRead(details);
+    SwingUtilities.invokeAndWait(() -> {
+      var menuRefusal = new AtomicReference<String>();
+      var unsubscribe =
+          view.onAvailabilityChanged(() -> menuRefusal.set(view.unavailableReason("server.check")));
+      catalog.run();
+      assertVisibleReceipt(view, receipt);
+      view.catalogDeliveryForTest(Runnable::run);
+      view.detailDeliveryForTest(Runnable::run);
+      explicitRead.run();
+      // A later delivery cannot account for the refusal from the completed explicit read.
+      assertEquals(
+          ReceiptEligibility.CHECK_ROLLBACK,
+          button(view.planPane(), "receiptCheck").getToolTipText());
+      assertEquals(ReceiptEligibility.CHECK_ROLLBACK, menuRefusal.get());
+      unsubscribe.run();
+    });
+  }
+
+  private static Runnable completedRead(LinkedBlockingQueue<Runnable> deliveries)
+      throws InterruptedException {
+    var delivery = deliveries.poll(5, TimeUnit.SECONDS);
+    assertNotNull(delivery, "a completed read awaiting publication");
+    return delivery;
+  }
+
+  private static void assertVisibleReceipt(WorkspaceView view, String receipt) {
+    assertEquals(receipt, view.selectedReceiptId());
+    assertTrue(view.planPane().isReceiptShowing());
+    assertEquals(
+        receipt,
+        named(view.planPane(), JLabel.class, c -> "receiptId".equals(c.getName()))
+            .getToolTipText());
+  }
+
   private static void assertCheckUnavailable(WorkspaceView view, String receipt, String reason)
       throws Exception {
-    SwingUtilities.invokeAndWait(() -> view.openReceipt(receipt));
     var check = onEdt(() -> button(view.planPane(), "receiptCheck"));
-    awaitState(() -> reason.equals(check.getToolTipText()), "the saved receipt's Check refusal");
+    awaitState(() -> reason.equals(check.getToolTipText()), "the Check refusal for " + receipt);
     SwingUtilities.invokeAndWait(() -> {
+      assertVisibleReceipt(view, receipt);
       assertFalse(check.isEnabled());
       assertEquals(reason, view.unavailableReason("server.check"));
       check.doClick(0);
