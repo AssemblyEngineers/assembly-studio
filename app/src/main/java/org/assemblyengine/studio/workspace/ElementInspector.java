@@ -1,5 +1,9 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.InspectorEdits.diagnostic;
+import static org.assemblyengine.studio.workspace.InspectorEdits.knownReason;
+import static org.assemblyengine.studio.workspace.InspectorEdits.unwrap;
+
 import java.awt.BorderLayout;
 import java.awt.Container;
 import java.awt.Dimension;
@@ -20,9 +24,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
@@ -45,6 +46,7 @@ import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.api.Contributions.LevelSettings;
 import org.assemblyengine.studio.api.Contributions.Picture;
 import org.assemblyengine.studio.api.Registration;
+import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.forms.MemberForm;
 import org.assemblyengine.studio.forms.MemberPresentation;
@@ -86,6 +88,8 @@ import org.assemblyengine.studio.workspace.ElementFormState.Declaration;
 import org.assemblyengine.studio.workspace.ElementFormState.Form;
 import org.assemblyengine.studio.workspace.ElementFormState.FormChange;
 import org.assemblyengine.studio.workspace.ElementFormState.Read;
+import org.assemblyengine.studio.workspace.InspectorEdits.Failure;
+import org.assemblyengine.studio.workspace.InspectorEdits.Request;
 
 /// The selected element's facts, findings and editable members.
 ///
@@ -101,10 +105,6 @@ final class ElementInspector extends ToolWindow {
   private static final String RECOVER_SETTING = "inspector.recover-setting";
   static final String OPEN_BLOCKING_FINDING = "inspector.open-blocking-finding";
   static final String OPEN_SETTINGS_FILE = "inspector.open-settings-file";
-  private static final int SHOW_SAVING_MILLIS = 1_000;
-  private static final int SLOW_SAVE_MILLIS = 10_000;
-  private static final EditFailure EDIT_BUSY =
-      new EditFailure("Another edit is still saving.", "", false);
 
   private final LanguageServer lsp;
   private final SchematicView view;
@@ -143,12 +143,12 @@ final class ElementInspector extends ToolWindow {
 
   @FunctionalInterface
   interface NamedEdit {
+    /// A refusal can arrive synchronously. Completion is delivered on the event thread.
     void apply(WorkspaceEdit edit, String title, Consumer<WorkspaceEditApplier.Outcome> done);
   }
 
   record MemberChange(String element, String member, MemberValue before, MemberValue after) {}
 
-  private NamedEdit apply;
   private Consumer<String> actions;
   private BooleanSupplier trusted = () -> true;
   private final JPanel memberArea = new StudioPanel(new BorderLayout());
@@ -186,27 +186,10 @@ final class ElementInspector extends ToolWindow {
     static final RecoveryNavigation NONE = new RecoveryNavigation(null, null, () -> false);
   }
 
-  private record EditFailure(String message, String details, boolean retryable) {}
-
   private final JTabbedPane tabs = Tabs.create();
   private final JPanel extensionSections = new StudioPanel();
   private final Map<String, JComponent> contributedSections = new LinkedHashMap<>();
-  private EditInProgress activeEdit;
-  private SaveClock saveClock = SaveClock.WALL;
-  private SaveClock.Alarm saveFeedback = saveClock.alarm(this::updateSaveProgress);
-
-  private static final class EditInProgress {
-    final Consumer<EditSaveProgress> show;
-    final long started;
-    boolean waitingForEngine = true;
-    CompletableFuture<WorkspaceClient.PrintResult> reply;
-    Runnable cancel;
-
-    EditInProgress(Consumer<EditSaveProgress> show, long started) {
-      this.show = show;
-      this.started = started;
-    }
-  }
+  private final InspectorEdits edits = new InspectorEdits(this::editable);
 
   private Consumer<MemberSelection> membersChanged = value -> {};
   private Runnable levelSettingsListener = () -> {};
@@ -343,7 +326,7 @@ final class ElementInspector extends ToolWindow {
       boolean hasSiteSettings) {
     this(lsp, view, selection);
     this.workspace = workspace;
-    this.apply = (edit, title, done) -> apply.accept(edit, done);
+    edits.writeWith((edit, title, done) -> apply.accept(edit, done));
     this.actions = actions;
     details.add(memberArea, BorderLayout.CENTER);
     body().remove(elementTab);
@@ -415,7 +398,7 @@ final class ElementInspector extends ToolWindow {
   }
 
   void onNamedEdit(NamedEdit edit) {
-    apply = edit;
+    edits.writeWith(edit);
   }
 
   void onPickReference(BiFunction<Consumer<String>, Runnable, Registration> picker) {
@@ -429,16 +412,11 @@ final class ElementInspector extends ToolWindow {
   }
 
   String cancelSaveUnavailable() {
-    return canCancelSave(activeEdit) ? null : "No edit is waiting for the engine.";
+    return edits.canCancel() ? null : "No edit is waiting for the engine.";
   }
 
   void cancelSave() {
-    var edit = activeEdit;
-    if (canCancelSave(edit)) edit.cancel.run();
-  }
-
-  private static boolean canCancelSave(EditInProgress edit) {
-    return edit != null && edit.waitingForEngine;
+    edits.cancel();
   }
 
   void onRecoveryNavigation(
@@ -559,13 +537,15 @@ final class ElementInspector extends ToolWindow {
     var member = address.member();
     var label = memberEditName(selected.members(), address);
     var request = memberRequest(selected, member, Optional.of(value));
-    print(
-        () -> printMember(workspace, request, selected.members().members()),
-        publication.source(),
-        editUnavailable(selected, request),
-        act + " " + label,
-        label,
-        () -> formState.ownsInput(publication) && unchanged.getAsBoolean(),
+    edits.start(
+        new Request(
+            publication.source(),
+            () -> formState.ownsInput(publication) && unchanged.getAsBoolean(),
+            editUnavailable(selected, request),
+            label,
+            act + " " + label,
+            null,
+            () -> printMember(workspace, request, selected.members().members())),
         previewSaving,
         failure -> {
           if (failure == null) memberWritten(selected.members(), member, value);
@@ -573,7 +553,7 @@ final class ElementInspector extends ToolWindow {
         });
   }
 
-  private void finishShapeWrite(EditSource source, Consumer<String> done, EditFailure failure) {
+  private void finishShapeWrite(EditSource source, Consumer<String> done, Failure failure) {
     // The drawing can reveal a bare address synchronously from its completion callback. Scope
     // that address to the declaration that owned the edit, even if the write outlives selection.
     var previous = completingShapeWrite;
@@ -1018,9 +998,10 @@ final class ElementInspector extends ToolWindow {
 
   /// Stops following the selection. Late server and view changes then leave the pane alone.
   void dispose() {
+    if (disposed) return;
     disposed = true;
     formState.invalidateRead();
-    if (activeEdit != null) endSaveProgress();
+    edits.close();
     if (elementForm != null) elementForm.dispose();
     if (siteSettings != null) siteSettings.dispose();
     unsubscribeShapes.run();
@@ -1574,18 +1555,19 @@ final class ElementInspector extends ToolWindow {
                 .filter(m -> m.name().equals(member))
                 .anyMatch(m -> presentation(m).inherits().isPresent());
     var inputForm = elementForm;
-    if (activeEdit == null) formState.retainDraft(owner);
+    if (!edits.busy()) formState.retainDraft(owner);
     editSetting(
         memberEditNotice,
-        () -> printMember(workspace, request, reply.members()),
-        binding.source(),
-        binding.readOnly() == null
-            ? binding.selected().printUnavailable(member, value.isEmpty())
-            : binding.readOnly(),
-        useSiteValue ? "Use site value for " + label : "Set " + label,
-        label,
-        useSiteValue ? label + " uses the site value again." : label + " updated.",
-        () -> formState.ownsInput(owner, binding) && inputCurrent.getAsBoolean(),
+        new Request(
+            binding.source(),
+            () -> formState.ownsInput(owner, binding) && inputCurrent.getAsBoolean(),
+            binding.readOnly() == null
+                ? selected.printUnavailable(member, value.isEmpty())
+                : binding.readOnly(),
+            label,
+            useSiteValue ? "Use site value for " + label : "Set " + label,
+            useSiteValue ? label + " uses the site value again." : label + " updated.",
+            () -> printMember(workspace, request, reply.members())),
         progress -> inputForm.saveProgress(member, progress),
         () -> recoverMemberSetting(address),
         result -> {
@@ -1651,13 +1633,14 @@ final class ElementInspector extends ToolWindow {
   private void editSiteSetting(SiteSettingsPage.Edit edit) {
     editSetting(
         siteSettings.notice(),
-        edit.print(),
-        edit.source(),
-        edit.readOnly(),
-        edit.historyName(),
-        edit.label(),
-        edit.success(),
-        edit.inputCurrent(),
+        new Request(
+            edit.source(),
+            edit.inputCurrent(),
+            edit.readOnly(),
+            edit.label(),
+            edit.historyName(),
+            edit.success(),
+            edit.print()),
         edit.progress(),
         () -> {
           siteSettings.revealAfterRefresh(edit.address());
@@ -1717,6 +1700,7 @@ final class ElementInspector extends ToolWindow {
   }
 
   static final class EditNotice extends StudioPanel {
+    private Request request;
     private DesignMessage.Action action;
     private Runnable update;
 
@@ -1730,7 +1714,21 @@ final class ElementInspector extends ToolWindow {
       return matchingAction(action, id);
     }
 
+    void begin(Request request) {
+      this.request = request;
+      hideRecovery();
+    }
+
+    boolean owns(Request request) {
+      return this.request == request;
+    }
+
     void clear() {
+      request = null;
+      hideRecovery();
+    }
+
+    private void hideRecovery() {
       update = null;
       if (action == null) return;
       action = null;
@@ -1741,11 +1739,10 @@ final class ElementInspector extends ToolWindow {
       if (update != null) update.run();
     }
 
-    void recover(EditFailure failure, BooleanSupplier matching, Runnable retry, Runnable go) {
+    void recover(Failure failure, BooleanSupplier matching, Runnable retry, Runnable go) {
       update =
           () -> {
-            String id =
-                failure.retryable() && matching.getAsBoolean() ? RETRY_EDIT : RECOVER_SETTING;
+            String id = matching.getAsBoolean() ? RETRY_EDIT : RECOVER_SETTING;
             if (action(id) != null) return;
             action =
                 id.equals(RETRY_EDIT)
@@ -1804,192 +1801,53 @@ final class ElementInspector extends ToolWindow {
 
   private void editSetting(
       EditNotice notice,
-      Supplier<CompletableFuture<WorkspaceClient.PrintResult>> request,
-      EditSource source,
-      String readOnly,
-      String historyName,
-      String label,
-      String success,
-      BooleanSupplier inputCurrent,
+      Request request,
       Consumer<EditSaveProgress> progress,
       Runnable goToSetting,
       Consumer<MemberForm.Submission> done) {
-    org.assemblyengine.studio.diagnostics.StudioDiagnostics.interaction(
-        org.assemblyengine.studio.diagnostics.StudioDiagnostics.Interaction.INSPECTOR_EDIT);
-    if (activeEdit == null) notice.clear();
-    print(
+    beginSettingEdit(notice, request);
+    edits.start(
         request,
-        source,
-        readOnly,
-        historyName,
-        label,
-        inputCurrent,
         progress,
         failure -> {
           if (failure == null) {
-            if (ownsNotice(notice, source)) notice.clear();
+            if (ownsNotice(notice, request)) notice.clear();
             done.accept(MemberForm.Submission.APPLIED);
-            designEdited.accept(success + " " + Actions.designUndoHint());
+            if (!disposed) designEdited.accept(request.success() + " " + Actions.designUndoHint());
             return;
           }
           done.accept(MemberForm.Submission.NOT_APPLIED);
-          if (failure == EDIT_BUSY || !ownsNotice(notice, source)) return;
-          Runnable go =
+          if (failure == InspectorEdits.BUSY || !ownsNotice(notice, request)) return;
+          var retry = failure.retry();
+          notice.recover(
+              failure,
+              () -> retry != null && retry.current(),
               () -> {
-                if (!ownsNotice(notice, source)) return;
+                if (retry != null && ownsNotice(notice, request))
+                  retry.run(() -> beginSettingEdit(notice, request));
+              },
+              () -> {
+                if (!ownsNotice(notice, request)) return;
                 notice.clear();
                 goToSetting.run();
-              };
-          BooleanSupplier matching = () -> editable(source) && inputCurrent.getAsBoolean();
-          Runnable retry =
-              () -> {
-                if (activeEdit == null && matching.getAsBoolean())
-                  editSetting(
-                      notice,
-                      request,
-                      source,
-                      readOnly,
-                      historyName,
-                      label,
-                      success,
-                      inputCurrent,
-                      progress,
-                      goToSetting,
-                      done);
-              };
-          notice.recover(failure, matching, retry, go);
+              });
         });
   }
 
-  private boolean ownsNotice(EditNotice notice, EditSource source) {
+  private void beginSettingEdit(EditNotice notice, Request request) {
+    StudioDiagnostics.interaction(StudioDiagnostics.Interaction.INSPECTOR_EDIT);
+    if (!edits.busy()) notice.begin(request);
+  }
+
+  private boolean ownsNotice(EditNotice notice, Request request) {
     return !disposed
-        && (notice != memberEditNotice || formState.owns(source) && currentDeclaration());
-  }
-
-  private void print(
-      Supplier<CompletableFuture<WorkspaceClient.PrintResult>> request,
-      EditSource source,
-      String readOnly,
-      String historyName,
-      String label,
-      BooleanSupplier unchanged,
-      Consumer<EditSaveProgress> progress,
-      Consumer<EditFailure> done) {
-    if (readOnly != null) {
-      done.accept(new EditFailure(readOnly, "", false));
-      return;
-    }
-    if (activeEdit != null) {
-      done.accept(EDIT_BUSY);
-      return;
-    }
-    if (!editable(source)) {
-      done.accept(changedDesign(label));
-      return;
-    }
-    if (!unchanged.getAsBoolean()) {
-      done.accept(changedInput(label));
-      return;
-    }
-    var edit = new EditInProgress(progress, saveClock.nanoTime());
-    activeEdit = edit;
-    edit.cancel =
-        () ->
-            finishPrint(
-                edit,
-                done,
-                new EditFailure(label + " wasn’t saved. You cancelled the edit.", "", true));
-    saveFeedback.restart(SHOW_SAVING_MILLIS);
-    progress.accept(EditSaveProgress.PREPARING);
-    CompletableFuture<WorkspaceClient.PrintResult> reply;
-    try {
-      reply = request.get();
-    } catch (RuntimeException failure) {
-      finishPrint(edit, done, printFailure(label, failure));
-      return;
-    }
-    edit.reply = reply;
-    reply.whenComplete((result, failure) ->
-        SwingUtilities.invokeLater(() -> {
-          // The transport retires the request ID before asking the engine to cancel.
-          // A callback queued for a closed Inspector must not apply anything either.
-          if (activeEdit != edit) return;
-          if (!editable(source)) finishPrint(edit, done, changedDesign(label));
-          else if (!unchanged.getAsBoolean()) finishPrint(edit, done, changedInput(label));
-          else if (failure != null) finishPrint(edit, done, printFailure(label, failure));
-          else {
-            edit.waitingForEngine = false;
-            if (saveAge(edit) >= SHOW_SAVING_MILLIS) updateSaveProgress();
-            else edit.show.accept(EditSaveProgress.DONE);
-            // The editor now owns the write. Its outcome remains valid if the selection moves.
-            apply.apply(
-                result.edit(),
-                historyName,
-                outcome ->
-                    finishPrint(
-                        edit,
-                        done,
-                        outcome instanceof WorkspaceEditApplier.Refused refused
-                            ? new EditFailure(
-                                refused.message(), Objects.toString(refused.details(), ""), false)
-                            : null));
-          }
-        }));
-  }
-
-  private static EditFailure printFailure(String label, Throwable failure) {
-    var cause = unwrap(failure);
-    return cause instanceof ServeError.ContentModified
-        ? changedDesign(label)
-        : new EditFailure(
-            label + " wasn’t saved." + knownReason(cause), diagnostic(cause), retryable(cause));
-  }
-
-  private long saveAge(EditInProgress edit) {
-    return TimeUnit.NANOSECONDS.toMillis(saveClock.nanoTime() - edit.started);
+        && notice.owns(request)
+        && (notice != memberEditNotice || formState.owns(request.source()) && currentDeclaration());
   }
 
   /// Times save feedback on `clock`, for a test that reaches the slow-save offer without waiting.
   void useSaveClock(SaveClock clock) {
-    saveFeedback.stop();
-    saveClock = clock;
-    saveFeedback = clock.alarm(this::updateSaveProgress);
-  }
-
-  private void updateSaveProgress() {
-    var edit = activeEdit;
-    if (edit == null) return;
-    long age = saveAge(edit);
-    edit.show.accept(
-        age < SLOW_SAVE_MILLIS
-            ? edit.waitingForEngine ? EditSaveProgress.WAITING : EditSaveProgress.WRITING
-            : edit.waitingForEngine ? EditSaveProgress.SLOW_ENGINE : EditSaveProgress.SLOW_WRITER);
-    if (age < SLOW_SAVE_MILLIS) {
-      saveFeedback.restart((int) (SLOW_SAVE_MILLIS - age));
-    }
-  }
-
-  private void endSaveProgress() {
-    var edit = activeEdit;
-    activeEdit = null;
-    saveFeedback.stop();
-    if (edit.waitingForEngine && edit.reply != null) edit.reply.cancel(false);
-    edit.show.accept(EditSaveProgress.DONE);
-  }
-
-  private void finishPrint(EditInProgress edit, Consumer<EditFailure> done, EditFailure failure) {
-    if (activeEdit != edit) return;
-    endSaveProgress();
-    done.accept(failure);
-  }
-
-  private static EditFailure changedDesign(String label) {
-    return new EditFailure(label + " wasn't updated because the design changed.", "", false);
-  }
-
-  private static EditFailure changedInput(String label) {
-    return new EditFailure(
-        label + " wasn't updated because the value changed during the edit.", "", false);
+    edits.useClock(clock);
   }
 
   private boolean current(Read read) {
@@ -2009,52 +1867,6 @@ final class ElementInspector extends ToolWindow {
 
   static String lockedReason(String path) {
     return displayPath(path) + " is in a locked library and can't be edited here.";
-  }
-
-  private static Throwable unwrap(Throwable failure) {
-    while (failure instanceof CompletionException && failure.getCause() != null)
-      failure = failure.getCause();
-    return failure;
-  }
-
-  private static String diagnostic(Throwable cause) {
-    if (!(cause instanceof ServeError error)) return cause.toString();
-    return "{\"code\":"
-        + error.code()
-        + ",\n\"message\":"
-        + org.assemblyengine.studio.json.Json.encode(error.getMessage())
-        + ",\n\"data\":"
-        + org.assemblyengine.studio.json.Json.encode(error.data())
-        + "}";
-  }
-
-  private static String knownReason(Throwable cause) {
-    return switch (cause) {
-      case TimeoutException ignored -> " The engine didn’t answer in time.";
-      case ServeError.CompileStopped ignored -> " The design check stopped.";
-      case ServeError.WorkerStopped ignored -> " The engine stopped while Studio was waiting.";
-      case ServeError.LockedLibrary ignored -> " The design file is in a locked library.";
-      case ServeError.ResponseTooLarge ignored ->
-          " The engine sent more data than Studio could load.";
-      case ServeError.Rejected error ->
-          switch (error.getMessage()) {
-            case "Invalid value" -> " The engine couldn't use that value.";
-            case "Required member" -> " This setting needs a value.";
-            default -> "";
-          };
-      default -> "";
-    };
-  }
-
-  private static boolean retryable(Throwable cause) {
-    return switch (cause) {
-      case ServeError.CompileStopped stopped -> !stopped.needsChange();
-      case ServeError.LockedLibrary ignored -> false;
-      case ServeError.ResponseTooLarge ignored -> false;
-      case ServeError.Rejected ignored -> false;
-      case ServeError.Unknown ignored -> false;
-      default -> true;
-    };
   }
 
   private static JComponent formContent(JComponent form) {

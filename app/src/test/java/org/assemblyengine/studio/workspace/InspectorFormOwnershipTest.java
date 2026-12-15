@@ -1,15 +1,18 @@
 package org.assemblyengine.studio.workspace;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,6 +20,9 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
+import javax.swing.JButton;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
@@ -34,6 +40,7 @@ import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.EditSaveProgress;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -84,6 +91,194 @@ class InspectorFormOwnershipTest {
         assertNull(fixture.write);
         assertNotNull(fixture.inspector.recoveryUnavailable("inspector.recover-setting"));
         assertEquals("1", fixture.field().getText());
+      });
+    } finally {
+      fixture.close();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void cancellingBeforeThePrintReturnsRetiresTheAttempt(boolean duringProgress, @TempDir Path site)
+      throws Exception {
+    var fixture = open(site);
+    try {
+      var progress = new ArrayList<EditSaveProgress>();
+      var replies = new ArrayList<String>();
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.inspector.onPreviewSaving(step -> {
+          progress.add(step);
+          if (duringProgress && step == EditSaveProgress.PREPARING) fixture.inspector.cancelSave();
+        });
+        fixture.startPrint =
+            () -> {
+              fixture.inspector.cancelSave();
+              return fixture.print;
+            };
+        fixture.move(replies::add);
+        assertEquals(List.of(EditSaveProgress.PREPARING, EditSaveProgress.DONE), progress);
+        assertEquals(1, replies.size());
+        assertNotNull(replies.getFirst());
+        assertEquals(duringProgress ? 0 : 1, fixture.prints.size());
+        assertEquals(!duringProgress, fixture.print.isCancelled());
+      });
+    } finally {
+      fixture.close();
+    }
+  }
+
+  @Test
+  void disposingFromHandoffProgressStopsBeforeTheEditor(@TempDir Path site) throws Exception {
+    var fixture = open(site);
+    var clock = new ManualSaveClock();
+    try {
+      var progress = new ArrayList<EditSaveProgress>();
+      var replies = new ArrayList<String>();
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.inspector.useSaveClock(clock);
+        fixture.inspector.onPreviewSaving(step -> {
+          progress.add(step);
+          if (step == EditSaveProgress.WRITING) fixture.inspector.dispose();
+        });
+        fixture.move(replies::add);
+      });
+      clock.advance(Duration.ofSeconds(1));
+      fixture.print.complete(fixture.printReply());
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(fixture.write);
+        assertEquals(List.of(), replies);
+        assertEquals(
+            List.of(
+                EditSaveProgress.PREPARING,
+                EditSaveProgress.WAITING,
+                EditSaveProgress.WRITING,
+                EditSaveProgress.DONE),
+            progress);
+      });
+    } finally {
+      fixture.close();
+    }
+  }
+
+  @Test
+  void eachRetryOfferIsConsumedEvenIfTheRequestFailsSynchronously(@TempDir Path site)
+      throws Exception {
+    var fixture = open(site);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.startPrint =
+            () -> {
+              throw new IllegalStateException("Print failed before returning a reply");
+            };
+        fixture.submit("3");
+        var retry = fixture.retryButton();
+        retry.doClick(0);
+        retry.doClick(0);
+        assertEquals(2, fixture.prints.size());
+        assertNotSame(retry, fixture.retryButton());
+        assertEquals("3", fixture.field().getText());
+        assertNull(fixture.write);
+      });
+    } finally {
+      fixture.close();
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void closingWhilePrintingDropsTheReply(boolean replyQueued, @TempDir Path site) throws Exception {
+    var fixture = open(site);
+    SwingUtilities.invokeAndWait(() -> {
+      fixture.submit("3");
+      if (replyQueued) assertTrue(fixture.print.complete(fixture.printReply()));
+      fixture.inspector.dispose();
+      if (!replyQueued) {
+        assertTrue(fixture.print.isCancelled());
+        assertFalse(fixture.print.complete(fixture.printReply()));
+      }
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      assertNull(fixture.write);
+      assertEquals(List.of(), fixture.writtenElements);
+    });
+    assertEquals("1\n", Files.readString(site.resolve(PATH)));
+  }
+
+  @Test
+  void closingAfterHandoffLeavesTheWriteWithTheEditor(@TempDir Path site) throws Exception {
+    var fixture = open(site);
+    var clock = new ManualSaveClock();
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.inspector.useSaveClock(clock);
+        fixture.submit("3");
+      });
+      clock.advance(Duration.ofSeconds(1));
+      fixture.print.complete(fixture.printReply());
+      clock.advance(Duration.ofSeconds(9));
+      SwingUtilities.invokeAndWait(() -> {
+        assertNotNull(fixture.write);
+        var saving =
+            assertInstanceOf(
+                JTextArea.class,
+                ExtensionUiFixture.named(fixture.inspector, "inspectorSavingEdit"));
+        assertEquals(EditSaveProgress.SLOW_WRITER.message(), saving.getText());
+        assertNotNull(fixture.inspector.cancelSaveUnavailable());
+        fixture.inspector.cancelSave();
+        fixture.inspector.dispose();
+        fixture.finishWrite();
+        assertEquals(List.of(), fixture.writtenElements);
+      });
+      assertEquals("3\n", Files.readString(site.resolve(PATH)));
+    } finally {
+      fixture.close();
+    }
+  }
+
+  @Test
+  void aChangedFieldRejectsThePrintedValueAndKeepsTheNewDraft(@TempDir Path site) throws Exception {
+    var fixture = open(site);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.submit("3");
+        fixture.field().setText("4");
+      });
+      fixture.print.complete(fixture.printReply());
+      SwingUtilities.invokeAndWait(() -> {
+        assertNull(fixture.write);
+        assertEquals("4", fixture.field().getText());
+        assertNotNull(fixture.inspector.recoveryUnavailable("inspector.retry-edit"));
+        assertNull(fixture.inspector.recoveryUnavailable("inspector.recover-setting"));
+      });
+      assertEquals("1\n", Files.readString(site.resolve(PATH)));
+    } finally {
+      fixture.close();
+    }
+  }
+
+  @Test
+  void synchronousEditorRefusalReleasesTheSlotForTheNextEdit(@TempDir Path site) throws Exception {
+    var fixture = open(site);
+    try {
+      var refused = new ArrayList<String>();
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.inspector.onNamedEdit((edit, title, done) -> {
+          assertNotNull(fixture.inspector.cancelSaveUnavailable());
+          fixture.inspector.cancelSave();
+          done.accept(new WorkspaceEditApplier.Refused("The editor was busy."));
+        });
+        fixture.move(reason -> {
+          refused.add(reason);
+          if (refused.size() == 1) fixture.move(refused::add);
+        });
+        fixture.print.complete(fixture.printReply());
+      });
+      // The second print reply is queued by the first refusal on the event thread.
+      SwingUtilities.invokeAndWait(() -> {});
+      SwingUtilities.invokeAndWait(() -> {
+        assertEquals(2, fixture.prints.size());
+        assertEquals(List.of("The editor was busy.", "The editor was busy."), refused);
+        assertEquals(List.of(), fixture.writtenElements);
       });
     } finally {
       fixture.close();
@@ -289,6 +484,7 @@ class InspectorFormOwnershipTest {
     final List<Map<String, Object>> prints = new ArrayList<>();
     final List<String> writtenElements = new ArrayList<>();
     final CompletableFuture<Object> print = new CompletableFuture<>();
+    Supplier<CompletableFuture<Object>> startPrint = () -> print;
     final ElementInspector inspector;
     List<Element> elements = List.of(element("deck", 0), element("ramp", 2));
     String snapshot = SNAPSHOT;
@@ -349,6 +545,24 @@ class InspectorFormOwnershipTest {
       assertEquals(text, field.getText());
     }
 
+    void move(Consumer<String> done) {
+      inspector.commit(
+          AREA,
+          new MemberValue.BoxValue(new Span(new Point(0, 0, 0), new Point(4, 4, 4))),
+          "Move",
+          () -> true,
+          done);
+    }
+
+    JButton retryButton() {
+      var button =
+          assertInstanceOf(
+              JButton.class,
+              ExtensionUiFixture.named(inspector.recoveryDetails(), "designMessageAction"));
+      assertEquals("inspector.retry-edit", button.getActionCommand());
+      return button;
+    }
+
     void finishWrite() {
       assertNotNull(write);
       var result = new WorkspaceEditApplier(site, file -> Optional.empty()).apply(edit);
@@ -365,7 +579,7 @@ class InspectorFormOwnershipTest {
         case "ae/workspace/members" -> readMembers(params);
         case "ae/workspace/print" -> {
           prints.add(params);
-          yield print;
+          yield startPrint.get();
         }
         default -> throw new AssertionError(method);
       };
