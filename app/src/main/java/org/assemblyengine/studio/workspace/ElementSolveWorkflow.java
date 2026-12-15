@@ -15,7 +15,7 @@ import org.assemblyengine.studio.lsp.SolveStanding;
 /// across checks. A pending request belongs to one selection and one check, until the extension
 /// action takes over. Leaving the selection or replacing the check retires that request.
 final class ElementSolveWorkflow implements AutoCloseable {
-  record Target(String name, Path file) {
+  record Target(String name, Path file, String component, String kind, long connection) {
     boolean matches(String selected, Path source) {
       return name.equals(selected) && file.equals(source);
     }
@@ -65,11 +65,14 @@ final class ElementSolveWorkflow implements AutoCloseable {
 
   SolveStatus refresh() {
     if (closed) return null;
+    long connection = language.connectionGeneration();
     standing = reportedStanding();
-    if (standing != null) {
-      var target = declaration(standing.element(), selection.file());
+    // A host fallback can explain why Solve is disabled without offering a command to recall.
+    if (action(standing) != null) {
+      var target = declaration(standing.element(), selection.file(), connection);
       if (target != null) remembered = target;
     }
+    if (connection != language.connectionGeneration()) standing = null;
     retireStaleRequest();
     var request = pending;
     if (request != null && queued != request && action(standing) != null && checked(request)) {
@@ -89,10 +92,15 @@ final class ElementSolveWorkflow implements AutoCloseable {
   }
 
   Target rememberedTarget() {
+    var state = language.state();
     if (selection.current() != null
         || remembered == null
-        || language.state() == LanguageServer.State.RELOADING) return null;
-    return declaration(remembered.name(), remembered.file());
+        || state != LanguageServer.State.READY && state != LanguageServer.State.PAUSED) return null;
+    // A slot can stay visible across reconnects. A recalled command needs the same declaration
+    // and an offer from the current connection.
+    return remembered.equals(currentTarget(remembered.name(), remembered.file()))
+        ? remembered
+        : null;
   }
 
   List<String> elementsBlockingPlan() {
@@ -108,7 +116,7 @@ final class ElementSolveWorkflow implements AutoCloseable {
     var needed = elementsBlockingPlan();
     for (var name : names) {
       if (!needed.contains(name)) continue;
-      var target = declaration(name, null);
+      var target = currentTarget(name, null);
       if (target != null) return target;
     }
     return null;
@@ -117,7 +125,9 @@ final class ElementSolveWorkflow implements AutoCloseable {
   void selectForSolve(Target target) {
     if (closed || agentWriting.getAsBoolean()) return;
     var check = Check.capture(language);
-    if (declaration(target.name(), target.file()) == null || !check.current(language)) return;
+    if (target.connection() != check.connection()
+        || !target.equals(declaration(target.name(), target.file(), check.connection()))
+        || !check.current(language)) return;
     pending = new Request(target, check);
     selection.select(target.name(), target.file());
   }
@@ -175,17 +185,23 @@ final class ElementSolveWorkflow implements AutoCloseable {
     var target = request.target();
     return language.designCurrent()
         && language.checkedWithChosenInputs()
-        && declaration(target.name(), target.file()) != null;
+        && target.equals(declaration(target.name(), target.file(), target.connection()));
   }
 
-  private Target declaration(String name, Path file) {
+  private Target currentTarget(String name, Path file) {
+    long connection = language.connectionGeneration();
+    var target = declaration(name, file, connection);
+    return connection == language.connectionGeneration() ? target : null;
+  }
+
+  private Target declaration(String name, Path file, long connection) {
     Target target = null;
     for (var element : language.elements()) {
       if (!name.equals(element.name())) continue;
       var source = Path.of(element.path());
       if (file != null && !file.equals(source)) continue;
       if (target != null) return null;
-      target = new Target(name, source);
+      target = new Target(name, source, element.component(), element.kind(), connection);
     }
     return target;
   }

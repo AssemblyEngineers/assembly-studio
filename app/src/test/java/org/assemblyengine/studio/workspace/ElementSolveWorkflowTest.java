@@ -28,7 +28,7 @@ class ElementSolveWorkflowTest {
   private static final Path DESIGN = Path.of("grade.ae");
   private static final Path OTHER = Path.of("other.ae");
   private static final ElementSolveWorkflow.Target TARGET =
-      new ElementSolveWorkflow.Target(ELEMENT, DESIGN);
+      new ElementSolveWorkflow.Target(ELEMENT, DESIGN, "example", "earthwork", 1);
 
   @Test
   void recallsTheSelectionAndWaitsForItsCheckAndSolver() throws Exception {
@@ -60,6 +60,19 @@ class ElementSolveWorkflowTest {
     assertEquals(List.of(TARGET), edt(site::invoked));
     SwingUtilities.invokeAndWait(site.solves::refresh);
     assertEquals(List.of(TARGET), edt(site::invoked));
+  }
+
+  @Test
+  void anUnavailableStandingDoesNotBecomeARecallTarget() throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.reportedAction = null;
+      site.selection.select(ELEMENT, DESIGN);
+      assertEquals(SolveStanding.UNAVAILABLE, site.solves.refresh().state());
+      site.selection.select(null);
+      site.solves.refresh();
+      assertNull(site.solves.rememberedTarget());
+    });
   }
 
   @Test
@@ -109,7 +122,34 @@ class ElementSolveWorkflowTest {
       site.selection.select(null);
       site.requestRemembered();
     });
-    assertEquals(List.of(TARGET), edt(site::invoked), "A new request uses the new check");
+    assertEquals(
+        List.of(edt(site::target)), edt(site::invoked), "A new request uses the new check");
+  }
+
+  private enum ChangedOwner {
+    CONNECTION,
+    COMPONENT,
+    KIND
+  }
+
+  @ParameterizedTest
+  @EnumSource(ChangedOwner.class)
+  void aRecalledSolveCannotAcquireAReplacementDeclaration(ChangedOwner change) throws Exception {
+    var site = new Site();
+    SwingUtilities.invokeAndWait(() -> {
+      site.rememberSelection();
+      var remembered = site.solves.rememberedTarget();
+      assertEquals(TARGET, remembered);
+      switch (change) {
+        case CONNECTION -> site.connection++;
+        case COMPONENT -> site.component = "other";
+        case KIND -> site.kind = "cells";
+      }
+      assertNull(site.solves.rememberedTarget());
+      site.solves.selectForSolve(remembered);
+      assertNull(site.selection.current());
+    });
+    assertEquals(List.of(), edt(site::invoked));
   }
 
   @Test
@@ -232,6 +272,8 @@ class ElementSolveWorkflowTest {
     private long revision = 1;
     private long publications;
     private long sourceRevision = 1;
+    private String component = "example";
+    private String kind = "earthwork";
     private boolean checking;
     private boolean available = true;
     private boolean offered = true;
@@ -253,12 +295,7 @@ class ElementSolveWorkflowTest {
     }
 
     private SiteAction solveAction(String id) {
-      return SiteAction.of(
-              id,
-              "Solve grade",
-              () ->
-                  invoked.add(
-                      new ElementSolveWorkflow.Target(selection.current(), selection.file())))
+      return SiteAction.of(id, "Solve grade", () -> invoked.add(target()))
           .availableWhen(() -> available ? null : "The solver is still loading.");
     }
 
@@ -276,13 +313,18 @@ class ElementSolveWorkflowTest {
       return List.copyOf(invoked);
     }
 
+    private ElementSolveWorkflow.Target target() {
+      return new ElementSolveWorkflow.Target(
+          selection.current(), selection.file(), component, kind, connection);
+    }
+
     private SolveStatus standing() {
       onReport.run();
       return offered && ELEMENT.equals(selection.current())
           ? new SolveStatus(
               ELEMENT,
-              SolveStanding.NEEDS_SOLVE,
-              Optional.of(reportedAction),
+              reportedAction == null ? SolveStanding.UNAVAILABLE : SolveStanding.NEEDS_SOLVE,
+              Optional.ofNullable(reportedAction),
               Optional.empty(),
               Optional.empty())
           : null;
@@ -314,9 +356,8 @@ class ElementSolveWorkflowTest {
                   });
     }
 
-    private static LanguageServer.Element element(Path file) {
-      return new LanguageServer.Element(
-          ELEMENT, "earthwork", "example", file.toString(), 0, 4, null);
+    private LanguageServer.Element element(Path file) {
+      return new LanguageServer.Element(ELEMENT, kind, component, file.toString(), 0, 4, null);
     }
   }
 }

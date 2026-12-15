@@ -1,0 +1,94 @@
+package org.assemblyengine.studio.workspace;
+
+import java.util.List;
+import java.util.concurrent.CompletionException;
+import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.diagnostics.StudioDiagnostics;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.JobClient;
+import org.assemblyengine.studio.serve.JobClient.Solver;
+import org.assemblyengine.studio.serve.ServeChannel;
+import org.assemblyengine.studio.serve.ServeError;
+
+/// Owns the job catalog for one workspace. A result can establish ownership only on the connection
+/// that supplied it. The previous result can still reserve toolbar space.
+final class WorkspaceSolverCatalog implements AutoCloseable {
+  private record Request(long connection, long revision) {}
+
+  private record Catalog(long connection, List<Solver> options) {}
+
+  private final LanguageServer language;
+  private final JobClient jobs;
+  private final Runnable changed;
+  private Request request;
+  private Catalog catalog;
+  private boolean failed;
+  private boolean closed;
+
+  WorkspaceSolverCatalog(LanguageServer language, Runnable changed) {
+    this.language = language;
+    jobs = new JobClient(ServeChannel.over(language));
+    this.changed = changed;
+  }
+
+  void refresh() {
+    if (closed || !ready() || current() != null) return;
+    // The transport is ready before a catalog request can use the design binding.
+    if (language.checkingDesign() || language.elementsSnapshot().isEmpty()) return;
+    var next = new Request(language.connectionGeneration(), language.elementsRevision());
+    if (next.equals(request)) return;
+    request = next;
+    failed = false;
+    jobs.onConnection(next.connection())
+        .list()
+        .whenComplete(
+            (result, failure) -> SwingUtilities.invokeLater(() -> finish(next, result, failure)));
+  }
+
+  private void finish(Request completed, List<Solver> result, Throwable failure) {
+    if (closed
+        || !completed.equals(request)
+        || completed.connection() != language.connectionGeneration()) return;
+    if (failure == null) {
+      catalog = new Catalog(completed.connection(), result);
+    } else {
+      var cause =
+          failure instanceof CompletionException wrapped && wrapped.getCause() != null
+              ? wrapped.getCause()
+              : failure;
+      // A new check can start between the binding read and the request. Its next revision may
+      // retry.
+      failed = !(cause instanceof ServeError.ContentModified);
+      if (failed) StudioDiagnostics.record("Solve options could not load: " + cause);
+    }
+    changed.run();
+  }
+
+  /// An empty list is a complete result. Null means there is no usable catalog for this connection.
+  List<Solver> current() {
+    return !closed
+            && catalog != null
+            && ready()
+            && catalog.connection() == language.connectionGeneration()
+        ? catalog.options()
+        : null;
+  }
+
+  List<Solver> lastKnown() {
+    return catalog == null ? null : catalog.options();
+  }
+
+  boolean failed() {
+    return failed && request.connection() == language.connectionGeneration();
+  }
+
+  private boolean ready() {
+    var state = language.state();
+    return state == LanguageServer.State.READY || state == LanguageServer.State.PAUSED;
+  }
+
+  @Override
+  public void close() {
+    closed = true;
+  }
+}
