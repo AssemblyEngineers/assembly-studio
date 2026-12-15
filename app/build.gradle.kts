@@ -5,6 +5,7 @@ import java.io.ByteArrayOutputStream
 import java.net.URI
 import java.nio.channels.FileChannel
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
@@ -165,18 +166,21 @@ val displayTests = listOf(
 
 // The real terrain fixture is kept outside the checkout. `-PrealTerrainCache=<folder>` or
 // AE_REAL_TERRAIN_CACHE puts it elsewhere, and the tests are told where it is.
-val realTerrainCache = file(
-    providers.gradleProperty("realTerrainCache").orNull
+val realTerrainCache by lazy {
+    file(providers.gradleProperty("realTerrainCache").orNull
         ?: System.getenv("AE_REAL_TERRAIN_CACHE")
         ?: "${System.getProperty("user.home")}/Library/Caches/AssemblyStudio/real-terrain-v1")
+}
 // The tests that draw the real terrain fail when a capture of it is not on the machine. A machine
 // that cannot have the captures says so with `-PrealTerrain=absent` or AE_REAL_TERRAIN=absent, and
 // those tests are then skipped and listed at the end of the run.
-val realTerrainSetting = providers.gradleProperty("realTerrain").orNull ?: System.getenv("AE_REAL_TERRAIN")
-check(realTerrainSetting.isNullOrBlank() || realTerrainSetting == "absent") {
-    "realTerrain is \"absent\" or not set, and it is \"$realTerrainSetting\""
+val realTerrainAbsent by lazy {
+    val setting = providers.gradleProperty("realTerrain").orNull ?: System.getenv("AE_REAL_TERRAIN")
+    check(setting.isNullOrBlank() || setting == "absent") {
+        "realTerrain is \"absent\" or not set, and it is \"$setting\""
+    }
+    setting == "absent"
 }
-val realTerrainAbsent = realTerrainSetting == "absent"
 val realTerrainArchiveHash = "59adbe4e79d9e6c6a200185339dafdb071fd78bd47f11da82252dd1af07093e1"
 
 fun pinnedEngine(): File {
@@ -520,11 +524,10 @@ fun sha256(file: File) = digest(file, "SHA-256")
 
 
 tasks.test {
+    // The tests resolve installed runtimes, fixture locks and component overrides when they run.
+    doNotTrackState("Integration tests read mutable Engine runtimes, extension components and terrain fixtures.")
     dependsOn(":studio-api:jar")
     dependsOn(prepareRealTerrainTiles)
-    inputs.file(rootProject.file("contracts/annotations.schema.json")).withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.dir(rootProject.file("src/main/java")).withPathSensitivity(PathSensitivity.RELATIVE)
-    inputs.dir("src/main/java").withPathSensitivity(PathSensitivity.RELATIVE)
     exposeDesktopClasses()
     exposeRuntimeClasspath()
     // The tile budget's measurements take minutes; `tileBudget` runs them.
@@ -545,7 +548,33 @@ tasks.test {
     // cut a full run from 43 to 15 minutes with no change to any class's own time. -PtestForks=1
     // runs it in one JVM again.
     maxParallelForks = (findProperty("testForks") as String?)?.toInt() ?: 4
-    inputs.dir(rootProject.file("fixtures/test-extension"))
+}
+
+fun offlineTestEnvironment(home: File, os: String): Map<String, String> {
+    val environment = mutableMapOf(
+        "HOME" to home.absolutePath,
+        "LANG" to "C",
+        "LC_ALL" to "C",
+        "TZ" to "UTC",
+    )
+    if (os.startsWith("Windows")) {
+        // Windows needs its system directory to start native child processes.
+        val root = providers.environmentVariable("SystemRoot")
+            .orElse(providers.environmentVariable("WINDIR")).get()
+        val system = File(root, "System32")
+        environment.putAll(mapOf(
+            "SystemRoot" to root,
+            "WINDIR" to root,
+            "PATH" to listOf(system.path, root).joinToString(File.pathSeparator),
+            "ComSpec" to system.resolve("cmd.exe").path,
+            "USERPROFILE" to home.absolutePath,
+            "TEMP" to home.absolutePath,
+            "TMP" to home.absolutePath,
+        ))
+    } else {
+        environment["PATH"] = "/usr/bin:/bin"
+    }
+    return environment
 }
 
 // This subset runs from a source checkout without installing Engine, fetching the game
@@ -561,9 +590,36 @@ tasks.register<Test>("offlineTest") {
     displayTests.forEach { filter.excludeTestsMatching(it) }
     systemProperty("java.awt.headless", "true")
     systemProperty("studio.root", rootProject.projectDir.absolutePath)
-    systemProperty("studio.screenshots", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
-    inputs.dir(rootProject.file("fixtures/test-extension"))
-    inputs.dir(rootProject.file("demo"))
+    // Local workspaces discover Engine and server settings even in headless mode.
+    val home = temporaryDir.resolve("home")
+    localState.register(home)
+    val os = providers.systemProperty("os.name").get()
+    environment = offlineTestEnvironment(home, os)
+    inputs.property("offlineOs", os)
+    inputs.property("offlineArch", providers.systemProperty("os.arch"))
+    if (os.startsWith("Mac")) {
+        // Offscreen workspaces still bind the same trackpad listeners as the desktop app.
+        jvmArgs("--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED")
+    }
+    systemProperty("user.home", home.absolutePath)
+    systemProperty("user.language", "en")
+    systemProperty("user.country", "US")
+    systemProperty("user.timezone", "UTC")
+    // The worker can populate its home with caches, even when the tests use only bundled data.
+    doFirst {
+        val directory = home.toPath()
+        if (Files.exists(directory, LinkOption.NOFOLLOW_LINKS)) {
+            Files.walk(directory).use { entries ->
+                entries.sorted(Comparator.reverseOrder()).forEach { Files.delete(it) }
+            }
+        }
+        Files.createDirectories(directory)
+    }
+    val screenshots = layout.buildDirectory.dir("screenshots/offline")
+    systemProperty("studio.screenshots", screenshots.get().asFile.absolutePath)
+    outputs.dir(screenshots)
+    inputs.dir(rootProject.file("fixtures/test-extension")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.dir(rootProject.file("demo")).withPathSensitivity(PathSensitivity.RELATIVE)
     filter {
         includeTestsMatching("*ArchitectureTest")
         includeTestsMatching("*PendingOperationStoreTest")
@@ -634,8 +690,7 @@ val shellScreenshots = tasks.register<Test>("shellScreenshots") {
     )
     systemProperty("studio.root", rootProject.projectDir.absolutePath)
     systemProperty("studio.screenshots", layout.buildDirectory.dir("screenshots").get().asFile.absolutePath)
-    // Never up to date: the picture depends on the desktop session, not only on the inputs.
-    outputs.upToDateWhen { false }
+    doNotTrackState("Display tests require the current desktop session and keyboard focus.")
     testLogging { showStandardStreams = true }
 }
 
@@ -658,8 +713,7 @@ tasks.register<Test>("tileBudget") {
     systemProperty("studio.root", rootProject.projectDir.absolutePath)
     systemProperty("studio.bench.direct", "1g")
     systemProperty("studio.bench.label", providers.gradleProperty("benchLabel").orElse("").get())
-    // Never up to date: the numbers belong to the machine and the moment.
-    outputs.upToDateWhen { false }
+    doNotTrackState("Tile timings depend on the current machine and GPU load.")
     testLogging { showStandardStreams = true }
 }
 
@@ -680,7 +734,7 @@ tasks.register<Test>("regionFrameBudget") {
     jvmArgs("--enable-native-access=ALL-UNNAMED", "-XX:MaxDirectMemorySize=1g")
     maxHeapSize = "1536m"
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
-    outputs.upToDateWhen { false }
+    doNotTrackState("Frame timings depend on the saved terrain and current machine and GPU load.")
     testLogging { showStandardStreams = true }
 }
 
@@ -701,7 +755,7 @@ tasks.register<Test>("workspaceResponsiveness") {
     systemProperty("studio.root", rootProject.projectDir.absolutePath)
     maxHeapSize = "1536m"
     extensions.configure<JacocoTaskExtension> { isEnabled = false }
-    outputs.upToDateWhen { false }
+    doNotTrackState("Workspace timings depend on the current machine and Earthworks installation.")
     testLogging { showStandardStreams = true }
 }
 
@@ -780,8 +834,9 @@ tasks.register<Exec>("testExtensionFixture") {
     }
 }
 
-// Every test task is told where the real terrain fixture is, since the folder can be moved.
+// The live suites are told where the real terrain fixture is, since the folder can be moved.
 tasks.withType<Test>().configureEach {
+    if (name == "offlineTest") return@configureEach
     systemProperty("studio.realTerrainCache", realTerrainCache.absolutePath)
     // The tests write why they were skipped here, and the run lists them when it ends.
     val skips = layout.buildDirectory.file("real-terrain/skipped-$name.txt").get().asFile

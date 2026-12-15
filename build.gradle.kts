@@ -47,19 +47,13 @@ tasks.withType<JavaCompile>().configureEach {
 }
 
 tasks.test {
+    doNotTrackState("Desktop tests use the current desktop session and mutable Engine fixtures and runtimes.")
     useJUnitPlatform()
     jvmArgs(
         "--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED",
         "--add-exports=java.desktop/com.apple.eawt=ALL-UNNAMED",
         "--enable-native-access=ALL-UNNAMED",
     )
-    inputs.property("snowfield", providers.environmentVariable("STUDIO_NEXT_SNOWFIELD").orElse(""))
-    inputs.property("engineFixture", providers.environmentVariable("STUDIO_NEXT_FIXTURE").orElse(""))
-    inputs.property("testRuntime", providers.environmentVariable("AE_TEST_RUNTIME").orElse(""))
-    inputs.property("textures", providers.environmentVariable("STUDIO_NEXT_TEXTURES").orElse(""))
-    inputs.property("earthworks", providers.environmentVariable("STUDIO_NEXT_EARTHWORKS").orElse(""))
-    inputs.dir("demo/sites/neotrains-east")
-    inputs.dir("fixtures/test-extension")
     outputs.dir("app/build/screenshots/workspace")
     systemProperty("java.awt.headless", !providers.gradleProperty("studioDisplay").isPresent)
 }
