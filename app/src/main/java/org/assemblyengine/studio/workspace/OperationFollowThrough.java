@@ -323,12 +323,12 @@ final class OperationFollowThrough {
 
   private void targetUnavailable(State refreshing) {
     var operation = refreshing.operation();
-    String reason = "Studio couldn’t access the reviewed engine, site folder or servers file.";
-    if (!refreshing.waitingForRegistry()) {
-      retireRead(operation, reason);
-      return;
-    }
-    // Failed access leaves the saved snapshot bound to the same review. Resume checks it again.
+    // Failed access leaves the review unverified. Keep the original target and any saved snapshot
+    // so the next confirmation can retry the remaining reads against that same target.
+    String retry =
+        refreshing.waitingForRegistry()
+            ? " The snapshot is saved. Restore access and retry the block list read."
+            : " Restore access, then use Check completed operation to review the reads again.";
     set(
         operation,
         Phase.READ_FAILED,
@@ -336,9 +336,8 @@ final class OperationFollowThrough {
         refreshing.unchecked(),
         refreshing.differences(),
         OperationStatusText.finished(operation)
-            + " "
-            + reason
-            + " The snapshot is saved. Restore access and retry the block list read.");
+            + " Studio couldn’t access the reviewed engine, site folder or servers file."
+            + retry);
   }
 
   private void retireRead(Operation operation, String reason) {

@@ -94,6 +94,7 @@ final class StagedOperationFixture {
         import json, pathlib, sys
         root = pathlib.Path(sys.argv[1])
         stream = sys.stdin.buffer
+        context = dict(generation=0, snapshot=None, registry=None)
         while line := stream.readline():
             length = int(line.split(b':', 1)[1])
             while stream.readline().strip():
@@ -109,6 +110,11 @@ final class StagedOperationFixture {
                 response['result'] = {'capabilities': {'positionEncoding': 'utf-16'}}
             elif method == 'ae/elements':
                 response['result'] = dict(elements=[], versions={}, stale=True, snapshot=None)
+            elif method == 'ae/setContext':
+                for key, value in request['params'].items():
+                    context[key] = dict(selector=value, origin='stored') if value else None
+                context['generation'] += 1
+                response['result'] = context
             elif method == 'ae/receipts/compareRollback':
                 params = request['params']
                 with (root / 'comparisons').open('a') as log:
