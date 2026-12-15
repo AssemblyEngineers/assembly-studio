@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 import java.awt.Component;
 import java.awt.Container;
@@ -15,6 +17,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import javax.swing.JButton;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
@@ -139,6 +142,109 @@ final class MemberInputLifecycleTest {
   }
 
   private record ViewportPick(Consumer<String> picked, Runnable cancelled, AtomicInteger closes) {}
+
+  @Test
+  void openingAddSettingRetiresTheViewportPickBeforeHidingItsRow() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var picks = new ArrayList<ViewportPick>();
+      var edits = new ArrayList<MemberValue>();
+      var actions = new ArrayList<String>();
+      var faces =
+          written("faces", MemberType.ELEMENTS, new MemberValue.ElementsValue(List.of("edge")));
+      var extra =
+          new Member("material", MemberType.SLOT, false, List.of(), List.of(), Optional.empty());
+      var form =
+          new MemberForm(
+              List.of(faces, extra),
+              List.of("edge", "wall"),
+              null,
+              (name, value, current, done) -> {
+                edits.add(value.orElseThrow());
+                done.accept(MemberForm.Submission.APPLIED);
+              },
+              actions::add);
+      try {
+        form.onPickReference((picked, cancelled) -> {
+          var addSetting = named(form, "addSetting", JButton.class);
+          var request = new ViewportPick(picked, cancelled, new AtomicInteger());
+          picks.add(request);
+          return () -> {
+            request.closes().incrementAndGet();
+            picked.accept("wall");
+            cancelled.run();
+            if (request == picks.getFirst()) addSetting.doClick(0);
+          };
+        });
+        var original = named(form, "field-faces", ReferenceList.class);
+        original.runAction("inspector.pickReference");
+        var first = picks.getFirst();
+        form.runAction("inspector.addSetting");
+
+        assertNull(find(form, "field-faces", ReferenceList.class));
+        first.picked().accept("wall");
+        first.cancelled().run();
+        assertTrue(edits.isEmpty(), "The hidden reference row submitted an edit");
+        assertEquals(1, first.closes().get());
+        assertTrue(actions.isEmpty(), "Closing the pick dispatched a hidden row action");
+
+        named(form, "closeSettingPicker", JButton.class).doClick(0);
+        var replacement = named(form, "field-faces", ReferenceList.class);
+        assertNotSame(original, replacement);
+        replacement.runAction("inspector.pickReference");
+        assertEquals(2, picks.size());
+        first.picked().accept("wall");
+        first.cancelled().run();
+        assertTrue(edits.isEmpty());
+        assertTrue(replacement.pickBanner().isVisible());
+
+        var fresh = picks.getLast();
+        fresh.picked().accept("wall");
+        assertEquals(List.of(new MemberValue.ElementsValue(List.of("edge", "wall"))), edits);
+        assertEquals(1, fresh.closes().get());
+        assertEquals(1, first.closes().get());
+      } finally {
+        form.dispose();
+      }
+    });
+  }
+
+  @Test
+  void retargetingCannotArmARowHiddenByRegistrationClose() throws Exception {
+    SwingUtilities.invokeAndWait(() -> {
+      StudioTheme.install(Theme.LIGHT);
+      var registrations = new AtomicInteger();
+      var value = new MemberValue.TextValue("edge");
+      var face = written("face", MemberType.ELEMENT, value);
+      var boundary = written("boundary", MemberType.ELEMENT, value);
+      var extra =
+          new Member("material", MemberType.SLOT, false, List.of(), List.of(), Optional.empty());
+      var form =
+          new MemberForm(
+              List.of(face, boundary, extra),
+              List.of("edge", "wall"),
+              null,
+              (name, next, current, done) -> fail("The viewport did not deliver a selection"),
+              id -> {});
+      try {
+        form.onPickReference((picked, cancelled) -> {
+          registrations.incrementAndGet();
+          return () -> {
+            cancelled.run();
+            form.runAction("inspector.addSetting");
+          };
+        });
+        named(form, "field-face", ReferenceList.class).runAction("inspector.pickReference");
+        named(form, "field-boundary", ReferenceList.class).runAction("inspector.pickReference");
+
+        assertNull(find(form, "field-boundary", ReferenceList.class));
+        named(form, "closeSettingPicker", JButton.class);
+        assertEquals(1, registrations.get(), "The hidden row registered a pick");
+      } finally {
+        form.dispose();
+      }
+    });
+  }
 
   @Test
   void onlyTheCurrentReferenceListReceivesViewportPicksAcrossRebuildAndDisposal() throws Exception {

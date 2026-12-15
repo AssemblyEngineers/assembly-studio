@@ -600,9 +600,8 @@ public final class MemberForm extends StudioPanel {
     // A message can refer to an unset optional setting without writing it.
     if (target == null && member == inlineAdoption) target = addSetting;
     if (target == null && canAddSetting(member) && addSetting != null) {
-      showPicker();
-      picker.search.setText(p(member).label());
-      return true;
+      showPicker(p(member).label());
+      return picker != null;
     }
     if (target == null) return false;
     selectAddress(id);
@@ -892,10 +891,11 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void resetRenderedForm() {
+    rendering = true;
     if (inheritedRequest != null) inheritedRequest.removing(body);
     releaseInheritedField();
+    // A row can receive viewport or focus callbacks while its controls are being removed.
     if (inputs != null) inputs.close();
-    rendering = true;
     inputs = newInputs();
     focusedShape = null;
     body.removeAll();
@@ -1505,7 +1505,7 @@ public final class MemberForm extends StudioPanel {
                 ? org.assemblyengine.studio.ui.kit.ValueSource.Source.SITE
                 : org.assemblyengine.studio.ui.kit.ValueSource.Source.HERE,
             () -> {
-              if (!currentRowControls(lifetime)) return;
+              if (!lifetime.isOpen()) return;
               if (value == null && field instanceof NumberField number) number.restore();
               else runAddressAction(address, "inspector.resetToSite");
             });
@@ -1618,7 +1618,7 @@ public final class MemberForm extends StudioPanel {
     reset.setName("remove-" + suffix(address));
     var lifetime = inputs;
     reset.addActionListener(e -> {
-      if (currentRowControls(lifetime)) runAddressAction(address, "inspector.removeField");
+      if (lifetime.isOpen()) runAddressAction(address, "inspector.removeField");
     });
     bind(reset, "DELETE", "inspector.removeField", () -> reset.doClick(0));
     return reset;
@@ -1981,7 +1981,7 @@ public final class MemberForm extends StudioPanel {
     }
     var lifetime = inputs;
     button.addActionListener(e -> {
-      if (currentRowControls(lifetime)) runAddressAction(pointAddress, action);
+      if (lifetime.isOpen()) runAddressAction(pointAddress, action);
     });
     button.setFocusable(true);
     button.putClientProperty("address", pointAddress);
@@ -2168,7 +2168,7 @@ public final class MemberForm extends StudioPanel {
   }
 
   private void dispatchFormAction(MemberInputs lifetime, String action) {
-    if (!currentRowControls(lifetime)) return;
+    if (!lifetime.isOpen()) return;
     touch();
     actions.accept(action);
   }
@@ -2180,14 +2180,8 @@ public final class MemberForm extends StudioPanel {
   private void onRowAction(JButton button, ShapeId address, ShapeId previewAddress, String action) {
     var lifetime = inputs;
     button.addActionListener(e -> {
-      if (currentRowControls(lifetime) && selectAddress(address, previewAddress))
-        actions.accept(action);
+      if (lifetime.isOpen() && selectAddress(address, previewAddress)) actions.accept(action);
     });
-  }
-
-  private boolean currentRowControls(MemberInputs lifetime) {
-    // Opening the picker detaches the rows before the next render retires their inputs.
-    return lifetime.isOpen() && picker == null;
   }
 
   private ShapeId componentAddress(Component component, Member member, int row, ShapeId shape) {
@@ -2751,16 +2745,13 @@ public final class MemberForm extends StudioPanel {
     return c == addSetting && c.getParent() != null || SwingUtilities.isDescendingFrom(c, this);
   }
 
-  private void showPicker() {
+  private void showPicker(String query) {
     if (inlineAdoption != null) {
       choose(inlineAdoption);
       return;
     }
-    body.removeAll();
-    mountPicker(members.stream().filter(this::canAddSetting).toList(), null);
-    revalidate();
-    repaint();
-    focus(picker.search);
+    render(new SettingPicker.State(query, null), captureInheritedInput());
+    if (picker != null) focus(picker.search);
   }
 
   private void mountPicker(List<Member> unset, SettingPicker.State disclosure) {
@@ -2889,7 +2880,7 @@ public final class MemberForm extends StudioPanel {
       return FormAction.ready(() -> recovery.doClick(0));
     if (id.equals(addSettingAction())) {
       var name = inlineAdoption == null ? null : "Adopt matching blocks";
-      return FormAction.ready(name, needsSetup() ? this::startSetup : this::showPicker)
+      return FormAction.ready(name, needsSetup() ? this::startSetup : () -> showPicker(""))
           .when(() -> addSetting != null);
     }
     return switch (id) {

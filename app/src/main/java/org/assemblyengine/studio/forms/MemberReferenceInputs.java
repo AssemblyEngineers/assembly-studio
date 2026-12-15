@@ -128,7 +128,8 @@ final class MemberReferenceInputs {
     if (options.picker() == null) return;
     if (pick != null && pick.target == target) return;
     if (pick != null) pick.target.setPicking(false);
-    startPick(target);
+    // Closing the previous registration can retire these rows before the next pick starts.
+    if (open) startPick(target);
   }
 
   private void startPick(ReferenceList target) {
