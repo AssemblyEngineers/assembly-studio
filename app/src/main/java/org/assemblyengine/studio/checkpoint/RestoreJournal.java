@@ -5,6 +5,8 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Replay;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.json.Json;
@@ -18,6 +20,8 @@ record RestoreJournal(
     long backup,
     Restoration plan,
     Map<String, String> approved,
+    Map<String, String> confirmed,
+    boolean applying,
     HeldReview held,
     RestoreConflict conflict) {
   /// The exact subset of an acceptance kept available in Review after Undo.
@@ -50,7 +54,7 @@ record RestoreJournal(
       long backup,
       Restoration plan,
       Map<String, String> approved) {
-    this(checkpoint, fromSaved, previousAfter, backup, plan, approved, null, null);
+    this(checkpoint, fromSaved, previousAfter, backup, plan, approved, Map.of(), false, null, null);
   }
 
   RestoreJournal {
@@ -61,6 +65,11 @@ record RestoreJournal(
     if (held != null && (!Long.valueOf(0).equals(previousAfter) || held.accepted() <= checkpoint))
       throw new IllegalArgumentException("A held review requires an Undo restore record.");
     if (approved != null) approved = Map.copyOf(approved);
+    if (confirmed != null) {
+      confirmed = Map.copyOf(confirmed);
+      if (!confirmed.isEmpty() && !Set.copyOf(plan.filePaths()).containsAll(confirmed.keySet()))
+        throw new IllegalArgumentException("Confirmed files must belong to the restore.");
+    }
   }
 
   RestoreJournal holding(Replay acceptance) {
@@ -71,20 +80,69 @@ record RestoreJournal(
         backup,
         plan,
         approved,
+        confirmed,
+        applying,
         HeldReview.from(acceptance),
         null);
+  }
+
+  /// A restored digest or [CheckpointStore#MISSING_FILE] for each confirmed mutation. Legacy
+  /// records have no confirmation evidence.
+  Map<String, String> confirmedFiles() {
+    return confirmed == null ? Map.of() : confirmed;
+  }
+
+  RestoreJournal beginning() {
+    return withProgress(confirmedFiles(), true, null);
+  }
+
+  RestoreJournal confirming(Checkpoint source, Restoration completed) {
+    var versions = new LinkedHashMap<>(confirmedFiles());
+    for (var path : completed.written()) versions.putIfAbsent(path, source.digests().get(path));
+    for (var path : completed.deleted()) versions.putIfAbsent(path, CheckpointStore.MISSING_FILE);
+    return withProgress(versions, false, null);
+  }
+
+  private RestoreJournal withProgress(
+      Map<String, String> versions, boolean inFlight, RestoreConflict failure) {
+    return new RestoreJournal(
+        checkpoint,
+        fromSaved,
+        previousAfter,
+        backup,
+        plan,
+        approved,
+        versions,
+        inFlight,
+        held,
+        failure);
   }
 
   boolean publishes(Checkpoint target, long previous, Replay review) {
     return target != null
         && target.id() == checkpoint
         && Long.valueOf(previous).equals(previousAfter)
-        && java.util.Objects.equals(held, HeldReview.from(review));
+        && Objects.equals(held, HeldReview.from(review));
+  }
+
+  /// A replaced approval can be stopped only while the rest of the published attempt matches.
+  boolean matchesExceptApproval(RestoreJournal other) {
+    return new RestoreJournal(
+            checkpoint,
+            fromSaved,
+            previousAfter,
+            backup,
+            plan,
+            other.approved,
+            confirmed,
+            applying,
+            held,
+            conflict)
+        .equals(other);
   }
 
   RestoreJournal stoppedAt(RestoreConflict failure) {
-    return new RestoreJournal(
-        checkpoint, fromSaved, previousAfter, backup, plan, approved, held, failure);
+    return withProgress(confirmedFiles(), false, failure);
   }
 
   boolean retains(long id) {
@@ -104,7 +162,9 @@ record RestoreJournal(
           (Long) json.get("previous_after"),
           backup,
           readPlan(json),
-          readApproval(json.get("was")),
+          readVersions(json.get("was")),
+          readVersions(json.get("confirmed")),
+          (Boolean) json.getOrDefault("applying", false),
           HeldReview.read(json.get("held_review")),
           readConflict(json.get("conflict"), backup));
     } catch (RuntimeException unreadable) {
@@ -124,15 +184,15 @@ record RestoreJournal(
     return Json.array(value).stream().map(String.class::cast).toList();
   }
 
-  private static Map<String, String> readApproval(Object value) {
+  private static Map<String, String> readVersions(Object value) {
     if (value == null) return null;
-    var approved = new LinkedHashMap<String, String>();
+    var versions = new LinkedHashMap<String, String>();
     Json.object(value)
         .forEach((path, digest) -> {
           String text = (String) digest;
-          approved.put(path, text.isEmpty() ? CheckpointStore.MISSING_FILE : text);
+          versions.put(path, text.isEmpty() ? CheckpointStore.MISSING_FILE : text);
         });
-    return approved;
+    return versions;
   }
 
   private static RestoreConflict readConflict(Object value, long backup) {
@@ -153,16 +213,23 @@ record RestoreJournal(
     if (fromSaved) json.put("saved_source", true);
     if (held != null) json.put("held_review", held.describe());
     if (backup != 0) json.put("backup", backup);
-    var was = new LinkedHashMap<String, String>();
-    for (var path : plan.filePaths()) {
-      String digest = approved.get(path);
-      was.put(path, CheckpointStore.MISSING_FILE.equals(digest) ? "" : digest);
-    }
-    json.put("was", was);
+    if (approved != null) json.put("was", describeVersions(approved));
+    if (confirmed != null) json.put("confirmed", describeVersions(confirmed));
+    if (applying) json.put("applying", true);
     if (conflict != null)
       json.put(
           "conflict", Map.of("path", conflict.path(), "completed", describe(conflict.completed())));
     return Json.encode(json) + "\n";
+  }
+
+  private Map<String, String> describeVersions(Map<String, String> versions) {
+    var described = new LinkedHashMap<String, String>();
+    for (var path : plan.filePaths()) {
+      String digest = versions.get(path);
+      if (digest != null)
+        described.put(path, CheckpointStore.MISSING_FILE.equals(digest) ? "" : digest);
+    }
+    return described;
   }
 
   private static Map<String, Object> describe(Restoration plan) {

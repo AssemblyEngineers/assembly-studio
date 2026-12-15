@@ -331,13 +331,48 @@ class CheckpointReplayIoTest {
 
     var problem = onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS).orElseThrow();
 
-    assertEquals("The pending restore changed. Review the saved files.", problem);
+    assertEquals(
+        "Restore stopped at shed.ae. Studio couldn’t confirm that the file still matched your review. "
+            + (partial ? "Studio changed 1 file before stopping." : "No files changed."),
+        problem);
     assertEquals(problem, onEdt(() -> view.unavailableReason("edit.redo-workspace-edit")));
-    assertEquals(changedRecord, Files.readString(journal()));
     var firstSaved = partial ? FIRST_KEPT : FIRST_BEFORE;
     assertEquals(firstSaved, Files.readString(site.resolve(FIRST)));
     assertEquals(later, Files.readString(site.resolve(SECOND)));
     assertTab(FIRST, firstSaved, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_BEFORE, SECOND_DRAFT);
+    assertEquals(before, store.current().orElseThrow().id());
+
+    var reopened = CheckpointStore.open(preferences.checkpointsDirectory(), site);
+    assertEquals(later, Files.readString(site.resolve(SECOND)));
+    assertEquals(firstSaved, Files.readString(site.resolve(FIRST)));
+    assertTrue(reopened.recovered().isEmpty());
+    assertEquals(before, reopened.current().orElseThrow().id());
+    var confirmed = reopened.interruptedRestore().orElseThrow().completed().written();
+    assertEquals(partial ? 1 : 0, confirmed.size());
+    if (partial) assertEquals(FIRST.toString(), confirmed.getFirst());
+
+    awaitState(() -> view.unavailableReason("proposal.reject") == null, "close the held Review");
+    SwingUtilities.invokeAndWait(() -> view.run("proposal.reject"));
+    awaitState(() -> !view.proposals().isOpen() && !view.proposals().busy(), "the closed Review");
+    assertFalse(Files.exists(journal()));
+    assertEquals(later, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, firstSaved, FIRST_DRAFT);
+    assertTab(SECOND, SECOND_BEFORE, SECOND_DRAFT);
+  }
+
+  @Test
+  void redoStopsWhenACompletedWriteIsSavedBackToTheApprovedVersion() throws Exception {
+    interruptRedoAfterFirstWrite();
+    Files.writeString(site.resolve(FIRST), FIRST_BEFORE);
+
+    var problem = onEdt(view::redoDesignEdit).get(5, TimeUnit.SECONDS).orElseThrow();
+
+    assertEquals(FIRST.toString(), store.interruptedRestore().orElseThrow().path());
+    assertEquals(problem, onEdt(() -> view.unavailableReason("edit.redo-workspace-edit")));
+    assertEquals(FIRST_BEFORE, Files.readString(site.resolve(FIRST)));
+    assertEquals(SECOND_BEFORE, Files.readString(site.resolve(SECOND)));
+    assertTab(FIRST, FIRST_KEPT, FIRST_DRAFT);
     assertTab(SECOND, SECOND_BEFORE, SECOND_DRAFT);
     assertEquals(before, store.current().orElseThrow().id());
   }
