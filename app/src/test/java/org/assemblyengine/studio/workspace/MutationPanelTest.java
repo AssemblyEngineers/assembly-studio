@@ -18,9 +18,12 @@ import java.awt.event.FocusEvent;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -31,9 +34,11 @@ import javax.swing.JComponent;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
+import javax.swing.plaf.basic.ComboPopup;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.cli.Engine;
+import org.assemblyengine.studio.cli.MutationEvidence;
 import org.assemblyengine.studio.cli.MutationReview;
 import org.assemblyengine.studio.cli.MutationRuns;
 import org.assemblyengine.studio.cli.MutationTestRuns;
@@ -42,11 +47,14 @@ import org.assemblyengine.studio.cli.ProcessRunner;
 import org.assemblyengine.studio.cli.RecoveryInspection;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.CommandBlock;
+import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class MutationPanelTest {
+  private static final Instant HISTORY_SEEN = Instant.parse("2026-07-03T18:10:00Z");
+
   @org.junit.jupiter.api.BeforeEach
   void installTheme() throws Exception {
     SwingUtilities.invokeAndWait(
@@ -86,8 +94,8 @@ class MutationPanelTest {
               WorkspaceEngine.none(),
               MutationReview::capture);
       try {
-        panel.attachActions(actions, run -> false);
-        panel.attachActions(actions, run -> false);
+        panel.attachActions(actions);
+        panel.attachActions(actions);
         assertEquals(1, listeners.size());
       } finally {
         panel.close();
@@ -1199,7 +1207,7 @@ class MutationPanelTest {
       assertTrue(details.contains("(3, -1, 1), (3, 1, 1)"));
       assertTrue(summary.getText().contains("Inspect the saved command results"));
       assertTrue(showsText(p, "The engine reported completion"));
-      assertEquals("Review the saved command results.", p.headingText());
+      assertEquals("Run 1 · Roll back receipt · r-1", p.headingText());
       assertEquals("Close", p.closeButton().getText());
       assertFalse(named(p, "mutationReview").isVisible());
     });
@@ -1518,7 +1526,17 @@ class MutationPanelTest {
                 }
               };
             },
-            Duration.ofMinutes(1));
+            Duration.ofMinutes(1),
+            (review, result) ->
+                new MutationEvidence.Result(
+                    HISTORY_SEEN,
+                    MutationEvidence.Status.UNKNOWN,
+                    "No saved receipt",
+                    null,
+                    null,
+                    List.of(),
+                    List.of(),
+                    List.of()));
     return new PausedApply(runs, entered, release, cancellation, index);
   }
 
@@ -1544,6 +1562,7 @@ class MutationPanelTest {
     SwingUtilities.invokeAndWait(() -> {
       var history = (javax.swing.JComboBox<?>) named(panel, "mutationHistory");
       history.setSelectedItem(second);
+      assertEquals("Run 2 · Apply plan · p-49bcd844612d72ac, Running", historyRowName(history, 1));
       assertTrue(((JButton) named(panel, "mutationCancel")).isEnabled());
       ((JButton) named(panel, "mutationCancel")).doClick();
       assertEquals("Stop apply", ((JButton) named(panel, "mutationCancel")).getText());
@@ -1570,13 +1589,92 @@ class MutationPanelTest {
     assertTrue(refreshed.await(5, TimeUnit.SECONDS));
     assertEquals(2, paused.started().get());
     SwingUtilities.invokeAndWait(() -> {
-      assertSame(
-          first, ((javax.swing.JComboBox<?>) named(panel, "mutationHistory")).getSelectedItem());
+      var history = (javax.swing.JComboBox<?>) named(panel, "mutationHistory");
+      assertSame(first, history.getSelectedItem());
+      assertRepeatedRunsRemainDistinct(history);
       assertEquals(
           frozen.get(), ((javax.swing.JTextArea) named(panel, "mutationArguments")).getText());
       assertEquals(
           closedText, ((javax.swing.JTextArea) named(closedPanel, "mutationArguments")).getText());
     });
+  }
+
+  private static void assertRepeatedRunsRemainDistinct(javax.swing.JComboBox<?> history) {
+    var when = ", Seen " + Dates.dayAndTime(HISTORY_SEEN);
+    assertEquals("Run 1 · Apply plan · p-49bcd844612d72ac" + when, historyRowName(history, 0));
+    assertEquals("Run 2 · Apply plan · p-49bcd844612d72ac" + when, historyRowName(history, 1));
+  }
+
+  @Test
+  void historyKeepsTheUncertainOutcomeAfterTheProcessStops(@TempDir Path temporary)
+      throws Exception {
+    var fixture = new StagedOperationFixture(temporary);
+    var plan = fixture.savePlan(7, 7);
+    var engine = fixture.engines.current().orElseThrow();
+    var stopped = new CompletableFuture<Void>();
+    var runs = uncertainApplyRuns(stopped);
+    var review =
+        MutationReview.capture(
+            MutationReview.Mode.APPLY, engine, fixture.site, fixture.config, "sandbox", plan.id());
+    var run = runs.submit(review);
+    run.completion().toCompletableFuture().get(5, TimeUnit.SECONDS);
+    var panel = openApplyHistory(fixture.site, engine.executable(), runs);
+    try {
+      awaitHistory(panel, 1);
+      var picker =
+          SwingTestSignals.onEdt(() -> (javax.swing.JComboBox<?>) named(panel, "mutationHistory"));
+      SwingUtilities.invokeAndWait(() -> {
+        ((javax.swing.AbstractButton) named(panel, "mutationEarlierRuns")).doClick(0);
+        var row = historyRowName(picker, 0);
+        assertTrue(row.contains(plan.id()), row);
+        assertTrue(row.contains("May still be running"), row);
+        assertFalse(row.contains(fixture.root.toString()), row);
+      });
+      var size = SwingTestSignals.onEdt(panel::getPreferredSize);
+      ReviewScreenshotTest.shootEveryTheme("apply-history-uncertain", panel, size);
+      stopped.complete(null);
+      SwingTestSignals.awaitState(() -> !run.ownershipUnresolved(), "confirmed termination");
+      SwingUtilities.invokeAndWait(
+          () -> ((JButton) named(panel, "mutationRefreshHistory")).doClick(0));
+      awaitResult(panel, "Inspect the saved command results");
+      SwingUtilities.invokeAndWait(() -> {
+        var row = historyRowName(picker, 0);
+        assertTrue(row.contains("Outcome unknown"), row);
+        assertFalse(row.contains("May still be running"), row);
+      });
+    } finally {
+      stopped.complete(null);
+      SwingUtilities.invokeAndWait(panel::close);
+    }
+  }
+
+  private static MutationRuns uncertainApplyRuns(CompletableFuture<Void> stopped) {
+    var lifecycle =
+        new ProcessRunner.Lifecycle(
+            ProcessRunner.Launch.LAUNCHED,
+            ProcessRunner.DirectTermination.UNKNOWN,
+            ProcessRunner.Descendants.OBSERVED_ALIVE_OR_UNKNOWN,
+            true,
+            Optional.of(stopped));
+    return MutationTestRuns.create(
+        () ->
+            new MutationRuns.Command() {
+              public ProcessRunner.Result run(org.assemblyengine.studio.cli.Invocation invocation) {
+                return new ProcessRunner.Nonzero(1, "", "", lifecycle);
+              }
+
+              public void cancel() {}
+            },
+        Duration.ofMinutes(1));
+  }
+
+  private static String historyRowName(javax.swing.JComboBox<?> history, int index) {
+    var popup = (ComboPopup) history.getUI().getAccessibleChild(history, 0);
+    var list = popup.getList();
+    var renderer = list.getCellRenderer();
+    var row =
+        renderer.getListCellRendererComponent(list, history.getItemAt(index), index, false, false);
+    return row.getAccessibleContext().getAccessibleName();
   }
 
   private void assertEvictedSelectionIsReported(

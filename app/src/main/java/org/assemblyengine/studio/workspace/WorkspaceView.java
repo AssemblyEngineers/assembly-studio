@@ -246,6 +246,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   // Fetches whose stored files the engine has been told about, or that ended before this window.
   private final Set<Long> seenManualFetches = new HashSet<>();
   private final SiteOperationVerification operationVerification;
+  private OperationVerificationCommand operationCheck;
   private final Set<String> verifiedExtensionReceipts = ConcurrentHashMap.newKeySet();
   private Runnable unsubscribeCommandRuns = () -> {};
   private Runnable unsubscribeOperations = () -> {};
@@ -3090,30 +3091,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     return localCommandRuns;
   }
 
-  // A deferred or failed refresh reads the server again, so the reads are shown once more and
-  // confirmed; a check of saved files alone runs at once. A test answers in place of the dialog.
-  private Predicate<String> confirmFollowReads =
-      text -> Messages.confirm(this, "Check completed operation", text, "Read world");
-
   void confirmFollowReadsForTest(Predicate<String> confirm) {
-    confirmFollowReads = confirm;
-  }
-
-  private void verifyOperation() {
-    var state = operationVerification.state();
-    if (state == null || operationVerification.unavailableReason() != null) return;
-    var reads = state.outstandingReads();
-    if (!reads.isEmpty()
-        && !confirmFollowReads.test(
-            (state.waitingForRegistry()
-                    ? "Read only the missing block list on "
-                    : "Read the world on ")
-                + state.operation().server()
-                + " again?\nThese are the reads shown with the "
-                + (state.operation().apply() ? "Apply" : "Roll back")
-                + ". They change nothing in the world.\n\n"
-                + CommandConfirmation.commands(reads))) return;
-    operationVerification.resume(state);
+    operationCheck.confirmForTest(confirm);
   }
 
   private SiteOperationVerification createOperationVerification() {
@@ -3146,8 +3125,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     operationVerification.completed(operation, refresh, settlement);
   }
 
-  boolean ownsVerification(MutationRuns.Run run) {
-    return operationVerification.ownsSettlement(run.review().site(), run.settlementOrder());
+  OperationVerificationCommand operationCheck() {
+    return operationCheck;
   }
 
   private void operationChanged(OperationFollowThrough.State state) {
@@ -4975,13 +4954,11 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
         "run.clear-finished",
         runLog::clearFinished,
         () -> runLog.hasFinished() ? null : "No finished runs to clear.");
+    operationCheck = new OperationVerificationCommand(operationVerification, !site.isDemo());
     commands.bind(
-        "operation.verify",
-        this::verifyOperation,
-        () ->
-            site.isDemo()
-                ? "Open a local site to check a completed operation."
-                : operationVerification.unavailableReason());
+        OperationVerificationCommand.ID,
+        () -> operationCheck.run(this),
+        operationCheck::unavailableReason);
   }
 
   private void bindServerCommands() {

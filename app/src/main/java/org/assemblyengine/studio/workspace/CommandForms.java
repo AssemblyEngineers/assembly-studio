@@ -324,7 +324,7 @@ final class CommandForms implements AutoCloseable {
     panel.receiptDate(workspace::receiptDate);
     panel.siteUses(workspace::siteUses);
     panel.onCompleted(workspace::operationCompleted);
-    panel.attachActions(workspace, workspace::ownsVerification);
+    panel.attachActions(workspace, workspace.operationCheck());
   }
 
   JDialog busyReview() {

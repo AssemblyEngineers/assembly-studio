@@ -1,0 +1,86 @@
+package org.assemblyengine.studio.workspace;
+
+import java.awt.Component;
+import java.util.function.BiPredicate;
+import java.util.function.BooleanSupplier;
+import java.util.function.Predicate;
+import org.assemblyengine.studio.actions.Actions;
+import org.assemblyengine.studio.cli.MutationRuns.Run;
+import org.assemblyengine.studio.ui.Messages;
+import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
+
+/// The registered check and its confirmation, shared by the workspace and command review on the
+/// event thread.
+final class OperationVerificationCommand {
+  static final String ID = "operation.verify";
+
+  /// The right to offer a check is scoped to both the run and its pending verification revision.
+  record Offer(Run run, State state) {}
+
+  private final SiteOperationVerification verification;
+  private final boolean localSite;
+  private BiPredicate<Component, String> confirm =
+      (parent, text) -> Messages.confirm(parent, Actions.get(ID).name(), text, "Read world");
+
+  OperationVerificationCommand(SiteOperationVerification verification, boolean localSite) {
+    this.verification = verification;
+    this.localSite = localSite;
+  }
+
+  String unavailableReason() {
+    return localSite
+        ? verification.unavailableReason()
+        : "Open a local site to check a completed operation.";
+  }
+
+  String unavailableReason(Run run) {
+    return owns(run) ? unavailableReason() : null;
+  }
+
+  Offer offer(Run run) {
+    var state = verification.state();
+    return state != null && owns(run) && unavailableReason() == null ? new Offer(run, state) : null;
+  }
+
+  void run(Component parent) {
+    run(verification.state(), parent, () -> true);
+  }
+
+  void run(Offer offer, Component parent, BooleanSupplier displayed) {
+    run(offer.state(), parent, () -> displayed.getAsBoolean() && owns(offer.run()));
+  }
+
+  private boolean owns(Run run) {
+    return !run.running()
+        && verification.ownsSettlement(run.review().site(), run.settlementOrder());
+  }
+
+  private boolean eligible(State state, BooleanSupplier target) {
+    return state != null
+        && target.getAsBoolean()
+        && verification.isCurrent(state)
+        && unavailableReason() == null;
+  }
+
+  private void run(State state, Component parent, BooleanSupplier target) {
+    if (!eligible(state, target)) return;
+    var reads = state.outstandingReads();
+    if (!reads.isEmpty()
+        && !confirm.test(
+            parent,
+            (state.waitingForRegistry()
+                    ? "Read only the missing block list on "
+                    : "Read the world on ")
+                + state.operation().server()
+                + " again?\nThese are the reads shown with the "
+                + (state.operation().apply() ? "Apply" : "Roll back")
+                + ". They change nothing in the world.\n\n"
+                + CommandConfirmation.commands(reads))) return;
+    // A modal prompt can deliver a new settlement or retire the displayed result before consent.
+    if (eligible(state, target)) verification.resume(state);
+  }
+
+  void confirmForTest(Predicate<String> answer) {
+    confirm = (parent, text) -> answer.test(text);
+  }
+}
