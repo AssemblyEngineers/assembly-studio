@@ -29,7 +29,8 @@ def fetch(argv):
     print(json.dumps(dict(event="started", command=f"fetch {kind}", server=server)))
     stored = load(root / "stored")
     if kind == "snapshot":
-        assert argv[7:11] == ["--dimension", "minecraft:overworld", "--region", "0,0,1,1"]
+        assert argv[7] == "--dimension" and argv[8] in ("minecraft:overworld", "overworld")
+        assert argv[9:11] == ["--region", "0,0,1,1"]
         behavior = mode("snapshot")
         reused = "--resume" in argv or behavior == "reuse"
         observed = ("live" if server == "sandbox" else "sandbox") if reused else server
@@ -57,7 +58,8 @@ def compare(params):
     log("comparison-calls", params)
     # Like the Engine, the local store can resolve either digest regardless of the receipt server.
     manifest = load(pathlib.Path(f'.ae/manifests/{params["snapshot"]}.json'))
-    result = dict(params, outcome="compared", dimension=manifest["dimension"],
+    dimension = mode("comparison-dimension") or manifest["dimension"]
+    result = dict(params, outcome="compared", dimension=dimension,
                   tick=manifest["tick"], compared=1, different=0, left=0, examples=[])
     if mode("comparison") == "switch-snapshot":
         other = "live" if params["server"] == "sandbox" else "sandbox"

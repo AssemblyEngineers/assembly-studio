@@ -48,6 +48,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 final class RollbackReadbackTest {
@@ -84,6 +85,49 @@ final class RollbackReadbackTest {
       assertCompared(result, server);
       assertEquals(argumentLists(operation.reads()), fixture.calls("fetch-calls"));
       assertEquals(List.of(fixture.request(server)), fixture.calls("comparison-calls"));
+      assertEquals(List.of(fixture.pair(server)), published);
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    DIMENSION + ", minecraft:the_nether",
+    "overworld, minecraft:the_nether",
+    "overworld, custom:overworld"
+  })
+  void comparisonRejectsAMatchInAnotherDimensionAndRetriesTheSameSnapshot(
+      String dimension, String reportedDimension) throws Exception {
+    String server = "sandbox";
+    var reads =
+        FetchWorld.invocations(
+            fixture.engine(), fixture.site(), fixture.config(), server, dimension, "0,0,1,1");
+    var operation = fixture.operation(fixture.site(), server, reads);
+    try (var session = new LanguageServerSession()) {
+      connect(session, fixture.site());
+      fixture.mode("comparison-dimension", reportedDimension);
+      var follow = follow(session);
+      SwingUtilities.invokeAndWait(() -> follow.completed(operation, true));
+      awaitState(
+          () -> {
+            var phase = follow.state().phase();
+            return phase == Phase.COMPARISON_FAILED || phase == Phase.ROLLED_BACK;
+          },
+          "rollback comparison finished",
+          10);
+
+      var failed = state(follow);
+      assertEquals(Phase.COMPARISON_FAILED, failed.phase());
+      assertTrue(failed.restoration().isEmpty());
+      assertTrue(failed.text().contains("comparison Studio couldn’t validate"));
+      assertEquals(fixture.digest(server), failed.snapshot());
+      assertEquals(List.of(fixture.request(server)), fixture.calls("comparison-calls"));
+
+      fixture.mode("comparison-dimension", "");
+      assertCompared(resume(restore(session, checkpoint(failed)), Phase.ROLLED_BACK), server);
+      assertEquals(argumentLists(reads), fixture.calls("fetch-calls"));
+      assertEquals(
+          List.of(fixture.request(server), fixture.request(server)),
+          fixture.calls("comparison-calls"));
       assertEquals(List.of(fixture.pair(server)), published);
     }
   }
