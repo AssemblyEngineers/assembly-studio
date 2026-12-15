@@ -38,7 +38,6 @@ import org.assemblyengine.studio.workspace.OperationFollowThrough.ReadResult;
 final class OperationReadRunner implements OperationFollowThrough.Runner {
   private static final int FETCH_TIMEOUT_MS = 10 * 60_000;
   private static final int CHECK_TIMEOUT_MS = 120_000;
-  private static final int SNAPSHOT_DIMENSION_ARGUMENT = 8;
   private final LocalCommandRuns localCommandRuns;
   private final BiConsumer<String, String> publishPair;
   private final LanguageServer server;
@@ -182,8 +181,7 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
                           if (channel.generation() != generation)
                             done.accept(null, ComparisonFailure.CONNECTION);
                           else if (error != null) done.accept(null, comparisonFailure(error));
-                          else if (result instanceof Compared compared
-                              && !compared.dimension().equals(reviewedDimension(operation)))
+                          else if (!matchesReviewedDimension(operation, result))
                             done.accept(null, ComparisonFailure.REPLY);
                           else done.accept(result, null);
                         },
@@ -201,11 +199,12 @@ final class OperationReadRunner implements OperationFollowThrough.Runner {
     return operation.matchesReviewedTarget() ? null : ComparisonFailure.TARGET;
   }
 
-  private static String reviewedDimension(Operation operation) {
-    // Target validation checked the frozen pair's argument layout. Older reads may omit the
-    // default namespace, while a comparison reply always uses a namespaced dimension.
-    var dimension = operation.reads().getFirst().arguments().get(SNAPSHOT_DIMENSION_ARGUMENT);
-    return dimension.contains(":") ? dimension : "minecraft:" + dimension;
+  private static boolean matchesReviewedDimension(Operation operation, RollbackComparison result) {
+    if (!(result instanceof Compared compared)) return true;
+    var dimension =
+        FetchWorld.reviewedDimension(
+            operation.reads(), operation.executable(), operation.site(), operation.server());
+    return compared.dimension().equals(dimension);
   }
 
   private static ComparisonFailure comparisonFailure(Throwable failure) {

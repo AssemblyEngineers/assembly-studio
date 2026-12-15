@@ -69,13 +69,27 @@ public final class FetchWorld {
   /// The configuration named by a fresh pair for the reviewed operation.
   public static Path reviewedConfiguration(
       List<Invocation> invocations, Path executable, Path site, String server) {
+    return Path.of(reviewedSnapshot(invocations, executable, site, server).arguments().get(4));
+  }
+
+  /// The snapshot dimension in the form used by rollback comparison replies. The pair must match
+  /// the reviewed operation's executable, site and server.
+  public static String reviewedDimension(
+      List<Invocation> invocations, Path executable, Path site, String server) {
+    var dimension = reviewedSnapshot(invocations, executable, site, server).arguments().get(8);
+    // Legacy reads may omit the game's default namespace. Keep the frozen argv as reviewed.
+    return dimension.contains(":") ? dimension : "minecraft:" + dimension;
+  }
+
+  private static Invocation reviewedSnapshot(
+      List<Invocation> invocations, Path executable, Path site, String server) {
     validate(invocations);
     var snapshot = invocations.getFirst();
     if (!snapshot.executable().equals(executable)
         || !snapshot.directory().equals(site)
         || !snapshot.arguments().get(6).equals(server))
       throw new IllegalArgumentException("The reads must match the reviewed operation's target.");
-    return Path.of(snapshot.arguments().get(4));
+    return snapshot;
   }
 
   private static boolean isSnapshot(List<String> args) {

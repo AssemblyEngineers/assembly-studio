@@ -61,6 +61,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 final class OperationReadRunnerTest {
   private static final String SNAPSHOT = "a".repeat(64);
@@ -474,15 +475,16 @@ final class OperationReadRunnerTest {
     });
   }
 
-  @Test
-  void reopenedWorkspaceRetriesTheSavedComparisonThroughItsRegisteredAction(@TempDir Path folder)
-      throws Exception {
+  @ParameterizedTest
+  @ValueSource(strings = {"malformed", "wrong-dimension"})
+  void reopenedWorkspaceRetriesTheSavedComparisonThroughItsRegisteredAction(
+      String invalidReply, @TempDir Path folder) throws Exception {
     var fixture = install(folder);
     installComparisonServer(folder.toRealPath());
     var site = fixture.site();
     Files.writeString(site.resolve("site.ae"), "site = {}\n");
     Files.createFile(site.resolve("ready"));
-    var mode = Files.writeString(site.resolve("comparison-mode"), "malformed");
+    var mode = Files.writeString(site.resolve("comparison-mode"), invalidReply);
     var clock = new ManualEngineTimer();
     var preferences = new StudioPreferences(folder.resolve("prefs/preferences.properties"));
     preferences.setSiteTrust(site, true);
@@ -1099,6 +1101,8 @@ final class OperationReadRunnerTest {
                           tick=88, compared=2, different=1, left=3, examples=[[-1, 63, 8]])
             if behavior == 'malformed':
               result['snapshot'] = '0' * 64
+            elif behavior == 'wrong-dimension':
+              result['dimension'] = 'custom:overworld'
             reply(request, result)
           elif method == 'shutdown':
             reply(request, None)

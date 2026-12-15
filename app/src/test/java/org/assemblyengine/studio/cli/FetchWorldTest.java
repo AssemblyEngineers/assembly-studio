@@ -16,6 +16,8 @@ import java.util.HexFormat;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 class FetchWorldTest {
   private static final String DIGEST = "a".repeat(64);
@@ -111,6 +113,41 @@ class FetchWorldTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> FetchWorld.validate(List.of(tampered, commands.get(1))));
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "overworld, minecraft:overworld",
+    "minecraft:overworld, minecraft:overworld",
+    "custom:overworld, custom:overworld"
+  })
+  void suppliesTheReviewedDimensionInComparisonForm(String written, String expected)
+      throws IOException {
+    var engine = engine("", "");
+    var pair =
+        FetchWorld.invocations(
+            engine, temp, machine.resolve("servers.json"), "main", written, "0,0,100,100");
+
+    assertEquals(expected, FetchWorld.reviewedDimension(pair, engine.executable(), temp, "main"));
+  }
+
+  @Test
+  void refusesAReviewedDimensionFromAnInvalidPairOrADifferentTarget() throws IOException {
+    var engine = engine("", "");
+    var pair = commands(engine);
+    var snapshot = pair.getFirst();
+    var arguments = new ArrayList<>(snapshot.arguments());
+    arguments.set(arguments.indexOf("--dimension"), "--region");
+    var malformed = new Invocation(engine.executable(), temp, arguments, engine);
+
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            FetchWorld.reviewedDimension(
+                List.of(malformed, pair.getLast()), engine.executable(), temp, "main"));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> FetchWorld.reviewedDimension(pair, engine.executable(), temp, "other"));
   }
 
   @Test
