@@ -568,7 +568,7 @@ public final class RenderPanel extends StudioPanel {
             views.setSelectedItem(desired);
           updating = false;
           if (entries.isEmpty()) {
-            emptyTitle.setText("No renders yet");
+            emptyTitle.setText(readOnly ? "No saved renders" : "No renders yet");
             if (readOnly) text("No saved images for this plan.\n" + result.reason());
             else {
               text("No renders for this plan. Render it to create an image.\n" + result.reason());
@@ -694,6 +694,7 @@ public final class RenderPanel extends StudioPanel {
 
           protected void done() {
             if (closed || request != generation) return;
+            worker = null;
             indexLoading = false;
             try {
               accept.accept(get());
@@ -714,7 +715,10 @@ public final class RenderPanel extends StudioPanel {
   private void cancel() {
     indexLoading = false;
     ++generation;
-    if (worker != null) worker.cancel(true);
+    if (worker != null) {
+      worker.cancel(true);
+      worker = null;
+    }
     completion.complete(null);
   }
 
@@ -808,9 +812,7 @@ public final class RenderPanel extends StudioPanel {
 
   public void close() {
     closed = true;
-    cancel();
-    clearEntries();
-    clearLoadFailure();
+    clearPlan();
   }
 
   private static final class ImageView extends StudioPanel implements Scrollable {

@@ -31,7 +31,13 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
   /// Reads only the manifest. A successful command does not make its output immune to a disk change
   /// before Studio reads it.
   public static PlanDesignInputs read(Path site, String planId) throws IOException {
-    return readManifest(site, planId, PlanDesignInputs::fromManifest);
+    return readManifest(manifestFile(site, planId), planId);
+  }
+
+  /// Rechecks the selected plan folder and manifest when loading a saved render.
+  public static PlanDesignInputs readManifest(SitePath.Observation file, String planId)
+      throws IOException {
+    return readManifest(file, planId, PlanDesignInputs::fromManifest);
   }
 
   public record Observation(PlanDesignInputs inputs, boolean coversElements) {}
@@ -40,7 +46,7 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
   public static Observation observe(Path site, String planId, Set<String> names)
       throws IOException {
     return readManifest(
-        site,
+        manifestFile(site, planId),
         planId,
         (text, map) ->
             new Observation(
@@ -48,11 +54,15 @@ public record PlanDesignInputs(String manifestFingerprint, List<String> dataFile
                 !names.isEmpty() && names.equals(Set.copyOf((List<?>) map.get("elements")))));
   }
 
-  private static <T> T readManifest(
-      Path site, String planId, BiFunction<String, Map<?, ?>, T> decode) throws IOException {
+  private static SitePath.Observation manifestFile(Path site, String planId) throws IOException {
     if (!planId.matches("p-[0-9a-f]{16}")) throw new IOException("Invalid plan ID.");
     var path = Path.of(".ae", "plans", planId, "manifest.json");
-    var file = SitePath.observe(site, path);
+    return SitePath.observe(site, path);
+  }
+
+  private static <T> T readManifest(
+      SitePath.Observation file, String planId, BiFunction<String, Map<?, ?>, T> decode)
+      throws IOException {
     if (file == null) throw new IOException("The plan manifest is missing.");
     return file.read(input -> {
       var text = ArtifactJson.read(input);

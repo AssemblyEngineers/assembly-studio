@@ -1,17 +1,22 @@
 package org.assemblyengine.studio.workspace;
 
 import java.awt.Component;
+import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.nio.file.Path;
 import java.util.List;
 import javax.swing.JDialog;
 import javax.swing.JTabbedPane;
 import org.assemblyengine.studio.actions.ActionContext;
 import org.assemblyengine.studio.artifacts.InspectionRecordInspection;
+import org.assemblyengine.studio.artifacts.PlanDesignInputs;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.RenderImage;
 import org.assemblyengine.studio.artifacts.RenderInspection;
+import org.assemblyengine.studio.contracts.SitePath;
 import org.assemblyengine.studio.ui.FilePickers;
 import org.assemblyengine.studio.ui.RenderPanel;
+import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 
 /// Read-only inspection of explicitly selected stored plan manifests.
@@ -59,13 +64,16 @@ public final class PlanBrowser extends ArtifactBrowser {
       }
 
       public Inspection inspectSelection(String id) {
-        return presentation(id, PlanInspection.inspectDirectory(selected), null, location);
+        var manifest = observeManifest(selected, id);
+        var plan = PlanInspection.inspectDirectory(selected);
+        var renders = new DirectoryRenderAccess(selected, manifest, plan.version());
+        return presentation(id, plan, null, location, renders);
       }
     };
   }
 
   PlanBrowser(Path directory, Runnable close) {
-    this(directoryBackend(directory), new DirectoryRenders(directory), close);
+    this(directoryBackend(directory), new DirectoryRenders(), close);
   }
 
   private PlanBrowser(ArtifactBrowser.Backend backend, DirectoryRenders renders, Runnable close) {
@@ -76,24 +84,13 @@ public final class PlanBrowser extends ArtifactBrowser {
 
   private static final class DirectoryRenders implements SelectionListener {
     private final JTabbedPane tabs = Tabs.create();
-    private final RenderPanel panel;
+    private final StudioPanel unselected = new StudioPanel();
+    private RenderPanel panel;
     private String inspectedId;
 
-    DirectoryRenders(Path directory) {
-      Path selected = directory.toAbsolutePath().normalize();
-      panel =
-          RenderPanel.readOnly(
-              new RenderPanel.Backend() {
-                public RenderInspection.Result inspect(String id) {
-                  return RenderInspection.inspectDirectory(selected, id);
-                }
-
-                public RenderImage.Result image(String id, RenderInspection.Rendered entry) {
-                  return RenderImage.readDirectory(selected, id, entry);
-                }
-              });
+    DirectoryRenders() {
       tabs.getAccessibleContext().setAccessibleName("Plan evidence");
-      tabs.addTab("Renders", panel);
+      tabs.addTab("Renders", unselected);
       tabs.addChangeListener(event -> {
         if (inspectedId != null
             && tabs.getSelectedComponent() == panel
@@ -104,17 +101,91 @@ public final class PlanBrowser extends ArtifactBrowser {
     public void clear() {
       // Clearing the selection also invalidates any render read still on a worker.
       inspectedId = null;
-      panel.clearPlan();
-      int renderTab = tabs.indexOfComponent(panel);
-      tabs.setEnabledAt(renderTab, false);
-      if (renderTab > 0) tabs.setSelectedIndex(0);
+      if (panel != null) {
+        panel.close();
+        panel = null;
+        tabs.setComponentAt(renderTab(), unselected);
+      }
+      tabs.setEnabledAt(renderTab(), false);
+      if (tabs.getTabCount() > 1) tabs.setSelectedIndex(0);
     }
 
     public void inspected(String id, Object payload) {
-      if (payload instanceof PlanInspection.Result plan && plan.manifest() != null) {
+      if (payload instanceof DirectoryRenderAccess access && access.version() != null) {
         inspectedId = id;
-        tabs.setEnabledAt(tabs.indexOfComponent(panel), true);
+        panel = RenderPanel.readOnly(access);
+        tabs.setComponentAt(renderTab(), panel);
+        tabs.setEnabledAt(renderTab(), true);
       }
+    }
+
+    private int renderTab() {
+      return tabs.getTabCount() - 1;
+    }
+  }
+
+  private static SitePath.Observation observeManifest(Path directory, String id) {
+    if (!id.matches("p-[0-9a-f]{16}")) return null;
+    try {
+      return SitePath.observe(directory, Path.of("manifest.json"));
+    } catch (IOException | SecurityException unavailable) {
+      // Plan inspection supplies the summary diagnostic. Without this observation renders are
+      // refused.
+      return null;
+    }
+  }
+
+  /// A render read belongs to the folder and manifest that supplied the summary.
+  private record DirectoryRenderAccess(
+      Path directory, SitePath.Observation manifest, String version)
+      implements RenderPanel.Backend {
+    public RenderInspection.Result inspect(String id) {
+      try {
+        verifyPlan(id);
+        var result = RenderInspection.inspectDirectory(directory, id);
+        verifyPlan(id);
+        return result;
+      } catch (IOException changed) {
+        return new RenderInspection.Result(
+            RenderInspection.Status.REFUSED, changed.getMessage(), List.of());
+      }
+    }
+
+    public RenderImage.Result image(String id, RenderInspection.Rendered entry) {
+      try {
+        verifyPlan(id);
+        verifyEntry(id, entry);
+        var image = RenderImage.readDirectory(directory, id, entry);
+        if (image.image() == null) return image;
+        verifyEntry(id, entry);
+        verifyPlan(id);
+        return image;
+      } catch (IOException changed) {
+        return new RenderImage.Result(RenderImage.Status.REFUSED, changed.getMessage(), null);
+      }
+    }
+
+    private void verifyPlan(String id) throws IOException {
+      if (Thread.currentThread().isInterrupted())
+        throw new InterruptedIOException("Render reading stopped.");
+      try {
+        if (version.equals(PlanDesignInputs.readManifest(manifest, id).manifestFingerprint()))
+          return;
+      } catch (IOException | IllegalArgumentException | SecurityException changed) {
+        throw new IOException(
+            "The plan folder or manifest changed. Refresh to inspect it again.", changed);
+      }
+      throw new IOException("The saved plan changed. Refresh to inspect it again.");
+    }
+
+    private void verifyEntry(String id, RenderInspection.Rendered entry) throws IOException {
+      if (Thread.currentThread().isInterrupted())
+        throw new InterruptedIOException("Render reading stopped.");
+      var current = RenderInspection.inspectDirectory(directory, id);
+      if (current.status() != RenderInspection.Status.UNVERIFIED)
+        throw new IOException(current.reason());
+      if (!current.entries().contains(entry))
+        throw new IOException("The saved render list changed. Refresh to read it again.");
     }
   }
 
@@ -170,7 +241,7 @@ public final class PlanBrowser extends ArtifactBrowser {
       public Inspection inspectSelection(String id) {
         var plan = backend.inspect(id);
         var record = backend.inspectRecord(id, plan);
-        return presentation(id, plan, record, null);
+        return presentation(id, plan, record, null, plan);
       }
     };
   }
@@ -179,7 +250,8 @@ public final class PlanBrowser extends ArtifactBrowser {
       String id,
       PlanInspection.Result plan,
       InspectionRecordInspection.Result record,
-      String location) {
+      String location,
+      Object payload) {
     boolean standalone = location != null;
     boolean read = plan.manifest() != null;
     String summary = format(id, plan, location);
@@ -187,12 +259,12 @@ public final class PlanBrowser extends ArtifactBrowser {
         (read ? "" : "Plan ID: " + id + "\n" + plan.reason()) + formatRecord(record);
     var recovery =
         read || plan.usesOlderFormat()
-            ? standalone ? Recovery.OPEN_SITE : Recovery.CREATE_PLAN
+            ? standalone ? Recovery.NONE : Recovery.CREATE_PLAN
             : plan.readFailed()
                 ? Recovery.RETRY
                 : standalone ? Recovery.OPEN_PLAN_FOLDER : Recovery.CREATE_PLAN;
     return new Inspection(
-        summary, plan, diagnostic.isBlank() ? null : diagnostic.stripLeading(), read, recovery);
+        summary, payload, diagnostic.isBlank() ? null : diagnostic.stripLeading(), read, recovery);
   }
 
   static String formatRecord(InspectionRecordInspection.Result result) {

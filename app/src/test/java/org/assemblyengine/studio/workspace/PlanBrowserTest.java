@@ -175,12 +175,7 @@ class PlanBrowserTest {
       }
     }
     assertStandaloneShows(
-        selected,
-        "Saved plan " + selected.getFileName(),
-        "file.open-site",
-        null,
-        theme,
-        "standalone-read");
+        selected, "Saved plan " + selected.getFileName(), null, null, theme, "standalone-read");
     Path invalid = Files.createDirectory(temporary.resolve("not-a-plan"));
     assertStandaloneShows(
         invalid,
@@ -201,7 +196,7 @@ class PlanBrowserTest {
     assertStandaloneShows(
         selected,
         "This plan uses an older file format.",
-        "file.open-site",
+        null,
         "legacy.json.gz",
         theme,
         "standalone-older-format");
@@ -263,9 +258,15 @@ class PlanBrowserTest {
           assertTrue(raw.getText().contains("Plan ID: " + path.getFileName()));
         }
         var next = named(browser.get(), JButton.class, "planBrowserNext");
-        assertTrue(next.isVisible() && next.isEnabled() && next.isFocusable());
-        next.doClick();
-        assertEquals(action, dispatched.get());
+        if (action == null) {
+          assertFalse(next.isVisible());
+          assertEquals(browser.get().closeButton(), browser.get().defaultButton());
+          assertNull(dispatched.get());
+        } else {
+          assertTrue(next.isVisible() && next.isEnabled() && next.isFocusable());
+          next.doClick();
+          assertEquals(action, dispatched.get());
+        }
       });
       ArtifactBrowserRefreshTest.capture(browser.get(), theme, state);
     } finally {

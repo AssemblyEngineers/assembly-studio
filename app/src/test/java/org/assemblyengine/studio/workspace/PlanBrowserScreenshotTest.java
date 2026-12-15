@@ -7,6 +7,7 @@ import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
@@ -33,6 +34,7 @@ import org.assemblyengine.studio.artifacts.RealRenderFixture;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.RenderPanel;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -92,12 +94,126 @@ class PlanBrowserScreenshotTest {
       SwingUtilities.invokeAndWait(plans::clearSelection);
       selectPlan(browser);
       awaitText(
-          renderDetails,
+          onEdt(() -> named(browser, JTextArea.class, "renderDetails")),
           text -> text.contains("Render index is absent but other files exist"),
           () -> tabs.setSelectedIndex(1),
           "the orphaned image diagnostic");
       assertFalse(onEdt(() -> named(browser, JButton.class, "renderImageSize").isEnabled()));
       assertTrue(onEdt(() -> details(browser).getText().startsWith("Saved plan ")));
+    } finally {
+      SwingUtilities.invokeAndWait(browser::close);
+    }
+  }
+
+  @Test
+  void refusesIdenticalPlanCopiedOverTheSelectedFolder() throws Exception {
+    Path selected = copyStagedPlan();
+    copyRenders(selected);
+    var browser = openPlan(selected, Theme.DARK);
+    try {
+      Files.move(selected, temporary.resolve("original-plan"));
+      assertEquals(selected, copyStagedPlan());
+      copyRenders(selected);
+
+      var tabs = onEdt(() -> WorkspaceTestSupport.component(browser, JTabbedPane.class));
+      assertRenderRefusal(browser, "The plan folder or manifest changed.");
+      awaitText(
+          onEdt(() -> details(browser)),
+          text -> text.startsWith("Saved plan "),
+          () -> named(browser, JButton.class, "planBrowserRead").doClick(0),
+          "the refreshed plan summary");
+      awaitRender(
+          onEdt(() -> named(browser, JTextArea.class, "renderDetails")),
+          ISO_HASH,
+          () -> tabs.setSelectedIndex(1));
+    } finally {
+      SwingUtilities.invokeAndWait(browser::close);
+    }
+  }
+
+  @Test
+  void refusesRenderWhenManifestChangesWithoutChangingPlanId() throws Exception {
+    Path selected = copyStagedPlan();
+    copyRenders(selected);
+    var browser = openPlan(selected, Theme.DARK);
+    try {
+      Path manifest = selected.resolve("manifest.json");
+      // The Engine's recorded build is excluded from plan ID computation.
+      var modified = Files.getLastModifiedTime(manifest);
+      var original = Files.readString(manifest);
+      var changed =
+          original.replaceFirst("(\"build\":\"sha256:)[0-9a-f]{64}", "$1" + "c".repeat(64));
+      assertFalse(changed.equals(original));
+      Files.writeString(manifest, changed);
+      Files.setLastModifiedTime(manifest, modified);
+      assertRenderRefusal(browser, "The saved plan changed.");
+    } finally {
+      SwingUtilities.invokeAndWait(browser::close);
+    }
+  }
+
+  @Test
+  void refusesImageFromAPreviousRenderIndex() throws Exception {
+    Path selected = copyStagedPlan();
+    Path renders = copyRenders(selected);
+    var browser = openPlan(selected, Theme.DARK);
+    try {
+      var tabs = onEdt(() -> WorkspaceTestSupport.component(browser, JTabbedPane.class));
+      var renderDetails = onEdt(() -> named(browser, JTextArea.class, "renderDetails"));
+      awaitRender(renderDetails, ISO_HASH, () -> tabs.setSelectedIndex(1));
+
+      Path index = renders.resolve("renders.json");
+      Files.writeString(index, Files.readString(index).replace(TOP_HASH, ISO_HASH));
+      awaitText(
+          renderDetails,
+          text -> text.contains("The saved render list changed."),
+          () -> views(browser).setSelectedItem("top"),
+          "refusal of an image from a replaced render index");
+      assertFalse(onEdt(() -> named(browser, JButton.class, "renderImageSize").isEnabled()));
+    } finally {
+      SwingUtilities.invokeAndWait(browser::close);
+    }
+  }
+
+  @Test
+  void dismissalCancelsTheRenderReadAndClearsItsSelection() throws Exception {
+    Path selected = copyStagedPlan();
+    copyRenders(selected);
+    var browser = openPlan(selected, Theme.DARK);
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var tabs = WorkspaceTestSupport.component(browser, JTabbedPane.class);
+        var viewer = WorkspaceTestSupport.component(browser, RenderPanel.class);
+        tabs.setSelectedIndex(1);
+        var reading = viewer.refresh();
+        assertFalse(reading.isDone());
+
+        browser.closeButton().doClick(0);
+
+        assertTrue(browser.dismissed());
+        assertTrue(reading.isDone());
+        assertNull(viewer.selectedPlanId());
+        assertFalse(named(viewer, JButton.class, "renderImageSize").isEnabled());
+      });
+    } finally {
+      SwingUtilities.invokeAndWait(browser::close);
+    }
+  }
+
+  @Test
+  void emptyRenderViewerOffersNoCommand() throws Exception {
+    var browser = openPlan(copyStagedPlan(), Theme.DARK);
+    try {
+      var tabs = onEdt(() -> WorkspaceTestSupport.component(browser, JTabbedPane.class));
+      awaitText(
+          onEdt(() -> named(browser, JTextArea.class, "renderDetails")),
+          text -> text.startsWith("No saved images for this plan."),
+          () -> tabs.setSelectedIndex(1),
+          "read-only empty state for renders");
+      SwingUtilities.invokeAndWait(() -> {
+        assertFalse(named(browser, JButton.class, "renderEmptyAction").isVisible());
+        assertFalse(named(browser, JButton.class, "planBrowserNext").isVisible());
+      });
     } finally {
       SwingUtilities.invokeAndWait(browser::close);
     }
@@ -111,17 +227,20 @@ class PlanBrowserScreenshotTest {
     try {
       Path outside = Files.move(renders, temporary.resolve("other-renders"));
       Files.createSymbolicLink(renders, outside);
-      var renderDetails = onEdt(() -> named(browser, JTextArea.class, "renderDetails"));
-      var tabs = onEdt(() -> WorkspaceTestSupport.component(browser, JTabbedPane.class));
-      awaitText(
-          renderDetails,
-          text -> text.contains("Symbolic link in renders path"),
-          () -> tabs.setSelectedIndex(1),
-          "refusal of a render folder link");
-      assertFalse(onEdt(() -> named(browser, JButton.class, "renderImageSize").isEnabled()));
+      assertRenderRefusal(browser, "Symbolic link in renders path");
     } finally {
       SwingUtilities.invokeAndWait(browser::close);
     }
+  }
+
+  private static void assertRenderRefusal(PlanBrowser browser, String reason) throws Exception {
+    var tabs = onEdt(() -> WorkspaceTestSupport.component(browser, JTabbedPane.class));
+    awaitText(
+        onEdt(() -> named(browser, JTextArea.class, "renderDetails")),
+        text -> text.contains(reason),
+        () -> tabs.setSelectedIndex(1),
+        reason);
+    assertFalse(onEdt(() -> named(browser, JButton.class, "renderImageSize").isEnabled()));
   }
 
   private static void openRenderTabWithKeyboard(JTabbedPane tabs) {
