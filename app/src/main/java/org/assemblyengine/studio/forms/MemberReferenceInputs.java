@@ -9,10 +9,7 @@ import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
-import java.util.function.BiFunction;
-import java.util.function.Consumer;
 import javax.swing.JComponent;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.serve.MemberValue;
@@ -21,13 +18,7 @@ import org.assemblyengine.studio.ui.kit.ReferenceList;
 
 /// Owns reference candidates, the keyboard target and the current viewport pick for these rows.
 final class MemberReferenceInputs {
-  record Options(
-      List<String> elements,
-      Map<String, ReferenceList.Reference> details,
-      MemberForm.SettingPictures pictures,
-      BiFunction<Consumer<String>, Runnable, Registration> picker) {}
-
-  private final Options options;
+  private final MemberForm.References options;
   private ReferenceList active;
   private Pick pick;
   private boolean open = true;
@@ -41,7 +32,7 @@ final class MemberReferenceInputs {
     }
   }
 
-  MemberReferenceInputs(Options options) {
+  MemberReferenceInputs(MemberForm.References options) {
     this.options = options;
   }
 

@@ -57,7 +57,6 @@ import org.assemblyengine.studio.ui.Html;
 import org.assemblyengine.studio.ui.PaneContent;
 import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Ui;
-import org.assemblyengine.studio.ui.kit.ReferenceList.Reference;
 import org.assemblyengine.studio.workspace.ElementInspector.EditNotice;
 import org.assemblyengine.studio.workspace.ElementInspector.EditSource;
 import org.assemblyengine.studio.workspace.ElementInspector.ReadState;
@@ -134,12 +133,7 @@ final class SiteSettingsPage extends StudioPanel {
     }
   }
 
-  private record References(
-      List<String> names,
-      Map<String, Reference> details,
-      BiFunction<Consumer<String>, Runnable, Registration> picker) {
-    static final References NONE = new References(List.of(), Map.of(), null);
-  }
+  private static final MemberForm.References NO_REFERENCES = new MemberForm.References(List.of());
 
   SiteSettingsPage(
       LanguageServer lsp,
@@ -346,15 +340,18 @@ final class SiteSettingsPage extends StudioPanel {
   private void reconcileForms(Reply reply) {
     var elements = lsp.elements();
     var references =
-        new References(
-            elements.stream().map(Element::name).toList(), referenceDetails(elements), picker);
+        new MemberForm.References(
+            elements.stream().map(Element::name).toList(),
+            referenceDetails(elements),
+            MemberForm.SettingPictures.NONE,
+            picker);
     var groups = new ArrayList<GroupKey>();
     for (var group : reply.settings().groups()) {
       if (group.members().isEmpty()) continue;
       var key = new GroupKey(group);
       groups.add(key);
       var access = access(group, reply.settings().retained());
-      var groupReferences = usesReferences(group) ? references : References.NONE;
+      var groupReferences = usesReferences(group) ? references : NO_REFERENCES;
       var before = forms.get(key);
       if (before == null || !before.rebind(group, access, groupReferences, reply)) {
         forms.put(key, new GroupForm(key, group, access, groupReferences, reply, before));
@@ -445,7 +442,7 @@ final class SiteSettingsPage extends StudioPanel {
     private final GroupKey key;
     private SettingsGroup group;
     private final Access access;
-    private final References references;
+    private final MemberForm.References references;
     private final WorkspaceClient.GroupTarget target;
     private final List<Member> required;
     private final JPanel slot;
@@ -458,7 +455,7 @@ final class SiteSettingsPage extends StudioPanel {
         GroupKey key,
         SettingsGroup group,
         Access access,
-        References references,
+        MemberForm.References references,
         Reply reply,
         GroupForm before) {
       this.key = key;
@@ -476,27 +473,24 @@ final class SiteSettingsPage extends StudioPanel {
       control =
           MemberForm.siteSettings(
               group.members(),
-              references.names(),
+              references,
               access.reason(),
               this::submitMember,
               actions,
               MemberPresentation.from(group),
               group.effective(),
               required,
-              this::submitSetup);
+              this::submitSetup,
+              access.button(),
+              before != null && before.canRestore(group) ? before.control : null);
       control.onInputChanged(notice::refresh);
-      if (!references.details().isEmpty()) control.referenceDetails(references.details());
-      if (references.picker() != null) control.onPickReference(references.picker());
       control.onHelp(text -> {});
-      control.onReadOnlyAction(access.button());
-      if (before != null) {
-        if (before.canRestore(group)) control.restoreFrom(before.control);
-        before.retire();
-      }
+      if (before != null) before.retire();
       replace(slot, control);
     }
 
-    boolean rebind(SettingsGroup group, Access access, References references, Reply reply) {
+    boolean rebind(
+        SettingsGroup group, Access access, MemberForm.References references, Reply reply) {
       if (!this.access.equals(access) || !this.references.equals(references) || !canShow(group))
         return false;
       this.group = group;

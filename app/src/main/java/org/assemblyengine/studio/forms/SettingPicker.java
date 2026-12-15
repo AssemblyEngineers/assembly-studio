@@ -47,9 +47,25 @@ final class SettingPicker extends StudioPanel {
   private final PickerRow row = new PickerRow();
   private int measuredWidth;
 
+  record State(String query, String selectedMember) {}
+
+  State state() {
+    var selected = list.getSelectedValue();
+    return new State(search.getText(), selected == null ? null : selected.name());
+  }
+
   SettingPicker(
       List<Member> unset,
       MemberPresentation.Provider presentation,
+      Consumer<Member> choose,
+      Runnable close) {
+    this(unset, presentation, null, choose, close);
+  }
+
+  SettingPicker(
+      List<Member> unset,
+      MemberPresentation.Provider presentation,
+      State state,
       Consumer<Member> choose,
       Runnable close) {
     super(new BorderLayout(0, StudioTheme.px("space-4")));
@@ -58,6 +74,7 @@ final class SettingPicker extends StudioPanel {
     search.getAccessibleContext().setAccessibleName("Find a setting");
     search.putClientProperty("JTextField.placeholderText", "Find a setting");
     var dismiss = Buttons.quiet(Icons.get("close"), "Close settings list", Buttons.Height.COMPACT);
+    dismiss.setName("closeSettingPicker");
     dismiss.setFocusable(true);
     dismiss.addActionListener(e -> close.run());
     add(Ui.row(StudioTheme.px("space-4"), search, dismiss), BorderLayout.NORTH);
@@ -91,7 +108,9 @@ final class SettingPicker extends StudioPanel {
           scroll.setVisible(!model.isEmpty());
           noMatch.setVisible(model.isEmpty());
         };
+    if (state != null) search.setText(state.query());
     filter.run();
+    if (state != null && state.selectedMember() != null) select(state.selectedMember());
     search
         .getDocument()
         .addDocumentListener(
@@ -129,6 +148,15 @@ final class SettingPicker extends StudioPanel {
                 && list.getCellBounds(i, i).contains(e.getPoint())) choose.accept(model.get(i));
           }
         });
+  }
+
+  private void select(String member) {
+    for (int i = 0; i < model.size(); i++) {
+      if (!model.get(i).name().equals(member)) continue;
+      list.setSelectedIndex(i);
+      list.ensureIndexIsVisible(i);
+      return;
+    }
   }
 
   private int listWidth() {

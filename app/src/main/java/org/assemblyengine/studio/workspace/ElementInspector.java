@@ -1260,10 +1260,16 @@ final class ElementInspector extends ToolWindow {
   private void replaceElementForm(
       Element element, WorkspaceClient.Members reply, FormBinding binding, boolean repairable) {
     var previous = sameFormElement(element) ? elementForm : null;
+    var references =
+        new MemberForm.References(
+            binding.elements(),
+            referenceDetails(lsp.elements()),
+            settingPictures(element.kind()),
+            pickReference);
     var form =
         MemberForm.elementSettings(
             reply.members(),
-            binding.elements(),
+            references,
             binding.readOnly(),
             this::setMember,
             actions,
@@ -1271,8 +1277,9 @@ final class ElementInspector extends ToolWindow {
             shapes,
             drawing,
             focusRequest,
-            fresh -> configureForm(fresh, reply, repairable, element.kind()),
+            elementControls(element.kind(), reply.retained(), repairable),
             previous);
+    observeForm(form);
     if (elementForm != null) elementForm.dispose();
     elementForm = form;
     formBinding = binding;
@@ -1302,11 +1309,19 @@ final class ElementInspector extends ToolWindow {
     return kind == null ? MemberForm.SettingPictures.NONE : member -> source.find(kind, member);
   }
 
-  private void configureForm(
-      MemberForm form, WorkspaceClient.Members reply, boolean repairable, String kind) {
-    form.referenceDetails(referenceDetails(lsp.elements()));
-    form.pictures(settingPictures(kind));
-    if (repairable) form.onReadOnlyAction(blockingFindingAction(reply.retained()));
+  private MemberForm.ElementControls elementControls(
+      String kind, Retained retained, boolean repairable) {
+    return new MemberForm.ElementControls(
+        "cells".equals(kind) ? cellControls : null,
+        repairable ? blockingFindingAction(retained) : null,
+        repairable ? choiceRepair : null,
+        siteBounds,
+        gripFocusReason,
+        button -> replace(settingAction, button),
+        this::mountSelectionStrip);
+  }
+
+  private void observeForm(MemberForm form) {
     form.onInputChanged(memberEditNotice::refresh);
     form.onUncheckedLevel(() ->
         SwingUtilities.invokeLater(() ->
@@ -1314,14 +1329,7 @@ final class ElementInspector extends ToolWindow {
                 org.assemblyengine.studio.shapes.LevelValidation.UNCHECKED
                     + " "
                     + Actions.designUndoHint())));
-    if ("cells".equals(kind)) form.cellControls(cellControls);
-    form.onHeaderAction(button -> replace(settingAction, button));
     form.onShapeFocus(this::showElementTab);
-    if (gripFocusReason != null) form.onGripFocus(gripFocusReason);
-    if (repairable) form.choiceRepair(choiceRepair);
-    form.setSiteBounds(siteBounds);
-    form.onSelectionStrip(this::mountSelectionStrip);
-    if (pickReference != null) form.onPickReference(pickReference);
     form.onHelp(text -> {
       settingHelp.setText(text);
       settingHelp.setToolTipText(text.isEmpty() ? null : Html.literal(text));

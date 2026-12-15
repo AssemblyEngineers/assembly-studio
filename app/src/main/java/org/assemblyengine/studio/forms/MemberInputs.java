@@ -128,7 +128,7 @@ final class MemberInputs {
       Consumer<String> actions,
       Observer observer,
       MemberNumberInputs numbers,
-      MemberReferenceInputs.Options references) {
+      MemberForm.References references) {
     this.staged = staged;
     this.disabledReason = disabledReason;
     this.actions = actions;
