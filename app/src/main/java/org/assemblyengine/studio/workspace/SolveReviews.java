@@ -8,6 +8,7 @@ import java.util.function.Supplier;
 import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
+import org.assemblyengine.studio.workspace.EditorPanel.SolveAdmission;
 
 /// The solve under review and its acceptance admission. A review set is one offer in solve order,
 /// so no member can be submitted separately. The editor and transaction still check file versions,
@@ -62,15 +63,16 @@ final class SolveReviews {
 
     record CloseFile(Path design) implements Block {}
 
-    record Wait(String reason) implements Block {}
+    record EditorUnavailable(SolveAdmission admission) implements Block {}
   }
 
   record AcceptanceFacts(
-      long designGeneration, Long openVersion, boolean ownsJob, String editorReason) {}
+      long designGeneration, Long openVersion, boolean ownsJob, SolveAdmission editorAdmission) {}
 
   enum Admission {
     READY,
     WAIT_FOR_EDITOR,
+    EDITOR_CLOSED,
     ALREADY_QUEUED,
     STALE_DESIGN,
     STALE_REVIEW,
@@ -136,7 +138,7 @@ final class SolveReviews {
     return needsRerun() || designGeneration != batch.generation();
   }
 
-  Block batchBlock(long designGeneration, Predicate<Path> open, Supplier<String> admission) {
+  Block batchBlock(long designGeneration, Predicate<Path> open, Supplier<SolveAdmission> editor) {
     var batch = batch();
     if (outOfDate(batch, designGeneration)) return Block.OutOfDate.INSTANCE;
     for (var member : batch.members()) {
@@ -144,16 +146,16 @@ final class SolveReviews {
       // The command line solved the saved file and supplied no open document version.
       if (open.test(design)) return new Block.CloseFile(design);
     }
-    var why = admission.get();
-    return why == null ? null : new Block.Wait(why);
+    var admission = editor.get();
+    return admission == SolveAdmission.READY ? null : new Block.EditorUnavailable(admission);
   }
 
   boolean deferred() {
     return deferred != null;
   }
 
-  Admission admission(AcceptanceFacts facts) {
-    return admit(single(), facts.designGeneration(), facts);
+  Admission admission(Single review, AcceptanceFacts facts) {
+    return admit(review, facts.designGeneration(), facts);
   }
 
   private Admission admit(Single review, long pressedGeneration, AcceptanceFacts facts) {
@@ -164,7 +166,11 @@ final class SolveReviews {
     if (!facts.ownsJob()) return Admission.REPLACED_REVIEW;
     if (needsRerun()) return Admission.STALE_REVIEW;
     if (deferred != null) return Admission.ALREADY_QUEUED;
-    return facts.editorReason() == null ? Admission.READY : Admission.WAIT_FOR_EDITOR;
+    return switch (facts.editorAdmission()) {
+      case READY -> Admission.READY;
+      case BUSY -> Admission.WAIT_FOR_EDITOR;
+      case CLOSED -> Admission.EDITOR_CLOSED;
+    };
   }
 
   /// Waiting is available only for one solve. The press belongs to that exact review and edit
@@ -188,7 +194,7 @@ final class SolveReviews {
   /// leave a later press alone even if both were made against the same review and generation.
   Admission resume(Deferred waiting, AcceptanceFacts facts) {
     if (waiting == null || deferred != waiting) return Admission.REPLACED_PRESS;
-    if (facts.editorReason() != null) return Admission.WAIT_FOR_EDITOR;
+    if (facts.editorAdmission() == SolveAdmission.BUSY) return Admission.WAIT_FOR_EDITOR;
     cancelDeferred();
     // Report loss of the job first when both ownership and the design changed during the wait.
     if (!facts.ownsJob()) return Admission.REPLACED_REVIEW;

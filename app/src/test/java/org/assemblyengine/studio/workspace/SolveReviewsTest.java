@@ -13,6 +13,7 @@ import java.util.Optional;
 import org.assemblyengine.studio.cli.StaleSolve;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.StaleSolveEvents;
+import org.assemblyengine.studio.workspace.EditorPanel.SolveAdmission;
 import org.assemblyengine.studio.workspace.SolveReviews.AcceptanceFacts;
 import org.assemblyengine.studio.workspace.SolveReviews.Admission;
 import org.junit.jupiter.api.Test;
@@ -23,11 +24,11 @@ class SolveReviewsTest {
     var reviews = new SolveReviews();
     var review = single();
     reviews.show(review);
-    var ready = new AcceptanceFacts(7, null, true, null);
-    var checking = new AcceptanceFacts(7, null, true, "Waiting");
+    var ready = new AcceptanceFacts(7, null, true, SolveAdmission.READY);
+    var checking = new AcceptanceFacts(7, null, true, SolveAdmission.BUSY);
 
-    assertEquals(Admission.READY, reviews.admission(ready));
-    assertEquals(Admission.WAIT_FOR_EDITOR, reviews.admission(checking));
+    assertEquals(Admission.READY, reviews.admission(review, ready));
+    assertEquals(Admission.WAIT_FOR_EDITOR, reviews.admission(review, checking));
     var cancelled = reviews.defer(review, 7);
     assertEquals(Admission.WAIT_FOR_EDITOR, reviews.resume(cancelled, checking));
     assertSame(cancelled, reviews.cancelDeferred());
@@ -35,10 +36,23 @@ class SolveReviewsTest {
 
     assertSame(waiting, reviews.defer(review, 7));
     assertEquals(cancelled, waiting);
-    assertEquals(Admission.ALREADY_QUEUED, reviews.admission(ready));
+    assertEquals(Admission.ALREADY_QUEUED, reviews.admission(review, ready));
     assertEquals(Admission.REPLACED_PRESS, reviews.resume(cancelled, ready));
     assertEquals(Admission.READY, reviews.resume(waiting, ready));
     assertEquals(Admission.REPLACED_PRESS, reviews.resume(waiting, ready));
+  }
+
+  @Test
+  void aClosedEditorRefusesBothImmediateAndQueuedAcceptance() {
+    var reviews = new SolveReviews();
+    var review = single();
+    reviews.show(review);
+    var closed = new AcceptanceFacts(7, null, true, SolveAdmission.CLOSED);
+
+    assertEquals(Admission.EDITOR_CLOSED, reviews.admission(review, closed));
+    var waiting = reviews.defer(review, 7);
+    assertEquals(Admission.EDITOR_CLOSED, reviews.resume(waiting, closed));
+    assertFalse(reviews.deferred());
   }
 
   @Test
@@ -50,16 +64,16 @@ class SolveReviewsTest {
     var waiting = reviews.defer(current, 7);
     assertEquals(
         Admission.REPLACED_REVIEW,
-        reviews.resume(waiting, new AcceptanceFacts(7, null, false, null)));
+        reviews.resume(waiting, new AcceptanceFacts(7, null, false, SolveAdmission.READY)));
     assertFalse(reviews.canCommit(current, owner -> false));
 
     var nextPress = reviews.defer(current, 7);
     var replacement = single();
     assertEquals(current, replacement);
     reviews.show(replacement);
-    var ready = new AcceptanceFacts(7, null, true, null);
+    var ready = new AcceptanceFacts(7, null, true, SolveAdmission.READY);
     assertEquals(Admission.REPLACED_REVIEW, reviews.resume(nextPress, ready));
-    assertEquals(Admission.READY, reviews.admission(ready));
+    assertEquals(Admission.READY, reviews.admission(replacement, ready));
     assertFalse(reviews.canCommit(current, owner -> true));
     reviews.requireRerun(current);
     assertTrue(reviews.canCommit(replacement, owner -> true));
@@ -71,11 +85,11 @@ class SolveReviewsTest {
     var review = single();
     reviews.show(review);
 
-    var opened = new AcceptanceFacts(7, 1L, true, null);
-    assertEquals(Admission.STALE_DESIGN, reviews.admission(opened));
+    var opened = new AcceptanceFacts(7, 1L, true, SolveAdmission.READY);
+    assertEquals(Admission.STALE_DESIGN, reviews.admission(review, opened));
     assertEquals(Admission.STALE_DESIGN, reviews.resume(reviews.defer(review, 7), opened));
 
-    var edited = new AcceptanceFacts(8, null, true, null);
+    var edited = new AcceptanceFacts(8, null, true, SolveAdmission.READY);
     assertEquals(Admission.STALE_DESIGN, reviews.resume(reviews.defer(review, 7), edited));
   }
 
@@ -91,21 +105,22 @@ class SolveReviewsTest {
     assertTrue(reviews.canCommit(review, owner -> false));
     assertEquals(
         SolveReviews.Block.OutOfDate.INSTANCE,
-        reviews.batchBlock(8, file -> true, () -> "Waiting"));
+        reviews.batchBlock(8, file -> true, () -> SolveAdmission.BUSY));
     assertEquals(
         new SolveReviews.Block.CloseFile(Path.of("ramp.ae")),
-        reviews.batchBlock(7, Path.of("ramp.ae")::equals, () -> "Waiting"));
+        reviews.batchBlock(7, Path.of("ramp.ae")::equals, () -> SolveAdmission.BUSY));
     assertEquals(
-        new SolveReviews.Block.Wait("Waiting"),
-        reviews.batchBlock(7, file -> false, () -> "Waiting"));
-    assertNull(reviews.batchBlock(7, file -> false, () -> null));
+        new SolveReviews.Block.EditorUnavailable(SolveAdmission.BUSY),
+        reviews.batchBlock(7, file -> false, () -> SolveAdmission.BUSY));
+    assertNull(reviews.batchBlock(7, file -> false, () -> SolveAdmission.READY));
 
     assertFalse(reviews.designFileChanged(19));
     assertTrue(reviews.canCommit(review, owner -> false));
     assertTrue(reviews.designFileChanged(20));
     assertFalse(reviews.canCommit(review, owner -> false));
     assertEquals(
-        SolveReviews.Block.OutOfDate.INSTANCE, reviews.batchBlock(7, file -> false, () -> null));
+        SolveReviews.Block.OutOfDate.INSTANCE,
+        reviews.batchBlock(7, file -> false, () -> SolveAdmission.READY));
   }
 
   @Test

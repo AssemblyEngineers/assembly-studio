@@ -1572,6 +1572,42 @@ class JobResultWorkspaceTest {
   }
 
   @Test
+  void aCheckStartedDuringSavingProgressStillKeepsTheSinglePress() throws Exception {
+    var solved = channel.enableStore(site);
+    preview(JobSite.DONE);
+
+    runWhenAvailable(
+        ProposalController.ACCEPT,
+        () -> {
+          var accept = solveAcceptButton();
+          var check = new AtomicReference<SessionOperations.Token>();
+          // Publishing progress can notify a listener before the editor reserves the files.
+          PropertyChangeListener startCheck =
+              event -> {
+                if ("Saving".equals(event.getNewValue())) check.set(operations.begin());
+              };
+          accept.addPropertyChangeListener("text", startCheck);
+          try {
+            view.run(ProposalController.ACCEPT);
+            assertNotNull(check.get());
+            assertTrue(view.proposals().solveAcceptanceDeferred());
+            assertEquals("Cancel accept", accept.getText());
+            assertFalse(Files.exists(site.resolve(solved)));
+          } finally {
+            accept.removePropertyChangeListener("text", startCheck);
+            var pending = check.get();
+            if (pending != null) {
+              pending.workerExited();
+              pending.published();
+            }
+          }
+        });
+
+    awaitSolveAcceptance();
+    assertArrayEquals(JobSite.BYTES, Files.readAllBytes(site.resolve(solved)));
+  }
+
+  @Test
   void disposalClearsWaitingAndAcceptedStatus() throws Exception {
     preview(JobSite.DONE);
     whileDesignCheckRuns(() -> {

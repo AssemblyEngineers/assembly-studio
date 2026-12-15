@@ -61,6 +61,7 @@ import org.assemblyengine.studio.ui.Messages;
 import org.assemblyengine.studio.ui.ProblemDetails;
 import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.ui.Ui;
+import org.assemblyengine.studio.workspace.EditorPanel.SolveAdmission;
 import org.assemblyengine.studio.workspace.ProposedFileCheck.SavedText;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Block;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Command;
@@ -726,7 +727,7 @@ final class ProposalController implements AutoCloseable {
                 : "Accept or discard the open job result first.";
         case ACCEPT -> {
           var facts = solveAcceptanceFacts(single);
-          yield singleAcceptReason(solves.admission(facts), facts.editorReason());
+          yield singleAcceptReason(solves.admission(single, facts));
         }
         default -> "Accept or discard the open job result first.";
       };
@@ -1508,12 +1509,20 @@ final class ProposalController implements AutoCloseable {
     return Optional.ofNullable(accepted.get());
   }
 
-  boolean deferSolveAcceptance(String reason) {
-    // The action dispatcher reports the reason it saw. Admit the press against the live review.
-    if (closed || solves.single() == null || !EditorPanel.SOLVE_ADMISSION_WAIT.equals(reason))
-      return false;
-    run(ACCEPT);
-    return true;
+  boolean deferSolveAcceptance(String ignoredDispatchMessage) {
+    // The dispatcher has already refused this press. Its message is for display; only the live
+    // admission of a single solve can turn the press into a wait.
+    var review = solves.single();
+    if (review == null || generalReason(ACCEPT) != null) return false;
+    var facts = solveAcceptanceFacts(review);
+    return switch (solves.admission(review, facts)) {
+      case WAIT_FOR_EDITOR -> {
+        queueSolveAcceptance(review, facts.designGeneration());
+        yield true;
+      }
+      case ALREADY_QUEUED -> true;
+      default -> false;
+    };
   }
 
   private SolveReviews.AcceptanceFacts solveAcceptanceFacts(SolveReviews.Single review) {
@@ -1521,14 +1530,14 @@ final class ProposalController implements AutoCloseable {
         editor.designEditGeneration(),
         editor.openVersion(review.offer().design()),
         results.owns(review),
-        editor.solverAcceptanceReason());
+        editor.solveAdmission());
   }
 
-  private static String singleAcceptReason(SolveReviews.Admission admission, String editorReason) {
+  private static String singleAcceptReason(SolveReviews.Admission admission) {
     return switch (admission) {
       case READY -> null;
-      case WAIT_FOR_EDITOR -> editorReason;
-      case ALREADY_QUEUED -> EditorPanel.SOLVE_ADMISSION_WAIT;
+      case WAIT_FOR_EDITOR, ALREADY_QUEUED -> SolveAdmission.BUSY.reason();
+      case EDITOR_CLOSED -> SolveAdmission.CLOSED.reason();
       case STALE_DESIGN -> DESIGN_CHANGED;
       case STALE_REVIEW, REPLACED_PRESS, REPLACED_REVIEW -> SOLVE_UNAVAILABLE;
     };
@@ -1536,21 +1545,21 @@ final class ProposalController implements AutoCloseable {
 
   private void pressSolveAcceptance(SolveReviews.Single review) {
     var facts = solveAcceptanceFacts(review);
-    var admission = solves.admission(facts);
+    var admission = solves.admission(review, facts);
     switch (admission) {
       case READY -> {
         beginReviewDecision();
         acceptSolve(review, facts.designGeneration());
       }
       case ALREADY_QUEUED -> {}
-      case WAIT_FOR_EDITOR -> {
-        if (EditorPanel.SOLVE_ADMISSION_WAIT.equals(facts.editorReason())) {
-          beginReviewDecision();
-          showDeferredSolveAcceptance(solves.defer(review, facts.designGeneration()));
-        } else status.message(facts.editorReason());
-      }
-      default -> status.message(singleAcceptReason(admission, facts.editorReason()));
+      case WAIT_FOR_EDITOR -> queueSolveAcceptance(review, facts.designGeneration());
+      default -> status.message(singleAcceptReason(admission));
     }
+  }
+
+  private void queueSolveAcceptance(SolveReviews.Single review, long designGeneration) {
+    beginReviewDecision();
+    showDeferredSolveAcceptance(solves.defer(review, designGeneration));
   }
 
   private void showDeferredSolveAcceptance(SolveReviews.Deferred waiting) {
@@ -1573,6 +1582,7 @@ final class ProposalController implements AutoCloseable {
     switch (solves.resume(waiting, solveAcceptanceFacts(review))) {
       case READY -> acceptSolve(review, waiting.designGeneration());
       case WAIT_FOR_EDITOR, ALREADY_QUEUED, REPLACED_PRESS -> {}
+      case EDITOR_CLOSED -> showSolveAdmissionRefusal(review, SolveAdmission.CLOSED);
       case REPLACED_REVIEW ->
           refuseDeferredSolve(review, "This solve was replaced or disconnected. Solve again.");
       case STALE_DESIGN ->
@@ -1602,38 +1612,52 @@ final class ProposalController implements AutoCloseable {
     changingFiles = true;
     clearSolveAcceptanceMessages();
     solveView.saving(review);
-    editor.acceptSolvers(
-        review.requests(),
-        solverHost(review),
-        (accepted, problem) -> {
-          if (closed) return;
-          if (problem == null) publishAcceptedSolve(review, accepted);
-          else showSolveRefusal(review, designGeneration, problem);
-        });
+    if (closed) return;
+    var admission =
+        editor.acceptSolvers(
+            review.requests(),
+            solverHost(review),
+            (accepted, problem) -> {
+              if (closed) return;
+              if (problem == null) publishAcceptedSolve(review, accepted);
+              else showSolveRefusal(review, problem);
+            });
+    if (admission != SolveAdmission.READY) {
+      // Saving progress can publish UI changes before the editor takes its reservation.
+      if (review instanceof SolveReviews.Single single && admission == SolveAdmission.BUSY) {
+        changingFiles = false;
+        showDeferredSolveAcceptance(solves.defer(single, designGeneration));
+      } else showSolveAdmissionRefusal(review, admission);
+      return;
+    }
     pane.refreshActions();
     links.changed();
   }
 
-  private void showSolveRefusal(
-      SolveReviews.Offer review, long designGeneration, WorkspaceEditApplier.Refused problem) {
+  private void endSolveAcceptance(SolveReviews.Offer review) {
     changingFiles = false;
-    boolean admissionWait =
-        problem.details() == null && EditorPanel.SOLVE_ADMISSION_WAIT.equals(problem.message());
-    if (review instanceof SolveReviews.Single single && admissionWait) {
-      showDeferredSolveAcceptance(solves.defer(single, designGeneration));
-      return;
-    }
     endReviewDecision();
     solveView.endProgress(review);
-    if (problem.details() == null) status.message(problem.message());
-    else {
-      solves.requireRerun(review);
-      if (review instanceof SolveReviews.Single single)
-        previews.revokeData(single.offer().job(), single.origin(), "discarded");
-      else pane.solveOutOfDate(problem.message());
-      if (closed) return;
-      reviewProblem(problem.message(), problem.details(), null, null, null);
-    }
+  }
+
+  private void showSolveAdmissionRefusal(SolveReviews.Offer review, SolveAdmission refusal) {
+    endSolveAcceptance(review);
+    status.message(refusal.reason());
+    refreshSolveAcceptanceActions(review);
+  }
+
+  private void showSolveRefusal(SolveReviews.Offer review, WorkspaceEditApplier.Refused problem) {
+    endSolveAcceptance(review);
+    solves.requireRerun(review);
+    if (review instanceof SolveReviews.Single single)
+      previews.revokeData(single.offer().job(), single.origin(), "discarded");
+    else pane.solveOutOfDate(problem.message());
+    if (closed) return;
+    reviewProblem(problem.message(), problem.details(), null, null, null);
+    refreshSolveAcceptanceActions(review);
+  }
+
+  private void refreshSolveAcceptanceActions(SolveReviews.Offer review) {
     if (review instanceof SolveReviews.Single) pane.refreshActions();
     else refreshActions();
     links.changed();
@@ -1892,7 +1916,7 @@ final class ProposalController implements AutoCloseable {
         solves.batchBlock(
             editor.designEditGeneration(),
             design -> editor.hasTab(design) || editor.openVersion(design) != null,
-            editor::solverAcceptanceReason);
+            editor::solveAdmission);
     return switch (block) {
       case null -> null;
       case SolveReviews.Block.OutOfDate ignored ->
@@ -1903,7 +1927,8 @@ final class ProposalController implements AutoCloseable {
               "Close "
                   + close.design()
                   + " to accept. These solves were made from the saved file.");
-      case SolveReviews.Block.Wait wait -> new SetBlock(SetBlock.Kind.WAIT, wait.reason());
+      case SolveReviews.Block.EditorUnavailable blocked ->
+          new SetBlock(SetBlock.Kind.WAIT, blocked.admission().reason());
     };
   }
 
@@ -1934,7 +1959,7 @@ final class ProposalController implements AutoCloseable {
     noteDesignChangedAfterSolve();
     refreshActions();
     var waiting = solves.pending();
-    if (waiting != null && editor.solverAcceptanceReason() == null)
+    if (waiting != null && editor.solveAdmission() != SolveAdmission.BUSY)
       SwingUtilities.invokeLater(() -> resumeSolveAcceptance(waiting));
     scheduleWaitingJob();
   }

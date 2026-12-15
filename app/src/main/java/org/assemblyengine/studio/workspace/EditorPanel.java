@@ -75,6 +75,7 @@ import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal;
+import org.assemblyengine.studio.proposal.SolverAcceptance;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
@@ -2296,37 +2297,39 @@ final class EditorPanel extends ToolWindow {
 
   static final String SOLVE_ADMISSION_WAIT = "Waiting for the design check to finish.";
 
+  enum SolveAdmission {
+    READY(null),
+    BUSY(SOLVE_ADMISSION_WAIT),
+    CLOSED("The workspace is closed.");
+
+    private final String reason;
+
+    SolveAdmission(String reason) {
+      this.reason = reason;
+    }
+
+    String reason() {
+      return reason;
+    }
+  }
+
   long designEditGeneration() {
     return editing.designRevision();
   }
 
-  String solverAcceptanceReason() {
-    if (disposed) return "The workspace is closed.";
-    return isBusy() || operations.pending() ? SOLVE_ADMISSION_WAIT : null;
+  SolveAdmission solveAdmission() {
+    if (disposed) return SolveAdmission.CLOSED;
+    return isBusy() || operations.pending() ? SolveAdmission.BUSY : SolveAdmission.READY;
   }
 
-  void acceptSolver(
-      org.assemblyengine.studio.proposal.SolverOffer.Request request,
-      org.assemblyengine.studio.proposal.SolverAcceptance.Host host,
-      BiConsumer<org.assemblyengine.studio.proposal.SolverOffer, WorkspaceEditApplier.Refused>
-          done) {
-    acceptSolvers(
-        List.of(request),
-        host,
-        (accepted, problem) -> done.accept(accepted == null ? null : accepted.getFirst(), problem));
-  }
-
-  /// Accepts one solve, or every proposal of a review set together, as one transaction.
-  void acceptSolvers(
-      List<org.assemblyengine.studio.proposal.SolverOffer.Request> requests,
-      org.assemblyengine.studio.proposal.SolverAcceptance.Host host,
-      BiConsumer<List<org.assemblyengine.studio.proposal.SolverOffer>, WorkspaceEditApplier.Refused>
-          done) {
-    var why = solverAcceptanceReason();
-    if (why != null) {
-      done.accept(null, new WorkspaceEditApplier.Refused(why));
-      return;
-    }
+  /// Accepts one solve, or every proposal of a review set together, as one transaction. Only an
+  /// admitted transaction takes the editor reservation and calls the completion callback.
+  SolveAdmission acceptSolvers(
+      List<SolverOffer.Request> requests,
+      SolverAcceptance.Host host,
+      BiConsumer<List<SolverOffer>, WorkspaceEditApplier.Refused> done) {
+    var admission = solveAdmission();
+    if (admission != SolveAdmission.READY) return admission;
     busy = true;
     formatEditing(false);
     Runnable release =
@@ -2337,15 +2340,15 @@ final class EditorPanel extends ToolWindow {
         };
     fileQueue.submit(deliver -> {
       WorkspaceEditApplier.Refused problem = null;
-      List<org.assemblyengine.studio.proposal.SolverOffer> accepted = null;
+      List<SolverOffer> accepted = null;
       try {
-        var acceptance = new org.assemblyengine.studio.proposal.SolverAcceptance(site.root());
+        var acceptance = new SolverAcceptance(site.root());
         accepted =
             requests.size() == 1
                 ? List.of(acceptance.accept(requests.getFirst(), host))
                 : acceptance.acceptSet(requests, host);
       } catch (IOException | RuntimeException e) {
-        String reason = org.assemblyengine.studio.proposal.SolverAcceptance.refusalMessage(e);
+        String reason = SolverAcceptance.refusalMessage(e);
         var details = new java.io.StringWriter();
         e.printStackTrace(new java.io.PrintWriter(details));
         var binding = requests.getFirst().binding();
@@ -2381,6 +2384,7 @@ final class EditorPanel extends ToolWindow {
                         : LanguageServer.FileEvent.CHANGED);
           });
     });
+    return SolveAdmission.READY;
   }
 
   private static List<Path> solveDestinations(List<SolverOffer> offers) {
