@@ -22,6 +22,7 @@ import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JList;
+import javax.swing.JPanel;
 import javax.swing.JTextArea;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.demo.DemoSite;
@@ -102,9 +103,14 @@ class OperationResultsTest {
     installReceipt(ORIGINAL);
     installReceipt(REVERSAL);
     var view = workspace(Theme.DARK);
+    var host = onEdt(JPanel::new);
     try {
       SwingUtilities.invokeAndWait(() -> {
-        view.addNotify();
+        // The links require a displayable owner. A hidden parent keeps it off screen.
+        host.setVisible(false);
+        host.add(view);
+        host.addNotify();
+        assertFalse(view.isShowing());
         show(view, compared(rollback()));
         show(view, new State(apply(), Phase.DEFERRED, null, List.of(), "Verification is pending."));
       });
@@ -130,8 +136,11 @@ class OperationResultsTest {
           });
     } finally {
       SwingUtilities.invokeAndWait(() -> {
-        view.dispose();
-        view.removeNotify();
+        try {
+          view.dispose();
+        } finally {
+          host.removeNotify();
+        }
       });
     }
   }

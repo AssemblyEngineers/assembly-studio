@@ -3,6 +3,7 @@ package org.assemblyengine.studio.forms;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -20,6 +21,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.KeyStroke;
 import javax.swing.LayoutFocusTraversalPolicy;
@@ -107,12 +109,19 @@ final class PositionsFormTest {
       var writes = new ArrayList<MemberValue>();
       var form = form(reply(ROUTE_VALUE, true), writes, focus::grant, null);
       form.setFocusCycleRoot(true);
-      form.addNotify();
+      var host = new JPanel();
+      // An invisible parent gives Swing traversal displayable controls with no screen location.
+      host.setVisible(false);
+      host.add(form);
       focus.cleanup =
           () -> {
-            form.dispose();
-            form.removeNotify();
+            try {
+              form.dispose();
+            } finally {
+              host.removeNotify();
+            }
           };
+      host.addNotify();
       var traversal = headlessTraversal();
       var x = input(form, 2, 'X');
       var z = input(form, 2, 'Z');
@@ -120,9 +129,10 @@ final class PositionsFormTest {
       var remove = named(form, "remove-point-route-1", JButton.class);
       assertEquals("Y 7 in file", sourceY.getText());
       assertFalse(sourceY.isEditable());
-      assertEquals(
-          "Route Point 2 Y in file, 7", sourceY.getAccessibleContext().getAccessibleName());
-      assertTrue(sourceY.getAccessibleContext().getAccessibleDescription().contains("X and Z"));
+      var accessibleY = sourceY.getAccessibleContext();
+      assertEquals("Route Point 2 Y in file, 7", accessibleY.getAccessibleName());
+      assertTrue(accessibleY.getAccessibleDescription().contains("X and Z"));
+      assertNull(accessibleY.getAccessibleComponent().getLocationOnScreen());
       assertFalse(sourceY.isFocusable());
       assertSame(z, traversal.getComponentAfter(form, x));
       assertSame(x, traversal.getComponentBefore(form, z));

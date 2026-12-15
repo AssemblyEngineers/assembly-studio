@@ -23,6 +23,7 @@ import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.stream.Stream;
 import javax.swing.AbstractButton;
+import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.EarthworksSite;
@@ -53,20 +54,25 @@ class SlowEngineWorkspaceTest {
     var engine = slowProxy(fixture.engine());
     var clock = new ManualEngineTimer();
     var workspace = open(fixture, engine, clock);
-    var settings =
-        edt(() -> {
-          var panel =
-              SettingsDialog.createPanel(
-                  workspace.view(),
-                  workspace.view().engines(),
-                  () -> null,
-                  SettingsDialog.Page.ENGINE);
-          panel.addNotify();
-          return panel;
-        });
+    var settingsHost = edt(JPanel::new);
     Workspace stop = null;
     Workspace acknowledge = null;
     try {
+      var settings =
+          edt(() -> {
+            var panel =
+                SettingsDialog.createPanel(
+                    workspace.view(),
+                    workspace.view().engines(),
+                    () -> null,
+                    SettingsDialog.Page.ENGINE);
+            // Realize Settings under a hidden parent so it subscribes without a screen location.
+            settingsHost.setVisible(false);
+            settingsHost.add(panel);
+            settingsHost.addNotify();
+            assertFalse(panel.isShowing());
+            return panel;
+          });
       stop = open(EarthworksSite.copyTo(temporary.resolve("stop/site")), engine, clock);
       acknowledge =
           open(EarthworksSite.copyTo(temporary.resolve("keep-waiting/site")), engine, clock);
@@ -77,8 +83,8 @@ class SlowEngineWorkspaceTest {
       acknowledgeStart(acknowledge);
       verifyReadyAfterNinetySeconds(workspace, settings, clock, generation);
     } finally {
-      SwingUtilities.invokeAndWait(settings::removeNotify);
       try {
+        SwingUtilities.invokeAndWait(settingsHost::removeNotify);
         if (stop != null) close(stop, clock);
         if (acknowledge != null) close(acknowledge, clock);
       } finally {
