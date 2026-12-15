@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ae serve settings result",
-  "description": "The result of ae/workspace/settings, with the settings groups of used components and optional retained site protections.",
+  "description": "The result of ae/workspace/settings, with the settings groups of used components and optional site protections from the current binding.",
   "type": "object",
   "required": ["compile", "snapshot", "versions", "stale", "groups"],
   "additionalProperties": false,
@@ -15,7 +15,7 @@
     "stale": {"type": "boolean"},
     "groups": {"type": "array", "items": {"$ref": "#/$defs/group"}},
     "protections": {
-      "description": "Present only when requested and the retained snapshot knows the complete list of the site's protections. An empty array means the site has no protections. Boxes are in code point order of protection name.",
+      "description": "Present only when requested, the current compile has finished and produced the selected binding, and that binding captured the complete list of the site's protections. This may include a binding with findings and stale set to true. An empty array means the site has no protections. Boxes are in code point order of protection name.",
       "type": "array",
       "items": {"$ref": "#/$defs/protection"}
     }
