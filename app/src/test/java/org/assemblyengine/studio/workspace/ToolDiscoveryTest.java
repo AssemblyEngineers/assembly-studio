@@ -7,8 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.awt.Component;
+import java.awt.Container;
+import java.awt.Dimension;
 import java.lang.reflect.Proxy;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -20,10 +24,13 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.api.Viewport;
 import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.ServeRefusal;
@@ -33,11 +40,270 @@ import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.junit.jupiter.api.Test;
 
 class ToolDiscoveryTest {
+  @Test
+  void aPreviouslyAvailablePaletteInvocationCannotStartDuringANewCheck() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      edt(() -> {
+        String id = fixture.startAction();
+        var invoke = fixture.actions.availableInvocation(id).orElseThrow();
+        fixture.language.check++;
+        invoke.run();
+        assertTrue(fixture.channel.starts.isEmpty());
+        assertNotNull(fixture.actions.unavailableReason(id));
+      });
+    }
+  }
+
+  @Test
+  void aCheckWithTheSameSnapshotAndVersionsStillRefreshesAvailableTools() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      fixture.change(() -> fixture.language.check++);
+      fixture.assertDiscovering();
+      fixture.channel.nextCatalog().succeed("replacement");
+      fixture.assertReady("replacement");
+    }
+  }
+
+  @Test
+  void anOpenCreateElementDialogCannotUseAToolRemovedByTheNextCheck() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      var dialog = new AtomicReference<DialogScaffold>();
+      edt(() -> fixture.openScratchDialog(dialog));
+      fixture.change(() -> fixture.language.snapshot = Optional.of("new-compile"));
+      fixture.channel.nextCatalog().succeed("replacement");
+      fixture.assertReady("replacement");
+      edt(() -> {
+        assertFalse(dialog.get().primaryButton().isEnabled());
+        dialog.get().primaryButton().doClick(0);
+        assertTrue(fixture.channel.starts.isEmpty());
+      });
+      ReviewScreenshotTest.shootEveryTheme(
+          "drawing-tool-changed", dialog.get(), new Dimension(440, 420));
+    }
+  }
+
+  @Test
+  void aFailedSourceCheckCannotMakeTheRetainedCatalogActionable() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      fixture.change(() -> {
+        fixture.language.check++;
+        fixture.language.completedCheck = Optional.of(new LanguageServer.DesignCheck(2, false));
+      });
+      fixture.assertWaiting();
+      assertEquals(
+          "Open Findings to see what is preventing the design from loading.",
+          fixture.observe().scratch());
+      assertEquals(1, fixture.channel.requests.get());
+      fixture.change(() ->
+          fixture.language.completedCheck = Optional.of(new LanguageServer.DesignCheck(3, true)));
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+    }
+  }
+
+  @Test
+  void anOpenCreateElementDialogCannotUseAnIdenticalToolFromAnotherConnection() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      var dialog = new AtomicReference<DialogScaffold>();
+      edt(() -> fixture.openScratchDialog(dialog));
+      fixture.change(() -> fixture.language.generation++);
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      edt(() -> {
+        dialog.get().primaryButton().doClick(0);
+        assertTrue(fixture.channel.starts.isEmpty());
+      });
+    }
+  }
+
+  @Test
+  void aCreateElementDialogKeepsItsInputsWhenTheSameToolBecomesReadyAgain() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      var dialog = new AtomicReference<DialogScaffold>();
+      edt(() -> fixture.openScratchDialog(dialog));
+      fixture.change(() -> fixture.language.check++);
+      edt(() -> assertFalse(dialog.get().primaryButton().isEnabled()));
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> {
+        assertTrue(dialog.get().primaryButton().isEnabled());
+        dialog.get().primaryButton().doClick(0);
+        assertEquals(1, fixture.channel.starts.size());
+        assertEquals("original", fixture.channel.starts.getFirst().get("tool"));
+        assertEquals("new_piece", fixture.channel.starts.getFirst().get("name"));
+      });
+    }
+  }
+
+  @Test
+  void openingADesignFileWaitsForItsCheckAndStartsOnlyTheRequestedTool() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      var opened = new AtomicReference<Runnable>();
+      edt(() -> fixture.requestDrawingInClosedFile(opened));
+      fixture.change(() -> {
+        fixture.language.files = Map.of("piece.ae", 1, "other.ae", 1);
+        fixture.language.stale = true;
+        fixture.closedFile = null;
+        opened.get().run();
+        assertTrue(fixture.channel.starts.isEmpty());
+      });
+      fixture.change(() -> {
+        fixture.language.bound = fixture.language.files;
+        fixture.language.snapshot = Optional.of("opened-file-snapshot");
+        fixture.language.stale = false;
+      });
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> {
+        assertEquals(1, fixture.channel.starts.size());
+        assertEquals("original", fixture.channel.starts.getFirst().get("tool"));
+        assertEquals("other.ae", fixture.channel.starts.getFirst().get("path"));
+        assertEquals("opened-file-snapshot", fixture.channel.starts.getFirst().get("snapshot"));
+      });
+    }
+  }
+
+  @Test
+  void anEarlierFileOpenCannotStartAfterTheCatalogChanges() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      var opened = new AtomicReference<Runnable>();
+      edt(() -> fixture.requestDrawingInClosedFile(opened));
+      fixture.change(() -> fixture.language.snapshot = Optional.of("new-compile"));
+      fixture.channel.nextCatalog().succeed("replacement");
+      edt(() -> {
+        fixture.closedFile = null;
+        opened.get().run();
+        assertTrue(fixture.channel.starts.isEmpty());
+      });
+    }
+  }
+
+  @Test
+  void aNewDrawingChoiceSupersedesAnEarlierFileOpen() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      var opened = new AtomicReference<Runnable>();
+      var dialog = new AtomicReference<DialogScaffold>();
+      edt(() -> {
+        fixture.requestDrawingInClosedFile(opened);
+        fixture.openScratchDialog(dialog);
+        fixture.closedFile = null;
+        opened.get().run();
+        assertTrue(fixture.channel.starts.isEmpty());
+        dialog.get().primaryButton().doClick(0);
+        assertEquals(1, fixture.channel.starts.size());
+        assertEquals("piece.ae", fixture.channel.starts.getFirst().get("path"));
+      });
+    }
+  }
+
+  @Test
+  void aReplacementDuringTheEditorReadCannotReceiveTheStartOrItsRetry() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      edt(() -> {
+        fixture.readBuffer = () -> fixture.channel.generation++;
+        MenuBars.dispatch(fixture.context, fixture.startAction());
+        assertTrue(fixture.channel.starts.isEmpty());
+        assertEquals(
+            "The drawing tools changed. Choose a tool again.",
+            fixture.actions.unavailableReason("tools.retry-drawing"));
+        MenuBars.dispatch(fixture.context, "tools.retry-drawing");
+        assertTrue(fixture.channel.starts.isEmpty());
+      });
+    }
+  }
+
+  @Test
+  void activeModuleDrawingCanStillCancelWhileDiscoveryWaitsForAJob() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      var tool = new AtomicReference<Viewport.ToolRegistration>();
+      edt(() -> {
+        tool.set(fixture.register("original"));
+        tool.get().requestActivation();
+        assertEquals("1", fixture.panel.session().session());
+      });
+      fixture.change(() -> fixture.language.check++);
+      var listing = fixture.channel.nextCatalog();
+      edt(() -> {
+        assertTrue(fixture.panel.loading());
+        assertTrue(tool.get().unavailableReason().isEmpty());
+        listing.refuse(new ServeRefusal(-32803, "Job running", Map.of("job", "2")));
+      });
+      edt(() -> {
+        assertTrue(fixture.panel.loading());
+        tool.get().requestActivation();
+        assertNull(fixture.panel.session().session());
+        assertEquals(1, fixture.channel.cancellations);
+      });
+    }
+  }
+
+  @Test
+  void aModuleSwitchCannotBeginAToolRemovedWhileCancellationWasInFlight() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original", "replacement");
+      edt(() -> {
+        fixture.register("original").requestActivation();
+        fixture.channel.cancelling = new CompletableFuture<>();
+        fixture.register("replacement").requestActivation();
+        assertEquals(1, fixture.channel.cancellations);
+      });
+      fixture.change(() -> fixture.language.check++);
+      fixture.channel.nextCatalog().succeed("original");
+      edt(() -> {
+        fixture.channel.cancelling.complete(null);
+        assertEquals(1, fixture.channel.starts.size());
+        assertEquals("original", fixture.channel.starts.getFirst().get("tool"));
+        assertNull(fixture.panel.session().session());
+      });
+    }
+  }
+
+  @Test
+  void aHardFailureMakesOnlyTheCurrentCatalogRetryable() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+      fixture.change(() -> fixture.language.check++);
+      fixture.channel.nextCatalog().refuse(new IllegalStateException("Tool list unavailable"));
+      edt(() -> {
+        assertFalse(fixture.panel.loading());
+        assertNotNull(fixture.actions.unavailableReason(fixture.startAction()));
+        assertNull(fixture.actions.unavailableReason("tools.retry-list"));
+        assertNull(fixture.actions.unavailableReason("tools.notice-details"));
+        MenuBars.dispatch(fixture.context, "tools.retry-list");
+        assertNotNull(fixture.actions.unavailableReason("tools.retry-list"));
+      });
+      fixture.channel.nextCatalog().succeed("original");
+      fixture.assertReady("original");
+    }
+  }
+
   @Test
   void toolContentModifiedRetriesAutomaticallyWithoutALanguageChange() throws Exception {
     try (var fixture = new Fixture()) {
@@ -342,6 +608,9 @@ class ToolDiscoveryTest {
     final List<Observation> observations = new ArrayList<>();
     ToolPanel panel;
     View3dPane view;
+    ActionContext context;
+    String closedFile;
+    Runnable readBuffer = () -> {};
     final WorkspaceClient.Members recordedMembers;
 
     Fixture() throws Exception {
@@ -356,7 +625,7 @@ class ToolDiscoveryTest {
       edt(() -> {
         StudioTheme.install(Theme.DARK);
         view = new View3dPane(new SwitchingScene(null), text -> {});
-        var context =
+        context =
             new ActionContext() {
               @Override
               public void run(String id) {
@@ -391,12 +660,71 @@ class ToolDiscoveryTest {
                 actions,
                 context,
                 view,
-                path -> "original",
+                this::text,
                 (edit, done) -> fail("Discovery must not apply document edits"));
         bindSelection();
         panel.onStateChanged(() -> observations.add(snapshot()));
         observations.add(snapshot());
       });
+    }
+
+    private String text(String path) {
+      readBuffer.run();
+      return path.equals(closedFile) ? null : "original";
+    }
+
+    String startAction() {
+      return actions.actions().stream()
+          .map(action -> action.id())
+          .filter(id -> id.startsWith("tools.start."))
+          .findFirst()
+          .orElseThrow();
+    }
+
+    void openScratchDialog(AtomicReference<DialogScaffold> dialog) {
+      panel.activeFile(() -> "piece.ae");
+      panel.presentDialogs((form, title, modal) -> dialog.set(form));
+      MenuBars.dispatch(context, "tools.scratch");
+      nameField(dialog.get()).setText("new_piece");
+    }
+
+    private static JTextField nameField(DialogScaffold dialog) {
+      var pending = new ArrayDeque<Component>();
+      pending.add(dialog);
+      while (!pending.isEmpty()) {
+        var next = pending.removeFirst();
+        if (next instanceof JTextField field
+            && "New element name".equals(field.getAccessibleContext().getAccessibleName()))
+          return field;
+        if (next instanceof Container container) pending.addAll(List.of(container.getComponents()));
+      }
+      throw new AssertionError("Expected the new element name field");
+    }
+
+    void requestDrawingInClosedFile(AtomicReference<Runnable> opened) {
+      panel.select(null);
+      closedFile = "other.ae";
+      panel.designFiles(() -> List.of(Path.of("other.ae")));
+      panel.openDesignFileForDrawing((file, done) -> {
+        assertEquals(Path.of(closedFile), file);
+        opened.set(done);
+      });
+      register("original").requestActivation();
+      assertNotNull(opened.get());
+    }
+
+    Viewport.ToolRegistration register(String name) {
+      return panel.registerAuthoringTool(
+          "fixture.test",
+          new Viewport.Tool(
+              name,
+              ToolPanel.humanTitle(name),
+              "Draw a piece.",
+              "area",
+              name,
+              "fixture.test." + name,
+              Optional::empty,
+              true));
     }
 
     // The Inspector republishes members after each bound compile, independently of tool discovery.
@@ -536,6 +864,8 @@ class ToolDiscoveryTest {
   private static final class MutableLanguage {
     LanguageServer.State state = LanguageServer.State.READY;
     long generation = 1;
+    long check;
+    Optional<LanguageServer.DesignCheck> completedCheck = Optional.empty();
     Map<String, Integer> files = Map.of("piece.ae", 1);
     Map<String, Integer> bound = files;
     Optional<String> snapshot = Optional.of("initial-snapshot");
@@ -551,11 +881,14 @@ class ToolDiscoveryTest {
                     switch (method.getName()) {
                       case "state" -> state;
                       case "connectionGeneration" -> generation;
+                      case "designCheckRevision" -> check;
+                      case "completedDesignCheck" -> completedCheck;
                       case "fileVersions" -> files;
                       case "elementVersions" -> bound;
                       case "elementsSnapshot" -> snapshot;
                       case "elementsStale" -> stale;
                       case "checkingDesign" -> state == LanguageServer.State.READY && stale;
+                      case "diagnostics", "elements" -> List.of();
                       case "onChange" -> {
                         var listener = (Runnable) args[0];
                         listeners.add(listener);
@@ -566,8 +899,9 @@ class ToolDiscoveryTest {
   }
 
   private record Catalog(CompletableFuture<Object> tools) {
-    void succeed(String name) {
-      tools.complete(toolReply(name));
+    void succeed(String... names) {
+      tools.complete(
+          Map.of("tools", List.of(names).stream().map(ToolDiscoveryTest::toolReply).toList()));
     }
 
     void refuse(Throwable failure) {
@@ -577,29 +911,49 @@ class ToolDiscoveryTest {
 
   private static Object toolReply(String name) {
     return Map.of(
-        "tools",
-        List.of(
-            Map.of(
-                "component",
-                "fixture.test",
-                "name",
-                name,
-                "kinds",
-                List.of("test_piece"),
-                "picks",
-                List.of(),
-                "ranges",
-                List.of(),
-                "handles",
-                List.of(Map.of("name", "points", "axes", List.of("x", "z"), "snap", 1000L)))));
+        "component",
+        "fixture.test",
+        "name",
+        name,
+        "kinds",
+        List.of("test_piece"),
+        "picks",
+        List.of(),
+        "ranges",
+        List.of(),
+        "handles",
+        List.of(Map.of("name", "points", "axes", List.of("x", "z"), "snap", 1000L)));
   }
 
   private static final class ControlledChannel implements ServeChannel {
     final AtomicInteger requests = new AtomicInteger();
     final BlockingQueue<CompletableFuture<Object>> tools = new LinkedBlockingQueue<>();
+    final List<Map<String, Object>> starts = new ArrayList<>();
+    CompletableFuture<Object> cancelling = CompletableFuture.completedFuture(null);
+    int cancellations;
+    long generation;
 
     @Override
     public CompletableFuture<Object> request(String method, Map<String, Object> params) {
+      if (method.equals("ae/tool/begin") || method.equals("ae/tool/scratch")) {
+        starts.add(params);
+        return CompletableFuture.completedFuture(
+            Map.of(
+                "session",
+                Integer.toString(starts.size()),
+                "handles",
+                List.of(),
+                "overlay",
+                List.of(),
+                "picks",
+                List.of(),
+                "ranges",
+                List.of()));
+      }
+      if (method.equals("ae/tool/cancel")) {
+        cancellations++;
+        return cancelling;
+      }
       assertTrue(params == null || params.isEmpty(), "Discovery lists have no parameters");
       var future = new CompletableFuture<Object>();
       switch (method) {
@@ -608,6 +962,11 @@ class ToolDiscoveryTest {
       }
       requests.incrementAndGet();
       return future;
+    }
+
+    @Override
+    public long generation() {
+      return generation;
     }
 
     Catalog nextCatalog() throws Exception {

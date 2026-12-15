@@ -1,5 +1,7 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -23,10 +25,14 @@ import java.util.function.Consumer;
 import java.util.function.Predicate;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
+import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.actions.ActionContext;
+import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.actions.SiteActions;
+import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.lsp.LanguageContext;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.lsp.LiveLanguageServer;
 import org.assemblyengine.studio.serve.ServeChannel;
 import org.assemblyengine.studio.serve.WorkspaceClient;
@@ -47,6 +53,92 @@ class RealToolDiscoveryTest {
   private static final String TRACE = declaredId("tools.solve", "trace");
   private static final Path PIECE = Path.of("piece.ae");
   @TempDir Path temp;
+
+  @Test
+  void earthworksStartsTheSelectedToolAfterOpeningACheckedDesignTab() throws Exception {
+    var fixture = EarthworksWorkspaceFixture.copy(temp);
+    var model = DemoSite.openLocal(fixture.site());
+    var view = fixture.open(Theme.DARK, model);
+    var engine = (LanguageServerSession) model.lsp();
+    var design = EarthworksWorkspaceFixture.DESIGN;
+    var original = Files.readString(fixture.site().resolve(design));
+    try {
+      view.extensionSession().ready().get(15, TimeUnit.SECONDS);
+      WorkspaceTestSupport.awaitLoaded(view);
+      fixture.selectStoredInputs(engine);
+      EarthworksWorkspaceFixture.awaitGrade(engine, 60);
+      showSiteFileWithDesignClosed(view, design);
+      var action =
+          onEdt(() ->
+              view.siteActions().actions().stream()
+                  .filter(candidate -> candidate.id().startsWith("extension.earthworks.action."))
+                  .filter(candidate -> candidate.name().equals("Water body"))
+                  .findFirst()
+                  .orElseThrow()
+                  .id());
+      awaitState(() -> view.unavailableReason(action) == null, "the Earthworks water tool", 20);
+      SwingUtilities.invokeAndWait(() -> MenuBars.dispatch(view, action));
+      awaitWaterDrawing(view, engine, action);
+      assertEquals(design, onEdt(() -> view.editorPanel().currentFile()));
+      assertTrue(engine.fileVersions().containsKey(design.toString()));
+      SwingUtilities.invokeAndWait(() -> MenuBars.dispatch(view, "tools.cancel"));
+      awaitState(() -> view.toolsForTest().session().tool() == null, "drawing cancellation", 20);
+      assertEquals(original, Files.readString(fixture.site().resolve(design)));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static void awaitWaterDrawing(
+      WorkspaceView view, LanguageServerSession engine, String action) throws Exception {
+    try {
+      awaitState(() -> view.ownsActiveTool("earthworks", "water"), "a bound water drawing", 10);
+    } catch (AssertionError failure) {
+      throw new AssertionError(
+          onEdt(() -> {
+            var session = view.toolsForTest().session();
+            return "Earthworks drawing did not start. "
+                + "Action: "
+                + action
+                + " ("
+                + view.unavailableReason(action)
+                + "). "
+                + "Current file: "
+                + view.editorPanel().currentFile()
+                + ". "
+                + "Catalog: "
+                + view.unavailableReason("tools.scratch")
+                + ". "
+                + "Engine: "
+                + engine.state()
+                + ", check "
+                + engine.completedDesignCheck()
+                + ". "
+                + "Drawing: "
+                + session.tool()
+                + ", "
+                + session.message()
+                + ", "
+                + session.notice();
+          }),
+          failure);
+    }
+  }
+
+  private static void showSiteFileWithDesignClosed(WorkspaceView view, Path design)
+      throws Exception {
+    var siteFile = Path.of("site.ae");
+    var editor = view.editorPanel();
+    SwingUtilities.invokeAndWait(() -> editor.open(siteFile));
+    awaitState(() -> siteFile.equals(editor.currentFile()), "the site file", 20);
+    SwingUtilities.invokeAndWait(() -> {
+      if (editor.selectPath(design)) {
+        assertTrue(editor.closeCurrent());
+        assertTrue(editor.selectPath(siteFile));
+      }
+      view.selectElementForTest(null);
+    });
+  }
 
   @Test
   void pinnedRuntimeRediscoversUnsavedVersionsAndRestoredDocumentsAfterRestart() throws Exception {
