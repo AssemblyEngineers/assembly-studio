@@ -2,7 +2,6 @@ package org.assemblyengine.studio.workspace;
 
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
-import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -22,7 +21,6 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
-import java.util.zip.ZipFile;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -95,11 +93,15 @@ final class LocalScene implements AutoCloseable {
     }
 
     static Gate of(LanguageServer lsp, Optional<Path> archive) {
+      return of(lsp, lsp.context(), archive);
+    }
+
+    private static Gate of(
+        LanguageServer lsp, Optional<LanguageContext> context, Optional<Path> archive) {
       var engine = engine(lsp, true);
       if (engine != null) return engine;
       var state = lsp.state();
-      var snapshot =
-          lsp.context().map(LanguageContext::snapshot).map(LanguageContext.Input::selector);
+      var snapshot = context.map(LanguageContext::snapshot).map(LanguageContext.Input::selector);
       if (snapshot.isEmpty()) {
         if (state == LanguageServer.State.RELOADING) {
           return new Gate(Kind.STARTING, "Waiting for the engine", "", null, Optional.empty());
@@ -112,6 +114,15 @@ final class LocalScene implements AutoCloseable {
             Optional.empty());
       }
       return new Gate(Kind.READY, "", "", snapshot.get(), archive);
+    }
+
+    Gate withArchive(SceneAssets.Validated validated) {
+      return new Gate(
+          kind,
+          title,
+          text,
+          snapshot,
+          Optional.ofNullable(validated).map(SceneAssets.Validated::path));
     }
   }
 
@@ -158,7 +169,6 @@ final class LocalScene implements AutoCloseable {
   static final String READING_WORLD = "Reading the world's tiles";
 
   private static final ThreadPoolExecutor EXTENTS = previewWorkers(2, "studio-scene-extent-");
-  private static final ThreadPoolExecutor ARCHIVES = previewWorkers(2, "studio-scene-archive-");
   private static final ThreadPoolExecutor FRAMING = previewWorkers(2, "studio-scene-framing-");
 
   private static ThreadPoolExecutor previewWorkers(int count, String name) {
@@ -183,13 +193,12 @@ final class LocalScene implements AutoCloseable {
 
   private final Path site;
   private final LanguageServer lsp;
-  private final AssetArchiveStore store;
+  private final SceneAssets assets;
   private final View3dPane pane;
   private final SwitchingScene scene;
   private final Streamers streamers;
   private final Timer pause;
   private final Timer openingClock;
-  private final Timer archiveDeadline;
   // A camera move that swaps a few tiles is over in less time than a notice takes to read, and a
   // notice for it would only flash. So once the world has been shown, loading is said only when it
   // has gone on this long.
@@ -203,11 +212,6 @@ final class LocalScene implements AutoCloseable {
   private long lastAdvancement;
   private boolean abandoned;
   private TileStreamer.PreviewProgress previewProgress;
-  private long archiveGeneration;
-  private long archiveWriteGeneration;
-  private long hintWriteGeneration;
-  private FutureTask<Void> archiveRead;
-  private boolean archiveReady;
   private final AtomicBoolean meshUpdateQueued = new AtomicBoolean();
   private final AtomicReference<FramingRequest> framingRequested = new AtomicReference<>();
   // Only the framing worker touches these. Existing tiles need no second scan for the same point.
@@ -237,23 +241,11 @@ final class LocalScene implements AutoCloseable {
     this.actions = actions;
   }
 
-  private Optional<Path> usableArchive = Optional.empty();
-  private Optional<Path> archive = Optional.empty();
-  // A site without its own archive can reuse an archive for the same game version.
-  private final GameAssets games;
-  // Whether the archive is the one known for the game of the site's block list, rather than one
-  // the builder chose for this site.
-  private boolean archiveOfGame;
-  // The block list whose game the known archive was last looked for.
-  private String gameLookedUp;
-  // Whether the builder removed this site's archive, so none is taken up for it.
-  private boolean archiveRemoved;
-  private static final String ARCHIVE_WRITE_PROBLEM = "archive-settings";
-  private static final String HINT_WRITE_PROBLEM = "archive-hint";
   private static final String CHOOSE_ARCHIVE = "scene.choose-assets";
-  private boolean archiveCheckFailed;
-  private boolean assetHintDismissed;
-  private boolean offeringAssets;
+
+  private record AssetNotice(boolean hint, String problem) {}
+
+  private AssetNotice assetNotice = new AssetNotice(false, null);
   private Active active;
   private SolveStatus solveStatus;
   private boolean closed;
@@ -278,7 +270,7 @@ final class LocalScene implements AutoCloseable {
   private static final class Active {
     final TileStreamer streamer;
     final String snapshot;
-    final Optional<Path> archive;
+    final SceneAssets.Validated archive;
     Optional<SnapshotExtent> extent = Optional.empty();
     FutureTask<Void> extentRead;
     boolean extentKnown;
@@ -292,7 +284,7 @@ final class LocalScene implements AutoCloseable {
     String failure;
     Throwable designFailure;
 
-    Active(TileStreamer streamer, String snapshot, Optional<Path> archive) {
+    Active(TileStreamer streamer, String snapshot, SceneAssets.Validated archive) {
       this.streamer = streamer;
       this.snapshot = snapshot;
       this.archive = archive;
@@ -341,38 +333,14 @@ final class LocalScene implements AutoCloseable {
       SwitchingScene scene,
       Streamers streamers,
       int pauseMillis) {
-    this.games = games;
     this.site = site;
     this.lsp = lsp;
-    this.store = store;
     this.pane = pane;
     this.scene = scene;
     this.streamers = streamers;
     this.openingClock = new Timer(1000, event -> renderProgress());
-    this.archiveDeadline =
-        new Timer(5000, event -> archiveUnreadable("The archive check timed out."));
-    archiveDeadline.setRepeats(false);
     this.loadingNotice = new Timer(LOADING_NOTICE_MILLIS, event -> loadingNoticeDue());
     loadingNotice.setRepeats(false);
-    archiveReady = store.file() == null;
-    if (!archiveReady) {
-      long generation = archiveGeneration;
-      readArchive(() -> {
-        var saved = store.read();
-        var usable = saved.filter(LocalScene::usableArchive);
-        boolean dismissed = store.hintDismissed();
-        boolean removed = store.removed();
-        return () -> {
-          if (closed || generation != archiveGeneration) return;
-          assetHintDismissed |= dismissed;
-          archiveRemoved = removed;
-          archiveReady = true;
-          archive = saved;
-          usableArchive = usable;
-          reconcile();
-        };
-      });
-    }
     this.pause =
         new Timer(
             pauseMillis,
@@ -406,6 +374,8 @@ final class LocalScene implements AutoCloseable {
         active.design.pick(ray, keepSelection, current);
       }
     });
+    this.assets =
+        new SceneAssets(site, store, games, this::archiveChecked, this::archiveWriteProblem);
     reconcile();
   }
 
@@ -539,6 +509,7 @@ final class LocalScene implements AutoCloseable {
       from.streamer.stopLoading();
     } else {
       abandoned = true;
+      if (previous != null && previous.stage() == OpeningStage.ARCHIVE) assets.cancelOpeningCheck();
     }
     opening(null, 0, 0);
     pane.waitingForScene(false);
@@ -610,7 +581,7 @@ final class LocalScene implements AutoCloseable {
   }
 
   Optional<Path> selectedArchive() {
-    return archive;
+    return assets.selected();
   }
 
   Runnable onArchiveChange(Runnable listener) {
@@ -623,34 +594,7 @@ final class LocalScene implements AutoCloseable {
   }
 
   void clearArchive() {
-    if (closed) return;
-    archiveOfGame = false;
-    archiveRemoved = true;
-    archive = Optional.empty();
-    usableArchive = Optional.empty();
-    archiveReady = true;
-    archiveGeneration++;
-    cancelArchiveRead();
-    clearArchiveCheckProblem();
-    saveArchive(
-        ARCHIVE_WRITE_PROBLEM,
-        store::clear,
-        "Studio could not remove the saved asset archive for this site.");
-    reconcile();
-    List.copyOf(archiveListeners).forEach(Runnable::run);
-  }
-
-  private static boolean usableArchive(Path path) {
-    try {
-      SceneTile.requireRegularFile(path);
-    } catch (IOException | RuntimeException unreadable) {
-      return false;
-    }
-    try (var zip = new ZipFile(path.toFile())) {
-      return zip.size() > 0;
-    } catch (IOException | RuntimeException unreadable) {
-      return false;
-    }
+    assets.clear();
   }
 
   /// Joins the scene to the window's selection: a click on a design cell selects its element and
@@ -783,7 +727,7 @@ final class LocalScene implements AutoCloseable {
   String layerUnavailable(SceneTile.Layer layer) {
     if (hasScene()) return null;
     if (closed) return "The site preview is closed.";
-    var gate = setupGate();
+    var gate = setupGate(lsp.context());
     return switch (gate.kind()) {
       case UNTRUSTED, NO_SERVICE -> gate.text();
       case STARTING -> "Waiting for the engine to start.";
@@ -818,200 +762,82 @@ final class LocalScene implements AutoCloseable {
   CompletableFuture<Void> chooseArchive() {
     if (closed) return CompletableFuture.completedFuture(null);
     var chosen = chooser.get();
-    if (chosen.isEmpty()) return CompletableFuture.completedFuture(null);
-    archive = chosen.map(path -> path.toAbsolutePath().normalize());
-    archiveOfGame = false;
-    archiveRemoved = false;
-    clearArchiveCheckProblem();
-    long generation = ++archiveGeneration;
-    Path selected = archive.orElseThrow();
-    var saved =
-        saveArchive(
-            ARCHIVE_WRITE_PROBLEM,
-            () -> store.save(selected),
-            "Studio could not save the asset archive for this site.");
-    readArchive(() -> {
-      boolean usable = usableArchive(selected);
-      return () -> {
-        if (closed || generation != archiveGeneration) return;
-        archiveReady = true;
-        usableArchive = usable ? Optional.of(selected) : Optional.empty();
-        reconcile();
-        if (!usable) reportArchiveCheck("This file is not a readable asset archive: " + selected);
-        List.copyOf(archiveListeners).forEach(Runnable::run);
-      };
-    });
-    return saved;
-  }
-
-  /// Looks for the archive Studio knows for the game of the site's block list, when the site has
-  /// none of its own and the builder did not remove it, before the scene is drawn: the archive is
-  /// read for the game it was built for, so one of another version is never drawn with. Returns
-  /// whether a look began.
-  private boolean lookUpGameArchive() {
-    if (archiveRemoved || games.directory() == null) return false;
-    if (archive.isPresent() && !archiveOfGame) return false;
-    var registry =
-        lsp.context()
-            .map(LanguageContext::registry)
-            .map(LanguageContext.Input::selector)
-            .orElse(null);
-    if (registry == null || registry.equals(gameLookedUp)) return false;
-    gameLookedUp = registry;
-    archiveReady = false;
-    long generation = archiveGeneration;
-    readArchive(() -> {
-      var found =
-          GameAssets.registryGame(site, registry)
-              .flatMap(games::known)
-              .filter(LocalScene::usableArchive)
-              .map(path -> path.toAbsolutePath().normalize());
-      return () -> {
-        if (closed || generation != archiveGeneration) return;
-        archiveReady = true;
-        boolean changed = !archive.equals(found);
-        // A block list of another game leaves the archive of the first behind.
-        archiveOfGame = found.isPresent();
-        archive = found;
-        usableArchive = found;
-        reconcile();
-        if (changed) List.copyOf(archiveListeners).forEach(Runnable::run);
-      };
-    });
-    return true;
-  }
-
-  private void readArchive(Supplier<Runnable> read) {
-    cancelArchiveRead();
-    long generation = archiveGeneration;
-    archiveRead =
-        new FutureTask<>(
-            () -> {
-              try {
-                var publish = read.get();
-                SwingUtilities.invokeLater(() -> {
-                  if (closed || generation != archiveGeneration) return;
-                  archiveDeadline.stop();
-                  archiveRead = null;
-                  publish.run();
-                });
-              } catch (Throwable failure) {
-                SwingUtilities.invokeLater(() -> {
-                  if (!closed && generation == archiveGeneration)
-                    archiveUnreadable(failure.toString());
-                });
-                if (failure instanceof Error fatal) {
-                  var thread = Thread.currentThread();
-                  thread.getUncaughtExceptionHandler().uncaughtException(thread, fatal);
-                }
-              }
-            },
-            null);
-    try {
-      ARCHIVES.execute(archiveRead);
-      archiveDeadline.restart();
-    } catch (RejectedExecutionException refused) {
-      SwingUtilities.invokeLater(() -> {
-        if (!closed && generation == archiveGeneration) archiveUnreadable(refused.toString());
-      });
-    }
-  }
-
-  private void archiveUnreadable(String detail) {
-    if (closed || archiveRead == null) return;
-    cancelArchiveRead();
-    archiveGeneration++;
-    archiveReady = true;
-    usableArchive = Optional.empty();
-    // The archive is optional; inability to validate it must not delay world data.
+    if (closed || chosen.isEmpty()) return CompletableFuture.completedFuture(null);
+    var saved = assets.choose(chosen.get());
     reconcile();
-    reportArchiveCheck(detail);
-  }
-
-  private void reportArchiveCheck(String detail) {
-    archiveCheckFailed = true;
-    pane.noticeAction(
-        "Could not check the asset archive.",
-        "Choose asset archive…",
-        CHOOSE_ARCHIVE,
-        this::requestArchive,
-        detail);
-  }
-
-  private void clearArchiveCheckProblem() {
-    if (!archiveCheckFailed) return;
-    archiveCheckFailed = false;
-    pane.clearNoticeAction(CHOOSE_ARCHIVE);
-    if (offeringAssets) pane.assetHint(true, this::requestArchive, this::requestDismissAssetHint);
-  }
-
-  private void cancelArchiveRead() {
-    archiveDeadline.stop();
-    var task = archiveRead;
-    archiveRead = null;
-    if (task == null) return;
-    if (ARCHIVES.remove(task)) task.cancel(false);
-    else SceneClient.interruptRead(task);
-  }
-
-  @FunctionalInterface
-  private interface ArchiveWrite {
-    void run() throws IOException;
-  }
-
-  private CompletableFuture<Void> saveArchive(String owner, ArchiveWrite write, String message) {
-    long request =
-        owner.equals(HINT_WRITE_PROBLEM) ? ++hintWriteGeneration : ++archiveWriteGeneration;
-    pane.showPreviewProblem(owner, null);
-    var saved = store.queueWrite(write::run);
-    saved.whenComplete((ignored, failure) -> {
-      if (failure != null)
-        SwingUtilities.invokeLater(() -> {
-          long latest =
-              owner.equals(HINT_WRITE_PROBLEM) ? hintWriteGeneration : archiveWriteGeneration;
-          if (!closed && latest == request)
-            pane.showPreviewProblem(
-                owner,
-                new TileStreamer.PreviewProgress(
-                    message,
-                    0,
-                    0,
-                    failure.toString(),
-                    null,
-                    () -> saveArchive(owner, write, message)));
-        });
-    });
     return saved;
+  }
+
+  private void archiveChecked() {
+    reconcile();
+    notifyArchiveListeners();
+  }
+
+  private void notifyArchiveListeners() {
+    List.copyOf(archiveListeners).forEach(Runnable::run);
+  }
+
+  private void archiveWriteProblem(SceneAssets.Setting setting, SceneAssets.WriteProblem problem) {
+    var owner =
+        switch (setting) {
+          case ARCHIVE -> "archive-settings";
+          case HINT -> "archive-hint";
+        };
+    pane.showPreviewProblem(
+        owner,
+        problem == null
+            ? null
+            : new TileStreamer.PreviewProgress(
+                problem.message(), 0, 0, problem.cause().toString(), null, problem.retry()));
   }
 
   private Optional<Path> askForArchive() {
-    var start = archive.map(Path::getParent).orElse(site);
+    var start = assets.selected().map(Path::getParent).orElse(site);
     return FilePickers.file(pane, "Choose asset archive", "Use asset archive", start, "zip");
   }
 
-  private Gate setupGate() {
-    return trusted.getAsBoolean() ? Gate.of(lsp, usableArchive) : Gate.engine(lsp, false);
+  private Gate setupGate(Optional<LanguageContext> context) {
+    return trusted.getAsBoolean()
+        ? Gate.of(lsp, context, Optional.empty())
+        : Gate.engine(lsp, false);
   }
 
   /// Brings the streamer in line with the service, the snapshot and the archive. Cheap when nothing
   /// they hold has changed, so the workspace calls it on every change of the service.
   void reconcile() {
     if (closed || abandoned) return;
-    var gate = setupGate();
+    var context = lsp.context();
+    var gate = setupGate(context);
     if (gate.kind() != Kind.NO_SNAPSHOT) pane.outlineSetupNotice(null);
+    boolean pending = PreviewData.updating(lsp);
+    // Restart briefly clears the accepted context. Keep the current drawing while it is replaced.
+    if (pending && active != null && gate.kind() == Kind.STARTING) {
+      pane.updating(true);
+      return;
+    }
+    var previous = assets.selected();
+    boolean ready = gate.kind() == Kind.READY;
+    var registry =
+        ready
+            ? context
+                .map(LanguageContext::registry)
+                .map(LanguageContext.Input::selector)
+                .orElse(null)
+            : null;
+    assets.useRegistry(registry);
+    showAssetNotice(ready);
+    reconcileScene(gate, pending);
+    if (!previous.equals(assets.selected())) notifyArchiveListeners();
+  }
+
+  private void reconcileScene(Gate gate, boolean pending) {
     if (gate.kind() == Kind.UNTRUSTED) {
       pane.updating(false);
       end();
-      showAssetHint(false);
       pane.showEmpty(gate.title(), gate.text(), "Trust this site…", "language.trust", trustSite);
       return;
     }
-    boolean pending = PreviewData.updating(lsp);
     if (pending) pane.updating(true);
-    // Restart briefly clears the accepted context. Do not discard the current drawing or send
-    // more requests against the old context while its replacement is still being chosen.
-    if (pending && active != null && gate.kind() == Kind.STARTING) return;
-    showAssetHint(gate.kind() == Kind.READY && gate.archive().isEmpty());
     if (gate.kind() != Kind.READY) {
       showUnavailableScene(gate, pending);
       return;
@@ -1022,6 +848,7 @@ final class LocalScene implements AutoCloseable {
   private void showUnavailableScene(Gate gate, boolean pending) {
     if (!pending) pane.updating(false);
     if (gate.kind() == Kind.STARTING) {
+      if (opening != null && opening.stage() == OpeningStage.ARCHIVE) opening(null, 0, 0);
       pane.showEmpty(gate.title(), gate.text());
       return;
     }
@@ -1041,25 +868,25 @@ final class LocalScene implements AutoCloseable {
     }
   }
 
-  /// Reuses streamed tiles while the snapshot and archive still identify the same scene.
+  /// Keep the current scene while a replacement archive is checked. A new snapshot must never start
+  /// a streamer with an archive left over from the previous choice.
   private void reconcileReadyScene(Gate gate, boolean pending) {
-    if (!archiveReady || lookUpGameArchive()) {
-      opening(OpeningStage.ARCHIVE, 0, 0);
+    if (assets.checking()) {
+      if (active == null) opening(OpeningStage.ARCHIVE, 0, 0);
       return;
     }
-    if (active != null
-        && active.snapshot.equals(gate.snapshot())
-        && active.archive.equals(gate.archive())) {
+    var validated = assets.validated();
+    if (active != null && active.snapshot.equals(gate.snapshot()) && active.archive == validated) {
       if (!pending || !active.receivedTiles) active.design.sync();
       if (!pending) pane.updating(false);
       if (!active.framed) driveView();
       meshesChanged(active);
       return;
     }
-    startScene(gate, pending);
+    startScene(gate.withArchive(validated), pending, validated);
   }
 
-  private void startScene(Gate gate, boolean pending) {
+  private void startScene(Gate gate, boolean pending, SceneAssets.Validated validated) {
     end();
     pane.updating(pending);
     pane.notice(null);
@@ -1072,7 +899,7 @@ final class LocalScene implements AutoCloseable {
       endLoading(refused.toString(), true);
       return;
     }
-    var next = new Active(streamer, gate.snapshot(), gate.archive());
+    var next = new Active(streamer, gate.snapshot(), validated);
     next.design = new SceneDesign(pane, streamer, lsp, this::choose);
     if (actions != null) next.design.attachActions(actions);
     next.design.onShowWorld(() -> {
@@ -1588,15 +1415,30 @@ final class LocalScene implements AutoCloseable {
     else chooseSnapshot.run();
   }
 
-  private void showAssetHint(boolean untextured) {
-    boolean show = untextured && !assetHintDismissed;
-    if (show == offeringAssets) return;
-    offeringAssets = show;
-    pane.assetHint(offeringAssets, this::requestArchive, this::requestDismissAssetHint);
+  private void showAssetNotice(boolean ready) {
+    var problem = ready ? assets.checkProblem() : null;
+    boolean untextured =
+        assets.checking() ? active != null && active.archive == null : assets.validated() == null;
+    var next =
+        new AssetNotice(ready && untextured && problem == null && !assets.hintDismissed(), problem);
+    if (next.equals(assetNotice)) return;
+    assetNotice = next;
+    if (next.hint()) {
+      pane.assetHint(true, this::requestArchive, this::requestDismissAssetHint);
+    } else if (next.problem() != null) {
+      pane.noticeAction(
+          "Could not check the asset archive.",
+          "Choose asset archive…",
+          CHOOSE_ARCHIVE,
+          this::requestArchive,
+          next.problem());
+    } else {
+      pane.clearNoticeAction(CHOOSE_ARCHIVE);
+    }
   }
 
   boolean offeringAssets() {
-    return offeringAssets;
+    return assetNotice.hint();
   }
 
   private void requestDismissAssetHint() {
@@ -1605,17 +1447,9 @@ final class LocalScene implements AutoCloseable {
   }
 
   void dismissAssetHint() {
-    if (!offeringAssets) return;
-    assetHintDismissed = true;
-    showAssetHint(false);
-    try {
-      saveArchive(
-          HINT_WRITE_PROBLEM,
-          store::dismissHint,
-          "Studio could not save your choice to hide this hint.");
-    } catch (RejectedExecutionException closedArchiveStore) {
-      // The workspace has already closed.
-    }
+    if (closed || !offeringAssets()) return;
+    assets.dismissHint();
+    showAssetNotice(true);
   }
 
   private void requestArchive() {
@@ -1625,6 +1459,7 @@ final class LocalScene implements AutoCloseable {
 
   void retry() {
     abandoned = false;
+    assets.retry();
     end();
     reconcile();
   }
@@ -1650,9 +1485,11 @@ final class LocalScene implements AutoCloseable {
   @Override
   public void close() {
     if (closed) return;
+    closed = true;
+    assets.close();
+    showAssetNotice(false);
     pane.outlineSetupNotice(null);
     end();
-    closed = true;
-    cancelArchiveRead();
+    archiveListeners.clear();
   }
 }

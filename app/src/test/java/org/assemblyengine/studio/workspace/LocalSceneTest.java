@@ -3,6 +3,7 @@ package org.assemblyengine.studio.workspace;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -50,6 +51,7 @@ import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.Coordinates;
 import org.assemblyengine.studio.view3d.SwitchingScene;
 import org.assemblyengine.studio.view3d.TileStreamer;
+import org.assemblyengine.studio.view3d.VertexLayout;
 import org.assemblyengine.studio.view3d.View3dPane;
 import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.AfterEach;
@@ -250,7 +252,7 @@ class LocalSceneTest {
     start(Optional.empty());
     assertTrue(paneTexts().contains("Waiting for the engine"));
     assertTrue(made.isEmpty());
-    SwingUtilities.invokeAndWait(() -> assertEquals(null, button(pane, "Choose snapshot")));
+    SwingUtilities.invokeAndWait(() -> assertNull(button(pane, "Choose snapshot")));
   }
 
   @Test
@@ -468,11 +470,21 @@ class LocalSceneTest {
     ImageIO.write(image, "png", out.resolve(name + ".png").toFile());
   }
 
-  @Test
-  void choosingAnArchiveRemovesTheUntexturedBannerBeforeNewTilesArrive() throws Exception {
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void choosingAnArchiveReplacesTheUntexturedSceneAndLoadsItsTextures(Theme theme)
+      throws Exception {
     context.set(selected(SNAPSHOT));
-    start(Optional.empty());
+    start(Optional.empty(), AssetArchiveStore.NONE, view -> {}, theme);
+    var root = new JPanel(new BorderLayout());
+    onEdt(() -> {
+      root.add(pane, BorderLayout.CENTER);
+      root.setSize(800, 540);
+    });
+    await(() -> !made.getFirst().meshes().isEmpty());
+    assertTrue((firstFaceFlags(made.getFirst()) & VertexLayout.FLAG_UNTEXTURED) != 0);
     await(() -> paneTexts().contains("Untextured preview"));
+    capturePreview(root, "preview-before-choosing-archive-" + theme.id());
     channel.hold = true;
     SwingUtilities.invokeAndWait(() -> {
       var action = button(pane, "Choose asset archive…");
@@ -482,9 +494,22 @@ class LocalSceneTest {
       assertTrue(action.isVisible(), "the old state remains until validation finishes");
     });
     await(() -> made.size() == 2);
-    onEdt(() -> assertFalse(scene.offeringAssets()));
+    onEdt(() -> {
+      assertFalse(scene.offeringAssets());
+      assertNull(button(pane, "Choose asset archive…"));
+    });
     assertTrue(made.getLast().meshes().isEmpty(), "the next preview is still waiting");
     assertEquals(Optional.of(ARCHIVE.toAbsolutePath().normalize()), scene.selectedArchive());
+    channel.release();
+    await(() -> !made.getLast().meshes().isEmpty());
+    var textured = made.getLast();
+    assertEquals(0, firstFaceFlags(textured) & VertexLayout.FLAG_UNTEXTURED);
+    assertTrue(textured.atlas().lineage().startsWith(CONFORMANCE_ASSETS));
+    capturePreview(root, "preview-after-choosing-archive-" + theme.id());
+  }
+
+  private static int firstFaceFlags(TileStreamer streamer) {
+    return streamer.meshes().getFirst().vertices().getShort(VertexLayout.OFFSET_FLAGS);
   }
 
   @Test
@@ -519,9 +544,9 @@ class LocalSceneTest {
     await(() -> paneTexts().contains("Untextured preview"));
     onEdt(() -> {
       pane.setMode(ViewMode.PLAN);
-      assertEquals(null, button(pane, "Choose asset archive…"), "Top does not use textures");
+      assertNull(button(pane, "Choose asset archive…"), "Top does not use textures");
       pane.setMode(ViewMode.ELEVATION);
-      assertEquals(null, button(pane, "Choose asset archive…"), "Side does not use textures");
+      assertNull(button(pane, "Choose asset archive…"), "Side does not use textures");
       pane.setMode(ViewMode.RENDER);
       assertTrue(button(pane, "Choose asset archive…").isVisible());
     });
@@ -537,6 +562,10 @@ class LocalSceneTest {
     start(Optional.of(broken), store);
     assertEquals(List.of(Optional.empty()), openedArchives);
     await(() -> !made.getFirst().meshes().isEmpty());
+    onEdt(() -> {
+      assertFalse(scene.offeringAssets());
+      assertTrue(button(pane, "Choose asset archive…").isVisible());
+    });
     var changes = new AtomicInteger();
     SwingUtilities.invokeAndWait(() -> {
       scene.onArchiveChange(changes::incrementAndGet);
@@ -546,6 +575,7 @@ class LocalSceneTest {
     await(() -> store.read().isEmpty());
     assertEquals(1, changes.get());
     assertTrue(scene.hasScene());
+    onEdt(() -> assertTrue(scene.offeringAssets()));
   }
 
   // ---- the streamer's life ----
@@ -597,6 +627,100 @@ class LocalSceneTest {
   }
 
   @Test
+  void changingSnapshotDuringAnArchiveCheckDoesNotOpenItWithTheOldArchive() throws Exception {
+    context.set(selected(SNAPSHOT));
+    start(Optional.of(ARCHIVE));
+    var replacement = Files.copy(ARCHIVE, temp.resolve("replacement.zip"));
+    onEdt(() -> {
+      scene.chooseWith(() -> Optional.of(replacement));
+      scene.chooseArchive();
+      context.set(selected("bb22"));
+      scene.reconcile();
+      assertEquals(1, made.size(), "the new snapshot must wait for the selected archive");
+    });
+    await(() -> made.size() == 2);
+    assertEquals(List.of(Optional.of(ARCHIVE), Optional.of(replacement)), openedArchives);
+  }
+
+  @Test
+  void aSavedRelativeArchiveIsResolvedFromTheSiteLikeAnEngineAssetPath() throws Exception {
+    context.set(selected(SNAPSHOT));
+    var root = Files.createDirectories(temp.resolve("site"));
+    var archive = Files.copy(ARCHIVE, root.resolve("local assets.zip"));
+    var settings = Files.createDirectories(temp.resolve("config")).resolve("site.txt");
+    Files.writeString(settings, archive.getFileName() + "\n");
+    start(Optional.empty(), new AssetArchiveStore(settings));
+    assertEquals(List.of(Optional.of(archive)), openedArchives);
+  }
+
+  @Test
+  void cancellingTheFilePickerKeepsTheCurrentSceneAndSavedChoice() throws Exception {
+    context.set(selected(SNAPSHOT));
+    var store = new AssetArchiveStore(temp.resolve("config/site.txt"));
+    store.save(ARCHIVE);
+    start(Optional.empty(), store);
+    onEdt(() -> {
+      scene.chooseWith(Optional::empty);
+      scene.chooseArchive();
+      assertSame(made.getFirst(), scene.streamer().orElseThrow());
+    });
+    assertEquals(Optional.of(ARCHIVE), store.read());
+    assertEquals(1, made.size());
+  }
+
+  @Test
+  void cancellingAnOpeningArchiveCheckLeavesTheSavedChoiceForRetry() throws Exception {
+    var store = new AssetArchiveStore(temp.resolve("config/site.txt"));
+    var release = new CountDownLatch(1);
+    var saved =
+        store.queueWrite(() -> {
+          try {
+            if (!release.await(10, TimeUnit.SECONDS))
+              throw new IOException("The test did not release the write");
+          } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException(interrupted);
+          }
+          store.save(ARCHIVE);
+        });
+    try {
+      start(Optional.empty(), store);
+      context.set(selected(SNAPSHOT));
+      onEdt(() -> {
+        scene.reconcile();
+        assertEquals("Reading asset settings", scene.previewProgress().message());
+        scene.previewProgress().stop().run();
+        assertTrue(button(pane, "Retry").isVisible());
+      });
+    } finally {
+      release.countDown();
+    }
+    saved.get(5, TimeUnit.SECONDS);
+    onEdt(() -> {
+      assertTrue(made.isEmpty());
+      assertTrue(scene.selectedArchive().isEmpty());
+      button(pane, "Retry").doClick();
+    });
+    await(() -> made.size() == 1);
+    assertEquals(List.of(Optional.of(ARCHIVE)), openedArchives);
+  }
+
+  @Test
+  void choosingTheSamePathAgainBuildsANewAtlas() throws Exception {
+    context.set(selected(SNAPSHOT));
+    var archive = Files.copy(ARCHIVE, temp.resolve("textures.zip"));
+    start(Optional.of(archive));
+    var first = made.getFirst();
+    await(() -> !first.meshes().isEmpty());
+    onEdt(() -> {
+      scene.chooseWith(() -> Optional.of(archive));
+      scene.chooseArchive();
+    });
+    await(() -> made.size() == 2 && !made.getLast().meshes().isEmpty());
+    assertTrue(first.isClosed());
+  }
+
+  @Test
   void theChosenArchiveIsRememberedForTheSiteAndNotInIt() throws Exception {
     var earlier = new AssetArchiveStore(temp.resolve("config/asset-archives/earlier.txt"));
     assertEquals(Optional.empty(), earlier.read());
@@ -632,7 +756,10 @@ class LocalSceneTest {
       });
       scene.chooseArchive();
     });
-    await(() -> paneTexts().contains("Studio could not save the asset archive for this site."));
+    // The standing save problem yields to the new scene's loading progress.
+    await(() ->
+        made.size() == 2
+            && paneTexts().contains("Studio could not save the asset archive for this site."));
     assertFalse(paneTexts().contains("FileAlreadyExistsException"));
     Files.delete(parent);
     onEdt(() -> pane.runPreviewProgress("scene.retry-loading"));
@@ -1766,6 +1893,21 @@ class LocalSceneTest {
   }
 
   @Test
+  void clearingTheAcceptedBlockListDropsTheArchiveBorrowedForIt() throws Exception {
+    var known = archiveFor("1.20.1");
+    knowFor("1.20.1", known);
+    blockListOf("1.20.1");
+    start(Optional.empty());
+    await(() -> openedArchives.contains(Optional.of(known)));
+    onEdt(() -> {
+      context.set(selected(SNAPSHOT));
+      scene.reconcile();
+      assertEquals(Optional.empty(), scene.selectedArchive());
+    });
+    assertEquals(List.of(Optional.of(known), Optional.empty()), openedArchives);
+  }
+
+  @Test
   void anArchiveTheBuilderRemovedIsNotTakenUpAgain() throws Exception {
     knowFor("1.20.1", archiveFor("1.20.1"));
     blockListOf("1.20.1");
@@ -1774,6 +1916,21 @@ class LocalSceneTest {
     store.clear();
     start(Optional.empty(), store);
     assertEquals(List.of(Optional.empty()), openedArchives);
+  }
+
+  @Test
+  void retryCanFindAnArchiveInstalledAfterTheSiteWasOpened() throws Exception {
+    var known = archiveFor("1.20.1");
+    games = GameAssets.in(temp.resolve("config"));
+    blockListOf("1.20.1");
+    var store = new AssetArchiveStore(temp.resolve("config/site.txt"));
+    start(Optional.empty(), store);
+    assertEquals(List.of(Optional.empty()), openedArchives);
+    games.remember("1.20.1", known);
+    onEdt(scene::retry);
+    await(() -> made.size() == 2);
+    assertEquals(List.of(Optional.empty(), Optional.of(known)), openedArchives);
+    assertFalse(Files.exists(store.file()));
   }
 
   /// The test archive with the record `ae assets build` writes, naming `game`.

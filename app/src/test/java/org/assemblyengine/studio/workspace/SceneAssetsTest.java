@@ -1,0 +1,215 @@
+package org.assemblyengine.studio.workspace;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import javax.swing.SwingUtilities;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class SceneAssetsTest {
+  private static final String FIRST_REGISTRY = "a".repeat(64);
+  private static final String SECOND_REGISTRY = "b".repeat(64);
+
+  @TempDir Path temp;
+
+  private final ThreadPoolExecutor worker =
+      new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(16));
+  private final List<SceneAssets> owners = new ArrayList<>();
+
+  @AfterEach
+  void close() throws Exception {
+    SwingUtilities.invokeAndWait(() -> owners.forEach(SceneAssets::close));
+    worker.shutdownNow();
+    assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS));
+    AssetArchiveStore.flushWrites().get(5, TimeUnit.SECONDS);
+  }
+
+  @Test
+  void aPublishedReadCannotFinishTheCheckForANewerBlockList() throws Exception {
+    var site = Files.createDirectory(temp.resolve("site"));
+    var games = GameAssets.in(temp.resolve("config"));
+    install(site, games, FIRST_REGISTRY, "1.20.1");
+    var second = install(site, games, SECOND_REGISTRY, "1.21.1");
+    var published = new ArrayList<Optional<Path>>();
+
+    SwingUtilities.invokeAndWait(() -> {
+      var assets =
+          new SceneAssets(
+              site,
+              AssetArchiveStore.NONE,
+              games,
+              () -> published.add(owners.getFirst().selected()),
+              (setting, problem) -> {},
+              worker,
+              5000);
+      owners.add(assets);
+      assets.useRegistry(FIRST_REGISTRY);
+      workerBarrier();
+      assets.useRegistry(SECOND_REGISTRY);
+      workerBarrier();
+      assertTrue(assets.checking());
+      assertTrue(assets.selected().isEmpty());
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var assets = owners.getFirst();
+      assertFalse(assets.checking());
+      assertEquals(Optional.of(second), assets.selected());
+      assertEquals(List.of(Optional.of(second)), published);
+    });
+  }
+
+  @Test
+  void clearingWinsOverAValidationAlreadyWaitingOnTheEventThreadAndSurvivesReopening()
+      throws Exception {
+    var site = Files.createDirectory(temp.resolve("site"));
+    var games = GameAssets.in(temp.resolve("config"));
+    var archive = install(site, games, FIRST_REGISTRY, "1.20.1");
+    var store = new AssetArchiveStore(temp.resolve("config/site.txt"));
+    SwingUtilities.invokeAndWait(() -> {
+      var assets = open(site, store, games);
+      assets.choose(archive);
+      workerBarrier();
+      assets.clear();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var first = owners.getFirst();
+      assertTrue(first.selected().isEmpty());
+      assertNull(first.validated());
+      assertNull(first.checkProblem());
+      first.close();
+      open(site, store, games);
+      workerBarrier();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      var reopened = owners.getLast();
+      reopened.useRegistry(FIRST_REGISTRY);
+      assertFalse(reopened.checking());
+      assertTrue(reopened.selected().isEmpty());
+    });
+    assertTrue(store.removed());
+  }
+
+  @Test
+  void aSecondSiteCanBorrowAnInstalledArchiveAfterTheFirstSiteRemovedIt() throws Exception {
+    var first = Files.createDirectory(temp.resolve("first"));
+    var second = Files.createDirectory(temp.resolve("second"));
+    var games = GameAssets.in(temp.resolve("config"));
+    var known = install(second, games, FIRST_REGISTRY, "1.20.1");
+    writeRegistry(first, FIRST_REGISTRY, "1.20.1");
+    var firstStore = new AssetArchiveStore(temp.resolve("config/first.txt"));
+    var secondStore = new AssetArchiveStore(temp.resolve("config/second.txt"));
+    firstStore.clear();
+    SwingUtilities.invokeAndWait(() -> {
+      open(first, firstStore, games);
+      open(second, secondStore, games);
+      workerBarrier();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      owners.forEach(assets -> assets.useRegistry(FIRST_REGISTRY));
+      workerBarrier();
+    });
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(owners.getFirst().selected().isEmpty());
+      assertEquals(Optional.of(known), owners.getLast().selected());
+    });
+    assertFalse(Files.exists(secondStore.file()));
+  }
+
+  @Test
+  void aTimedOutCheckSettlesOnceAndDoesNotTakeTheOldPathIntoTheScene() throws Exception {
+    var site = Files.createDirectory(temp.resolve("site"));
+    var archive = archive("1.20.1");
+    var release = new CountDownLatch(1);
+    var settled = new CountDownLatch(1);
+    worker.execute(() -> {
+      try {
+        release.await();
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+      }
+    });
+    try {
+      SwingUtilities.invokeAndWait(() -> {
+        var assets =
+            new SceneAssets(
+                site,
+                AssetArchiveStore.NONE,
+                GameAssets.in(null),
+                settled::countDown,
+                (setting, problem) -> {},
+                worker,
+                50);
+        owners.add(assets);
+        assets.choose(archive);
+      });
+      assertTrue(settled.await(5, TimeUnit.SECONDS));
+    } finally {
+      release.countDown();
+    }
+    workerBarrier();
+    SwingUtilities.invokeAndWait(() -> {
+      var assets = owners.getFirst();
+      assertFalse(assets.checking());
+      assertNull(assets.validated());
+      assertEquals(Optional.of(archive), assets.selected());
+      assertEquals("The archive check timed out.", assets.checkProblem());
+    });
+  }
+
+  private SceneAssets open(Path site, AssetArchiveStore store, GameAssets games) {
+    var owner =
+        new SceneAssets(site, store, games, () -> {}, (setting, problem) -> {}, worker, 5000);
+    owners.add(owner);
+    return owner;
+  }
+
+  /// The checks have queued their results, which the EDT cannot process until the current event
+  /// returns. This makes the ordering independent of filesystem speed.
+  private void workerBarrier() {
+    var ran = new CountDownLatch(1);
+    worker.execute(ran::countDown);
+    try {
+      assertTrue(ran.await(5, TimeUnit.SECONDS));
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new AssertionError(interrupted);
+    }
+  }
+
+  private Path install(Path site, GameAssets games, String registry, String game) throws Exception {
+    var archive = archive(game);
+    games.remember(game, archive);
+    writeRegistry(site, registry, game);
+    return archive;
+  }
+
+  private static void writeRegistry(Path site, String digest, String game) throws Exception {
+    var directory = Files.createDirectories(site.resolve(".ae/registry"));
+    Files.writeString(directory.resolve(digest + ".json"), "{\"game\":\"" + game + "\"}");
+  }
+
+  private Path archive(String game) throws Exception {
+    var path = temp.resolve(game + ".zip");
+    try (var zip = new ZipOutputStream(Files.newOutputStream(path))) {
+      zip.putNextEntry(new ZipEntry("assembly-assets.json"));
+      zip.write(("{\"game\":\"" + game + "\"}").getBytes(StandardCharsets.UTF_8));
+    }
+    return path;
+  }
+}
