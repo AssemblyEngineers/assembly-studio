@@ -19,6 +19,7 @@ import java.awt.event.ComponentEvent;
 import java.awt.event.HierarchyEvent;
 import java.awt.event.MouseEvent;
 import java.awt.geom.Area;
+import java.beans.PropertyChangeListener;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -727,6 +728,22 @@ public final class View3dPane extends StudioPanel implements CameraMouse.Target 
   /// Reports changes even when an unavailable reference becomes available again at the same Y.
   public void onSelectionVisibilityChange(Runnable listener) {
     addPropertyChangeListener("selectionVisibility", event -> listener.run());
+  }
+
+  /// Tracks the selection reference and the settings a reveal can restore. The owner removes all
+  /// three listeners together when its workspace closes.
+  public Runnable observeSelectionView(Runnable visibilityChanged, Runnable viewChanged) {
+    PropertyChangeListener visibility = event -> visibilityChanged.run();
+    Consumer<Camera> camera = ignored -> viewChanged.run();
+    Runnable options = viewChanged::run;
+    addPropertyChangeListener("selectionVisibility", visibility);
+    onCameraChange(camera);
+    onOptionChange(options);
+    return () -> {
+      removePropertyChangeListener("selectionVisibility", visibility);
+      cameraListeners.remove(camera);
+      optionListeners.remove(options);
+    };
   }
 
   private void publishSelectionVisibility() {

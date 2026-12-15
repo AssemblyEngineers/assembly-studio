@@ -28,6 +28,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.swing.JButton;
 import javax.swing.JLabel;
@@ -464,6 +465,101 @@ class SelectionRevealTest {
         pane.moveTo(manual);
         assertInlineAction(pane, RESTORE, "Restore view").doClick(0);
         assertView(fixture, manual, -61, false);
+      });
+    }
+  }
+
+  @Test
+  void aVisibilityCallbackCannotLeaveANewRevealRequestDuringRestore() throws Exception {
+    try (var fixture = open(BOX)) {
+      SwingUtilities.invokeAndWait(() -> {
+        var view = fixture.view();
+        var pane = fixture.pane();
+        view.localScene().showLayers(true, false);
+        pane.cutAbove(-62);
+        var button = assertInlineAction(pane, REVEAL, COMBINED);
+        pressSpace(button);
+        assertSame(button, assertInlineAction(pane, RESTORE, "Restore view"));
+
+        var calledDuringRestore = new AtomicBoolean();
+        pane.onSelectionVisibilityChange(() -> {
+          if (Integer.valueOf(-62).equals(pane.cutLevel())
+              && view.localScene().designShown()
+              && calledDuringRestore.compareAndSet(false, true)) {
+            assertSame(button, assertInlineAction(pane, RESTORE, "Restore view"));
+            view.run(SHOW);
+          }
+        });
+        pressSpace(button);
+
+        assertTrue(calledDuringRestore.get(), "the cut publishes before the layer is hidden");
+        assertView(fixture, AWAY, -62, false);
+        assertSame(button, assertInlineAction(pane, REVEAL, COMBINED));
+        assertEquals(
+            "The design layer is hidden and the 3D cutaway at Y -62 is below platform."
+                + " Use Show in view first.",
+            view.unavailableReason(REVEAL));
+        assertFalse(view.statusBar().hasAction(REVEAL));
+      });
+    }
+  }
+
+  @Test
+  void aSelectionChangeWhileShowingTheLayerRetiresTheOldReveal() throws Exception {
+    try (var fixture = open(BOX)) {
+      SwingUtilities.invokeAndWait(() -> {
+        var view = fixture.view();
+        var pane = fixture.pane();
+        view.localScene().showLayers(true, false);
+        pane.cutAbove(-63);
+        var button = assertInlineAction(pane, REVEAL, COMBINED);
+        pane.onSelectionVisibilityChange(() -> {
+          if (view.localScene().designShown() && BOX.equals(view.selectedElementForTest()))
+            view.selectElementForTest(FOUNDATION);
+        });
+
+        pressSpace(button);
+
+        assertEquals(FOUNDATION, view.selectedElementForTest());
+        assertTrue(view.localScene().designShown());
+        assertEquals(-63, pane.cutLevel(), "the old selection's cut must not be applied");
+        assertFalse(view.statusBar().hasAction(RESTORE));
+        assertNotNull(view.unavailableReason(RESTORE));
+      });
+    }
+  }
+
+  @Test
+  void closingTheSelectionViewSubscriptionStopsAllThreeNotifications() throws Exception {
+    try (var fixture = open(BOX)) {
+      SwingUtilities.invokeAndWait(() -> {
+        var pane = fixture.pane();
+        var view = fixture.view();
+        var visibilityChanges = new AtomicLong();
+        var viewChanges = new AtomicLong();
+        var workspaceListeners = pane.getPropertyChangeListeners("selectionVisibility").length;
+        var unsubscribe =
+            pane.observeSelectionView(
+                visibilityChanges::incrementAndGet, viewChanges::incrementAndGet);
+
+        view.localScene().showLayers(true, false);
+        assertTrue(visibilityChanges.get() > 0);
+        pane.moveTo(AWAY.lookingAt(20, -59, 20));
+        assertEquals(1, viewChanges.get(), "camera");
+        pane.cutAbove(-62);
+        assertEquals(2, viewChanges.get(), "cut");
+
+        unsubscribe.run();
+        var delivered = visibilityChanges.get();
+        view.localScene().showLayers(true, true);
+        pane.moveTo(AWAY);
+        pane.cutAbove(null);
+        assertEquals(delivered, visibilityChanges.get());
+        assertEquals(2, viewChanges.get());
+
+        view.dispose();
+        assertEquals(
+            workspaceListeners - 1, pane.getPropertyChangeListeners("selectionVisibility").length);
       });
     }
   }

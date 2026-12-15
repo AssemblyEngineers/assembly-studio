@@ -2,27 +2,62 @@ package org.assemblyengine.studio.workspace;
 
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import org.assemblyengine.studio.shapes.ElementShapes;
 import org.assemblyengine.studio.shapes.ElementShapes.Shape;
 import org.assemblyengine.studio.shapes.ElementShapes.ShapeId;
+import org.assemblyengine.studio.ui.StatusBar;
 import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.SelectionObstruction;
+import org.assemblyengine.studio.view3d.View3dPane;
+import org.assemblyengine.studio.view3d.View3dPane.SelectionNotice;
 import org.assemblyengine.studio.view3d.View3dPane.Shown;
 
-/// Owns the reveal request and its undo for one workspace. Offers only describe changes. A request
-/// begins when the builder asks to frame the selection, and survives only while its selection
-/// reference stays current.
-final class SelectionReveal {
-  static final String REVEAL = "view.reveal-selection";
-  static final String RESTORE = "view.restore-reveal";
-  static final String NO_LONGER_HIDDEN = "The selection is no longer hidden by those settings.";
+/// Owns framing, reveal and restore for the workspace selection on the event thread. A ready
+/// interaction pairs the current request or restore with the notice it published. While changing
+/// the view, that notice stays mounted and its action is inert.
+final class SelectionReveal implements AutoCloseable {
+  private static final String REVEAL = "view.reveal-selection";
+  private static final String RESTORE = "view.restore-reveal";
+  private static final String NO_LONGER_HIDDEN =
+      "The selection is no longer hidden by those settings.";
 
-  private State state;
+  private final View3dPane view;
+  private final LocalScene scene;
+  private final StatusBar status;
+  private final CommandBindings commands;
+  private final Supplier<Target> currentTarget;
+  private final Consumer<Runnable> movePreview;
+  private final BiConsumer<String, Supplier<String>> dispatch;
+  private final Runnable availabilityChanged;
+  private Phase phase = new Ready(null, null);
+  private Runnable stopObserving = () -> {};
 
-  sealed interface State permits Request, Restore {
+  private sealed interface Phase permits Ready, Changing, Inactive {}
+
+  private record Ready(State state, InlineAction notice) implements Phase {}
+
+  private record Changing(Target target) implements Phase {}
+
+  private enum Inactive implements Phase {
+    SELECTION_CHANGED,
+    CLOSED
+  }
+
+  private record Outcome(State state, String restoredMessage) {
+    Outcome(State state) {
+      this(state, null);
+    }
+  }
+
+  private sealed interface State permits Request, Restore {
     Target target();
   }
 
-  sealed interface InlineAction permits Offer, Restore {
+  private sealed interface InlineAction permits Offer, Restore {
     String message();
 
     String label();
@@ -34,9 +69,9 @@ final class SelectionReveal {
   record Target(
       String element, Path file, ShapeId address, Shape shape, String snapshot, Shown shown) {}
 
-  record View(Camera camera, Integer cut, boolean designShown) {}
+  private record View(Camera camera, Integer cut, boolean designShown) {}
 
-  record Offer(Target target, SelectionObstruction obstruction) implements InlineAction {
+  private record Offer(Target target, SelectionObstruction obstruction) implements InlineAction {
     @Override
     public String message() {
       return obstruction.message();
@@ -53,7 +88,8 @@ final class SelectionReveal {
     }
   }
 
-  record Request(Target target, SelectionObstruction obstruction, Camera beforeShow, Camera framed)
+  private record Request(
+      Target target, SelectionObstruction obstruction, Camera beforeShow, Camera framed)
       implements State {
     SelectionObstruction remaining(SelectionObstruction current) {
       return current == null ? null : current.remainingFrom(obstruction);
@@ -68,7 +104,7 @@ final class SelectionReveal {
     }
   }
 
-  record Restore(Target target, View before, View after) implements State, InlineAction {
+  private record Restore(Target target, View before, View after) implements State, InlineAction {
     @Override
     public String message() {
       return revealedMessage(before, after);
@@ -97,48 +133,284 @@ final class SelectionReveal {
     }
   }
 
-  void remember(State next) {
-    state = next;
+  SelectionReveal(
+      View3dPane view,
+      LocalScene scene,
+      StatusBar status,
+      CommandBindings commands,
+      Supplier<Target> currentTarget,
+      Consumer<Runnable> movePreview,
+      BiConsumer<String, Supplier<String>> dispatch,
+      Runnable availabilityChanged) {
+    this.view = view;
+    this.scene = scene;
+    this.status = status;
+    this.commands = commands;
+    this.currentTarget = currentTarget;
+    this.movePreview = movePreview;
+    this.dispatch = dispatch;
+    this.availabilityChanged = availabilityChanged;
   }
 
-  boolean retire(Target current) {
-    if (state == null || state.target().equals(current)) return false;
-    state = null;
-    return true;
+  void bind(ElementShapes shapes) {
+    commands.bind(REVEAL, this::reveal, this::revealUnavailable);
+    commands.bind(RESTORE, this::restore, this::restoreUnavailable);
+    var stopShapes = shapes.listen((model, source) -> selectionChanged());
+    var stopPreview =
+        view.observeSelectionView(() -> refreshSelection(true), this::refreshRestoreNotice);
+    stopObserving =
+        () -> {
+          stopPreview.run();
+          stopShapes.run();
+        };
   }
 
-  boolean owns(State expected, Target current) {
-    return state == expected && expected.target().equals(current);
+  void selectionChanged() {
+    refreshSelection(false);
   }
 
-  boolean take(State expected, Target current) {
-    if (!owns(expected, current)) return false;
-    // Applying a change can report new visibility synchronously. The old action is spent.
-    state = null;
-    return true;
+  private void refreshSelection(boolean visibilityChanged) {
+    if (phase instanceof Changing change) {
+      // Losing the reference ends this interaction even if the same selection comes back.
+      if (!change.target().equals(currentTarget.get())) phase = Inactive.SELECTION_CHANGED;
+      return;
+    }
+    if (!(phase instanceof Ready ready)) return;
+    var target = currentTarget.get();
+    var state = stateFor(target);
+    boolean retired = ready.state() != state;
+    if (retired) {
+      clearStatus();
+      if (phase != ready) return;
+    }
+    publishNotice(target, state, ready.notice());
+    if (visibilityChanged
+        && state instanceof Request request
+        && owns(request)
+        && status.hasAction(REVEAL)) {
+      var remaining = request.remaining(view.selectionObstruction());
+      if (remaining == null) status.message(NO_LONGER_HIDDEN);
+      else noteRequest(request, remaining);
+    }
+    if (retired || visibilityChanged) availabilityChanged.run();
   }
 
-  Request request(Target current) {
-    return state instanceof Request request && owns(request, current) ? request : null;
+  private void refreshRestoreNotice() {
+    if (!(phase instanceof Ready ready)) return;
+    var target = currentTarget.get();
+    if (stateFor(target) instanceof Restore restore) publishNotice(target, restore, ready.notice());
   }
 
-  Restore restore(Target current) {
-    return state instanceof Restore restore && owns(restore, current) ? restore : null;
+  private State stateFor(Target current) {
+    if (phase instanceof Ready ready
+        && ready.state() != null
+        && ready.state().target().equals(current)) return ready.state();
+    return null;
   }
 
-  InlineAction inline(Target target, SelectionObstruction hidden, View view) {
-    var restore = restore(target);
-    if (restore != null && !restore.restore(view).equals(view)) return restore;
+  private void publishNotice(Target target, State state, InlineAction previous) {
+    var next = inlineAction(target, state);
+    if (next == previous || next instanceof Offer && next.equals(previous)) {
+      // Reusing the offer also preserves a key press in progress for the same action.
+      phase = new Ready(state, previous);
+      return;
+    }
+    phase = new Ready(state, next);
+    view.selectionNotice(
+        next == null
+            ? null
+            : new SelectionNotice(next.message(), next.id(), next.label(), () -> runInline(next)));
+  }
+
+  private InlineAction inlineAction(Target target, State state) {
+    if (state instanceof Restore restore) {
+      var current = currentView();
+      if (!restore.restore(current).equals(current)) return restore;
+    }
+    var hidden = view.selectionObstruction();
     if (hidden == null || !hidden.selection().name().equals(target.element())) return null;
     return new Offer(target, hidden);
   }
 
-  Request framedFor(Offer offer) {
-    var request = request(offer.target());
+  void showInView() {
+    if (!(phase instanceof Ready)) return;
+    var target = currentTarget.get();
+    var previous = stateFor(target);
+    changeView(
+        target,
+        change -> {
+          var request = frame(change, null);
+          return new Outcome(request == null ? previous : request);
+        });
+  }
+
+  private Request frame(Changing change, SelectionObstruction offered) {
+    var before = view.camera();
+    view.showSelectionInView();
+    var hidden = view.selectionObstruction();
+    if (hidden != null && offered != null) hidden = hidden.remainingFrom(offered);
+    return hidden == null || !isCurrent(change)
+        ? null
+        : new Request(change.target(), hidden, before, view.camera());
+  }
+
+  private String revealUnavailable() {
+    var blocked = view.selectionFramingUnavailable();
+    if (blocked != null) return blocked;
+    var hidden = view.selectionObstruction();
+    if (stateFor(currentTarget.get()) instanceof Request request)
+      return request.remaining(hidden) == null ? NO_LONGER_HIDDEN : null;
+    return hidden == null
+        ? "Nothing hides the selection."
+        : hidden.message() + " Use Show in view first.";
+  }
+
+  private void reveal() {
+    if (stateFor(currentTarget.get()) instanceof Request request)
+      changeView(request.target(), change -> applyReveal(change, request, request));
+  }
+
+  private void runInline(InlineAction expected) {
+    if (!(phase instanceof Ready ready) || ready.notice() != expected) return;
+    switch (expected) {
+      case Offer offer -> dispatch.accept(REVEAL, () -> revealOffered(offer));
+      case Restore restore -> runOwned(restore, RESTORE);
+    }
+  }
+
+  private String revealOffered(Offer offer) {
+    if (!(phase instanceof Ready ready) || ready.notice() != offer) return null;
+    var target = offer.target();
+    var state = stateFor(target);
+    // The inline link names the hidden settings, so its request can stay local to the command.
+    changeView(
+        target,
+        change -> {
+          if (!offer.equals(inlineAction(target, state))) return new Outcome(state);
+          var request = framedFor(offer, state);
+          if (request == null) request = frame(change, offer.obstruction());
+          return request == null ? new Outcome(state) : applyReveal(change, request, state);
+        });
+    return null;
+  }
+
+  private static Request framedFor(Offer offer, State state) {
     // A prior Show can supply the camera only if its request covers everything the link names.
     // Newly hidden settings need their own explicit offer.
     var hidden = offer.obstruction();
-    return request != null && hidden.equals(request.remaining(hidden)) ? request : null;
+    return state instanceof Request request && hidden.equals(request.remaining(hidden))
+        ? request
+        : null;
+  }
+
+  private Outcome applyReveal(Changing change, Request request, State previous) {
+    var hidden = request.remaining(view.selectionObstruction());
+    if (hidden == null) return new Outcome(previous);
+    var before = currentView();
+    if (hidden.designHidden()) showDesignLayer(true);
+    if (hidden.cut() != null && isCurrent(change)) view.cutAbove(hidden.selection().revealCut());
+    return new Outcome(request.revealed(before, currentView()));
+  }
+
+  private String restoreUnavailable() {
+    if (!(stateFor(currentTarget.get()) instanceof Restore restore))
+      return "Nothing was revealed to put back.";
+    var current = currentView();
+    return restore.restore(current).equals(current)
+        ? "There are no earlier view settings to restore."
+        : null;
+  }
+
+  private void restore() {
+    if (stateFor(currentTarget.get()) instanceof Restore restore)
+      changeView(restore.target(), change -> applyRestore(change, restore));
+  }
+
+  private Outcome applyRestore(Changing change, Restore restore) {
+    var current = currentView();
+    var prior = restore.restore(current);
+    if (prior.equals(current)) return new Outcome(null);
+    if (!Objects.equals(current.cut(), prior.cut())) view.cutAbove(prior.cut());
+    if (current.designShown() != prior.designShown() && isCurrent(change))
+      showDesignLayer(prior.designShown());
+    if (!current.camera().equals(prior.camera()) && isCurrent(change)) view.moveTo(prior.camera());
+    return new Outcome(null, restoredMessage(current, prior));
+  }
+
+  private View currentView() {
+    return new View(view.camera(), view.cutLevel(), scene == null || scene.designShown());
+  }
+
+  private void showDesignLayer(boolean shown) {
+    if (scene != null) scene.showLayers(scene.worldShown(), shown);
+  }
+
+  private void changeView(Target target, Function<Changing, Outcome> update) {
+    if (!(phase instanceof Ready ready)) return;
+    var change = new Changing(target);
+    phase = change;
+    try {
+      movePreview.accept(() -> {
+        if (!isCurrent(change)) return;
+        var outcome = update.apply(change);
+        if (isCurrent(change)) complete(change, ready, outcome);
+      });
+    } finally {
+      if (phase == change || phase == Inactive.SELECTION_CHANGED) {
+        clearStatus();
+        if (phase != Inactive.CLOSED) publishNotice(currentTarget.get(), null, ready.notice());
+      }
+      if (phase instanceof Ready) availabilityChanged.run();
+    }
+  }
+
+  private boolean isCurrent(Changing change) {
+    return phase == change && change.target().equals(currentTarget.get());
+  }
+
+  private void complete(Changing change, Ready previous, Outcome outcome) {
+    switch (outcome.state()) {
+      case Request request when request != previous.state() ->
+          noteRequest(request, request.obstruction());
+      case Restore restore when restore != previous.state() ->
+          status.message(
+              restore.message(), RESTORE, restore.label(), () -> runOwned(restore, RESTORE));
+      case null -> {
+        if (outcome.restoredMessage() != null) status.result(outcome.restoredMessage());
+        else if (previous.state() != null) clearStatus();
+      }
+      default -> {}
+    }
+    if (isCurrent(change)) publishNotice(change.target(), outcome.state(), previous.notice());
+  }
+
+  private void noteRequest(Request request, SelectionObstruction hidden) {
+    status.message(hidden.message(), REVEAL, "Reveal", () -> runOwned(request, REVEAL));
+  }
+
+  private void runOwned(State expected, String id) {
+    // Equal text can belong to a different framing of the same selection.
+    if (owns(expected))
+      dispatch.accept(id, () -> owns(expected) ? commands.dispatch(id, null, null) : null);
+  }
+
+  private boolean owns(State expected) {
+    return phase instanceof Ready ready
+        && ready.state() == expected
+        && expected.target().equals(currentTarget.get());
+  }
+
+  private void clearStatus() {
+    if (status.hasAction(REVEAL) || status.hasAction(RESTORE)) status.message(null);
+  }
+
+  @Override
+  public void close() {
+    if (phase == Inactive.CLOSED) return;
+    phase = Inactive.CLOSED;
+    stopObserving.run();
+    view.selectionNotice(null);
+    clearStatus();
   }
 
   private static String revealedMessage(View before, View after) {
@@ -150,7 +422,7 @@ final class SelectionReveal {
     return raised ? "Cutaway raised to Y " + after.cut() + "." : NO_LONGER_HIDDEN;
   }
 
-  static String restoredMessage(View before, View after) {
+  private static String restoredMessage(View before, View after) {
     boolean cut = !Objects.equals(before.cut(), after.cut());
     if (before.designShown() != after.designShown())
       return cut
