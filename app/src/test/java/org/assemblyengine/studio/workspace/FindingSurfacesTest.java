@@ -465,8 +465,25 @@ class FindingSurfacesTest {
       surface.select("sample");
       // A check of the text as it is, so its word on the cells stands.
       surface.language.current = true;
+      var otherFileOutcome =
+          new Diagnostic(
+              "other.ae",
+              0,
+              0,
+              4,
+              2,
+              "AE5007",
+              null,
+              "nothing_written",
+              "sample wrote nothing: nothing_written.",
+              null,
+              "",
+              "",
+              "sample",
+              true);
       surface.language.outcomes =
           List.of(
+              otherFileOutcome,
               new Diagnostic(
                   "piece.ae",
                   0,
@@ -494,9 +511,10 @@ class FindingSurfacesTest {
       surface.captureInspector(
           "finding-quiet-outcome", theme, named(surface.inspector(), "inspectorStateNote"));
 
-      surface.language.outcomes = List.of();
+      surface.language.outcomes = List.of(otherFileOutcome);
       surface.language.fire();
       surface.await(() -> !((JLabel) named(surface.inspector(), "inspectorStateNote")).isVisible());
+      assertEquals("sample", edt(surface.view::selectedElementForTest));
     }
   }
 

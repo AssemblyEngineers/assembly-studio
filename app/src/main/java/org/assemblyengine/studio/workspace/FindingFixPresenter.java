@@ -220,7 +220,9 @@ final class FindingFixPresenter implements AutoCloseable {
     var row = selectedRow();
     var elements = server.elements();
     var declaration =
-        finding == null ? null : DesignMessages.declarationFor(elements, finding.diagnostic());
+        finding == null
+            ? null
+            : DeclarationAttribution.declarationFor(elements, finding.diagnostic());
     comparison.show(
         finding,
         row,
@@ -239,7 +241,7 @@ final class FindingFixPresenter implements AutoCloseable {
         RetainedDeclaration.find(server, declaration.name(), Path.of(declaration.path()));
     if (retained == null || !retained.matches(declaration)) return null;
     return row.snippets().stream()
-            .allMatch(edit -> DesignMessages.containsRange(declaration, edit.range()))
+            .allMatch(edit -> DeclarationAttribution.containsRange(declaration, edit.range()))
         ? declaration.name()
         : null;
   }
@@ -248,7 +250,7 @@ final class FindingFixPresenter implements AutoCloseable {
   private String previewContext(List<Element> elements, Element declaration) {
     var name = selection.current();
     if (name == null) return null;
-    var selected = DesignMessages.selectedDeclaration(elements, selection);
+    var selected = DeclarationAttribution.selectedDeclaration(elements, name, selection.file());
     if (selected != null && selected.equals(declaration)) return null;
     var file = selection.file();
     if (file == null && selected != null) file = Path.of(selected.path());

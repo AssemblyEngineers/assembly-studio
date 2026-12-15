@@ -152,8 +152,9 @@ final class DesignMessages {
       inspector.stateNote(null);
       return;
     }
-    if (refreshSelection()) return;
-    var outside = outsideError();
+    var attribution = new DeclarationAttribution(lsp.elements());
+    if (refreshSelection(attribution)) return;
+    var outside = outsideError(attribution);
     if (outside != null) {
       var finding = Findings.fromDiagnostic(outside);
       publish(outsideMessage(finding), null, outside);
@@ -177,22 +178,26 @@ final class DesignMessages {
   }
 
   /// Shows the selected element's feedback before any error outside the selection.
-  private boolean refreshSelection() {
-    var elements = lsp.elements();
-    var element = selectedDeclaration(elements, selection);
-    if (element != null) return publishElementFeedback(element, elements);
+  private boolean refreshSelection(DeclarationAttribution attribution) {
+    var element = attribution.selectedDeclaration(selection.current(), selection.file());
+    if (element != null) return publishElementFeedback(element, attribution);
     inspector.stateNote(null);
-    return publishNameConflict(elements);
+    return publishNameConflict(attribution);
   }
 
   /// The name conflict itself can explain an ambiguous selection. Its source still identifies the
   /// declaration to open even when the selection cannot identify a settings form.
-  private boolean publishNameConflict(List<Element> elements) {
-    if (selection.current() == null) return false;
+  private boolean publishNameConflict(DeclarationAttribution attribution) {
+    var name = selection.current();
+    if (name == null) return false;
+    var selectedFile = selection.file();
+    var file = selectedFile == null ? null : SitePath.slashed(selectedFile);
     for (var diagnostic : lsp.diagnostics()) {
-      if (!"AE2001".equals(diagnostic.code()) || !SolveStanding.designError(diagnostic)) continue;
-      var declaration = declarationFor(elements, diagnostic);
-      if (declaration == null || !namesSelection(declaration, selection)) continue;
+      if (!"AE2001".equals(diagnostic.code())
+          || !SolveStanding.designError(diagnostic)
+          || file != null && !file.equals(diagnostic.file())) continue;
+      var declaration = attribution.declarationFor(diagnostic);
+      if (declaration == null || !name.equals(declaration.name())) continue;
       var message =
           finding(Findings.fromDiagnostic(diagnostic), new DesignAddress(declaration.name(), null));
       publish(message, null, diagnostic);
@@ -202,8 +207,8 @@ final class DesignMessages {
   }
 
   /// A design error takes precedence over a solver stop, then a warning or a quiet outcome.
-  private boolean publishElementFeedback(Element element, List<Element> elements) {
-    var findings = elementFindings(element, elements);
+  private boolean publishElementFeedback(Element element, DeclarationAttribution attribution) {
+    var findings = elementFindings(element, attribution);
     if (findings.error() != null) {
       inspector.stateNote(null);
       publishFinding(findings.error(), element);
@@ -215,16 +220,16 @@ final class DesignMessages {
       publishFinding(findings.warning(), element);
       return true;
     }
-    return publishSnapshotOutcome(element, elements);
+    return publishSnapshotOutcome(element, attribution);
   }
 
   /// A finding in the selection strip takes precedence within each severity.
-  private ElementFindings elementFindings(Element element, List<Element> elements) {
+  private ElementFindings elementFindings(Element element, DeclarationAttribution attribution) {
     Diagnostic warning = null;
     Diagnostic error = null;
     for (var diagnostic : lsp.diagnostics()) {
-      if (SolveStanding.of(diagnostic).needed()
-          || !element.equals(declarationFor(elements, diagnostic))) continue;
+      if (SolveStanding.of(diagnostic).needed() || !attribution.attributesTo(element, diagnostic))
+        continue;
       if (diagnostic.error()) {
         if (error == null || inSelectionStrip(address(element, diagnostic))) error = diagnostic;
       } else if (warning == null || inSelectionStrip(address(element, diagnostic)))
@@ -254,10 +259,10 @@ final class DesignMessages {
 
   /// Only a completed check of the current text and chosen inputs can confirm cells are in place. A
   /// missing outcome proves nothing, including when a plan adopts cells or the site is refused.
-  private boolean publishSnapshotOutcome(Element element, List<Element> elements) {
+  private boolean publishSnapshotOutcome(Element element, DeclarationAttribution attribution) {
     String note = null;
     for (var outcome : lsp.outcomes()) {
-      if (!element.equals(declarationFor(elements, outcome))) continue;
+      if (!attribution.attributesTo(element, outcome)) continue;
       var world = snapshotWorld.get();
       if (world == null) break;
       if (world.kind() != PlanHistory.World.Kind.CURRENT) {
@@ -275,14 +280,13 @@ final class DesignMessages {
 
   /// The first source error without a resolved declaration, preferring the file the builder is
   /// looking at.
-  private Diagnostic outsideError() {
+  private Diagnostic outsideError(DeclarationAttribution attribution) {
     var current = selection.file();
-    var elements = lsp.elements();
     Diagnostic any = null;
     for (var diagnostic : lsp.diagnostics()) {
       if (!SolveStanding.designError(diagnostic)
           || DiagnosticLocation.from(diagnostic).isEmpty()
-          || declarationFor(elements, diagnostic) != null) continue;
+          || attribution.declarationFor(diagnostic) != null) continue;
       if (current != null && current.toString().equals(diagnostic.file())) return diagnostic;
       if (any == null) any = diagnostic;
     }
@@ -333,64 +337,6 @@ final class DesignMessages {
 
   private boolean inSelectionStrip(DesignAddress address) {
     return address != null && inspector.messageInSelectionStrip(address.part());
-  }
-
-  /// A selection identifies a declaration only when its name and optional file are unique.
-  static Element selectedDeclaration(List<Element> elements, ElementSelection selection) {
-    var matches =
-        elements.stream().filter(element -> namesSelection(element, selection)).limit(2).toList();
-    return matches.size() == 1 ? matches.getFirst() : null;
-  }
-
-  private static boolean namesSelection(Element element, ElementSelection selection) {
-    var file = selection.file();
-    return element.name().equals(selection.current())
-        && (file == null || element.path().equals(SitePath.slashed(file)));
-  }
-
-  /// The primary range wins over an anchor shared by declarations on the same line.
-  static Element declarationFor(List<Element> elements, Diagnostic diagnostic) {
-    if (diagnostic == null) return null;
-    var inFile = elements.stream().filter(e -> e.path().equals(diagnostic.file())).toList();
-    if (diagnostic.positioned()) {
-      var range = findingRange(diagnostic);
-      var exact = inFile.stream().filter(e -> containsRange(e, range)).limit(2).toList();
-      if (!exact.isEmpty()) return exact.size() == 1 ? exact.getFirst() : null;
-    }
-    return anchoredDeclaration(inFile, diagnostic);
-  }
-
-  /// The engine can anchor a finding outside the declaration's range on its first line. When the
-  /// engine supplies a name, the anchor must agree with it. A finding without a position needs a
-  /// unique name in its file.
-  private static Element anchoredDeclaration(List<Element> inFile, Diagnostic diagnostic) {
-    var name = diagnostic.namedPart();
-    boolean named = name != null && !name.isBlank();
-    if (!diagnostic.positioned() && !named) return null;
-    var matches =
-        inFile.stream()
-            .filter(e -> !diagnostic.positioned() || e.first() == diagnostic.line())
-            .filter(e -> !named || e.name().equals(name))
-            .limit(2)
-            .toList();
-    return matches.size() == 1 ? matches.getFirst() : null;
-  }
-
-  /// A checked range starts inside the declaration and may end at its exclusive boundary.
-  static boolean containsRange(Element element, Range range) {
-    var start = range.start();
-    var end = range.end();
-    return start.line() >= element.first()
-        && (start.line() != element.first() || start.character() >= element.firstCharacter())
-        && (start.line() != element.last() || start.character() < element.endCharacter())
-        && end.line() <= element.last()
-        && (end.line() != element.last() || end.character() <= element.endCharacter());
-  }
-
-  private static Range findingRange(Diagnostic diagnostic) {
-    return new Range(
-        new Position(diagnostic.line(), diagnostic.start()),
-        new Position(diagnostic.line(), diagnostic.end()));
   }
 
   private DesignMessage olderSnapshot(PlanHistory.World world) {
@@ -635,7 +581,7 @@ final class DesignMessages {
   }
 
   private DesignAddress address(Diagnostic diagnostic) {
-    var element = declarationFor(lsp.elements(), diagnostic);
+    var element = DeclarationAttribution.declarationFor(lsp.elements(), diagnostic);
     return element == null ? null : address(element, diagnostic);
   }
 
@@ -649,7 +595,10 @@ final class DesignMessages {
         || !element.name().equals(selected.members().element().name()))
       return new DesignAddress(element.name(), null);
     var members = selected.members();
-    var range = findingRange(diagnostic);
+    var range =
+        new Range(
+            new Position(diagnostic.line(), diagnostic.start()),
+            new Position(diagnostic.line(), diagnostic.end()));
     if (diagnostic.choiceSource() != null && staleChoiceSource(members, diagnostic)) {
       var member = staleChoiceMember(members, diagnostic, range.start());
       return new DesignAddress(
