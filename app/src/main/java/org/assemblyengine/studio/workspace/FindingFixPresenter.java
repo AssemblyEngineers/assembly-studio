@@ -16,7 +16,7 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings.Finding;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
-import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
+import org.assemblyengine.studio.lsp.LanguageServer.Element;
 import org.assemblyengine.studio.ui.FocusReturn;
 
 /// Findings owns selection and filtering. This presenter holds the editor comparison and the
@@ -218,54 +218,40 @@ final class FindingFixPresenter implements AutoCloseable {
   private void showSelection() {
     var finding = findings.selectedLiveFinding();
     var row = selectedRow();
+    var elements = server.elements();
+    var declaration =
+        finding == null ? null : DesignMessages.declarationFor(elements, finding.diagnostic());
     comparison.show(
         finding,
         row,
         session.update,
-        reviewedElement(row),
-        previewContext(finding),
+        reviewedElement(row, declaration),
+        finding == null ? null : previewContext(elements, declaration),
         applyReason(),
         sourceReason());
   }
 
   /// A name describes the proposed edit only if every replacement is within that declaration.
-  private String reviewedElement(FindingFixReview.Row row) {
-    if (row == null || !row.applicable() || row.snippets().isEmpty()) return null;
-    var finding = row.diagnostic();
-    var name = finding.namedPart();
-    if (name == null || name.isBlank()) return null;
-    var declaration = RetainedDeclaration.find(server, name, Path.of(finding.file()));
-    if (declaration == null) return null;
-    return row.snippets().stream().allMatch(edit -> contains(declaration.element(), edit.range()))
-        ? name
+  private String reviewedElement(FindingFixReview.Row row, Element declaration) {
+    if (row == null || !row.applicable() || row.snippets().isEmpty() || declaration == null)
+      return null;
+    var retained =
+        RetainedDeclaration.find(server, declaration.name(), Path.of(declaration.path()));
+    if (retained == null || !retained.matches(declaration)) return null;
+    return row.snippets().stream()
+            .allMatch(edit -> DesignMessages.containsRange(declaration, edit.range()))
+        ? declaration.name()
         : null;
   }
 
-  private static boolean contains(LanguageServer.Element element, Range range) {
-    var start = range.start();
-    var end = range.end();
-    return start.line() >= element.first()
-        && (start.line() != element.first() || start.character() >= element.firstCharacter())
-        && (start.line() != element.last() || start.character() < element.endCharacter())
-        && end.line() <= element.last()
-        && (end.line() != element.last() || end.character() <= element.endCharacter());
-  }
-
   /// The comparison reviews a source edit without taking over the preview's working selection.
-  private String previewContext(Finding finding) {
+  private String previewContext(List<Element> elements, Element declaration) {
     var name = selection.current();
-    if (name == null || finding == null) return null;
-    var selectedFile = selection.file();
-    var elements =
-        server.elements().stream()
-            .filter(e ->
-                name.equals(e.name())
-                    && (selectedFile == null || selectedFile.equals(Path.of(e.path()))))
-            .toList();
-    var element = elements.size() == 1 ? elements.getFirst() : null;
-    if (element != null && DesignMessages.belongsTo(element, finding.diagnostic())) return null;
-    var file = selectedFile;
-    if (file == null && element != null) file = Path.of(element.path());
+    if (name == null) return null;
+    var selected = DesignMessages.selectedDeclaration(elements, selection);
+    if (selected != null && selected.equals(declaration)) return null;
+    var file = selection.file();
+    if (file == null && selected != null) file = Path.of(selected.path());
     var subject = file == null ? name : name + " in " + file;
     return "Preview selection stays on " + subject + ".";
   }

@@ -171,6 +171,60 @@ class FindingFixPresenterTest {
   }
 
   @Test
+  void reviewKeepsThePreviewOnAnotherDeclarationOnTheSameLine() throws Exception {
+    var east =
+        "cells east_edge { box = { min = [2, 0, 1] max = [2, 0, 1] } block = \"minecraft:stone\" }";
+    var west =
+        "cells west_edge { box = { min = [3, 0, 1] max = [3, 0, 1] } block = \"minecraft:stnoe\" }";
+    var source = east + " " + west;
+    fixture = EarthworksWorkspaceFixture.copy(temporary);
+    Files.createDirectories(fixture.site().resolve(SECOND).getParent());
+    Files.writeString(fixture.site().resolve(SECOND), source + "\n");
+    var engine = openWorkspace();
+    SwingUtilities.invokeAndWait(() -> view.reveal("east_edge"));
+    awaitWorkingSource(SECOND, "east_edge");
+    awaitState(
+        () -> "east_edge".equals(view.elementInspector().shownElement()), "the working Inspector");
+    SwingUtilities.invokeAndWait(() -> {
+      focus.move(query());
+      query().setText("west_edge");
+    });
+
+    startReadyReview(() -> press(FindingFixPresenter.REVIEW));
+    awaitOffer();
+    SwingUtilities.invokeAndWait(() -> {
+      var westDeclaration = RetainedDeclaration.find(engine, "west_edge", SECOND);
+      assertNotNull(westDeclaration);
+      assertEquals(
+          new Position(0, east.length() + 1),
+          new Position(
+              westDeclaration.element().first(), westDeclaration.element().firstCharacter()));
+      assertEquals(source.length(), westDeclaration.element().endCharacter());
+      var diagnostic = view.allFindings().selectedLiveFinding().diagnostic();
+      var nameStart = source.indexOf("west_edge");
+      assertEquals(
+          new Diagnostic.SourceRange(0, nameStart, nameStart + "west_edge".length()),
+          diagnostic.primaryRange());
+      var literal = "\"minecraft:stnoe\"";
+      var start = source.indexOf(literal);
+      assertEquals(
+          new Diagnostic.SourceRange(0, start, start + literal.length()),
+          diagnostic.displayRange());
+      assertEquals("west_edge", diagnostic.namedPart());
+      assertFixPath(SECOND);
+      assertEquals("Edit in west_edge", namedText(comparison(), "findingFixTarget").getText());
+      assertTrue(textVisible(comparison(), "Preview selection stays on east_edge in " + SECOND));
+      assertEquals("east_edge", view.selectedElementForTest());
+      var previewTitle = namedText(view.view3dPane(), "designMessageText");
+      assertTrue(previewTitle.getText().startsWith("east_edge: "));
+      assertEquals(
+          previewTitle.getText(),
+          namedText(view.elementInspector(), "designMessageText").getText());
+    });
+    ReviewScreenshotTest.shootEveryTheme("fix-review-same-line-960x640", view, COMPACT);
+  }
+
+  @Test
   void aFixWithoutAKnownDeclarationShowsItsFullPathAndExactRange() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
@@ -554,11 +608,16 @@ class FindingFixPresenterTest {
     design(SECOND, "west_edge", 3, "minecraft:stnoe");
     design(EXCLUDED, "north_edge", 4, "missing_namespace:unknown_material");
     design(OTHER, "south_edge", 5, "minecraft:stnoe");
+    openWorkspace();
+  }
+
+  private LanguageServerSession openWorkspace() throws Exception {
     focus = onEdt(DelayedFocus::new);
     var model = DemoSite.openLocal(fixture.site());
+    var engine = (LanguageServerSession) model.lsp();
     view = fixture.open(Theme.DARK, model);
     WorkspaceTestSupport.awaitLoaded(view);
-    fixture.selectStoredInputs((LanguageServerSession) model.lsp());
+    fixture.selectStoredInputs(engine);
     SwingUtilities.invokeAndWait(() -> {
       ReviewScreenshotTest.capture(view, new Dimension(960, 640), () -> {});
       view.run("view.findings");
@@ -574,6 +633,7 @@ class FindingFixPresenterTest {
     awaitState(
         () -> !view.editorPanel().isBusy() && view.editorPanel().currentFile() != null,
         "the initial site tab");
+    return engine;
   }
 
   private void design(Path file, String name, int x, String block) throws Exception {
