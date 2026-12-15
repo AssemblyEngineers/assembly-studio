@@ -4,7 +4,6 @@ import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Cursor;
-import java.awt.Dimension;
 import java.awt.Font;
 import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
@@ -16,16 +15,11 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.OptionalInt;
 import java.util.Set;
 import javax.swing.AbstractAction;
-import javax.swing.BorderFactory;
-import javax.swing.Box;
-import javax.swing.BoxLayout;
-import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JLabel;
-import javax.swing.JPanel;
 import javax.swing.JScrollPane;
 import javax.swing.KeyStroke;
 import javax.swing.SwingUtilities;
@@ -36,10 +30,8 @@ import org.assemblyengine.studio.actions.StudioAction;
 import org.assemblyengine.studio.editor.AeEditor;
 import org.assemblyengine.studio.editor.OffscreenTextArea;
 import org.assemblyengine.studio.theme.StudioTheme;
-import org.assemblyengine.studio.ui.Buttons;
 import org.assemblyengine.studio.ui.Chip;
 import org.assemblyengine.studio.ui.StudioPanel;
-import org.assemblyengine.studio.ui.Ui;
 import org.fife.ui.rsyntaxtextarea.AbstractTokenMakerFactory;
 import org.fife.ui.rsyntaxtextarea.RSyntaxTextArea;
 import org.fife.ui.rsyntaxtextarea.TokenMakerFactory;
@@ -91,10 +83,23 @@ public final class DiffView extends StudioPanel {
 
   /// How the file differs, which picks the label.
   private enum State {
-    ADDED,
-    DELETED,
-    CHANGED,
-    UNCHANGED
+    ADDED("Added", Chip.Kind.OK),
+    DELETED("Deleted", Chip.Kind.ERROR),
+    CHANGED("Changed", Chip.Kind.INFO),
+    UNCHANGED("No changes", Chip.Kind.PLAIN);
+
+    final String compactLabel;
+    final Chip.Kind chipKind;
+
+    State(String compactLabel, Chip.Kind chipKind) {
+      this.compactLabel = compactLabel;
+      this.chipKind = chipKind;
+    }
+
+    String label(boolean designFile) {
+      if (this == UNCHANGED) return compactLabel;
+      return (designFile ? "Design file " : "File ") + compactLabel.toLowerCase(Locale.ROOT);
+    }
   }
 
   private final String fileName;
@@ -103,12 +108,7 @@ public final class DiffView extends StudioPanel {
   private final DiffViewport viewport;
   private final JScrollPane scroll;
   private final DiffGutter gutter;
-  private final JPanel leading = strip();
-  private final JPanel trailing = strip();
-  private final Header header = new Header(leading, trailing);
-  private final JLabel positionLabel = Ui.small("", "text-secondary");
-  private final JButton previous = Buttons.quiet("Previous change", Buttons.Height.COMPACT);
-  private final JButton next = Buttons.quiet("Next change", Buttons.Height.COMPACT);
+  private final DiffHeader header;
   private final List<Item> items = new ArrayList<>();
   private final Set<Integer> expanded = new HashSet<>();
   private Runnable removeThemeListener = () -> {};
@@ -148,9 +148,9 @@ public final class DiffView extends StudioPanel {
     scroll.setRowHeaderView(gutter);
 
     setName("diff");
+    header = new DiffHeader(fileName, this::previousChange, this::nextChange);
     add(header, BorderLayout.NORTH);
     add(scroll, BorderLayout.CENTER);
-    installHeader();
     installInput();
 
     setTexts(before, after);
@@ -357,11 +357,6 @@ public final class DiffView extends StudioPanel {
     bind(Actions.get(NEXT_CHANGE), this::nextChange);
     bind(Actions.get(PREVIOUS_CHANGE), this::previousChange);
 
-    next.addActionListener(event -> nextChange());
-    previous.addActionListener(event -> previousChange());
-    next.setToolTipText(tooltip(Actions.get(NEXT_CHANGE)));
-    previous.setToolTipText(tooltip(Actions.get(PREVIOUS_CHANGE)));
-
     area.addCaretListener(event -> {
       if (!rebuilding) {
         touched = true;
@@ -422,11 +417,6 @@ public final class DiffView extends StudioPanel {
             });
   }
 
-  private static String tooltip(StudioAction action) {
-    var keys = action.keyText();
-    return keys.isEmpty() ? action.name() : action.name() + " (" + keys + ")";
-  }
-
   private int lineAt(MouseEvent event) {
     return DiffViewport.LineMetrics.of(area).lineAt(event.getY());
   }
@@ -437,76 +427,6 @@ public final class DiffView extends StudioPanel {
     } catch (BadLocationException e) {
       throw new IllegalStateException("caret outside its text", e);
     }
-  }
-
-  private void installHeader() {
-    header.setName("diffHeader");
-    StudioTheme.bg(header, "surface-header");
-    int gap = StudioTheme.px("space-12");
-    header.setBorder(
-        BorderFactory.createCompoundBorder(Ui.line(0, 0, 1, 0), Ui.pad(0, gap, 0, gap)));
-
-    // The movement between changes never changes with the state, so it is built once.
-    trailing.add(positionLabel);
-    trailing.add(Box.createHorizontalStrut(gap));
-    trailing.add(previous);
-    trailing.add(Box.createHorizontalStrut(StudioTheme.px("space-8")));
-    trailing.add(next);
-  }
-
-  private static JPanel strip() {
-    var panel = new StudioPanel();
-    panel.setOpaque(false);
-    panel.setLayout(new BoxLayout(panel, BoxLayout.X_AXIS));
-    return panel;
-  }
-
-  /// Lays the left of the header out again for the current state: the file, its label and the
-  /// counts of added and removed lines.
-  private void refreshHeader() {
-    int gap = StudioTheme.px("space-12");
-    int small = StudioTheme.px("space-8");
-    leading.removeAll();
-
-    var name = Ui.mono(fileName, "text-primary", 12f);
-    name.setToolTipText(fileName);
-    // The name gives way first when the header is narrow and ends in an ellipsis. Everything after
-    // it keeps its own width.
-    name.setMinimumSize(
-        new Dimension(StudioTheme.px("control-height"), name.getMinimumSize().height));
-    leading.add(name);
-    leading.add(Box.createHorizontalStrut(gap));
-    leading.add(new Chip(label(), chipKind()));
-    if (diff.added() > 0) {
-      leading.add(Box.createHorizontalStrut(gap));
-      leading.add(Ui.mono("+" + diff.added(), "success-text", 12f));
-    }
-    if (diff.removed() > 0) {
-      leading.add(Box.createHorizontalStrut(diff.added() > 0 ? small : gap));
-      leading.add(Ui.mono("-" + diff.removed(), "danger-text", 12f));
-    }
-    header.revalidate();
-    header.repaint();
-    updatePosition();
-  }
-
-  private String label() {
-    var noun = designFile ? "Design file" : "File";
-    return switch (state) {
-      case ADDED -> noun + " added";
-      case DELETED -> noun + " deleted";
-      case CHANGED -> noun + " changed";
-      case UNCHANGED -> "No changes";
-    };
-  }
-
-  private Chip.Kind chipKind() {
-    return switch (state) {
-      case ADDED -> Chip.Kind.OK;
-      case DELETED -> Chip.Kind.ERROR;
-      case CHANGED -> Chip.Kind.INFO;
-      case UNCHANGED -> Chip.Kind.PLAIN;
-    };
   }
 
   /// Rebuilds the shown text from the diff and the folds that are open.
@@ -567,7 +487,12 @@ public final class DiffView extends StudioPanel {
     }
     gutter.setDigits(Integer.toString(widest).length());
     restyle();
-    refreshHeader();
+    header.setSummary(
+        new Chip(state.label(designFile), state.chipKind),
+        state.compactLabel,
+        diff.added(),
+        diff.removed());
+    updatePosition();
     if (anchorRow < 0) {
       viewport.reset();
     } else if (oldItem instanceof FoldItem fold) {
@@ -735,89 +660,14 @@ public final class DiffView extends StudioPanel {
     }
 
     int count = changeCount();
-    positionLabel.setText(
+    header.setPosition(
         count == 0
             ? ""
             : currentChange >= 0
                 ? "Change " + (currentChange + 1) + " of " + count
-                : count + (count == 1 ? " change" : " changes"));
-    previous.setEnabled(canGoToPreviousChange());
-    next.setEnabled(canGoToNextChange());
+                : count + (count == 1 ? " change" : " changes"),
+        canGoToPreviousChange(),
+        canGoToNextChange());
     gutter.repaint();
-  }
-
-  /// The strip above the text: the file, its label and its counts at the left, and the position and
-  /// the buttons that move between changes at the right.
-  ///
-  /// Where both do not fit on one row, the movement drops to a second row below the file, still at
-  /// the right, so no label or button is clipped or runs into another.
-  private static final class Header extends StudioPanel {
-    private final JPanel leading;
-    private final JPanel trailing;
-
-    Header(JPanel leading, JPanel trailing) {
-      super(null);
-      this.leading = leading;
-      this.trailing = trailing;
-      add(leading);
-      add(trailing);
-    }
-
-    private boolean wraps(int width) {
-      var insets = getInsets();
-      int inner = width - insets.left - insets.right;
-      int needed =
-          leading.getPreferredSize().width
-              + StudioTheme.px("space-12")
-              + trailing.getPreferredSize().width;
-      return needed > inner;
-    }
-
-    /// The height of one row of content, so that a header of one row is the header height.
-    private int rowHeight() {
-      var insets = getInsets();
-      return StudioTheme.px("header-height") - insets.top - insets.bottom;
-    }
-
-    /// The width the header is about to have: its parent's. A size taken from the header's own
-    /// width would trail a resize by one layout.
-    private int expectedWidth() {
-      var parent = getParent();
-      return parent != null && parent.getWidth() > 0 ? parent.getWidth() : getWidth();
-    }
-
-    @Override
-    public Dimension getPreferredSize() {
-      var insets = getInsets();
-      int rows = wraps(expectedWidth()) ? 2 : 1;
-      return new Dimension(10, rows * rowHeight() + insets.top + insets.bottom);
-    }
-
-    @Override
-    public Dimension getMinimumSize() {
-      return getPreferredSize();
-    }
-
-    @Override
-    public Dimension getMaximumSize() {
-      return new Dimension(Integer.MAX_VALUE, getPreferredSize().height);
-    }
-
-    @Override
-    public void doLayout() {
-      var insets = getInsets();
-      int inner = getWidth() - insets.left - insets.right;
-      int row = rowHeight();
-      var lead = leading.getPreferredSize();
-      var trail = trailing.getPreferredSize();
-      boolean wrapped = wraps(getWidth());
-
-      int leadWidth = Math.min(lead.width, inner);
-      int trailWidth = Math.min(trail.width, inner);
-      int leadTop = insets.top + (row - lead.height) / 2;
-      int trailTop = insets.top + (wrapped ? row : 0) + (row - trail.height) / 2;
-      leading.setBounds(insets.left, leadTop, leadWidth, lead.height);
-      trailing.setBounds(insets.left + inner - trailWidth, trailTop, trailWidth, trail.height);
-    }
   }
 }

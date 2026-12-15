@@ -2,32 +2,45 @@ package org.assemblyengine.studio.diff;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.awt.Component;
 import java.awt.Container;
+import java.awt.DefaultKeyboardFocusManager;
+import java.awt.KeyboardFocusManager;
 import java.awt.Rectangle;
 import java.awt.event.KeyEvent;
+import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.atomic.AtomicReference;
+import javax.imageio.ImageIO;
 import javax.swing.JButton;
 import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Chip;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
 final class DiffViewTest {
   private static final String BEFORE = resource("east-before.ae");
   private static final String AFTER = resource("east-after.ae");
+  private static final String LONG_PATH = "plots/a/very/long/path/of/folders/that/goes/on/east.ae";
+  private static final int COMPACT_WIDTH = 195;
 
   @BeforeEach
   void installTheme() throws Exception {
@@ -319,38 +332,7 @@ final class DiffViewTest {
       for (int width : List.of(420, 460)) {
         var header = layOut(view, width);
         var shape = "at " + width + " px, " + (moved ? "on a change" : "before moving");
-        var bounds = new Rectangle(0, 0, header.getWidth(), header.getHeight());
-
-        var parts = new ArrayList<Component>();
-        parts.addAll(all(header, JLabel.class));
-        parts.addAll(all(header, JButton.class));
-        assertTrue(parts.size() >= 7, shape);
-        for (var part : parts) {
-          var rectangle =
-              SwingUtilities.convertRectangle(part.getParent(), part.getBounds(), header);
-          assertTrue(
-              bounds.contains(rectangle), shape + ": " + describe(part) + " leaves the header");
-          // A part that is given less than it needs would be clipped or end in an ellipsis. Only
-          // the file name may shorten.
-          if (!isFileName(part)) {
-            assertTrue(
-                part.getWidth() >= part.getPreferredSize().width, shape + ": " + describe(part));
-          }
-        }
-        for (int i = 0; i < parts.size(); i++) {
-          for (int j = i + 1; j < parts.size(); j++) {
-            var a =
-                SwingUtilities.convertRectangle(
-                    parts.get(i).getParent(), parts.get(i).getBounds(), header);
-            var b =
-                SwingUtilities.convertRectangle(
-                    parts.get(j).getParent(), parts.get(j).getBounds(), header);
-            assertFalse(
-                a.intersects(b),
-                shape + ": " + describe(parts.get(i)) + " overlaps " + describe(parts.get(j)));
-          }
-        }
-
+        assertHeaderFits(header, shape);
         // The counts keep a gap from tokens between them.
         var added = part(header, "+4");
         var removed = part(header, "-3");
@@ -363,14 +345,52 @@ final class DiffViewTest {
     }
   }
 
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void aCompactHeaderShowsSingleAndMultipleDigitChangeCounts(Theme theme) throws Exception {
+    SwingUtilities.invokeAndWait(() -> StudioTheme.install(theme));
+    assertCompactHeader(
+        view(LONG_PATH, BEFORE, AFTER), "Design file changed", "+4", "-3", "3 changes");
+
+    var many = view(LONG_PATH, "old\nshared\n".repeat(12), "new\nshared\n".repeat(12));
+    assertCompactHeader(many, "Design file changed", "+12", "-12", "12 changes");
+    run(() -> {
+      for (int change = 0; change < 10; change++) {
+        assertTrue(many.nextChange());
+      }
+      return null;
+    });
+    assertCompactHeader(many, "Design file changed", "+12", "-12", "Change 10 of 12");
+    captureCompactHeader(many, theme);
+    assertEquals("Design file changed", all(layOut(many, 1000), Chip.class).getFirst().getText());
+  }
+
+  @Test
+  void aCompactHeaderShowsAddedAndDeletedFilesWithLongPaths() throws Exception {
+    var text = "line\n".repeat(120);
+    assertCompactHeader(view(LONG_PATH, null, text), "Design file added", "+120", "1 change");
+    assertCompactHeader(view(LONG_PATH, text, null), "Design file deleted", "-120", "1 change");
+  }
+
   @Test
   void theHeaderIsOneRowWhereItFitsAndTwoWhereItDoesNot() throws Exception {
     var view = view("plots/east.ae", BEFORE, AFTER);
     int row = StudioTheme.px("header-height");
+    int divider = StudioTheme.px("stroke-hairline");
 
     assertEquals(row, layOut(view, 1000).getHeight());
-    assertEquals(2 * row - 1, layOut(view, 420).getHeight());
+    assertEquals(2 * row - divider, layOut(view, 420).getHeight());
     assertEquals(row, layOut(view, 1000).getHeight());
+  }
+
+  @Test
+  void theHeaderCanLayOutAtItsComputedMinimumWidth() throws Exception {
+    var view = view(LONG_PATH, BEFORE, AFTER);
+    assertTrue(call(view::nextChange));
+    var header = layOut(view, COMPACT_WIDTH);
+    int minimum = header.getMinimumSize().width;
+    assertTrue(minimum < COMPACT_WIDTH);
+    assertHeaderFits(layOut(view, minimum), "at the header's minimum width");
   }
 
   @Test
@@ -402,16 +422,107 @@ final class DiffViewTest {
         previous.getToolTipText().endsWith("(" + Actions.get("diff.prev-change").keyText() + ")"));
   }
 
-  /// Sizes the view and lays it out as the screenshots do, top down and twice, since a header that
-  /// wraps is taller once it knows its width.
+  @Test
+  void eachNavigationButtonKeepsFocusWhenItsPresentationChanges() throws Exception {
+    run(() -> {
+      var view = new DiffView("plots/east.ae", BEFORE, AFTER);
+      assertTrue(view.nextChange());
+      assertTrue(view.nextChange());
+      for (var id : List.of(DiffView.PREVIOUS_CHANGE, DiffView.NEXT_CHANGE)) {
+        assertFocusAcrossResize(view, id);
+      }
+      return null;
+    });
+  }
+
+  private static void assertFocusAcrossResize(DiffView view, String actionId) {
+    var action = Actions.get(actionId);
+    var button = button(view, action.name());
+    var manager = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+    var focus = new Focus();
+    KeyboardFocusManager.setCurrentKeyboardFocusManager(focus);
+    try {
+      focus.give(button);
+      layoutAt(view, COMPACT_WIDTH);
+      assertSame(button, focus.getFocusOwner());
+      assertTrue(button.isEnabled());
+      assertTrue(button.isFocusable());
+      assertNull(button.getText());
+      assertNotNull(button.getIcon());
+      assertEquals(action.name(), button.getAccessibleContext().getAccessibleName());
+      assertEquals(action.name() + " (" + action.keyText() + ")", button.getToolTipText());
+      layoutAt(view, 1000);
+      assertSame(button, focus.getFocusOwner());
+      assertSame(button, button(view, action.name()));
+      assertNull(button.getIcon());
+    } finally {
+      focus.give(null);
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(manager);
+    }
+  }
+
+  private static final class Focus extends DefaultKeyboardFocusManager {
+    void give(Component component) {
+      setGlobalFocusOwner(component);
+    }
+  }
+
+  @Test
+  void compactButtonsAndShortcutsNavigateBetweenChanges() throws Exception {
+    var view = view("plots/east.ae", BEFORE, AFTER);
+    var header = layOut(view, COMPACT_WIDTH);
+    var buttons = all(header, JButton.class);
+    var previous = buttons.getFirst();
+    var next = buttons.getLast();
+    assertEquals("Previous change", previous.getAccessibleContext().getAccessibleName());
+    assertEquals("Next change", next.getAccessibleContext().getAccessibleName());
+    var nextKey = Actions.get(DiffView.NEXT_CHANGE).keyStroke();
+
+    assertFalse(previous.isEnabled());
+    assertTrue(press(view, nextKey.getKeyCode(), nextKey.getModifiers()));
+    run(() -> {
+      next.doClick(0);
+      assertEquals(2, view.currentChange());
+      previous.doClick(0);
+      assertEquals(1, view.currentChange());
+      return null;
+    });
+  }
+
+  private static void captureCompactHeader(DiffView view, Theme theme) throws Exception {
+    var image =
+        call(() -> {
+          var header = (Container) named(view, "diffHeader");
+          var output =
+              new BufferedImage(header.getWidth(), header.getHeight(), BufferedImage.TYPE_INT_RGB);
+          var graphics = output.createGraphics();
+          try {
+            header.printAll(graphics);
+          } finally {
+            graphics.dispose();
+          }
+          return output;
+        });
+    var directory = Path.of(System.getProperty("studio.screenshots", "build/screenshots"));
+    Files.createDirectories(directory);
+    assertTrue(
+        ImageIO.write(
+            image,
+            "png",
+            directory.resolve("diff-header-compact-" + theme.id() + ".png").toFile()));
+  }
+
+  /// Layout is top down, as it is when Studio sizes a docked comparison.
   private static Container layOut(DiffView view, int width) throws Exception {
     return call(() -> {
-      view.setSize(width, 300);
-      for (int pass = 0; pass < 2; pass++) {
-        layOut((Component) view);
-      }
+      layoutAt(view, width);
       return (Container) named(view, "diffHeader");
     });
+  }
+
+  private static void layoutAt(DiffView view, int width) {
+    view.setSize(width, 300);
+    layOut((Component) view);
   }
 
   private static void layOut(Component component) {
@@ -429,6 +540,59 @@ final class DiffViewTest {
         .filter(panel -> name.equals(panel.getName()))
         .findFirst()
         .orElseThrow();
+  }
+
+  private static void assertCompactHeader(DiffView view, String fileStatus, String... counts)
+      throws Exception {
+    var header = layOut(view, COMPACT_WIDTH);
+    var insets = header.getInsets();
+    int inner = header.getWidth() - insets.left - insets.right;
+    assertTrue(inner < 180, "inner width is " + inner);
+    var status = all(header, Chip.class).getFirst();
+    assertEquals(fileStatus, status.getAccessibleContext().getAccessibleName());
+    if (!fileStatus.equals(status.getText())) assertEquals(fileStatus, status.getToolTipText());
+    assertTrue(texts(view).containsAll(List.of(counts)), texts(view).toString());
+    int row = StudioTheme.px("header-height");
+    assertTrue(header.getHeight() <= 2 * row - StudioTheme.px("stroke-hairline"));
+    assertEquals(2, all(header, JButton.class).size());
+    assertHeaderFits(header, fileStatus + ", " + String.join(", ", counts));
+    var path =
+        all(header, JLabel.class).stream()
+            .filter(DiffViewTest::isFileName)
+            .findFirst()
+            .orElseThrow();
+    assertTrue(path.getWidth() > 0);
+    assertTrue(path.getWidth() < path.getPreferredSize().width);
+    assertEquals(LONG_PATH, path.getToolTipText());
+    assertEquals(LONG_PATH, path.getAccessibleContext().getAccessibleName());
+  }
+
+  private static void assertHeaderFits(Container header, String shape) {
+    var insets = header.getInsets();
+    var bounds =
+        new Rectangle(
+            insets.left,
+            insets.top,
+            header.getWidth() - insets.left - insets.right,
+            header.getHeight() - insets.top - insets.bottom);
+    var parts = new ArrayList<Component>();
+    parts.addAll(all(header, JLabel.class));
+    parts.addAll(all(header, JButton.class));
+    var occupied = new ArrayList<Rectangle>();
+    for (var part : parts) {
+      var rectangle = SwingUtilities.convertRectangle(part.getParent(), part.getBounds(), header);
+      var detail = shape + ": " + describe(part) + " at " + rectangle;
+      assertTrue(bounds.contains(rectangle), detail);
+      if (!isFileName(part)) {
+        assertTrue(
+            part.getWidth() >= part.getPreferredSize().width,
+            detail + " needs " + part.getPreferredSize().width + " px");
+      }
+      assertTrue(part.getHeight() >= part.getPreferredSize().height, detail);
+      assertTrue(
+          occupied.stream().noneMatch(rectangle::intersects), detail + " overlaps another part");
+      occupied.add(rectangle);
+    }
   }
 
   private record Part(int x, int y, int width, int height) {}
