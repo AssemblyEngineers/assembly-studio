@@ -22,6 +22,8 @@ import javax.swing.JButton;
 import javax.swing.JTabbedPane;
 import javax.swing.JTextField;
 import javax.swing.SwingUtilities;
+import org.assemblyengine.studio.api.Jobs.Box;
+import org.assemblyengine.studio.api.Jobs.Cell;
 import org.assemblyengine.studio.json.Json;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Element;
@@ -66,6 +68,29 @@ class SiteSettingsPageTest {
             .addChangeListener(event -> assertEquals("7", fixture.field("interval").getText()));
         fixture.openSiteSettings();
         assertEquals("7", fixture.field("interval").getText());
+      });
+    }
+  }
+
+  @Test
+  void anEngineReplacementInvalidatesLevelProtectionsEvenAtTheSameSnapshot() throws Exception {
+    try (var fixture = onEdt(Fixture::new)) {
+      SwingUtilities.invokeAndWait(
+          () -> fixture.deliver(3, ",\"protections\":[{\"min\":[3,-1,5],\"max\":[4,0,6]}]"));
+      SwingUtilities.invokeAndWait(() -> {
+        var settings = fixture.inspector.levelSettings(COMPONENT, "grade").orElseThrow();
+        assertEquals(
+            Optional.of(List.of(new Box(new Cell(3, -1, 5), new Cell(4, 0, 6)))),
+            settings.protections());
+        fixture.generation++;
+        assertTrue(fixture.inspector.levelSettings(COMPONENT, "grade").isEmpty());
+        fixture.inspector.refreshFromLanguage();
+        fixture.deliver(5, ",\"protections\":[]");
+      });
+      SwingUtilities.invokeAndWait(() -> {
+        fixture.assertHiddenFacts("grade", "5");
+        var settings = fixture.inspector.levelSettings(COMPONENT, "grade").orElseThrow();
+        assertEquals(Optional.of(List.of()), settings.protections());
       });
     }
   }
@@ -185,6 +210,7 @@ class SiteSettingsPageTest {
     private final List<CompletableFuture<Object>> loads = new ArrayList<>();
     private final List<CompletableFuture<Object>> prints = new ArrayList<>();
     private int revision = 1;
+    private long generation = 1;
     private final ElementSelection selection = new ElementSelection();
     private final ElementInspector inspector;
 
@@ -212,6 +238,7 @@ class SiteSettingsPageTest {
                     case "elements" -> ELEMENTS;
                     case "elementsSnapshot" -> Optional.of(snapshot());
                     case "elementsRevision" -> (long) revision;
+                    case "connectionGeneration" -> generation;
                     default -> method.invoke(fallback, args);
                   });
     }
@@ -257,6 +284,11 @@ class SiteSettingsPageTest {
     }
 
     @Override
+    public long generation() {
+      return generation;
+    }
+
+    @Override
     public CompletableFuture<Object> request(String method, Map<String, Object> params) {
       return switch (method) {
         case "ae/workspace/settings" -> defer(loads);
@@ -283,21 +315,27 @@ class SiteSettingsPageTest {
     }
 
     void deliver(int interval) {
+      deliver(interval, "");
+    }
+
+    void deliver(int interval, String protections) {
       deliverInterval(
           """
           ,"default":%d,"effectiveValue":%d,"valueSource":"default"
           """
-              .formatted(interval, interval));
+              .formatted(interval, interval),
+          protections);
     }
 
     void deliverUnset() {
       deliverInterval(
           """
           ,"effectiveValue":null,"valueSource":"unset"
-          """);
+          """,
+          "");
     }
 
-    private void deliverInterval(String effective) {
+    private void deliverInterval(String effective, String protections) {
       var settings =
           Json.parse(
               """
@@ -309,9 +347,9 @@ class SiteSettingsPageTest {
                  {"group":"layout","component":"terrain","block":null,"members":[
                    {"name":"width","type":"INTEGER","presence":"optional","words":null,
                     "fields":null,"value":null,"range":null,
-                    "default":4,"effectiveValue":4,"valueSource":"default"}]}]}
+                    "default":4,"effectiveValue":4,"valueSource":"default"}]}]%s}
               """
-                  .formatted(revision, snapshot(), effective));
+                  .formatted(revision, snapshot(), effective, protections));
       assertTrue(loads.getLast().complete(settings));
     }
 

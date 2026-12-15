@@ -74,7 +74,9 @@ class InspectorFormTest {
         int attempt = prints.incrementAndGet();
         return attempt == 1 || retryPrint == null ? printed : retryPrint;
       }
-      if (method.equals("ae/workspace/settings")) {
+      // Count inspector refreshes where the opt-in is first sent, including refreshes that fall
+      // back to the legacy reply.
+      if (method.equals("ae/workspace/settings") && params.containsKey("protections")) {
         settingsLoads.incrementAndGet();
         if (failSettings) {
           failSettings = false;

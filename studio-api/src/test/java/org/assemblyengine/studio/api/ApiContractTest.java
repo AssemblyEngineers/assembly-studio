@@ -30,8 +30,22 @@ class ApiContractTest {
     groups.clear();
     assertEquals(Map.of("slope", "2"), settings.members());
     assertEquals(Map.of("slope", "1/3"), settings.groups().get("terrain"));
+    assertEquals(Optional.empty(), settings.protections());
     assertThrows(UnsupportedOperationException.class, settings.members()::clear);
     assertThrows(UnsupportedOperationException.class, settings.groups().get("terrain")::clear);
+  }
+
+  @Test
+  void levelSettingsSnapshotKnownProtectionsIncludingAnEmptyList() {
+    var cell = new Jobs.Cell(-2, 5, 7);
+    var box = new Jobs.Box(cell, cell);
+    var boxes = new ArrayList<>(List.of(box));
+    var present = new Contributions.LevelSettings(Map.of(), Map.of(), Optional.of(boxes));
+    var absent = new Contributions.LevelSettings(Map.of(), Map.of(), Optional.of(List.of()));
+    boxes.clear();
+    assertEquals(Optional.of(List.of(box)), present.protections());
+    assertThrows(UnsupportedOperationException.class, present.protections().orElseThrow()::clear);
+    assertEquals(Optional.of(List.of()), absent.protections());
   }
 
   @Test

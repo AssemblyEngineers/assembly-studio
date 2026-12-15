@@ -190,24 +190,43 @@ public interface Contributions {
   /// @param maxZ larger Z coordinate of the footprint corners
   record Footprint(long minX, long minZ, long maxX, long maxZ) {}
 
-  /// Effective scalar settings for one selected element and its component, from a shared Engine
-  /// revision. Explicit member values take precedence over inherited values, which take precedence
-  /// over defaults. Missing and structured values are omitted. Integers use decimal notation, exact
-  /// numbers keep their spelling, and text values have no surrounding quotes.
+  /// Effective scalar settings for the selected element and its component, and protections for the
+  /// site, from a shared Engine revision. Explicit member values take precedence over inherited
+  /// values, which take precedence over defaults. Missing and structured settings are omitted.
+  /// Integers use decimal notation, exact numbers keep their spelling, and text values have no
+  /// surrounding quotes.
   ///
   /// @param members effective values keyed by element member name
   /// @param groups effective site values keyed by group name, then setting name
-  record LevelSettings(Map<String, String> members, Map<String, Map<String, String>> groups) {
-    /// Takes immutable snapshots of the member map, group map and each group's settings.
+  /// @param protections the site's inclusive cell boxes in code point order of their names. An
+  ///   empty optional means protections are unknown for this revision. A present empty list means
+  ///   the site has no protections
+  record LevelSettings(
+      Map<String, String> members,
+      Map<String, Map<String, String>> groups,
+      Optional<List<Jobs.Box>> protections) {
+    /// Takes immutable snapshots of the settings and any supplied site protections.
     ///
     /// @param members effective scalar values keyed by element member name
     /// @param groups effective site values keyed by group name, then setting name
-    /// @throws NullPointerException if any map, key or value is null
+    /// @param protections site protections, with an empty optional for unknown and a present empty
+    ///   list for known absence
+    /// @throws NullPointerException if any map, key, value, optional or list entry is null
     public LevelSettings {
       members = Map.copyOf(members);
       var copy = new HashMap<String, Map<String, String>>();
       groups.forEach((name, settings) -> copy.put(name, Map.copyOf(settings)));
       groups = Map.copyOf(copy);
+      protections = protections.map(List::copyOf);
+    }
+
+    /// Takes immutable snapshots of the settings with unknown site protections.
+    ///
+    /// @param members effective scalar values keyed by element member name
+    /// @param groups effective site values keyed by group name, then setting name
+    /// @throws NullPointerException if any map, key or value is null
+    public LevelSettings(Map<String, String> members, Map<String, Map<String, String>> groups) {
+      this(members, groups, Optional.empty());
     }
   }
 
@@ -233,7 +252,7 @@ public interface Contributions {
     ///
     /// @param address element and level setting being checked, including row and field when present
     /// @param footprint new footprint's horizontal bounds, or empty when querying an existing level
-    /// @param settings effective scalar values for the element and its component's site settings
+    /// @param settings effective scalar values and any known site protections
     /// @return the check result, or empty while loading or when the address does not apply
     default Optional<ReachableLevels> levelRange(
         Jobs.Subject address, Optional<Footprint> footprint, LevelSettings settings) {

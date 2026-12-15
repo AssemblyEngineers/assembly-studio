@@ -6,20 +6,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import org.assemblyengine.studio.api.Jobs;
 import org.assemblyengine.studio.api.Workspace.SolveState;
 import org.assemblyengine.studio.json.Json;
 
 /// The `ae/workspace/` namespace of `ae serve`: the members of an element and of the settings
 /// groups, and the text a value prints as with the edit that writes it.
 ///
-/// Each method sends one request on the connection's ordinary path, so its timeouts and its restart
-/// behavior are the connection's. The futures complete on the thread that reads the connection, not
-/// the event dispatch thread. A refusal fails a future with a [ServeError], and a reply that breaks
-/// the schema with a [MalformedReply].
+/// Requests inherit the connection's timeouts and restart behavior. The futures complete on the
+/// thread that reads the connection, not the event dispatch thread. A refusal fails a future with a
+/// [ServeError], and a reply that breaks the schema with a [MalformedReply].
 public final class WorkspaceClient {
   private static final ContractSchema MEMBERS = ContractSchema.named("serve-members");
   private static final ContractSchema SETTINGS = ContractSchema.named("serve-settings");
   private static final ContractSchema PRINT = ContractSchema.named("serve-print");
+  private static final String SETTINGS_METHOD = "ae/workspace/settings";
   public static final String PRINT_METHOD = "ae/workspace/print";
 
   private final ServeChannel channel;
@@ -350,14 +352,40 @@ public final class WorkspaceClient {
   /// The result of `ae/workspace/settings`.
   ///
   /// @param groups the groups in code point order of their names
-  public record Settings(Retained retained, List<SettingsGroup> groups) {
+  /// @param protections the site's inclusive boxes in code point name order. Omission means
+  ///   unknown, while a present empty list means known absence
+  public record Settings(
+      Retained retained, List<SettingsGroup> groups, Optional<List<Jobs.Box>> protections) {
     public Settings {
       groups = List.copyOf(groups);
+      protections = protections.map(List::copyOf);
+    }
+
+    public Settings(Retained retained, List<SettingsGroup> groups) {
+      this(retained, groups, Optional.empty());
     }
 
     static Settings of(Object json) {
       return new Settings(
-          Retained.of(json), Wire.array(json, "groups").stream().map(SettingsGroup::of).toList());
+          Retained.of(json),
+          Wire.array(json, "groups").stream().map(SettingsGroup::of).toList(),
+          readProtections(json));
+    }
+
+    private static Optional<List<Jobs.Box>> readProtections(Object json) {
+      if (!Json.object(json).containsKey("protections")) return Optional.empty();
+      return Optional.of(
+          Wire.array(json, "protections").stream().map(Settings::protectionBox).toList());
+    }
+
+    private static Jobs.Box protectionBox(Object json) {
+      var span = Span.of(json);
+      var min = span.min();
+      var max = span.max();
+      if (min.x() > max.x() || min.y() > max.y() || min.z() > max.z())
+        throw new IllegalArgumentException("A protection box has inverted corners.");
+      return new Jobs.Box(
+          new Jobs.Cell(min.x(), min.y(), min.z()), new Jobs.Cell(max.x(), max.y(), max.z()));
     }
   }
 
@@ -470,17 +498,57 @@ public final class WorkspaceClient {
     return Calls.request(channel, "ae/workspace/members", params, MEMBERS, null, Members::of);
   }
 
-  /// Every settings group a used component registered, with the site's block of it.
+  /// Every settings group a used component registered, with the site's block of it and any
+  /// authoritative site protections.
   public CompletableFuture<Settings> settings() {
     return settings(null);
   }
 
-  /// As above for one snapshot.
+  /// As above for one snapshot. An older engine that refuses the protections option is asked once
+  /// for effective settings alone.
   public CompletableFuture<Settings> settings(String snapshot) {
-    var params = new LinkedHashMap<String, Object>();
-    params.put("effective", true);
-    if (snapshot != null) params.put("snapshot", snapshot);
-    return Calls.request(channel, "ae/workspace/settings", params, SETTINGS, null, Settings::of);
+    var plain = new LinkedHashMap<String, Object>();
+    plain.put("effective", true);
+    if (snapshot != null) plain.put("snapshot", snapshot);
+    var withProtections = new LinkedHashMap<>(plain);
+    withProtections.put("protections", true);
+    // A compatibility read belongs to the same connection as the attempt that prompted it.
+    var pinned = ServeChannel.pinned(channel, channel.generation(), () -> {});
+    var result = new CompletableFuture<Settings>();
+    var first = readSettings(pinned, withProtections);
+    cancelSettingsReadWith(result, first);
+    first
+        .exceptionallyCompose(failure -> {
+          if (result.isDone() || !protectionsRefused(failure))
+            return CompletableFuture.failedFuture(failure);
+          var fallback = readSettings(pinned, plain);
+          cancelSettingsReadWith(result, fallback);
+          return fallback;
+        })
+        .whenComplete((reply, failure) -> {
+          if (failure == null) result.complete(reply);
+          else result.completeExceptionally(failure);
+        });
+    return result;
+  }
+
+  private static CompletableFuture<Settings> readSettings(
+      ServeChannel channel, Map<String, Object> params) {
+    return Calls.request(channel, SETTINGS_METHOD, params, SETTINGS, null, Settings::of);
+  }
+
+  private static boolean protectionsRefused(Throwable failure) {
+    var cause = failure instanceof CompletionException wrapped ? wrapped.getCause() : failure;
+    return cause instanceof ServeError error
+        && error.code() == -32602
+        && "Invalid params".equals(error.getMessage());
+  }
+
+  private static void cancelSettingsReadWith(
+      CompletableFuture<Settings> result, CompletableFuture<Settings> read) {
+    result.whenComplete((reply, failure) -> {
+      if (result.isCancelled()) read.cancel(false);
+    });
   }
 
   /// Prints a value as the engine writes it and gives the edit that writes it. Nothing is changed

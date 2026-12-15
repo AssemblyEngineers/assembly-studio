@@ -54,7 +54,14 @@ final class LevelSettingsBinding {
               setting.value().ifPresent(value -> putScalar(effective, name, value)));
       groups.put(group.group(), effective);
     }
-    return new LevelSettings(values, groups);
+    // Matching stale replies can still supply scalars for the retained text. Protection facts
+    // require both replies to describe the current compile.
+    return new LevelSettings(
+        values,
+        groups,
+        members.retained().stale() || settings.retained().stale()
+            ? Optional.empty()
+            : settings.protections());
   }
 
   private static void putScalar(Map<String, String> fields, String name, MemberValue value) {
