@@ -7,6 +7,8 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.Dimension;
+import java.awt.event.MouseEvent;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.management.LockInfo;
@@ -314,7 +316,7 @@ class ProposalWorkspaceTest {
       SwingUtilities.invokeLater(() -> {
         try {
           view.proposals().fillStatus(view.statusBar());
-          assertNull(ProposalController.statusItem(view.statusBar()));
+          assertNull(proposalStatus());
           assertEquals(
               "Wait for the current proposal step to finish.",
               view.unavailableReason("checkpoint.save"));
@@ -1353,6 +1355,56 @@ class ProposalWorkspaceTest {
   }
 
   @Test
+  void statusCountsPendingFilesUntilTheAcceptedChangesAreReopenedTogether() throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var controller = view.proposals();
+    var turn = ui(controller::prepareAgentTurn).get(10, TimeUnit.SECONDS);
+    write("gate.ae", GATE + "# Changed by the agent\n");
+    write("plots/east.ae", read("plots/east.ae") + "# Changed by the agent\n");
+    write("plots/west.ae", "# New design file\n");
+    ui(() -> controller.finishAgentTurn(turn)).get(10, TimeUnit.SECONDS);
+    until(() -> ui(() -> controller.pane().proposalFiles.pending().size() == 3));
+    assertEquals("Agent changes · 3 files to decide", ui(() -> proposalStatus().getText()));
+
+    SwingUtilities.invokeAndWait(() -> controller.pane().selectFile("gate.ae"));
+    step("proposal.accept-file");
+    until(() -> ui(() -> controller.pane().proposalFiles.pending().size() == 2));
+    assertEquals("Agent changes · 2 files to decide", ui(() -> proposalStatus().getText()));
+
+    step("proposal.accept");
+    step("proposal.undo-accept");
+    until(() -> ui(() -> controller.proposal().reopened() && controller.pane().showingAgent()));
+    assertEquals(3, ui(() -> controller.review().files().size()));
+    assertEquals("Saved review · Keep or undo changes", ui(() -> proposalStatus().getText()));
+    assertNotNull(reason("proposal.accept-file"));
+    assertNotNull(reason("proposal.reject-file"));
+    assertNull(reason("proposal.accept"));
+    assertNull(reason("proposal.reject"));
+
+    run("view.agent");
+    assertFalse(ui(() -> view.editorPanel().comparing()));
+    SwingUtilities.invokeAndWait(() -> {
+      var item = proposalStatus();
+      item.dispatchEvent(
+          new MouseEvent(item, MouseEvent.MOUSE_CLICKED, 0, 0, 1, 1, 1, false, MouseEvent.BUTTON1));
+    });
+    assertTrue(ui(() -> view.editorPanel().comparing()));
+    var bar = view.statusBar();
+    ReviewScreenshotTest.shootEveryTheme(
+        "review-status-saved", bar, new Dimension(900, ui(() -> bar.getPreferredSize().height)));
+
+    step("proposal.reject");
+    assertFalse(ui(controller::isOpen));
+    assertNull(ui(this::proposalStatus));
+    assertEquals(GATE, read("gate.ae"));
+    assertFalse(Files.exists(site.resolve("plots/west.ae")));
+  }
+
+  private JLabel proposalStatus() {
+    return (JLabel) ExtensionUiFixture.named(view.statusBar(), "proposalStatus");
+  }
+
+  @Test
   void keepingAHeldAgentReviewAfterReopenPreservesTypingOutsideItsFiles() throws Exception {
     SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
     startAgentReview();
@@ -1834,7 +1886,7 @@ class ProposalWorkspaceTest {
   @Test
   void theStatusItemOpensTheReview() throws Exception {
     startProposal();
-    var item = ui(() -> ProposalController.statusItem(view.statusBar()));
+    var item = ui(this::proposalStatus);
     assertNotNull(item);
     assertEquals("Proposal open", item.getText());
     assertEquals("Review the proposal", item.getToolTipText());

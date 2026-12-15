@@ -87,14 +87,20 @@ final class ReviewDecisions {
     }
   }
 
+  /// The dialog's scope comes from the admitted decision. A checkpoint restore can touch just one
+  /// file or reach files absent from the comparison.
   record Rejection(
-      ProposalView view, Restoration plan, List<String> remaining, boolean includesPriorDecisions) {
+      ProposalView view, Restoration plan, List<String> remaining, boolean wholeCheckpoint) {
     Rejection {
       remaining = List.copyOf(remaining);
     }
 
     boolean checkpointComparison() {
       return !view.agentReview() && view.namedSource().isEmpty();
+    }
+
+    boolean includesPriorDecisions() {
+      return wholeCheckpoint && view.agentProposal() && !view.decidedFiles().isEmpty();
     }
   }
 
@@ -183,10 +189,6 @@ final class ReviewDecisions {
         : Block.CHANGED;
   }
 
-  Rejection describeRestoration(Restoration plan) {
-    return describe(view, plan, agentFiles ? pending : List.of(), !agentFiles && !view.reopened());
-  }
-
   private static Rejection describe(
       ProposalView view, Restoration plan, List<FileDiff> pending, boolean wholeCheckpoint) {
     var remaining =
@@ -194,10 +196,6 @@ final class ReviewDecisions {
             .map(FileDiff::path)
             .filter(path -> !plan.written().contains(path) && !plan.deleted().contains(path))
             .toList();
-    return new Rejection(
-        view,
-        plan,
-        remaining,
-        wholeCheckpoint && view.agentProposal() && !view.decidedFiles().isEmpty());
+    return new Rejection(view, plan, remaining, wholeCheckpoint);
   }
 }

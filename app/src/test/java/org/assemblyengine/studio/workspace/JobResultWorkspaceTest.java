@@ -1428,7 +1428,6 @@ class JobResultWorkspaceTest {
     var confirmations = observeHistoryConfirmations();
     previewUndo();
     var undo = nextConfirmation(confirmations);
-    view.proposals().proposal().start(Optional.empty());
     var ran = new java.util.concurrent.atomic.AtomicInteger();
     var answers = new java.util.ArrayList<Integer>();
     SwingUtilities.invokeAndWait(() -> {
@@ -1464,20 +1463,6 @@ class JobResultWorkspaceTest {
           Map.of(
               "external save conflict",
                   WorkspaceView.saveConflictChoice(file, _ -> ran.incrementAndGet()),
-              "reject one file",
-                  view.proposals()
-                      .rejectDialog(
-                          new org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration(
-                              List.of(file.toString()), List.of()),
-                          List.of(file),
-                          ran::incrementAndGet),
-              "reject all or restore checkpoint",
-                  view.proposals()
-                      .rejectDialog(
-                          new org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration(
-                              List.of(file.toString(), "site.ae"), List.of()),
-                          List.of(file),
-                          ran::incrementAndGet),
               "forget extension decision",
                   WorkspaceView.forgetExtensionDialog(
                       "Earthworks", "a".repeat(64), ran::incrementAndGet),

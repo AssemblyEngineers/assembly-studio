@@ -11,12 +11,12 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import javax.swing.JButton;
-import javax.swing.JLabel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import org.assemblyengine.studio.actions.ActionContext;
@@ -232,7 +232,9 @@ final class ProposalController implements AutoCloseable {
   private final Runnable unsubscribeAvailability;
   private final ProposalWork work = new ProposalWork(SwingUtilities::invokeLater);
   private final Timer refreshTimer;
-  private Confirmation testConfirmation;
+  private BiPredicate<Rejection, List<Path>> undoConfirmation;
+  private RecoveryChoice recoveryChoice;
+  private RecoveryConfirmation recoveryConfirmation;
   private Consumer<String> notice = text -> showNotice("Checkpoint restore", text);
   private JobChoice jobChoice = this::askJob;
   private final JobPreviews previews;
@@ -312,6 +314,10 @@ final class ProposalController implements AutoCloseable {
             links::openReviewEngine);
     this.history = new ProposalHistory(editor, lsp, reviewSession, addresses, new HistoryView());
     this.pane = new ReviewPane(links.actions(), new PaneHost());
+    var dialogs = new CheckpointDialogs(pane);
+    undoConfirmation = dialogs::confirmUndo;
+    recoveryChoice = dialogs::chooseSavedCopy;
+    recoveryConfirmation = dialogs::confirmRecovery;
     editor.comparisonActions(links.actions(), this::openComparisonSource, this::pauseComparison);
     pane.proposalFiles.selected =
         () -> {
@@ -2064,7 +2070,7 @@ final class ProposalController implements AutoCloseable {
     var decision = undo.decision();
     var plan = undo.plan();
     var approval = new RestoreApproval(editor, plan, decision.view().checkpoint());
-    if (!plan.empty() && !confirmReject(decision.rejection(plan), approval.unsaved())) {
+    if (!plan.empty() && !undoConfirmation.test(decision.rejection(plan), approval.unsaved())) {
       if (decision.target() != Target.FILES) status.message("The proposal is kept.");
       return;
     }
@@ -2684,14 +2690,7 @@ final class ProposalController implements AutoCloseable {
       bar.setAgent(null);
       return;
     }
-    var item =
-        Ui.small(
-            pane.showingAgent()
-                ? "Agent changes · "
-                    + count(pane.proposalFiles.pending().size(), "file")
-                    + " to decide"
-                : "Proposal open",
-            "accent-text");
+    var item = Ui.small(reviewStatusText(), "accent-text");
     item.setName("proposalStatus");
     item.setIcon(Icons.get("proposal", StudioTheme.px("icon-sm"), "accent-text"));
     item.setToolTipText("Review the proposal");
@@ -2704,6 +2703,13 @@ final class ProposalController implements AutoCloseable {
           }
         });
     bar.setAgent(item);
+  }
+
+  private String reviewStatusText() {
+    if (proposal.reopened() && proposal.agentReview()) return "Saved review · Keep or undo changes";
+    if (pane.showingAgent())
+      return "Agent changes · " + count(pane.proposalFiles.pending().size(), "file") + " to decide";
+    return "Proposal open";
   }
 
   // ---- recovering a saved copy ----
@@ -2719,9 +2725,6 @@ final class ProposalController implements AutoCloseable {
   interface RecoveryConfirmation {
     boolean confirm(CheckpointStore.Recovery recovery, long backup);
   }
-
-  private RecoveryChoice recoveryChoice = this::askWhichCopy;
-  private RecoveryConfirmation recoveryConfirmation = this::askRecovery;
 
   void recoveryForTest(RecoveryChoice choice, RecoveryConfirmation confirmation) {
     recoveryChoice = choice;
@@ -2777,193 +2780,6 @@ final class ProposalController implements AutoCloseable {
                   + result.backup()
                   + ".");
         });
-  }
-
-  private Optional<Long> askWhichCopy(List<CheckpointStore.Saved> saved) {
-    var rows = new javax.swing.DefaultListModel<String>();
-    for (var copy : saved)
-      rows.addElement(
-          "Checkpoint "
-              + copy.id()
-              + " · "
-              + org.assemblyengine.studio.ui.Dates.dayAndTime(copy.created())
-              + " · "
-              + count(copy.files(), "file"));
-    var list = new javax.swing.JList<>(rows);
-    list.setName("recoverCheckpointList");
-    list.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
-    list.setSelectedIndex(0);
-    list.getAccessibleContext().setAccessibleName("Saved checkpoints");
-    var chosen = new Long[1];
-    var scaffold =
-        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
-            .heading("Recover a checkpoint")
-            .intro(
-                "Studio saves your files as a numbered checkpoint each time it puts files back."
-                    + " Choose one to see what recovering it changes.")
-            .closeLabel("Cancel");
-    scaffold.body(new javax.swing.JScrollPane(list));
-    scaffold
-        .primary("Review recovery…")
-        .addActionListener(e -> {
-          int at = list.getSelectedIndex();
-          if (at >= 0) chosen[0] = saved.get(at).id();
-          scaffold.dismiss();
-        });
-    scaffold.showModal(SwingUtilities.getWindowAncestor(pane), "Recover checkpoint");
-    return Optional.ofNullable(chosen[0]);
-  }
-
-  private boolean askRecovery(CheckpointStore.Recovery recovery, long backup) {
-    var plan = recovery.plan();
-    var lines = new StringBuilder();
-    list(lines, "Files to put back", plan.written());
-    list(lines, "Files to remove", plan.deleted());
-    list(lines, "Folders to restore", plan.createFolders());
-    list(lines, "Folders to remove", plan.removeFolders());
-    var names = org.assemblyengine.studio.ui.Prose.mono(lines.toString().strip(), "text-primary");
-    names.setName("recoverDetails");
-    var accepted = new boolean[1];
-    var scaffold =
-        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.LOCAL_DESTRUCTIVE)
-            .heading("Recover checkpoint " + recovery.id() + "?")
-            .intro(
-                "Studio saves your files as they are now as checkpoint "
-                    + backup
-                    + " first, so you can get them back. Nothing changes in the world.")
-            .closeLabel("Cancel");
-    scaffold.body(names);
-    scaffold
-        .primary("Recover checkpoint " + recovery.id())
-        .addActionListener(e -> {
-          accepted[0] = true;
-          scaffold.dismiss();
-        });
-    scaffold.showModal(SwingUtilities.getWindowAncestor(pane), "Recover checkpoint?");
-    return accepted[0];
-  }
-
-  // ---- dialogs ----
-
-  private boolean confirmReject(Rejection rejection, List<Path> unsaved) {
-    if (testConfirmation != null) return testConfirmation.reject(rejection.plan(), unsaved);
-    var rejected = new boolean[1];
-    var dialog = rejectDialog(rejection, unsaved, () -> rejected[0] = true);
-    var plan = rejection.plan();
-    dialog.showModal(
-        SwingUtilities.getWindowAncestor(pane),
-        rejection.view().agentReview()
-            ? "Undo changes"
-            : rejection.checkpointComparison()
-                ? "Restore checkpoint?"
-                : plan.written().size() + plan.deleted().size() == 1
-                    ? "Reject file?"
-                    : "Reject all files?");
-    return rejected[0];
-  }
-
-  DialogScaffold rejectDialog(Restoration plan, List<Path> unsaved, Runnable reject) {
-    return rejectDialog(reviewDecisions().describeRestoration(plan), unsaved, reject);
-  }
-
-  private DialogScaffold rejectDialog(Rejection rejection, List<Path> unsaved, Runnable reject) {
-    var plan = rejection.plan();
-    int n = plan.written().size() + plan.deleted().size();
-    var file =
-        n == 1 ? (plan.written().isEmpty() ? plan.deleted() : plan.written()).getFirst() : null;
-    boolean agent = rejection.view().agentReview();
-    var heading =
-        agent
-            ? file == null
-                ? "Undo the agent’s changes?"
-                : "Undo the agent’s changes to " + file + "?"
-            : n == 1 ? "Restore the local file?" : "Restore the local files?";
-    var intro = rejectIntro(rejection, n == 1);
-    var scaffold =
-        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.LOCAL_DESTRUCTIVE)
-            .heading(heading)
-            .intro(intro)
-            .closeLabel("Cancel");
-    var details = rejectDetails(plan, file);
-    var names = org.assemblyengine.studio.ui.Prose.mono(details, "text-primary");
-    names.setName("rejectDetails");
-    var note = rejectConsequences(rejection, unsaved);
-    scaffold.body(
-        Ui.column(
-            StudioTheme.px("space-12"),
-            names,
-            org.assemblyengine.studio.ui.Prose.small(note, "text-secondary")));
-    scaffold
-        .primary(
-            agent
-                ? file == null ? "Undo changes" : "Undo changes to " + file
-                : rejection.checkpointComparison()
-                    ? "Restore checkpoint"
-                    : file == null ? "Reject all" : "Reject " + file)
-        .addActionListener(e -> {
-          reject.run();
-          scaffold.dismiss();
-        });
-    return scaffold;
-  }
-
-  private static String rejectIntro(Rejection rejection, boolean singleFile) {
-    var state = rejection.view();
-    return state.agentReview()
-        ? "Studio puts "
-            + (singleFile ? "this file" : "these files")
-            + " back as checkpoint "
-            + state.checkpoint().orElseThrow().id()
-            + " had "
-            + (singleFile ? "it" : "them")
-            + ". The agent’s version is saved as checkpoint "
-            + state.nextNumber()
-            + " first, so you can get it back."
-        : "Restore "
-            + (singleFile ? "this local file" : "these local files")
-            + " from checkpoint "
-            + state.checkpoint().orElseThrow().id()
-            + "? Studio saves the proposed version as checkpoint "
-            + state.nextNumber()
-            + " first, so you can get it back.";
-  }
-
-  private static String rejectDetails(Restoration plan, String file) {
-    var lines = new StringBuilder();
-    if (file != null) lines.append(file);
-    else {
-      list(lines, "Files to restore", plan.written());
-      list(lines, "Files to remove", plan.deleted());
-    }
-    list(lines, "Folders to restore", plan.createFolders());
-    list(lines, "Folders to remove", plan.removeFolders());
-    return lines.toString().strip();
-  }
-
-  private static String rejectConsequences(Rejection rejection, List<Path> unsaved) {
-    var note = new StringBuilder();
-    var others = rejection.remaining();
-    if (!others.isEmpty())
-      note.append(String.join(", ", others))
-          .append(others.size() == 1 ? " stays" : " stay")
-          .append(" open for you to decide. ");
-    if (rejection.includesPriorDecisions())
-      note.append(
-          "This whole-checkpoint restore includes any previously accepted files listed above. ");
-    note.append("Nothing changes in the world.");
-    if (!unsaved.isEmpty())
-      note.append("\nUnsaved edits will be lost in: ")
-          .append(
-              unsaved.stream()
-                  .map(Path::toString)
-                  .collect(java.util.stream.Collectors.joining(", ")));
-    return note.toString();
-  }
-
-  private static void list(StringBuilder text, String title, List<String> files) {
-    if (files.isEmpty()) return;
-    text.append('\n').append(title).append(" (").append(files.size()).append("):\n");
-    for (var file : files) text.append("  ").append(file).append('\n');
   }
 
   /// Where the builder was working when Review opened: not Review and not the agent, which are
@@ -3158,26 +2974,12 @@ final class ProposalController implements AutoCloseable {
 
   /// Replaces the question a reject asks, for a test with no window.
   void confirmationForTest(Confirmation next) {
-    testConfirmation = next;
+    undoConfirmation = (rejection, unsaved) -> next.reject(rejection.plan(), unsaved);
   }
 
   /// Replaces how a finished restore is told, for a test with no window.
   void noticeForTest(Consumer<String> next) {
     notice = next;
-  }
-
-  /// The label of the status bar's proposal item, for tests, or null when none is shown.
-  static JLabel statusItem(StatusBar bar) {
-    var found = new JLabel[1];
-    find(bar, found);
-    return found[0];
-  }
-
-  private static void find(java.awt.Component component, JLabel[] found) {
-    if (component instanceof JLabel label && "proposalStatus".equals(label.getName()))
-      found[0] = label;
-    if (component instanceof java.awt.Container container)
-      for (var child : container.getComponents()) find(child, found);
   }
 
   @Override

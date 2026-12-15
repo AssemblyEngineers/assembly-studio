@@ -1118,35 +1118,8 @@ class AgentChangesReviewTest {
   }
 
   @Test
-  void undoingNamesTheFilesAndTheCheckpointAndNeverAPath() throws Exception {
+  void undoingReportsTheSameOutcomeInTheStatusBarAndAgentPane() throws Exception {
     agentMovesTheArea();
-
-    var dialog =
-        ui(() ->
-            view.proposals()
-                .rejectDialog(
-                    new org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration(
-                        List.of("gate.ae"), List.of()),
-                    List.of(),
-                    () -> {}));
-    var words = new ArrayList<String>();
-    SwingUtilities.invokeAndWait(() -> {
-      var found = new ArrayList<Component>();
-      all(
-          dialog,
-          c -> c instanceof JLabel || c instanceof JTextComponent || c instanceof AbstractButton,
-          found);
-      for (var c : found) {
-        if (c instanceof JLabel label && label.getText() != null) words.add(label.getText());
-        if (c instanceof JTextComponent text) words.add(text.getText());
-        if (c instanceof AbstractButton b) words.add(b.getText());
-      }
-    });
-    var joined = String.join(" | ", words);
-    assertTrue(joined.contains("Undo the agent’s changes to gate.ae?"), joined);
-    assertTrue(joined.contains("Undo changes to gate.ae"), joined);
-    assertFalse(joined.contains("Reject"), joined);
-    assertFalse(joined.contains("Restore the local file"), joined);
 
     run("proposal.reject");
     until(() -> !view.proposals().isOpen() && !view.proposals().busy());

@@ -20,12 +20,14 @@ import java.util.concurrent.atomic.AtomicReference;
 import javax.imageio.ImageIO;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.WorkspaceTestSupport;
-import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.findings.Findings;
+import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.workspace.ReviewDecisions.Command;
+import org.assemblyengine.studio.workspace.ReviewDecisions.Decision;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -285,8 +287,8 @@ class ReviewScreenshotTest {
       onEdt(() -> view.proposals().finishAgentTurn(turn)).get(20, TimeUnit.SECONDS);
 
       captureWorkspaceComparison(view, theme);
-      captureRejectDialog(view, theme, "review-reject-file", List.of());
-      captureRejectDialog(view, theme, "review-reject-all", List.of("signal.ae"));
+      captureUndoDialog(view, theme, "review-reject-file", Command.UNDO_FILE);
+      captureUndoDialog(view, theme, "review-reject-all", Command.UNDO_CHANGES);
       keepFirstFileAndRejectTheRest(view, theme);
       assertFalse(Files.exists(site.root().resolve("signal.ae")));
       assertTrue(Files.readString(site.root().resolve("gate.ae")).contains("[2, 2, 2]"));
@@ -357,12 +359,16 @@ class ReviewScreenshotTest {
     shoot("review-workspace", theme, view, size);
   }
 
-  private static void captureRejectDialog(
-      WorkspaceView view, Theme theme, String screenshot, List<String> deleted) throws Exception {
+  private static void captureUndoDialog(
+      WorkspaceView view, Theme theme, String screenshot, Command command) throws Exception {
     var dialog =
-        onEdt(() ->
-            view.proposals()
-                .rejectDialog(new Restoration(List.of("gate.ae"), deleted), List.of(), () -> {}));
+        onEdt(() -> {
+          var controller = view.proposals();
+          var decisions = new ReviewDecisions(controller.proposal().view(), controller.review());
+          var undo = (Decision) decisions.admit(command, "gate.ae", List.of());
+          var plan = Review.restorationFor(undo.files());
+          return CheckpointDialogs.undo(undo.rejection(plan), List.of(), () -> {});
+        });
     shoot(screenshot, theme, dialog, onEdt(dialog::getPreferredSize));
   }
 
