@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.Consumer;
@@ -26,7 +27,9 @@ final class PlanDirectoryInspection {
 
   sealed interface Result permits Accepted, Failure {}
 
-  record Accepted(List<String> views, PlanCells.Result cells) implements Result {
+  record Accepted(
+      List<String> views, PlanCells.Result cells, Optional<PlanInspection.Staging> staging)
+      implements Result {
     Accepted {
       views = List.copyOf(views);
     }
@@ -265,9 +268,11 @@ final class PlanDirectoryInspection {
     }
 
     Accepted finish() {
-      relationships.finish();
+      var staging = relationships.finish();
       return new Accepted(
-          List.copyOf(views), schematic == null ? PlanCells.unavailable() : schematic.result());
+          List.copyOf(views),
+          schematic == null ? PlanCells.unavailable() : schematic.result(),
+          staging);
     }
   }
 

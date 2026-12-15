@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import org.assemblyengine.studio.artifacts.PlanCells;
 import org.assemblyengine.studio.artifacts.PlanInspection;
 import org.assemblyengine.studio.artifacts.SiteArtifacts;
@@ -20,7 +21,13 @@ class PlanEvidenceTest {
   private static final World CURRENT = new World(World.Kind.CURRENT, null);
 
   private static PlanInspection.Result noCells(boolean blocking, boolean releases) {
-    var manifest = new PlanInspection.Manifest(PLAN, blocking, 0, null, List.of(), releases);
+    return noCells(blocking, releases, Optional.empty());
+  }
+
+  private static PlanInspection.Result noCells(
+      boolean blocking, boolean releases, Optional<PlanInspection.Staging> staging) {
+    var manifest =
+        new PlanInspection.Manifest(PLAN, blocking, 0, null, List.of(), releases, staging);
     var cells = new PlanCells.Result(PlanCells.Status.AVAILABLE, "", List.of());
     return new PlanInspection.Result(PlanInspection.Status.UNVERIFIED, "", manifest, cells);
   }
@@ -30,6 +37,7 @@ class PlanEvidenceTest {
     var evidence = PlanEvidence.inspect(noCells(false, true), true, true);
     assertTrue(evidence.renamed());
     assertFalse(evidence.drawsNothing());
+    assertEquals("0 writes, 0 clears\nThis plan releases elements.", evidence.summary());
     assertNull(evidence.apply(null, CURRENT, true).reason());
     assertEquals(
         "Awaiting engine",
@@ -40,9 +48,18 @@ class PlanEvidenceTest {
   void noCellsAloneCannotProveThatTheWorldHoldsTheDesign() {
     var empty = PlanEvidence.inspect(noCells(false, false), false, false);
     assertTrue(empty.drawsNothing());
+    assertEquals("0 writes, 0 clears", empty.summary());
     assertEquals(PlanEvidence.NO_ELEMENTS, empty.apply(null, CURRENT, true).reason());
     assertEquals(PlanEvidence.NO_CELLS, empty.apply(null, CURRENT, false).reason());
     assertEquals(Recovery.CREATE_PLAN, empty.apply(null, CURRENT, true).recovery());
+  }
+
+  @Test
+  void zeroStagesDescribeARecordedLimitAndLeaveBlockingFindingsInControl() {
+    var staging = Optional.of(new PlanInspection.Staging(0, 1));
+    var evidence = PlanEvidence.inspect(noCells(true, false, staging), false, false);
+    assertEquals("0 writes, 0 clears\n0 stages, up to 1 cell per stage", evidence.summary());
+    assertEquals(Recovery.FINDINGS, evidence.apply(null, CURRENT, true).recovery());
   }
 
   @Test

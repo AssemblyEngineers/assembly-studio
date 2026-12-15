@@ -3,6 +3,7 @@ package org.assemblyengine.studio.artifacts;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /// Checks relationships only after each companion passes its schema.
@@ -67,7 +68,7 @@ final class PlanRelationships {
     stages = (Map<?, ?>) value;
   }
 
-  void finish() {
+  Optional<PlanInspection.Staging> finish() {
     require(observedRoles.equals(roles), "Manifest roles do not match cell owners");
     require(units != null, "Plan order is absent");
     // Removing positions detects repeats without keeping a second full position set.
@@ -77,10 +78,12 @@ final class PlanRelationships {
       }
     }
     require(written.isEmpty(), "Order omits a written cell");
-    if (stages == null) return;
+    if (stages == null) return Optional.empty();
+    var stageSizes = (List<?>) stages.get("stages");
     long maxCells = (Long) stages.get("max_cells");
     int offset = 0;
-    for (Object item : (List<?>) stages.get("stages")) {
+    // Stage sizes count units. The cell limit applies to the sum of their sizes.
+    for (Object item : stageSizes) {
       long count = (Long) item;
       require(count <= units.size() - offset, "Stages exceed the available units");
       long cells = 0;
@@ -91,6 +94,7 @@ final class PlanRelationships {
       }
     }
     require(offset == units.size(), "Stages omit units");
+    return Optional.of(new PlanInspection.Staging(stageSizes.size(), (int) maxCells));
   }
 
   private void element(Object name) {

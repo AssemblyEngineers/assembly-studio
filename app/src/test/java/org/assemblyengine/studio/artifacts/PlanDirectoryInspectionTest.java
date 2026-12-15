@@ -14,10 +14,12 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -43,6 +45,27 @@ class PlanDirectoryInspectionTest {
       assertNotNull(result.manifest(), name);
       assertEquals(id, result.manifest().planId(), name);
     }
+  }
+
+  @Test
+  void projectsTheStageLimitOnlyAfterCheckingTheCellsInEachUnit() throws Exception {
+    Path site = copyFixture("staged", "multi-cell-unit");
+    var order = (Map<?, ?>) ArtifactJson.parse(Files.readString(planFile(site, "order.json")));
+    var units = (List<?>) order.get("units");
+    var first = ((List<?>) units.get(0)).getFirst();
+    var second = ((List<?>) units.get(1)).getFirst();
+    List<Object> grouped = new ArrayList<>(units.subList(2, units.size()));
+    grouped.addFirst(List.of(first, second));
+    replaceCompanion(site, "order.json", CanonicalJson.encode(Map.of("units", grouped)));
+    replaceCompanion(site, "stages.json", "{\"max_cells\":300,\"stages\":[255]}");
+
+    var result = PlanInspection.inspect(site, planId(site));
+    assertEquals(PlanInspection.Status.UNVERIFIED, result.status(), result.reason());
+    assertEquals(256, result.cells().cells().size());
+    assertEquals(Optional.of(new PlanInspection.Staging(1, 300)), result.manifest().staging());
+
+    replaceCompanion(site, "stages.json", "{\"max_cells\":255,\"stages\":[255]}");
+    assertFailure(site, PlanInspection.Status.MALFORMED, "Stage exceeds max_cells");
   }
 
   @Test
@@ -108,6 +131,12 @@ class PlanDirectoryInspectionTest {
     assertEquals(PlanInspection.Status.UNVERIFIED, emptyResult.status(), emptyResult.reason());
     assertEquals(PlanCells.Status.AVAILABLE, emptyResult.cells().status());
     assertTrue(emptyResult.cells().cells().isEmpty());
+    assertTrue(emptyResult.manifest().staging().isEmpty());
+
+    replaceCompanion(empty, "stages.json", "{\"max_cells\":5,\"stages\":[]}");
+    var zeroStages = PlanInspection.inspect(empty, planId(empty));
+    assertEquals(PlanInspection.Status.UNVERIFIED, zeroStages.status(), zeroStages.reason());
+    assertEquals(Optional.of(new PlanInspection.Staging(0, 5)), zeroStages.manifest().staging());
 
     Path overflow = oneBox("cell-coordinate");
     replaceCompanion(overflow, "order.json", "{\"units\":[]}");

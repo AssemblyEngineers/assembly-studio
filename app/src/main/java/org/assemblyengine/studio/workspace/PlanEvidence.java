@@ -81,9 +81,11 @@ record PlanEvidence(
     if (cells == CellState.EMPTY && allInPlace && !manifest.blocking() && !manifest.releases()) {
       cells = CellState.IN_WORLD;
     }
-    String summary = counts == null ? "Change counts not available" : counts.text();
+    var summary = new StringBuilder(counts == null ? "Change counts not available" : counts.text());
+    manifest.staging().ifPresent(staging -> summary.append('\n').append(stagingText(staging)));
     if (cells == CellState.NO_BLOCK_CHANGES)
-      summary += "\nThis plan contains no block writes or clears.";
+      summary.append("\nThis plan contains no block writes or clears.");
+    if (manifest.releases()) summary.append("\nThis plan releases elements.");
     return new PlanEvidence(
         null,
         false,
@@ -91,7 +93,17 @@ record PlanEvidence(
         cells,
         manifest.releases(),
         manifest.releases() && anyInPlace,
-        summary);
+        summary.toString());
+  }
+
+  private static String stagingText(PlanInspection.Staging staging) {
+    return String.format(
+        Locale.ROOT,
+        "%,d %s, up to %,d %s per stage",
+        staging.stageCount(),
+        staging.stageCount() == 1 ? "stage" : "stages",
+        staging.maxCells(),
+        staging.maxCells() == 1 ? "cell" : "cells");
   }
 
   boolean drawsNothing() {

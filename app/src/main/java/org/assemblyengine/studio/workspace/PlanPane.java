@@ -392,6 +392,7 @@ public final class PlanPane extends StudioPanel {
     contents.put(id, new PlanContents(evidence, result.version()));
     records.recordCells(id, evidence.cells(), modified);
     summary.setText(evidence.summary());
+    summary.getAccessibleContext().setAccessibleName(evidence.summary());
     summary.setVisible(result.manifest() != null);
     updateMetadata(metadata);
     updateManifestFacts(result);

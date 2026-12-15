@@ -67,13 +67,14 @@ class PlanPaneTest {
 
   @org.junit.jupiter.params.ParameterizedTest
   @org.junit.jupiter.params.provider.EnumSource(Theme.class)
-  void materialNamesStayDistinctInADockedPlanFromTheRealEngine(Theme theme) throws Exception {
-    var fixture = EarthworksPlanFixture.create(site);
+  void showsStagingAndDistinctMaterialsForAnEnginePlan(Theme theme) throws Exception {
+    var fixture = EarthworksPlanFixture.create(site, "5");
     var root = fixture.site();
     var id = fixture.planId();
     var result = PlanInspection.inspect(root, id);
     var catalogue = SiteArtifacts.read(root);
     assertEquals(PlanCells.Status.AVAILABLE, result.cells().status());
+    assertEquals(new PlanInspection.Staging(8, 5), result.manifest().staging().orElseThrow());
     var pane =
         edt(() -> {
           StudioTheme.install(theme);
@@ -89,6 +90,11 @@ class PlanPaneTest {
         var rows = (JList<?>) find(pane, "planRecords");
         var row = rows.getAccessibleContext().getAccessibleChild(0).getAccessibleContext();
         assertTrue(row.getAccessibleName().contains("Has block changes"));
+        return null;
+      });
+      capture(pane, 240, 240, "staged-plan-summary-" + theme.id());
+      edt(() -> {
+        assertVisibleStaging(pane);
         pane.showMaterial();
         return null;
       });
@@ -116,6 +122,20 @@ class PlanPaneTest {
     } finally {
       SwingUtilities.invokeAndWait(pane::close);
     }
+  }
+
+  private static void assertVisibleStaging(PlanPane pane) throws Exception {
+    var summary = (JTextArea) find(pane, "selectedPlanSummary");
+    assertEquals("40 writes, 0 clears\n8 stages, up to 5 cells per stage", summary.getText());
+    assertEquals(summary.getText(), summary.getAccessibleContext().getAccessibleName());
+    var viewport = (JViewport) SwingUtilities.getAncestorOfClass(JViewport.class, summary);
+    assertNotNull(viewport);
+    var bounds =
+        SwingUtilities.convertRectangle(summary.getParent(), summary.getBounds(), viewport);
+    assertTrue(
+        viewport.getVisibleRect().contains(bounds), "The summary must fit without scrolling");
+    var end = summary.modelToView2D(summary.getDocument().getLength());
+    assertTrue(summary.getVisibleRect().contains(end.getBounds()));
   }
 
   @org.junit.jupiter.params.ParameterizedTest

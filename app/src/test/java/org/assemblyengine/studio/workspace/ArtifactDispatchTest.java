@@ -153,6 +153,9 @@ class ArtifactDispatchTest {
       SwingUtilities.invokeAndWait(() -> {
         assertEquals(BOX, view.selectedPlanId());
         assertFalse(view.planPane().readWhole(STAGED));
+        assertEquals(
+            "256 writes, 0 clears",
+            named(view.planPane(), "selectedPlanSummary", JTextArea.class).getText());
         assertNull(view.unavailableReason(PlanComparisonBrowser.APPLY));
         assertNull(view.unavailableReason(PlanComparisonBrowser.RENDER));
         view.run(PlanComparisonBrowser.RENDER);
@@ -167,6 +170,13 @@ class ArtifactDispatchTest {
       awaitState(
           () -> view.statusBar().message().startsWith("This plan changed."),
           "a recompiled destination refusal");
+      assertTrue(opens.isEmpty());
+
+      Files.writeString(staged.resolve("stages.json"), "{\"max_cells\":0,\"stages\":[]}");
+      SwingUtilities.invokeAndWait(() -> view.run(PlanComparisonBrowser.RENDER));
+      awaitState(
+          () -> "The saved plan is not valid.".equals(view.statusBar().message()),
+          "an invalid stage companion refusal");
       assertTrue(opens.isEmpty());
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);

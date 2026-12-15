@@ -30,6 +30,10 @@ import org.assemblyengine.studio.serve.WorkspaceEdit;
 /// used by the workspace. The source fixture is never changed.
 record EarthworksPlanFixture(Path site, Engine engine, String planId) {
   static EarthworksPlanFixture create(Path temporary) throws Exception {
+    return create(temporary, "");
+  }
+
+  static EarthworksPlanFixture create(Path temporary, String stage) throws Exception {
     var fixture =
         EarthworksSite.copyTo(
             temporary.resolve("earthworks-site"), EarthworksSite.Contents.UNSOLVED);
@@ -41,7 +45,7 @@ record EarthworksPlanFixture(Path site, Engine engine, String planId) {
     var report =
         new PlanGeneration()
             .run(
-                PlanGeneration.invocation(engine.executable(), site, snapshot, registry, "")
+                PlanGeneration.invocation(engine.executable(), site, snapshot, registry, stage)
                     .with(engine));
     var plan = assertInstanceOf(CommandReport.Plan.class, report.observation(), report::summary);
     var finished = assertInstanceOf(PlanEvents.Finished.class, plan.result(), report::summary);

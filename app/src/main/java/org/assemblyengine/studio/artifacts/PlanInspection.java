@@ -61,19 +61,38 @@ public final class PlanInspection {
     }
   }
 
+  /// The plan's recorded division of its ordered changes into stages.
+  ///
+  /// @param stageCount number of stages, which can be zero when there are no ordered changes
+  /// @param maxCells recorded cell limit per stage, independent of how many cells each stage uses
+  public record Staging(int stageCount, int maxCells) {}
+
   /// View names come from the inspected bytes plus Engine built-ins; they do not prove freshness.
   ///
   /// @param releases whether the plan releases elements the site no longer has, which its Apply
   ///   records even when it writes no cell
+  /// @param staging validated stage metadata, empty when the plan has no `stages.json`
   public record Manifest(
       String planId,
       boolean blocking,
       int elementCount,
       Provenance provenance,
       List<String> views,
-      boolean releases) {
+      boolean releases,
+      Optional<Staging> staging) {
     public Manifest {
       views = List.copyOf(views);
+      Objects.requireNonNull(staging);
+    }
+
+    public Manifest(
+        String planId,
+        boolean blocking,
+        int elementCount,
+        Provenance provenance,
+        List<String> views,
+        boolean releases) {
+      this(planId, blocking, elementCount, provenance, views, releases, Optional.empty());
     }
 
     public Manifest(
@@ -283,6 +302,7 @@ public final class PlanInspection {
       var contents = PlanDirectoryInspection.inspectContents(directory, map, changes);
       if (contents instanceof PlanDirectoryInspection.Failure refusal)
         return result(refusal.status(), refusal.reason());
+      var accepted = (PlanDirectoryInspection.Accepted) contents;
       boolean blocking = (Boolean) map.get("blocking");
       List<?> elements = (List<?>) map.get("elements");
       Map<?, ?> info = (Map<?, ?>) map.get("info");
@@ -301,9 +321,10 @@ public final class PlanInspection {
               blocking,
               elements.size(),
               provenance,
-              ((PlanDirectoryInspection.Accepted) contents).views(),
-              map.containsKey("releases")),
-          ((PlanDirectoryInspection.Accepted) contents).cells(),
+              accepted.views(),
+              map.containsKey("releases"),
+              accepted.staging()),
+          accepted.cells(),
           ArtifactSha256.fingerprint(text.getBytes(StandardCharsets.UTF_8)));
     } catch (PlanManifestSchema.Unsupported
         | PlanCellsSchema.Unsupported
