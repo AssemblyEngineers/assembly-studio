@@ -1378,7 +1378,8 @@ final class EditorPanel extends ToolWindow {
           var sheet =
               new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY)
                   .heading("Undoing " + name + " also undoes your later typing in " + paths + ".")
-                  .intro("Redo restores both the design edit and your typing.")
+                  .intro(
+                      "While this site stays open, Redo restores both the design edit and your typing.")
                   .closeLabel("Cancel")
                   .cancelByDefault();
           showUndoDecision(sheet, "Undo both", decision);
@@ -2406,6 +2407,10 @@ final class EditorPanel extends ToolWindow {
 
   // Capture every buffer because other windows can remain editable while quit is being prepared.
   record CloseSnapshot(Path file, String text, String savedText) {}
+
+  DesignHistory.ParkedDraftSnapshot parkedDraftsForClose() {
+    return designHistory.parkedDraftsForClose();
+  }
 
   List<CloseSnapshot> closeSnapshot() {
     return openTabs.stream()

@@ -1,5 +1,6 @@
 package org.assemblyengine.studio.workspace;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -8,6 +9,7 @@ import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.ui.StatusBar;
+import org.assemblyengine.studio.workspace.DesignHistory.ParkedDraftSnapshot;
 import org.assemblyengine.studio.workspace.DocumentDialogs.VerificationClose;
 import org.assemblyengine.studio.workspace.OperationFollowThrough.State;
 import org.assemblyengine.studio.workspace.SiteOperationVerification.Checkpoint;
@@ -18,6 +20,8 @@ final class WorkspaceClosing implements AutoCloseable {
   private record Approval(WorkspaceCloseSnapshot files, Checkpoint checkpoint) {}
 
   private final DocumentActions documents;
+  private final DocumentDialogs dialogs;
+  private final Path siteRoot;
   private final EditorPanel editor;
   private final Supplier<KitPanes> kits;
   private final SessionOperations operations;
@@ -27,30 +31,33 @@ final class WorkspaceClosing implements AutoCloseable {
   private final Runnable worldBlocked;
   private final Runnable retryQuit;
   private boolean disposed;
-  // A second window close request must not open another checkpoint decision during a modal loop.
-  private CloseRequest checkpointRequest;
+  // A second close request must not interrupt a draft decision or checkpoint resolution.
+  private CloseRequest exclusiveRequest;
   private final List<CloseRequest> pendingCloseRequests = new ArrayList<>();
 
   private final class CloseRequest {
     private final Function<State, VerificationClose> decideProgress;
     private final Consumer<Approval> accepted;
     private final Runnable cancelled;
+    private final ParkedDraftSnapshot parkedDrafts;
     private boolean finished;
 
     private CloseRequest(
         Function<State, VerificationClose> decideProgress,
         Consumer<Approval> accepted,
-        Runnable cancelled) {
+        Runnable cancelled,
+        ParkedDraftSnapshot parkedDrafts) {
       this.decideProgress = decideProgress;
       this.accepted = accepted;
       this.cancelled = cancelled;
+      this.parkedDrafts = parkedDrafts;
     }
 
     private void finish(Approval approval) {
       if (finished) return;
       finished = true;
       pendingCloseRequests.remove(this);
-      if (checkpointRequest == this) checkpointRequest = null;
+      if (exclusiveRequest == this) exclusiveRequest = null;
       if (approval == null) cancelled.run();
       else accepted.accept(approval);
     }
@@ -58,6 +65,8 @@ final class WorkspaceClosing implements AutoCloseable {
 
   WorkspaceClosing(
       DocumentActions documents,
+      DocumentDialogs dialogs,
+      Path siteRoot,
       EditorPanel editor,
       Supplier<KitPanes> kits,
       SessionOperations operations,
@@ -67,6 +76,8 @@ final class WorkspaceClosing implements AutoCloseable {
       Runnable worldBlocked,
       Runnable retryQuit) {
     this.documents = documents;
+    this.dialogs = dialogs;
+    this.siteRoot = siteRoot;
     this.editor = editor;
     this.kits = kits;
     this.operations = operations;
@@ -78,19 +89,21 @@ final class WorkspaceClosing implements AutoCloseable {
   }
 
   void request(
+      String title,
       IntSupplier decide,
       Function<State, VerificationClose> decideProgress,
       Runnable accept,
       Runnable cancel) {
-    request(decide, decideProgress, approval -> accept.run(), cancel);
+    request(title, decide, decideProgress, approval -> accept.run(), cancel);
   }
 
   private void request(
+      String title,
       IntSupplier decide,
       Function<State, VerificationClose> decideProgress,
       Consumer<Approval> accept,
       Runnable cancel) {
-    if (disposed || checkpointRequest != null) {
+    if (disposed || exclusiveRequest != null) {
       cancel.run();
       return;
     }
@@ -99,9 +112,10 @@ final class WorkspaceClosing implements AutoCloseable {
       cancel.run();
       return;
     }
-    var request = new CloseRequest(decideProgress, accept, cancel);
-    pendingCloseRequests.add(request);
     var prompted = capture();
+    var request = new CloseRequest(decideProgress, accept, cancel, prompted.parkedDrafts());
+    pendingCloseRequests.add(request);
+    if (!approveParkedDrafts(request, title, prompted)) return;
     if (!editor.dirty() && !unsavedKit()) {
       resolveCheckpoint(request, prompted);
       return;
@@ -122,6 +136,18 @@ final class WorkspaceClosing implements AutoCloseable {
     }
     if (save) saveForClose(request, approval);
     else resolveCheckpoint(request, prompted);
+  }
+
+  private boolean approveParkedDrafts(
+      CloseRequest request, String title, WorkspaceCloseSnapshot prompted) {
+    var paths = prompted.parkedDrafts().paths();
+    if (paths.isEmpty()) return true;
+    exclusiveRequest = request;
+    // Approval leaves drafts in history until disposal, including while other sites decide.
+    if (dialogs.askDiscardParkedDrafts(title, siteRoot, paths))
+      return stillApproved(request, prompted);
+    request.finish(null);
+    return false;
   }
 
   boolean unsavedKit() {
@@ -184,11 +210,11 @@ final class WorkspaceClosing implements AutoCloseable {
 
   private void resolveCheckpoint(CloseRequest request, WorkspaceCloseSnapshot files) {
     if (!stillApproved(request, files)) return;
-    if (checkpointRequest != null && checkpointRequest != request) {
+    if (exclusiveRequest != null && exclusiveRequest != request) {
       request.finish(null);
       return;
     }
-    checkpointRequest = request;
+    exclusiveRequest = request;
     var checkpoint = verification.checkpoint();
     if (checkpoint == null) request.finish(new Approval(files, null));
     else if (checkpoint.pending()) checkpoint.whenFinished(() -> resolveCheckpoint(request, files));
@@ -239,7 +265,8 @@ final class WorkspaceClosing implements AutoCloseable {
       request.finish(null);
       return false;
     }
-    if (files.equals(capture())) return true;
+    // Saving can replace the file snapshot, but it cannot renew approval to discard drafts.
+    if (request.parkedDrafts.equals(files.parkedDrafts()) && files.equals(capture())) return true;
     status.message("The open files changed. Review them before closing.");
     request.finish(null);
     return false;
@@ -256,11 +283,13 @@ final class WorkspaceClosing implements AutoCloseable {
   }
 
   void prepareQuit(
+      String title,
       IntSupplier decide,
       Function<State, VerificationClose> decideProgress,
       Consumer<QuitCoordinator.PreparedClose> done,
       Runnable commit) {
     request(
+        title,
         decide,
         decideProgress,
         approved -> {

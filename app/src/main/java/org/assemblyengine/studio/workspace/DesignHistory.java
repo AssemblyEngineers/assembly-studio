@@ -124,6 +124,13 @@ final class DesignHistory {
     }
   }
 
+  /// Close approval follows the parked entries, since the same path can acquire different typing.
+  record ParkedDraftSnapshot(List<ParkedDraft> drafts) {
+    List<Path> paths() {
+      return drafts.stream().map(draft -> draft.editor().file()).toList();
+    }
+  }
+
   private record Tail(AeEditor editor, int count, String originalText) {
     Path file() {
       return editor.file();
@@ -194,6 +201,14 @@ final class DesignHistory {
 
   boolean replaying() {
     return activeReplay != null;
+  }
+
+  ParkedDraftSnapshot parkedDraftsForClose() {
+    return new ParkedDraftSnapshot(
+        parkedDrafts.entrySet().stream()
+            .filter(entry -> entry.getValue().step().bundledTyping.containsKey(entry.getKey()))
+            .map(Map.Entry::getValue)
+            .toList());
   }
 
   /// Receives the exact text a replay wrote, or null for a deletion, before it reports success.

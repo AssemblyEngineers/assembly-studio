@@ -107,6 +107,31 @@ final class DocumentDialogs {
     fileDialogDisplay = display;
   }
 
+  boolean askDiscardParkedDrafts(String title, Path root, List<Path> drafts) {
+    var paths =
+        drafts.stream().map(file -> shownPath(root, file)).collect(Collectors.joining("\n"));
+    var details =
+        Ui.stack(
+            DialogScaffold.gap(),
+            pathText("Site path", "documentSitePath", root.toString()),
+            pathSection("Design files", "parkedDraftPaths", paths));
+    var dialog =
+        new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.LOCAL_DESTRUCTIVE)
+            .heading("Discard these drafts and close?")
+            .intro("You can still use Redo to restore your edits. Closing the site discards them.")
+            .body(details)
+            .closeLabel("Keep site open");
+    var discard = new boolean[1];
+    dialog
+        .primary("Discard and close")
+        .addActionListener(event -> {
+          discard[0] = true;
+          dialog.dismiss();
+        });
+    showFileDialog(title, dialog);
+    return discard[0];
+  }
+
   VerificationClose askVerificationClose(
       String title, String closeLabel, Path root, OperationFollowThrough.State state) {
     String message = verificationCloseQuestion(root, OperationFollowThrough.pending(state));

@@ -5,7 +5,10 @@ import org.assemblyengine.studio.kits.KitEditor;
 
 /// Records what a window approved for closing while other windows can still be edited.
 record WorkspaceCloseSnapshot(
-    List<EditorPanel.CloseSnapshot> designFiles, List<KitState> kits, boolean savingKit) {
+    List<EditorPanel.CloseSnapshot> designFiles,
+    DesignHistory.ParkedDraftSnapshot parkedDrafts,
+    List<KitState> kits,
+    boolean savingKit) {
   static WorkspaceCloseSnapshot capture(EditorPanel editor, KitPanes kitPanes) {
     var kits =
         kitPanes == null
@@ -14,7 +17,10 @@ record WorkspaceCloseSnapshot(
                 .map(kit -> new KitState(kit, kit.editRevision(), kit.changed()))
                 .toList();
     return new WorkspaceCloseSnapshot(
-        editor.closeSnapshot(), kits, kitPanes != null && kitPanes.saving());
+        editor.closeSnapshot(),
+        editor.parkedDraftsForClose(),
+        kits,
+        kitPanes != null && kitPanes.saving());
   }
 
   // A reopened kit is a new editor even if its file and paint revision match.

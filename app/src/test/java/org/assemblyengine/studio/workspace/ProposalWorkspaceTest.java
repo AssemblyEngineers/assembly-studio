@@ -48,6 +48,8 @@ import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.diff.DiffView;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier.Refused;
 import org.assemblyengine.studio.json.Json;
+import org.assemblyengine.studio.lifecycle.ChildProcesses;
+import org.assemblyengine.studio.lifecycle.QuitCoordinator;
 import org.assemblyengine.studio.proposal.Annotation;
 import org.assemblyengine.studio.proposal.Annotations;
 import org.assemblyengine.studio.proposal.Proposal;
@@ -2246,6 +2248,171 @@ class ProposalWorkspaceTest {
     until(() -> reason("edit.redo-workspace-edit") == null);
   }
 
+  @Test
+  void closingAfterUndoBothRequiresDiscardBeforeTheHeldReviewCanReopen() throws Exception {
+    String first = "plots/first.ae";
+    String second = "plots/second.ae";
+    String third = "plots/third.ae";
+    String firstAccepted = "# First file\n";
+    String secondAccepted = "# Second file\n";
+    String thirdAccepted = "# Third file\n";
+    keepAgentFiles(Map.of(first, firstAccepted, second, secondAccepted, third, thirdAccepted));
+    String firstDraft = appendDraft(first, "# Draft for the first file\n");
+    String secondDraft = appendDraft(second, "# Draft for the second file\n");
+    openForDecision(third);
+    undoKeepWithTyping();
+
+    var closePrompt = new AtomicReference<DialogScaffold>();
+    SwingUtilities.invokeAndWait(() ->
+        view.fileDialogDisplayForTest((title, dialog) -> {
+          assertEquals("Close site", title);
+          assertEquals("Discard these drafts and close?", dialog.headingText());
+          assertEquals(
+              "You can still use Redo to restore your edits. Closing the site discards them.",
+              dialog.introText().getText());
+          assertSame(dialog.closeButton(), dialog.defaultButton());
+          assertEquals("Keep site open", dialog.closeButton().getText());
+          assertTrue(
+              dialog.closeButton().getPreferredSize().width
+                      + dialog.primaryButton().getPreferredSize().width
+                      + StudioTheme.px("space-8")
+                  <= dialog.contentWidth());
+          var paths = (JTextComponent) ExtensionUiFixture.named(dialog, "parkedDraftPaths");
+          assertEquals("Design files", paths.getAccessibleContext().getAccessibleName());
+          assertEquals(List.of(first, second), paths.getText().lines().sorted().toList());
+          closePrompt.set(dialog);
+          assertTrue(
+              dialog.answerReturn(
+                  new KeyEvent(
+                      dialog.primaryButton(),
+                      KeyEvent.KEY_PRESSED,
+                      0,
+                      0,
+                      KeyEvent.VK_ENTER,
+                      '\n')));
+        }));
+    assertFalse(requestCloseSite(), "The normal close request must ask about parked typing.");
+    var prompt = closePrompt.get();
+    ReviewScreenshotTest.shootEveryTheme(
+        "close-with-undone-typing", prompt, ui(prompt::getPreferredSize));
+    assertFalse(Files.exists(site.resolve(first)));
+    assertFalse(Files.exists(site.resolve(second)));
+    pressPreviewHistory("edit.redo", "Redo Keep agent changes");
+    until(() -> ui(() -> !view.proposals().isOpen() && !view.editorPanel().writes().pending()));
+    assertOpenDraft(first, firstAccepted, firstDraft);
+    assertOpenDraft(second, secondAccepted, secondDraft);
+
+    run("edit.undo-workspace-edit");
+    until(() -> reason("edit.redo-workspace-edit") == null);
+    SwingUtilities.invokeAndWait(() ->
+        view.fileDialogDisplayForTest((_, dialog) -> {
+          assertEquals("Discard and close", dialog.primaryButton().getText());
+          dialog.primaryButton().doClick(0);
+        }));
+    assertTrue(requestCloseSite());
+    assertFalse(Files.exists(site.resolve(first)));
+    assertFalse(Files.exists(site.resolve(second)));
+    assertFalse(Files.exists(site.resolve(third)));
+
+    openWindow();
+    assertTrue(ui(() -> view.proposals().isOpen()));
+    step("proposal.review");
+    until(() -> reason("proposal.accept") == null);
+    step("proposal.accept");
+    assertFalse(ui(() -> view.proposals().isOpen()));
+    assertEquals(firstAccepted, read(first));
+    assertEquals(secondAccepted, read(second));
+    assertEquals(thirdAccepted, read(third));
+    var editor = openForDecision(first);
+    assertEquals(firstAccepted, ui(editor::currentText));
+    assertFalse(ui(editor::currentDirty));
+  }
+
+  @Test
+  void undoBothOnAnExistingFileDoesNotAddAClosePrompt() throws Exception {
+    keepAgentFiles(Map.of("gate.ae", GATE + "# Accepted change\n"));
+    appendDraft("gate.ae", "# Draft\n");
+    undoKeepWithTyping();
+
+    SwingUtilities.invokeAndWait(() ->
+        view.fileDialogDisplayForTest((_, _) -> {
+          throw new AssertionError("Undo left no file with parked typing.");
+        }));
+    assertTrue(requestCloseSite());
+    assertEquals(GATE, read("gate.ae"));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void quitPreservesParkedTypingWhenAnotherSiteCancelsOrApprovalExpires(boolean replaceDraft)
+      throws Exception {
+    String file = "plots/first.ae";
+    String accepted = "# Accepted change\n";
+    keepAgentFiles(Map.of(file, accepted));
+    String draft = appendDraft(file, "# Draft\n");
+    undoKeepWithTyping();
+
+    var otherRoot = Files.createDirectory(temp.resolve("other"));
+    String otherSource = "site other {\n  language = 1\n}\n";
+    Files.writeString(otherRoot.resolve("site.ae"), otherSource);
+    preferences.setSiteTrust(otherRoot, false);
+    var other =
+        ui(() ->
+            new WorkspaceView(
+                DemoSite.openLocal(otherRoot), path -> {}, theme -> {}, null, preferences));
+    try {
+      WorkspaceTestSupport.awaitLoaded(other);
+      var otherEditor = other.editorPanel();
+      SwingUtilities.invokeAndWait(() -> otherEditor.open(Path.of("site.ae")));
+      until(() -> ui(() -> !otherEditor.isBusy() && otherEditor.selectedEditor() != null));
+      String otherDraft = otherSource + "# Other site's draft\n";
+      SwingUtilities.invokeAndWait(() -> otherEditor.selectedEditor().area().setText(otherDraft));
+
+      var result = new CompletableFuture<Boolean>();
+      var decideOther = new CompletableFuture<Runnable>();
+      var committed = new ArrayList<WorkspaceView>();
+      SwingUtilities.invokeAndWait(() -> {
+        var quit =
+            new QuitCoordinator(
+                new ChildProcesses(ChildProcesses.Waits.DEFAULT),
+                Runnable::run,
+                Runnable::run,
+                expired -> () -> {});
+        view.fileDialogDisplayForTest((title, dialog) -> {
+          assertEquals("Quit Assembly Studio", title);
+          dialog.primaryButton().doClick(0);
+        });
+        other.closeDecisionForTest(() -> replaceDraft ? 1 : 2);
+        quit.register(done -> view.prepareQuit(done, () -> committed.add(view)));
+        quit.register(done ->
+            decideOther.complete(() -> other.prepareQuit(done, () -> committed.add(other))));
+        quit.requestQuit(() -> result.complete(true), () -> result.complete(false));
+      });
+
+      var decide = decideOther.get(5, TimeUnit.SECONDS);
+      if (replaceDraft) {
+        var editor = view.editorPanel();
+        var openFiles = ui(editor::closeSnapshot);
+        step("proposal.accept");
+        draft = appendDraft(file, "# New typing after quit approval\n");
+        undoKeepWithTyping();
+        assertEquals(openFiles, ui(editor::closeSnapshot));
+      }
+      SwingUtilities.invokeAndWait(decide);
+      assertFalse(result.get(5, TimeUnit.SECONDS));
+      assertTrue(ui(committed::isEmpty));
+      assertEquals(otherDraft, ui(otherEditor::currentText));
+      assertTrue(ui(otherEditor::currentDirty));
+      assertEquals(otherSource, Files.readString(otherRoot.resolve("site.ae")));
+      assertFalse(Files.exists(site.resolve(file)));
+      assertNull(reason("edit.redo-workspace-edit"));
+      step("proposal.accept");
+      assertOpenDraft(file, accepted, draft);
+    } finally {
+      SwingUtilities.invokeAndWait(other::dispose);
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void undoAndRedoKeepRestoreDraftsOfDeletedFiles(boolean keepFromReview) throws Exception {
@@ -2569,6 +2736,9 @@ class ProposalWorkspaceTest {
     var sheet = confirmation.get(10, TimeUnit.SECONDS);
     SwingUtilities.invokeAndWait(() -> {
       assertEquals("Undo both", sheet.primaryButton().getText());
+      assertEquals(
+          "While this site stays open, Redo restores both the design edit and your typing.",
+          sheet.introText().getText());
       sheet.primaryButton().doClick(0);
     });
     until(() -> ui(() -> !editor.isBusy() && !editor.writes().pending()));
