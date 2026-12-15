@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.awt.event.KeyEvent;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,8 +17,11 @@ import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
+import javax.accessibility.AccessibleRole;
+import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JTextArea;
+import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.FakeAe;
 import org.assemblyengine.studio.cli.Engine;
 import org.assemblyengine.studio.contracts.ServersFile;
@@ -183,7 +187,8 @@ class StartFromServerTest {
   private Path buildOfferedArchive(StartHarness h) throws Exception {
     // Step 5: no archive is known for 1.20.1, so Studio offers to build one, shown first.
     assertTrue(
-        h.text("startAssetsStatus").contains("No asset archive is known for game version 1.20.1"));
+        h.text("startAssetsStatus")
+            .contains("No asset archive is selected for game version 1.20.1"));
     var jar = Files.writeString(temp.resolve("client.jar"), "jar");
     h.click("startAssetsBuild");
     // The form says where the official launcher keeps the jar for the server's version.
@@ -192,7 +197,14 @@ class StartFromServerTest {
             .matches(
                 "The official launcher keeps it at .*1\\.20\\.1\\.jar once that version has been played\\."),
         h.text("startAssetsClientHint"));
+    h.set("startAssetsClient", "client.jar");
+    assertFalse(h.enabled("startRunAssets"));
+    assertTrue(h.text("startAssetsPreview").contains("full path to the client jar"));
     h.set("startAssetsClient", jar.toString());
+    h.set("startAssetsMods", "mods");
+    assertFalse(h.enabled("startRunAssets"));
+    assertTrue(h.text("startAssetsPreview").contains("full path to the mods folder"));
+    h.set("startAssetsMods", "");
     var archive = h.preferences.directory().resolve("asset-archives/games/1.20.1.zip");
     assertTrue(
         h.text("startAssetsPreview")
@@ -721,6 +733,7 @@ class StartFromServerTest {
     h.goTo(4);
     assertTrue(h.text("startAssetsStatus").contains(archive.toString()));
     assertTrue(h.enabled("startNext"));
+    assertEquals("Use asset archive", h.wizardNextLabel());
     h.click("startNext");
     assertEquals(1, h.calls().size(), "only ae info ran");
     assertEquals(archive, h.journey.archive);
@@ -734,8 +747,7 @@ class StartFromServerTest {
     var archive = FakeAe.archive(temp.resolve("assets-1.20.1.zip"), "1.19");
     h.journey.games.remember("1.20.1", archive);
     h.goTo(4);
-    assertTrue(
-        h.text("startAssetsStatus").contains("No asset archive is known for game version 1.20.1"));
+    assertEquals("Continue without textures", h.wizardNextLabel());
     assertNull(h.journey.archive);
   }
 
@@ -746,9 +758,32 @@ class StartFromServerTest {
     h.journey.games.remember("1.19", archive);
     h.goTo(4);
     assertTrue(
-        h.text("startAssetsStatus").contains("No asset archive is known for game version 1.20.1"));
-    assertFalse(h.enabled("startNext"));
+        h.text("startAssetsStatus")
+            .contains("No asset archive is selected for game version 1.20.1"));
+    assertTrue(h.enabled("startNext"));
     assertNull(h.journey.archive);
+  }
+
+  @Test
+  void theKeyboardCanContinueWithoutTexturesDirectlyToFetchReview() throws Exception {
+    var h = start();
+    h.goTo(4);
+    assertTrue(StartHarness.onEdt(h.wizard::headingText).startsWith("Preview textures (optional)"));
+    String explanation = h.text("startStepExplanation");
+    assertTrue(explanation.contains("plain colors"));
+    assertTrue(explanation.contains("Render needs a matching archive"));
+    StartHarness.onEdt(() -> {
+      var next = h.wizard.primaryButton();
+      assertFalse(h.find(JButton.class, "startAssetsWithout").isVisible());
+      assertTrue(next.isVisible() && next.isEnabled() && next.isFocusable());
+      assertEquals(AccessibleRole.PUSH_BUTTON, next.getAccessibleContext().getAccessibleRole());
+      assertEquals("Continue without textures", next.getAccessibleContext().getAccessibleName());
+      assertNull(h.wizard.defaultButton());
+      pressSpace(next);
+    });
+    assertFetchReview(h);
+    assertNull(h.journey.archive);
+    assertTrue(h.journey.withoutArchive);
   }
 
   @Test
@@ -760,22 +795,57 @@ class StartFromServerTest {
     h.click("startAssetsChoose");
     h.await("the chosen archive", () -> chosen.equals(h.journey.archive));
     assertEquals(chosen, h.journey.archive);
-    assertTrue(h.enabled("startNext"));
+    assertEquals("Use asset archive", h.wizardNextLabel());
 
     h.chosenFile = null;
-    StartHarness.onEdt(() -> h.journey.archive = null);
-    h.click("startAssetsWithout");
-    assertTrue(h.enabled("startNext"));
-    assertTrue(h.text("startAssetsStatus").contains("without an asset archive"));
-    assertTrue(h.text("startAssetsStatus").contains("plain colors"));
-    assertTrue(h.text("startAssetsStatus").contains("Render asks for one"));
-    h.click("startNext");
+    h.click("startAssetsChoose");
+    assertEquals(chosen, h.journey.archive, "dismissing the picker keeps the checked choice");
+    StartHarness.onEdt(() -> {
+      var without = h.find(JButton.class, "startAssetsWithout");
+      assertTrue(without.isVisible() && without.isFocusable() && without.isEnabled());
+      pressSpace(without);
+    });
+    assertFetchReview(h);
     h.click("startNext");
     h.await("the fetch", () -> h.journey.registry != null && !h.journey.running());
     assertEquals(
         Optional.empty(),
         AssetArchiveStore.forSite(h.preferences, h.site(), "harbor").read(),
         "nothing is remembered that was not chosen");
+  }
+
+  private static void pressSpace(JButton button) {
+    var press = new KeyEvent(button, KeyEvent.KEY_PRESSED, 0, 0, KeyEvent.VK_SPACE, ' ');
+    var release = new KeyEvent(button, KeyEvent.KEY_RELEASED, 0, 0, KeyEvent.VK_SPACE, ' ');
+    assertTrue(SwingUtilities.processKeyBindings(press));
+    assertTrue(SwingUtilities.processKeyBindings(release));
+  }
+
+  private static void assertFetchReview(StartHarness h) throws Exception {
+    assertEquals(5, h.step());
+    assertEquals("Fetch world", h.wizardNextLabel());
+    assertTrue(h.text("startFetchPreview").contains("fetch snapshot"));
+    assertTrue(h.text("startFetchPreview").contains("fetch registry"));
+    assertEquals(1, h.calls().size(), "only ae info ran");
+  }
+
+  @Test
+  void optingOutOfARememberedArchiveSurvivesGoingBack() throws Exception {
+    var h = start();
+    var remembered = FakeAe.archive(temp.resolve("remembered.zip"), "1.20.1");
+    h.journey.games.remember("1.20.1", remembered);
+    h.goTo(4);
+    assertEquals(remembered, h.journey.archive);
+    h.click("startAssetsWithout");
+    assertFetchReview(h);
+    h.click("startBack");
+    assertEquals("Continue without textures", h.wizardNextLabel());
+    assertNull(h.journey.archive);
+    assertEquals(Optional.of(remembered), h.journey.games.known("1.20.1"));
+    h.chosenFile = remembered;
+    h.click("startAssetsChoose");
+    h.await("archive selected again", () -> remembered.equals(h.journey.archive));
+    assertFalse(h.journey.withoutArchive);
   }
 
   @Test
@@ -787,18 +857,115 @@ class StartFromServerTest {
     h.await("unreadable archive", () -> !h.shown("startAssetsProblem").isEmpty());
     assertTrue(h.text("startAssetsProblem").contains("could not read the game version"));
     assertNull(h.journey.archive);
-    assertFalse(h.enabled("startNext"));
+    assertEquals("Continue without textures", h.wizardNextLabel());
+    assertTrue(h.enabled("startNext"));
 
     h.chosenFile = FakeAe.archive(temp.resolve("wrong-game.zip"), "1.19");
     h.click("startAssetsChoose");
     h.await("wrong game", () -> h.shown("startAssetsProblem").contains("1.19"));
     assertTrue(h.text("startAssetsProblem").contains("1.20.1"));
     assertNull(h.journey.archive);
-    assertFalse(h.enabled("startNext"));
-
-    h.click("startAssetsWithout");
-    assertTrue(h.text("startAssetsProblem").isEmpty());
+    assertEquals("Continue without textures", h.wizardNextLabel());
     assertTrue(h.enabled("startNext"));
+
+    h.click("startNext");
+    assertFetchReview(h);
+    h.click("startBack");
+    assertTrue(h.text("startAssetsProblem").isEmpty());
+    assertEquals("Continue without textures", h.wizardNextLabel());
+  }
+
+  @Test
+  void cancellingOrFailingAReplacementKeepsTheCheckedArchive() throws Exception {
+    var h = start();
+    var remembered = FakeAe.archive(temp.resolve("remembered.zip"), "1.20.1");
+    h.journey.games.remember("1.20.1", remembered);
+    h.goTo(4);
+    var replacement = FakeAe.archive(temp.resolve("replacement.zip"), "1.20.1");
+    h.chosenFile = replacement;
+    StartHarness.onEdt(() -> {
+      // Both actions run before the background read can deliver its result.
+      h.find(JButton.class, "startAssetsChoose").doClick(0);
+      var cancel = h.find(JButton.class, "startAssetsCancelCheck");
+      assertTrue(cancel.isVisible() && cancel.isEnabled() && cancel.isFocusable());
+      assertEquals("Cancel archive check", cancel.getAccessibleContext().getAccessibleName());
+      assertEquals("Checking replacement.zip…", h.shown("startAssetsStatus"));
+      assertFalse(h.wizard.primaryButton().isEnabled());
+      pressSpace(cancel);
+      assertFalse(cancel.isVisible());
+      assertEquals(remembered, h.journey.archive);
+    });
+
+    h.chosenFile = FakeAe.archive(temp.resolve("wrong-game.zip"), "1.19");
+    h.click("startAssetsChoose");
+    h.await("replacement rejected", () -> h.shown("startAssetsProblem").contains("1.19"));
+    assertEquals(remembered, h.journey.archive);
+    assertTrue(h.text("startAssetsStatus").contains(remembered.toString()));
+    assertEquals("Use asset archive", h.wizardNextLabel());
+    h.click("startNext");
+    assertFetchReview(h);
+    assertEquals(remembered, h.journey.archive);
+  }
+
+  @Test
+  void recheckingTheSameArchiveDropsAFileThatNoLongerMatches() throws Exception {
+    var h = start();
+    var archive = FakeAe.archive(temp.resolve("assets.zip"), "1.20.1");
+    h.journey.games.remember("1.20.1", archive);
+    h.goTo(4);
+    assertEquals(archive, h.journey.archive);
+    h.chosenFile = FakeAe.archive(archive, "1.19");
+    h.click("startAssetsChoose");
+    h.await(
+        "the changed archive to be rejected", () -> h.shown("startAssetsProblem").contains("1.19"));
+    assertNull(h.journey.archive);
+    assertEquals("Continue without textures", h.wizardNextLabel());
+  }
+
+  @Test
+  void goingBackDuringACheckLeavesTheLastCheckedArchiveInPlace() throws Exception {
+    var h = start();
+    var remembered = FakeAe.archive(temp.resolve("remembered.zip"), "1.20.1");
+    h.journey.games.remember("1.20.1", remembered);
+    h.goTo(4);
+    h.chosenFile = FakeAe.archive(temp.resolve("another.zip"), "1.20.1");
+    StartHarness.onEdt(() -> {
+      h.find(JButton.class, "startAssetsChoose").doClick(0);
+      h.find(JButton.class, "startBack").doClick(0);
+      assertEquals(3, h.wizard.index());
+      h.wizard.primaryButton().doClick(0);
+      assertEquals(4, h.wizard.index());
+      assertFalse(h.find(JButton.class, "startAssetsCancelCheck").isVisible());
+      assertEquals("Use asset archive", h.wizard.primaryButton().getText());
+    });
+    h.click("startNext");
+    assertFetchReview(h);
+    assertEquals(remembered, h.journey.archive);
+  }
+
+  @Test
+  void aDifferentServerGameClearsThePreviousChoiceAndBuildDraft() throws Exception {
+    var h = start();
+    var previous = FakeAe.archive(temp.resolve("previous.zip"), "1.20.1");
+    var current = FakeAe.archive(temp.resolve("current.zip"), "1.19");
+    h.journey.games.remember("1.20.1", previous);
+    h.journey.games.remember("1.19", current);
+    h.goTo(4);
+    assertEquals(previous, h.journey.archive);
+    h.click("startAssetsBuild");
+    h.set("startAssetsClient", "old-client.jar");
+    h.set("startAssetsMods", "old-mods");
+    h.click("startBack");
+    h.click("startBack");
+    h.ae.info("minecraft:overworld", "1.19");
+    h.click("startRunInfo");
+    h.await("the new game version", () -> h.journey.info.game().equals("1.19"));
+    h.click("startNext");
+    h.click("startNext");
+    assertEquals(current, h.journey.archive);
+    h.click("startAssetsBuild");
+    assertFalse(h.text("startAssetsClient").contains("old-client.jar"));
+    assertEquals("", h.text("startAssetsMods"));
   }
 
   @Test
@@ -813,7 +980,8 @@ class StartFromServerTest {
     h.await("unreadable build result", () -> !h.shown("startAssetsProblem").isEmpty());
     assertTrue(h.text("startAssetsProblem").contains("could not read the game version"));
     assertNull(h.journey.archive);
-    assertFalse(h.enabled("startNext"));
+    assertEquals("Continue without textures", h.wizardNextLabel());
+    assertTrue(h.enabled("startNext"));
   }
 
   @Test
@@ -832,7 +1000,8 @@ class StartFromServerTest {
     h.click("startRunAssets");
     h.await("unreadable replacement", () -> !h.shown("startAssetsProblem").isEmpty());
     assertNull(h.journey.archive);
-    assertFalse(h.enabled("startNext"));
+    assertEquals("Continue without textures", h.wizardNextLabel());
+    assertTrue(h.enabled("startNext"));
   }
 
   @Test
@@ -844,11 +1013,17 @@ class StartFromServerTest {
     h.click("startAssetsBuild");
     h.set("startAssetsClient", jar.toString());
     h.click("startRunAssets");
+    assertEquals("Building archive…", h.wizardNextLabel());
+    assertFalse(h.enabled("startNext"));
     h.click("startAssetsWithout");
-    h.await("build completion", () -> !h.journey.running());
+    h.await("the build to finish and the fetch review to open", () -> h.wizard.index() == 5);
     assertNull(h.journey.archive);
     assertTrue(h.journey.withoutArchive);
     assertTrue(h.enabled("startNext"));
+    assertEquals("Fetch world", h.wizardNextLabel());
+    assertEquals(2, h.calls().size(), "only ae info and the requested build ran");
+    h.click("startBack");
+    assertEquals("Continue without textures", h.wizardNextLabel());
   }
 
   @Test
@@ -871,7 +1046,6 @@ class StartFromServerTest {
     h.set("startRegionCountX", "1");
     h.set("startRegionCountZ", "1");
     h.click("startNext");
-    h.click("startAssetsWithout");
     h.click("startNext");
     h.click("startNext");
     h.await("fetch completion", () -> h.journey.registry != null && !h.journey.running());
@@ -900,7 +1074,6 @@ class StartFromServerTest {
   void changedSiteSettingsStopExampleCreation() throws Exception {
     var h = start();
     h.goTo(4);
-    h.click("startAssetsWithout");
     h.click("startNext");
     h.click("startNext");
     h.await("fetch completion", () -> h.journey.registry != null && !h.journey.running());
@@ -928,7 +1101,8 @@ class StartFromServerTest {
     assertFalse(h.text("startAssetsProblem").contains("AE7020"));
     h.click("startAssetsDetails");
     assertTrue(h.text("startAssetsDetailsOutput").contains("AE7020 wrong_game"));
-    assertFalse(h.enabled("startNext"));
+    assertEquals("Continue without textures", h.wizardNextLabel());
+    assertTrue(h.enabled("startNext"));
     assertNull(h.journey.archive);
   }
 

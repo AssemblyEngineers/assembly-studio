@@ -259,7 +259,6 @@ class StartFromServerLifecycleTest {
   private StartHarness atFetch() throws Exception {
     harness = new StartHarness(temp, true);
     harness.goTo(4);
-    harness.click("startAssetsWithout");
     harness.click("startNext");
     return harness;
   }

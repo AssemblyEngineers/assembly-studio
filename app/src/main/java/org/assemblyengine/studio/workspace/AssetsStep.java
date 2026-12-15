@@ -4,6 +4,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import javax.swing.Box;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -23,30 +26,39 @@ import org.assemblyengine.studio.ui.FormLayout;
 import org.assemblyengine.studio.ui.Prose;
 import org.assemblyengine.studio.ui.Ui;
 
-/// Get the asset archive the 3D view draws blocks with.
-///
-/// The archive is built from the game's own client jar, which Studio never ships, so a version with
-/// no archive on this machine needs one of two things from the person: build it with `ae assets
-/// build`, shown first and run in the Run pane, or choose one that is already built. An archive
-/// that is known for the version is offered and used as it stands.
+/// Lets the person choose whether to use textures in the 3D view before the fetch review.
 final class AssetsStep implements WizardStep {
+  private static final String WITHOUT_TEXTURES = "Continue without textures";
+
+  private enum BuildState {
+    IDLE,
+    BUILDING,
+    SKIP_WHEN_FINISHED
+  }
+
+  /// The pending check is separate from the selected archive. A failed or abandoned replacement
+  /// leaves the previous checked choice in place.
+  private record ArchiveCheck(Path path, String game) {}
+
   private final Journey journey;
   private final JPanel panel;
   private final JTextArea status = WizardStep.text("startAssetsStatus", "text-primary");
   private final JTextArea problem = WizardStep.text("startAssetsProblem", "danger-text");
   private final JPanel problemDetails = StartProblems.detailSlot();
-  private final JButton chooseExisting = Buttons.secondary("Choose an existing archive…");
-  private final JButton buildNew = Buttons.secondary("Build one…");
-  private final JButton without = Buttons.secondary("Continue without one");
+  private final JButton chooseExisting = Buttons.secondary("Choose archive…");
+  private final JButton buildNew = Buttons.secondary("Build archive…");
+  private final JButton without = Buttons.secondary(WITHOUT_TEXTURES);
+  private final JButton cancelCheck = Buttons.secondary("Cancel archive check");
   private final JPanel form;
   private final JTextField client = WizardStep.field("startAssetsClient", 36, "Client jar");
   private final JTextField mods = WizardStep.field("startAssetsMods", 36, "Mods folder");
-  // Where the official launcher keeps the jar. A new builder had no idea where to look.
   private final JTextArea clientHint = WizardStep.text("startAssetsClientHint", "text-secondary");
   private final CommandBlock command = new CommandBlock("startAssets");
   private final JButton run = Buttons.secondary("Run ae assets build");
-  private long archiveChoice;
-  private boolean checkingArchive;
+  private String game;
+  private Path archiveFolder;
+  private ArchiveCheck check;
+  private BuildState buildState = BuildState.IDLE;
   private Invocation shown;
 
   AssetsStep(Journey journey) {
@@ -54,18 +66,11 @@ final class AssetsStep implements WizardStep {
     chooseExisting.setName("startAssetsChoose");
     buildNew.setName("startAssetsBuild");
     without.setName("startAssetsWithout");
+    cancelCheck.setName("startAssetsCancelCheck");
     run.setName("startRunAssets");
     chooseExisting.addActionListener(e -> chooseArchive());
-    without.addActionListener(e -> {
-      archiveChoice++;
-      checkingArchive = false;
-      journey.archive = null;
-      journey.withoutArchive = true;
-      problem.setText("");
-      StartProblems.showDetails(problemDetails, "startAssetsDetails", null);
-      hideBuildForm();
-      showStatus();
-    });
+    without.addActionListener(e -> continueWithoutTextures());
+    cancelCheck.addActionListener(e -> endCheck());
     run.addActionListener(e -> runBuild());
     var listener =
         new DocumentListener() {
@@ -109,6 +114,7 @@ final class AssetsStep implements WizardStep {
                 chooseExisting,
                 buildNew,
                 without,
+                cancelCheck,
                 Box.createHorizontalGlue()),
             problem,
             problemDetails,
@@ -123,40 +129,31 @@ final class AssetsStep implements WizardStep {
             .browser
             .folder(panel, "Choose the server's mods folder", "Use mods folder", parentOf(mods))
             .ifPresent(path -> mods.setText(path.toString())));
-    buildNew.addActionListener(e -> {
-      form.setVisible(true);
-      suggestClient();
-      refreshCommand();
-      DialogScaffold.refit(form);
-    });
+    buildNew.addActionListener(e -> openBuildForm());
   }
 
-  private void hideBuildForm() {
-    form.setVisible(false);
-  }
-
-  /// Names where the official launcher keeps this version's client jar. Nothing is filled in: the
-  /// person chooses the jar, and the chooser opens in that folder when it is there.
-  private void suggestClient() {
-    var jar = launcherJar();
+  private void openBuildForm() {
+    if (!ready()) return;
+    form.setVisible(true);
+    var jar = localLauncherJar();
     clientHint.setText(
         jar == null
             ? ""
             : "The official launcher keeps it at " + jar + " once that version has been played.");
-    clientHint.setVisible(jar != null);
-  }
-
-  private Path launcherJar() {
-    var game = journey.info == null ? null : journey.info.game();
-    if (game == null || game.isBlank()) return null;
-    return launcherJar(game, System.getProperty("os.name", ""), System.getenv("APPDATA"));
+    refreshCommand();
+    DialogScaffold.refit(form);
+    client.requestFocusInWindow();
   }
 
   private Path clientStart() {
     var chosen = parentOf(client);
     if (chosen != null) return chosen;
-    var jar = launcherJar();
+    var jar = localLauncherJar();
     return jar != null && Files.isDirectory(jar.getParent()) ? jar.getParent() : null;
+  }
+
+  private Path localLauncherJar() {
+    return launcherJar(game, System.getProperty("os.name", ""), System.getenv("APPDATA"));
   }
 
   /// The client jar of `game` where the official launcher puts it on this system.
@@ -167,7 +164,7 @@ final class AssetsStep implements WizardStep {
     if (game == null || !game.matches("[A-Za-z0-9][A-Za-z0-9._+-]*") || game.contains(".."))
       return null;
     var home = Path.of(System.getProperty("user.home"));
-    String name = os.toLowerCase(java.util.Locale.ROOT);
+    String name = os.toLowerCase(Locale.ROOT);
     Path root =
         name.startsWith("mac")
             ? home.resolve("Library/Application Support/minecraft")
@@ -179,10 +176,15 @@ final class AssetsStep implements WizardStep {
   }
 
   private static Path parentOf(JTextField field) {
+    var path = pathIn(field);
+    return path == null ? null : path.getParent();
+  }
+
+  private static Path pathIn(JTextField field) {
+    var text = field.getText().strip();
+    if (text.isEmpty()) return null;
     try {
-      var text = field.getText().strip();
-      var path = text.isEmpty() ? null : Path.of(text);
-      return path == null ? null : path.getParent();
+      return Path.of(text);
     } catch (InvalidPathException unreadable) {
       return null;
     }
@@ -190,13 +192,13 @@ final class AssetsStep implements WizardStep {
 
   @Override
   public String title() {
-    return "Get the asset archive";
+    return "Preview textures (optional)";
   }
 
   @Override
   public String explanation() {
-    return "Textures are optional for the 3D view. Without them, blocks appear in plain colors."
-        + " Render needs an asset archive for the game version your server runs.";
+    return "An asset archive adds textures to the 3D view. You can start with plain colors and add"
+        + " textures later. Render needs a matching archive.";
   }
 
   @Override
@@ -211,189 +213,222 @@ final class AssetsStep implements WizardStep {
 
   @Override
   public void enter() {
-    var game = journey.info.game();
-    if (journey.archive == null && !journey.withoutArchive) {
-      journey.games.known(game).ifPresent(known -> journey.archive = known);
-    }
-    if (client.getText().isEmpty()) guessClient(game);
-    showStatus();
+    // Back can leave a local check in flight. A return to this card starts from the last checked
+    // choice, even if the abandoned read has yet to report back.
+    check = null;
+    clearProblem();
+    if (!journey.info.game().equals(game)) selectGame(journey.info.game());
+    refreshCommand();
+    showChoice();
   }
 
-  /// The client jar the game's launcher keeps, when it is where the launcher puts it.
-  private void guessClient(String game) {
-    var home = Path.of(System.getProperty("user.home", "/"));
-    for (var folder :
-        new Path[] {
-          home.resolve("Library/Application Support/minecraft"),
-          home.resolve(".minecraft"),
-          home.resolve("AppData/Roaming/.minecraft")
-        }) {
-      var jar = folder.resolve("versions").resolve(game).resolve(game + ".jar");
-      if (Files.isRegularFile(jar)) {
-        client.setText(jar.toString());
-        return;
-      }
-    }
+  private void selectGame(String version) {
+    game = version;
+    journey.archive = journey.games.known(game).orElse(null);
+    journey.withoutArchive = false;
+    archiveFolder = journey.archive == null ? null : journey.archive.getParent();
+    form.setVisible(false);
+    var jar = localLauncherJar();
+    client.setText(jar != null && Files.isRegularFile(jar) ? jar.toString() : "");
+    mods.setText("");
   }
 
-  private void showStatus() {
-    var game = journey.info.game();
-    if (journey.archive != null) {
-      status.setText(
-          "Studio will draw game version "
-              + game
-              + " with the asset archive "
-              + journey.archive
-              + ".");
-    } else if (journey.withoutArchive) {
-      status.setText(
-          "You are going on without an asset archive. The 3D view draws blocks in plain colors"
-              + " until you choose one, and Render asks for one because it draws textures.");
-    } else {
-      status.setText(
-          "No asset archive is known for game version "
-              + game
-              + " on this machine. Build one, or"
-              + " choose one you already have.");
+  private String choiceStatus() {
+    if (buildState == BuildState.SKIP_WHEN_FINISHED) {
+      return "Waiting for the build to finish before continuing without textures.";
     }
-    run.setEnabled(shown != null && !journey.running());
+    if (buildState == BuildState.BUILDING)
+      return "Building the asset archive for game " + game + "…";
+    if (check != null) return "Checking " + check.path().getFileName() + "…";
+    return journey.archive == null
+        ? "No asset archive is selected for game version " + game + "."
+        : "Selected for game version " + game + ": " + journey.archive;
+  }
+
+  private void showChoice() {
+    status.setText(choiceStatus());
+    boolean idle = ready();
+    chooseExisting.setEnabled(idle);
+    buildNew.setEnabled(idle);
+    run.setEnabled(idle && form.isVisible() && shown != null);
+    cancelCheck.setVisible(check != null);
+    without.setVisible(buildState == BuildState.BUILDING || (idle && journey.archive != null));
     journey.changed.run();
+  }
+
+  private void clearProblem() {
+    problem.setText("");
+    StartProblems.showDetails(problemDetails, "startAssetsDetails", null);
   }
 
   private void chooseArchive() {
-    if (journey.closed()) return;
-    var start = journey.archive == null ? null : journey.archive.getParent();
+    if (!ready()) return;
     journey
         .browser
-        .file(panel, "Choose the asset archive", "Use asset archive", start, "zip")
-        .ifPresent(this::validateArchive);
+        .file(panel, "Choose the asset archive", "Check archive", archiveFolder, "zip")
+        .ifPresent(path -> {
+          archiveFolder = path.getParent();
+          form.setVisible(false);
+          validateArchive(path);
+        });
   }
 
   private void validateArchive(Path path) {
-    if (journey.closed()) return;
-    long sequence = ++archiveChoice;
-    var game = journey.info.game();
-    checkingArchive = true;
-    problem.setText("");
-    status.setText("Checking the selected asset archive…");
-    journey.changed.run();
+    if (journey.closed() || !panel.isVisible()) return;
+    var requested = new ArchiveCheck(path, game);
+    boolean moveFocus = chooseExisting.isFocusOwner();
+    check = requested;
+    clearProblem();
+    showChoice();
+    if (moveFocus) cancelCheck.requestFocusInWindow();
     journey.work(
         "studio-check-picked-assets",
         () -> {
           var archiveGame = GameAssets.archiveGame(path);
-          journey.postIfOpen(() -> {
-            if (sequence != archiveChoice) return;
-            checkingArchive = false;
-            if (journey.info == null || !game.equals(journey.info.game())) {
-              journey.changed.run();
-              return;
-            }
-            if (archiveGame.filter(game::equals).isPresent()) {
-              journey.archive = path;
-              journey.withoutArchive = false;
-            } else if (archiveGame.isPresent()) {
-              problem.setText(
-                  "This archive is for game version "
-                      + archiveGame.get()
-                      + ". Choose one for "
-                      + game
-                      + ".");
-            } else {
-              problem.setText(
-                  "Studio could not read the game version from this asset archive."
-                      + " Choose a compatible archive or build one.");
-            }
-            showStatus();
-          });
+          journey.postIfOpen(() -> checked(requested, archiveGame));
         });
   }
 
-  /// The build command for what the form holds, or null with the reason in `problem`.
-  private Invocation invocation() {
-    var engine = journey.engine;
-    if (engine == null) return null;
-    try {
-      var jar = Path.of(client.getText().strip());
-      if (client.getText().isBlank() || !jar.isAbsolute()) return null;
-      var folder = mods.getText().isBlank() ? null : Path.of(mods.getText().strip());
-      if (folder != null && !folder.isAbsolute()) return null;
-      var out = journey.games.built(journey.info.game());
-      return AssetsBuild.invocation(
-          engine, journey.siteFolder, journey.info.game(), jar, out, folder);
-    } catch (IllegalArgumentException unusable) {
-      // A path that is not one, or an archive path the command refuses.
-      return null;
+  private void checked(ArchiveCheck requested, Optional<String> archiveGame) {
+    // An older read cannot speak for a newer check, even when both name the same file.
+    if (check != requested || !panel.isVisible()) return;
+    if (archiveGame.filter(requested.game()::equals).isPresent()) {
+      journey.archive = requested.path();
+      journey.withoutArchive = false;
+      archiveFolder = requested.path().getParent();
+      form.setVisible(false);
+    } else {
+      if (requested.path().equals(journey.archive)) journey.archive = null;
+      problem.setText(
+          archiveGame
+              .map(version ->
+                  "This archive is for game version " + version + ". Choose one for " + game + ".")
+              .orElse(
+                  "Studio could not read the game version from this asset archive."
+                      + " Choose a compatible archive or build one."));
     }
+    endCheck();
+  }
+
+  private void endCheck() {
+    boolean restoreFocus = cancelCheck.isFocusOwner();
+    check = null;
+    showChoice();
+    if (restoreFocus) chooseExisting.requestFocusInWindow();
   }
 
   private void refreshCommand() {
-    shown = invocation();
-    if (shown == null) {
+    shown = null;
+    if (!form.isVisible()) return;
+    var jar = pathIn(client);
+    var folder = pathIn(mods);
+    if (journey.engine == null) {
+      command.show("Choose an engine to see the command.", "");
+    } else if (client.getText().isBlank()) {
       command.show("Choose the client jar to see the command.", "");
+    } else if (jar == null || !jar.isAbsolute()) {
+      command.show("Enter the full path to the client jar or choose a file.", "");
+    } else if (!mods.getText().isBlank() && (folder == null || !folder.isAbsolute())) {
+      command.show(
+          "Enter the full path to the mods folder, choose a folder, or leave it blank.", "");
     } else {
-      var exact = CommandConfirmation.commands(java.util.List.of(shown));
-      command.show(exact + "\n\nRuns in " + shown.directory(), exact);
+      showBuildCommand(jar, folder);
     }
-    run.setEnabled(shown != null && !journey.running());
+    run.setEnabled(shown != null && ready());
   }
 
-  /// Runs `ae assets build`, as the button does.
-  void runBuild() {
+  private void showBuildCommand(Path jar, Path folder) {
+    try {
+      shown =
+          AssetsBuild.invocation(
+              journey.engine, journey.siteFolder, game, jar, journey.games.built(game), folder);
+    } catch (IllegalArgumentException invalid) {
+      command.show("Studio could not prepare an asset build command for this site.", "");
+      return;
+    }
+    var exact = CommandConfirmation.commands(List.of(shown));
+    command.show(exact + "\n\nRuns in " + shown.directory(), exact);
+  }
+
+  private void runBuild() {
     var invocation = shown;
-    if (invocation == null || journey.closed() || journey.running()) return;
-    long sequence = ++archiveChoice;
-    checkingArchive = false;
-    problem.setText("");
-    StartProblems.showDetails(problemDetails, "startAssetsDetails", null);
-    var out = journey.games.built(journey.info.game());
+    if (invocation == null || !form.isVisible() || !ready()) return;
+    clearProblem();
+    var out = journey.games.built(game);
     try {
       Files.createDirectories(out.getParent());
     } catch (IOException unwritable) {
       problem.setText("Studio cannot make the folder " + out.getParent() + " for the archive.");
       return;
     }
-    if (out.equals(journey.archive)) journey.archive = null;
+    // The command can replace this file even if its result is later rejected.
+    if (out.toAbsolutePath().normalize().equals(journey.archive)) journey.archive = null;
     var build = new AssetsBuild();
+    buildState = BuildState.BUILDING;
+    showChoice();
     journey.run(
         "Asset archive",
         invocation,
         build::cancel,
         listener -> build.run(invocation, listener),
-        completion -> {
-          if (sequence == archiveChoice) finished(completion.acceptedOutcome(), out);
-          else refreshCommand();
-        },
+        completion -> buildFinished(completion.acceptedOutcome(), out),
         null);
-    run.setEnabled(false);
   }
 
-  private void finished(EngineOutcome<AssetsBuild.Built> outcome, Path out) {
-    if (outcome instanceof EngineOutcome.Done<AssetsBuild.Built>) {
-      problem.setText("");
+  private void buildFinished(EngineOutcome<AssetsBuild.Built> outcome, Path out) {
+    var finished = buildState;
+    buildState = BuildState.IDLE;
+    if (finished == BuildState.SKIP_WHEN_FINISHED) {
+      finishChoice();
+    } else if (outcome instanceof EngineOutcome.Done<AssetsBuild.Built>) {
       validateArchive(out);
     } else {
       problem.setText(StartProblems.describe(outcome));
       StartProblems.showDetails(
           problemDetails, "startAssetsDetails", StartProblems.details(outcome));
-      showStatus();
+      showChoice();
     }
-    refreshCommand();
+  }
+
+  private void continueWithoutTextures() {
+    if (journey.closed() || check != null || buildState == BuildState.SKIP_WHEN_FINISHED) return;
+    journey.archive = null;
+    journey.withoutArchive = true;
+    if (buildState == BuildState.BUILDING) {
+      // The fetch review can open once Journey has delivered the build's final result.
+      buildState = BuildState.SKIP_WHEN_FINISHED;
+      form.setVisible(false);
+      showChoice();
+    } else {
+      finishChoice();
+    }
+  }
+
+  private void finishChoice() {
+    clearProblem();
+    form.setVisible(false);
+    journey.advance.run();
   }
 
   @Override
   public boolean ready() {
-    return !journey.running()
-        && !checkingArchive
-        && (journey.withoutArchive || journey.archive != null);
+    return !journey.closed()
+        && !journey.running()
+        && check == null
+        && buildState == BuildState.IDLE;
   }
 
   @Override
   public String nextLabel() {
-    return journey.withoutArchive ? "Continue without textures" : "Use asset archive";
+    if (buildState != BuildState.IDLE) return "Building archive…";
+    if (check != null) return "Checking archive…";
+    return journey.archive == null ? WITHOUT_TEXTURES : "Use asset archive";
   }
 
   @Override
   public void next() {
-    journey.advance.run();
+    if (!ready()) return;
+    if (journey.archive == null) continueWithoutTextures();
+    else finishChoice();
   }
 }

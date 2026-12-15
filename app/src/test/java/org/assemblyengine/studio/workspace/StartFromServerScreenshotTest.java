@@ -11,10 +11,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import javax.imageio.ImageIO;
+import javax.swing.JButton;
 import javax.swing.JComponent;
+import org.assemblyengine.studio.FakeAe;
 import org.assemblyengine.studio.contracts.ServersFile;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -113,6 +116,75 @@ class StartFromServerScreenshotTest {
     h.await("the fetch", () -> h.journey.registry != null && !h.journey.running());
     Thread.sleep(300);
     shoot("6-fetch-done", theme, h.wizard);
+  }
+
+  @ParameterizedTest
+  @EnumSource(Theme.class)
+  void optionalTexturesAtCompactSize(Theme theme) throws Exception {
+    var h = new StartHarness(temp, true, false, theme);
+    try {
+      h.goTo(4);
+      shootCompact(h, theme, "empty", "startAssetsChoose", "startAssetsBuild", "startNext");
+      h.click("startAssetsBuild");
+      h.set("startAssetsClient", "relative-client.jar");
+      shootCompact(h, theme, "invalid-build-path", "startAssetsClient", "startNext");
+      checkWrongArchiveAtCompactSize(h, theme);
+      shootCompact(h, theme, "failed", "startAssetsChoose", "startNext");
+
+      var matching = FakeAe.archive(temp.resolve("matching.zip"), "1.20.1");
+      h.chosenFile = matching;
+      h.click("startAssetsChoose");
+      h.await("the checked archive", () -> matching.equals(h.journey.archive));
+      shootCompact(h, theme, "checked", "startAssetsWithout", "startNext");
+      h.click("startAssetsWithout");
+      assertEquals("Fetch world", h.wizardNextLabel());
+      ReviewScreenshotTest.shoot(
+          "start-textures-fetch-review",
+          theme,
+          h.wizard,
+          new Dimension(DialogScaffold.Width.WIDE.pixels(), compactSize().height),
+          () -> assertFullyVisible(h, "startBack", "startNext"));
+    } finally {
+      h.close();
+    }
+  }
+
+  private static void checkWrongArchiveAtCompactSize(StartHarness h, Theme theme) throws Exception {
+    h.chosenFile = FakeAe.archive(h.root.resolve("wrong-game.zip"), "1.19");
+    var frame =
+        StartHarness.onEdt(() -> {
+          // Paint before the worker can deliver the result on the event thread.
+          h.find(JButton.class, "startAssetsChoose").doClick(0);
+          return ReviewScreenshotTest.capture(
+              h.wizard,
+              compactSize(),
+              () -> assertFullyVisible(h, "startAssetsCancelCheck", "startNext"));
+        });
+    ReviewScreenshotTest.writeCapture("start-textures-compact-checking", theme, frame);
+    h.await("the version mismatch", () -> h.shown("startAssetsProblem").contains("1.19"));
+  }
+
+  private static void shootCompact(StartHarness h, Theme theme, String state, String... controls)
+      throws Exception {
+    ReviewScreenshotTest.shoot(
+        "start-textures-compact-" + state,
+        theme,
+        h.wizard,
+        compactSize(),
+        () -> assertFullyVisible(h, controls));
+  }
+
+  private static Dimension compactSize() {
+    return new Dimension(DialogScaffold.Width.COMPACT.pixels(), 640);
+  }
+
+  private static void assertFullyVisible(StartHarness h, String... names) {
+    for (var name : names) {
+      var control = h.find(JComponent.class, name);
+      assertTrue(control.isVisible(), name);
+      assertTrue(control.getWidth() >= control.getMinimumSize().width, name + " fits its label");
+      assertEquals(control.getSize(), control.getVisibleRect().getSize(), name + " is unclipped");
+    }
   }
 
   @ParameterizedTest
