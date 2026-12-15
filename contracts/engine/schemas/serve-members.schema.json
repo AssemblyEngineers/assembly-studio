@@ -162,7 +162,13 @@
         "end": {"$ref": "#/$defs/position"}
       }
     },
-    "point": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "integer"}},
+    "point": {
+      "description": "The written X, Y and Z coordinates, including for a horizontal footprint.",
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {"$ref": "#/$defs/integerFact"}
+    },
     "box": {
       "type": "object",
       "required": ["min", "max"],
@@ -175,12 +181,13 @@
         {"type": "integer"},
         {"type": "string"},
         {"$ref": "#/$defs/box"},
-        {"type": "array", "items": {"$ref": "#/$defs/point"}},
+        {"$ref": "#/$defs/positions"},
         {"type": "array", "items": {"type": "string"}},
         {"type": "array", "items": {"type": "object", "additionalProperties": {"$ref": "#/$defs/recordValue"}}},
         {"$ref": "#/$defs/integers"}
       ]
     },
+    "positions": {"type": "array", "items": {"$ref": "#/$defs/point"}},
     "integers": {"type": "array", "items": {"$ref": "#/$defs/integerFact"}},
     "field": {
       "type": "object",
@@ -250,6 +257,14 @@
         {
           "if": {"required": ["footprint"]},
           "then": {"properties": {"type": {"enum": ["BOX", "POSITIONS"]}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "BOX"}}},
+          "then": {"properties": {"value": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/box"}]}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "POSITIONS"}}},
+          "then": {"properties": {"value": {"anyOf": [{"type": "null"}, {"$ref": "#/$defs/positions"}]}}}
         },
         {
           "if": {"properties": {"type": {"const": "INTEGERS"}}},

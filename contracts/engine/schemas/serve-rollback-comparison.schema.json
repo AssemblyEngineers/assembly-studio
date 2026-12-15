@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ae serve rollback comparison",
+  "description": "The params and result bodies of ae/receipts/compareRollback. This read-only method uses the site's saved evidence, with no server access, follow-up request, refresh, or publication. Invalid params return JSON-RPC -32602. Method not found (-32601) means comparison is unsupported by that endpoint.",
+  "oneOf": [
+    { "$ref": "#/$defs/params" },
+    { "$ref": "#/$defs/result" }
+  ],
+  "$defs": {
+    "params": {
+      "$ref": "#/$defs/identity",
+      "unevaluatedProperties": false
+    },
+    "result": {
+      "description": "Echoes all four identity fields verbatim as JSON values, including the receipt array order and every omitted request member.",
+      "$ref": "#/$defs/identity",
+      "oneOf": [
+        { "$ref": "#/$defs/compared" },
+        { "$ref": "#/$defs/unavailable" }
+      ],
+      "unevaluatedProperties": false
+    },
+    "identity": {
+      "type": "object",
+      "required": ["plan_id", "server", "snapshot", "receipts"],
+      "properties": {
+        "plan_id": {
+          "description": "The recorded plan ID for the reversals and their original applies.",
+          "type": "string",
+          "pattern": "^p-[0-9a-f]{16}(?![\\s\\S])"
+        },
+        "server": {
+          "description": "The server name recorded by every selected reversal receipt.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{0,63}(?![\\s\\S])"
+        },
+        "snapshot": {
+          "description": "The full digest, without a prefix, of one saved snapshot or tiled manifest. The digest identifies saved bytes and cannot establish which server supplied them. For same-server readback, the caller must capture every sample from the reversal server with a fresh fetch, without resuming or reusing saved tiles.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "receipts": {
+          "description": "Claims in reversal execution order. Each receipt ID may occur only once across both receipt_id and rolls_back, including within one claim. Engine checks ID uniqueness as a parameter rule and verifies the order and identity against saved receipts.",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 4096,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/receipt" }
+        }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "required": ["receipt_id", "rolls_back"],
+      "additionalProperties": false,
+      "properties": {
+        "receipt_id": {
+          "description": "The completed rollback receipt ID.",
+          "$ref": "#/$defs/receiptId"
+        },
+        "rolls_back": {
+          "description": "The original apply receipt ID recorded by the reversal. The checked receipt history must pair that apply with the reversal because the apply supplies the original block states. The apply may record a different server. Ticks from different servers are never compared.",
+          "$ref": "#/$defs/receiptId"
+        },
+        "request": {
+          "description": "The recorded fingerprint of the exact rollback request.json. Omit this member only for an index-only reversal with no transaction. Engine checks the presence or absence and fingerprint against the saved evidence.",
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}(?![\\s\\S])"
+        }
+      }
+    },
+    "receiptId": {
+      "type": "string",
+      "pattern": "^r-[0-9]{12}(?![\\s\\S])"
+    },
+    "compared": {
+      "description": "Compares saved observations with the original block states sent by the selected reversals. Samples can come from different ticks and need never have coexisted in the world. A result cannot establish the origin of the samples. Engine requires snapshot coverage for every sent cell and compares block IDs and properties with each rollback write using that transaction's recorded masks. The masks allow mutual block transitions and exclude properties named by either block's mask. The comparison excludes entities, block entity payloads and cells outside the requests. Zero compared cells establish no match. Engine requires different to be at most compared, and compared plus left to fit a signed 32-bit integer.",
+      "required": ["outcome", "dimension", "tick", "compared", "different", "left", "examples"],
+      "properties": {
+        "outcome": { "const": "compared" },
+        "dimension": {
+          "description": "The dimension shared by the snapshot and all selected reversals.",
+          "type": "string",
+          "maxLength": 256,
+          "pattern": "^[a-z0-9_.-]+:[a-z0-9_./-]+(?![\\s\\S])"
+        },
+        "tick": {
+          "description": "The tick at the start of the earliest saved read. A single snapshot records its first chunk's read tick, and a tiled manifest uses the earliest of its tiles' read ticks. The latest finish tick among the selected reversals that sent a transaction supplies the lower bound. If none sent a transaction, the receipts impose no tick bound.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "compared": {
+          "description": "The number of distinct sent cells covered by the comparison, including differences.",
+          "$ref": "#/$defs/count"
+        },
+        "different": {
+          "description": "The number of compared cells whose block states differ.",
+          "$ref": "#/$defs/count"
+        },
+        "left": {
+          "description": "The number of distinct cells the selected reversal receipts record as intentionally left alone. A completed index-only reversal contributes its recorded left cells even at the end of the selection or when every cell was left. Left cells are excluded from compared.",
+          "$ref": "#/$defs/count"
+        },
+        "examples": {
+          "description": "A deterministic sample of distinct differing cells in execution and request cell order. Each is an [x, y, z] coordinate. There is at least one example if different is positive and at most the lesser of different and eight.",
+          "type": "array",
+          "maxItems": 8,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/position" }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "different": { "const": 0 } } },
+          "then": { "properties": { "examples": { "maxItems": 0 } } },
+          "else": { "properties": { "examples": { "minItems": 1 } } }
+        },
+        { "if": { "properties": { "examples": { "minItems": 2 } } }, "then": { "properties": { "different": { "minimum": 2 } } } },
+        { "if": { "properties": { "examples": { "minItems": 3 } } }, "then": { "properties": { "different": { "minimum": 3 } } } },
+        { "if": { "properties": { "examples": { "minItems": 4 } } }, "then": { "properties": { "different": { "minimum": 4 } } } },
+        { "if": { "properties": { "examples": { "minItems": 5 } } }, "then": { "properties": { "different": { "minimum": 5 } } } },
+        { "if": { "properties": { "examples": { "minItems": 6 } } }, "then": { "properties": { "different": { "minimum": 6 } } } },
+        { "if": { "properties": { "examples": { "minItems": 7 } } }, "then": { "properties": { "different": { "minimum": 7 } } } },
+        { "if": { "properties": { "examples": { "minItems": 8 } } }, "then": { "properties": { "different": { "minimum": 8 } } } }
+      ]
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647
+    },
+    "position": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": { "type": "integer", "minimum": -2147483648, "maximum": 2147483647 }
+    },
+    "unavailable": {
+      "description": "No comparison can be made with the selected evidence. Counts and samples are absent.",
+      "required": ["outcome", "reason"],
+      "properties": {
+        "outcome": { "const": "unavailable" },
+        "reason": {
+          "description": "receipts means receipt evidence is missing, invalid, incompatible, or changed. snapshot means the exact saved snapshot is missing or unusable. dimension means the evidence spans different dimensions. early means the earliest saved read precedes the finish bound set by the selected sent reversals. coverage means a sent cell has no known snapshot state. overlap means evidence overlaps, including any repeated sent or left cell. limit means evidence exceeds a supported bound. unreadable means local evidence could not be read.",
+          "enum": ["receipts", "snapshot", "dimension", "early", "coverage", "overlap", "limit", "unreadable"]
+        }
+      }
+    }
+  }
+}
