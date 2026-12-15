@@ -33,9 +33,22 @@ Run `./gradlew :installDist` to build the distribution in `build/install/assembl
 ./gradlew spotlessCheck javaQuality :test :app:offlineTest :studio-api:check :studio-testkit:check
 ```
 
-The commands above use the bundled fixtures. With Python 3, run `python3 -B -m unittest discover -s tools/engine-runtime` to check the Engine installer and launcher.
+The commands above use the bundled fixtures. With Python 3, run `python3 -B -m unittest discover -s tools/engine-runtime` to check Engine runtime tooling.
 
 To build a pinned Engine candidate with Python 3.12 or later, run `python3 tools/engine-runtime/build.py --help` for the source, JDK, profile and output arguments. The selected profile pins the platform and build inputs.
+
+The following command prepares a source pin on any platform.
+
+```sh
+python3 -B tools/engine-runtime/update_pin.py --engine-repo "$engine_repo" \
+  --revision "$engine_commit" > engine-pin.patch
+```
+
+Use a full Engine commit SHA. The script compares every shipped Engine schema byte for byte with that commit before proposing the source and schema revision pins. Schema changes need their own review. The candidate profile and test extension keep their separately verified runtime in this mode.
+
+For a candidate and test extension update, add `--runtime "$installed_runtime" --work build/engine-pin-review` to the same command. Use the approved candidate platform and Python 3.12 or a Python release with the tar data filter. The work directory must be new. The script checks the approved JDK and launcher, rebuilds the exact Engine archive with the approved wrapper, distribution and dependency verification metadata, and compares the JARs and physics pack with the supplied installation. It emits a patch only after verification passes. The build log and archive stay in the work directory.
+
+Review the patch, then run `git apply --check engine-pin.patch` and `git apply engine-pin.patch`. Run the test extension lifecycle with `AE_TEST_RUNTIME` set to the verified installation and `./gradlew :app:test --tests '*RealToolSessionTest' -PrealTerrain=absent`. Use the strict candidate builder for independent verification of the reviewed candidate profile.
 
 For live Engine tests, install the pinned runtime with `./gradlew :app:installEngine`, then run `./gradlew check` from a desktop session. Use `-PskipDisplayTests=true` on a headless machine and `-PrealTerrain=absent` when the optional terrain captures are unavailable. Screenshots go to `app/build/screenshots/`. See [the test extension fixture](fixtures/test-extension/README.md) for its independently pinned runtime.
 

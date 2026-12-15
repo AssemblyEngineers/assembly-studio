@@ -84,6 +84,16 @@ def engine_build(source, java, modules, gradle_home=None, strict=False):
     return command, env
 
 
+def runtime_jars(engine, modules):
+    """Map the runtime jar names to build outputs in launcher module-path order."""
+    jars = {m + ".jar": engine / m / "build/libs" / (m + ".jar") for m in modules}
+    for jar in sorted((engine / "cli/build/library-jars").glob("*.jar")):
+        if jar.name in jars:
+            raise ValueError("duplicate runtime jar name: " + jar.name)
+        jars[jar.name] = jar
+    return jars
+
+
 def stage_runtime(stage, java, engine, modules):
     """Fills the empty folder stage with the launcher `ae`, a copy of the JDK java and the runtime
     jars built in the Engine folder engine, and returns the jar names in module-path order."""
@@ -91,15 +101,10 @@ def stage_runtime(stage, java, engine, modules):
     lib.mkdir()
     # Symbolic links are followed, so the copy never points back into the JDK it came from.
     shutil.copytree(java, stage / "jdk")
-    for module in modules:
-        shutil.copy2(engine / module / "build/libs" / (module + ".jar"), lib)
-    for jar in sorted((engine / "cli/build/library-jars").glob("*.jar")):
-        if (lib / jar.name).exists():
-            raise ValueError("duplicate runtime jar name: " + jar.name)
-        shutil.copy2(jar, lib)
-    names = [m + ".jar" for m in modules] + sorted(
-        p.name for p in lib.glob("*.jar") if p.name not in {m + ".jar" for m in modules}
-    )
+    jars = runtime_jars(engine, modules)
+    for name, jar in jars.items():
+        shutil.copy2(jar, lib / name)
+    names = list(jars)
     _write_launcher(stage / "ae", names)
     # Extensions install the pack into a site. Putting it on the launcher's module
     # path instead would change the Engine's own dependencies.
