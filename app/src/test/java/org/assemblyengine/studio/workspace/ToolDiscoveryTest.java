@@ -14,6 +14,7 @@ import java.lang.reflect.Proxy;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -280,6 +281,66 @@ class ToolDiscoveryTest {
         assertEquals(1, fixture.channel.starts.size());
         assertEquals("original", fixture.channel.starts.getFirst().get("tool"));
         assertNull(fixture.panel.session().session());
+      });
+    }
+  }
+
+  @Test
+  void aModuleSwitchKeepsTheRequestedDesignFileAfterATabSwitchAndEdit() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original", "replacement");
+      var activeFile = new AtomicReference<>("first.ae");
+      edt(() -> {
+        fixture.panel.select(null);
+        fixture.panel.activeFile(activeFile::get);
+        fixture.register("original").requestActivation();
+        assertEquals("first.ae", fixture.channel.starts.getFirst().get("path"));
+        fixture.channel.cancelling = new CompletableFuture<>();
+        fixture.register("replacement").requestActivation();
+        assertEquals(1, fixture.channel.cancellations);
+        assertEquals(1, fixture.channel.starts.size());
+        activeFile.set("second.ae");
+        fixture.buffers.put("first.ae", "# test_piece_1 is reserved");
+      });
+      fixture.change(
+          () -> {
+            fixture.language.files = Map.of("first.ae", 2, "second.ae", 1);
+            fixture.language.bound = fixture.language.files;
+            fixture.language.snapshot = Optional.of("edited-file-snapshot");
+          },
+          false);
+      fixture.channel.nextCatalog().succeed("original", "replacement");
+      edt(() -> {
+        fixture.channel.cancelling.complete(null);
+        assertEquals(2, fixture.channel.starts.size());
+        var scratch = fixture.channel.starts.getLast();
+        assertEquals("replacement", scratch.get("tool"));
+        assertEquals("first.ae", scratch.get("path"));
+        assertEquals("test_piece_2", scratch.get("name"));
+        assertEquals("edited-file-snapshot", scratch.get("snapshot"));
+      });
+    }
+  }
+
+  @Test
+  void aModuleSwitchRefusesADesignFileThatDisappearedDuringCancellation() throws Exception {
+    try (var fixture = new Fixture()) {
+      fixture.channel.nextCatalog().succeed("original", "replacement");
+      var activeFile = new AtomicReference<>("first.ae");
+      edt(() -> {
+        fixture.panel.select(null);
+        fixture.panel.activeFile(activeFile::get);
+        fixture.panel.designFiles(() -> List.of(Path.of("second.ae")));
+        fixture.panel.openDesignFileForDrawing((file, done) -> fail("Unexpected file open"));
+        fixture.register("original").requestActivation();
+        fixture.channel.cancelling = new CompletableFuture<>();
+        fixture.register("replacement").requestActivation();
+        assertEquals(1, fixture.channel.cancellations);
+        activeFile.set("second.ae");
+        fixture.closedFile = "first.ae";
+        fixture.channel.cancelling.complete(null);
+        assertEquals(1, fixture.channel.starts.size());
+        assertEquals("Open first.ae before drawing.", fixture.panel.session().drawingError());
       });
     }
   }
@@ -610,6 +671,7 @@ class ToolDiscoveryTest {
     View3dPane view;
     ActionContext context;
     String closedFile;
+    final Map<String, String> buffers = new HashMap<>();
     Runnable readBuffer = () -> {};
     final WorkspaceClient.Members recordedMembers;
 
@@ -670,7 +732,7 @@ class ToolDiscoveryTest {
 
     private String text(String path) {
       readBuffer.run();
-      return path.equals(closedFile) ? null : "original";
+      return path.equals(closedFile) ? null : buffers.getOrDefault(path, "original");
     }
 
     String startAction() {

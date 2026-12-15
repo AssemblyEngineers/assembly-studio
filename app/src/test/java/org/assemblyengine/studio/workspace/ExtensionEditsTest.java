@@ -9,10 +9,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
 import java.io.IOException;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.OptionalLong;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -28,7 +31,10 @@ import org.assemblyengine.studio.api.ProposedEdits.Proposal;
 import org.assemblyengine.studio.api.ProposedEdits.Rename;
 import org.assemblyengine.studio.api.ProposedEdits.Replace;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.RecordedServe;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
+import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.serve.WorkspaceClient;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 import org.assemblyengine.studio.settings.StudioPreferences;
 import org.assemblyengine.studio.theme.StudioTheme;
@@ -80,7 +86,10 @@ class ExtensionEditsTest {
                 assertTrue(SwingUtilities.isEventDispatchThread());
                 host.get().accept(edit, done);
               },
-              tool -> ownsTool.get() && tool.equals("example.tool"),
+              tool ->
+                  ownsTool.get() && tool.equals("example.tool")
+                      ? OptionalLong.of(1)
+                      : OptionalLong.empty(),
               message -> {
                 assertTrue(SwingUtilities.isEventDispatchThread());
                 notices.add(message);
@@ -361,16 +370,7 @@ class ExtensionEditsTest {
   void drawingAndItsFinishedListenersReplacementShareOneEditorUndo() throws Exception {
     var path = Path.of("first.ae");
     var model = DemoSite.openLocal(site);
-    var fallback = model.lsp();
-    var server =
-        (org.assemblyengine.studio.lsp.LanguageServer)
-            java.lang.reflect.Proxy.newProxyInstance(
-                getClass().getClassLoader(),
-                new Class<?>[] {org.assemblyengine.studio.lsp.LanguageServer.class},
-                (proxy, method, args) ->
-                    method.getName().equals("fileVersions")
-                        ? java.util.Map.of("first.ae", 1)
-                        : method.invoke(fallback, args));
+    var server = languageWithOpenDesign(model.lsp());
     var panel =
         ui(() ->
             new EditorPanel(
@@ -384,7 +384,7 @@ class ExtensionEditsTest {
                 panel,
                 view.proposals(),
                 (edit, done) -> fail("A finished listener must join its drawing"),
-                id -> ownsTool.get(),
+                id -> ownsTool.get() ? OptionalLong.of(1) : OptionalLong.empty(),
                 notices::add));
     try {
       SwingUtilities.invokeAndWait(() -> panel.open(path));
@@ -558,14 +558,89 @@ class ExtensionEditsTest {
   }
 
   @Test
-  void losingToolOwnershipDuringPreparationRefusesTheEntireOperation() throws Exception {
-    SwingUtilities.invokeAndWait(() -> {
-      edits.oneUndoStep("example.tool", completeProposal());
-      ownsTool.set(false);
-    });
-    until(() -> ui(() -> !notices.isEmpty()));
-    assertTrue(ui(() -> notices.getLast().message()).contains("active tool changed"));
-    assertOriginalFiles();
+  void reopeningTheSameToolDuringPreparationRefusesItsEarlierEdit() throws Exception {
+    var recording =
+        new RecordedServe(
+            Path.of(System.getProperty("studio.root"))
+                .resolve("fixtures/test-extension/recordings/api-tool-activation"));
+    var start = new WorkspaceEdit.Position(0, 0);
+    var members = new WorkspaceClient(recording).members("piece.ae", start).join();
+    var model = DemoSite.openLocal(site);
+    var server = languageWithOpenDesign(model.lsp());
+    var panel =
+        ui(() ->
+            new EditorPanel(
+                model, ignored -> {}, ignored -> null, new SessionOperations(), server));
+    var path = Path.of("first.ae");
+    try (var tools = ui(() -> new ToolPanelHarness(recording))) {
+      SwingUtilities.invokeAndWait(() -> panel.open(path));
+      until(() ->
+          ui(() -> path.equals(panel.currentFile()) && !panel.isBusy() && !tools.panel.loading()));
+      var outcome = new CompletableFuture<String>();
+      var module =
+          ui(() ->
+              new ExtensionEdits(
+                  "fixture.test",
+                  site,
+                  server,
+                  panel,
+                  view.proposals(),
+                  (edit, done) ->
+                      panel.applyWorkspaceEdit(
+                          edit,
+                          result -> {
+                            done.accept(result);
+                            outcome.complete(panel.currentText());
+                          }),
+                  id -> tools.panel.activeToolOwnership("fixture.test", id),
+                  notice -> outcome.complete(notice.message())));
+      try {
+        SwingUtilities.invokeAndWait(() -> {
+          tools.panel.select(
+              new ElementInspector.MemberSelection(
+                  new WorkspaceClient.ElementTarget("piece.ae", start), members, false));
+          var action =
+              tools.actions.actions().stream()
+                  .filter(candidate -> candidate.name().equals("Reshape"))
+                  .findFirst()
+                  .orElseThrow();
+          tools.run(action.id());
+          assertTrue(tools.panel.ownsActiveTool("fixture.test", "reshape"));
+          String firstSession = tools.panel.session().session();
+          module.oneUndoStep(
+              "reshape",
+              new Proposal(
+                  "Replace text", List.of(new Replace("first.ae", "before\n", "after\n"))));
+          // Delivery waits for this event to return, regardless of when preparation finishes.
+          tools.run("tools.cancel");
+          assertNull(tools.panel.session().tool());
+          tools.run(action.id());
+          assertTrue(tools.panel.ownsActiveTool("fixture.test", "reshape"));
+          assertEquals(
+              firstSession, tools.panel.session().session(), "The replay reuses worker ids");
+        });
+        assertEquals(
+            "The active tool changed before Studio could apply the edit.",
+            outcome.get(20, TimeUnit.SECONDS));
+        assertEquals("before\n", ui(panel::currentText));
+        assertOriginalFiles();
+      } finally {
+        SwingUtilities.invokeAndWait(module::close);
+      }
+    } finally {
+      SwingUtilities.invokeAndWait(panel::disposeNow);
+    }
+  }
+
+  private static LanguageServer languageWithOpenDesign(LanguageServer fallback) {
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) ->
+                method.getName().equals("fileVersions")
+                    ? Map.of("first.ae", 1)
+                    : method.invoke(fallback, args));
   }
 
   @Test

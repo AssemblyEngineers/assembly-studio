@@ -1089,6 +1089,13 @@ public final class ToolSession implements AutoCloseable {
     return session;
   }
 
+  /// The local lifetime of the current tool, including the synchronous finish callback. A retry or
+  /// replacement can reuse the worker's session id while changing this value.
+  public long ownership() {
+    requireEdt();
+    return ownership;
+  }
+
   public List<HandlePoint> handles() {
     requireEdt();
     return handles;

@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -949,7 +950,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     inspector.configureGripFocus(this::previewGripUnavailable);
     inspector.onDesignEdit(this::notice);
     tools.onStateChanged(this::refreshExtensionAvailability);
-    tools.selectedName(selection::current);
+    tools.workspaceSelection(selection);
     tools.onSelectElement((element, position) -> {
       var file = Path.of(element.file().orElseThrow());
       editor.open(
@@ -3514,7 +3515,13 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
 
   /// Whether this component's named Engine tool currently owns the editable worker session.
   public boolean ownsActiveTool(String componentId, String toolId) {
-    return !disposed && tools != null && tools.ownsActiveTool(componentId, toolId);
+    return activeToolOwnership(componentId, toolId).isPresent();
+  }
+
+  OptionalLong activeToolOwnership(String componentId, String toolId) {
+    return disposed || tools == null
+        ? OptionalLong.empty()
+        : tools.activeToolOwnership(componentId, toolId);
   }
 
   /// Registers a module's namespaced activation action for one of its declared Engine tools.

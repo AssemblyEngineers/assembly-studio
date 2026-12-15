@@ -123,7 +123,7 @@ final class ExtensionUiFixture {
             owner.editorPanel(),
             owner.proposals(),
             owner::applyDesignEdit,
-            tool -> owner.ownsActiveTool(componentId, tool),
+            tool -> owner.activeToolOwnership(componentId, tool),
             problem -> owner.status(problem.message()));
     var services =
         new ModuleContext.Services(

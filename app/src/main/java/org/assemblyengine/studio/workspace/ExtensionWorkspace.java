@@ -154,7 +154,7 @@ final class ExtensionWorkspace implements AutoCloseable, ElementSolveWorkflow.So
               owner.editorPanel(),
               owner.proposals(),
               owner::applyDesignEdit,
-              toolId -> owner.ownsActiveTool(componentId, toolId),
+              toolId -> owner.activeToolOwnership(componentId, toolId),
               ExtensionWorkspace.this::report);
       jobs.put(componentId, job);
       var services =

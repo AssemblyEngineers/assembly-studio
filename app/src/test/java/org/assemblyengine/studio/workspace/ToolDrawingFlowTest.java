@@ -25,6 +25,7 @@ import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.actions.Actions;
 import org.assemblyengine.studio.actions.MenuBars;
 import org.assemblyengine.studio.api.Viewport;
+import org.assemblyengine.studio.api.Workspace;
 import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.ServeRefusal;
 import org.assemblyengine.studio.serve.Member;
@@ -230,6 +231,11 @@ class ToolDrawingFlowTest {
   private static void assertPointsOnlyDiscardsEdit(
       ToolPanelHarness ui, DrawingSource source, List<Viewport.Finished> events) {
     var session = ui.panel.session();
+    var selection = new ElementSelection();
+    var solved = Map.of("result", Workspace.SolveState.CURRENT);
+    selection.select("earthwork_1", Path.of("pad.ae"));
+    selection.solved(solved);
+    ui.panel.workspaceSelection(selection);
     var section =
         ui.panel.registerAuthoringTool(
             "earthworks",
@@ -245,6 +251,7 @@ class ToolDrawingFlowTest {
                 "Show section"));
     section.listenFinished(events::add);
     section.requestActivation();
+    selection.solved(Map.of("result", Workspace.SolveState.STALE));
     assertEquals("Show section", button(ui.view, "Show section").getText());
     ui.panel.layer().siteBounds(null);
     session.addCell(new Point(0, 0, 0));
@@ -253,6 +260,9 @@ class ToolDrawingFlowTest {
     assertEquals(
         2, source.applied.size(), "a points-only tool discards canonical replacement text");
     assertTrue(events.getLast().design().isEmpty());
+    assertEquals(
+        List.of(new Workspace.Element("earthwork_1", Optional.of("pad.ae"), solved)),
+        events.getLast().before().elements());
     assertEquals(events.getLast().before(), events.getLast().after());
   }
 

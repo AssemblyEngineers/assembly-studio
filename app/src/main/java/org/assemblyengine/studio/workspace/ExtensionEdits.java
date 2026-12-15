@@ -8,11 +8,12 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
-import java.util.function.Predicate;
+import java.util.function.Function;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.api.ProposedEdits;
 import org.assemblyengine.studio.checkpoint.SiteFiles;
@@ -32,7 +33,7 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
   private final EditorPanel editor;
   private final ProposalController proposals;
   private final BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> applyDesignEdit;
-  private final Predicate<String> ownsActiveTool;
+  private final Function<String, OptionalLong> activeToolOwnership;
   private final Consumer<Notice> notice;
   private final ExecutorService worker =
       Executors.newSingleThreadExecutor(
@@ -41,8 +42,8 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
   private boolean pending;
   private EditorPanel.DrawingEdit joining;
 
-  /// The supplied tool predicate is bound to this exact component, not merely a tool name. It
-  /// proves session eligibility, while original text and versions separately establish freshness.
+  /// Tool ownership is scoped to this component and one local tool lifetime. Document text and
+  /// versions separately establish freshness.
   ExtensionEdits(
       String componentId,
       Path siteRoot,
@@ -50,7 +51,7 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
       EditorPanel editor,
       ProposalController proposals,
       BiConsumer<WorkspaceEdit, Consumer<WorkspaceEditApplier.Outcome>> applyDesignEdit,
-      Predicate<String> ownsActiveTool,
+      Function<String, OptionalLong> activeToolOwnership,
       Consumer<Notice> notice) {
     this.componentId = Objects.requireNonNull(componentId);
     this.siteRoot = siteRoot.toAbsolutePath().normalize();
@@ -58,7 +59,7 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
     this.editor = Objects.requireNonNull(editor);
     this.proposals = Objects.requireNonNull(proposals);
     this.applyDesignEdit = Objects.requireNonNull(applyDesignEdit);
-    this.ownsActiveTool = Objects.requireNonNull(ownsActiveTool);
+    this.activeToolOwnership = Objects.requireNonNull(activeToolOwnership);
     this.notice = Objects.requireNonNull(notice);
   }
 
@@ -79,7 +80,12 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
     requireEdt();
     if (closed) throw new IllegalStateException("The extension's edits are closed.");
     Objects.requireNonNull(proposal);
-    Notice unavailable = unavailable(toolId);
+    if (pending) {
+      notice.accept(new Notice("The extension is still preparing an edit.", null));
+      return;
+    }
+    var ownership = toolId == null ? OptionalLong.empty() : activeToolOwnership.apply(toolId);
+    Notice unavailable = unavailable(toolId, ownership);
     if (unavailable != null) {
       notice.accept(unavailable);
       return;
@@ -93,14 +99,13 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
     }
     pending = true;
     joining = toolId == null ? null : editor.joinDrawing();
-    var request = new EditRequest(proposal, toolId, joining, lsp.connectionGeneration());
+    var request = new EditRequest(proposal, toolId, ownership, joining, lsp.connectionGeneration());
     worker.execute(() -> prepareInBackground(request, documents));
   }
 
-  private Notice unavailable(String toolId) {
-    if (pending) return new Notice("The extension is still preparing an edit.", null);
+  private Notice unavailable(String toolId, OptionalLong ownership) {
     if (toolId != null) {
-      return ownsActiveTool.test(toolId)
+      return ownership.isPresent()
           ? null
           : new Notice(
               "Only the active extension tool can make this edit.",
@@ -111,7 +116,11 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
   }
 
   private record EditRequest(
-      Proposal proposal, String toolId, EditorPanel.DrawingEdit drawing, long connection) {}
+      Proposal proposal,
+      String toolId,
+      OptionalLong ownership,
+      EditorPanel.DrawingEdit drawing,
+      long connection) {}
 
   /// Paths and editor buffers are captured in proposal order on the EDT before checking the disk.
   private record CapturedDocuments(
@@ -156,7 +165,7 @@ final class ExtensionEdits implements ProposedEdits, AutoCloseable {
     // A joined drawing can finish before preparation returns. Its reservation still owns the edit.
     if (request.toolId() != null
         && request.drawing() == null
-        && !ownsActiveTool.test(request.toolId()))
+        && !request.ownership().equals(activeToolOwnership.apply(request.toolId())))
       return "The active tool changed before Studio could apply the edit.";
     return null;
   }
