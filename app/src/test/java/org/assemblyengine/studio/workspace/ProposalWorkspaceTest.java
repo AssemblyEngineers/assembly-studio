@@ -34,6 +34,7 @@ import javax.swing.JLabel;
 import javax.swing.JList;
 import javax.swing.JScrollPane;
 import javax.swing.SwingUtilities;
+import javax.swing.text.JTextComponent;
 import org.assemblyengine.studio.WorkspaceTestSupport;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
 import org.assemblyengine.studio.checkpoint.FileWrites;
@@ -842,10 +843,10 @@ class ProposalWorkspaceTest {
     assertFalse(ui(() -> diffArea(first).getText().contains("Unsaved edit")));
     assertEquals(ProposalController.SAVE_FIRST, reason("proposal.accept"));
     run("proposal.refresh");
-    until(() -> ui(() -> view.view3dPane().readoutText().contains("unsaved edits")));
+    until(() -> ui(() -> checkpointNote().contains("unsaved edits")));
     SwingUtilities.invokeAndWait(() -> view.proposals().pane().chooseView(ReviewView.BEFORE));
     assertEquals(ReviewView.BEFORE, ui(() -> view.proposals().pane().view()));
-    assertTrue(ui(() -> view.view3dPane().readoutText().contains("unsaved edits")));
+    assertTrue(ui(() -> checkpointNote().contains("unsaved edits")));
 
     SwingUtilities.invokeAndWait(() -> editorButton("openComparisonSource").doClick());
     until(() -> ui(() -> !view.editorPanel().comparing()));
@@ -856,6 +857,44 @@ class ProposalWorkspaceTest {
     run("proposal.review-files");
     assertEquals("plots/east.ae", ui(() -> view.proposals().pane().checkpointFile().path()));
     assertTrue(ui(() -> diffArea(editorDiff()).getText().contains("# Other saved edit")));
+  }
+
+  private String checkpointNote() {
+    return ((JTextComponent) ExtensionUiFixture.named(view.proposals().pane(), "reviewDesignNote"))
+        .getText();
+  }
+
+  @Test
+  void undoClearsTheAgentConflictAndItsSavedFileGuidance() throws Exception {
+    openGateSource();
+    startAgentReview();
+    run("proposal.review-files");
+    SwingUtilities.invokeAndWait(() -> editorButton("openComparisonSource").doClick(0));
+    until(() -> ui(() -> !view.editorPanel().comparing()));
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().selectedEditor().area().append("# Unsaved edit\n"));
+    run("proposal.review-files");
+    run("proposal.refresh");
+    until(() -> ui(() -> agentConflictNote().getParent().isVisible()));
+    SwingUtilities.invokeAndWait(() -> {
+      ReviewScreenshotTest.capture(view, new Dimension(1440, 900), () -> {});
+      var note = agentConflictNote();
+      assertTrue(note.getVisibleRect().height >= note.getPreferredSize().height);
+      assertTrue(note.getText().contains("This comparison shows what the agent saved."));
+      assertFalse(note.getText().contains("Save or undo your unsaved edits"));
+    });
+
+    SwingUtilities.invokeAndWait(() -> editorButton("openComparisonSource").doClick(0));
+    pressSourceHistory("edit.undo", "Undo Typing");
+    run("proposal.review-files");
+    run("proposal.refresh");
+    until(() -> ui(() -> !agentConflictNote().getParent().isVisible()));
+    assertNull(reason("proposal.accept-file"));
+    assertFalse(ui(() -> view.view3dPane().shownReadoutForTest().contains("Unsaved edits")));
+  }
+
+  private JTextComponent agentConflictNote() {
+    return (JTextComponent) ExtensionUiFixture.named(view.proposals().pane(), "agentEditConflict");
   }
 
   /// Wait for the saved comparison to publish. A refresh read does not reserve a write.

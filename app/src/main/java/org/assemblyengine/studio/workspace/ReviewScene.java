@@ -12,6 +12,7 @@ import org.assemblyengine.studio.view3d.Camera;
 import org.assemblyengine.studio.view3d.LayeredScene;
 import org.assemblyengine.studio.view3d.ReviewLayer;
 import org.assemblyengine.studio.view3d.ReviewMarks;
+import org.assemblyengine.studio.view3d.TileStreamer.PreviewProgress;
 import org.assemblyengine.studio.view3d.View3dPane;
 
 /// The review layer of the 3D view, joined to the rest of the workspace: the cells that changed, or
@@ -25,11 +26,15 @@ import org.assemblyengine.studio.view3d.View3dPane;
 /// Everything runs on the event thread. The boxes are built on the layer's own thread, and a view
 /// chosen after another supersedes it.
 final class ReviewScene {
-  enum CellNotePlacement {
-    REVIEW,
-    PREVIEW,
-    BOTH
+  enum CellNotice {
+    IN_REVIEW,
+    SHARED,
+    UNSAVED
   }
+
+  private static final String UNSAVED_COMPARISON = "unsaved-comparison";
+  private static final PreviewProgress UNSAVED_PREVIEW =
+      new PreviewProgress("Unsaved edits. Review shows saved files.", 0, 0, null, null, null);
 
   // The camera looks at a change from this many times its longer side, and never from nearer than
   // this many blocks.
@@ -46,6 +51,7 @@ final class ReviewScene {
   private List<AddressChanges.Change> comparedAddresses = List.of();
   private ReviewMarks comparisonMarks = ReviewMarks.NONE;
   private boolean cellsPending;
+  private boolean showingUnsavedNotice;
   private ReviewView view;
   private boolean closed;
 
@@ -107,7 +113,7 @@ final class ReviewScene {
 
   /// Draws what the review shows for `view`: the changed cells, or the design cells of the
   /// checkpoint or of today. The preview supplies the cell reason when Review does not own it.
-  void show(ReviewView next, Review review, CellNotePlacement placement) {
+  void show(ReviewView next, Review review, CellNotice notice) {
     if (closed) return;
     if (review.after().isEmpty() && (view == ReviewView.AFTER || !changeBoxes.isEmpty()))
       pane.pickNote(null);
@@ -129,10 +135,15 @@ final class ReviewScene {
         review.after().ifPresentOrElse(file -> layer.showCells(file.runs()), layer::clear);
       }
     }
-    marks.reviewNote(
-        placement == CellNotePlacement.PREVIEW
-            ? review.designNote()
-            : readout(next, review, placement == CellNotePlacement.REVIEW));
+    marks.reviewNote(readout(next, review, notice != CellNotice.SHARED));
+  }
+
+  /// Use a standing notice when Review is hidden. The preview footer can wrap it independently of
+  /// the coordinates, layer counts and editing guidance.
+  void showUnsavedNotice(boolean shown) {
+    if (showingUnsavedNotice == shown) return;
+    showingUnsavedNotice = shown;
+    pane.showPreviewProblem(UNSAVED_COMPARISON, shown ? UNSAVED_PREVIEW : null);
   }
 
   /// Draws nothing and shows the design tiles again, as when no proposal is under review.
@@ -145,6 +156,7 @@ final class ReviewScene {
     view = null;
     layer.clear();
     layers.hideDesign(false);
+    showUnsavedNotice(false);
     if (!closed) marks.reviewNote(null);
   }
 
@@ -296,6 +308,7 @@ final class ReviewScene {
 
   /// Ends the layer's work with the workspace.
   void close() {
+    showUnsavedNotice(false);
     closed = true;
   }
 }

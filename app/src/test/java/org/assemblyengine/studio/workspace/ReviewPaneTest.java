@@ -29,6 +29,7 @@ import org.assemblyengine.studio.proposal.Review;
 import org.assemblyengine.studio.review.ChangeTree;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.Dates;
 import org.assemblyengine.studio.ui.ListRows;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -670,10 +671,13 @@ class ReviewPaneTest {
       assertEquals(
           "4 files: 2 changed, 1 added, 1 deleted.",
           ((javax.swing.JLabel) find(pane, "reviewSummary")).getText());
-      assertTrue(
-          ((javax.swing.JLabel) find(pane, "reviewCheckpoint"))
-              .getText()
-              .startsWith("Checkpoint 3 · Saved "));
+      var checkpoint = (javax.swing.JLabel) find(pane, "reviewCheckpoint");
+      assertEquals("Checkpoint 3", checkpoint.getText());
+      var savedAt = (javax.swing.JLabel) find(pane, "reviewCheckpointSavedAt");
+      assertEquals("Saved " + Dates.dayAndTime(pane.review().created()), savedAt.getText());
+      var fullDate = "Saved " + Dates.format(pane.review().created());
+      assertEquals(fullDate, savedAt.getAccessibleContext().getAccessibleName());
+      assertEquals("Checkpoint 3 · " + fullDate, checkpoint.getToolTipText());
       // The first file is ready when the reviewer opens Files.
       assertEquals("plots/east.ae", pane.fileList().getSelectedValue().path());
       assertNull(pane.checkpointComparison());

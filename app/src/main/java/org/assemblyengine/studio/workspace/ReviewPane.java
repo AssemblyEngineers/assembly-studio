@@ -66,6 +66,7 @@ import org.assemblyengine.studio.ui.StudioPanel;
 import org.assemblyengine.studio.ui.Tabs;
 import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.ui.WrapRow;
+import org.assemblyengine.studio.workspace.ReviewScene.CellNotice;
 
 /// The changes waiting for a decision, including the source, files and findings. Only an agent
 /// review has a comment and a way to send the changes back.
@@ -172,8 +173,9 @@ final class ReviewPane extends ToolWindow {
   private final JPanel decisionFooter = new StudioPanel(new BorderLayout());
   private final JPanel commentBox = new StudioPanel(new BorderLayout());
   private final JLabel checkpointLabel = Ui.small("", "text-secondary");
+  private final JLabel checkpointSavedAt = Ui.small("", "text-secondary");
   private final JLabel summary = Ui.small("", "text-primary");
-  private final JTextArea designNote = new JTextArea();
+  private final Prose designNote = Prose.small("", "text-secondary");
   private final Map<ReviewView, JToggleButton> viewButtons = new EnumMap<>(ReviewView.class);
   private final JButton refreshButton =
       Buttons.quiet(Icons.get("reload"), "Refresh", Buttons.Height.COMPACT);
@@ -349,24 +351,13 @@ final class ReviewPane extends ToolWindow {
     resumeBar.setVisible(false);
   }
 
-  private static void describe(JTextArea area) {
-    area.setEditable(false);
-    area.setFocusable(false);
-    area.setLineWrap(true);
-    area.setWrapStyleWord(true);
-    area.setOpaque(false);
-    area.setBorder(null);
-    area.setFont(StudioTheme.font("ui-small"));
-    StudioTheme.fg(area, "text-secondary");
-  }
-
   private JComponent header(int gap) {
     var state = new Chip("Awaiting decision", Chip.Kind.INFO);
     state.setName("reviewState");
     checkpointLabel.setName("reviewCheckpoint");
+    checkpointSavedAt.setName("reviewCheckpointSavedAt");
     summary.setName("reviewSummary");
     designNote.setName("reviewDesignNote");
-    describe(designNote);
 
     var group = new ButtonGroup();
     var views = new ArrayList<Component>();
@@ -392,11 +383,11 @@ final class ReviewPane extends ToolWindow {
 
     var top = new StudioPanel(new BorderLayout(gap, 0));
     top.setOpaque(false);
-    top.add(state, BorderLayout.WEST);
-    top.add(checkpointLabel, BorderLayout.CENTER);
-    top.add(refreshButton, BorderLayout.EAST);
-    var switcher = Ui.row(StudioTheme.px("space-4"), views.toArray(Component[]::new));
-    return Ui.column(gap, reviewTitle, extension, top, summary, designNote, switcher);
+    top.add(new WrapRow(gap, state, checkpointLabel), BorderLayout.CENTER);
+    top.add(Ui.row(0, refreshButton), BorderLayout.EAST);
+    var details = new WrapRow(StudioTheme.px("space-12"), checkpointSavedAt, summary);
+    var switcher = new WrapRow(StudioTheme.px("space-4"), views.toArray(Component[]::new));
+    return Ui.stack(gap, reviewTitle, extension, top, details, designNote, switcher);
   }
 
   private static <T> JList<T> fitList(DefaultListModel<T> model) {
@@ -958,10 +949,10 @@ final class ReviewPane extends ToolWindow {
 
   /// Keeps the reviewer's selection, tab and comment on refresh.
   void showReview(Review next, Source source) {
-    showReview(next, source, true);
+    showReview(next, source, CellNotice.IN_REVIEW);
   }
 
-  void showReview(Review next, Source source, boolean showCellNote) {
+  void showReview(Review next, Source source, CellNotice notice) {
     var refresh = refreshKind(next, source);
     if (refresh == Refresh.NEW_REVIEW && review != null) checkpointTabSettled = false;
     agentReview = false;
@@ -980,7 +971,7 @@ final class ReviewPane extends ToolWindow {
         fileComparison.select(null);
         layoutFileTab();
       }
-      showComparison(next, showCellNote);
+      showComparison(next, notice);
       showFiles(next.files(), refresh, selectedPath);
       showAvailableViews(next);
       chooseCheckpointTab(next);
@@ -1016,26 +1007,45 @@ final class ReviewPane extends ToolWindow {
                 + (restores ? "…" : ""));
   }
 
-  private void showComparison(Review next, boolean showCellNote) {
-    checkpointLabel.setText(
-        "Checkpoint " + next.checkpoint() + " · Saved " + Dates.format(next.created()));
+  private void showComparison(Review next, CellNotice notice) {
+    showCheckpointIdentity(next);
     summary.setText(summaryText(next));
-    checkpointLabel.setToolTipText(checkpointLabel.getText());
     var design = next.design().orElse(null);
     boolean checkpoint = showingCheckpoint();
     boolean compared = design != null && design.outcome() == DesignChanges.Outcome.COMPARED;
+    boolean unsaved = notice == CellNotice.UNSAVED;
     String cellNote = checkpoint ? checkpointCellNote(next, design) : next.designNote();
-    var note = withReferences(showCellNote ? cellNote : "", next);
+    String guidance =
+        unsaved
+            ? "Review shows the saved files. Cells and findings are hidden. "
+                + "Save or undo your unsaved edits to use "
+                + buttons.get(ACCEPT).getText()
+                + "."
+            : cellNote;
+    var note = withReferences(guidance, next);
     designNote.setText(note);
+    designNote.getAccessibleContext().setAccessibleName(note);
+    StudioTheme.fg(designNote, unsaved ? "warning-text" : "text-secondary");
     designNote.setVisible(!note.isEmpty());
     tabs.setToolTipTextAt(0, checkpoint && !compared && !cellNote.isBlank() ? cellNote : null);
     changes.setVisible(!checkpoint || compared);
     if (checkpoint && !compared) changes.showMessage("", "");
     else if (design != null) changes.setChanges(design);
-    else changes.showMessage("Not compared", next.designNote());
+    else changes.showMessage("Not compared", unsaved ? "" : next.designNote());
     reviewFiles.setVisible(!checkpoint && !compared);
     engineSettings.setVisible(next.after().isEmpty());
     comparisonActions.setVisible(reviewFiles.isVisible() || engineSettings.isVisible());
+  }
+
+  private void showCheckpointIdentity(Review next) {
+    String identity = "Checkpoint " + next.checkpoint();
+    String fullDate = "Saved " + Dates.format(next.created());
+    String details = identity + " · " + fullDate;
+    checkpointLabel.setText(identity);
+    checkpointLabel.setToolTipText(details);
+    checkpointSavedAt.setText("Saved " + Dates.dayAndTime(next.created()));
+    checkpointSavedAt.setToolTipText(details);
+    checkpointSavedAt.getAccessibleContext().setAccessibleName(fullDate);
   }
 
   /// The checkpoint header is the single place that presents the published cell reason.

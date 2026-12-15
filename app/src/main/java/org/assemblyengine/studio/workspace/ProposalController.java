@@ -62,7 +62,7 @@ import org.assemblyengine.studio.workspace.ReviewDecisions.Command;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Decision;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Rejection;
 import org.assemblyengine.studio.workspace.ReviewDecisions.Target;
-import org.assemblyengine.studio.workspace.ReviewScene.CellNotePlacement;
+import org.assemblyengine.studio.workspace.ReviewScene.CellNotice;
 
 /// The proposal of one workspace window: starting a turn, reviewing what it changed, and ending the
 /// review by accepting, sending back or rejecting.
@@ -82,7 +82,7 @@ final class ProposalController implements AutoCloseable {
   private static final System.Logger LOG = System.getLogger(ProposalController.class.getName());
   private static final String REVIEW_PROBLEM = "review-problem";
   private static final String UNSAVED_REVIEW =
-      "Open design files have unsaved edits. Save or undo them to see findings and cells for the saved files.";
+      "Review shows the saved files because there are unsaved edits.";
   private static final String UNCHECKED_REVIEW =
       "Findings and cells are unavailable until the saved design has been checked.";
   static final String SAVE_CHECKPOINT = "checkpoint.save";
@@ -235,7 +235,7 @@ final class ProposalController implements AutoCloseable {
   private Consumer<String> agentOutcome = says -> {};
   private final ReviewSession reviewSession = new ReviewSession();
   private Review agentComparison;
-  private CellNotePlacement cellNotePlacement = CellNotePlacement.BOTH;
+  private CellNotice cellNotice = CellNotice.SHARED;
   // The check behind the live evidence beside the saved diff. Reopened reviews keep their
   // historical comparison instead of following this publication.
   private ProposedFileCheck.Publication savedReviewPublication;
@@ -344,6 +344,7 @@ final class ProposalController implements AutoCloseable {
         visible && !comparisonPaused && agentReview ? agentComparison : null,
         reviewSession.changes(),
         pane.proposalFiles.addresses().selected());
+    updateSourceCellNotice(visible);
   }
 
   private boolean reviewSelected() {
@@ -2442,7 +2443,7 @@ final class ProposalController implements AutoCloseable {
     var findings = observed.inFiles(made);
     if (decisions.showsAgentFiles()) {
       savedReviewPublication = null;
-      cellNotePlacement = CellNotePlacement.BOTH;
+      cellNotice = CellNotice.SHARED;
       made = observed.caution(made, cellsCompile, reopened);
       reviewSession.show(made, reopened);
       if (reviewSession.changes().isEmpty() && !reviewSession.readingSaved())
@@ -2453,7 +2454,7 @@ final class ProposalController implements AutoCloseable {
       if (!state.agentReview())
         made = ReviewSolveStanding.project(made, true, history.reopenedStanding(), lsp);
       reviewSession.show(made, true);
-      presentCheckpointReview(made, findings, true, CellNotePlacement.REVIEW);
+      presentCheckpointReview(made, findings, true, CellNotice.IN_REVIEW);
     } else {
       showSavedReview(made, cellsCompile, observed, findings);
     }
@@ -2520,9 +2521,14 @@ final class ProposalController implements AutoCloseable {
   /// Keep the saved diff and the checkpoint's cells visible while the next check is pending. Retire
   /// the address request as well, so an answer cannot republish spatial evidence.
   private void invalidateSavedEvidence() {
-    if (savedReviewPublication == null || !reviewingSavedFiles()) return;
+    if (!reviewingSavedFiles()) return;
     var text = savedReviewText(review());
-    if (text == SavedText.MATCHES && savedReviewPublication.stillCurrent(lsp)) return;
+    boolean unsaved = text != SavedText.MATCHES;
+    // Undo can restore the saved buffer before a check can publish new evidence. Retire the
+    // unsaved notice at that point, even when the previous evidence has already been withheld.
+    if (savedReviewPublication == null && unsaved == (cellNotice == CellNotice.UNSAVED)) return;
+    if (savedReviewPublication != null && !unsaved && savedReviewPublication.stillCurrent(lsp))
+      return;
     savedReviewPublication = null;
     reviewSession.discardLiveAddresses();
     var withheld =
@@ -2582,16 +2588,15 @@ final class ProposalController implements AutoCloseable {
   }
 
   private void presentCheckpointReview(
-      Review made,
-      List<Finding> findings,
-      boolean findingsCurrent,
-      CellNotePlacement checkpointPlacement) {
+      Review made, List<Finding> findings, boolean findingsCurrent, CellNotice checkpointNotice) {
     agentComparison = null;
     var fallback = proposal.agentReview() ? ReviewPane.Source.AGENT : ReviewPane.Source.CHECKPOINT;
     var source = reviewSource(proposal.namedSource().orElse(null), fallback);
-    cellNotePlacement =
-        source == ReviewPane.Source.CHECKPOINT ? checkpointPlacement : CellNotePlacement.BOTH;
-    pane.showReview(made, source, cellNotePlacement != CellNotePlacement.PREVIEW);
+    cellNotice =
+        source != ReviewPane.Source.CHECKPOINT && checkpointNotice == CellNotice.IN_REVIEW
+            ? CellNotice.SHARED
+            : checkpointNotice;
+    pane.showReview(made, source, cellNotice);
     view = pane.view();
     showReviewScene(view, made);
     pane.setFindings(findings, findingsCurrent);
@@ -2599,13 +2604,17 @@ final class ProposalController implements AutoCloseable {
   }
 
   private void showReviewScene(ReviewView next, Review made) {
-    scene.show(next, made, cellNotePlacement);
+    scene.show(next, made, cellNotice);
+    updateSourceCellNotice(reviewSelected());
   }
 
-  private static CellNotePlacement cellNoteForSavedText(SavedText savedText) {
-    // The preview still needs to explain which design it can show when the builder returns
-    // to source to save and Review is out of view.
-    return savedText == SavedText.MATCHES ? CellNotePlacement.REVIEW : CellNotePlacement.PREVIEW;
+  private void updateSourceCellNotice(boolean reviewVisible) {
+    scene.showUnsavedNotice(
+        !closed && !reviewVisible && review() != null && cellNotice == CellNotice.UNSAVED);
+  }
+
+  private static CellNotice cellNoteForSavedText(SavedText savedText) {
+    return savedText == SavedText.MATCHES ? CellNotice.IN_REVIEW : CellNotice.UNSAVED;
   }
 
   private static ReviewPane.Source reviewSource(

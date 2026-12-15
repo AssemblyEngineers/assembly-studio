@@ -528,7 +528,10 @@ class ReviewProvenanceTest {
       assertTrue(pane.addresses().changes().isEmpty());
       assertTrue(view.sceneLayers().review().boxes().isEmpty());
       assertTrue(view.sceneLayers().isDesignHidden());
-      assertTrue(view.view3dPane().readoutText().contains("unsaved edits"));
+      var note = (JTextComponent) named(pane, "reviewDesignNote");
+      assertTrue(note.isVisible());
+      assertTrue(note.getText().contains("Save or undo your unsaved edits"));
+      assertFalse(view.view3dPane().shownReadoutForTest().contains("unsaved edits"));
       assertNotNull(view.unavailableReason(ProposalController.REVEAL_CHANGE));
       assertNull(view.unavailableReason(ProposalController.REVIEW_FILES));
       assertNull(view.unavailableReason(ProposalController.REFRESH));
