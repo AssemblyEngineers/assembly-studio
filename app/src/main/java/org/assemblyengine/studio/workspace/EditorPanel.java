@@ -39,6 +39,7 @@ import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -75,6 +76,7 @@ import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.proposal.Proposal;
 import org.assemblyengine.studio.proposal.SolverOffer;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
+import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.ui.Banner;
@@ -91,7 +93,6 @@ import org.assemblyengine.studio.ui.Ui;
 import org.assemblyengine.studio.workspace.EditorBuffer.ReloadState;
 import org.assemblyengine.studio.workspace.EditorLanguageActions.PositionalAction;
 import org.assemblyengine.studio.workspace.EditorNavigation.Destination;
-import org.assemblyengine.studio.workspace.EditorNavigation.LoadMode;
 import org.assemblyengine.studio.workspace.EditorNavigation.Location;
 import org.assemblyengine.studio.workspace.EditorOpen.History;
 import org.assemblyengine.studio.workspace.EditorOpen.Jump;
@@ -166,7 +167,8 @@ final class EditorPanel extends ToolWindow {
   private final Consumer<String> caretStatus;
   private Consumer<String> caretPosition;
   private final Function<Path, JComponent> bannerFor;
-  private Consumer<String> elementAtCaret = name -> {};
+  private BiConsumer<String, CaretSelection> elementAtCaret = (name, source) -> {};
+  private LongSupplier elementSelectionRevision = () -> 0;
   private Consumer<Path> selectedFileChanged = file -> {};
 
   /// The settings files edits made here created, which an edit that empties one removes again.
@@ -779,7 +781,7 @@ final class EditorPanel extends ToolWindow {
       group("edit.toggle-comment", "edit.format-document");
       if (editor.hasFindingAt(actionLine(editor, offset)))
         group("finding.open-line", "go.next-finding", "go.prev-finding");
-      if (editorElementAt(offset).isPresent()) group("go.select-element-in-preview");
+      if (editorElementAt(editor, offset).isPresent()) group("go.select-element-in-preview");
     }
 
     private void group(String... ids) {
@@ -2691,7 +2693,7 @@ final class EditorPanel extends ToolWindow {
   private void openDocument(Visit visit) {
     if (fileOperationBlocked()) return;
     stopRestoringTabs();
-    if (navigation.loading(visit.destination().file())) return;
+    if (navigation.blocksLoad(visit.destination().file(), visit.loadMode())) return;
     rememberCurrentPosition(current());
     beginLocation(visit);
   }
@@ -2801,8 +2803,7 @@ final class EditorPanel extends ToolWindow {
         !navigation.loading(pending)
             || disposed
             || disposeRequested
-            || pending.mode() != LoadMode.OPEN_IN_BACKGROUND
-                && (!owns(attempt) || !request.originMatches());
+            || !pending.mode().opensInBackground() && (!owns(attempt) || !request.originMatches());
     if (retired || fileOperationBlocked()) {
       navigation.finishLoading(pending);
       refuseOpen(request, retired ? Outcome.SUPERSEDED : Outcome.UNAVAILABLE);
@@ -2940,6 +2941,7 @@ final class EditorPanel extends ToolWindow {
 
   private void retryLocation(OpenAttempt attempt) {
     switch (attempt.request()) {
+      case EditorOpen.Element element -> openElement(element.destination(), element.lastLine());
       case Visit visit -> openDocument(visit);
       case Restore restore -> {
         if (restoring(restore.sequence()) && restore.sequence().retry(restore))
@@ -3037,8 +3039,12 @@ final class EditorPanel extends ToolWindow {
       refuseOpen(request, Outcome.UNAVAILABLE);
       return;
     }
+    long elementSelection = elementSelectionRevision.getAsLong();
     if (focusLocation(attempt)) FocusReturn.request(tab.editor.area());
-    if (canSelect(attempt, destination, selection) && current() == tab)
+    if (canSelect(attempt, destination, selection)
+        && current() == tab
+        && (!(request instanceof EditorOpen.Element)
+            || elementSelection == elementSelectionRevision.getAsLong()))
       finishLocation(request, tab);
     else finishUnselected(request, tab);
   }
@@ -3067,7 +3073,11 @@ final class EditorPanel extends ToolWindow {
       case Restore ignored -> {}
       default -> navigation.record(location(tab));
     }
-    if (request instanceof EditorOpen.Element element) tab.elementView.reveal(element.lastLine());
+    if (request instanceof EditorOpen.Element element) {
+      tab.elementView.reveal(element.lastLine());
+      // A reveal can select a declaration at the existing caret without a Swing caret event.
+      publishCaretElement(caretElement(tab), CaretSelection.REVEAL);
+    }
     request.finish(Outcome.OPENED);
     if (request instanceof Restore restore) restoreNext(restore.sequence());
   }
@@ -3537,14 +3547,13 @@ final class EditorPanel extends ToolWindow {
 
   Optional<LanguageServer.Element> editorElementAtAction() {
     var editor = selectedEditor();
-    return editor == null ? Optional.empty() : editorElementAt(actionOffset(editor));
+    if (editor == null || !editor.isDesignFile()) return Optional.empty();
+    return editorElementAt(editor, actionOffset(editor));
   }
 
-  private Optional<LanguageServer.Element> editorElementAt(int offset) {
-    var editor = selectedEditor();
-    return editor.isDesignFile()
-        ? elementAt(editor.file().toString(), actionLine(editor, offset))
-        : Optional.empty();
+  private Optional<LanguageServer.Element> editorElementAt(AeEditor editor, int offset) {
+    var point = sourcePosition(editor.area(), offset);
+    return elementAt(lsp.elements(), fileName(editor.file()), point);
   }
 
   boolean canFormatDocument() {
@@ -3691,14 +3700,10 @@ final class EditorPanel extends ToolWindow {
   private static int caretOffset(JTextComponent area, int line, int column) {
     var root = area.getDocument().getDefaultRootElement();
     int clampedLine = Math.max(1, Math.min(line, root.getElementCount()));
-    int lineStart = root.getElement(clampedLine - 1).getStartOffset();
-    return Math.max(
-        lineStart,
-        Math.min(
-            lineStart + Math.max(1, column) - 1,
-            Math.min(
-                root.getElement(clampedLine - 1).getEndOffset() - 1,
-                area.getDocument().getLength())));
+    var row = root.getElement(clampedLine - 1);
+    int start = row.getStartOffset();
+    int end = Math.min(row.getEndOffset() - 1, area.getDocument().getLength());
+    return start + Math.min(Math.max(1, column) - 1, end - start);
   }
 
   /// The 1-based line of the caret in the current file, or 0 when no file is open.
@@ -3733,13 +3738,19 @@ final class EditorPanel extends ToolWindow {
     listener.accept(currentFile());
   }
 
-  /// Sets the listener called with the element under the caret whenever the caret moves, or with
-  /// null when the caret is outside every element. A later call replaces the listener.
-  void onElementAtCaret(Consumer<String> listener) {
+  enum CaretSelection {
+    FOLLOW,
+    REVEAL
+  }
+
+  /// Reports the element at the caret on a move or an explicit reveal. The name can be null.
+  void onElementAtCaret(
+      LongSupplier selectionRevision, BiConsumer<String, CaretSelection> listener) {
+    elementSelectionRevision = selectionRevision;
     elementAtCaret = listener;
   }
 
-  /// Puts the caret on the first line of an element's block, opening its file.
+  /// Puts the caret at the start of an element's declaration, opening its file.
   void reveal(String element) {
     lsp.elements().stream()
         .filter(e -> element != null && element.equals(e.name()))
@@ -3749,11 +3760,32 @@ final class EditorPanel extends ToolWindow {
 
   boolean reveal(LanguageServer.Element element) {
     var location = ElementLocation.from(element, site.designFiles());
-    location.ifPresent(value ->
-        openDocument(
-            new EditorOpen.Element(
-                new Location(value.file(), value.line(), 1), element.last() + 1)));
+    location.ifPresent(value -> reveal(element, value));
     return location.isPresent();
+  }
+
+  void reveal(LanguageServer.Element element, ElementLocation location) {
+    openElement(
+        new Location(location.file(), location.line(), declarationColumn(element)),
+        element.last() + 1);
+  }
+
+  private void openElement(Location destination, int lastLine) {
+    // A caret move or a new selection can supersede a pending reveal without opening another file.
+    var caret = navigation.authoringCaretRevision();
+    var selection = elementSelectionRevision.getAsLong();
+    openDocument(
+        new EditorOpen.Element(
+            destination,
+            lastLine,
+            () ->
+                caret == navigation.authoringCaretRevision()
+                    && selection == elementSelectionRevision.getAsLong()));
+  }
+
+  private static int declarationColumn(LanguageServer.Element element) {
+    int start = element.firstCharacter();
+    return start < 0 || start == Integer.MAX_VALUE ? 1 : start + 1;
   }
 
   /// Whether the file has a tab, whether or not the engine has checked its text yet.
@@ -3819,39 +3851,51 @@ final class EditorPanel extends ToolWindow {
     publishCaretPosition();
     var tab = current();
     if (tab == null) {
-      elementAtCaret.accept(null);
+      elementAtCaret.accept(null, CaretSelection.FOLLOW);
       return;
     }
 
-    var area = tab.editor.area();
-    var root = area.getDocument().getDefaultRootElement();
-    int offset = area.getCaretPosition();
-    int line = root.getElementIndex(offset);
-    var file = tab.editor.file().toString();
-    // While the engine starts, the caret stays in the element the last engine listed there.
-    var element =
-        tab.editor.isDesignFile()
-            ? elementAt(lsp.shownElements(), file, line)
-            : Optional.<LanguageServer.Element>empty();
-    var crumb = breadcrumb(file, element);
+    var element = caretElement(tab);
+    var crumb = breadcrumb(fileName(tab.editor.file()), element);
     tab.crumb.setText(crumb);
     tab.crumb.setToolTipText(crumb);
     tab.crumb.getAccessibleContext().setAccessibleName(crumb);
+    if (select) publishCaretElement(element, CaretSelection.FOLLOW);
+  }
+
+  private Optional<LanguageServer.Element> caretElement(Tab tab) {
+    if (!tab.editor.isDesignFile()) return Optional.empty();
+    var area = tab.editor.area();
+    var point = sourcePosition(area, area.getCaretPosition());
+    // While the engine starts, the caret stays in the element the last engine listed there.
+    return elementAt(lsp.shownElements(), fileName(tab.editor.file()), point);
+  }
+
+  private void publishCaretElement(
+      Optional<LanguageServer.Element> element, CaretSelection source) {
     // A design edit translates the source caret along with the text. That is not a navigation.
-    if (select && !editing.replacingText())
-      elementAtCaret.accept(element.map(LanguageServer.Element::name).orElse(null));
+    if (!editing.replacingText())
+      elementAtCaret.accept(element.map(LanguageServer.Element::name).orElse(null), source);
   }
 
-  /// The element of `file` whose block holds the 0-based `line`.
-  private Optional<LanguageServer.Element> elementAt(String file, int line) {
-    return elementAt(lsp.elements(), file, line);
+  private static Position sourcePosition(JTextComponent area, int offset) {
+    var root = area.getDocument().getDefaultRootElement();
+    int line = root.getElementIndex(offset);
+    return new Position(line, offset - root.getElement(line).getStartOffset());
   }
 
+  /// Engine spans are half-open UTF-16 ranges. A line-only listing can still locate a unique
+  /// declaration, but cannot decide between overlapping declarations on the same line.
   private static Optional<LanguageServer.Element> elementAt(
-      List<LanguageServer.Element> elements, String file, int line) {
-    return elements.stream()
-        .filter(e -> e.path().equals(file) && e.first() <= line && line <= e.last())
-        .findFirst();
+      List<LanguageServer.Element> elements, String file, Position point) {
+    LanguageServer.Element owner = null;
+    for (var element : elements) {
+      if (!file.equals(element.path())
+          || !element.containsPosition(point.line(), point.character())) continue;
+      if (owner != null) return Optional.empty();
+      owner = element;
+    }
+    return Optional.ofNullable(owner);
   }
 
   private static String breadcrumb(String file, Optional<LanguageServer.Element> element) {

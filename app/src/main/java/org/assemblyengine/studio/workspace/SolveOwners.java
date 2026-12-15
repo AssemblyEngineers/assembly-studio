@@ -66,10 +66,7 @@ final class SolveOwners {
       long line = (Long) start.get("line"), column = (Long) start.get("character");
       for (var owner : elements) {
         if (!owner.equals(selected)
-            && line >= owner.first()
-            && line <= owner.last()
-            && (line != owner.first() || column >= owner.firstCharacter())
-            && (line != owner.last() || column < owner.endCharacter())
+            && owner.containsPosition(line, column)
             && site.resolve(owner.path()).equals(file)) {
           referring.add(owner);
           break;

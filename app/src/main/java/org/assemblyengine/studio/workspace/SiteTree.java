@@ -814,9 +814,14 @@ final class SiteTree extends ToolWindow {
         || symbolResults != symbolQuery
         || symbolQuery.connection() != lsp.connectionGeneration()
         || symbolQuery.revision() != lsp.elementsRevision()) return null;
-    for (var declaration : symbols.getOrDefault(file, List.of()))
-      if (declaration.first() <= line && line <= declaration.last()) return declaration.name();
-    return null;
+    // These rows retain only lines. Without columns, a shared line cannot identify its owner.
+    String name = null;
+    for (var declaration : symbols.getOrDefault(file, List.of())) {
+      if (line < declaration.first() || line > declaration.last()) continue;
+      if (name != null) return null;
+      name = declaration.name();
+    }
+    return name;
   }
 
   /// Reflects the active editor file without opening it again.

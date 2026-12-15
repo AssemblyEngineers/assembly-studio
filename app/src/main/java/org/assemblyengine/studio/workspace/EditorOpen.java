@@ -59,7 +59,17 @@ final class EditorOpen {
     }
   }
 
-  record Element(Location destination, int lastLine) implements Visit {}
+  record Element(Location destination, int lastLine, BooleanSupplier current) implements Visit {
+    @Override
+    public LoadMode loadMode() {
+      return LoadMode.REVEAL_ELEMENT;
+    }
+
+    @Override
+    public boolean originMatches() {
+      return current.getAsBoolean();
+    }
+  }
 
   record History(HistoryMove move) implements Request {
     @Override

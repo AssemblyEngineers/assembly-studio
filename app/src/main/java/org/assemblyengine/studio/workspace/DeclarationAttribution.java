@@ -116,9 +116,7 @@ final class DeclarationAttribution {
 
   private static boolean containsRange(
       Element element, long firstLine, long firstCharacter, long lastLine, long endCharacter) {
-    return firstLine >= element.first()
-        && (firstLine != element.first() || firstCharacter >= element.firstCharacter())
-        && (firstLine != element.last() || firstCharacter < element.endCharacter())
+    return element.containsPosition(firstLine, firstCharacter)
         && lastLine <= element.last()
         && (lastLine != element.last() || endCharacter <= element.endCharacter());
   }

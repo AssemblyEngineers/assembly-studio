@@ -19,6 +19,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -30,6 +31,7 @@ import org.assemblyengine.studio.settings.SiteState;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.workspace.EditorPanel.CaretSelection;
 import org.assemblyengine.studio.workspace.EditorPanel.DiagnosticNavigation;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -46,6 +48,7 @@ class EditorNavigationProtocolTest {
 
   @TempDir Path root;
   private EditorPanel editor;
+  private List<LanguageServer.Element> elements = List.of(RENAME_SUBJECT);
   private final SessionOperations operations = new SessionOperations();
   private final HeldOpenDelivery delivery = new HeldOpenDelivery();
 
@@ -99,6 +102,111 @@ class EditorNavigationProtocolTest {
       editor.openFindingLocation(Optional.of(place(TARGET, 4)), () -> true, results::add);
       assertEquals(OTHER, editor.currentFile());
       assertTrue(results.isEmpty(), "a superseded finding cannot drive workspace focus");
+    });
+  }
+
+  @Test
+  void anElementReadCannotReclaimTheSourceAfterANewerCaretMove() throws Exception {
+    SwingUtilities.invokeAndWait(() -> assertTrue(editor.reveal(RENAME_SUBJECT)));
+    var read = delivery();
+    SwingUtilities.invokeAndWait(() -> {
+      editor.selectedEditor().area().setCaretPosition(3);
+      read.run();
+      assertEquals(SITE, editor.currentFile());
+      assertEquals(4, editor.caretColumn());
+    });
+  }
+
+  @Test
+  void anElementReadCannotReclaimTheSourceAfterANewerPreviewSelection() throws Exception {
+    var selection = new AtomicLong();
+    SwingUtilities.invokeAndWait(() -> {
+      editor.onElementAtCaret(selection::get, (name, source) -> {});
+      assertTrue(editor.reveal(RENAME_SUBJECT));
+    });
+    var read = delivery();
+    SwingUtilities.invokeAndWait(() -> {
+      selection.incrementAndGet();
+      read.run();
+      assertEquals(SITE, editor.currentFile());
+      assertEquals(1, editor.caretColumn());
+    });
+  }
+
+  @Test
+  void aSelectionMadeWhileGrantingFocusWinsOverTheReveal() throws Exception {
+    var selection = new AtomicLong();
+    var reports = new ArrayList<CaretSelection>();
+    SwingUtilities.invokeAndWait(() -> {
+      editor.onElementAtCaret(selection::get, (name, source) -> reports.add(source));
+      assertTrue(editor.reveal(RENAME_SUBJECT));
+    });
+    var read = delivery();
+    SwingUtilities.invokeAndWait(() -> {
+      var previous = KeyboardFocusManager.getCurrentKeyboardFocusManager();
+      KeyboardFocusManager.setCurrentKeyboardFocusManager(
+          new GrantedFocus(component -> selection.incrementAndGet()));
+      try {
+        read.run();
+        assertEquals(TARGET, editor.currentFile());
+        assertFalse(reports.contains(CaretSelection.REVEAL));
+      } finally {
+        KeyboardFocusManager.setCurrentKeyboardFocusManager(previous);
+      }
+    });
+  }
+
+  @Test
+  void aNewerRevealToTheSamePendingFileOwnsItsCaret() throws Exception {
+    var source = "cells east {} cells west {}\n";
+    var start = source.indexOf("cells west");
+    Files.writeString(root.resolve(TARGET), source);
+    var east =
+        new LanguageServer.Element(
+            "east", "cells", "kernel", "target.ae", 0, 0, null, 0, start - 1);
+    var west =
+        new LanguageServer.Element(
+            "west", "cells", "kernel", "target.ae", 0, 0, null, start, source.length() - 1);
+    SwingUtilities.invokeAndWait(() -> {
+      elements = List.of(east, west);
+      assertTrue(editor.reveal(east));
+    });
+    var older = delivery();
+    SwingUtilities.invokeAndWait(() -> assertTrue(editor.reveal(west)));
+    var newer = delivery();
+    SwingUtilities.invokeAndWait(() -> {
+      newer.run();
+      older.run();
+      assertEquals(TARGET, editor.currentFile());
+      assertEquals(start + 1, editor.caretColumn());
+      assertEquals(west, editor.editorElementAtAction().orElseThrow());
+      assertEquals(2, editor.openTabs().size());
+    });
+  }
+
+  @Test
+  void anElementRevealKeepsAPendingDocumentOpenAndItsCompletion() throws Exception {
+    var opened = new CompletableFuture<Path>();
+    SwingUtilities.invokeAndWait(() -> {
+      editor.openForDrawing(TARGET, () -> opened.complete(editor.currentFile()));
+      assertTrue(editor.reveal(RENAME_SUBJECT));
+    });
+    SwingUtilities.invokeAndWait(delivery());
+    assertEquals(TARGET, opened.getNow(null));
+  }
+
+  @Test
+  void lineOnlyRangesLocateAUniqueDeclarationButCannotChooseBetweenSiblings() throws Exception {
+    openTab(TARGET);
+    var sibling = new LanguageServer.Element("sibling", "cells", "kernel", "target.ae", 0, 0, null);
+    SwingUtilities.invokeAndWait(() -> {
+      assertTrue(editor.reveal(RENAME_SUBJECT));
+      assertEquals(1, editor.caretColumn());
+      assertEquals(RENAME_SUBJECT, editor.editorElementAtAction().orElseThrow());
+      elements = List.of(RENAME_SUBJECT, sibling);
+      assertTrue(editor.reveal(sibling));
+      assertEquals(1, editor.caretColumn());
+      assertTrue(editor.editorElementAtAction().isEmpty());
     });
   }
 
@@ -166,7 +274,7 @@ class EditorNavigationProtocolTest {
     assertEquals(DESIGN, Files.readString(root.resolve(TARGET)));
   }
 
-  private static LanguageServer language() {
+  private LanguageServer language() {
     var unavailable = new UnavailableLanguageServer();
     return (LanguageServer)
         Proxy.newProxyInstance(
@@ -174,7 +282,7 @@ class EditorNavigationProtocolTest {
             new Class<?>[] {LanguageServer.class},
             (proxy, method, args) ->
                 switch (method.getName()) {
-                  case "elements" -> List.of(RENAME_SUBJECT);
+                  case "elements", "shownElements" -> elements;
                   case "retainedTarget" ->
                       Optional.of(new LanguageServer.ElementKey("target.ae", 0, 0, "binding"));
                   default -> method.invoke(unavailable, args);

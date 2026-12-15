@@ -22,7 +22,16 @@ final class EditorNavigation {
   enum LoadMode {
     OPEN_IN_BACKGROUND,
     CURRENT_ONLY,
-    REPLACE_PENDING
+    REPLACE_PENDING,
+    REVEAL_ELEMENT;
+
+    boolean opensInBackground() {
+      return this == OPEN_IN_BACKGROUND || this == REVEAL_ELEMENT;
+    }
+
+    boolean replaces(LoadMode pending) {
+      return this == REPLACE_PENDING || (this == REVEAL_ELEMENT && pending == REVEAL_ELEMENT);
+    }
   }
 
   /// Lets a transient surface retain ownership of source presentation across the file read.
@@ -120,28 +129,29 @@ final class EditorNavigation {
     return loading.containsKey(file);
   }
 
+  boolean blocksLoad(Path file, LoadMode mode) {
+    var pending = loading.get(file);
+    return pending != null && !mode.replaces(pending.mode());
+  }
+
   boolean loading(PendingOpen request) {
     return loading.get(request.file()) == request;
   }
 
-  /// A second finding in the same file can name a different range. Only the latest read may open
-  /// the file, and finishing the earlier read must leave the later one pending.
+  /// A second reveal or finding in the same file can name a different range. Only the latest read
+  /// may open the file, and finishing the earlier read must leave the later one pending.
   PendingOpen startLoading(Path file, Intent intent, LoadMode mode) {
+    if (blocksLoad(file, mode)) return null;
     var pending = new PendingOpen(file, intent, mode);
-    if (mode == LoadMode.REPLACE_PENDING) {
-      loading.put(file, pending);
-      return pending;
-    }
-    return loading.putIfAbsent(file, pending) == null ? pending : null;
+    loading.put(file, pending);
+    return pending;
   }
 
   Destination finishLoading(PendingOpen request) {
     if (!loading(request)) return Destination.ABANDON;
     loading.remove(request.file());
     if (current(request.intent())) return Destination.SELECT;
-    return request.mode() == LoadMode.OPEN_IN_BACKGROUND
-        ? Destination.BACKGROUND
-        : Destination.ABANDON;
+    return request.mode().opensInBackground() ? Destination.BACKGROUND : Destination.ABANDON;
   }
 
   void withoutFocus(Runnable action) {

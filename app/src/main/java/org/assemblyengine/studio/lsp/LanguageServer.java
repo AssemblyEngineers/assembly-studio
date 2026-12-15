@@ -517,6 +517,10 @@ public interface LanguageServer extends AutoCloseable {
   /// @param first the 0-based first line of the element's block
   /// @param last the 0-based last line of the element's block
   /// @param box the cells the element covers, or null when lowering refused it
+  /// @param firstCharacter the 0-based UTF-16 column where the declaration starts, or 0 for a
+  ///   line-only listing
+  /// @param endCharacter the exclusive UTF-16 column on the last line, or `Integer.MAX_VALUE` for a
+  ///   line-only listing
   record Element(
       String name,
       String kind,
@@ -533,12 +537,15 @@ public interface LanguageServer extends AutoCloseable {
     }
 
     public boolean contains(Diagnostic d) {
-      return d.positioned()
-          && path.equals(d.file())
-          && first <= d.line()
-          && d.line() <= last
-          && (d.line() != first || firstCharacter <= d.start())
-          && (d.line() != last || d.start() < endCharacter);
+      return d.positioned() && path.equals(d.file()) && containsPosition(d.line(), d.start());
+    }
+
+    /// Whether a 0-based UTF-16 position is inside the half-open declaration span.
+    public boolean containsPosition(long line, long character) {
+      return first <= line
+          && line <= last
+          && (line != first || firstCharacter <= character)
+          && (line != last || character < endCharacter);
     }
   }
 

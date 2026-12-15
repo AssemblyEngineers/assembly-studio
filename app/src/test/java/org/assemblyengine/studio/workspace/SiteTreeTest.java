@@ -1,15 +1,20 @@
 package org.assemblyengine.studio.workspace;
 
+import static org.assemblyengine.studio.workspace.SwingTestSignals.awaitState;
+import static org.assemblyengine.studio.workspace.SwingTestSignals.onEdt;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import javax.accessibility.AccessibleContext;
 import javax.swing.JLabel;
 import javax.swing.JMenuItem;
@@ -21,13 +26,71 @@ import javax.swing.SwingUtilities;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.TreePath;
 import org.assemblyengine.studio.demo.DemoSite;
+import org.assemblyengine.studio.demo.DemoSiteFixture;
 import org.assemblyengine.studio.lsp.LanguageServer;
+import org.assemblyengine.studio.lsp.UnavailableLanguageServer;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 class SiteTreeTest {
+  @Test
+  void documentSymbolsWithoutColumnAttributionRequireAUniqueDeclaration(@TempDir Path directory)
+      throws Exception {
+    var file = Path.of("site.ae");
+    var source =
+        Files.writeString(
+            directory.resolve(file), "cells first {} cells second {}\ncells alone {}\n");
+    var rows =
+        List.of(
+            symbol(source, "first", 0, 0),
+            symbol(source, "second", 0, 15),
+            symbol(source, "alone", 1, 0));
+    var site =
+        DemoSiteFixture.localWithFakeLanguage(directory, pausedWithSymbols(rows), List.of(file));
+    var view =
+        onEdt(() -> {
+          StudioTheme.install(Theme.DARK);
+          var tree = authoringTree(site, fileActions(ignored -> {}), ignored -> {});
+          tree.refresh();
+          return tree;
+        });
+    try {
+      awaitState(() -> "alone".equals(view.declarationAt(file, 1)), "the document symbols");
+      SwingUtilities.invokeAndWait(() -> assertNull(view.declarationAt(file, 0)));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private static Map<String, Object> symbol(Path file, String name, long line, long start) {
+    return Map.of(
+        "name",
+        name,
+        "location",
+        Map.of(
+            "uri", file.toUri().toString(),
+            "range",
+                Map.of(
+                    "start", Map.of("line", line, "character", start),
+                    "end", Map.of("line", line, "character", start + name.length() + 9))));
+  }
+
+  private static LanguageServer pausedWithSymbols(List<Map<String, Object>> symbols) {
+    var unavailable = new UnavailableLanguageServer();
+    return (LanguageServer)
+        Proxy.newProxyInstance(
+            LanguageServer.class.getClassLoader(),
+            new Class<?>[] {LanguageServer.class},
+            (proxy, method, args) ->
+                switch (method.getName()) {
+                  case "state" -> LanguageServer.State.PAUSED;
+                  case "request" -> CompletableFuture.completedFuture(symbols);
+                  default -> method.invoke(unavailable, args);
+                });
+  }
+
   @Test
   void synchronizationAndRefreshDoNotOpenFiles() throws Exception {
     SwingUtilities.invokeAndWait(() -> {

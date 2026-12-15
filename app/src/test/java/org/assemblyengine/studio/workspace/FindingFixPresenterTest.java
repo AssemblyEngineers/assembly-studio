@@ -45,9 +45,12 @@ import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Position;
 import org.assemblyengine.studio.serve.WorkspaceEdit.Range;
+import org.assemblyengine.studio.settings.SiteState;
+import org.assemblyengine.studio.settings.SiteStateStore;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
 import org.assemblyengine.studio.ui.FocusReturn;
+import org.assemblyengine.studio.view3d.ViewMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -59,6 +62,12 @@ class FindingFixPresenterTest {
   private static final Path OTHER = Path.of("spare.ae");
   private static final Path SITE_FILE = Path.of("site.ae");
   private static final String FIRST_ELEMENT = "east_edge_" + "viaduct_".repeat(14) + "north";
+  private static final String EAST = "east_edge";
+  private static final String WEST = "west_edge";
+  private static final String EAST_CELLS =
+      "cells east_edge { box = { min = [2, 0, 1] max = [2, 0, 1] } block = \"minecraft:stone\" }";
+  private static final String WEST_CELLS =
+      "cells west_edge { box = { min = [3, 0, 1] max = [3, 0, 1] } block = \"minecraft:stnoe\" }";
   private static final Dimension COMPACT = new Dimension(960, 640);
 
   @TempDir Path temporary;
@@ -173,49 +182,59 @@ class FindingFixPresenterTest {
 
   @Test
   void reviewKeepsThePreviewOnAnotherDeclarationOnTheSameLine() throws Exception {
-    var east =
-        "cells east_edge { box = { min = [2, 0, 1] max = [2, 0, 1] } block = \"minecraft:stone\" }";
-    var west =
-        "cells west_edge { box = { min = [3, 0, 1] max = [3, 0, 1] } block = \"minecraft:stnoe\" }";
-    var source = east + " " + west;
-    fixture = EarthworksWorkspaceFixture.copy(temporary);
-    Files.createDirectories(fixture.site().resolve(SECOND).getParent());
-    Files.writeString(fixture.site().resolve(SECOND), source + "\n");
-    var engine = openWorkspace();
-    SwingUtilities.invokeAndWait(() -> view.reveal("east_edge"));
-    awaitWorkingSource(SECOND, "east_edge");
-    awaitState(
-        () -> "east_edge".equals(view.elementInspector().shownElement()), "the working Inspector");
+    var source = EAST_CELLS + " " + WEST_CELLS;
+    prepareSameLineSite(source + "\n");
+    var listing = new DelayedElementListing(temporary.resolve("listing"));
+    var engine = openWorkspace(listing.launcher(fixture.executable()));
+    awaitState(listing::holding, "the first element listing to be held");
     SwingUtilities.invokeAndWait(() -> {
+      assertTrue(engine.elements().isEmpty());
+      assertNull(RetainedDeclaration.find(engine, EAST, SECOND));
+      assertEquals(SITE_FILE, view.editorPanel().currentFile());
+    });
+    listing.release();
+    awaitState(
+        () -> {
+          // A live diagnostic can precede the binding that makes an element reveal possible.
+          if (!sameLineDeclarationsRetained(engine)) return false;
+          view.reveal(EAST);
+          return true;
+        },
+        "the retained same-line declarations",
+        20);
+    awaitWorkingSource(SECOND, EAST);
+    awaitState(() -> EAST.equals(view.elementInspector().shownElement()), "the working Inspector");
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(1, view.editorPanel().caretColumn());
       focus.move(query());
-      query().setText("west_edge");
+      query().setText(WEST);
     });
 
     startReadyReview(() -> press(FindingFixPresenter.REVIEW));
     awaitOffer();
     SwingUtilities.invokeAndWait(() -> {
-      var westDeclaration = RetainedDeclaration.find(engine, "west_edge", SECOND);
+      var westDeclaration = RetainedDeclaration.find(engine, WEST, SECOND);
       assertNotNull(westDeclaration);
       assertEquals(
-          new Position(0, east.length() + 1),
+          new Position(0, EAST_CELLS.length() + 1),
           new Position(
               westDeclaration.element().first(), westDeclaration.element().firstCharacter()));
       assertEquals(source.length(), westDeclaration.element().endCharacter());
       var diagnostic = view.allFindings().selectedLiveFinding().diagnostic();
-      var nameStart = source.indexOf("west_edge");
+      var nameStart = source.indexOf(WEST);
       assertEquals(
-          new Diagnostic.SourceRange(0, nameStart, nameStart + "west_edge".length()),
+          new Diagnostic.SourceRange(0, nameStart, nameStart + WEST.length()),
           diagnostic.primaryRange());
       var literal = "\"minecraft:stnoe\"";
       var start = source.indexOf(literal);
       assertEquals(
           new Diagnostic.SourceRange(0, start, start + literal.length()),
           diagnostic.displayRange());
-      assertEquals("west_edge", diagnostic.namedPart());
+      assertEquals(WEST, diagnostic.namedPart());
       assertFixPath(SECOND);
       assertEquals("Edit in west_edge", namedText(comparison(), "findingFixTarget").getText());
       assertTrue(textVisible(comparison(), "Preview selection stays on east_edge in " + SECOND));
-      assertEquals("east_edge", view.selectedElementForTest());
+      assertEquals(EAST, view.selectedElementForTest());
       var previewTitle = namedText(view.view3dPane(), "designMessageText");
       assertTrue(previewTitle.getText().startsWith("east_edge: "));
       assertEquals(
@@ -223,6 +242,88 @@ class FindingFixPresenterTest {
           namedText(view.elementInspector(), "designMessageText").getText());
     });
     ReviewScreenshotTest.shootEveryTheme("fix-review-same-line-960x640", view, COMPACT);
+  }
+
+  @Test
+  void revealsOnTheSameLineReplaceTheRestoredSelectionAndSurviveANewCheck() throws Exception {
+    var comment = "# cells west_edge\n";
+    var declarations = "  " + EAST_CELLS + "    " + WEST_CELLS;
+    var eastColumn = declarations.indexOf(EAST_CELLS) + 1;
+    var westColumn = declarations.indexOf(WEST_CELLS) + 1;
+    prepareSameLineSite(comment + declarations + " # cells east_edge\n");
+    rememberWestWithTheCaretAtEast(eastColumn);
+    var engine = openWorkspace(fixture.executable());
+    awaitState(
+        () ->
+            sameLineDeclarationsRetained(engine)
+                && WEST.equals(view.elementInspector().shownElement()),
+        "the restored selection and its retained declarations",
+        20);
+    SwingUtilities.invokeAndWait(() -> {
+      assertEquals(WEST, view.selectedElementForTest());
+      assertEquals(eastColumn, view.editorPanel().caretColumn());
+      revealAndAssert(EAST, eastColumn);
+      revealAndAssert(WEST, westColumn);
+    });
+
+    var before = engine.fileVersions().get(SECOND.toString());
+    SwingUtilities.invokeAndWait(
+        () -> view.editorPanel().selectedEditor().area().insert(" ", comment.length()));
+    awaitState(
+        () ->
+            !before.equals(engine.elementVersions().get(SECOND.toString()))
+                && sameLineDeclarationsRetained(engine),
+        "a new binding for the edited source",
+        20);
+    SwingUtilities.invokeAndWait(() -> {
+      assertSourceSelection(WEST, westColumn + 1);
+      revealAndAssert(EAST, eastColumn + 1);
+      assertOutsideDeclaration(eastColumn + 1 + EAST_CELLS.length());
+      assertOutsideDeclaration(westColumn + 1 + WEST_CELLS.length() + 1);
+    });
+  }
+
+  private void prepareSameLineSite(String source) throws Exception {
+    fixture = EarthworksWorkspaceFixture.copy(temporary);
+    Files.createDirectories(fixture.site().resolve(SECOND).getParent());
+    Files.writeString(fixture.site().resolve(SECOND), source);
+  }
+
+  private void rememberWestWithTheCaretAtEast(int eastColumn) throws Exception {
+    var file = SECOND.toString();
+    var saved = new SiteState.Selection(file, WEST, null, -1, null);
+    var placement =
+        new SiteState.View(null, null, ViewMode.SCENE.name(), false, null, null, null, saved);
+    var tabs = new SiteState.Tabs(List.of(new SiteState.OpenTab(file, 2, eastColumn)), file);
+    SiteStateStore.open(fixture.preferences().siteStatesDirectory(), fixture.site())
+        .save(SiteState.empty().withView(placement).withTabs(tabs));
+  }
+
+  private static boolean sameLineDeclarationsRetained(LanguageServerSession engine) {
+    var east = RetainedDeclaration.find(engine, EAST, SECOND);
+    var west = RetainedDeclaration.find(engine, WEST, SECOND);
+    return east != null && west != null && east.key().snapshot().equals(west.key().snapshot());
+  }
+
+  private void revealAndAssert(String element, int column) {
+    view.reveal(element);
+    assertSourceSelection(element, column);
+  }
+
+  private void assertSourceSelection(String element, int column) {
+    var editor = view.editorPanel();
+    assertEquals(SECOND, editor.currentFile());
+    assertEquals(2, editor.caretLine());
+    assertEquals(column, editor.caretColumn());
+    assertEquals(element, view.selectedElementForTest());
+    assertEquals(element, editor.editorElementAtAction().orElseThrow().name());
+  }
+
+  private void assertOutsideDeclaration(int column) {
+    var editor = view.editorPanel();
+    editor.caret(2, column);
+    assertTrue(editor.editorElementAtAction().isEmpty());
+    assertEquals(SECOND.toString(), editor.current().crumb.getText());
   }
 
   @Test
@@ -626,14 +727,14 @@ class FindingFixPresenterTest {
     design(SECOND, "west_edge", 3, "minecraft:stnoe");
     design(EXCLUDED, "north_edge", 4, "missing_namespace:unknown_material");
     design(OTHER, "south_edge", 5, "minecraft:stnoe");
-    openWorkspace();
+    openWorkspace(fixture.executable());
   }
 
-  private LanguageServerSession openWorkspace() throws Exception {
+  private LanguageServerSession openWorkspace(Path launcher) throws Exception {
     focus = onEdt(DelayedFocus::new);
     var model = DemoSite.openLocal(fixture.site());
     var engine = (LanguageServerSession) model.lsp();
-    view = fixture.open(Theme.DARK, model);
+    view = fixture.open(Theme.DARK, model, launcher, new SessionOperations());
     WorkspaceTestSupport.awaitLoaded(view);
     fixture.selectStoredInputs(engine);
     SwingUtilities.invokeAndWait(() -> {

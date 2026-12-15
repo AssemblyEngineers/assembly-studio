@@ -1390,7 +1390,7 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
       if (selection.current() == null) tree.selectFile(file);
       syncInlineFinding();
     });
-    editor.onElementAtCaret(this::followCaret);
+    editor.onElementAtCaret(selection::navigationRevision, this::followCaret);
     selection.onChange(this::showSelectedElement);
     selection.onChange(
         name -> tree.selectElement(name, name == null ? editor.currentFile() : selection.file()));
@@ -1408,11 +1408,15 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (name != null) revealSelectedElement(name);
   }
 
-  private void followCaret(String name) {
+  private void followCaret(String name, EditorPanel.CaretSelection source) {
     if (preview.isPlanShowing()) return;
     var file = editor.currentFile();
-    if (!rememberedSelection.followsCaret(file)) return;
-    if (name == null && file != null) name = tree.declarationAt(file, editor.caretLine() - 1);
+    if (source == EditorPanel.CaretSelection.REVEAL) {
+      rememberedSelection.supersede();
+    } else {
+      if (!rememberedSelection.followsCaret(file)) return;
+      if (name == null && file != null) name = tree.declarationAt(file, editor.caretLine() - 1);
+    }
     // Keep the selection while editing its source if the retained element ranges cannot
     // locate the caret. A different file or a closed tab is not a source repair.
     if (name == null && file != null && file.equals(selection.file()) && sourceUnsettled(file))
@@ -1691,7 +1695,8 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
   }
 
   private void selectTreeElement(LanguageServer.Element element) {
-    if (!editor.reveal(element)) {
+    var location = ElementLocation.from(element, site.designFiles()).orElse(null);
+    if (location == null) {
       status.message("Studio couldn’t go to " + element.name() + " in its design file.");
       return;
     }
@@ -1699,7 +1704,9 @@ public final class WorkspaceView extends StudioPanel implements ActionContext {
     if (preview.isPlanShowing()) clearInspectedPlan();
     if (view3d.mode() == ViewMode.RENDER || view3d.mode() == ViewMode.PROFILE)
       view3d.setMode(ViewMode.SCENE);
-    selection.select(element.name(), Path.of(element.path()));
+    // This choice owns the source read, so publish it before the editor captures its origin.
+    selection.select(element.name(), location.file());
+    editor.reveal(element, location);
     inspector.showElementTab();
   }
 
