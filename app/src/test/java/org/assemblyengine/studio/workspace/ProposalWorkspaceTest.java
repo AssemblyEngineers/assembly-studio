@@ -1551,6 +1551,52 @@ class ProposalWorkspaceTest {
     assertEquals(proposed, read("gate.ae"));
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"proposal.reject", ProposalController.RECOVER})
+  void checkpointCommandsExplainWhenTheLocalBackupCannotBeSaved(String command) throws Exception {
+    SwingUtilities.invokeAndWait(view::stopWatchingSiteForTest);
+    var controller = view.proposals();
+    var glass = "cells deck { block = \"minecraft:glass\" }\n";
+    var gold = glass.replace("minecraft:glass", "minecraft:gold_block");
+    write("gate.ae", glass);
+    startProposal();
+    write("gate.ae", gold);
+    run("proposal.refresh");
+    awaitReviewedFiles("gate.ae");
+    SwingUtilities.invokeAndWait(() -> {
+      controller.confirmationForTest((plan, unsaved) -> true);
+      controller.recoveryForTest(
+          saved -> Optional.of(saved.getFirst().id()), (recovery, backup) -> true);
+    });
+    boolean recovering = command.equals(ProposalController.RECOVER);
+    if (recovering) step("proposal.reject");
+    var proposal = ui(controller::proposal);
+    var checkpoint = proposal.checkpoint();
+    var destination = proposal.savedVersions(proposal.nextNumber()).getParent();
+    // A regular file blocks the backup's directory move without changing permissions or the
+    // earlier copy that Recover needs to read.
+    Files.createDirectories(destination.getParent());
+    Files.createFile(destination);
+
+    assertNull(reason(command));
+    step(command);
+
+    assertEquals(recovering ? glass : gold, read("gate.ae"));
+    assertEquals(!recovering, ui(controller::isOpen));
+    assertEquals(checkpoint, proposal.checkpoint());
+    if (!recovering) assertEquals(gold, ui(() -> controller.review().files().getFirst().after()));
+    assertEquals(
+        "Studio couldn’t save a local backup. No site files changed."
+            + " Check disk space and write access to the backup folder, then try again.",
+        ui(() -> view.statusBar().message()));
+    assertEquals("Details", ui(() -> view.statusBar().actionLabel("status.details")));
+
+    Files.delete(destination);
+    step(command);
+    assertEquals(recovering ? gold : glass, read("gate.ae"));
+    assertFalse(ui(controller::isOpen));
+  }
+
   @Test
   void rejectWarnsOfUnsavedEditsInTheFilesItWillReplaceAndKeepsTheProposalWhenDeclined()
       throws Exception {

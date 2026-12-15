@@ -27,6 +27,7 @@ import org.assemblyengine.studio.actions.ActionContext.DisplayedTarget;
 import org.assemblyengine.studio.actions.CommandPalette;
 import org.assemblyengine.studio.api.Registration;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.BackupFailed;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.Restoration;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.RestoreConflict;
@@ -2566,16 +2567,29 @@ final class ProposalController implements AutoCloseable {
                         () -> complete.accept(result, failures));
               });
         },
-        failure -> {
-          endReviewDecision();
-          finishRestore();
-          reviewProblem(
-              "Studio couldn’t restore these files. Review them again.",
-              failure.toString(),
-              null,
-              null,
-              null);
-        });
+        this::restoreFailed);
+  }
+
+  private void restoreFailed(Throwable failure) {
+    endReviewDecision();
+    finishRestore();
+    // The backup must succeed before the store records a restore or changes the site files.
+    if (failure instanceof BackupFailed backup) {
+      reviewProblem(
+          "Studio couldn’t save a local backup. No site files changed.",
+          "Check disk space and write access to the backup folder, then try again.",
+          backup.getCause().toString(),
+          null,
+          null,
+          null);
+      return;
+    }
+    reviewProblem(
+        "Studio couldn’t restore these files. Review them again.",
+        failure.toString(),
+        null,
+        null,
+        null);
   }
 
   private void finishRestore() {
@@ -2668,10 +2682,20 @@ final class ProposalController implements AutoCloseable {
 
   private void reviewProblem(
       String headline, String detail, String label, String actionId, Runnable action) {
+    reviewProblem(headline, null, detail, label, actionId, action);
+  }
+
+  private void reviewProblem(
+      String headline,
+      String guidance,
+      String detail,
+      String label,
+      String actionId,
+      Runnable action) {
     status.message(null);
     status.problem(
         REVIEW_PROBLEM,
-        headline,
+        guidance == null ? headline : headline + " " + guidance,
         "status.details",
         "Details",
         () -> {
@@ -2679,6 +2703,7 @@ final class ProposalController implements AutoCloseable {
           var dialog =
               new DialogScaffold(DialogScaffold.Width.COMPACT, DialogScaffold.Risk.ORDINARY);
           dialog.heading(headline);
+          if (guidance != null) dialog.intro(guidance);
           dialog.body(ProblemDetails.disclosure("reviewProblemDetails", detail));
           if (action != null) {
             var next = dialog.primary(label);

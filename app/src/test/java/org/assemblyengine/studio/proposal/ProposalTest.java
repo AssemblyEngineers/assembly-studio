@@ -3,6 +3,7 @@ package org.assemblyengine.studio.proposal;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import org.assemblyengine.studio.checkpoint.CheckpointStore;
+import org.assemblyengine.studio.checkpoint.CheckpointStore.BackupFailed;
 import org.assemblyengine.studio.checkpoint.CheckpointStore.StaleReview;
 import org.assemblyengine.studio.checkpoint.FileChange;
 import org.assemblyengine.studio.checkpoint.FileWrites;
@@ -116,7 +118,8 @@ class ProposalTest {
     // A file in place of the backup folder also exercises the failure on writable test machines.
     var folder = proposal.savedVersions(proposal.nextNumber()).getParent().getParent();
     Files.createFile(folder);
-    assertThrows(IOException.class, proposal::reject);
+    var failure = assertThrows(BackupFailed.class, proposal::reject);
+    assertInstanceOf(IOException.class, failure.getCause());
     assertEquals(gold, read("gate.ae"));
     assertTrue(proposal.isOpen());
     Files.delete(folder);
