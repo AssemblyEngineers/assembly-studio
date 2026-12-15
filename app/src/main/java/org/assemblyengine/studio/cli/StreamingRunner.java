@@ -114,20 +114,24 @@ public final class StreamingRunner {
   private static final class Lines {
     private final ByteArrayOutputStream pending = new ByteArrayOutputStream();
     private final Consumer<Event> out;
+    private boolean sealed;
 
     Lines(Consumer<Event> out) {
       this.out = out;
     }
 
     synchronized void accept(byte[] chunk) {
+      if (sealed) return;
       for (byte b : chunk) {
         if (b == '\n') emit();
         else pending.write(b);
       }
     }
 
-    /// A last line with no line feed is still a line.
+    /// An interrupted read can still return bytes. Seal the stream before the terminal callback is
+    /// queued, while still delivering any buffered line without a final line feed.
     synchronized void finish() {
+      sealed = true;
       if (pending.size() > 0) emit();
     }
 

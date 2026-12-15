@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -14,6 +18,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
+import javax.swing.SwingUtilities;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -94,6 +100,97 @@ class StreamingRunnerTest {
     assertEquals(1L, events.get(2).fields().get("done"));
     // The last line has no line feed, and is still a line.
     assertEquals("finished", events.get(3).name());
+  }
+
+  @Test
+  void aHeldReadCannotDeliverProgressAfterDrainTimeout() throws Exception {
+    var process = new HeldReadProcess();
+    var runner =
+        new StreamingRunner(
+            new ProcessRunner(1000, ignored -> process, 1), SwingUtilities::invokeLater);
+    var recorder = new Recorder();
+    try {
+      assertInstanceOf(ProcessRunner.DrainTimeout.class, runner.run(fixture("fast"), recorder));
+      // Let terminal dispatch return before the held read can post another event.
+      SwingUtilities.invokeAndWait(
+          () -> assertEquals(0, recorder.finished.getCount(), "terminal callback was delivered"));
+    } finally {
+      process.release.countDown();
+    }
+    assertTrue(process.closed.await(5, TimeUnit.SECONDS), "stdout drain passed the tap and closed");
+    SwingUtilities.invokeAndWait(() -> assertEquals(List.of(), recorder.events));
+  }
+
+  /// The process exits with a read in flight. Interrupts cannot release the read.
+  private static final class HeldReadProcess extends Process {
+    private final CountDownLatch reading = new CountDownLatch(1);
+    private final CountDownLatch release = new CountDownLatch(1);
+    private final CountDownLatch closed = new CountDownLatch(1);
+    private final InputStream stdout =
+        new ByteArrayInputStream("x\n".getBytes(StandardCharsets.UTF_8)) {
+          @Override
+          public synchronized int read(byte[] bytes, int offset, int length) {
+            reading.countDown();
+            boolean interrupted = false;
+            for (; ; ) {
+              try {
+                release.await();
+                break;
+              } catch (InterruptedException ignored) {
+                interrupted = true;
+              }
+            }
+            if (interrupted) Thread.currentThread().interrupt();
+            return super.read(bytes, offset, length);
+          }
+
+          @Override
+          public void close() {
+            closed.countDown();
+          }
+        };
+
+    @Override
+    public OutputStream getOutputStream() {
+      return OutputStream.nullOutputStream();
+    }
+
+    @Override
+    public InputStream getInputStream() {
+      return stdout;
+    }
+
+    @Override
+    public InputStream getErrorStream() {
+      return InputStream.nullInputStream();
+    }
+
+    @Override
+    public int waitFor() throws InterruptedException {
+      reading.await();
+      return 0;
+    }
+
+    @Override
+    public boolean waitFor(long timeout, TimeUnit unit) throws InterruptedException {
+      return reading.await(timeout, unit);
+    }
+
+    @Override
+    public int exitValue() {
+      if (reading.getCount() != 0) throw new IllegalThreadStateException();
+      return 0;
+    }
+
+    @Override
+    public Stream<ProcessHandle> descendants() {
+      return Stream.empty();
+    }
+
+    @Override
+    public void destroy() {
+      release.countDown();
+    }
   }
 
   @Test
