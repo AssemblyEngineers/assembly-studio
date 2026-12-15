@@ -39,7 +39,6 @@ import java.util.function.BiFunction;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.function.Supplier;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
@@ -1291,7 +1290,8 @@ final class EditorPanel extends ToolWindow {
         });
   }
 
-  private void rememberWorkspaceEdit(String title, WorkspaceEditApplier.Applied edit) {
+  private DesignHistory.Step rememberWorkspaceEdit(
+      String title, WorkspaceEditApplier.Applied edit) {
     boolean textOnly = edit.textOnly();
     var step =
         new DesignHistory.Step(
@@ -1327,6 +1327,7 @@ final class EditorPanel extends ToolWindow {
             textOnly,
             null);
     designHistory.remember(step);
+    return step;
   }
 
   /// Tells the engine and the site's file list of the files an undo or redo removed or made. The
@@ -1632,154 +1633,347 @@ final class EditorPanel extends ToolWindow {
     return true;
   }
 
-  /// Moves the block a finding is about from its design file to the end of another, as one step the
-  /// builder can undo. Each file is changed in its open tab, or on disk when it is not open.
-  ///
-  /// @param create whether `to` is a new design file, which the move itself makes, so there is no
-  ///   file until the block is in it; the move is refused if a file has the name by then
-  /// @param saveUnsaved whether the builder agreed that edits not yet saved in either file are
-  ///   saved with the move. Without it such edits stop the move, since a move saves the files it
-  ///   changes and would save them unasked.
-  /// @param stale whether the finding may be of other text than its file holds now: a check was in
-  ///   flight when it was seen, or the file has changed since
-  /// @param refused hears why nothing was moved: the finding is out of date, its line no longer
-  ///   starts with its block, or a file cannot be read
-  /// @param notSaved hears, before `done`, why a move that was made is not all saved: its tabs hold
-  ///   it, and the files on disk don't yet
-  /// @param done hears the outcome of an edit that was asked for
-  void moveBlock(
-      LanguageServer.Diagnostic finding,
-      Path to,
-      boolean create,
-      boolean saveUnsaved,
-      BooleanSupplier stale,
-      Consumer<String> refused,
-      Consumer<String> notSaved,
-      Consumer<WorkspaceEditApplier.Outcome> done) {
-    if (site.isDemo()) {
-      refused.accept("A recorded site's files are not changed.");
-      return;
+  /// The prompt describes the dirty files in this exact set of tab revisions. If a tab opens,
+  /// closes, or changes before application, the prompt can no longer authorize the move.
+  record MoveOffer(
+      BlockMove.Finding finding, Path existing, TabRevisions revisions, List<Path> unsaved) {
+    String unsavedNote() {
+      if (unsaved.isEmpty()) return null;
+      return String.join(" and ", unsaved.stream().map(SitePath::slashed).toList())
+          + (unsaved.size() == 1 ? " has" : " have")
+          + " unsaved edits. Moving the block saves both files, so those edits are saved too.";
     }
-    var from = Path.of(finding.file());
-    if (!saveUnsaved) {
-      var unsaved = unsavedBeforeMove(List.of(from, to));
-      if (unsaved != null) {
-        refused.accept(unsaved);
+  }
+
+  MoveOffer offerMove(BlockMove.Finding finding, Path existing) {
+    var tabs = moveTabs(finding.file(), existing);
+    return new MoveOffer(
+        finding, existing, TabRevisions.capture(tabs), unsavedMoveFiles(finding.file(), existing));
+  }
+
+  private List<Path> unsavedMoveFiles(Path from, Path to) {
+    var files = new ArrayList<Path>(2);
+    var source = openTab(from);
+    if (source != null && dirty(source)) files.add(from);
+    var destination = to == null || to.equals(from) ? null : openTab(to);
+    if (destination != null && dirty(destination)) files.add(to);
+    return List.copyOf(files);
+  }
+
+  private List<Tab> moveTabs(Path from, Path to) {
+    return openTabs.stream()
+        .filter(tab -> tab.editor.file().equals(from) || tab.editor.file().equals(to))
+        .toList();
+  }
+
+  void moveBlock(
+      MoveOffer offer,
+      BlockMove.Destination destination,
+      Supplier<String> unavailable,
+      Consumer<BlockMove.Outcome> done) {
+    new MoveTransaction(offer, destination, unavailable, done).start();
+  }
+
+  private record MoveInputs(BlockMove.Source source, BlockMove.Source destination) {}
+
+  /// Reads without locking tabs. Once the inputs have been checked, the participating tabs stay
+  /// read-only until the applier commits or rolls back the whole edit. Saves then use only the
+  /// revisions produced by that edit, while typing is available again.
+  private final class MoveTransaction {
+    private final MoveOffer offer;
+    private final BlockMove.Destination destination;
+    private final Supplier<String> unavailable;
+    private final Consumer<BlockMove.Outcome> done;
+
+    MoveTransaction(
+        MoveOffer offer,
+        BlockMove.Destination destination,
+        Supplier<String> unavailable,
+        Consumer<BlockMove.Outcome> done) {
+      this.offer = offer;
+      this.destination = destination;
+      this.unavailable = unavailable;
+      this.done = done;
+    }
+
+    void start() {
+      var problem = readiness();
+      if (problem != null) {
+        decline(problem);
         return;
       }
+      var source = openMoveInput(from());
+      var target = openMoveInput(to());
+      if (source != null && source.version() == null
+          || target != null && target.version() == null) {
+        decline("Wait for the design check to finish, then try again.");
+        return;
+      }
+      try {
+        fileQueue.read(() -> read(source, target), this::prepare);
+      } catch (RuntimeException notStarted) {
+        decline("Studio couldn't start the file operation. Try again.");
+      }
     }
-    if (create && indexOf(to) >= 0) {
-      refused.accept(to + " is already open. Choose another name.");
-      return;
+
+    private Path from() {
+      return offer.finding().file();
     }
-    // Open tabs are read here, on the event thread, with their versions. A file that is not open
-    // is read on another thread, and the edit replaces it only if it still holds that text.
-    var fromOpen = openMoveText(from);
-    var toOpen = create ? Optional.<EditBuffer>empty() : openMoveText(to);
-    Thread.ofVirtual()
-        .name("studio-move-block")
-        .start(() -> {
-          var fromText = fromOpen.isPresent() ? fromOpen.get() : diskMoveText(from);
-          var toText = moveDestination(to, create, toOpen);
-          SwingUtilities.invokeLater(() -> {
-            if (fromText == null || toText == null) {
-              refused.accept(
-                  fromText != null && create
-                      ? to + " already exists. Choose another name."
-                      : "Studio couldn't read " + (fromText == null ? from : to) + ".");
-              return;
-            }
-            // Checked again now that the text is in hand: the engine may have checked an
-            // edit meanwhile, and the finding's line must be read in this text.
-            var reason =
-                BlockMove.refusal(
-                    stale.getAsBoolean(), lsp.diagnostics(), finding, fromText.text());
-            if (reason != null) {
-              refused.accept(reason);
-              return;
-            }
-            var block = BlockMove.at(fromText.text(), finding.line(), BlockMove.blockType(finding));
-            applyWorkspaceEdit(
-                BlockMove.edit(
-                    new BlockMove.Source(
-                        site.root().resolve(from).toUri().toString(),
-                        fromText.version(),
-                        fromText.text()),
-                    block,
-                    new BlockMove.Source(
-                        site.root().resolve(to).toUri().toString(),
-                        toText.version(),
-                        toText.text(),
-                        create)),
-                "Move block to " + to,
-                outcome -> saveMoved(outcome, List.of(from, to), notSaved, done));
+
+    private Path to() {
+      return destination.file();
+    }
+
+    private String readiness() {
+      var problem = unavailable.get();
+      if (problem != null) return problem;
+      if (site.isDemo()) return "A recorded site's files are not changed.";
+      if (disposed || disposeRequested) return "This site is closed.";
+      if (isBusy() || drawingEdit != null || designHistory.replaying())
+        return "Wait for the current file operation.";
+      if (from().equals(to())
+          || !Objects.equals(offer.existing(), destination.createsFile() ? null : to()))
+        return "Choose a different design file.";
+      if (destination.createsFile() && openTab(to()) != null)
+        return to() + " is already open. Choose another name.";
+      if (!sameApprovedEdits())
+        return "The open files changed. Reopen Move block to review the current edits.";
+      return null;
+    }
+
+    private boolean sameApprovedEdits() {
+      return offer.revisions().matchesOpenTabs(moveTabs(from(), to()))
+          && offer.unsaved().equals(unsavedMoveFiles(from(), to()));
+    }
+
+    private MoveInputs read(EditBuffer sourceTab, EditBuffer targetTab) {
+      var source = readMoveInput(from(), sourceTab);
+      if (destination.createsFile()) {
+        var path = site.root().resolve(to());
+        return new MoveInputs(
+            source,
+            Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
+                ? new BlockMove.Source(path.toUri().toString(), null, "", true)
+                : null);
+      }
+      return new MoveInputs(source, readMoveInput(to(), targetTab));
+    }
+
+    private void prepare(MoveInputs inputs) {
+      var problem = readiness();
+      if (problem == null) problem = inputProblem(inputs);
+      if (problem != null) {
+        decline(problem);
+        return;
+      }
+      var finding = offer.finding().diagnostic();
+      var block =
+          BlockMove.at(inputs.source().text(), finding.line(), BlockMove.blockType(finding));
+      var edit = BlockMove.edit(inputs.source(), block, inputs.destination());
+      apply(edit);
+    }
+
+    private String inputProblem(MoveInputs inputs) {
+      if (inputs.source() == null) return "Studio couldn't read " + from() + ".";
+      if (inputs.destination() == null)
+        return destination.createsFile()
+            ? to() + " already exists. Choose another name."
+            : "Studio couldn't read " + to() + ".";
+      var finding = offer.finding();
+      return BlockMove.refusal(
+          finding.stale(lsp), lsp.diagnostics(), finding.diagnostic(), inputs.source().text());
+    }
+
+    private void apply(WorkspaceEdit edit) {
+      var tabs = moveTabs(from(), to());
+      if (!tabs.stream().allMatch(EditorPanel.this::canEdit)) {
+        decline("Wait for the current file operation.");
+        return;
+      }
+      var buffers = new MoveBuffers(tabs, offer.revisions());
+      var applier = new WorkspaceEditApplier(site.root(), buffers::find, createdSettings);
+      // Keep tabs in place until the worker finishes both edits or rolls them back.
+      busy = true;
+      tabs.forEach(tab -> tab.editor.area().setEditable(false));
+      try {
+        fileQueue.submit(() -> applyOnWorker(edit, applier), outcome -> applied(outcome, buffers));
+      } catch (RuntimeException notStarted) {
+        buffers.release();
+        decline("Studio couldn't start the file operation. Try again.");
+      }
+    }
+
+    private WorkspaceEditApplier.Outcome applyOnWorker(
+        WorkspaceEdit edit, WorkspaceEditApplier applier) {
+      try {
+        var problem =
+            onEventThread(() -> {
+              if (disposed || disposeRequested) return "This site is closed.";
+              var blocked = unavailable.get();
+              if (blocked != null) return blocked;
+              if (!sameApprovedEdits()) return "The open files changed before the move.";
+              var finding = offer.finding();
+              return finding.stale(lsp) || !lsp.diagnostics().contains(finding.diagnostic())
+                  ? "The finding changed before the move. Wait for the check to finish, then try again."
+                  : null;
+            });
+        return problem == null ? applier.apply(edit) : new WorkspaceEditApplier.Refused(problem);
+      } catch (RuntimeException failure) {
+        return new WorkspaceEditApplier.Refused("Studio couldn't apply the design edit.");
+      }
+    }
+
+    private void applied(WorkspaceEditApplier.Outcome outcome, MoveBuffers buffers) {
+      if (disposed || disposeRequested) {
+        buffers.release();
+        return;
+      }
+      if (outcome instanceof WorkspaceEditApplier.Refused no) {
+        buffers.release();
+        recheckSiteFiles();
+        done.accept(
+            new BlockMove.Outcome.Declined("Studio couldn't move the block. " + no.message()));
+        return;
+      }
+      var edit = (WorkspaceEditApplier.Applied) outcome;
+      DesignHistory.Step step;
+      List<MoveBuffer> saves;
+      try {
+        publishDiskWrites(edit.diskWrites());
+        step = rememberWorkspaceEdit("Move block to " + to(), edit);
+      } finally {
+        saves = buffers.release();
+      }
+      save(saves.stream().filter(buffer -> buffer.needsSave).toList(), step);
+    }
+
+    private void save(List<MoveBuffer> remaining, DesignHistory.Step step) {
+      if (disposed || disposeRequested) return;
+      if (remaining.isEmpty()) {
+        designHistory.savedWith(step);
+        done.accept(new BlockMove.Outcome.Saved());
+        return;
+      }
+      var next = remaining.getFirst();
+      if (!next.canSave()) {
+        moveNotSaved(next.file(), " because its tab changed. Review the file before saving.");
+        return;
+      }
+      if (fileOperationBlocked()) {
+        moveNotSaved(next.file(), " yet. Save it to keep the move on disk.");
+        return;
+      }
+      fileOperations.save(
+          next.tab,
+          null,
+          saved -> {
+            if (saved.result() == StudioDocument.SaveResult.SAVED)
+              save(remaining.subList(1, remaining.size()), step);
+            else done.accept(new BlockMove.Outcome.MovedNotSaved(movedNotSaved(saved)));
           });
-        });
-  }
-
-  /// A new destination must still be absent when the move reads its inputs off the event thread.
-  private EditBuffer moveDestination(Path file, boolean create, Optional<EditBuffer> open) {
-    if (!create) return open.orElseGet(() -> diskMoveText(file));
-    return Files.exists(site.root().resolve(file), LinkOption.NOFOLLOW_LINKS)
-        ? null
-        : new EditBuffer("", null);
-  }
-
-  /// What the Move block dialog says when any of `files` has unsaved edits, or null when none has.
-  /// The move saves the files it changes, so those edits are saved with it.
-  String unsavedBeforeMove(List<Path> files) {
-    var unsaved = new java.util.ArrayList<String>();
-    for (var file : files) {
-      int index = indexOf(file);
-      var shown = file.toString().replace('\\', '/');
-      if (index >= 0 && dirty(openTabs.get(index)) && !unsaved.contains(shown)) unsaved.add(shown);
     }
-    return unsavedNote(unsaved);
-  }
 
-  static String unsavedNote(List<String> files) {
-    if (files.isEmpty()) return null;
-    return String.join(" and ", files)
-        + (files.size() == 1 ? " has" : " have")
-        + " unsaved edits. Moving the block saves both files, so those edits are saved too.";
-  }
-
-  /// Saves the open tabs a move changed, then reports the move. A move changes two files, and one
-  /// left unsaved holds the block on disk in both or in neither, which is what the engine reads
-  /// outside Studio. Undo puts both back in their tabs, as one step.
-  void saveMoved(
-      WorkspaceEditApplier.Outcome outcome,
-      List<Path> files,
-      Consumer<String> notSaved,
-      Consumer<WorkspaceEditApplier.Outcome> done) {
-    if (outcome instanceof WorkspaceEditApplier.Refused) {
-      done.accept(outcome);
-      return;
+    private void moveNotSaved(Path file, String reason) {
+      done.accept(
+          new BlockMove.Outcome.MovedNotSaved(
+              "The block was moved, but Studio couldn't save " + file + reason));
     }
-    Predicate<Tab> unsaved = tab -> files.contains(tab.editor.file()) && dirty(tab);
-    if (operations.formatLocked() || busy || disposed) {
-      // The dialog said both files are saved. Whatever stops the save, it says so instead.
-      if (openTabs.stream().anyMatch(unsaved))
-        notSaved.accept(
-            "The block was moved, but Studio couldn't save the files yet. Save them to keep the"
-                + " move on disk.");
-      done.accept(outcome);
-      return;
+
+    private void decline(String problem) {
+      done.accept(new BlockMove.Outcome.Declined("Studio didn't move the block. " + problem));
     }
-    // The move is the latest step: it was remembered as it was applied, just before this.
-    var step = designHistory.latest(false);
-    fileOperations.saveAll(
-        unsaved,
-        saved -> {
-          if (saved.error() != null || saved.result() == StudioDocument.SaveResult.CONFLICT)
-            notSaved.accept(movedNotSaved(saved));
-          else if (step != null) designHistory.savedWith(step);
-          done.accept(outcome);
-        });
   }
 
-  /// What the move's dialog and status line say when a file it changed couldn't be saved.
-  static String movedNotSaved(SaveOutcome saved) {
+  private EditBuffer openMoveInput(Path file) {
+    var tab = openTab(file);
+    if (tab == null) return null;
+    var version = lsp.fileVersions().get(SitePath.slashed(file));
+    return new EditBuffer(tab.buffer.liveText(), version == null ? null : version.longValue());
+  }
+
+  private BlockMove.Source readMoveInput(Path file, EditBuffer open) {
+    try {
+      var uri = site.root().resolve(file).toUri().toString();
+      return open == null
+          ? new BlockMove.Source(uri, null, StudioDocument.openInSite(site.root(), file).text())
+          : new BlockMove.Source(uri, open.version(), open.text());
+    } catch (IOException | RuntimeException unreadable) {
+      return null;
+    }
+  }
+
+  /// The original edit and its rollback use the approved tab identities. History replay resolves
+  /// the live buffers again, since the builder may close and reopen the files after the move.
+  private final class MoveBuffers {
+    private List<MoveBuffer> active;
+
+    MoveBuffers(List<Tab> tabs, TabRevisions approved) {
+      active = tabs.stream().map(tab -> new MoveBuffer(tab, approved)).toList();
+    }
+
+    Optional<WorkspaceEditApplier.OpenBuffer> find(Path file) {
+      return onEventThread(() -> {
+        if (active == null) return openBuffer(file);
+        if (disposed) throw new IllegalStateException("The editor was closed during the move.");
+        for (var buffer : active) if (buffer.file().equals(file)) return Optional.of(buffer);
+        return openBuffer(file);
+      });
+    }
+
+    List<MoveBuffer> release() {
+      var buffers = active;
+      active = null;
+      busy = false;
+      for (var buffer : buffers) {
+        if (hasOpenTab(buffer.tab))
+          buffer.tab.editor.area().setEditable(!disposed && !operations.formatLocked());
+      }
+      return buffers;
+    }
+  }
+
+  private final class MoveBuffer extends TabBuffer {
+    private final Tab tab;
+    private final TabRevisions approved;
+    private TabRevisions written;
+    private boolean needsSave = true;
+
+    MoveBuffer(Tab tab, TabRevisions approved) {
+      super(tab, null);
+      this.tab = tab;
+      this.approved = approved;
+    }
+
+    Path file() {
+      return tab.editor.file();
+    }
+
+    @Override
+    public boolean editable() {
+      return onEventThread(() ->
+          !disposed && hasOpenTab(tab) && (written == null ? approved : written).includes(tab));
+    }
+
+    @Override
+    public boolean replace(String expected, String text, List<TextPatch.Change> patch) {
+      return onEventThread(() -> {
+        if (!super.replace(expected, text, patch)) return false;
+        // Capture inside the replacement's event, before any later typing can enter a save.
+        if (text.equals(tab.buffer.liveText())) {
+          written = TabRevisions.capture(List.of(tab));
+          needsSave = tab.buffer.dirty();
+        }
+        return true;
+      });
+    }
+
+    boolean canSave() {
+      return hasOpenTab(tab) && written != null && written.includes(tab);
+    }
+  }
+
+  /// A save failure is different from a refusal to move. The tab still holds the change.
+  private static String movedNotSaved(SaveOutcome saved) {
     var file = saved.path() == null ? "a file it changed" : saved.path().toString();
     var why =
         saved.result() == StudioDocument.SaveResult.CONFLICT
@@ -1791,25 +1985,6 @@ final class EditorPanel extends ToolWindow {
         + file
         + why
         + ". Its tab holds the move. Save it to keep the move on disk.";
-  }
-
-  /// Only a versioned tab can supply an open-buffer edit; other files use the disk baseline.
-  private Optional<EditBuffer> openMoveText(Path file) {
-    var open = openBuffer(file).orElse(null);
-    if (open == null) return Optional.empty();
-    var version = open.version();
-    return Optional.ofNullable(
-        version.isEmpty() ? null : new EditBuffer(open.text(), version.getAsLong()));
-  }
-
-  private EditBuffer diskMoveText(Path file) {
-    try {
-      return new EditBuffer(
-          Files.readString(site.root().resolve(file), java.nio.charset.StandardCharsets.UTF_8),
-          null);
-    } catch (IOException | RuntimeException unreadable) {
-      return null;
-    }
   }
 
   /// Reads an open tab without depending on an engine connection or touching the disk.
@@ -1872,7 +2047,7 @@ final class EditorPanel extends ToolWindow {
   }
 
   /// One tab's text as a workspace edit sees it. Every call hops to the UI thread.
-  private final class TabBuffer implements WorkspaceEditApplier.RemovableBuffer {
+  private class TabBuffer implements WorkspaceEditApplier.RemovableBuffer {
     private final Tab tab;
     private final DrawingEdit group;
     private final FindingFixGuard fixGuard;

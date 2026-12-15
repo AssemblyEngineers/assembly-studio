@@ -2,13 +2,12 @@ package org.assemblyengine.studio.workspace;
 
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 import org.assemblyengine.studio.demo.DemoSite;
 import org.assemblyengine.studio.documents.NewDesignFile;
-import org.assemblyengine.studio.documents.WorkspaceEditApplier;
 import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.ui.DialogScaffold;
 import org.assemblyengine.studio.ui.StatusBar;
@@ -45,6 +44,10 @@ final class DesignFileWorkflow {
     if (closed) return "This site is closed.";
     if (site.isDemo()) return "Creating a design file requires a local site.";
     if (editor.isBusy()) return "Wait for the current file operation.";
+    return creationContextUnavailableReason();
+  }
+
+  private String creationContextUnavailableReason() {
     // A file that appears during a turn or an open review would be counted as the agent's change.
     if (workspace.agentWriting())
       return "Wait for the agent to finish before creating a design file.";
@@ -91,81 +94,75 @@ final class DesignFileWorkflow {
   }
 
   void moveToNew(String suggested, LanguageServer.Diagnostic finding) {
-    askMove(seen(finding), suggested, null, null);
+    if (closed) return;
+    askMove(editor.offerMove(BlockMove.Finding.seen(finding, lsp), null), suggested, null);
   }
 
   /// Moves immediately if saving the two files would save no unconfirmed edits.
   void moveToExisting(Path file, LanguageServer.Diagnostic finding) {
-    if (closed) return;
-    var move = seen(finding);
-    if (editor.unsavedBeforeMove(List.of(move.source(), file)) != null) {
-      askMove(move, "", file, null);
+    if (closed || raiseOpenDialog()) return;
+    var seen = BlockMove.Finding.seen(finding, lsp);
+    var offer = editor.offerMove(seen, file);
+    if (!offer.unsaved().isEmpty()) {
+      askMove(offer, "", null);
       return;
     }
-    moveBlock(move, file, false, false, reason -> askMove(move, "", file, reason), ignored -> {});
+    var destination = new BlockMove.Destination(file, BlockMove.DestinationKind.EXISTING);
+    move(
+        offer,
+        destination,
+        () -> true,
+        outcome -> {
+          if (outcome instanceof BlockMove.Outcome.Declined no)
+            askMove(editor.offerMove(seen, file), "", no.message());
+        });
   }
 
-  /// Remembers the finding's version before asking, since the check in flight at submission may be
-  /// for another file. The editor verifies the finding again before applying the move.
-  private record Seen(LanguageServer.Diagnostic finding, boolean checking, Integer version) {
-    Path source() {
-      return Path.of(finding.file());
-    }
-
-    boolean stale(LanguageServer lsp) {
-      return checking || !Objects.equals(version, lsp.fileVersions().get(finding.file()));
-    }
-  }
-
-  private Seen seen(LanguageServer.Diagnostic finding) {
-    return new Seen(finding, lsp.checkingDesign(), lsp.fileVersions().get(finding.file()));
-  }
-
-  private void askMove(Seen move, String suggested, Path existing, String problem) {
+  private void askMove(EditorPanel.MoveOffer offer, String suggested, String problem) {
     if (closed || raiseOpenDialog()) return;
-    boolean create = existing == null;
-    var unsaved =
-        editor.unsavedBeforeMove(
-            create ? List.of(move.source()) : List.of(move.source(), existing));
     moveAsk.ask(
-        new MoveBlockRequest(suggested, existing, unsaved, problem),
-        create ? this::creationUnavailableReason : () -> null,
+        new MoveBlockRequest(suggested, offer.existing(), offer.unsavedNote(), problem),
+        offer.existing() == null ? this::creationUnavailableReason : () -> null,
         editor::siteIo,
-        (file, refused, moved) -> moveBlock(move, file, create, true, refused, moved));
+        (destination, active, done) -> move(offer, destination, active, done));
   }
 
-  private void moveBlock(
-      Seen move,
-      Path file,
-      boolean create,
-      boolean saveUnsaved,
-      Consumer<String> refused,
-      Consumer<String> moved) {
+  private void move(
+      EditorPanel.MoveOffer offer,
+      BlockMove.Destination destination,
+      BooleanSupplier active,
+      Consumer<BlockMove.Outcome> done) {
     if (closed) return;
-    var notSaved = new String[1];
-    var moving = blockName(move);
+    var moving = blockName(offer.finding());
     editor.moveBlock(
-        move.finding(),
-        file,
-        create,
-        saveUnsaved,
-        () -> move.stale(lsp),
-        reason -> refused.accept("Studio didn't move the block. " + reason),
-        reason -> notSaved[0] = reason,
+        offer,
+        destination,
+        () -> {
+          if (closed) return "This site is closed.";
+          if (!active.getAsBoolean()) return "The move was cancelled.";
+          return offer.existing() == null ? creationContextUnavailableReason() : null;
+        },
         outcome -> {
           if (closed) return;
-          if (outcome instanceof WorkspaceEditApplier.Refused no) {
-            refused.accept("Studio couldn't move the block. " + no.message());
-            return;
-          }
-          if (create) list(file);
-          if (moving != null) noteMovedElement(moving, file);
-          lsp.watchedFilesChanged();
-          if (notSaved[0] != null) status.message(notSaved[0]);
-          moved.accept(notSaved[0]);
-          editor.open(file);
-          if (create) workspace.refreshArtifacts();
+          if (outcome instanceof BlockMove.Outcome.Declined) done.accept(outcome);
+          else publishMove(destination, moving, outcome, done);
         });
+  }
+
+  private void publishMove(
+      BlockMove.Destination destination,
+      String moving,
+      BlockMove.Outcome outcome,
+      Consumer<BlockMove.Outcome> done) {
+    var file = destination.file();
+    if (destination.createsFile()) list(file);
+    if (moving != null) noteMovedElement(moving, file);
+    lsp.watchedFilesChanged();
+    if (outcome instanceof BlockMove.Outcome.MovedNotSaved partial)
+      status.message(partial.message());
+    done.accept(outcome);
+    editor.open(file);
+    if (destination.createsFile()) workspace.refreshArtifacts();
   }
 
   private void noteMovedElement(String name, Path file) {
@@ -175,9 +172,9 @@ final class DesignFileWorkflow {
   }
 
   /// The engine may not report an element for the rejected block, so read its declaration.
-  private String blockName(Seen move) {
-    var text = editor.openDesignText(move.source()).orElse(null);
-    int line = move.finding().line();
+  private String blockName(BlockMove.Finding move) {
+    var text = editor.openDesignText(move.file()).orElse(null);
+    int line = move.diagnostic().line();
     if (text == null || line < 0) return null;
     var lines = text.split("\n", -1);
     if (line >= lines.length) return null;

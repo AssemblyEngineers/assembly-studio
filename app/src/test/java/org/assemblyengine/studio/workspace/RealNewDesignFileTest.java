@@ -12,6 +12,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.swing.JButton;
 import javax.swing.SwingUtilities;
 import org.assemblyengine.studio.TestEngine;
@@ -22,6 +23,8 @@ import org.assemblyengine.studio.lsp.EngineWaits;
 import org.assemblyengine.studio.lsp.LanguageServerSession;
 import org.assemblyengine.studio.theme.StudioTheme;
 import org.assemblyengine.studio.theme.Theme;
+import org.assemblyengine.studio.ui.DialogScaffold;
+import org.assemblyengine.studio.ui.Prose;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -68,20 +71,7 @@ class RealNewDesignFileTest {
     var site = DemoSite.openLocal(root);
     var session = (LanguageServerSession) site.lsp();
     var operations = new SessionOperations();
-    var view =
-        onEdt(() -> {
-          StudioTheme.install(Theme.DARK);
-          var runs = new MutationRuns();
-          return new WorkspaceView(
-              site,
-              path -> {},
-              theme -> {},
-              null,
-              null,
-              runs,
-              new LocalCommandRuns(runs.ownership()),
-              operations);
-        });
+    var view = openWorkspace(site, operations);
     try {
       WorkspaceTestSupport.awaitLoaded(view);
       session.connect(List.of(AE.toString(), "serve"), root);
@@ -121,6 +111,101 @@ class RealNewDesignFileTest {
     } finally {
       SwingUtilities.invokeAndWait(view::dispose);
     }
+  }
+
+  @Test
+  void editingTheDestinationWhileTheMoveDialogIsOpenRequiresFreshApproval() throws Exception {
+    assumeTrue(Files.isExecutable(AE), "pinned runtime absent at " + AE);
+    root = root.toRealPath();
+    Files.writeString(root.resolve("ae.lock"), "{\"components\":{},\"libraries\":{}}\n");
+    Files.writeString(root.resolve(SITE_FILE), SITE);
+    String initialDestination = "# Destination\n";
+    String lateTyping = "# Typed after the dialog opened\n";
+    Files.writeString(root.resolve(DESIGN_FILE), initialDestination);
+    var site = DemoSite.openLocal(root);
+    var session = (LanguageServerSession) site.lsp();
+    var operations = new SessionOperations();
+    var view = openWorkspace(site, operations);
+    try {
+      WorkspaceTestSupport.awaitLoaded(view);
+      session.connect(List.of(AE.toString(), "serve"), root);
+      SwingUtilities.invokeAndWait(() -> view.editorPanel().open(DESIGN_FILE));
+      awaitState(() -> view.caretPlace().startsWith("platform.ae:"), "the destination tab", 20);
+      var destination = onEdt(() -> view.editorPanel().selectedEditor().area());
+      typeBlockInSiteFile(view);
+      var first =
+          submitExistingMove(
+              view, "site.ae has unsaved edits.", () -> destination.append(lateTyping));
+      var problem = (Prose) ExtensionUiFixture.named(first, "moveBlockProblem");
+      awaitState(() -> first.dismissed() || problem.isVisible(), "the move to answer", 20);
+      DesignEditUndoTest.awaitIdle(operations);
+      assertEquals(initialDestination, Files.readString(root.resolve(DESIGN_FILE)));
+      assertEquals(SITE, Files.readString(root.resolve(SITE_FILE)));
+      assertEquals(initialDestination + lateTyping, onEdt(destination::getText));
+      assertEquals(
+          KEPT + "\n" + PLATFORM,
+          onEdt(() -> view.editorPanel().openDesignText(SITE_FILE).orElseThrow()));
+      assertTrue(onEdt(problem::getText).contains("review the current edits"));
+
+      SwingUtilities.invokeAndWait(first::dismiss);
+      var fresh = submitExistingMove(view, "site.ae and platform.ae have unsaved edits.", () -> {});
+      awaitState(fresh::dismissed, "the confirmed move to finish", 20);
+      DesignEditUndoTest.awaitIdle(operations);
+      assertEquals(
+          initialDestination + lateTyping + "\n" + PLATFORM,
+          Files.readString(root.resolve(DESIGN_FILE)));
+      assertEquals(KEPT, Files.readString(root.resolve(SITE_FILE)));
+    } finally {
+      SwingUtilities.invokeAndWait(view::dispose);
+    }
+  }
+
+  private DialogScaffold submitExistingMove(
+      WorkspaceView view, String warning, Runnable beforeClick) throws Exception {
+    awaitState(
+        () -> moveAction(view) != null && moveAction(view).isEnabled(),
+        "the preview's Move block action",
+        20);
+    return onEdt(() -> {
+      var prompt = new AtomicReference<DialogScaffold>();
+      view.moveBlockAskForTest((request, blocked, io, mover) -> {
+        assertEquals(DESIGN_FILE, request.existing());
+        assertTrue(request.unsaved().startsWith(warning));
+        var dialog =
+            NewDesignFileDialog.moveScaffold(
+                root,
+                request.suggested(),
+                request.existing(),
+                request.unsaved(),
+                request.problem(),
+                blocked,
+                io,
+                mover);
+        prompt.set(dialog);
+        beforeClick.run();
+        dialog.primaryButton().doClick(0);
+      });
+      assertEquals("Move block", moveAction(view).getText());
+      moveAction(view).doClick(0);
+      return prompt.get();
+    });
+  }
+
+  private static WorkspaceView openWorkspace(DemoSite site, SessionOperations operations)
+      throws Exception {
+    return onEdt(() -> {
+      StudioTheme.install(Theme.DARK);
+      var runs = new MutationRuns();
+      return new WorkspaceView(
+          site,
+          path -> {},
+          theme -> {},
+          null,
+          null,
+          runs,
+          new LocalCommandRuns(runs.ownership()),
+          operations);
+    });
   }
 
   private static void typeBlockInSiteFile(WorkspaceView view) throws Exception {

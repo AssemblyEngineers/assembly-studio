@@ -7,6 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -196,11 +197,13 @@ final class NewDesignFileDialog {
 
   /// What Move block asks of the workspace once the builder has said where the block goes.
   interface Mover {
-    /// @param file the design file, relative to the site folder
-    /// @param refused hears why the block was not moved, which the dialog shows
-    /// @param moved hears once the block is in the file: null when the files are saved, or why they
-    ///   aren't, which the dialog shows in place of what it promised
-    void move(Path file, Consumer<String> refused, Consumer<String> moved);
+    /// @param destination the chosen design file, relative to the site folder
+    /// @param active whether the dialog still authorizes starting the edit
+    /// @param done receives the result once the edit and its saves have finished
+    void move(
+        BlockMove.Destination destination,
+        BooleanSupplier active,
+        Consumer<BlockMove.Outcome> done);
   }
 
   /// The dialog of Move block. It asks for the name of a new design file when `existing` is null,
@@ -244,7 +247,7 @@ final class NewDesignFileDialog {
       if (!submission.ready() || !submission.allowed(blocked)) return;
       if (existing != null) {
         submission.working(true);
-        moveTo(existing);
+        moveTo(new BlockMove.Destination(existing, BlockMove.DestinationKind.EXISTING));
         return;
       }
       var typed = submission.field().getText();
@@ -262,29 +265,28 @@ final class NewDesignFileDialog {
       switch (answer) {
         case NewDesignFile.Refused no -> submission.retry(no.reason());
         case NewDesignFile.Accepted named -> {
-          if (submission.allowed(blocked)) moveTo(named.file());
+          if (submission.allowed(blocked))
+            moveTo(new BlockMove.Destination(named.file(), BlockMove.DestinationKind.NEW));
         }
       }
     }
 
-    private void moveTo(Path file) {
-      mover.move(file, this::moveRefused, this::moveCompleted);
+    private void moveTo(BlockMove.Destination destination) {
+      mover.move(destination, () -> !submission.dialog().dismissed(), this::completed);
     }
 
-    private void moveRefused(String reason) {
-      if (!submission.dialog().dismissed()) submission.retry(reason);
-    }
-
-    private void moveCompleted(String saveProblem) {
+    private void completed(BlockMove.Outcome outcome) {
       var dialog = submission.dialog();
       if (dialog.dismissed()) return;
-      if (saveProblem == null) {
-        dialog.dismiss();
-        return;
+      switch (outcome) {
+        case BlockMove.Outcome.Declined no -> submission.retry(no.message());
+        case BlockMove.Outcome.Saved ignored -> dialog.dismiss();
+        case BlockMove.Outcome.MovedNotSaved partial -> {
+          // The edit already happened, so the button stays disabled after a save failure.
+          submission.showRefusal(partial.message());
+          dialog.closeLabel("Close");
+        }
       }
-      // The move is already made, so leave its button disabled after a save failure.
-      submission.showRefusal(saveProblem);
-      dialog.closeLabel("Close");
     }
   }
 

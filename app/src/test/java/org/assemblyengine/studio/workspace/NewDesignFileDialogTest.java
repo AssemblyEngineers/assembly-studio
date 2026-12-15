@@ -589,6 +589,12 @@ class NewDesignFileDialogTest {
 
   private String notSaved;
 
+  private static final String SOURCE_UNSAVED =
+      "site.ae has unsaved edits. Moving the block saves both files, so those edits are saved too.";
+  private static final String BOTH_UNSAVED =
+      "site.ae and platform.ae have unsaved edits. Moving the block saves both files, so those"
+          + " edits are saved too.";
+
   private DialogScaffold move(Path existing, String unsaved) {
     return move(existing, unsaved, INLINE);
   }
@@ -602,10 +608,11 @@ class NewDesignFileDialogTest {
         null,
         () -> blocked,
         io,
-        (file, refused, moved) -> {
-          moves.add(file);
-          if (refusal != null) refused.accept(refusal);
-          else moved.accept(notSaved);
+        (destination, active, done) -> {
+          moves.add(destination.file());
+          if (refusal != null) done.accept(new BlockMove.Outcome.Declined(refusal));
+          else if (notSaved != null) done.accept(new BlockMove.Outcome.MovedNotSaved(notSaved));
+          else done.accept(new BlockMove.Outcome.Saved());
         });
   }
 
@@ -613,7 +620,7 @@ class NewDesignFileDialogTest {
   void moveBlockSaysUnsavedEditsAreSavedAndMakesNothingItself() throws Exception {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
-      var note = EditorPanel.unsavedNote(List.of("site.ae"));
+      var note = SOURCE_UNSAVED;
       var dialog = move(null, note);
       assertEquals(note, dialog.introText().getText());
       assertEquals("Save and move", dialog.primaryButton().getText());
@@ -656,7 +663,7 @@ class NewDesignFileDialogTest {
     SwingUtilities.invokeAndWait(() -> {
       StudioTheme.install(Theme.DARK);
       notSaved = "The block was moved, but Studio couldn't save site.ae.";
-      var named = move(null, EditorPanel.unsavedNote(List.of("site.ae")));
+      var named = move(null, SOURCE_UNSAVED);
       named.primaryButton().doClick();
       assertFalse(named.dismissed());
       assertEquals(notSaved, hint(named).getText());
@@ -706,13 +713,9 @@ class NewDesignFileDialogTest {
     for (var theme : Theme.values()) {
       SwingUtilities.invokeAndWait(() -> {
         StudioTheme.install(theme);
-        paint(
-            move(null, EditorPanel.unsavedNote(List.of("site.ae"))),
-            output.resolve("move-block-new-" + theme.id() + ".png"));
+        paint(move(null, SOURCE_UNSAVED), output.resolve("move-block-new-" + theme.id() + ".png"));
         refusal = "Studio couldn't move the block. platform.ae changed after it was read.";
-        var existing =
-            move(
-                Path.of("platform.ae"), EditorPanel.unsavedNote(List.of("site.ae", "platform.ae")));
+        var existing = move(Path.of("platform.ae"), BOTH_UNSAVED);
         existing.primaryButton().doClick();
         paint(existing, output.resolve("move-block-existing-" + theme.id() + ".png"));
         refusal = null;

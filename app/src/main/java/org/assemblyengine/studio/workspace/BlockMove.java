@@ -1,7 +1,10 @@
 package org.assemblyengine.studio.workspace;
 
+import java.nio.file.Path;
 import java.util.List;
+import java.util.Objects;
 import java.util.regex.Pattern;
+import org.assemblyengine.studio.lsp.LanguageServer;
 import org.assemblyengine.studio.lsp.LanguageServer.Diagnostic;
 import org.assemblyengine.studio.serve.WorkspaceEdit;
 
@@ -13,6 +16,47 @@ final class BlockMove {
 
   // The engine's words for the finding name the block's type: "a `cells` block cannot be here".
   private static final Pattern TYPE = Pattern.compile("a `([A-Za-z_][A-Za-z0-9_]*)` block");
+
+  /// The version attached to the finding when its action was chosen. A later check may concern
+  /// another file, so the source version must still match even if the finding looks the same.
+  record Finding(Diagnostic diagnostic, long connection, Integer version, boolean checking) {
+    static Finding seen(Diagnostic diagnostic, LanguageServer lsp) {
+      return new Finding(
+          diagnostic,
+          lsp.connectionGeneration(),
+          lsp.fileVersions().get(diagnostic.file()),
+          lsp.checkingDesign());
+    }
+
+    Path file() {
+      return Path.of(diagnostic.file());
+    }
+
+    boolean stale(LanguageServer lsp) {
+      return checking
+          || connection != lsp.connectionGeneration()
+          || !Objects.equals(version, lsp.fileVersions().get(diagnostic.file()));
+    }
+  }
+
+  enum DestinationKind {
+    EXISTING,
+    NEW
+  }
+
+  record Destination(Path file, DestinationKind kind) {
+    boolean createsFile() {
+      return kind == DestinationKind.NEW;
+    }
+  }
+
+  sealed interface Outcome {
+    record Declined(String message) implements Outcome {}
+
+    record MovedNotSaved(String message) implements Outcome {}
+
+    record Saved() implements Outcome {}
+  }
 
   /// Where a block is in its file's text.
   ///
